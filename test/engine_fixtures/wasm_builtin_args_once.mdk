@@ -101,3 +101,21 @@ main =
   let u11 = lg := []
   let r4 = [|(logged lg "lo" 1)..=(logged lg "hi" 3)|]
   println (debug ("rangeArray order", r4, !lg))
+  -- array builtins in a match arm: the arm is emitted deeper than the match's own
+  -- scratch slots, so the function must declare the scratch locals the arm records
+  let dm = match find (x => x > 1) [1, 2, 3]
+    Some k => if arrayLength (arrayFromList [k, k]) == 2 && arrayGetUnsafe 0 (arrayFromList [k, k]) == 2 then "ok" else "bad"
+    None => "none"
+  println (debug ("match arm", dm))
+  -- the same builtins passed point-free
+  let e0 = arrayGetUnsafe
+  let e1 = e0 0 (arrayFromList [4, 5])
+  println (debug ("arrayGetUnsafe eta", e1))
+  let e2 = byteBlockBlit
+  let ebb = byteBlockMake 3
+  let e3 = e2 (byteBlockFromIntArray (arrayFromList [1, 2, 3])) 0 ebb 1 2
+  println (debug ("byteBlockBlit eta", byteBlockToIntArray ebb))
+  let e4 = arraySetUnsafe
+  let etgt = arrayFromList [0, 0]
+  let e5 = e4 1 9 etgt
+  println (debug ("arraySetUnsafe eta", etgt))
