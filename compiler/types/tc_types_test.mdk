@@ -64,6 +64,7 @@ sampleInputs driver = DriveInputs {
   diProfileName = "default",
   diPreludeKey = None,
   diSibling = [],
+  diRejected = [],
 }
 
 keyPair : Option EntryKey -> Option (String, String)

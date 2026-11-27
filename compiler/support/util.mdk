@@ -112,6 +112,13 @@ export
 joinNl : List String -> String
 joinNl xs = joinWith "\n" xs
 
+-- [a] and [b] on two lines; the other alone when one is empty.
+export
+joinNonEmpty : String -> String -> String
+joinNonEmpty "" b = b
+joinNonEmpty a "" = a
+joinNonEmpty a b = "\{a}\n\{b}"
+
 -- Split a string on '\n' into its lines.  No newline is retained; a trailing
 -- '\n' yields a final empty string, and the empty string yields [""].  Inverse
 -- of joinNl on newline-free pieces.  (Centralizes the latent splitNl cluster —

@@ -4,17 +4,15 @@
 -- mid, entry, the rendering of a report, and the scratch stdlib and spawned
 -- binary the file-writing tests run against.
 import test_process.{underRoot, medakaBin}
-import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl}
 import types.publish.{ModDiags, TcDiag(..), TcReport(..), ppPubScheme}
-import types.tc_types.{DriveOutputs(..), GraphCtx}
-import types.typecheck.{
-  defaultDriveInputs, checkModulesChainReportForGraph, chainArgs
-}
+import types.tc_types.{DriveOutputs(..), GraphCtx, StepKeys(..)}
+import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
+import types.typecheck.{defaultDriveInputs, checkModulesChainReportForGraph}
 
 -- The drive's value-main argument for a graph whose entry is no value `main`.
 export
@@ -34,14 +32,12 @@ keyedDrive : Int ->
   ((TcReport, DriveOutputs), GraphCtx)
 keyedDrive seed chainKey runtime core mods =
   checkModulesChainReportForGraph
-    (chainArgs
-      defaultDriveInputs
-      noValueMain
-      (Some (seed, seed + 1))
-      chainKey
-      (Recording (stepKeys mods))
-      runtime
-      core
+    defaultDriveInputs
+    noValueMain
+    chainKey
+    (Recording (stepKeys mods))
+    (resolveGraph
+      (keyedWalk runtime core (seed, seed + 1))
       (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
 
 -- [keyedDrive] with no prelude declarations.
@@ -67,9 +63,13 @@ graphOf : Unit -> GraphCtx
 graphOf _ =
   snd
     (checkModulesChainReportForGraph
-      (chainArgs defaultDriveInputs noValueMain None "" (Recording [
-        None,
-      ]) [] (desugar (parse "data Option a = None | Some a")) [
+      defaultDriveInputs
+      noValueMain
+      ""
+      (Recording [None])
+      (resolveGraph (openWalk
+        []
+        (desugar (parse "data Option a = None | Some a"))) [
         ("m", desugar (parseLocated "export data Q = Q Int")),
       ]))
 

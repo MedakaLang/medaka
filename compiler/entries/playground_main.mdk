@@ -94,7 +94,15 @@ import frontend.parser.{
   parseErrorDiagnostic,
 }
 import frontend.desugar.{desugar}
-import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.resolve.{
+  userModuleId,
+  ResolvedProgram,
+  resolveFile,
+  resolveGraph,
+  resolvedRuntime,
+  resolvedCore,
+  resolvedModules,
+}
 import driver.loader.{
   LoadError(..),
   loadProgramFilesLocatedCachedE,
@@ -119,6 +127,7 @@ import driver.diagnostics.{
   readDiagSrc,
   missingMainDiag,
   renderSymbolDefects,
+  internalFrontWalk,
 }
 import driver.main_autoprint.{
   executedTrees,
@@ -594,9 +603,12 @@ doEmit : DriveOutputs ->
   List (String, String, List Diag) ->
   <IO> Unit
 doEmit outputs emit rsrc csrc tsrc entry paths mods warnTriples =
-  let rt = desugaredPrelude rsrc
-  let core = desugaredPrelude csrc
+  -- The preludes are looked up before the modules are desugared: binder
+  -- ordinals are minted in that order.  Resolved here, over the cached
+  -- preludes, because the front end's value does not reach this emit.
+  let walk = internalFrontWalk [] rsrc csrc
   let modules = map desugarPair mods
+  let resolved = resolveGraph walk modules
   match asyncMainShapeError outputs.doEntryOutcome modules
     Some msg =>
       emitDiagnostics
@@ -613,9 +625,7 @@ doEmit outputs emit rsrc csrc tsrc entry paths mods warnTriples =
         WrittenEntry { wePath = entry, weSource = tsrc }
         paths
         warnTriples
-        rt
-        core
-        modules
+        resolved
 
 -- The entry's path and source, where a refusal lands.
 data WrittenEntry = WrittenEntry { wePath : String, weSource : String }
@@ -628,11 +638,12 @@ finishClean : Bool ->
   WrittenEntry ->
   List (String, String) ->
   List (String, String, List Diag) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   <IO> Unit
-finishClean emit written paths warnTriples runtimeDecls coreDecls modules =
+finishClean emit written paths warnTriples resolved =
+  let runtimeDecls = resolvedRuntime resolved
+  let coreDecls = resolvedCore resolved
+  let modules = resolvedModules resolved
   let executionDriver =
     EntryKey { moduleId = "async", binding = "runAsyncMain" }
   let (analysis, _, outputs) =
@@ -643,9 +654,7 @@ finishClean emit written paths warnTriples runtimeDecls coreDecls modules =
         modules)
       True
       (Some executionDriver.binding)
-      runtimeDecls
-      coreDecls
-      modules
+      resolved
   match targetRefusalOf written paths analysis
     [] =>
       let elab = analysis.eaElab
@@ -862,19 +871,14 @@ queryResult isHover rsrc csrc tsrc line col = match parseResult tsrc
     -- session, like `analyze`), and its key for the typechecker's core-check
     -- memo — a hover after an analyze of the same prelude typechecks only the
     -- user's buffer.
-    let runtimeDecls = desugaredPrelude rsrc
-    let coreDecls = desugaredPrelude csrc
-    let preludeKey = Some (preludeGeneration rsrc csrc)
+    let walk = internalFrontWalk [] rsrc csrc
     -- S-full-env-scheme-entry (#1116): Module arm, own schemes FIRST — kept in
     -- lockstep with `docEnv` in tools/lsp.mdk, whose comment carries the
     -- shadowing rationale (`lookupSchemeL`/`hoverResult` are first-match scans).
-    let (preludeSchemes, ownSchemes) = checkOneSchemeFullK (driveInputsFor
-      !selectedProfile
-      False
-      []) preludeKey runtimeDecls coreDecls (
-      "__user__",
-      desugar userRaw,
-    )
+    let (preludeSchemes, ownSchemes) =
+      checkOneSchemeFullK
+        (driveInputsFor !selectedProfile False [])
+        (resolveFile walk userModuleId (desugar userRaw))
     let env = ownSchemes ++ preludeSchemes
     if isHover then
       hoverResult tsrc line col env

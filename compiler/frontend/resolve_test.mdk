@@ -22,9 +22,10 @@
 
 import support.diag_codes.{codeText}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectNone, expectTrue, fail
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
+  expectTrue, fail
 }
-import list.{replicate}
+import list.{replicate, sort}
 import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
@@ -42,8 +43,18 @@ import frontend.resolve.{
   resErrorCode,
   resErrorDidYouMean,
   resErrorLoc,
+  resErrorSexp,
+  resolveFile,
+  resolveGraph,
   resolveModule,
+  resolveModulesToLines,
   resolveProgram,
+  resolvedErrors,
+  resolvedErrorsByModule,
+  resolvedModules,
+  resolvedRejectedModules,
+  restrictResolved,
+  openWalk,
   sugQueryOf,
   stampDeclWith,
   stampTopScope,
@@ -84,7 +95,9 @@ import frontend.visibility.{
 import ir.sexp.{exprSexp}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert}
 import support.util.{contains, filterList}
-import string.{indexOf, stripPrefix}
+import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
+import path.{basename, dirname, stem}
+import fs.{fixtureDirs, fixtureFilesIn}
 
 visibilitySourcePath : String
 visibilitySourcePath = "compiler/frontend/visibility.mdk"
@@ -1170,3 +1183,231 @@ interface B a where
   m : a -> Int
 main = 1
 """)
+
+-- ── the resolved program ────────────────────────────────────────────────────
+
+-- The runtime and prelude the resolve fixtures are graded against, as
+-- `entries/resolve_main.mdk` reads them: the runtime desugared, the prelude's
+-- names from its parse.
+fixturePrelude : Unit -> <FileRead> Result String (List Decl, List Decl)
+fixturePrelude _ = do
+  rsrc <- readFile "stdlib/runtime.mdk"
+  csrc <- readFile "stdlib/core.mdk"
+  Ok (desugar (parse rsrc), parse csrc)
+
+nonBlankSorted : List String -> List String
+nonBlankSorted xs = sort (filterList (x => trim x /= "") xs)
+
+-- A fixture's errors as the producer under test reports them (`frProduced`), as
+-- the old entry point reports them (`frOld`) and as its expected file states
+-- them (`frWant`), each sorted.
+data FixtureRow = FixtureRow {
+  frName : String,
+  frProduced : List String,
+  frOld : List String,
+  frWant : List String,
+}
+
+-- One single-file fixture as `resolveFile` reports it, as `resolveProgram`
+-- reports it, and as its `.expected` lines state it, each sorted.
+fileFixtureRow : List Decl ->
+  List Decl ->
+  String ->
+  <FileRead> Result String FixtureRow
+fileFixtureRow rt core path = do
+  src <- readFile path
+  want <- readFile "\{dirname path}/\{stem path}.expected"
+  let prog = desugar (parse src)
+  Ok FixtureRow {
+    frName = stem path,
+    frProduced =
+      resolvedErrors (resolveFile (openWalk rt core) "main" prog)
+        |> map ppResError
+        |> sort,
+    frOld = sort (map ppResError (resolveProgram rt core prog)),
+    frWant = nonBlankSorted (lines want),
+  }
+
+-- One graph fixture (its `order` names its modules dependency-first) as
+-- `resolveGraph` reports it, as `resolveModulesToLines` reports it, and as its
+-- `expected` lines state it, each sorted.
+graphFixtureRow : List Decl ->
+  List Decl ->
+  String ->
+  <FileRead> Result String FixtureRow
+graphFixtureRow rt core dir = do
+  order <- readFile "\{dir}/order"
+  want <- readFile "\{dir}/expected"
+  mods <- fixtureModules dir (words order)
+  Ok FixtureRow {
+    frName = basename dir,
+    frProduced =
+      resolvedErrors (resolveGraph (openWalk rt core) mods)
+        |> map resErrorSexp
+        |> sort,
+    frOld = nonBlankSorted (lines (resolveModulesToLines rt core mods)),
+    frWant = nonBlankSorted (lines want),
+  }
+
+fixtureModules : String ->
+  List String ->
+  <FileRead> Result String (List (String, List Decl))
+fixtureModules dir files = allRows (fixtureModule dir) files
+
+fixtureModule : String -> String -> <FileRead> Result String (String, List Decl)
+fixtureModule dir f = do
+  src <- readFile "\{dir}/\{f}"
+  Ok (stem f, desugar (parse src))
+
+-- Each row's producer errors against the old entry point's and the fixture's
+-- stated ones.
+producerAgrees : FixtureRow -> (String, Expectation)
+producerAgrees row = (
+  row.frName,
+  expectAll [
+    expectEqual row.frOld row.frProduced,
+    expectEqual row.frWant row.frProduced,
+  ],
+)
+
+allRows : (String -> <FileRead> Result String a) ->
+  List String ->
+  <FileRead> Result String (List a)
+allRows _ [] = Ok []
+allRows row (p :: rest) = do
+  here <- row p
+  others <- allRows row rest
+  Ok (here :: others)
+
+-- Every single-file resolve fixture's row.
+fileFixtureRows : Unit -> <FileRead> Result String (List FixtureRow)
+fileFixtureRows _ = do
+  prelude <- fixturePrelude ()
+  files <- fixtureFilesIn "test/resolve_fixtures"
+  allRows
+    (fileFixtureRow (fst prelude) (snd prelude))
+    (filterList (endsWith ".mdk") files)
+
+-- Every multi-module resolve fixture's row.
+graphFixtureRows : Unit -> <FileRead> Result String (List FixtureRow)
+graphFixtureRows _ = do
+  prelude <- fixturePrelude ()
+  dirs <- fixtureDirs "test/resolve_module_fixtures"
+  allRows (graphFixtureRow (fst prelude) (snd prelude)) (sort dirs)
+
+test "the single-file producer reports what resolveProgram and each resolve fixture's .expected state" =
+  match fileFixtureRows ()
+    Err e => fail e
+    Ok rows => expectAll [
+      expectAtLeast 22 (length rows),
+      expectEach (map producerAgrees rows),
+    ]
+
+test "the graph producer reports what resolveModulesToLines and each module fixture's expected state" =
+  match graphFixtureRows ()
+    Err e => fail e
+    Ok rows => expectAll
+      [
+        expectAtLeast 20 (length rows),
+        -- half of them state at least one error, so agreement is not
+        -- agreement on nothing
+        expectAtLeast
+          10
+          (length (filterList (row => not (isEmpty row.frWant)) rows)),
+        expectEach (map producerAgrees rows),
+      ]
+
+-- Three modules: `b` imports `a` and names an unbound value; `c` stands alone.
+restrictionGraph : List (String, List Decl)
+restrictionGraph = [
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = 1
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+bv = missing av
+"""),
+  ),
+  ("c", desugar (parse "cv = 3\n")),
+]
+
+test "a restriction keeps exactly the modules it names, in dependency order" =
+  let resolved = resolveGraph (openWalk [] []) restrictionGraph
+  let kept = restrictResolved ["c", "a"] resolved
+  expectEach [
+    (
+      "the graph resolves every module",
+      expectEqual ["a", "b", "c"] (map fst (resolvedModules resolved)),
+    ),
+    (
+      "the unbound name is b's alone",
+      expectEqual
+        [("a", []), ("b", ["unbound variable `missing`"]), ("c", [])]
+        (map
+          ((m, es) => (m, map ppResError es))
+          (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "the restriction keeps a and c",
+      expectEqual ["a", "c"] (map fst (resolvedModules kept)),
+    ),
+    (
+      "and their errors alone",
+      expectEqual
+        [("a", []), ("c", [])]
+        (resolvedErrorsByModule kept |> map ((m, es) => (m, map ppResError es))),
+    ),
+  ]
+
+-- `a` has the one resolve error, `b` imports `a`, `c` imports only `b`, and `d`
+-- imports nothing: the rule rejects `a`, and every module that imports a
+-- rejected one directly (`b`) or through others (`c`), and nothing else.
+rejectionGraph : List (String, List Decl)
+rejectionGraph = [
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = missing
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+export
+bv : Int
+bv = av
+"""),
+  ),
+  (
+    "c",
+    desugar (parse """import b.{bv}
+
+cv : Int
+cv = bv
+"""),
+  ),
+  ("d", desugar (parse "dv : Int\ndv = 3\n")),
+]
+
+test "the rejected set is each module with an error and each importer of one, transitively" =
+  let resolved = resolveGraph (openWalk [] []) rejectionGraph
+  expectEach [
+    (
+      "only a carries a resolve error",
+      expectEqual
+        [("a", 1), ("b", 0), ("c", 0), ("d", 0)]
+        (map ((m, es) => (m, length es)) (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "a, b and c are rejected and d is not",
+      expectEqual ["a", "b", "c"] (sort (resolvedRejectedModules resolved)),
+    ),
+  ]

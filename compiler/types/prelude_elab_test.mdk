@@ -30,6 +30,7 @@ import types.interface_frame.{noGate}
 import types.prelude_interface.{InterfaceKey(..), keysMatch}
 import types.publish.{CheckedProgram(..), TcReport(..)}
 import types.runtime_types.{BinderRow(..)}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 import map.{entries}
 
@@ -53,9 +54,9 @@ coreElab _ = match (
         defaultDriveInputs
         False
         None
-        (desugaredPrelude rsrc)
-        (desugaredPrelude csrc)
-        []
+        (resolveGraph
+          (openWalk (desugaredPrelude rsrc) (desugaredPrelude csrc))
+          [])
     do
       c <- report.trChecked
       map

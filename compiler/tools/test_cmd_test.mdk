@@ -11,6 +11,7 @@ import tools.test_cmd.{
 }
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
 import eval.eval.{Value(..), evalOneFacts, force, currentEvalFile}
 import driver.diagnostics.{
@@ -67,7 +68,10 @@ methodProgram = [
 -- them, as the property worker does.
 mainAfterHelperDiags : Unit -> Int
 mainAfterHelperDiags _ =
-  let elab = elaborateModules defaultDriveInputs [] [] methodProgram
+  let elab =
+    elaborateModules
+      defaultDriveInputs
+      (resolveGraph (openWalk [] []) methodProgram)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let _ = helperElabDiags [] [] methodProgram

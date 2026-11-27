@@ -80,6 +80,7 @@ import driver.diagnostics.{
   graphIdSame,
   stdlibExportsReader,
   clearProjectPassEntries,
+  internalFrontWalk,
 }
 import driver.loader.{
   findProjectRootOrSelf, parseCachedLocated, retainParsed,
@@ -111,7 +112,7 @@ import frontend.parser.{
   declPosChildLocs,
 }
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.resolve.{userModuleId, resolveFile}
 import support.char.{isIdentChar}
 import support.util.{utf8Len, startsWith, contains, allList, envOr}
 import string.{stripCR, toInt}
@@ -573,20 +574,18 @@ defZipLocOr index len None p =
 -- the live loc-state at typecheck time is this buffer's.
 docEnv : String -> String -> String -> Option HoverEnv
 docEnv runtimeSrc coreSrc src =
-  let runtimeDecls = desugaredPrelude runtimeSrc
-  let coreDecls = desugaredPrelude coreSrc
+  -- The single-document publish resolves unguarded (`fileFront` with the guard off),
+  -- so this does too.
+  let walk = internalFrontWalk [] runtimeSrc coreSrc
   match parseLocatedResult src
     Err _ => None
     Ok userRaw =>
-      let userDecls = desugar userRaw
-      let preludeKey = Some (preludeGeneration runtimeSrc coreSrc)
-      let report = checkOneReportK (driveInputsFor
-        !selectedProfile
-        False
-        []) False preludeKey runtimeDecls coreDecls (
-        "__user__",
-        userDecls,
-      )
+      let resolved = resolveFile walk userModuleId (desugar userRaw)
+      let report =
+        checkOneReportK
+          (driveInputsFor !selectedProfile False [])
+          False
+          resolved
       Some (reportEnv report)
 
 -- The single-document env of a drive's report: own schemes first, then the
@@ -778,7 +777,10 @@ projectEntryEnv runtimeSrc coreSrc uri src docs =
   let read = path => docsGet (uriOfPath path) docs
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) pa)
-    (projectEntryAnalysisOr (keptGraph uri src docs) ProjectLoad {
+    (projectEntryAnalysisOr (stdlibExportsReader stdlibDir) (keptGraph
+      uri
+      src
+      docs) ProjectLoad {
       plCache = projectCache,
       plParseCache = projectParseCache,
       plRead = read,
@@ -1921,7 +1923,7 @@ publishForSelected runtimeSrc coreSrc uri text docs =
         retainParsed projectParseCache [text]
         do
           report <- publishDiagnosticsFrom runtimeSrc coreSrc uri text decls
-          if report.trPartial.paModule == "__user__" then
+          if report.trPartial.paModule == userModuleId then
             Some (KeptOne text (reportEnv report))
           else
             None

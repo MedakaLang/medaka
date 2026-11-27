@@ -43,6 +43,16 @@ import ir.core_ir_lower.{
 }
 import frontend.desugar.{desugar, desugarIn}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.resolve.{
+  userModuleId,
+  ResolvedProgram,
+  openWalk,
+  resolveFile,
+  resolveGraph,
+  resolvedCore,
+  resolvedModules,
+  resolvedRuntime,
+}
 import driver.interface_files.{
   loadPreludeElab,
   loadPreludeInterface,
@@ -83,10 +93,12 @@ import driver.diagnostics.{
   FrontPolicy(..),
   ChainSteps(..),
   FrontProgram(..),
+  frontNamedFile,
   chainKeyOf,
   emitDiagExitCode,
   emitGateDiags,
   frontEnd,
+  internalFrontWalk,
   siblingPairsOf,
   siblingPairsAt,
   siblingTargetEnv,
@@ -221,26 +233,41 @@ usageModules = "usage: <runtime.mdk> <core.mdk> <entry.mdk> [root ...]"
 
 -- CLI shape: <runtime.mdk> <core.mdk> <entry.mdk> [root ...].  Loads <entry.mdk>
 -- + its transitive imports via the loader (dependency-first), desugars runtime +
--- core + every loaded module, then calls `runEmit runtimeDecls coreDecls modules`
--- (which owns elaboration/lowering/emission and does its own IO).  Shared by the
--- LLVM/WasmGC multi-module emit drivers (llvm_bootstrap_lex_main,
--- llvm_emit_modules_main, wasm_emit_gaps_main, wasm_emit_modules_main).
+-- core + every loaded module, then calls `runEmit inputs resolved` over the graph
+-- as the child's front end resolved it (which owns elaboration/lowering/emission
+-- and does its own IO).  Shared by the LLVM/WasmGC multi-module emit drivers
+-- (llvm_bootstrap_lex_main, llvm_emit_modules_main, wasm_emit_gaps_main,
+-- wasm_emit_modules_main).
 export
-driveModules : (DriveInputs -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
-  <IO> Unit
-driveModules runEmit =
-  driveModulesLocated (ask _ => runEmit (emitDriveInputs !selectedProfile ask))
+driveModules : (DriveInputs -> ResolvedProgram -> <IO> Unit) -> <IO> Unit
+driveModules runEmit = driveModulesLocated (ask _ _ _ modsD =>
+  runEmit (emitDriveInputs !selectedProfile ask) (askResolved ask modsD))
+
+-- The graph [ask]'s front end resolved.  An ask on the `--json` route carries no
+-- value (its front end resolves later), so it is resolved here as the ungated
+-- child resolves, over [modsD].
+askResolved : EmitAsk -> List (String, List Decl) -> ResolvedProgram
+askResolved ask modsD = match (ask.askFront, ask.askPreludeSrcs)
+  (EmitResolved resolved, _) => resolved
+  (EmitJson _ _, (rsrc, csrc)) =>
+    resolveGraph (internalFrontWalk ask.askSibling rsrc csrc) modsD
 
 -- What an emit is handed beside its graph: the prelude sources the graph's
--- prelude decls were desugared from, on the `--json` route the envelope file and
--- what the gate kept for it (`None` on every other route), and the graph's stdlib
--- ownership (`stdlibOwnership`: the flat entry's, then the owned module ids).
+-- prelude decls were desugared from, how its front end is reached, and the
+-- graph's stdlib ownership (`stdlibOwnership`: the flat entry's, then the owned
+-- module ids).
 public export data EmitAsk = EmitAsk {
   askPreludeSrcs : (String, String),
-  askJson : Option (String, JsonFront),
+  askFront : EmitFront,
   askOwnership : (Bool, List String),
   askSibling : List SiblingPair,
 }
+
+-- `EmitResolved resolved`: the graph as `build`'s gate resolved it, or as an
+-- ungated run resolved it without refusing anything.  `EmitJson path front`: the
+-- `--json` route, whose front end resolves, with the envelope file and what the
+-- gate kept for it.
+export data EmitFront = EmitResolved ResolvedProgram | EmitJson String JsonFront
 
 -- The inputs of an emit's drive under [profile], with the graph's stdlib ownership
 -- and the prelude key of the sources the graph's prelude decls were desugared from.
@@ -289,6 +316,11 @@ export
 desugarPair : (String, List Decl) -> (String, List Decl)
 desugarPair (mid, p) = (mid, desugarIn mid p)
 
+-- [mods] without their paths, each desugared.
+desugaredWithoutPaths : List (String, String, List Decl) ->
+  List (String, List Decl)
+desugaredWithoutPaths mods = map (dropPathTriple >> desugarPair) mods
+
 -- [entry]'s module graph parsed with real spans, as `medaka run` loads it.  An
 -- interpreter oracle needs them: the import frame tells a synthesized alias
 -- method import from a written one by its location (`writtenImportsOf`), and
@@ -324,22 +356,22 @@ driveModulesGo runEmit runtimeP coreP entry roots =
       -- `medaka build --json` asked for the gate's verdict as `check --json`'s
       -- envelope, written to `path` (`driver/front_gate.mdk`).
       (Some allowInternal, Some path) =>
-        let verdict = frontGateJson allowInternal (dirOf coreP) rsrc csrc entry
+        let verdict = frontGateJson allowInternal (dirOf coreP) entry
         writeGateAck ()
         match verdict
           Err cj => refuseJson path cj
-          Ok (g, front) =>
+          Ok (mods, front) =>
             emitLoaded
               runEmit
               (rsrc, csrc)
-              (Some (path, front))
+              (_ => EmitJson path front)
               coreP
               entry
-              g.fgRoots
-              g.fgMods
-              g.fgRuntimeD
-              g.fgCoreD
-              g.fgModsD
+              front.jfRoots
+              mods
+              (desugaredPrelude rsrc)
+              (desugaredPrelude csrc)
+              (desugaredWithoutPaths mods)
       -- `medaka build` asked for its front-end gate, whose verdict is final and
       -- whose graph is the one elaborated (`driver/front_gate.mdk`).
       (Some allowInternal, None) =>
@@ -350,31 +382,40 @@ driveModulesGo runEmit runtimeP coreP entry roots =
             ePutStrLn msg
             stageExit emitDiagExitCode
           Ok g =>
+            let resolved = g.fgResolved
             emitLoaded
               runEmit
               (rsrc, csrc)
-              None
+              (_ => EmitResolved resolved)
               coreP
               entry
               g.fgRoots
               g.fgMods
-              g.fgRuntimeD
-              g.fgCoreD
-              g.fgModsD
+              (resolvedRuntime resolved)
+              (resolvedCore resolved)
+              (resolvedModules resolved)
+      -- No gate: the graph is resolved once, under `medaka test`'s walk (internal
+      -- externs allowed), so its drive is handed resolve's value; nothing is
+      -- refused, because the parent already gave the verdict.
       (None, _) => match loadProgramFilesLocatedE (_ => None) entry roots
         Err e => failWith (moduleLoadHint (loadErrorMessage e))
         Ok mods =>
+          let runtimeD = desugaredPrelude rsrc
+          let coreD = desugaredPrelude csrc
+          let modsD = desugaredWithoutPaths mods
           emitLoaded
             runEmit
             (rsrc, csrc)
-            None
+            (sibling =>
+              EmitResolved
+                (resolveGraph (internalFrontWalk sibling rsrc csrc) modsD))
             coreP
             entry
             roots
             mods
-            (desugaredPrelude rsrc)
-            (desugaredPrelude csrc)
-            (map (dropPathTriple >> desugarPair) mods)
+            runtimeD
+            coreD
+            modsD
 
 -- A `--json` refusal: the envelope goes to the file, nothing to stderr, under
 -- the code that tells `build` the child's verdict is a diagnostic.
@@ -391,9 +432,10 @@ refuseJson path cj =
 -- the fact `check` derives, from the roots the graph was loaded with.  The stdlib
 -- root is `dirOf coreP`: this driver's CLI shape hands it the stdlib's own
 -- `core.mdk`, which is the file the parent spells `<root>/stdlib/core.mdk`.
+-- [frontOf] gives the route's front end from the graph's test sibling pairs.
 emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   (String, String) ->
-  Option (String, JsonFront) ->
+  (List SiblingPair -> EmitFront) ->
   String ->
   String ->
   List String ->
@@ -402,7 +444,7 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   List Decl ->
   List (String, List Decl) ->
   <IO> Unit
-emitLoaded runEmit srcs json coreP entry roots mods runtimeD coreD modsD =
+emitLoaded runEmit srcs frontOf coreP entry roots mods runtimeD coreD modsD =
   holdShippedPrelude (dirOf coreP) (fst srcs) (snd srcs)
   -- Only a `medaka test` scratch entry stands for another file: the
   -- `scratchEntryName` prefixes of native_test_decls, native_props and
@@ -420,13 +462,14 @@ emitLoaded runEmit srcs json coreP entry roots mods runtimeD coreD modsD =
       standsFor
       loaded
       (stdlibOwnership entry roots (dirOf coreP) loaded)
+  let sibling = match standsFor
+    Some real => siblingPairsAt real roots mods
+    None => siblingPairsOf roots mods
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
-    askJson = json,
+    askFront = frontOf sibling,
     askOwnership = ownership,
-    askSibling = match standsFor
-      Some real => siblingPairsAt real roots mods
-      None => siblingPairsOf roots mods,
+    askSibling = sibling,
   }
   runEmit ask mods runtimeD coreD modsD
 
@@ -559,11 +602,9 @@ elaborateForTarget : ManifestRequirement ->
   Option TargetProfile ->
   List (String, String, List Decl) ->
   List (String, String) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs, List Diag)
-elaborateForTarget requirement inputs asyncDriver None _ _ runtimeDecls coreDecls modules =
+elaborateForTarget requirement inputs asyncDriver None _ _ resolved =
   let (elaborated, report, outputs) =
     elaborateModulesWithReport
       (match requirement
@@ -573,21 +614,17 @@ elaborateForTarget requirement inputs asyncDriver None _ _ runtimeDecls coreDecl
           diManifestRequests =
             ExactEntry key protocol :: inputs.diManifestRequests,
         })
-      (valueMainCandidate coreDecls modules)
+      (valueMainCandidate (resolvedCore resolved) (resolvedModules resolved))
       (Some asyncDriver.binding)
-      runtimeDecls
-      coreDecls
-      modules
+      resolved
   (elaborated, report, outputs, [])
-elaborateForTarget _requirement inputs asyncDriver (Some p) modsWithPath paths runtimeDecls coreDecls modules =
+elaborateForTarget _requirement inputs asyncDriver (Some p) modsWithPath paths resolved =
   let (analysis, report, outputs) =
     analyzeProgramReport
-      (executedMainInputs inputs asyncDriver modules)
-      (valueMainCandidate coreDecls modules)
+      (executedMainInputs inputs asyncDriver (resolvedModules resolved))
+      (valueMainCandidate (resolvedCore resolved) (resolvedModules resolved))
       (Some asyncDriver.binding)
-      runtimeDecls
-      coreDecls
-      modules
+      resolved
   (
     analysis.eaElab,
     report,
@@ -668,12 +705,12 @@ data EmitKept = EmitKept {
 }
 
 -- `runEmitWith` on the route `ask` names: one `frontEnd` run whose drive is the
--- build's elaboration.  Off the `--json` route the gate (`frontGate`) has
--- already resolved the graph, or nothing does, so the front end resolves
--- nothing (`ResolvedByGate`).  On it the front end resolves as `check --json`
--- does, its verdict is the envelope file's, and a clean one is written after the
--- emit returns, so the file holds a clean envelope only for a program that was
--- emitted.
+-- build's elaboration.  Off the `--json` route the graph was resolved before it
+-- reached here (by the gate, `frontGate`, or by the ungated run), so the front
+-- end resolves nothing and drives that value (`ResolvedByGate`).  On it the
+-- front end resolves as `check --json` does, its verdict is the envelope
+-- file's, and a clean one is written after the emit returns, so the file holds
+-- a clean envelope only for a program that was emitted.
 runEmitAsked : EmitAsk ->
   ManifestRequirement ->
   EntryKey ->
@@ -693,15 +730,15 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
   -- driver's wrap, renaming the elaborated trees
   -- (`mangleUnitsEv`).
   let paths = map modIdToPath modsWithPath
-  let reported = match ask.askJson
-    None => paths
-    Some (_, front) =>
+  let reported = match ask.askFront
+    EmitResolved _ => paths
+    EmitJson _ front =>
       map ((mid, path) => (mid, jsonFrontKey front modsWithPath path)) paths
   -- The profile is selected inside the drive, after any resolve the front end
   -- runs and before the elaboration: the typechecker bounds `IO` by the
   -- selected profile's join, so the drive's inputs are built from it.
   let drive =
-    _ =>
+    d =>
       let profile = selectTargetProfileOfEnv ()
       let (_, report, outputs, refusal) =
         elaborateForTarget
@@ -711,28 +748,26 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
           profile
           modsWithPath
           reported
-          runtimeDecls
-          coreDecls
-          modules
+          d.fdResolved
       (
         EmitKept { ekRefusal = refusal, ekProfile = profile },
         report,
         outputs,
       )
   let (rsrc, csrc) = ask.askPreludeSrcs
-  let out = match ask.askJson
-    None => frontEnd noStdlibExports drive FrontInput {
+  let out = match ask.askFront
+    EmitResolved resolved => frontEnd noStdlibExports drive FrontInput {
       fiInputs = emitDriveInputs !selectedProfile ask,
       fiAllowInternal = True,
       fiTrusted = [],
       fiRuntimeSrc = rsrc,
       fiCoreSrc = csrc,
-      fiPolicy = ResolvedByGate,
+      fiPolicy = ResolvedByGate resolved,
       fiProgram = FrontGraph modsWithPath modules,
     }
-    Some (_, front) =>
+    EmitJson _ front =>
       let program = match modsWithPath
-        [m] => FrontFile m
+        [m] => frontNamedFile m
         _ => FrontGraph modsWithPath modules
       frontEnd
         (cliStdlibExports front.jfStdlibDir)
@@ -762,12 +797,12 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
         coreDecls
         modules
         out.foReport
-  match (ask.askJson, out.foDriven)
-    (None, Some kept) =>
+  match (ask.askFront, out.foDriven)
+    (EmitResolved _, Some kept) =>
       emitFullGate modsWithPath out.foDiags out.foReport
       emitTargetGate modsWithPath runtimeDecls kept.ekProfile kept.ekRefusal
       emitAsked ()
-    (Some (path, front), Some kept) =>
+    (EmitJson path front, Some kept) =>
       let cj =
         emitJsonGate
           path
@@ -782,9 +817,9 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       writeDiagJson path cj
     -- Resolve rejected the graph, so nothing was elaborated: the envelope holds
     -- its resolve errors and what the unblocked modules' check drive reported.
-    (Some (path, front), None) =>
+    (EmitJson path front, None) =>
       refuseJson path (fst (jsonEnvelope front modsWithPath out.foDiags))
-    (None, None) =>
+    (EmitResolved _, None) =>
       failWith
         "error: the build's front end did not drive a graph its gate admitted"
 
@@ -861,11 +896,10 @@ export
 evalTypedString : List Decl -> List Decl -> List Decl -> String
 evalTypedString runtimeDecls preludeDecls userDecls =
   let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
-  let (elaborated, facts) = elaborateOneFacts
-    defaultDriveInputs
-    runtimeDecls
-    livePrelude
-    ("__user__", userDecls)
+  let (elaborated, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk runtimeDecls livePrelude) userModuleId userDecls)
   evalOneOutputFacts facts [] ("__main__", elaborated)
 
 -- DICT-PASSING path: routes through the 1-module case of the multi-module path
@@ -877,11 +911,10 @@ evalDictString : List Decl -> List Decl -> List Decl -> String
 evalDictString runtimeDecls preludeDecls userDecls =
   let userNames = funNamesOf userDecls
   let livePrelude = dropShadowedExp userNames preludeDecls
-  let (elaborated, facts) = elaborateOneFacts
-    defaultDriveInputs
-    runtimeDecls
-    livePrelude
-    ("__user__", userDecls)
+  let (elaborated, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk runtimeDecls livePrelude) userModuleId userDecls)
   evalOneOutputFacts facts [] ("__main__", elaborated)
 
 -- ── batch drivers ────────────────────────────────────────────────────────────

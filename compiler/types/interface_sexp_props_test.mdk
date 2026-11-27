@@ -38,6 +38,7 @@ import types.publish.{
   PubScheme(..), LiveCell(..), VarKind(..), liveCells, freezeRows
 }
 import types.tc_types.{GraphCtx(..)}
+import frontend.resolve.{keyedWalk, resolveGraph}
 import types.typecheck.{checkModulesChainReportFor, defaultDriveInputs}
 
 -- ── drives ──────────────────────────────────────────────────────────────────
@@ -79,12 +80,15 @@ driveUnder : Int ->
   List (List Atom, PreludeInterface)
 driveUnder n grants (runtimeDecls, coreDecls) userSrc =
   let inputs = { defaultDriveInputs | diIoJoinGrants = grants }
-  let _ = checkModulesChainReportFor inputs False (Some (
-    6401,
-    n,
-  )) "" (Recording []) runtimeDecls coreDecls [
-    ("m", desugarIn "m" (parseLocated userSrc)),
-  ]
+  let _ =
+    checkModulesChainReportFor
+      inputs
+      False
+      ""
+      (Recording [])
+      (resolveGraph (keyedWalk runtimeDecls coreDecls (6401, n)) [
+        ("m", desugarIn "m" (parseLocated userSrc)),
+      ])
   flatMap (s => map (j => (j, snd s)) (fst s)) (currentPreludeInterface ())
 
 realDrive : Int ->

@@ -81,9 +81,9 @@ desugaredPrelude : String -> List Decl
 desugaredPrelude src = snd (desugaredPreludeEntry src)
 
 -- The generation of the tree `desugaredPrelude src` returns right now.  Hand it
--- to the typechecker's keyed entry points (`checkOneDiagsK` and siblings) as the
--- identity of that exact tree; a re-minted tree gets a new generation, so a
--- stale memo can never hit on it.
+-- to the resolve walk that produces the program (`ResolveWalk.rwPreludeKey`) as
+-- the identity of that exact tree; the key rides in the `ResolvedProgram`, so a
+-- re-minted tree gets a new generation and a stale memo can never hit on it.
 export
 desugaredPreludeKey : String -> Int
 desugaredPreludeKey src = fst (desugaredPreludeEntry src)

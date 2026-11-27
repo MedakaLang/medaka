@@ -59,6 +59,9 @@ import types.repr.{Scheme(..), Mono(..), normalize}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.publish.{TcReport}
 import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..)}
+import frontend.resolve.{
+  ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
+}
 import types.typecheck.{
   elaborateModulesWithReport,
   entrySplit,
@@ -358,17 +361,17 @@ public export data EntryAnalysis = EntryAnalysis {
 -- is the drive's value-main candidate: a caller that reports the analysis'
 -- diagnostics passes `valueMainCandidate`, so they carry a value `main`'s
 -- auto-print obligation.  [executes] names the `async` driver of a caller that
--- runs or emits the elaborated program (`elaborateModulesWithReport`).
+-- runs or emits the elaborated program (`elaborateModulesWithReport`).  [resolved]
+-- is the program the drive reads: the prelude it was resolved against and its
+-- modules.
 export
 analyzeProgram : DriveInputs ->
   Bool ->
   Option String ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   EntryAnalysis
-analyzeProgram inputs valueMain executes rtD coreD modsD =
-  match analyzeProgramReport inputs valueMain executes rtD coreD modsD
+analyzeProgram inputs valueMain executes resolved =
+  match analyzeProgramReport inputs valueMain executes resolved
     (analysis, _, _) => analysis
 
 -- `analyzeProgram` handing back its drive's whole report and outputs beside the
@@ -377,13 +380,14 @@ export
 analyzeProgramReport : DriveInputs ->
   Bool ->
   Option String ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (EntryAnalysis, TcReport, DriveOutputs)
-analyzeProgramReport inputs valueMain executes rtD coreD modsD =
+analyzeProgramReport inputs valueMain executes resolved =
+  let rtD = resolvedRuntime resolved
+  let coreD = resolvedCore resolved
+  let modsD = resolvedModules resolved
   let (elaborated, report, outputs) =
-    elaborateModulesWithReport inputs valueMain executes rtD coreD modsD
+    elaborateModulesWithReport inputs valueMain executes resolved
   let (preludePub, ownPub, _, _) = entrySplit report
   let preludeSchemes = pubSchemes preludePub
   let autoPrintCall =

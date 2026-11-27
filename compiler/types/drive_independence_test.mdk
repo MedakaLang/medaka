@@ -10,9 +10,10 @@ import list.{filter}
 import support.util.{joinNl}
 import types.publish.{ppPubScheme, PartialAnalysis(..)}
 import types.tc_types.{ElabResult(..), GraphCtx(..), ModuleCtx(..)}
+import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkModulesPartialK, checkModulesChainReportForGraph,
-  chainArgs, checkModulesK, elaborateModulesWithReport, hadTypeErrors,
+  checkModules, elaborateModulesWithReport, hadTypeErrors,
   checkModulesPartialLast
 }
 import types.tc_solve_test_support.{matchWarningsNow}
@@ -77,14 +78,14 @@ elab ms =
       defaultDriveInputs
       False
       None
-      []
-      (prelude ())
-      (mods ms)
+      (resolveGraph (openWalk [] (prelude ())) (mods ms))
   (hadTypeErrors o, length residual)
 
 partial : Option (Int, Int) -> List (String, String) -> PartialAnalysis
 partial key ms =
-  checkModulesPartialK defaultDriveInputs key [] (prelude ()) (mods ms)
+  checkModulesPartialK
+    defaultDriveInputs
+    (resolveGraph { openWalk [] (prelude ()) | rwPreludeKey = key } (mods ms))
 
 -- Whether the last module of a partial drive had match warnings.
 partialWarns : Option (Int, Int) -> List (String, String) -> Bool
@@ -93,14 +94,18 @@ partialWarns key ms =
     (snd
       (checkModulesPartialLast
         defaultDriveInputs
-        key
-        []
-        (prelude ())
-        (mods ms)))
+        (resolveGraph
+          { openWalk [] (prelude ()) | rwPreludeKey = key }
+          (mods ms))))
 
 plainK : Option (Int, Int) -> List (String, String) -> Int
 plainK key ms =
-  length (checkModulesK defaultDriveInputs key [] (prelude ()) (mods ms))
+  length
+    (checkModules
+      defaultDriveInputs
+      (resolveGraph
+        { openWalk [] (prelude ()) | rwPreludeKey = key }
+        (mods ms)))
 
 diags : Option (Int, Int) -> List (String, String) -> List String
 diags key ms = fst (diagsGraph key ms)
@@ -112,15 +117,11 @@ diagsGraph : Option (Int, Int) ->
 diagsGraph key ms =
   let ((r, _), gctx) =
     checkModulesChainReportForGraph
-      (chainArgs
-        defaultDriveInputs
-        False
-        key
-        ""
-        (Recording (map (_ => None) ms))
-        []
-        (prelude ())
-        (mods ms))
+      defaultDriveInputs
+      False
+      ""
+      (Recording (map (_ => None) ms))
+      (resolveGraph { openWalk [] (prelude ()) | rwPreludeKey = key } (mods ms))
   (flatMap ((mid, (_, errs, _)) => map (_ => mid) errs) r.trDiagnostics, gctx)
 
 -- The published scheme of `mid.name` in a projection, rendered.
@@ -192,8 +193,5 @@ test "a drive ends outside every construct, whatever its checks were located at"
   let (_, last) =
     checkModulesPartialLast
       defaultDriveInputs
-      None
-      []
-      (prelude ())
-      (mods [("b", badSrc)])
+      (resolveGraph (openWalk [] (prelude ())) (mods [("b", badSrc)]))
   expectEqual (True, True) (not (isEmpty reported), isNone last.mcLoc)

@@ -867,6 +867,9 @@ public export data GraphCtx = GraphCtx {
   config : Ref TcConfig,
   -- The drive's trace sink, `diTrace` of its inputs (`None`: every trace off).
   trace : Option TraceSink,
+  -- The ids of the modules resolve rejected (`DriveInputs.diRejected`), fixed at the
+  -- mint: a method nothing binds in one is a diagnostic, in any other a panic.
+  graphRejected : List String,
   -- Per module: the (dependency id, method name) pairs `deAliasMethodImports`
   -- admitted for dispatch without the program binding that bare name, so the
   -- import seed can tell an admission from a written binding.
@@ -934,7 +937,9 @@ public export data TraceSink = TraceSink {
 -- knows it: the tree arm continues from the prelude's shipped trees only under it.
 -- [diSibling] holds one pair per module the driver's loader classified as its
 -- subject's test sibling: that importer sees the subject's full view
--- (`frontend.visibility.viewOf`).
+-- (`frontend.visibility.viewOf`).  [diRejected] names the modules resolve rejected
+-- (`frontend.resolve.resolvedRejectedModules`); a drive entry that holds the
+-- program fills it, every other record leaves it empty.
 public export data DriveInputs = DriveInputs {
   diExecutedMainDriver : Option EntryKey,
   diManifestRequests : List ManifestSelector,
@@ -946,6 +951,7 @@ public export data DriveInputs = DriveInputs {
   diProfileName : String,
   diPreludeKey : Option (Int, Int),
   diSibling : List SiblingPair,
+  diRejected : List String,
 }
 
 -- The source keys of a keyed drive, one per module, and whether it records the
@@ -3318,7 +3324,7 @@ public export data ModuleSeed = ModuleSeed {
 }
 
 -- Shared preamble of the ONE graph driver (`driveGraphK`), and of the schemes-only
--- `checkModulesK` beside it: reset the cross-module accumulators, derive the graph
+-- `checkModules` beside it: reset the cross-module accumulators, derive the graph
 -- identity indexes and the declaration envelope, register abstract record types,
 -- compute the mark sets, and run the core pass.  `graphPreamble` below is the
 -- function; `checkModulesPreambleK` is its two-component projection.
