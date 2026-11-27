@@ -5,7 +5,16 @@ import frontend.desugar.{desugar}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{ProgramFacts}
-import ir.core_ir.{CBind(..), CClause(..), CProgram(..)}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CProgram(..),
+  LinkedUnfolding(..),
+  UnfoldTarget(..),
+  Unfolding(..),
+  linkedRowsOf,
+  withLinkedRows,
+}
 import ir.core_ir_lower.{lowerTypedProgramWith, noInlineFnNames}
 import ir.core_ir_eval.{cevalMainOf}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
@@ -603,3 +612,30 @@ main = g 1
 """
     "(CVar \"k\" AGlobal)"
     "(CVar \"k\" AGlobal)"
+
+-- [prog] linking a library whose rows hold [unfoldings].
+linking : List LinkedUnfolding -> CProgram -> CProgram
+linking unfoldings (CProgram binds ctors types impls ctx facts) =
+  CProgram
+    binds
+    ctors
+    types
+    impls
+    ctx
+    (withLinkedRows (linkedRowsOf [] [] unfoldings) facts)
+
+-- The vehicle's `Num Float` is the program's own entry, so a linked row of its
+-- key does not replace it.
+test "a program's own entry wins over a linked unfolding of its key" =
+  expectCase
+    (callAt "Float" (intLit 2) "false")
+    (callAt "Float" "(CLit (LInt 2))" "false")
+    "1.5"
+    (passCase
+      (p =>
+        inlineAll
+          (linking
+            [LinkedUnfolding (ImplEntry "fromInt" "core::Num|Float|") Identity]
+            p))
+      "main"
+      "main = (fromInt 2 : Float)")

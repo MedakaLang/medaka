@@ -541,18 +541,108 @@ public export data LinkedInstance = LinkedInstance {
   liMethods : List LinkedMethod,
 } deriving (Eq, Debug)
 
+-- What a call of a trivial definition unfolds to (`core_opt_unfold`).
+public export data Unfolding =
+  -- a literal value: zero parameters
+  | Literal Lit
+  -- the one argument itself
+  | Identity
+  -- the head applied to the arguments, of which there are the arity
+  | Forward Int UnfoldHead
+
+-- A head an unfolding may carry: a name, or a method or constrained-function
+-- occurrence, each as the Core node of that name holds it.
+public export data UnfoldHead =
+  | HeadVar String Addr
+  | HeadMethod String MethodEvidence
+  | HeadDict String (List Route)
+
+-- A definition an unfolding stands for: a top-level binding by its Core name,
+-- an impl entry by its method and its instance's route word.
+public export data UnfoldTarget = TopLevel String | ImplEntry String String
+
+-- A trivial definition of a linked library with its unfolding.
+public export data LinkedUnfolding = LinkedUnfolding {
+  luTarget : UnfoldTarget,
+  luUnfolding : Unfolding,
+}
+
 -- What a program lowered without a library's bodies reads of that library: the
 -- rows stand where the library's `CBind`s and impl entries would, for every
--- reader that needs an arity, a dictionary count or an instance.  The program's
--- own binding of the same name wins over a row.
+-- reader that needs an arity, a dictionary count, an instance or an unfolding.
+-- The program's own binding of the same name wins over a row.  `linkedTables`
+-- holds the rows' lookup tables, so a reader that runs once per pass does not
+-- rebuild them; `linkedRowsOf` is the one constructor that builds them.
 public export data LinkedRows = LinkedRows {
   linkedBindings : List LinkedBinding,
   linkedInstances : List LinkedInstance,
-} deriving (Eq, Debug)
+  linkedUnfoldings : List LinkedUnfolding,
+  linkedTables : LinkedTables,
+}
+
+-- The rows' tables: each binding's physical arity and leading dictionary count
+-- by Core name, each linked method entry's value arity by its group key
+-- (`entryArityKey`), and each method's least entry value arity.
+public export data LinkedTables = LinkedTables {
+  ltArities : OrdMap Int,
+  ltDicts : OrdMap Int,
+  ltEntries : OrdMap Int,
+  ltLeast : OrdMap Int,
+}
+
+-- [bindings], [instances] and [unfoldings] as linked rows, with their tables.
+-- A name a later row repeats takes that row's counts.
+export
+linkedRowsOf : List LinkedBinding ->
+  List LinkedInstance ->
+  List LinkedUnfolding ->
+  LinkedRows
+linkedRowsOf bindings instances unfoldings = LinkedRows {
+  linkedBindings = bindings,
+  linkedInstances = instances,
+  linkedUnfoldings = unfoldings,
+  linkedTables = LinkedTables {
+    ltArities =
+      omFromPairs
+        (map ((row : LinkedBinding) => (row.lbName, row.lbArity)) bindings)
+        omEmpty,
+    ltDicts =
+      omFromPairs
+        (map ((row : LinkedBinding) => (row.lbName, row.lbDicts)) bindings)
+        omEmpty,
+    ltEntries = omFromPairs (flatMap linkedEntryRows instances) omEmpty,
+    ltLeast = fold leastLinkedArity omEmpty instances,
+  },
+}
 
 export
 noLinkedRows : LinkedRows
-noLinkedRows = LinkedRows { linkedBindings = [], linkedInstances = [] }
+noLinkedRows = linkedRowsOf [] [] []
+
+-- The table key of an impl group: its method and its instance key, injectively.
+export
+entryArityKey : String -> String -> String
+entryArityKey method key = lenKey method ++ key
+
+-- Each method of a linked instance by its group key, with its value arity.
+linkedEntryRows : LinkedInstance -> List (String, Int)
+linkedEntryRows inst =
+  map
+    ((m : LinkedMethod) => (entryArityKey m.lmMethod inst.liKey, m.lmArity))
+    inst.liMethods
+
+leastLinkedArity : OrdMap Int -> LinkedInstance -> OrdMap Int
+leastLinkedArity acc inst =
+  fold
+    (least (m : LinkedMethod) =>
+      omInsert
+        m.lmMethod
+        (match omLookup m.lmMethod least
+          Some k => min k m.lmArity
+          None => m.lmArity)
+        least)
+    acc
+    inst.liMethods
 
 -- `factInitOrder` is the typechecker's per-module initialisation order
 -- (`ProgramFacts.pfInitOrders`) in lowered Core names: one row per module, in

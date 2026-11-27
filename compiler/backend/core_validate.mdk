@@ -108,7 +108,7 @@ import ir.core_ir.{
   leadingDictParams,
   ifaceMethodArityKey,
   LinkedRows(..),
-  LinkedBinding(..),
+  LinkedTables(..),
 }
 import types.runtime_types.{
   BinderRow(..),
@@ -905,7 +905,7 @@ walkProgram backend (prog@(CProgram groups ctors _ impls mctx facts)) =
       top
       env
       (omFromPairs mctx omEmpty)
-      (dictParamCounts groups (linkedDictCounts facts.factLinked))
+      (dictParamCounts groups facts.factLinked.linkedTables.ltDicts)
       EvFacts {
         efRequires = omFromPairs facts.factRequires omEmpty,
         efSupers = omFromPairs facts.factSupers omEmpty,
@@ -1142,15 +1142,6 @@ dictParamCounts [] acc = acc
 dictParamCounts ((CBind name ((CClause pats _) :: _) _ _) :: rest) acc =
   dictParamCounts rest (omInsert name (leadingDictParams pats) acc)
 dictParamCounts (_ :: rest) acc = dictParamCounts rest acc
-
--- Each linked library function's leading dictionary count, by Core name.
-linkedDictCounts : LinkedRows -> OrdMap Int
-linkedDictCounts linked =
-  omFromPairs
-    (map
-      ((row : LinkedBinding) => (row.lbName, row.lbDicts))
-      linked.linkedBindings)
-    omEmpty
 
 noteEvidence : Ctx -> CallScope -> CExpr -> Walk -> Walk
 noteEvidence (Ctx _ _ env _ dcounts facts binding bound) scope node (Walk seen found bad scalar calls ctxs evs results) =

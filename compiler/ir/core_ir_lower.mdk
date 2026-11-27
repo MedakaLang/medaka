@@ -125,9 +125,11 @@ import ir.core_ir.{
   LinkedBinding(..),
   LinkedInstance(..),
   LinkedMethod(..),
+  LinkedTables(..),
   noLinkedRows,
   withLinkedRows,
   entryValueArity,
+  entryArityKey,
 }
 import frontend.desugar.{mapProg, freshBinderId}
 import types.runtime_types.{
@@ -182,7 +184,6 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   reverseL,
-  lenKey,
   splitOnChar,
   fallthroughName,
 }
@@ -1804,42 +1805,12 @@ export type CallScope = OrdMap (Option Int)
 export
 programArities : CProgram -> ArityEnv
 programArities (CProgram groups ctors _ impls _ facts) =
-  let linked = facts.factLinked
+  let tables = facts.factLinked.linkedTables
   ArityEnv
-    (omFromPairs
-      (map bindArityRow groups)
-      (omFromPairs (map linkedArityRow linked.linkedBindings) omEmpty))
+    (omFromPairs (map bindArityRow groups) tables.ltArities)
     (omFromPairs ctors omEmpty)
-    (omFromPairs
-      (map entryArityRow impls)
-      (omFromPairs (flatMap linkedEntryRows linked.linkedInstances) omEmpty))
-    (leastEntryArities
-      impls
-      (fold leastLinkedArity omEmpty linked.linkedInstances))
-
-linkedArityRow : LinkedBinding -> (String, Int)
-linkedArityRow row = (row.lbName, row.lbArity)
-
--- Each method of a linked instance by its group key (`entryArityKey`), with
--- its value arity.
-linkedEntryRows : LinkedInstance -> List (String, Int)
-linkedEntryRows inst =
-  map
-    ((m : LinkedMethod) => (entryArityKey m.lmMethod inst.liKey, m.lmArity))
-    inst.liMethods
-
-leastLinkedArity : OrdMap Int -> LinkedInstance -> OrdMap Int
-leastLinkedArity acc inst =
-  fold
-    (least (m : LinkedMethod) =>
-      omInsert
-        m.lmMethod
-        (match omLookup m.lmMethod least
-          Some k => min k m.lmArity
-          None => m.lmArity)
-        least)
-    acc
-    inst.liMethods
+    (omFromPairs (map entryArityRow impls) tables.ltEntries)
+    (leastEntryArities impls tables.ltLeast)
 
 bindArityRow : CBind -> (String, Int)
 bindArityRow (CBind name clauses _ _) = (name, clausesArity clauses)
@@ -1853,9 +1824,6 @@ export
 entryArityRow : CImplEntry -> (String, Int)
 entryArityRow ent =
   (entryArityKey (implEntryMethodName ent) (entryKey ent), entryValueArity ent)
-
-entryArityKey : String -> String -> String
-entryArityKey method key = lenKey method ++ key
 
 -- the parameters an entry or binding takes after its leading dictionaries
 valueArity : List Pat -> Int

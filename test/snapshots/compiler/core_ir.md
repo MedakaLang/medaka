@@ -1,5 +1,5 @@
 # META
-source_lines=903
+source_lines=993
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -545,18 +545,108 @@ public export data LinkedInstance = LinkedInstance {
   liMethods : List LinkedMethod,
 } deriving (Eq, Debug)
 
+-- What a call of a trivial definition unfolds to (`core_opt_unfold`).
+public export data Unfolding =
+  -- a literal value: zero parameters
+  | Literal Lit
+  -- the one argument itself
+  | Identity
+  -- the head applied to the arguments, of which there are the arity
+  | Forward Int UnfoldHead
+
+-- A head an unfolding may carry: a name, or a method or constrained-function
+-- occurrence, each as the Core node of that name holds it.
+public export data UnfoldHead =
+  | HeadVar String Addr
+  | HeadMethod String MethodEvidence
+  | HeadDict String (List Route)
+
+-- A definition an unfolding stands for: a top-level binding by its Core name,
+-- an impl entry by its method and its instance's route word.
+public export data UnfoldTarget = TopLevel String | ImplEntry String String
+
+-- A trivial definition of a linked library with its unfolding.
+public export data LinkedUnfolding = LinkedUnfolding {
+  luTarget : UnfoldTarget,
+  luUnfolding : Unfolding,
+}
+
 -- What a program lowered without a library's bodies reads of that library: the
 -- rows stand where the library's `CBind`s and impl entries would, for every
--- reader that needs an arity, a dictionary count or an instance.  The program's
--- own binding of the same name wins over a row.
+-- reader that needs an arity, a dictionary count, an instance or an unfolding.
+-- The program's own binding of the same name wins over a row.  `linkedTables`
+-- holds the rows' lookup tables, so a reader that runs once per pass does not
+-- rebuild them; `linkedRowsOf` is the one constructor that builds them.
 public export data LinkedRows = LinkedRows {
   linkedBindings : List LinkedBinding,
   linkedInstances : List LinkedInstance,
-} deriving (Eq, Debug)
+  linkedUnfoldings : List LinkedUnfolding,
+  linkedTables : LinkedTables,
+}
+
+-- The rows' tables: each binding's physical arity and leading dictionary count
+-- by Core name, each linked method entry's value arity by its group key
+-- (`entryArityKey`), and each method's least entry value arity.
+public export data LinkedTables = LinkedTables {
+  ltArities : OrdMap Int,
+  ltDicts : OrdMap Int,
+  ltEntries : OrdMap Int,
+  ltLeast : OrdMap Int,
+}
+
+-- [bindings], [instances] and [unfoldings] as linked rows, with their tables.
+-- A name a later row repeats takes that row's counts.
+export
+linkedRowsOf : List LinkedBinding ->
+  List LinkedInstance ->
+  List LinkedUnfolding ->
+  LinkedRows
+linkedRowsOf bindings instances unfoldings = LinkedRows {
+  linkedBindings = bindings,
+  linkedInstances = instances,
+  linkedUnfoldings = unfoldings,
+  linkedTables = LinkedTables {
+    ltArities =
+      omFromPairs
+        (map ((row : LinkedBinding) => (row.lbName, row.lbArity)) bindings)
+        omEmpty,
+    ltDicts =
+      omFromPairs
+        (map ((row : LinkedBinding) => (row.lbName, row.lbDicts)) bindings)
+        omEmpty,
+    ltEntries = omFromPairs (flatMap linkedEntryRows instances) omEmpty,
+    ltLeast = fold leastLinkedArity omEmpty instances,
+  },
+}
 
 export
 noLinkedRows : LinkedRows
-noLinkedRows = LinkedRows { linkedBindings = [], linkedInstances = [] }
+noLinkedRows = linkedRowsOf [] [] []
+
+-- The table key of an impl group: its method and its instance key, injectively.
+export
+entryArityKey : String -> String -> String
+entryArityKey method key = lenKey method ++ key
+
+-- Each method of a linked instance by its group key, with its value arity.
+linkedEntryRows : LinkedInstance -> List (String, Int)
+linkedEntryRows inst =
+  map
+    ((m : LinkedMethod) => (entryArityKey m.lmMethod inst.liKey, m.lmArity))
+    inst.liMethods
+
+leastLinkedArity : OrdMap Int -> LinkedInstance -> OrdMap Int
+leastLinkedArity acc inst =
+  fold
+    (least (m : LinkedMethod) =>
+      omInsert
+        m.lmMethod
+        (match omLookup m.lmMethod least
+          Some k => min k m.lmArity
+          None => m.lmArity)
+        least)
+    acc
+    inst.liMethods
 
 -- `factInitOrder` is the typechecker's per-module initialisation order
 -- (`ProgramFacts.pfInitOrders`) in lowered Core names: one row per module, in
@@ -1003,11 +1093,22 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "LinkedInstance" () ((variant "LinkedInstance" (ConNamed (field "liKey" (TyCon "String")) (field "liIface" (TyCon "String")) (field "liSupers" (TyCon "Int")) (field "liRequires" (TyCon "Int")) (field "liSlots" (TyCon "Int")) (field "liMethods" (TyApp (TyCon "List") (TyCon "LinkedMethod")))))) ())
 (DImpl true "Eq" ((TyCon "LinkedInstance")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$a0")) (rf "liIface" (PVar "$der$a1")) (rf "liSupers" (PVar "$der$a2")) (rf "liRequires" (PVar "$der$a3")) (rf "liSlots" (PVar "$der$a4")) (rf "liMethods" (PVar "$der$a5"))) false) (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$b0")) (rf "liIface" (PVar "$der$b1")) (rf "liSupers" (PVar "$der$b2")) (rf "liRequires" (PVar "$der$b3")) (rf "liSlots" (PVar "$der$b4")) (rf "liMethods" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
 (DImpl true "Debug" ((TyCon "LinkedInstance")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$a0")) (rf "liIface" (PVar "$der$a1")) (rf "liSupers" (PVar "$der$a2")) (rf "liRequires" (PVar "$der$a3")) (rf "liSlots" (PVar "$der$a4")) (rf "liMethods" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkedInstance {")) (ELit (LString " liKey = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", liIface = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", liSupers = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", liRequires = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", liSlots = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", liMethods = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
-(DData Public "LinkedRows" () ((variant "LinkedRows" (ConNamed (field "linkedBindings" (TyApp (TyCon "List") (TyCon "LinkedBinding"))) (field "linkedInstances" (TyApp (TyCon "List") (TyCon "LinkedInstance")))))) ())
-(DImpl true "Eq" ((TyCon "LinkedRows")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LinkedRows" ((rf "linkedBindings" (PVar "$der$a0")) (rf "linkedInstances" (PVar "$der$a1"))) false) (PRec "LinkedRows" ((rf "linkedBindings" (PVar "$der$b0")) (rf "linkedInstances" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
-(DImpl true "Debug" ((TyCon "LinkedRows")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LinkedRows" ((rf "linkedBindings" (PVar "$der$a0")) (rf "linkedInstances" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkedRows {")) (ELit (LString " linkedBindings = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", linkedInstances = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
+(DData Public "Unfolding" () ((variant "Literal" (ConPos (TyCon "Lit"))) (variant "Identity" (ConPos)) (variant "Forward" (ConPos (TyCon "Int") (TyCon "UnfoldHead")))) ())
+(DData Public "UnfoldHead" () ((variant "HeadVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "HeadMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "HeadDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))) ())
+(DData Public "UnfoldTarget" () ((variant "TopLevel" (ConPos (TyCon "String"))) (variant "ImplEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DData Public "LinkedUnfolding" () ((variant "LinkedUnfolding" (ConNamed (field "luTarget" (TyCon "UnfoldTarget")) (field "luUnfolding" (TyCon "Unfolding"))))) ())
+(DData Public "LinkedRows" () ((variant "LinkedRows" (ConNamed (field "linkedBindings" (TyApp (TyCon "List") (TyCon "LinkedBinding"))) (field "linkedInstances" (TyApp (TyCon "List") (TyCon "LinkedInstance"))) (field "linkedUnfoldings" (TyApp (TyCon "List") (TyCon "LinkedUnfolding"))) (field "linkedTables" (TyCon "LinkedTables"))))) ())
+(DData Public "LinkedTables" () ((variant "LinkedTables" (ConNamed (field "ltArities" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltDicts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltEntries" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltLeast" (TyApp (TyCon "OrdMap") (TyCon "Int")))))) ())
+(DTypeSig true "linkedRowsOf" (TyFun (TyApp (TyCon "List") (TyCon "LinkedBinding")) (TyFun (TyApp (TyCon "List") (TyCon "LinkedInstance")) (TyFun (TyApp (TyCon "List") (TyCon "LinkedUnfolding")) (TyCon "LinkedRows")))))
+(DFunDef false "linkedRowsOf" ((PVar "bindings") (PVar "instances") (PVar "unfoldings")) (ERecordCreate "LinkedRows" ((fa "linkedBindings" (EVar "bindings")) (fa "linkedInstances" (EVar "instances")) (fa "linkedUnfoldings" (EVar "unfoldings")) (fa "linkedTables" (ERecordCreate "LinkedTables" ((fa "ltArities" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "LinkedBinding")) (ETuple (EFieldAccess (EVar "row") "lbName") (EFieldAccess (EVar "row") "lbArity"))))) (EVar "bindings"))) (EVar "omEmpty"))) (fa "ltDicts" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "LinkedBinding")) (ETuple (EFieldAccess (EVar "row") "lbName") (EFieldAccess (EVar "row") "lbDicts"))))) (EVar "bindings"))) (EVar "omEmpty"))) (fa "ltEntries" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (EVar "linkedEntryRows")) (EVar "instances"))) (EVar "omEmpty"))) (fa "ltLeast" (EApp (EApp (EApp (EVar "fold") (EVar "leastLinkedArity")) (EVar "omEmpty")) (EVar "instances")))))))))
 (DTypeSig true "noLinkedRows" (TyCon "LinkedRows"))
-(DFunDef false "noLinkedRows" () (ERecordCreate "LinkedRows" ((fa "linkedBindings" (EListLit)) (fa "linkedInstances" (EListLit)))))
+(DFunDef false "noLinkedRows" () (EApp (EApp (EApp (EVar "linkedRowsOf") (EListLit)) (EListLit)) (EListLit)))
+(DTypeSig true "entryArityKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "entryArityKey" ((PVar "method") (PVar "key")) (EBinOp "++" (EApp (EVar "lenKey") (EVar "method")) (EVar "key")))
+(DTypeSig false "linkedEntryRows" (TyFun (TyCon "LinkedInstance") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
+(DFunDef false "linkedEntryRows" ((PVar "inst")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "LinkedMethod")) (ETuple (EApp (EApp (EVar "entryArityKey") (EFieldAccess (EVar "m") "lmMethod")) (EFieldAccess (EVar "inst") "liKey")) (EFieldAccess (EVar "m") "lmArity"))))) (EFieldAccess (EVar "inst") "liMethods")))
+(DTypeSig false "leastLinkedArity" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "LinkedInstance") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
+(DFunDef false "leastLinkedArity" ((PVar "acc") (PVar "inst")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "least") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "LinkedMethod")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "lmMethod")) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmMethod")) (EVar "least")) (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "min") (EVar "k")) (EFieldAccess (EVar "m") "lmArity"))) (arm (PCon "None") () (EFieldAccess (EVar "m") "lmArity")))) (EVar "least"))))) (EVar "acc")) (EFieldAccess (EVar "inst") "liMethods")))
 (DData Public "DeclFacts" () ((variant "DeclFacts" (ConNamed (field "factSymbolOrigins" (TyApp (TyCon "Option") (TyCon "CoreSymbolOrigins"))) (field "factInitOrder" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "factManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "factRequires" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "factSupers" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "factBinders" (TyApp (TyCon "List") (TyCon "BinderRow"))) (field "factMethodResults" (TyApp (TyCon "List") (TyCon "MethodResultFact"))) (field "factEntryOutcome" (TyApp (TyCon "Option") (TyCon "EntryFact"))) (field "factExterns" (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact"))) (field "factLinked" (TyCon "LinkedRows"))))) ())
 (DTypeSig true "noDeclFacts" (TyCon "DeclFacts"))
 (DFunDef false "noDeclFacts" () (ERecordCreate "DeclFacts" ((fa "factSymbolOrigins" (EVar "None")) (fa "factInitOrder" (EVar "None")) (fa "factRequires" (EListLit)) (fa "factSupers" (EListLit)) (fa "factBinders" (EListLit)) (fa "factMethodResults" (EListLit)) (fa "factEntryOutcome" (EVar "None")) (fa "factExterns" (EVar "omEmpty")) (fa "factManifests" (EListLit)) (fa "factLinked" (EVar "noLinkedRows")))))
@@ -1216,11 +1317,22 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "LinkedInstance" () ((variant "LinkedInstance" (ConNamed (field "liKey" (TyCon "String")) (field "liIface" (TyCon "String")) (field "liSupers" (TyCon "Int")) (field "liRequires" (TyCon "Int")) (field "liSlots" (TyCon "Int")) (field "liMethods" (TyApp (TyCon "List") (TyCon "LinkedMethod")))))) ())
 (DImpl true "Eq" ((TyCon "LinkedInstance")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$a0")) (rf "liIface" (PVar "$der$a1")) (rf "liSupers" (PVar "$der$a2")) (rf "liRequires" (PVar "$der$a3")) (rf "liSlots" (PVar "$der$a4")) (rf "liMethods" (PVar "$der$a5"))) false) (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$b0")) (rf "liIface" (PVar "$der$b1")) (rf "liSupers" (PVar "$der$b2")) (rf "liRequires" (PVar "$der$b3")) (rf "liSlots" (PVar "$der$b4")) (rf "liMethods" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
 (DImpl true "Debug" ((TyCon "LinkedInstance")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$a0")) (rf "liIface" (PVar "$der$a1")) (rf "liSupers" (PVar "$der$a2")) (rf "liRequires" (PVar "$der$a3")) (rf "liSlots" (PVar "$der$a4")) (rf "liMethods" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkedInstance {")) (ELit (LString " liKey = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", liIface = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", liSupers = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", liRequires = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", liSlots = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", liMethods = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
-(DData Public "LinkedRows" () ((variant "LinkedRows" (ConNamed (field "linkedBindings" (TyApp (TyCon "List") (TyCon "LinkedBinding"))) (field "linkedInstances" (TyApp (TyCon "List") (TyCon "LinkedInstance")))))) ())
-(DImpl true "Eq" ((TyCon "LinkedRows")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LinkedRows" ((rf "linkedBindings" (PVar "$der$a0")) (rf "linkedInstances" (PVar "$der$a1"))) false) (PRec "LinkedRows" ((rf "linkedBindings" (PVar "$der$b0")) (rf "linkedInstances" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
-(DImpl true "Debug" ((TyCon "LinkedRows")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LinkedRows" ((rf "linkedBindings" (PVar "$der$a0")) (rf "linkedInstances" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkedRows {")) (ELit (LString " linkedBindings = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", linkedInstances = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
+(DData Public "Unfolding" () ((variant "Literal" (ConPos (TyCon "Lit"))) (variant "Identity" (ConPos)) (variant "Forward" (ConPos (TyCon "Int") (TyCon "UnfoldHead")))) ())
+(DData Public "UnfoldHead" () ((variant "HeadVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "HeadMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "HeadDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))) ())
+(DData Public "UnfoldTarget" () ((variant "TopLevel" (ConPos (TyCon "String"))) (variant "ImplEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DData Public "LinkedUnfolding" () ((variant "LinkedUnfolding" (ConNamed (field "luTarget" (TyCon "UnfoldTarget")) (field "luUnfolding" (TyCon "Unfolding"))))) ())
+(DData Public "LinkedRows" () ((variant "LinkedRows" (ConNamed (field "linkedBindings" (TyApp (TyCon "List") (TyCon "LinkedBinding"))) (field "linkedInstances" (TyApp (TyCon "List") (TyCon "LinkedInstance"))) (field "linkedUnfoldings" (TyApp (TyCon "List") (TyCon "LinkedUnfolding"))) (field "linkedTables" (TyCon "LinkedTables"))))) ())
+(DData Public "LinkedTables" () ((variant "LinkedTables" (ConNamed (field "ltArities" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltDicts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltEntries" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltLeast" (TyApp (TyCon "OrdMap") (TyCon "Int")))))) ())
+(DTypeSig true "linkedRowsOf" (TyFun (TyApp (TyCon "List") (TyCon "LinkedBinding")) (TyFun (TyApp (TyCon "List") (TyCon "LinkedInstance")) (TyFun (TyApp (TyCon "List") (TyCon "LinkedUnfolding")) (TyCon "LinkedRows")))))
+(DFunDef false "linkedRowsOf" ((PVar "bindings") (PVar "instances") (PVar "unfoldings")) (ERecordCreate "LinkedRows" ((fa "linkedBindings" (EVar "bindings")) (fa "linkedInstances" (EVar "instances")) (fa "linkedUnfoldings" (EVar "unfoldings")) (fa "linkedTables" (ERecordCreate "LinkedTables" ((fa "ltArities" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "LinkedBinding")) (ETuple (EFieldAccess (EVar "row") "lbName") (EFieldAccess (EVar "row") "lbArity"))))) (EVar "bindings"))) (EVar "omEmpty"))) (fa "ltDicts" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "LinkedBinding")) (ETuple (EFieldAccess (EVar "row") "lbName") (EFieldAccess (EVar "row") "lbDicts"))))) (EVar "bindings"))) (EVar "omEmpty"))) (fa "ltEntries" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (EVar "linkedEntryRows")) (EVar "instances"))) (EVar "omEmpty"))) (fa "ltLeast" (EApp (EApp (EApp (EMethodRef "fold") (EVar "leastLinkedArity")) (EVar "omEmpty")) (EVar "instances")))))))))
 (DTypeSig true "noLinkedRows" (TyCon "LinkedRows"))
-(DFunDef false "noLinkedRows" () (ERecordCreate "LinkedRows" ((fa "linkedBindings" (EListLit)) (fa "linkedInstances" (EListLit)))))
+(DFunDef false "noLinkedRows" () (EApp (EApp (EApp (EVar "linkedRowsOf") (EListLit)) (EListLit)) (EListLit)))
+(DTypeSig true "entryArityKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "entryArityKey" ((PVar "method") (PVar "key")) (EBinOp "++" (EApp (EVar "lenKey") (EVar "method")) (EVar "key")))
+(DTypeSig false "linkedEntryRows" (TyFun (TyCon "LinkedInstance") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
+(DFunDef false "linkedEntryRows" ((PVar "inst")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "LinkedMethod")) (ETuple (EApp (EApp (EVar "entryArityKey") (EFieldAccess (EVar "m") "lmMethod")) (EFieldAccess (EVar "inst") "liKey")) (EFieldAccess (EVar "m") "lmArity"))))) (EFieldAccess (EVar "inst") "liMethods")))
+(DTypeSig false "leastLinkedArity" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "LinkedInstance") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
+(DFunDef false "leastLinkedArity" ((PVar "acc") (PVar "inst")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "least") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "LinkedMethod")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "lmMethod")) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmMethod")) (EVar "least")) (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EMethodRef "min") (EVar "k")) (EFieldAccess (EVar "m") "lmArity"))) (arm (PCon "None") () (EFieldAccess (EVar "m") "lmArity")))) (EVar "least"))))) (EVar "acc")) (EFieldAccess (EVar "inst") "liMethods")))
 (DData Public "DeclFacts" () ((variant "DeclFacts" (ConNamed (field "factSymbolOrigins" (TyApp (TyCon "Option") (TyCon "CoreSymbolOrigins"))) (field "factInitOrder" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "factManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "factRequires" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "factSupers" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "factBinders" (TyApp (TyCon "List") (TyCon "BinderRow"))) (field "factMethodResults" (TyApp (TyCon "List") (TyCon "MethodResultFact"))) (field "factEntryOutcome" (TyApp (TyCon "Option") (TyCon "EntryFact"))) (field "factExterns" (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact"))) (field "factLinked" (TyCon "LinkedRows"))))) ())
 (DTypeSig true "noDeclFacts" (TyCon "DeclFacts"))
 (DFunDef false "noDeclFacts" () (ERecordCreate "DeclFacts" ((fa "factSymbolOrigins" (EVar "None")) (fa "factInitOrder" (EVar "None")) (fa "factRequires" (EListLit)) (fa "factSupers" (EListLit)) (fa "factBinders" (EListLit)) (fa "factMethodResults" (EListLit)) (fa "factEntryOutcome" (EVar "None")) (fa "factExterns" (EVar "omEmpty")) (fa "factManifests" (EListLit)) (fa "factLinked" (EVar "noLinkedRows")))))

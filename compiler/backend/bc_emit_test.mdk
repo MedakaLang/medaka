@@ -31,9 +31,10 @@ import ir.core_ir_lower.{lowerProgramEmitWith, lowerProgramEmitLinked}
 import ir.core_ir.{
   CProgram(..), CBind(..), CExpr(..), CStmt(..), MethodEvidence, CallSite(..),
   CallMode(..), siteSentinelName, CClause(..), entryKey, entryMethod,
-  LinkedRows(..), LinkedBinding(..), LinkedInstance(..), LinkedMethod(..)
+  LinkedRows, LinkedBinding(..), LinkedInstance(..), LinkedMethod(..),
+  LinkedUnfolding(..), UnfoldTarget(..), Unfolding(..), linkedRowsOf
 }
-import ir.core_walk.{rewriteProgram}
+import ir.core_walk.{rewriteProgram, foldExpr}
 import string.{join, contains}
 import list.{sort}
 import map as M
@@ -1686,12 +1687,9 @@ greeting = "hi"
 libraryRows : LinkedRows
 libraryRows =
   let shoutMethods = [LinkedMethod "shout" 1, LinkedMethod "loud" 1]
-  LinkedRows {
-    linkedBindings = [
-      LinkedBinding "say" "sample" 2 1,
-      LinkedBinding "greeting" "sample" 0 0,
-    ],
-    linkedInstances = [
+  linkedRowsOf
+    [LinkedBinding "say" "sample" 2 1, LinkedBinding "greeting" "sample" 0 0]
+    [
       LinkedInstance "sample::Shout|Int|" "sample::Shout" 0 0 2 shoutMethods,
       LinkedInstance
         "sample::Shout|(List a)|"
@@ -1703,8 +1701,8 @@ libraryRows =
       LinkedInstance "sample::Combine|Int|" "sample::Combine" 0 0 1 [
         LinkedMethod "combine" 2,
       ],
-    ],
-  }
+    ]
+    []
 
 libraryBody : Decl -> Bool
 libraryBody (DAttrib _ d) = libraryBody d
@@ -1807,3 +1805,98 @@ test "a linked library value is read through a global import" =
   withLinkedObject
     "main = greeting\n"
     (hasReference (GlobalImport "sample" "greeting"))
+
+-- A prelude whose `fromInt` at Int is a library body: an integer literal lowers
+-- to a `fromInt` call at `core::Num|Int|`, which becomes the literal again only
+-- through that entry's unfolding.
+numPrelude : String
+numPrelude =
+  """
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+"""
+
+-- The package rows of `numPrelude`: its one instance, and [unfoldings].
+numRows : List LinkedUnfolding -> LinkedRows
+numRows unfoldings =
+  linkedRowsOf
+    []
+    [
+      LinkedInstance "core::Num|Int|" "core::Num" 0 0 1 [
+        LinkedMethod "fromInt" 1,
+      ],
+    ]
+    unfoldings
+
+fromIntUnfolding : LinkedUnfolding
+fromIntUnfolding =
+  LinkedUnfolding (ImplEntry "fromInt" "core::Num|Int|") Identity
+
+isImpl : Decl -> Bool
+isImpl (DImpl { ... }) = True
+isImpl _ = False
+
+-- [user] over `numPrelude`, lowered against [rows] with the prelude's impl
+-- dropped.
+numProgram : LinkedRows -> String -> CProgram
+numProgram rows user =
+  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
+    (parse numPrelude)) (
+    "sample",
+    desugar (parse user),
+  )
+  lowerProgramEmitLinked
+    rows
+    defaultPassConfig
+    { facts | pfInitOrders = None }
+    (filter (d => not (isImpl d)) decls)
+
+-- The `fromInt` calls left in [cp]'s top-level bindings.
+fromIntCalls : CProgram -> Int
+fromIntCalls (CProgram binds _ _ _ _ _) =
+  sum
+    (map
+      ((CBind _ clauses _ _) =>
+        sum
+          (map
+            ((CClause _ body) =>
+              foldExpr
+                (n e => match e
+                  CMethod "fromInt" _ => n + 1
+                  _ => n)
+                0
+                body)
+            clauses))
+      binds)
+
+negativeLiteral : String
+negativeLiteral = "main : Int\nmain = -1\n"
+
+numericLoop : String
+numericLoop =
+  """
+loop : Int -> Int -> Int
+loop i acc = if i == 0 then acc else loop (i - 1) (acc + 2)
+main : Int
+main = loop 3 0
+"""
+
+test "a linked library's unfolding folds a negative literal, which emits" =
+  let cp = numProgram (numRows [fromIntUnfolding]) negativeLiteral
+  expectAll [expectEqual 0 (fromIntCalls cp), expectOk (linkedEmit cp)]
+
+test "without a linked library's unfolding a negative literal has no scalar evidence" =
+  expectErrContains
+    "unary operation has no scalar representation evidence"
+    (linkedEmit (numProgram (numRows []) negativeLiteral))
+
+test "a linked library's unfolding folds every literal of a numeric loop" =
+  let cp = numProgram (numRows [fromIntUnfolding]) numericLoop
+  let bare = numProgram (numRows []) numericLoop
+  expectAll [
+    expectEqual 0 (fromIntCalls cp),
+    expectOk (linkedEmit cp),
+    expectSatisfies "keeps a fromInt call" (> 0) (fromIntCalls bare),
+  ]
