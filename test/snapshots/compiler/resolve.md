@@ -1,5 +1,5 @@
 # META
-source_lines=6771
+source_lines=6791
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -4866,6 +4866,26 @@ openWalk runtimeDecls preludeDecls = ResolveWalk {
   rwPrelude = preludeDecls,
 }
 
+-- `openWalk` with the prelude memo key [key] set: a drive handed the value this
+-- walk produces serves and records the prelude's check under that key.
+export
+keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
+keyedWalk runtimeDecls preludeDecls key =
+  { openWalk runtimeDecls preludeDecls | rwPreludeKey = Some key }
+
+-- The module id of a single file that belongs to no loaded module: the flat
+-- entry of a one-file check, its binders stamped under no module.
+export
+userModuleId : String
+userModuleId = "__user__"
+
+-- [errs] one per line, or [clean ()] when resolve found none: the report of a
+-- single-file check, which typechecks only a program resolve accepted.
+export
+resolveErrorsReport : List ResError -> (Unit -> String) -> String
+resolveErrorsReport [] clean = clean ()
+resolveErrorsReport errs _ = joinNl (map ppResError errs)
+
 -- [prog] as a single file named [name], under the internal-extern guard
 -- [walk] gives that name (`resolveProgramG2`'s resolve).
 export
@@ -7894,6 +7914,13 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DData Abstract "ResolvedProgram" () ((variant "ResolvedProgram" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResolvedModule"))))) ())
 (DTypeSig true "openWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolveWalk"))))
 (DFunDef false "openWalk" ((PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "runtimeDecls")) (fa "rwPrelude" (EVar "preludeDecls")))))
+(DTypeSig true "keyedWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "ResolveWalk")))))
+(DFunDef false "keyedWalk" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "key")) (ERecordUpdate (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "preludeDecls")) ((fa "rwPreludeKey" (EApp (EVar "Some") (EVar "key"))))))
+(DTypeSig true "userModuleId" (TyCon "String"))
+(DFunDef false "userModuleId" () (ELit (LString "__user__")))
+(DTypeSig true "resolveErrorsReport" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyFun (TyFun (TyCon "Unit") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "resolveErrorsReport" ((PList) (PVar "clean")) (EApp (EVar "clean") (ELit LUnit)))
+(DFunDef false "resolveErrorsReport" ((PVar "errs") PWild) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "ppResError")) (EVar "errs"))))
 (DTypeSig true "resolveFile" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
 (DFunDef false "resolveFile" ((PVar "walk") (PVar "name") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EApp (EVar "internalGuardFor") (EVar "trusted"))) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "name")) (EVar "prog")))))))
 (DTypeSig true "resolveGraph" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))
@@ -9488,6 +9515,13 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DData Abstract "ResolvedProgram" () ((variant "ResolvedProgram" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResolvedModule"))))) ())
 (DTypeSig true "openWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolveWalk"))))
 (DFunDef false "openWalk" ((PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "runtimeDecls")) (fa "rwPrelude" (EVar "preludeDecls")))))
+(DTypeSig true "keyedWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "ResolveWalk")))))
+(DFunDef false "keyedWalk" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "key")) (ERecordUpdate (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "preludeDecls")) ((fa "rwPreludeKey" (EApp (EVar "Some") (EVar "key"))))))
+(DTypeSig true "userModuleId" (TyCon "String"))
+(DFunDef false "userModuleId" () (ELit (LString "__user__")))
+(DTypeSig true "resolveErrorsReport" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyFun (TyFun (TyCon "Unit") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "resolveErrorsReport" ((PList) (PVar "clean")) (EApp (EVar "clean") (ELit LUnit)))
+(DFunDef false "resolveErrorsReport" ((PVar "errs") PWild) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "ppResError")) (EVar "errs"))))
 (DTypeSig true "resolveFile" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
 (DFunDef false "resolveFile" ((PVar "walk") (PVar "name") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EApp (EVar "internalGuardFor") (EVar "trusted"))) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "name")) (EVar "prog")))))))
 (DTypeSig true "resolveGraph" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))

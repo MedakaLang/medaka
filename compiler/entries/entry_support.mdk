@@ -44,6 +44,7 @@ import ir.core_ir_lower.{
 import frontend.desugar.{desugar, desugarIn}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.resolve.{
+  userModuleId,
   ResolvedProgram,
   openWalk,
   resolveFile,
@@ -92,11 +93,12 @@ import driver.diagnostics.{
   FrontPolicy(..),
   ChainSteps(..),
   FrontProgram(..),
+  frontNamedFile,
   chainKeyOf,
   emitDiagExitCode,
   emitGateDiags,
   frontEnd,
-  frontResolveWalk,
+  internalFrontWalk,
   siblingPairsOf,
   siblingPairsAt,
   siblingTargetEnv,
@@ -248,7 +250,7 @@ askResolved : EmitAsk -> List (String, List Decl) -> ResolvedProgram
 askResolved ask modsD = match (ask.askFront, ask.askPreludeSrcs)
   (EmitResolved resolved, _) => resolved
   (EmitJson _ _, (rsrc, csrc)) =>
-    resolveGraph (frontResolveWalk True [] ask.askSibling rsrc csrc) modsD
+    resolveGraph (internalFrontWalk ask.askSibling rsrc csrc) modsD
 
 -- What an emit is handed beside its graph: the prelude sources the graph's
 -- prelude decls were desugared from, how its front end is reached, and the
@@ -314,6 +316,11 @@ export
 desugarPair : (String, List Decl) -> (String, List Decl)
 desugarPair (mid, p) = (mid, desugarIn mid p)
 
+-- [mods] without their paths, each desugared.
+desugaredWithoutPaths : List (String, String, List Decl) ->
+  List (String, List Decl)
+desugaredWithoutPaths mods = map (dropPathTriple >> desugarPair) mods
+
 -- [entry]'s module graph parsed with real spans, as `medaka run` loads it.  An
 -- interpreter oracle needs them: the import frame tells a synthesized alias
 -- method import from a written one by its location (`writtenImportsOf`), and
@@ -364,7 +371,7 @@ driveModulesGo runEmit runtimeP coreP entry roots =
               mods
               (desugaredPrelude rsrc)
               (desugaredPrelude csrc)
-              (map (dropPathTriple >> desugarPair) mods)
+              (desugaredWithoutPaths mods)
       -- `medaka build` asked for its front-end gate, whose verdict is final and
       -- whose graph is the one elaborated (`driver/front_gate.mdk`).
       (Some allowInternal, None) =>
@@ -395,15 +402,13 @@ driveModulesGo runEmit runtimeP coreP entry roots =
         Ok mods =>
           let runtimeD = desugaredPrelude rsrc
           let coreD = desugaredPrelude csrc
-          let modsD = map (dropPathTriple >> desugarPair) mods
+          let modsD = desugaredWithoutPaths mods
           emitLoaded
             runEmit
             (rsrc, csrc)
             (sibling =>
               EmitResolved
-                (resolveGraph
-                  (frontResolveWalk True [] sibling rsrc csrc)
-                  modsD))
+                (resolveGraph (internalFrontWalk sibling rsrc csrc) modsD))
             coreP
             entry
             roots
@@ -762,7 +767,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
     }
     EmitJson _ front =>
       let program = match modsWithPath
-        [(mid, path, raw)] => FrontNamedFile mid mid (mid, path, raw)
+        [m] => frontNamedFile m
         _ => FrontGraph modsWithPath modules
       frontEnd
         (cliStdlibExports front.jfStdlibDir)
@@ -894,7 +899,7 @@ evalTypedString runtimeDecls preludeDecls userDecls =
   let (elaborated, facts) =
     elaborateOneFacts
       defaultDriveInputs
-      (resolveFile (openWalk runtimeDecls livePrelude) "__user__" userDecls)
+      (resolveFile (openWalk runtimeDecls livePrelude) userModuleId userDecls)
   evalOneOutputFacts facts [] ("__main__", elaborated)
 
 -- DICT-PASSING path: routes through the 1-module case of the multi-module path
@@ -909,7 +914,7 @@ evalDictString runtimeDecls preludeDecls userDecls =
   let (elaborated, facts) =
     elaborateOneFacts
       defaultDriveInputs
-      (resolveFile (openWalk runtimeDecls livePrelude) "__user__" userDecls)
+      (resolveFile (openWalk runtimeDecls livePrelude) userModuleId userDecls)
   evalOneOutputFacts facts [] ("__main__", elaborated)
 
 -- ── batch drivers ────────────────────────────────────────────────────────────

@@ -2840,6 +2840,38 @@ export value = 9
             ("second definition", expectEqual expected (resultTo 11 objs)),
           ])
 
+-- The modules of the two hover tests below: an interface with a method `pick`,
+-- an entry and a dependency that write `pick` bare after `import method.{AliasPick}`
+-- (which binds the interface, not the method), and an entry that imports that
+-- dependency.
+aliasPickModule : String
+aliasPickModule =
+  """export interface AliasPick a where
+  pick : Int -> a -> Int
+impl AliasPick String where
+  pick n _ = n
+"""
+
+pickingMain : String
+pickingMain = """import method.{AliasPick}
+main : Int
+main = pick 1 "x"
+"""
+
+pickingDep : String
+pickingDep =
+  """import method.{AliasPick}
+export h : Int -> Int
+h n = pick n "x"
+"""
+
+importingMain : String
+importingMain = """import dep.{h}
+main : Int
+main = h 3
+u = h
+"""
+
 -- A hover on a project whose entry writes a bare method its import does not
 -- bind (`import m.{I}` binds the interface, not `pick`): resolve rejects the
 -- entry, the hover's drive reports the name instead of aborting, and the server
@@ -2847,29 +2879,14 @@ export value = 9
 test "hover in a module resolve rejected answers and the server survives" = withScratchDir
   (dir => match layOut dir [
     ("medaka.toml", "[project]\nname = \"hoverreject\"\n"),
-    (
-      "method.mdk",
-      """export interface AliasPick a where
-  pick : Int -> a -> Int
-impl AliasPick String where
-  pick n _ = n
-""",
-    ),
-    ("main.mdk", """import method.{AliasPick}
-main : Int
-main = pick 1 "x"
-"""),
+    ("method.mdk", aliasPickModule),
+    ("main.mdk", pickingMain),
   ]
     Err e => fail e
     Ok _ =>
       let main = stringConcat ["file://", dir, "/main.mdk"]
       let (errors, out) = drive [
-        didOpenMsg
-          main
-          """import method.{AliasPick}
-main : Int
-main = pick 1 "x"
-""",
+        didOpenMsg main pickingMain,
         rpc 2 "textDocument/hover" (posParams main 2 7),
         rpc 3 "shutdown" (jObject []),
         bye,
@@ -2894,36 +2911,15 @@ main = pick 1 "x"
 test "hover in a clean module over a resolve-rejected dependency answers and the server survives" = withScratchDir
   (dir => match layOut dir [
     ("medaka.toml", "[project]\nname = \"hoverimporter\"\n"),
-    (
-      "method.mdk",
-      """export interface AliasPick a where
-  pick : Int -> a -> Int
-impl AliasPick String where
-  pick n _ = n
-""",
-    ),
-    (
-      "dep.mdk",
-      """import method.{AliasPick}
-export h : Int -> Int
-h n = pick n "x"
-""",
-    ),
-    ("main.mdk", """import dep.{h}
-main : Int
-main = h 3
-u = h
-"""),
+    ("method.mdk", aliasPickModule),
+    ("dep.mdk", pickingDep),
+    ("main.mdk", importingMain),
   ]
     Err e => fail e
     Ok _ =>
       let main = stringConcat ["file://", dir, "/main.mdk"]
       let (errors, out) = drive [
-        didOpenMsg main """import dep.{h}
-main : Int
-main = h 3
-u = h
-""",
+        didOpenMsg main importingMain,
         rpc 2 "textDocument/hover" (posParams main 3 0),
         rpc 3 "shutdown" (jObject []),
         bye,

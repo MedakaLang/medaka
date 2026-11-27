@@ -25,7 +25,7 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 import backend.extern_catalog.{RuntimeExternDomain(..), runtimeDomain}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{externDecls, Decl, Lit(..), BinderId(..), noDeclLoc}
-import frontend.resolve.{openWalk, resolveFile}
+import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.typecheck.{
@@ -159,7 +159,7 @@ runEmit config runtimeDecls preludeDecls userDecls =
       defaultDriveInputs
       False
       None
-      (resolveFile (openWalk runtimeDecls livePrelude) "__user__" userDecls)
+      (resolveFile (openWalk runtimeDecls livePrelude) userModuleId userDecls)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence

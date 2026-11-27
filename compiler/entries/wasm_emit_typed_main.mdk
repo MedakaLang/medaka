@@ -45,7 +45,7 @@ import frontend.ast.{
 }
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.resolve.{openWalk, resolveFile}
+import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{
@@ -211,7 +211,7 @@ typedElaboratedFacts runtimeDecls preludeDecls userDecls =
       defaultDriveInputs
       False
       None
-      (resolveFile (openWalk runtimeDecls livePrelude) "__user__" userDecls)
+      (resolveFile (openWalk runtimeDecls livePrelude) userModuleId userDecls)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence

@@ -4862,6 +4862,26 @@ openWalk runtimeDecls preludeDecls = ResolveWalk {
   rwPrelude = preludeDecls,
 }
 
+-- `openWalk` with the prelude memo key [key] set: a drive handed the value this
+-- walk produces serves and records the prelude's check under that key.
+export
+keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
+keyedWalk runtimeDecls preludeDecls key =
+  { openWalk runtimeDecls preludeDecls | rwPreludeKey = Some key }
+
+-- The module id of a single file that belongs to no loaded module: the flat
+-- entry of a one-file check, its binders stamped under no module.
+export
+userModuleId : String
+userModuleId = "__user__"
+
+-- [errs] one per line, or [clean ()] when resolve found none: the report of a
+-- single-file check, which typechecks only a program resolve accepted.
+export
+resolveErrorsReport : List ResError -> (Unit -> String) -> String
+resolveErrorsReport [] clean = clean ()
+resolveErrorsReport errs _ = joinNl (map ppResError errs)
+
 -- [prog] as a single file named [name], under the internal-extern guard
 -- [walk] gives that name (`resolveProgramG2`'s resolve).
 export

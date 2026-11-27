@@ -302,19 +302,19 @@ see: they read `EVar` today and will read `ERef`.
 
 ### 5.3 Every front door
 
-Every door that reaches the typechecker, with the producer that makes the `ResolvedProgram` its drive takes. `frontResolveWalk` (`driver/diagnostics.mdk`) builds the walk; `openWalk` is the no-guard walk.
+Every door that reaches the typechecker, with the producer that makes the `ResolvedProgram` its drive takes. `internalFrontWalk` and `guardedFrontWalk` (`driver/diagnostics.mdk`) build the walk; `openWalk` is the no-guard walk and `keyedWalk` the same with a prelude key.
 
 | door | driver | resolve |
 |---|---|---|
 | `check`, `run`, `check-policy`, the LSP and `check --json` faces | `frontEnd`, `driver/diagnostics.mdk` | `resolveFile` (one file) or `resolveGraph`; the `DriveUnblocked` policy resolves per module through the pass cache (`resolveModuleIn`, `assembleResolved`) and drives `restrictResolved` of the modules a rejection does not block |
 | `build`'s gate, the VM package harness | `frontGate`, `driver/front_gate.mdk`; `runVmPackage` | `gateResolve` (`resolveFile` or `resolveGraph`); the value is `FrontGraph.fgResolved`, handed to the child as `ResolvedByGate` |
 | the test engines' emitter child | `runEmitAsked`, `driveModulesGo`, `entries/entry_support.mdk` | gated: the gate's value (`ResolvedByGate`). Ungated: `resolveGraph` once, and the child refuses nothing (the parent gave the verdict) |
-| `test`, exempt modules | `singleFileGateParts`'s exempt arm and `exemptResolve`, `tools/test_cmd.mdk` | the single-file arm resolves with `resolveProgramG2` (no walk); `exemptResolve` resolves the graph with `resolveGraph` over `frontResolveWalk True []`; `exemptGateFail` refuses on resolve's errors |
+| `test`, exempt modules | `singleFileGateParts`'s exempt arm and `exemptResolve`, `tools/test_cmd.mdk` | the single-file arm resolves with `resolveProgramG2` (no walk); `exemptResolve` resolves the graph with `resolveGraph` over `internalFrontWalk`; `exemptGateFail` refuses on resolve's errors |
 | `test`, the single-file gate's drive | `singlePairDrive`, `tools/test_cmd.mdk` | the gate's `FrontNamedFile` value, driven under the loader's module id; a target that is the prelude is resolved again against an empty prelude |
 | `test`, the doctest phase | `examplesResolved`, `singleExamplesResolved`, `tools/test_cmd.mdk`; synth bindings by `buildSynthDecls`, `tools/doctest.mdk` | resolving the injected tree once; the value serves the examples' verdict and the interpreter's drive of that tree (`forceInjected`, `runChosen`'s `DtSingle`). When an example is rejected the drive resolves the judged tree itself |
 | LSP project hover miss | `projectEntryAnalysisOr`, `driver/diagnostics.mdk` | `servedResolve`, through the pass cache the publish filled |
-| LSP single-document hover miss | `docEnv`, `tools/lsp.mdk` | `resolveFile` over `frontResolveWalk` |
-| the playground | `queryResult`, `doEmit`, `entries/playground_main.mdk` | `resolveFile` / `resolveGraph` over `frontResolveWalk` |
+| LSP single-document hover miss | `docEnv`, `tools/lsp.mdk` | `resolveFile` over `internalFrontWalk` |
+| the playground | `queryResult`, `doEmit`, `entries/playground_main.mdk` | `resolveFile` / `resolveGraph` over `internalFrontWalk` |
 | `interface write` | `elaborateCore`, `tools/interface_cmd.mdk` | a value with no module, over `openWalk` |
 | the REPL | `runPipeline`, `tools/repl.mdk` | a producer over `openWalk` |
 | `medaka snapshot` | `workerRender` → `workerStages`, `tools/snapshot.mdk` | each of the four sections resolves its own tree over `openWalk`; the sections render no resolve output |

@@ -6,7 +6,7 @@ import frontend.ast.{Loc(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import frontend.resolve.{
-  ResolveWalk(..), openWalk, resolveFile, resolveGraph, resolvedErrorsByModule,
+  keyedWalk, openWalk, resolveFile, resolveGraph, resolvedErrorsByModule,
   resErrorCode
 }
 import types.typecheck.{
@@ -539,9 +539,7 @@ keyedModuleErrors key sources =
       "effect-bindings-supplier-tag:\{key}"
       [Some "provider-v1", Some "relay-v1", None]
       (resolveGraph
-        { openWalk [] (desugar (parseLocated effectPrelude)) |
-          rwPreludeKey = Some (1812, 1813),
-        }
+        (keyedWalk [] (desugar (parseLocated effectPrelude)) (1812, 1813))
         (map
           (entry => (fst entry, desugar (parseLocated (snd entry))))
           sources))
@@ -620,12 +618,19 @@ quiet : Unit -> Bool
         (moduleErrors provider (entry ++ "quiet _ = size True\n"))),
   ]
 
+-- A module whose interface method `pick` an `import m.{AliasPick}` does not bind.
+aliasPickMethod : String
+aliasPickMethod =
+  """export interface AliasPick a where
+  pick : Int -> a -> Int
+impl AliasPick String where
+  pick n _ = n
+"""
+
 test "an alias import's method never outranks an explicit standalone, in either import order (L2)" =
-  let method =
-    "export interface AliasPick a where\n  pick : Int -> a -> Int\nimpl AliasPick String where\n  pick n _ = n\n"
   let standalone = "export pick : String -> Int -> Int\npick _ n = n\n"
   let methodFirst = moduleErrorsChain [
-    ("method", method),
+    ("method", aliasPickMethod),
     ("standalone", standalone),
     (
       "entry",
@@ -633,7 +638,7 @@ test "an alias import's method never outranks an explicit standalone, in either 
     ),
   ]
   let standaloneFirst = moduleErrorsChain [
-    ("method", method),
+    ("method", aliasPickMethod),
     ("standalone", standalone),
     (
       "entry",
@@ -649,17 +654,18 @@ test "a method nothing binds in a resolve-rejected module is an unbound-name dia
   -- `import m.{I}` binds the interface, not its method `pick` (L2): resolve
   -- rejects the bare `pick`, and the drive answers it as it answers a value
   -- nothing binds (`T-UNBOUND`).
-  let method =
-    "export interface AliasPick a where\n  pick : Int -> a -> Int\nimpl AliasPick String where\n  pick n _ = n\n"
   let resolved = resolveGraph (openWalk
     []
     (desugar (parseLocated effectPrelude))) [
-    ("method", desugar (parseLocated method)),
+    ("method", desugar (parseLocated aliasPickMethod)),
     (
       "entry",
       desugar
         (parseLocated
-          "import method.{AliasPick}\nmain : Int\nmain = pick 1 \"x\"\n"),
+          """import method.{AliasPick}
+main : Int
+main = pick 1 "x"
+"""),
     ),
   ]
   let diags =

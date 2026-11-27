@@ -21,7 +21,7 @@
 
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.resolve.{openWalk, resolveFile}
+import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, checkOneToLines}
 
 -- A SELF-CONTAINED (prelude-free) Medaka snippet — checkOneToLines seeds no
@@ -42,4 +42,4 @@ main =
   putStr
     (checkOneToLines
       defaultDriveInputs
-      (resolveFile (openWalk [] []) "__user__" (desugar (parse src))))
+      (resolveFile (openWalk [] []) userModuleId (desugar (parse src))))

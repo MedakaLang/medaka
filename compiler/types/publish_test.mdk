@@ -42,7 +42,7 @@ import types.typecheck.{
 import types.tc_solve_test_support.{
   drive, rendered, linkCount, numericPreludeSource, accRenderChecked
 }
-import frontend.resolve.{ResolveWalk(..), openWalk, resolveFile, resolveGraph}
+import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
 import types.tc_test_support.{intM}
 import driver.diagnostics.{
   analyzeProjectReport, noStdlibExports, freshLoad, openQuery
@@ -266,9 +266,7 @@ test "changed requests publish after warm prefix replay and profile changes" =
       False
       "manifest-publication"
       [Some "dep", None]
-      (resolveGraph
-        { openWalk [] [] | rwPreludeKey = Some (9910, 9911) }
-        modules)
+      (resolveGraph (keyedWalk [] [] (9910, 9911)) modules)
   let (_, cold) = run requestInputs
   let (_, warm) = run { requestInputs |
     diManifestRequests = [
@@ -459,18 +457,14 @@ main = Done ()
       True
       "async-manifest"
       [Some "async-driver", None]
-      (resolveGraph
-        { openWalk [] entryOutcomePrelude | rwPreludeKey = Some (9920, 9921) }
-        modules)
+      (resolveGraph (keyedWalk [] entryOutcomePrelude (9920, 9921)) modules)
   let (missingReport, _) =
     checkModulesChainReportFor
       { inputs | diExecutedMainDriver = None }
       True
       "async-manifest"
       [Some "async-driver", None]
-      (resolveGraph
-        { openWalk [] entryOutcomePrelude | rwPreludeKey = Some (9920, 9921) }
-        modules)
+      (resolveGraph (keyedWalk [] entryOutcomePrelude (9920, 9921)) modules)
   let host = manifestRequest "entry" "main" HostInvocation
   let executed = manifestRequest "entry" "main" ExecutedMain
   expectEach [
@@ -850,12 +844,10 @@ weakChainSteps held =
         False
         "acc-weak-\{held}"
         [Some src, None]
-        (resolveGraph
-          { openWalk [] [] | rwPreludeKey = Some (4053, 4056) }
-          [
-            ("weak_a", desugar (parseLocated src)),
-            ("weak_main", desugar (parseLocated mainSrc)),
-          ])
+        (resolveGraph (keyedWalk [] [] (4053, 4056)) [
+          ("weak_a", desugar (parseLocated src)),
+          ("weak_main", desugar (parseLocated mainSrc)),
+        ])
   let _ = drive ()
   (snd (drive ())).doServedModules
 
@@ -907,14 +899,12 @@ instErrorsSalted salt key withImpl =
         Some (salt ++ bSrc),
         None,
       ]
-      (resolveGraph
-        { openWalk [] (desugar (parse "")) | rwPreludeKey = Some (4266, 4267) }
-        [
-          ("i", desugar (parseLocated instIface)),
-          ("a", desugar (parseLocated instUse)),
-          ("b", desugar (parseLocated bSrc)),
-          ("e", desugar (parseLocated instEntry)),
-        ])
+      (resolveGraph (keyedWalk [] (desugar (parse "")) (4266, 4267)) [
+        ("i", desugar (parseLocated instIface)),
+        ("a", desugar (parseLocated instUse)),
+        ("b", desugar (parseLocated bSrc)),
+        ("e", desugar (parseLocated instEntry)),
+      ])
   flatMap
     (m => match m
       (mid, (_, errs, _)) => map (d => "\{mid}: \{tcMsg d}") errs)
@@ -976,14 +966,12 @@ markDriveSalted salt key constrained =
         Some (salt ++ bSrc),
         None,
       ]
-      (resolveGraph
-        { openWalk [] (desugar (parse "")) | rwPreludeKey = Some (4266, 4267) }
-        [
-          ("i", desugar (parseLocated instIface)),
-          ("a", desugar (parseLocated markA)),
-          ("b", desugar (parseLocated bSrc)),
-          ("e", desugar (parseLocated markEntry)),
-        ])
+      (resolveGraph (keyedWalk [] (desugar (parse "")) (4266, 4267)) [
+        ("i", desugar (parseLocated instIface)),
+        ("a", desugar (parseLocated markA)),
+        ("b", desugar (parseLocated bSrc)),
+        ("e", desugar (parseLocated markEntry)),
+      ])
   accRenderChecked report.trChecked
 
 test "a later module's constrained signature name: warm evidence equals cold" =
@@ -1010,14 +998,12 @@ replayDrive key entrySrc =
       False
       key
       [Some instIface, Some instUse, Some bSrc, None]
-      (resolveGraph
-        { openWalk [] (desugar (parse "")) | rwPreludeKey = Some (4266, 4267) }
-        [
-          ("i", desugar (parseLocated instIface)),
-          ("a", desugar (parseLocated instUse)),
-          ("b", desugar (parseLocated bSrc)),
-          ("e", desugar (parseLocated entrySrc)),
-        ])
+      (resolveGraph (keyedWalk [] (desugar (parse "")) (4266, 4267)) [
+        ("i", desugar (parseLocated instIface)),
+        ("a", desugar (parseLocated instUse)),
+        ("b", desugar (parseLocated bSrc)),
+        ("e", desugar (parseLocated entrySrc)),
+      ])
   outputs.doServedModules
 
 test "the keyed drive serves the prefix after a body edit and not after an orphan impl" =
@@ -1563,17 +1549,17 @@ ownDrive owned =
       False
       "own-chain"
       [Some "m-step", None]
-      (resolveGraph
-        { openWalk (desugar (parse ownRuntime)) (desugar (parse numericPreludeSource)) |
-          rwPreludeKey = Some (4337, 4338),
-        }
-        [
-          ("m", desugar (parseLocated ownMod)),
-          (
-            "e",
-            desugar (parseLocated "import m.{useX}\nentry = useX 1\n"),
-          ),
-        ])
+      (resolveGraph (keyedWalk (desugar (parse ownRuntime)) (desugar
+        (parse numericPreludeSource)) (
+        4337,
+        4338,
+      )) [
+        ("m", desugar (parseLocated ownMod)),
+        (
+          "e",
+          desugar (parseLocated "import m.{useX}\nentry = useX 1\n"),
+        ),
+      ])
   flatMap
     (md => map (d => codeText (tcCode d)) (ownErrs md))
     report.trDiagnostics
@@ -1709,9 +1695,10 @@ test "request-independent prefix views replay A B A and invalidate by source and
         False
         "owner-cache"
         [Some key, None]
-        (resolveGraph
-          { openWalk [] [] | rwPreludeKey = Some (9950, 9951) }
-          [("dep", boxOwner visibility "Clock"), ("entry", suffix)])
+        (resolveGraph (keyedWalk [] [] (9950, 9951)) [
+          ("dep", boxOwner visibility "Clock"),
+          ("entry", suffix),
+        ])
     (isSome report.trChecked, ownerAtoms outputs, outputs.doServedModules)
   let a = drop 1 ownerSelectors
   let b = ownerSelectors
@@ -1778,9 +1765,7 @@ test "core declaration basis preserves its abstract constructor ownership on col
       False
       "core-owner"
       [None]
-      (resolveGraph
-        { openWalk [] core | rwPreludeKey = Some (9952, 9953) }
-        [("entry", importer)])
+      (resolveGraph (keyedWalk [] core (9952, 9953)) [("entry", importer)])
   let (coldReport, cold) = run ()
   let (warmReport, warm) = run ()
   expectEach [

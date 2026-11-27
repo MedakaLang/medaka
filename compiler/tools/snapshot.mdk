@@ -170,7 +170,7 @@ import frontend.parser.{
   declPosEndLine,
 }
 import tools.printer.{programToString}
-import frontend.resolve.{openWalk, resolveFile}
+import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import frontend.desugar.{desugar}
 import frontend.marker.{markWithPrelude}
 import ir.sexp.{programToSexp}
@@ -505,7 +505,7 @@ typesOf runtimeDecls d =
   let (text, outputs) =
     checkOneToLinesWithRuntime
       (driveInputsFor !selectedProfile False [])
-      (resolveFile (openWalk runtimeDecls []) "__user__" d)
+      (resolveFile (openWalk runtimeDecls []) userModuleId d)
   (text, hadTypeErrors outputs || hadMatchWarnings outputs)
 
 -- `# TYPES_USER` — the PRELUDE-AWARE user-only variant.  `# TYPES` above is
@@ -546,7 +546,7 @@ typesUserOf runtimeDecls coreDecls d =
   let (full, outputs) =
     checkOneToLinesWithRuntime
       (driveInputsFor !selectedProfile False [])
-      (resolveFile (openWalk runtimeDecls coreDecls) "__user__" d)
+      (resolveFile (openWalk runtimeDecls coreDecls) userModuleId d)
   let diag = hadTypeErrors outputs || hadMatchWarnings outputs
   let userNames = funNamesOf d ++ externNamesOf d
   -- Filter the SUCCESS path (scheme dump) only; a diagnostic run has no schemes to trim.
@@ -596,7 +596,7 @@ evalOf runtimeDecls coreDecls d =
   let elab =
     elaborateModules
       (driveInputsFor !selectedProfile False [])
-      (resolveFile (openWalk runtimeDecls coreDecls) "__user__" d)
+      (resolveFile (openWalk runtimeDecls coreDecls) userModuleId d)
   evalOneOutputFacts (factsOfElab elab) elab.erCore (
     "__main__",
     flatMap snd elab.erModules,
@@ -636,7 +636,7 @@ emitBoth root sel runtimeDecls userDecls =
       (driveInputsFor !selectedProfile False [])
       False
       None
-      (resolveFile (openWalk runtimeDecls []) "__user__" userDecls)
+      (resolveFile (openWalk runtimeDecls []) userModuleId userDecls)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence

@@ -102,7 +102,9 @@ import types.tc_solve_test_support.{
   routeWordsOf,
   routeWordsOver,
 }
-import frontend.resolve.{ResolveWalk(..), openWalk, resolveFile, resolveGraph}
+import frontend.resolve.{
+  ResolveWalk(..), keyedWalk, openWalk, resolveFile, resolveGraph
+}
 import types.typecheck.{
   TcDiag(..),
   checkModulesChainReportFor,
@@ -3611,14 +3613,13 @@ ioJoinKeyedCheck name =
       (inputsUnder name)
       "io-join-profile-key"
       [Some "lib-v1", None]
-      (resolveGraph
-        { openWalk [] (desugar (parseLocated ioJoinPrelude)) |
-          rwPreludeKey = Some (4032, 4033),
-        }
-        [
-          ("lib", desugar (parseLocated lib)),
-          ("entry", desugar (parseLocated entry)),
-        ]))
+      (resolveGraph (keyedWalk [] (desugar (parseLocated ioJoinPrelude)) (
+        4032,
+        4033,
+      )) [
+        ("lib", desugar (parseLocated lib)),
+        ("entry", desugar (parseLocated entry)),
+      ]))
 
 test "the memoized drive gives each profile its own result in one process" =
   let first = ioJoinKeyedCheck None
@@ -4969,9 +4970,7 @@ firstModuleSeed _ =
   let (_, ctx) =
     checkModulesPartialLast
       defaultDriveInputs
-      (resolveGraph
-        { openWalk [] (seedCoreDecls ()) | rwPreludeKey = Some (4366, 4367) }
-        [])
+      (resolveGraph (keyedWalk [] (seedCoreDecls ()) (4366, 4367)) [])
   (omKeys ctx.mcCells.matchOracle.value.ctorArity, matchWarningsNow ctx)
 
 -- The record this drive hands its first module holds an empty oracle and no
@@ -5926,14 +5925,13 @@ cachedMethodReturnObserved entrySource =
       False
       "method-return-identity-cache"
       [Some "stable-method-return-prefix-v1", None]
-      (resolveGraph
-        { openWalk [] (desugar (parse numericPreludeSource)) |
-          rwPreludeKey = Some (991, 997),
-        }
-        [
-          ("return_cache_prefix", desugar (parseLocated prefix)),
-          ("return_cache_entry", desugar (parseLocated entrySource)),
-        ])
+      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
+        991,
+        997,
+      )) [
+        ("return_cache_prefix", desugar (parseLocated prefix)),
+        ("return_cache_entry", desugar (parseLocated entrySource)),
+      ])
   let stages =
     map
       (entry => entry.mrtStage)
@@ -6050,14 +6048,13 @@ returnMemoObservedGraph prefixSource entrySource stepKey =
       noValueMain
       "method-return-request-fence"
       [Some stepKey, None]
-      (resolveGraph
-        { openWalk [] (desugar (parse numericPreludeSource)) |
-          rwPreludeKey = Some (1091, 1093),
-        }
-        [
-          ("return_memo_prefix", desugar (parseLocated prefixSource)),
-          ("return_memo_entry", desugar (parseLocated entrySource)),
-        ])
+      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
+        1091,
+        1093,
+      )) [
+        ("return_memo_prefix", desugar (parseLocated prefixSource)),
+        ("return_memo_entry", desugar (parseLocated entrySource)),
+      ])
   (
     ReturnMemoRequestView {
       rmrvModules = map returnMemoModuleView report.trDiagnostics,
@@ -6462,14 +6459,13 @@ accDriveServed chainKey prefixSource entrySource stepKey =
       False
       chainKey
       [Some stepKey, None]
-      (resolveGraph
-        { openWalk [] (desugar (parse numericPreludeSource)) |
-          rwPreludeKey = Some (4053, 4055),
-        }
-        [
-          ("acc_prefix", desugar (parseLocated prefixSource)),
-          ("acc_entry", desugar (parseLocated entrySource)),
-        ])
+      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
+        4053,
+        4055,
+      )) [
+        ("acc_prefix", desugar (parseLocated prefixSource)),
+        ("acc_entry", desugar (parseLocated entrySource)),
+      ])
   (report, methodReturnMemoCurrentViews gctx, outputs.doServedModules)
 
 -- Schemes WITH their context, diagnostics, the memo views, and the checked

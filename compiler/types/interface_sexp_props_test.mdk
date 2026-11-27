@@ -37,7 +37,7 @@ import types.publish.{
   PubScheme(..), LiveCell(..), VarKind(..), liveCells, freezeRows
 }
 import types.tc_types.{GraphCtx(..)}
-import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
+import frontend.resolve.{keyedWalk, resolveGraph}
 import types.typecheck.{checkModulesChainReportFor, defaultDriveInputs}
 
 -- ── drives ──────────────────────────────────────────────────────────────────
@@ -85,9 +85,9 @@ driveUnder n grants (runtimeDecls, coreDecls) userSrc =
       False
       ""
       []
-      (resolveGraph
-        { openWalk runtimeDecls coreDecls | rwPreludeKey = Some (6401, n) }
-        [("m", desugarIn "m" (parseLocated userSrc))])
+      (resolveGraph (keyedWalk runtimeDecls coreDecls (6401, n)) [
+        ("m", desugarIn "m" (parseLocated userSrc)),
+      ])
   flatMap (s => map (j => (j, snd s)) (fst s)) (currentPreludeInterface ())
 
 realDrive : Int ->

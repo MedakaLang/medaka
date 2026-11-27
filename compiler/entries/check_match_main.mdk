@@ -14,7 +14,7 @@
 
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.resolve.{openWalk, resolveFile}
+import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, checkOneMatchToLines}
 
 export
@@ -41,7 +41,7 @@ runCheckMatch rsrc tsrc =
     defaultDriveInputs
     (resolveFile
       (openWalk (desugar (parse rsrc)) [])
-      "__user__"
+      userModuleId
       (desugar (parse tsrc)))
 
 main = oracleMain ()

@@ -45,7 +45,7 @@ import types.tc_types.{
   DriveOutputs(..), DriveInputs(..), ExportBinding(..), GraphCtx(..),
   CrossRun(..), InvocationView(..), PublishedInvocationView(..)
 }
-import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
+import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkModules, checkModulesChainReportFor,
   checkModulesChainReportForGraph, elaborateModulesWithReport,
@@ -457,9 +457,7 @@ ownerDrive selectors =
     False
     "basis-owner"
     [Some "basis-dep-source", None]
-    (resolveGraph
-      { openWalk [] [] | rwPreludeKey = Some (4681, 4682) }
-      ownerModules)
+    (resolveGraph (keyedWalk [] [] (4681, 4682)) ownerModules)
 
 ownerModules : List (String, List Decl)
 ownerModules = [
@@ -590,7 +588,7 @@ treeDrive seed chainKey runtime core mods =
       chainKey
       (stepKeys mods)
       (resolveGraph
-        { openWalk runtime core | rwPreludeKey = Some (seed, seed + 1) }
+        (keyedWalk runtime core (seed, seed + 1))
         (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   let mids = map fst mods
   match report.trChecked
@@ -916,7 +914,7 @@ servedIndex seed chainKey runtime core mods =
       chainKey
       (stepKeys mods)
       (resolveGraph
-        { openWalk runtime core | rwPreludeKey = Some (seed, seed + 1) }
+        (keyedWalk runtime core (seed, seed + 1))
         (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   match report.trChecked
     Some c =>
@@ -976,9 +974,7 @@ treeServedCount seed chainKey =
       chainKey
       (stepKeys diagsChain)
       (resolveGraph
-        { openWalk [] (desugar (parse "")) |
-          rwPreludeKey = Some (seed, seed + 1),
-        }
+        (keyedWalk [] (desugar (parse "")) (seed, seed + 1))
         (map (m => (fst m, desugar (parseLocated (snd m)))) diagsChain))
   outputs.doServedModules
 
@@ -1038,9 +1034,7 @@ orderDrive seed chainKey =
       chainKey
       (stepKeys orderChain)
       (resolveGraph
-        { openWalk [] (desugar (parse "")) |
-          rwPreludeKey = Some (seed, seed + 1),
-        }
+        (keyedWalk [] (desugar (parse "")) (seed, seed + 1))
         (map (m => (fst m, desugar (parseLocated (snd m)))) orderChain))
   (outputs.doServedModules, outputs.doInitOrders)
 
@@ -1230,9 +1224,7 @@ graphViewDrive chainKey siblings mods =
       chainKey
       (stepKeys mods)
       (resolveGraph
-        { openWalk [] (desugar (parse "")) |
-          rwPreludeKey = Some (4801, 4802),
-        }
+        (keyedWalk [] (desugar (parse "")) (4801, 4802))
         (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   (
     filter (line => S.contains " error " line) (render report),

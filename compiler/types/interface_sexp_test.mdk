@@ -63,7 +63,7 @@ import types.tc_types.{
   PredicateSlot(..), PredicateSlotArgs(..), MethodPredicateSlot(..),
   CDeclaredPrefix(..), BuiltinClasses(..)
 }
-import frontend.resolve.{ResolveWalk(..), openWalk, resolveFile, resolveGraph}
+import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   checkModulesChainReportFor, checkModulesEntryFullReportK, defaultDriveInputs,
   driveInputsFor, entrySplit
@@ -646,9 +646,9 @@ preludeInterface () = match !preludeInterfaceCell
           False
           ""
           []
-          (resolveGraph
-            { openWalk runtimeDecls coreDecls | rwPreludeKey = Some (4364, 3) }
-            [("m", desugarIn "m" (parseLocated "x = 1"))])
+          (resolveGraph (keyedWalk runtimeDecls coreDecls (4364, 3)) [
+            ("m", desugarIn "m" (parseLocated "x = 1")),
+          ])
       match currentPreludeInterface ()
         [(_, pi)] => Ok pi
         sections => Err "expected one section, got \{length sections}"

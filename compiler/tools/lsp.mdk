@@ -80,7 +80,7 @@ import driver.diagnostics.{
   graphIdSame,
   stdlibExportsReader,
   clearProjectPassEntries,
-  frontResolveWalk,
+  internalFrontWalk,
 }
 import driver.loader.{
   findProjectRootOrSelf, parseCachedLocated, retainParsed,
@@ -112,7 +112,7 @@ import frontend.parser.{
   declPosChildLocs,
 }
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.resolve.{resolveFile}
+import frontend.resolve.{userModuleId, resolveFile}
 import support.char.{isIdentChar}
 import support.util.{utf8Len, startsWith, contains, allList}
 import string.{stripCR, toInt}
@@ -576,11 +576,11 @@ docEnv : String -> String -> String -> Option HoverEnv
 docEnv runtimeSrc coreSrc src =
   -- The single-document publish resolves unguarded (`fileFront` with the guard off),
   -- so this does too.
-  let walk = frontResolveWalk True [] [] runtimeSrc coreSrc
+  let walk = internalFrontWalk [] runtimeSrc coreSrc
   match parseLocatedResult src
     Err _ => None
     Ok userRaw =>
-      let resolved = resolveFile walk "__user__" (desugar userRaw)
+      let resolved = resolveFile walk userModuleId (desugar userRaw)
       let report =
         checkOneReportK
           (driveInputsFor !selectedProfile False [])
@@ -1926,7 +1926,7 @@ publishForSelected runtimeSrc coreSrc uri text docs =
         retainParsed projectParseCache [text]
         do
           report <- publishDiagnosticsFrom runtimeSrc coreSrc uri text decls
-          if report.trPartial.paModule == "__user__" then
+          if report.trPartial.paModule == userModuleId then
             Some (KeptOne text (reportEnv report))
           else
             None

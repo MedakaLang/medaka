@@ -29,9 +29,10 @@ import frontend.parser.{parse}
 import frontend.parse_cache.{parsePrelude}
 import frontend.desugar.{desugar}
 import list.{last}
-import support.util.{joinNl, isNonEmptyL}
+import support.util.{joinNl, joinNonEmpty, isNonEmptyL}
 import frontend.resolve.{
-  ResError,
+  userModuleId,
+  resolveErrorsReport,
   ResolvedProgram,
   openWalk,
   resolveFile,
@@ -40,7 +41,7 @@ import frontend.resolve.{
   ppResError,
   importedCtorDeclsLast,
 }
-import driver.diagnostics.{checkedGuardLines, frontResolveWalk}
+import driver.diagnostics.{checkedGuardLines, internalFrontWalk}
 import frontend.desugar_cache.{desugaredPrelude}
 import types.typecheck.{
   defaultDriveInputs,
@@ -87,44 +88,21 @@ routeImportCheck : String ->
   String
 routeImportCheck "" rsrc csrc runtimeP coreP raw desugared =
   let resolved =
-    resolveFile (frontResolveWalk True [] [] rsrc csrc) "__user__" desugared
-  reportFor (resolvedErrors resolved) resolved runtimeP coreP raw
+    resolveFile (internalFrontWalk [] rsrc csrc) userModuleId desugared
+  resolveErrorsReport (resolvedErrors resolved) (_ =>
+    cleanReport resolved runtimeP coreP raw)
 routeImportCheck diags _ _ _ _ _ _ = diags
-
-reportFor : List ResError ->
-  ResolvedProgram ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
-  String
--- Intentional cross-file duplicate of entries/check_batch.mdk's copy, for the
--- same reason `cleanReport` below carries: both are module-private, and sharing
--- them means exporting this module's report assembly to an entry that exists to
--- reproduce its semantics exactly. Consolidate the two drivers or neither.
--- lint-disable-next-line rule-duplicate-body
-reportFor [] resolved runtimeP coreP raw =
-  cleanReport resolved runtimeP coreP raw
-reportFor resErrs _ _ _ _ = joinNl (map ppResError resErrs)
 
 cleanReport : ResolvedProgram -> List Decl -> List Decl -> List Decl -> String
 cleanReport resolved runtimeP coreP raw =
   let exWarns = checkedGuardLines (raw ++ runtimeP ++ coreP) raw
   -- The typecheck runs over the desugar cache's trees, keyed by the prelude
-  -- sources (the value's walk, `frontResolveWalk`), so the core check is memoized:
+  -- sources (the value's walk, `internalFrontWalk`), so the core check is memoized:
   -- `analyzeFrom` already checked this prelude in this process, and a keyless
   -- check would redo it from scratch.  `desugaredPrelude src` is
   -- `desugar (parsePrelude src)`, the same tree.
   let schemes = checkOneToLinesWithRuntimeK defaultDriveInputs resolved
   joinNonEmpty exWarns schemes
-
-joinNonEmpty : String -> String -> String
--- Intentional cross-file duplicate of entries/check_batch.mdk's copy — same
--- constraint as `reportFor` above: module-private in both, consolidated with
--- their drivers or not at all.
--- lint-disable-next-line rule-duplicate-body
-joinNonEmpty "" b = b
-joinNonEmpty a "" = a
-joinNonEmpty a b = "\{a}\n\{b}"
 
 -- G1 (SOUNDNESS): does the same front-end pipeline runCheck drives report ANY
 -- error?  This is the exit-code predicate for the native CLI: runCheck returns a
@@ -147,7 +125,7 @@ checkHasErrors rsrc csrc tsrc =
     _ :: _ => True
     [] =>
       let resolved =
-        resolveFile (openWalk runtimeP (desugar coreP)) "__user__" desugared
+        resolveFile (openWalk runtimeP (desugar coreP)) userModuleId desugared
       isNonEmptyL (resolvedErrors resolved)
         || checkOneErrorsWithRuntime defaultDriveInputs resolved
 

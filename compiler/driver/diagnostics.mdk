@@ -65,6 +65,8 @@ import frontend.resolve.{
   resolvedRuntime,
   restrictResolved,
   ResolveWalk(..),
+  keyedWalk,
+  userModuleId,
   importedCtorDeclsStep,
   importerSubject,
   withStdlibExports,
@@ -954,14 +956,29 @@ perModuleWarns (_, (_, warns)) = warns
 
 -- The program as the loader returned it, `(modId, path, decls)` per module.  A
 -- single module is analysed from its raw, real-span decls and driven as
--- `__user__`, its binders stamped under no module; `FrontNamedFile name half`
--- drives it as the module [name] with binders stamped under [half] instead (a
--- verb that reads the elaborated trees back under the loader's id).  A graph
--- comes with its desugared pairs, in the same dependency order, the entry last.
+-- `__user__`, its binders stamped under no module; `FrontNamedFile naming`
+-- drives it under the `FrontNaming` instead (a verb that reads the elaborated
+-- trees back under the loader's id).  A graph comes with its desugared pairs,
+-- in the same dependency order, the entry last.
 public export data FrontProgram =
   | FrontFile (String, String, List Decl)
-  | FrontNamedFile String String (String, String, List Decl)
+  | FrontNamedFile FrontNaming (String, String, List Decl)
   | FrontGraph (List (String, String, List Decl)) (List (String, List Decl))
+
+-- The module a single file is driven as, and the module its binders are
+-- stamped under; `""` stamps under no module, as `desugar` does.
+public export data FrontNaming = FrontNaming {
+  fnDriveName : String,
+  fnStampedUnder : String,
+}
+
+-- A single file driven and stamped under the id the loader named it.
+export
+frontNamedFile : (String, String, List Decl) -> FrontProgram
+frontNamedFile (mid, path, raw) =
+  FrontNamedFile
+    FrontNaming { fnDriveName = mid, fnStampedUnder = mid }
+    (mid, path, raw)
 
 -- How a graph's resolve verdict is reached and what a rejection drives; a
 -- single file resolve rejects is never driven, under any policy.
@@ -1038,12 +1055,17 @@ frontEnd : (List String -> <e> List (String, List String)) ->
   FrontInput ->
   <e> FrontOutput a
 frontEnd exportsFor drive fi = match fi.fiProgram
-  FrontFile file => frontSingle exportsFor drive fi "__user__" "" file
-  FrontNamedFile name half file =>
-    frontSingle exportsFor drive fi name half file
+  FrontFile file =>
+    frontSingle
+      exportsFor
+      drive
+      fi
+      FrontNaming { fnDriveName = userModuleId, fnStampedUnder = "" }
+      file
+  FrontNamedFile naming file => frontSingle exportsFor drive fi naming file
   FrontGraph mods pairs =>
     let walk =
-      frontResolveWalk
+      guardedFrontWalk
         fi.fiAllowInternal
         fi.fiTrusted
         fi.fiInputs.diSibling
@@ -1055,6 +1077,13 @@ frontEnd exportsFor drive fi = match fi.fiProgram
         fdResolved = resolved,
         fdMods = mods,
       }
+    let drivenUnserved =
+      resolved =>
+        drivenGraph
+          drive
+          None
+          (driveIn resolved)
+          (seedAll (map midPath mods) [])
     match fi.fiPolicy
       NeverDriveRejected =>
         let resolved = resolveGraph walk pairs
@@ -1064,12 +1093,7 @@ frontEnd exportsFor drive fi = match fi.fiProgram
             (resolvedErrorsByFile (map modIdToPath mods) resolved)
         match anyList (p => not (isEmpty (snd p))) byFile
           True => undrivenOutput (map resolveBucket byFile)
-          False =>
-            drivenGraph
-              drive
-              None
-              (driveIn resolved)
-              (seedAll (map midPath mods) [])
+          False => drivenUnserved resolved
       DriveUnblocked chainKey steps =>
         let (buckets, resolved) =
           resolvedBuckets exportsFor walk chainKey mods pairs
@@ -1095,34 +1119,28 @@ frontEnd exportsFor drive fi = match fi.fiProgram
               (foldServeKey steps walk.rwPreludeKey chainKey)
               (driveIn resolved)
               buckets
-      ResolvedByGate resolved =>
-        drivenGraph
-          drive
-          None
-          (driveIn resolved)
-          (seedAll (map midPath mods) [])
+      ResolvedByGate resolved => drivenUnserved resolved
 
 -- A single file's front end: the raw-tree passes, resolve, then [drive] over the
--- file as the module [driveName] when resolve accepted it.
+-- file as the module [naming] gives when resolve accepted it.
 frontSingle : (List String -> <e> List (String, List String)) ->
   (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
   FrontInput ->
-  String ->
-  String ->
+  FrontNaming ->
   (String, String, List Decl) ->
   <e> FrontOutput a
-frontSingle exportsFor drive fi driveName half (mid, path, raw) =
+frontSingle exportsFor drive fi naming (mid, path, raw) =
   -- Desugared before the preludes are looked up: binder ordinals are minted
   -- in that order.  The file's guard is decided by its own module id.
-  let desugared = desugarIn half raw
+  let desugared = desugarIn naming.fnStampedUnder raw
   let walk =
-    frontResolveWalk
+    guardedFrontWalk
       (moduleTrusted fi.fiAllowInternal fi.fiTrusted mid)
       []
       []
       fi.fiRuntimeSrc
       fi.fiCoreSrc
-  let s = analyzeSurface exportsFor mid driveName walk raw desugared
+  let s = analyzeSurface exportsFor mid naming.fnDriveName walk raw desugared
   match s.resolveClean
     False => undrivenOutput [(path, s.surfaceDiags)]
     True =>
@@ -1135,27 +1153,30 @@ frontSingle exportsFor drive fi driveName half (mid, path, raw) =
       drivenOutput [(path, s.surfaceDiags ++ tcHalf)] r outputs kept
 
 -- The resolve walk of a front end over the prelude sources [rsrc] and [csrc]
--- (their desugared trees, keyed by their generation): the internal-extern guard
--- lifted for every module under [allowInternal], else for the modules [trusted]
--- names, and [sibling] the graph's test sibling pairs.
+-- (their desugared trees, keyed by their generation) and [sibling], the graph's
+-- test sibling pairs: the internal-extern guard is lifted for every module.
 export
-frontResolveWalk : Bool ->
+internalFrontWalk : List SiblingPair -> String -> String -> ResolveWalk
+internalFrontWalk sibling rsrc csrc =
+  let runtimeP = desugaredPrelude rsrc
+  let coreP = desugaredPrelude csrc
+  { keyedWalk runtimeP coreP (preludeGeneration rsrc csrc) |
+    rwSibling = sibling,
+  }
+
+-- `internalFrontWalk` with the guard lifted for every module under
+-- [allowInternal], else for the modules [trusted] names.
+export
+guardedFrontWalk : Bool ->
   List String ->
   List SiblingPair ->
   String ->
   String ->
   ResolveWalk
-frontResolveWalk allowInternal trusted sibling rsrc csrc =
-  let runtimeP = desugaredPrelude rsrc
-  let coreP = desugaredPrelude csrc
-  ResolveWalk {
-    rwAllowInternal = allowInternal,
-    rwTrusted = trusted,
-    rwSibling = sibling,
-    rwPreludeKey = Some (preludeGeneration rsrc csrc),
-    rwRuntime = runtimeP,
-    rwPrelude = coreP,
-  }
+guardedFrontWalk allowInternal trusted sibling rsrc csrc = { internalFrontWalk sibling rsrc csrc |
+  rwAllowInternal = allowInternal,
+  rwTrusted = trusted,
+}
 
 -- The verb's drive of a graph resolve admitted, its per-module diagnostics
 -- folded into `buckets`, which hold every loaded file.
@@ -1723,8 +1744,7 @@ projectEntryAnalysisOr exportsFor kept load =
         -- The walk's prelude key is the SAME one `analyzeProject` mints, so
         -- hover/completion shares the process-wide prelude interface instead of
         -- re-typechecking and re-solving runtime + core per request.
-        let walk =
-          frontResolveWalk True [] sibling load.plRuntimeSrc load.plCoreSrc
+        let walk = internalFrontWalk sibling load.plRuntimeSrc load.plCoreSrc
         let (_, resolved) =
           servedResolve
             exportsFor

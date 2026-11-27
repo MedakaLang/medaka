@@ -26,16 +26,16 @@ import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.resolve.{
-  ResError,
+  userModuleId,
+  resolveErrorsReport,
   ResolvedProgram,
   openWalk,
   resolveFile,
   resolvedErrors,
-  ppResError,
 }
 import driver.diagnostics.{checkedGuardLines}
 import types.typecheck.{defaultDriveInputs, checkOneToLinesWithRuntime}
-import support.util.{joinNl}
+import support.util.{joinNonEmpty}
 import entries.entry_support.{driveParseSources}
 
 export
@@ -57,38 +57,14 @@ runCheckCached runtimeP coreP tsrc =
   let raw = parse tsrc
   let desugared = desugar raw
   let resolved =
-    resolveFile (openWalk runtimeP (desugar coreP)) "__user__" desugared
-  reportFor (resolvedErrors resolved) resolved runtimeP coreP raw
-
-reportFor : List ResError ->
-  ResolvedProgram ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
-  String
--- Intentional cross-file duplicate of check.mdk's copy, for the same reason
--- `cleanReport` below carries: both are module-private report assembly, and
--- sharing them means exporting tools/check.mdk's internals — the module this
--- entry exists to reproduce EXACTLY, whose divergence hazard the file header
--- above records. Consolidate the two drivers or neither.
--- lint-disable-next-line rule-duplicate-body
-reportFor [] resolved runtimeP coreP raw =
-  cleanReport resolved runtimeP coreP raw
-reportFor resErrs _ _ _ _ = joinNl (map ppResError resErrs)
+    resolveFile (openWalk runtimeP (desugar coreP)) userModuleId desugared
+  resolveErrorsReport (resolvedErrors resolved) (_ =>
+    cleanReport resolved runtimeP coreP raw)
 
 cleanReport : ResolvedProgram -> List Decl -> List Decl -> List Decl -> String
 cleanReport resolved runtimeP coreP raw =
   let exWarns = checkedGuardLines (raw ++ runtimeP ++ coreP) raw
   let schemes = fst (checkOneToLinesWithRuntime defaultDriveInputs resolved)
   joinNonEmpty exWarns schemes
-
-joinNonEmpty : String -> String -> String
--- Intentional cross-file duplicate of check.mdk's copy — same constraint as
--- `reportFor` above: module-private in both, and the two report assemblies are
--- consolidated together with their drivers or not at all.
--- lint-disable-next-line rule-duplicate-body
-joinNonEmpty "" b = b
-joinNonEmpty a "" = a
-joinNonEmpty a b = "\{a}\n\{b}"
 
 main = oracleMain ()

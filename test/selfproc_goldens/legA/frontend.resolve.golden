@@ -239,6 +239,7 @@ keepAmbiguous : List String -> List (String, List String) -> List (String, List 
 keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keepBoundMethods : Env -> List String -> List String
 keepTypeOrigins : List (String, String) -> List (String, String) -> List (String, String)
+keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
 knownAfter : ResolvedModule -> Map String ModuleExports -> Map String ModuleExports
 lastOf : List String -> String
 letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
@@ -332,6 +333,7 @@ resErrorIsPrivateName : ResError -> Bool
 resErrorLoc : ResError -> Option Loc
 resErrorSexp : ResError -> String
 reservedClashes : String -> List String -> List (String, Option Loc) -> List ResError
+resolveErrorsReport : List ResError -> (Unit -> String) -> String
 resolveFile : ResolveWalk -> String -> List Decl -> ResolvedProgram
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
 resolveGraphFrom : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResolvedModule
@@ -479,6 +481,7 @@ useMemberBinding : UseMember -> (String, String)
 usePathLocsOf : List Decl -> List (UsePath, Loc)
 usePathsOf : List Decl -> List UsePath
 useStubNames : UsePath -> List String
+userModuleId : String
 userValueNames : List Decl -> List String
 valueBinderNames : Decl -> List String
 whenL : Bool -> List a -> List a

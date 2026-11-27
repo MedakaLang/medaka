@@ -10,7 +10,7 @@
 
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.resolve.{openWalk, resolveFile}
+import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import types.typecheck.{
   defaultDriveInputs, checkOneToLines, checkOneToLinesWithRuntime
 }
@@ -30,7 +30,7 @@ withTarget targetPath = match readFile targetPath
     putStr
       (checkOneToLines
         defaultDriveInputs
-        (resolveFile (openWalk [] []) "__user__" (desugar (parse src))))
+        (resolveFile (openWalk [] []) userModuleId (desugar (parse src))))
   Err msg => ePutStrLn msg
 
 withRuntime : String -> String -> <IO> Unit
@@ -48,7 +48,7 @@ withRuntimeTarget rsrc targetPath = match readFile targetPath
           defaultDriveInputs
           (resolveFile
             (openWalk (desugar (parse rsrc)) [])
-            "__user__"
+            userModuleId
             desugared)))
   Err msg => ePutStrLn msg
 

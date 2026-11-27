@@ -36,7 +36,7 @@ import string.{
 import list.{nub, sort, lookup, filter}
 import regex.{Regex, Match, mustCompile, isMatch, findAll}
 
--- The 9 live wrapper-family names. The keyed sibling `checkOneSchemeFullK`
+-- The live wrapper-family names. The keyed sibling `checkOneSchemeFullK`
 -- came with PR #2494 (`checkCoreMemoized` prelude key);
 -- `checkOneMatchToLines` joined 2026-09-19 (S-match-lines-module-arm, #1116);
 -- `checkOneToLinesWithRuntimeK` is the keyed sibling of

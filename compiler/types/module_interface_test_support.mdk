@@ -8,7 +8,7 @@ import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl}
 import types.publish.{ModDiags, TcDiag(..), TcReport(..), ppPubScheme}
 import types.tc_types.{DriveOutputs(..), GraphCtx}
-import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
+import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, checkModulesChainReportForGraph}
 
 -- The drive's value-main argument for a graph whose entry is no value `main`.
@@ -34,7 +34,7 @@ keyedDrive seed chainKey runtime core mods =
     chainKey
     (stepKeys mods)
     (resolveGraph
-      { openWalk runtime core | rwPreludeKey = Some (seed, seed + 1) }
+      (keyedWalk runtime core (seed, seed + 1))
       (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
 
 -- [keyedDrive] with no prelude declarations.

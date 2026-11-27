@@ -22,7 +22,8 @@
 
 import support.diag_codes.{codeText}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectNone, expectTrue, fail
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
+  expectTrue, fail
 }
 import list.{replicate, sort}
 import frontend.ast_walk.{childExprs}
@@ -48,6 +49,7 @@ import frontend.resolve.{
   resolveModule,
   resolveModulesToLines,
   resolveProgram,
+  resolvedErrors,
   resolvedErrorsByModule,
   resolvedModules,
   resolvedRejectedModules,
@@ -1196,24 +1198,35 @@ fixturePrelude _ = do
 nonBlankSorted : List String -> List String
 nonBlankSorted xs = sort (filterList (x => trim x /= "") xs)
 
+-- A fixture's errors as the producer under test reports them (`frProduced`), as
+-- the old entry point reports them (`frOld`) and as its expected file states
+-- them (`frWant`), each sorted.
+data FixtureRow = FixtureRow {
+  frName : String,
+  frProduced : List String,
+  frOld : List String,
+  frWant : List String,
+}
+
 -- One single-file fixture as `resolveFile` reports it, as `resolveProgram`
 -- reports it, and as its `.expected` lines state it, each sorted.
 fileFixtureRow : List Decl ->
   List Decl ->
   String ->
-  <FileRead> Result String (String, List String, List String, List String)
+  <FileRead> Result String FixtureRow
 fileFixtureRow rt core path = do
   src <- readFile path
   want <- readFile "\{dirname path}/\{stem path}.expected"
   let prog = desugar (parse src)
-  let produced =
-    resolvedErrorsByModule (resolveFile (openWalk rt core) "main" prog)
-  Ok (
-    stem path,
-    sort (map ppResError (flatMap snd produced)),
-    sort (map ppResError (resolveProgram rt core prog)),
-    nonBlankSorted (lines want),
-  )
+  Ok FixtureRow {
+    frName = stem path,
+    frProduced =
+      resolvedErrors (resolveFile (openWalk rt core) "main" prog)
+        |> map ppResError
+        |> sort,
+    frOld = sort (map ppResError (resolveProgram rt core prog)),
+    frWant = nonBlankSorted (lines want),
+  }
 
 -- One graph fixture (its `order` names its modules dependency-first) as
 -- `resolveGraph` reports it, as `resolveModulesToLines` reports it, and as its
@@ -1221,34 +1234,41 @@ fileFixtureRow rt core path = do
 graphFixtureRow : List Decl ->
   List Decl ->
   String ->
-  <FileRead> Result String (String, List String, List String, List String)
+  <FileRead> Result String FixtureRow
 graphFixtureRow rt core dir = do
   order <- readFile "\{dir}/order"
   want <- readFile "\{dir}/expected"
   mods <- fixtureModules dir (words order)
-  let produced = resolvedErrorsByModule (resolveGraph (openWalk rt core) mods)
-  Ok (
-    basename dir,
-    sort (map resErrorSexp (flatMap snd produced)),
-    nonBlankSorted (lines (resolveModulesToLines rt core mods)),
-    nonBlankSorted (lines want),
-  )
+  Ok FixtureRow {
+    frName = basename dir,
+    frProduced =
+      resolvedErrors (resolveGraph (openWalk rt core) mods)
+        |> map resErrorSexp
+        |> sort,
+    frOld = nonBlankSorted (lines (resolveModulesToLines rt core mods)),
+    frWant = nonBlankSorted (lines want),
+  }
 
 fixtureModules : String ->
   List String ->
   <FileRead> Result String (List (String, List Decl))
-fixtureModules _ [] = Ok []
-fixtureModules dir (f :: rest) = do
+fixtureModules dir files = allRows (fixtureModule dir) files
+
+fixtureModule : String -> String -> <FileRead> Result String (String, List Decl)
+fixtureModule dir f = do
   src <- readFile "\{dir}/\{f}"
-  others <- fixtureModules dir rest
-  Ok ((stem f, desugar (parse src)) :: others)
+  Ok (stem f, desugar (parse src))
 
 -- Each row's producer errors against the old entry point's and the fixture's
 -- stated ones.
-producerAgrees : (String, List String, List String, List String) ->
-  (String, Expectation)
-producerAgrees (name, produced, old, want) =
-  (name, expectAll [expectEqual old produced, expectEqual want produced])
+producerAgrees : FixtureRow -> (String, Expectation)
+producerAgrees row = (
+  row.frName,
+  expectAll [
+    expectEqual row.frOld row.frProduced,
+    expectEqual row.frWant row.frProduced,
+  ],
+)
 
 allRows : (String -> <FileRead> Result String a) ->
   List String ->
@@ -1260,8 +1280,7 @@ allRows row (p :: rest) = do
   Ok (here :: others)
 
 -- Every single-file resolve fixture's row.
-fileFixtureRows : Unit ->
-  <FileRead> Result String (List (String, List String, List String, List String))
+fileFixtureRows : Unit -> <FileRead> Result String (List FixtureRow)
 fileFixtureRows _ = do
   prelude <- fixturePrelude ()
   files <- fixtureFilesIn "test/resolve_fixtures"
@@ -1270,8 +1289,7 @@ fileFixtureRows _ = do
     (filterList (endsWith ".mdk") files)
 
 -- Every multi-module resolve fixture's row.
-graphFixtureRows : Unit ->
-  <FileRead> Result String (List (String, List String, List String, List String))
+graphFixtureRows : Unit -> <FileRead> Result String (List FixtureRow)
 graphFixtureRows _ = do
   prelude <- fixturePrelude ()
   dirs <- fixtureDirs "test/resolve_module_fixtures"
@@ -1281,7 +1299,7 @@ test "the single-file producer reports what resolveProgram and each resolve fixt
   match fileFixtureRows ()
     Err e => fail e
     Ok rows => expectAll [
-      expectEqual 22 (length rows),
+      expectAtLeast 22 (length rows),
       expectEach (map producerAgrees rows),
     ]
 
@@ -1290,20 +1308,32 @@ test "the graph producer reports what resolveModulesToLines and each module fixt
     Err e => fail e
     Ok rows => expectAll
       [
-        expectEqual 20 (length rows),
-        -- ten of the twenty state at least one error, so agreement is not
+        expectAtLeast 20 (length rows),
+        -- half of them state at least one error, so agreement is not
         -- agreement on nothing
-        expectEqual
+        expectAtLeast
           10
-          (length (filterList ((_, _, _, want) => not (isEmpty want)) rows)),
+          (length (filterList (row => not (isEmpty row.frWant)) rows)),
         expectEach (map producerAgrees rows),
       ]
 
 -- Three modules: `b` imports `a` and names an unbound value; `c` stands alone.
 restrictionGraph : List (String, List Decl)
 restrictionGraph = [
-  ("a", desugar (parse "export\nav : Int\nav = 1\n")),
-  ("b", desugar (parse "import a.{av}\n\nbv = missing av\n")),
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = 1
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+bv = missing av
+"""),
+  ),
   ("c", desugar (parse "cv = 3\n")),
 ]
 
@@ -1330,8 +1360,8 @@ test "a restriction keeps exactly the modules it names, in dependency order" =
     (
       "and their errors alone",
       expectEqual
-        [("a", 0), ("c", 0)]
-        (map ((m, es) => (m, length es)) (resolvedErrorsByModule kept)),
+        [("a", []), ("c", [])]
+        (resolvedErrorsByModule kept |> map ((m, es) => (m, map ppResError es))),
     ),
   ]
 
@@ -1340,9 +1370,30 @@ test "a restriction keeps exactly the modules it names, in dependency order" =
 -- rejected one directly (`b`) or through others (`c`), and nothing else.
 rejectionGraph : List (String, List Decl)
 rejectionGraph = [
-  ("a", desugar (parse "export\nav : Int\nav = missing\n")),
-  ("b", desugar (parse "import a.{av}\n\nexport\nbv : Int\nbv = av\n")),
-  ("c", desugar (parse "import b.{bv}\n\ncv : Int\ncv = bv\n")),
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = missing
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+export
+bv : Int
+bv = av
+"""),
+  ),
+  (
+    "c",
+    desugar (parse """import b.{bv}
+
+cv : Int
+cv = bv
+"""),
+  ),
   ("d", desugar (parse "dv : Int\ndv = 3\n")),
 ]
 

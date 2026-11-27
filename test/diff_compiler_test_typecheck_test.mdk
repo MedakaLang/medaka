@@ -935,11 +935,29 @@ docTypeFixtures = [
   ("doctype/d.mdk", dText),
   (
     "doctype/typo.mdk",
-    "-- | Doubled.\n--\n-- > double \"x\"\n-- 4\n-- > double 2\n-- 4\nexport double : Int -> Int\ndouble x = x * 2\n",
+    """-- | Doubled.
+--
+-- > double "x"
+-- 4
+-- > double 2
+-- 4
+export double : Int -> Int
+double x = x * 2
+""",
   ),
   (
     "doctype/typo_imp.mdk",
-    "import d.{pick}\n\n-- | Doubled.\n--\n-- > double \"x\"\n-- 4\n-- > double 2\n-- 4\nexport double : Int -> Int\ndouble x = pick x * 0 + x * 2\n",
+    """import d.{pick}
+
+-- | Doubled.
+--
+-- > double "x"
+-- 4
+-- > double 2
+-- 4
+export double : Int -> Int
+double x = pick x * 0 + x * 2
+""",
   ),
 ]
 

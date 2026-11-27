@@ -34,7 +34,7 @@ import types.runtime_types.{BinderRow(..), binderRowIn}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 import types.typecheck.{checkModulesChainReportFor}
-import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
+import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.prelude_elab.{seedPreludeElab, preludeElabOf}
 import types.capability_manifest.{
   ManifestSelector(..), EntryKey(..), InvocationProtocol(..)
@@ -238,7 +238,7 @@ test "shipped trees retain core's owning abstract constructor basis" =
       False
       "shipped-owner"
       []
-      (resolveGraph { openWalk [] core | rwPreludeKey = Some (9980, 9981) } [])
+      (resolveGraph (keyedWalk [] core (9980, 9981)) [])
   match (cold.trChecked, onlyCore.trChecked)
     (Some c, Some basis) => match basis.cpTrees
       Some (trees, _) =>

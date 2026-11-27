@@ -23,7 +23,7 @@ import driver.diagnostics.{
   passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts, ppCheckJson,
   stdlibExportsReader, desugaredModPairs, checkedGuardLines, ChainSteps(..),
   ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
-  frontResolveWalk
+  internalFrontWalk
 }
 import frontend.resolve.{
   ResolvedModule, ResolveWalk, assembleResolved, ppResError,
@@ -510,13 +510,27 @@ missingClause : String -> String
 missingClause ctor =
   "W-NONEXHAUSTIVE-CLAUSES: non-exhaustive clauses of `area`: missing `\{ctor} _`; add a `\{ctor} _` clause"
 
-foldCacheCheck : String -> String -> String -> <IO, FileWrite> Expectation
-foldCacheCheck rsrc csrc dir = match (
-  writeFile "\{dir}/fcshapes.mdk" (foldShapesSrc "Square"),
-  writeFile "\{dir}/fcm.mdk" foldMidSrc,
-  writeFile "\{dir}/fcmain.mdk" foldMainSrc,
+-- The fold fixture in [dir]: `fcshapes`, `fcm`, which imports it, and the entry
+-- `fcmain`.
+writeFoldFixture : String -> <FileWrite> Result String Unit
+writeFoldFixture dir = do
+  _ <- writeFile "\{dir}/fcshapes.mdk" (foldShapesSrc "Square")
+  _ <- writeFile "\{dir}/fcm.mdk" foldMidSrc
+  writeFile "\{dir}/fcmain.mdk" foldMainSrc
+
+-- [check] over the stdlib's prelude sources, in a scratch directory.
+withPreludeInScratch : (String -> String -> String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withPreludeInScratch check = match (
+  readFile "stdlib/runtime.mdk",
+  readFile "stdlib/core.mdk",
 )
-  (Ok _, Ok _, Ok _) =>
+  (Ok rsrc, Ok csrc) => withScratchDir (check rsrc csrc)
+  _ => fail "could not read the prelude pair"
+
+foldCacheCheck : String -> String -> String -> <IO, FileWrite> Expectation
+foldCacheCheck rsrc csrc dir = match writeFoldFixture dir
+  Ok _ =>
     let (cold, coldId) = foldAnalyze rsrc csrc dir (_ => None)
     let (served, servedId) = foldAnalyze rsrc csrc dir (_ => None)
     let (renamed, renamedId) = foldAnalyze rsrc csrc dir renamedShapes
@@ -545,12 +559,10 @@ foldCacheCheck rsrc csrc dir = match (
         expectEqual [missingClause "Rect"] renamed,
       ),
     ]
-  _ => fail "could not write the fold fixture"
+  Err _ => fail "could not write the fold fixture"
 
 test "the pass caches serve an unchanged module and recompute it when its import's constructors change" =
-  match (readFile "stdlib/runtime.mdk", readFile "stdlib/core.mdk")
-    (Ok rsrc, Ok csrc) => withScratchDir (foldCacheCheck rsrc csrc)
-    _ => fail "could not read the prelude pair"
+  withPreludeInScratch foldCacheCheck
 
 -- The resolved value the resolve pass's cache holds for module [mid].
 resolveCachedValue : String -> Option ResolvedModule
@@ -606,16 +618,12 @@ recomputedModules walk known ((mid, decls) :: rest) =
       rest
 
 servedValueCheck : String -> String -> String -> <IO, FileWrite> Expectation
-servedValueCheck rsrc csrc dir = match (
-  writeFile "\{dir}/fcshapes.mdk" (foldShapesSrc "Square"),
-  writeFile "\{dir}/fcm.mdk" foldMidSrc,
-  writeFile "\{dir}/fcmain.mdk" foldMainSrc,
-)
-  (Ok _, Ok _, Ok _) =>
+servedValueCheck rsrc csrc dir = match writeFoldFixture dir
+  Ok _ =>
     let (_, coldId) = foldAnalyze rsrc csrc dir (_ => None)
     let (_, servedId) = foldAnalyze rsrc csrc dir (_ => None)
     let ids = ["fcshapes", "fcm", "fcmain"]
-    let walk = frontResolveWalk True [] [] rsrc csrc
+    let walk = internalFrontWalk [] rsrc csrc
     let loaded =
       loadProgramFilesLocatedCachedSourcesE
         (Ref omEmpty)
@@ -643,14 +651,10 @@ servedValueCheck rsrc csrc dir = match (
           ),
         ]
       _ => fail "could not load the fold fixture"
-  _ => fail "could not write the fold fixture"
+  Err _ => fail "could not write the fold fixture"
 
-test "a served module's resolved value equals a recomputed one" = match (
-  readFile "stdlib/runtime.mdk",
-  readFile "stdlib/core.mdk",
-)
-  (Ok rsrc, Ok csrc) => withScratchDir (servedValueCheck rsrc csrc)
-  _ => fail "could not read the prelude pair"
+test "a served module's resolved value equals a recomputed one" =
+  withPreludeInScratch servedValueCheck
 
 -- ── the caches hold the graph last analyzed ────────────────────────────────
 

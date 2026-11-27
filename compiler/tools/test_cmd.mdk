@@ -240,6 +240,7 @@ import driver.diagnostics.{
   FrontOutput(..),
   FrontPolicy(..),
   FrontProgram(..),
+  FrontNaming(..),
   ChainSteps(..),
   noStdlibExports,
   siblingPairsOf,
@@ -259,7 +260,7 @@ import driver.diagnostics.{
   hintResErrors,
   hintResErrorPairs,
   stdlibExportsReader,
-  frontResolveWalk,
+  internalFrontWalk,
   cjAllToJsonWith,
   abortEnvelopeFields,
 }
@@ -715,7 +716,10 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc _ target tsrc roots u
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = NeverDriveRejected,
-        fiProgram = FrontNamedFile rootId "" ("", "", targetRaw tsrc),
+        fiProgram =
+          FrontNamedFile
+            FrontNaming { fnDriveName = rootId, fnStampedUnder = "" }
+            ("", "", targetRaw tsrc),
       })
   let diags = flatMap snd front.foDiags
   if isNonEmptyL (filter diagIsError diags) then
@@ -749,8 +753,20 @@ singleFileGate exempt runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roo
       userDecls
   (map renderTestReportError err, held)
 
--- The prelude a single-file elaboration runs against (none when the file under test is the
--- prelude) and the module id it is elaborated under, which is also pointed at `target`.
+-- The prelude a single-file elaboration runs against: none when the file under
+-- test is the prelude.
+livePreludeOf : List Decl -> List Decl -> List Decl
+livePreludeOf coreDecls userDecls =
+  if programIsCore userDecls then [] else coreDecls
+
+-- [decls] as the single file [rootId], resolved against [runtimeDecls] and
+-- [livePrelude] with no module guarded.
+resolveSingle : List Decl -> List Decl -> String -> List Decl -> ResolvedProgram
+resolveSingle runtimeDecls livePrelude rootId decls =
+  resolveFile (openWalk runtimeDecls livePrelude) rootId decls
+
+-- The prelude a single-file elaboration runs against and the module id it is
+-- elaborated under, which is also pointed at `target`.
 singleRootScope : List Decl ->
   String ->
   List String ->
@@ -759,7 +775,7 @@ singleRootScope : List Decl ->
 singleRootScope coreDecls target roots userDecls =
   let rootId = singleRootId roots target
   modulePathMap := [(rootId, target)]
-  (if programIsCore userDecls then [] else coreDecls, rootId)
+  (livePreludeOf coreDecls userDecls, rootId)
 
 -- The tree the front end desugared from the located parse of the target: the
 -- drive must read it, because a caller's own `userDecls` may come from an
@@ -787,7 +803,7 @@ singlePairDrive runtimeDecls coreDecls target roots userDecls resolved =
   -- none, so that one program is resolved again.
   let driven =
     if programIsCore userDecls then
-      resolveFile (openWalk runtimeDecls livePrelude) rootId userDecls
+      resolveSingle runtimeDecls livePrelude rootId userDecls
     else
       resolved
   let ((coreM, modsM), factsM, _, report, outputs) =
@@ -930,9 +946,7 @@ exemptResolve : List SiblingPair ->
   <IO> (Option TestReportError, ResolvedProgram)
 exemptResolve sibling rsrc csrc stdlibDir sources mods =
   let resolved =
-    resolveGraph
-      (frontResolveWalk True [] sibling rsrc csrc)
-      (desugaredModPairs mods)
+    resolveGraph (internalFrontWalk sibling rsrc csrc) (desugaredModPairs mods)
   (
     diagnosticGate
       sources
@@ -964,7 +978,7 @@ examplesResolved sibling rsrc csrc stdlibDir mods examples synthResults = exampl
   synthResults
   (synthDecls =>
     resolveGraph
-      (frontResolveWalk True [] sibling rsrc csrc)
+      (internalFrontWalk sibling rsrc csrc)
       (injectIntoLast synthDecls (desugaredModPairs mods)))
 
 -- The single-file arm's `examplesResolved`: the target with its synth bindings,
@@ -980,11 +994,12 @@ singleExamplesResolved : List Decl ->
   List Example ->
   <IO> (List (Result String (List Decl)), Option ResolvedProgram)
 singleExamplesResolved runtimeDecls coreDecls stdlibDir target roots userDecls examples =
-  let livePrelude = if programIsCore userDecls then [] else coreDecls
+  let livePrelude = livePreludeOf coreDecls userDecls
   let synthResults = buildSynthResults userDecls examples
   examplesJudged stdlibDir examples synthResults (synthDecls =>
-    resolveFile
-      (openWalk runtimeDecls livePrelude)
+    resolveSingle
+      runtimeDecls
+      livePrelude
       (singleRootId roots target)
       (userDecls ++ synthDecls))
 
@@ -1182,6 +1197,28 @@ data MultiRequest = MultiRequest {
   mrSynthResults : List (Result String (List Decl)),
 }
 
+-- A request for [target] that reads its trees and injects nothing, with no
+-- examples: a run that only drives the module graph.
+multiRequestOf : String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  Bool ->
+  MultiRequest
+multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
+  mrStdlibDir = stdlibDir,
+  mrRuntimeSrc = rsrc,
+  mrCoreSrc = csrc,
+  mrTarget = target,
+  mrRoots = roots,
+  mrExempt = exempt,
+  mrTreesUnread = False,
+  mrInjectDoctests = False,
+  mrExamples = [],
+  mrSynthResults = [],
+}
+
 -- Load + elaborate, once, for an import-bearing target: the gate text (None when
 -- the module type-checks, or is exempt) beside the trees the three phases share.
 --
@@ -1261,15 +1298,9 @@ prepareMultiParts request =
             (if injectDoctests then "check" else "elaborate")
             (_ =>
               elaborateFor
-                stdlibDir
-                rsrc
-                csrc
-                target
-                roots
+                request
                 sources
                 mods
-                exempt
-                injectDoctests
                 (buildSynthDecls resolved)
                 injectedProgram)
         (gate, prepared, resolved)
@@ -1280,21 +1311,21 @@ prepareMulti request =
   let (gate, prepared, resolved) = prepareMultiParts request
   (map renderTestReportError gate, prepared, resolved)
 
-elaborateFor : String ->
-  String ->
-  String ->
-  String ->
-  List String ->
+elaborateFor : MultiRequest ->
   OrdMap String ->
   List (String, String, List Decl) ->
-  Bool ->
-  Bool ->
   List Decl ->
   Option ResolvedProgram ->
   <IO> (Option TestReportError, Prepared)
-elaborateFor stdlibDir rsrc csrc target roots sources mods exempt injectDoctests synthDecls injectedProgram =
+elaborateFor request sources mods synthDecls injectedProgram =
+  let stdlibDir = request.mrStdlibDir
+  let rsrc = request.mrRuntimeSrc
+  let csrc = request.mrCoreSrc
+  let target = request.mrTarget
+  let roots = request.mrRoots
+  let exempt = request.mrExempt
   let sibling = siblingPairsOf roots mods
-  if injectDoctests then
+  if request.mrInjectDoctests then
     (
       gateOfVerbatim
         sibling
@@ -1459,7 +1490,7 @@ forceInjected sibling rsrc csrc chainKey mods synthDecls injectedProgram =
   let injected = injectIntoLast synthDecls (desugaredModPairs mods)
   let resolved = match injectedProgram
     Some program => program
-    None => resolveGraph (frontResolveWalk True [] sibling rsrc csrc) injected
+    None => resolveGraph (internalFrontWalk sibling rsrc csrc) injected
   let (elab, _, _) = keyedElab sibling chainKey mods False resolved
   match elab
     ElabResult { erPerModule = perModule, ... } =>
@@ -1669,18 +1700,13 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
   currentEvalFile := target
   let allExamples = targetExamples tsrc
   let examples = filterExamplesByName filterOpt allExamples
-  let gated = prepareMulti MultiRequest {
-    mrStdlibDir = stdlibDir,
-    mrRuntimeSrc = rsrc,
-    mrCoreSrc = csrc,
-    mrTarget = target,
-    mrRoots = roots,
-    mrExempt = exempt,
-    mrTreesUnread = treesUnread engines userDecls,
-    mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
-    mrExamples = examples,
-    mrSynthResults = buildSynthResults userDecls examples,
-  }
+  let gated = prepareMulti
+    { multiRequestOf stdlibDir rsrc csrc target roots exempt |
+      mrTreesUnread = treesUnread engines userDecls,
+      mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
+      mrExamples = examples,
+      mrSynthResults = buildSynthResults userDecls examples,
+    }
   match gated
     (Some errText, _, _) =>
       ePutStrLn (gateFail exempt target errText)
@@ -2247,14 +2273,11 @@ runChosen (DtPair (TestPair _runtimeM _rawCoreM coreM _rawM modsM facts)) exampl
 runChosen (DtSingle runtimeDecls coreDecls target roots userDecls examplesProgram) examples synthResults =
   let allUser = userDecls ++ buildSynthDecls synthResults
   let isCore = programIsCore userDecls
-  let livePrelude = if isCore then [] else coreDecls
+  let livePrelude = livePreludeOf coreDecls userDecls
   let resolved = match examplesProgram
     Some program => program
     None =>
-      resolveFile
-        (openWalk runtimeDecls livePrelude)
-        (singleRootId roots target)
-        allUser
+      resolveSingle runtimeDecls livePrelude (singleRootId roots target) allUser
   modulePathMap := [("__main__", target)]
   let elab = elaborateModules (testDriveInputs [] livePrelude) resolved
   let coreE = elab.erCore
@@ -3081,18 +3104,13 @@ reportMulti : List Engine ->
 reportMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filterOpt includeTestDecls userDecls exempt file index =
   let allExamples = targetExamples tsrc
   let examples = filterExamplesByName filterOpt allExamples
-  let prepared = prepareMultiParts MultiRequest {
-    mrStdlibDir = stdlibDir,
-    mrRuntimeSrc = rsrc,
-    mrCoreSrc = csrc,
-    mrTarget = target,
-    mrRoots = roots,
-    mrExempt = exempt,
-    mrTreesUnread = treesUnread engines userDecls,
-    mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
-    mrExamples = examples,
-    mrSynthResults = buildSynthResults userDecls examples,
-  }
+  let prepared = prepareMultiParts
+    { multiRequestOf stdlibDir rsrc csrc target roots exempt |
+      mrTreesUnread = treesUnread engines userDecls,
+      mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
+      mrExamples = examples,
+      mrSynthResults = buildSynthResults userDecls examples,
+    }
   match prepared
     (Some errText, _, _) => (Some errText, [], [], [], False)
     (None, prepared, synthResults) =>
@@ -3675,18 +3693,9 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
   let exempt = typecheckExempt target userDecls tsrc
   currentEvalFile := target
   if hasUseDecls userDecls then
-    let prepared = prepareMulti MultiRequest {
-      mrStdlibDir = stdlibDir,
-      mrRuntimeSrc = runtimeSrc,
-      mrCoreSrc = coreSrc,
-      mrTarget = target,
-      mrRoots = roots,
-      mrExempt = exempt,
-      mrTreesUnread = False,
-      mrInjectDoctests = False,
-      mrExamples = [],
-      mrSynthResults = [],
-    }
+    let prepared =
+      prepareMulti
+        (multiRequestOf stdlibDir runtimeSrc coreSrc target roots exempt)
     match prepared
       (Some message, _, _) => evalWorkerDie (gateFail exempt target message)
       (None, work, _) =>
