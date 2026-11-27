@@ -1,5 +1,5 @@
 # META
-source_lines=4156
+source_lines=4124
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -129,9 +129,11 @@ import ir.core_ir.{
   LinkedBinding(..),
   LinkedInstance(..),
   LinkedMethod(..),
+  LinkedTables(..),
   noLinkedRows,
   withLinkedRows,
   entryValueArity,
+  entryArityKey,
 }
 import frontend.desugar.{mapProg, freshBinderId}
 import types.runtime_types.{
@@ -186,7 +188,6 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   reverseL,
-  lenKey,
   splitOnChar,
   fallthroughName,
 }
@@ -1808,42 +1809,12 @@ export type CallScope = OrdMap (Option Int)
 export
 programArities : CProgram -> ArityEnv
 programArities (CProgram groups ctors _ impls _ facts) =
-  let linked = facts.factLinked
+  let tables = facts.factLinked.linkedTables
   ArityEnv
-    (omFromPairs
-      (map bindArityRow groups)
-      (omFromPairs (map linkedArityRow linked.linkedBindings) omEmpty))
+    (omFromPairs (map bindArityRow groups) tables.ltArities)
     (omFromPairs ctors omEmpty)
-    (omFromPairs
-      (map entryArityRow impls)
-      (omFromPairs (flatMap linkedEntryRows linked.linkedInstances) omEmpty))
-    (leastEntryArities
-      impls
-      (fold leastLinkedArity omEmpty linked.linkedInstances))
-
-linkedArityRow : LinkedBinding -> (String, Int)
-linkedArityRow row = (row.lbName, row.lbArity)
-
--- Each method of a linked instance by its group key (`entryArityKey`), with
--- its value arity.
-linkedEntryRows : LinkedInstance -> List (String, Int)
-linkedEntryRows inst =
-  map
-    ((m : LinkedMethod) => (entryArityKey m.lmMethod inst.liKey, m.lmArity))
-    inst.liMethods
-
-leastLinkedArity : OrdMap Int -> LinkedInstance -> OrdMap Int
-leastLinkedArity acc inst =
-  fold
-    (least (m : LinkedMethod) =>
-      omInsert
-        m.lmMethod
-        (match omLookup m.lmMethod least
-          Some k => min k m.lmArity
-          None => m.lmArity)
-        least)
-    acc
-    inst.liMethods
+    (omFromPairs (map entryArityRow impls) tables.ltEntries)
+    (leastEntryArities impls tables.ltLeast)
 
 bindArityRow : CBind -> (String, Int)
 bindArityRow (CBind name clauses _ _) = (name, clausesArity clauses)
@@ -1857,9 +1828,6 @@ export
 entryArityRow : CImplEntry -> (String, Int)
 entryArityRow ent =
   (entryArityKey (implEntryMethodName ent) (entryKey ent), entryValueArity ent)
-
-entryArityKey : String -> String -> String
-entryArityKey method key = lenKey method ++ key
 
 -- the parameters an entry or binding takes after its leading dictionaries
 valueArity : List Pat -> Int
@@ -4175,7 +4143,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "PassFault" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "Route" true) (mem "TyConOrigin" false) (mem "ifaceIdentity" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "numFloatWord" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedBinding" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedBinding" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedTables" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false) (mem "entryArityKey" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false) (mem "freshBinderId" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false) (mem "binderRowIn" false) (mem "BinderTypeTable" false))))
 (DUse false (UseAlias ("map") "BM"))
@@ -4187,7 +4155,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "take" false) (mem "drop" false) (mem "range" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "externDeclaredName" false) (mem "injectiveIdent" false) (mem "displayCtorName" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "allList" false) (mem "anyList" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "fallthroughName" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "allList" false) (mem "anyList" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "splitOnChar" false) (mem "fallthroughName" false))))
 (DTypeSig false "composeVar" (TyCon "String"))
 (DFunDef false "composeVar" () (ELit (LString "$cf")))
 (DTypeSig false "cmethodOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "CExpr"))))
@@ -4669,13 +4637,7 @@ nodeTag _ = "?"
 (DData Public "ArityEnv" () ((variant "ArityEnv" (ConPos (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int"))))) ())
 (DTypeAlias true "CallScope" () (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DTypeSig true "programArities" (TyFun (TyCon "CProgram") (TyCon "ArityEnv")))
-(DFunDef false "programArities" ((PCon "CProgram" (PVar "groups") (PVar "ctors") PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "linked") (EFieldAccess (EVar "facts") "factLinked")) (DoExpr (EApp (EApp (EApp (EApp (EVar "ArityEnv") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "bindArityRow")) (EVar "groups"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "linkedArityRow")) (EFieldAccess (EVar "linked") "linkedBindings"))) (EVar "omEmpty")))) (EApp (EApp (EVar "omFromPairs") (EVar "ctors")) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "entryArityRow")) (EVar "impls"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (EVar "linkedEntryRows")) (EFieldAccess (EVar "linked") "linkedInstances"))) (EVar "omEmpty")))) (EApp (EApp (EVar "leastEntryArities") (EVar "impls")) (EApp (EApp (EApp (EVar "fold") (EVar "leastLinkedArity")) (EVar "omEmpty")) (EFieldAccess (EVar "linked") "linkedInstances")))))))
-(DTypeSig false "linkedArityRow" (TyFun (TyCon "LinkedBinding") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "linkedArityRow" ((PVar "row")) (ETuple (EFieldAccess (EVar "row") "lbName") (EFieldAccess (EVar "row") "lbArity")))
-(DTypeSig false "linkedEntryRows" (TyFun (TyCon "LinkedInstance") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "linkedEntryRows" ((PVar "inst")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "LinkedMethod")) (ETuple (EApp (EApp (EVar "entryArityKey") (EFieldAccess (EVar "m") "lmMethod")) (EFieldAccess (EVar "inst") "liKey")) (EFieldAccess (EVar "m") "lmArity"))))) (EFieldAccess (EVar "inst") "liMethods")))
-(DTypeSig false "leastLinkedArity" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "LinkedInstance") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
-(DFunDef false "leastLinkedArity" ((PVar "acc") (PVar "inst")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "least") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "LinkedMethod")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "lmMethod")) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmMethod")) (EVar "least")) (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "min") (EVar "k")) (EFieldAccess (EVar "m") "lmArity"))) (arm (PCon "None") () (EFieldAccess (EVar "m") "lmArity")))) (EVar "least"))))) (EVar "acc")) (EFieldAccess (EVar "inst") "liMethods")))
+(DFunDef false "programArities" ((PCon "CProgram" (PVar "groups") (PVar "ctors") PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "tables") (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedTables")) (DoExpr (EApp (EApp (EApp (EApp (EVar "ArityEnv") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "bindArityRow")) (EVar "groups"))) (EFieldAccess (EVar "tables") "ltArities"))) (EApp (EApp (EVar "omFromPairs") (EVar "ctors")) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "entryArityRow")) (EVar "impls"))) (EFieldAccess (EVar "tables") "ltEntries"))) (EApp (EApp (EVar "leastEntryArities") (EVar "impls")) (EFieldAccess (EVar "tables") "ltLeast"))))))
 (DTypeSig false "bindArityRow" (TyFun (TyCon "CBind") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "bindArityRow" ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (ETuple (EVar "name") (EApp (EVar "clausesArity") (EVar "clauses"))))
 (DTypeSig false "clausesArity" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Int")))
@@ -4683,8 +4645,6 @@ nodeTag _ = "?"
 (DFunDef false "clausesArity" ((PList)) (ELit (LInt 0)))
 (DTypeSig true "entryArityRow" (TyFun (TyCon "CImplEntry") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "entryArityRow" ((PVar "ent")) (ETuple (EApp (EApp (EVar "entryArityKey") (EApp (EVar "implEntryMethodName") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent"))) (EApp (EVar "entryValueArity") (EVar "ent"))))
-(DTypeSig false "entryArityKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "entryArityKey" ((PVar "method") (PVar "key")) (EBinOp "++" (EApp (EVar "lenKey") (EVar "method")) (EVar "key")))
 (DTypeSig false "valueArity" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
 (DFunDef false "valueArity" ((PVar "pats")) (EBinOp "-" (EApp (EVar "listLen") (EVar "pats")) (EApp (EVar "leadingDictParams") (EVar "pats"))))
 (DTypeSig false "leastEntryArities" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
@@ -5461,7 +5421,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "PassFault" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "Route" true) (mem "TyConOrigin" false) (mem "ifaceIdentity" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "numFloatWord" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedBinding" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedBinding" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedTables" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false) (mem "entryArityKey" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false) (mem "freshBinderId" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false) (mem "binderRowIn" false) (mem "BinderTypeTable" false))))
 (DUse false (UseAlias ("map") "BM"))
@@ -5473,7 +5433,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "take" false) (mem "drop" false) (mem "range" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "externDeclaredName" false) (mem "injectiveIdent" false) (mem "displayCtorName" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "allList" false) (mem "anyList" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "fallthroughName" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "allList" false) (mem "anyList" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "splitOnChar" false) (mem "fallthroughName" false))))
 (DTypeSig false "composeVar" (TyCon "String"))
 (DFunDef false "composeVar" () (ELit (LString "$cf")))
 (DTypeSig false "cmethodOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "CExpr"))))
@@ -5955,13 +5915,7 @@ nodeTag _ = "?"
 (DData Public "ArityEnv" () ((variant "ArityEnv" (ConPos (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int"))))) ())
 (DTypeAlias true "CallScope" () (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DTypeSig true "programArities" (TyFun (TyCon "CProgram") (TyCon "ArityEnv")))
-(DFunDef false "programArities" ((PCon "CProgram" (PVar "groups") (PVar "ctors") PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "linked") (EFieldAccess (EVar "facts") "factLinked")) (DoExpr (EApp (EApp (EApp (EApp (EVar "ArityEnv") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "bindArityRow")) (EVar "groups"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "linkedArityRow")) (EFieldAccess (EVar "linked") "linkedBindings"))) (EVar "omEmpty")))) (EApp (EApp (EVar "omFromPairs") (EVar "ctors")) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "entryArityRow")) (EVar "impls"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (EVar "linkedEntryRows")) (EFieldAccess (EVar "linked") "linkedInstances"))) (EVar "omEmpty")))) (EApp (EApp (EVar "leastEntryArities") (EVar "impls")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "leastLinkedArity")) (EVar "omEmpty")) (EFieldAccess (EVar "linked") "linkedInstances")))))))
-(DTypeSig false "linkedArityRow" (TyFun (TyCon "LinkedBinding") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "linkedArityRow" ((PVar "row")) (ETuple (EFieldAccess (EVar "row") "lbName") (EFieldAccess (EVar "row") "lbArity")))
-(DTypeSig false "linkedEntryRows" (TyFun (TyCon "LinkedInstance") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "linkedEntryRows" ((PVar "inst")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "LinkedMethod")) (ETuple (EApp (EApp (EVar "entryArityKey") (EFieldAccess (EVar "m") "lmMethod")) (EFieldAccess (EVar "inst") "liKey")) (EFieldAccess (EVar "m") "lmArity"))))) (EFieldAccess (EVar "inst") "liMethods")))
-(DTypeSig false "leastLinkedArity" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "LinkedInstance") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
-(DFunDef false "leastLinkedArity" ((PVar "acc") (PVar "inst")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "least") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "LinkedMethod")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "lmMethod")) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "lmMethod")) (EVar "least")) (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EMethodRef "min") (EVar "k")) (EFieldAccess (EVar "m") "lmArity"))) (arm (PCon "None") () (EFieldAccess (EVar "m") "lmArity")))) (EVar "least"))))) (EVar "acc")) (EFieldAccess (EVar "inst") "liMethods")))
+(DFunDef false "programArities" ((PCon "CProgram" (PVar "groups") (PVar "ctors") PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "tables") (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedTables")) (DoExpr (EApp (EApp (EApp (EApp (EVar "ArityEnv") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "bindArityRow")) (EVar "groups"))) (EFieldAccess (EVar "tables") "ltArities"))) (EApp (EApp (EVar "omFromPairs") (EVar "ctors")) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "entryArityRow")) (EVar "impls"))) (EFieldAccess (EVar "tables") "ltEntries"))) (EApp (EApp (EVar "leastEntryArities") (EVar "impls")) (EFieldAccess (EVar "tables") "ltLeast"))))))
 (DTypeSig false "bindArityRow" (TyFun (TyCon "CBind") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "bindArityRow" ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (ETuple (EVar "name") (EApp (EVar "clausesArity") (EVar "clauses"))))
 (DTypeSig false "clausesArity" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Int")))
@@ -5969,8 +5923,6 @@ nodeTag _ = "?"
 (DFunDef false "clausesArity" ((PList)) (ELit (LInt 0)))
 (DTypeSig true "entryArityRow" (TyFun (TyCon "CImplEntry") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "entryArityRow" ((PVar "ent")) (ETuple (EApp (EApp (EVar "entryArityKey") (EApp (EVar "implEntryMethodName") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent"))) (EApp (EVar "entryValueArity") (EVar "ent"))))
-(DTypeSig false "entryArityKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "entryArityKey" ((PVar "method") (PVar "key")) (EBinOp "++" (EApp (EVar "lenKey") (EVar "method")) (EVar "key")))
 (DTypeSig false "valueArity" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
 (DFunDef false "valueArity" ((PVar "pats")) (EBinOp "-" (EApp (EVar "listLen") (EVar "pats")) (EApp (EVar "leadingDictParams") (EVar "pats"))))
 (DTypeSig false "leastEntryArities" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))

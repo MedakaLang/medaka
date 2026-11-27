@@ -40,6 +40,7 @@ import ir.core_ir_lower.{
   lowerProgramEmitChecked, ctorFieldTypeNames, noInlineFnNames
 }
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
+import ir.core_opt_unfold.{unfoldingRows}
 import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
 import list.{indexed, last}
 import string.{join, startsWith, stripPrefix, toChars, isAlphaNum}
@@ -217,6 +218,10 @@ buildPackageWith config fingerprint runtime facts core modules =
       identity = identity,
       modules = libs,
       plan = emission.plan,
+      -- Read from the lowering itself, before any reach step: an entry whose
+      -- every call in the package was unfolded is still a row a program needs.
+      unfoldings =
+        unfoldingRows (noInlineFnNames declarations ++ config.noInline) program,
     }
     record <- packageRecord
       (interfaceDigest described)

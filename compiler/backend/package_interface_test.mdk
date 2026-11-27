@@ -1,10 +1,13 @@
 import backend.package_interface.{
   PackageInterface(..), encodeInterface, decodeInterface, interfaceDigest,
-  missingExports, linkedRowsOfPackage
+  missingExports, linkedRowsOfPackage, unfoldingRow
 }
 import ir.core_ir.{
-  LinkedRows(..), LinkedBinding(..), LinkedInstance(..), LinkedMethod(..)
+  LinkedRows(..), LinkedBinding(..), LinkedInstance(..), LinkedMethod(..),
+  LinkedUnfolding(..), MethodEvidence(..), UnfoldHead(..), UnfoldTarget(..),
+  Unfolding(..)
 }
+import frontend.ast.{Addr(..), Lit(..), Route(..)}
 import backend.package_identity.{PackageIdentity(..)}
 import backend.package_identity_sexp.{encodePackageIdentity, hash}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp}
@@ -16,6 +19,7 @@ import backend.package_plan_test.{expected, instanceFixture}
 import backend.runtime_layout.{abiVersion}
 import support.ordmap.{omEmpty, omInsert}
 import string.{replaceOnce, take}
+import list.{drop, reverse}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
   expectFalse, expectNotEqual, expectOkThen, expectTextContainsAll, expectTrue
@@ -44,11 +48,55 @@ fixturePlan =
 fixtureModules : List String
 fixtureModules = ["a", "b", "c"]
 
+-- One row of every literal kind, of the identity, and of a forwarding head of
+-- each kind, every route kind among their evidence.
+fixtureUnfoldings : List LinkedUnfolding
+fixtureUnfoldings = [
+  LinkedUnfolding (TopLevel "a_seed") (Literal (LInt 7)),
+  LinkedUnfolding (TopLevel "a_tenth") (Literal (LFloat 0.1)),
+  LinkedUnfolding (TopLevel "a_wide") (Literal (LU64 1 2)),
+  LinkedUnfolding (TopLevel "a_signed") (Literal (LI64 3 4)),
+  LinkedUnfolding (TopLevel "a_text") (Literal (LString "two words (\"x\")\n")),
+  LinkedUnfolding (TopLevel "a_char") (Literal (LChar "c")),
+  LinkedUnfolding (TopLevel "a_byte") (Literal (LByte 9)),
+  LinkedUnfolding (TopLevel "a_yes") (Literal (LBool True)),
+  LinkedUnfolding (TopLevel "a_no") (Literal (LBool False)),
+  LinkedUnfolding (TopLevel "a_unit") (Literal LUnit),
+  LinkedUnfolding (TopLevel "a_answer") Identity,
+  LinkedUnfolding
+    (TopLevel "b_answer")
+    (Forward 2 (HeadVar "a_answer" AGlobal)),
+  LinkedUnfolding (TopLevel "b_local") (Forward 1 (HeadVar "x" (ALocal 1 2))),
+  LinkedUnfolding
+    (ImplEntry "m" "I@A")
+    (Forward
+      1
+      (HeadMethod "n" MethodEvidence {
+        meIface = "I",
+        meArity = 1,
+        meDispatch = RKey "I@U" [RDict "d"] [RScalar "Int"],
+        mePrereqs = [RProj (RDictFwd "e") [0, 1]],
+        meContext = [RNone],
+      })),
+  LinkedUnfolding
+    (ImplEntry "n" "I@U")
+    (Forward 1 (HeadDict "b_answer" [RKey "I@W" [] []])),
+]
+
 fixture : PackageInterface
-fixture = PackageInterface fixtureIdentity fixtureModules fixturePlan
+fixture =
+  PackageInterface fixtureIdentity fixtureModules fixturePlan fixtureUnfoldings
 
 withPlan : PackagePlan -> PackageInterface
-withPlan plan = PackageInterface fixtureIdentity fixtureModules plan
+withPlan plan =
+  PackageInterface fixtureIdentity fixtureModules plan fixtureUnfoldings
+
+withUnfoldings : List LinkedUnfolding -> PackageInterface
+withUnfoldings rows = { fixture | unfoldings = rows }
+
+-- The rows as the interface text renders them.
+renderedRows : List LinkedUnfolding -> List String
+renderedRows rows = map (row => renderSExp (unfoldingRow row)) rows
 
 reordered : PackageInterface
 reordered = withPlan { fixturePlan | initializers = ["b", "a"] }
@@ -70,6 +118,9 @@ test "an interface round trips through its text with every field intact" =
       expectEqual fixture.modules back.modules,
       expectEqual fixture.plan back.plan,
       expectEqual
+        (renderedRows fixture.unfoldings)
+        (renderedRows back.unfoldings),
+      expectEqual
         (encodePackageIdentity fixtureIdentity)
         (encodePackageIdentity back.identity),
       expectEqual (encodeInterface fixture) (encodeInterface back),
@@ -86,13 +137,65 @@ withVersion version p = match parseSExp (encodeInterface p)
     Ok (renderSExp (SList [tag, SAtom (hash (renderSExp edited)), edited]))
   _ => Err "the encoded interface has an unexpected shape"
 
-test "a text of a format before method rows carried their arity is refused" = expectAll
+test "a text of a format before unfolding rows is refused" = expectAll [
+  refused "incompatible format" (withVersion "1" fixture),
+  refused "incompatible format" (withVersion "2" fixture),
+  refused "incompatible format" (withVersion "3" fixture),
+  expectOkThen
+    (back => expectAll [
+      expectEqual fixture.plan back.plan,
+      expectEqual
+        (renderedRows fixture.unfoldings)
+        (renderedRows back.unfoldings),
+    ])
+    (flatMap decodeInterface (withVersion "4" fixture)),
+]
+
+-- The text of [p] with its first unfolding row replaced by [row] and a digest
+-- that matches the edited body, so only the row can refuse it.
+withFirstUnfolding : SExp -> PackageInterface -> Result String String
+withFirstUnfolding row p = match parseSExp (encodeInterface p)
+  Ok (SList [tag, _, SList fields]) => match reverse fields
+    (SList (_ :: rows)) :: earlier =>
+      let edited = SList (reverse (SList (row :: rows) :: earlier))
+      Ok (renderSExp (SList [tag, SAtom (hash (renderSExp edited)), edited]))
+    _ => Err "the encoded interface has no unfolding rows"
+  _ => Err "the encoded interface has an unexpected shape"
+
+test "a malformed unfolding row is refused under a matching digest" = expectEach
   [
-    refused "incompatible format" (withVersion "1" fixture),
-    refused "incompatible format" (withVersion "2" fixture),
-    expectOkThen
-      (back => expectEqual fixture.plan back.plan)
-      (flatMap decodeInterface (withVersion "3" fixture)),
+    (
+      "an unknown target kind",
+      refused
+        "invalid unfolding row"
+        (withFirstUnfolding
+          (SList [SAtom "x", SAtom "a_seed", SAtom "id"])
+          fixture),
+    ),
+    (
+      "an unknown head kind",
+      refused
+        "invalid unfolding row"
+        (withFirstUnfolding
+          (SList [
+            SAtom "g",
+            SAtom "a_seed",
+            SList [SAtom "fwd", SAtom "1", SList [SAtom "lam", SAtom "x"]],
+          ])
+          fixture),
+    ),
+    (
+      "a float that does not read back",
+      refused
+        "invalid unfolding row"
+        (withFirstUnfolding
+          (SList [
+            SAtom "g",
+            SAtom "a_seed",
+            SList [SAtom "lit", SList [SAtom "float", SAtom "one"]],
+          ])
+          fixture),
+    ),
   ]
 
 test "the fixture exercises every row kind of the plan" = expectAll [
@@ -105,6 +208,12 @@ test "the fixture exercises every row kind of the plan" = expectAll [
   expectFalse (isEmpty fixture.plan.initializers),
   expectFalse (isEmpty fixture.plan.instances),
   expectTrue (length fixture.modules >= 2),
+  expectTrue
+    (any
+      (row => match row.luTarget
+        ImplEntry _ _ => True
+        TopLevel _ => False)
+      fixture.unfoldings),
 ]
 
 test "a damaged text is refused" =
@@ -122,6 +231,10 @@ test "a damaged text is refused" =
           (interfaceDigest reordered)
           (interfaceDigest fixture)
           (encodeInterface reordered)),
+    ),
+    (
+      "one unfolding row edited",
+      refused "integrity failure" (replaceOnce "a_tenth" "a_tenty" text),
     ),
     (
       "truncated",
@@ -188,19 +301,19 @@ test "the digest moves with every part of the interface" =
           ),
           (
             "identity fingerprint",
-            PackageInterface
-              ({ fixtureIdentity | fingerprint = "fp-two" })
-              fixtureModules
-              fixturePlan,
+            { fixture |
+              identity = { fixtureIdentity | fingerprint = "fp-two" },
+            },
           ),
+          ("module order", { fixture | modules = ["b", "a", "c"] }),
+          ("added module", { fixture | modules = "d" :: fixtureModules }),
           (
-            "module order",
-            PackageInterface fixtureIdentity ["b", "a", "c"] fixturePlan,
+            "an unfolding's literal",
+            withUnfoldings
+              (LinkedUnfolding (TopLevel "a_seed") (Literal (LInt 8))
+                :: drop 1 fixtureUnfoldings),
           ),
-          (
-            "added module",
-            PackageInterface fixtureIdentity ("d" :: fixtureModules) fixturePlan,
-          ),
+          ("unfolding rows dropped", withUnfoldings []),
         ]),
   ]
 
@@ -226,21 +339,27 @@ test "missingExports names each absent or mismatched row once" =
     one [("a", "seed", 1)] "a.seed",
   ]
 
-test "linked rows carry each binding's arity and dictionaries and each instance's method arities" =
+test "linked rows carry each binding's arity and dictionaries, each instance's method arities and each unfolding" =
   let methods = [LinkedMethod "m" 1, LinkedMethod "n" 1]
-  expectEqual
-    LinkedRows {
-      linkedBindings = [
+  let rows = linkedRowsOfPackage fixture
+  expectAll [
+    expectEqual
+      [
         LinkedBinding "a_answer" "a" 1 0,
         LinkedBinding "a_hidden" "a" 1 0,
         LinkedBinding "a_seed" "a" 0 0,
         LinkedBinding "b_answer" "b" 2 1,
         LinkedBinding "b_value" "b" 0 0,
-      ],
-      linkedInstances = [
+      ]
+      rows.linkedBindings,
+    expectEqual
+      [
         LinkedInstance "I@A" "I" 1 0 2 methods,
         LinkedInstance "I@U" "I" 1 0 2 methods,
         LinkedInstance "I@W" "I" 1 1 2 methods,
-      ],
-    }
-    (linkedRowsOfPackage fixture)
+      ]
+      rows.linkedInstances,
+    expectEqual
+      (renderedRows fixtureUnfoldings)
+      (renderedRows rows.linkedUnfoldings),
+  ]
