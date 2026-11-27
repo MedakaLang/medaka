@@ -26,6 +26,9 @@
      reached under TWO different dep names, realpath-canonicalized to one
      module id (`app` depends on `sh = "../shared"` directly and on
      `mid = "../mid"`, which itself depends on `core2 = "../shared"`).
+   - `reader/` — one tree per manifest form the one manifest reader
+     (`compiler/support/manifest.mdk`) refuses or reads, read by the
+     `# reader:` rows.
    - `sources/` — git dependencies read from a committed package cache, and
      the dependency values the reader rejects (see its section below).
 
@@ -2220,6 +2223,194 @@ test "forms: a line with no name is faulted by its form alone" = expectAll [
           "no shadow"
           (expectEqual False (contains "has the name of the directory" out))))),
 ]
+
+-- The fault of a `json5` whose value [value] is not a double-quoted string.
+json5NotAString : String -> String
+json5NotAString value =
+  "the value of dependency `json5` is not a double-quoted string: `\{value}`. A dependency is a path, `json5 = \"../json5\"`, or a git source, `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+
+test "forms: a single-quoted dependency value is a fault at its line" =
+  formRejected "[dependencies]\njson5 = '../j'\n" 5 (json5NotAString "'../j'")
+
+test "forms: a bare dependency value is a fault at its line" =
+  formRejected "[dependencies]\njson5 = bare\n" 5 (json5NotAString "bare")
+
+test "forms: text after a dependency value is a fault at its line" =
+  formRejected
+    "[dependencies]\njson5 = \"../j\" junk\n"
+    5
+    (json5NotAString "\"../j\" junk")
+
+test "forms: a dotted dependency key is a fault at its line" =
+  formRejected
+    "[dependencies]\na.b = \"x\"\n"
+    5
+    "dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+
+test "forms: an inline table as a dependency value is a fault at its line" =
+  formRejected
+    "[dependencies]\njson5 = { x = \"y\" }\n"
+    5
+    (json5NotAString "{ x = \"y\" }")
+
+test "forms: a single-quoted package value is a fault at its line" =
+  formRejected
+    "description = '../j'\n"
+    4
+    "the line `description = '../j'` is not read: unsupported value for key 'description': '../j' (expected a quoted string, a string array, an integer, or true/false)."
+
+test "forms: a bare package value is a fault at its line" =
+  formRejected
+    "description = bare\n"
+    4
+    "the line `description = bare` is not read: unsupported value for key 'description': bare (expected a quoted string, a string array, an integer, or true/false)."
+
+test "forms: a package line with no equals sign is a fault at its line" =
+  formRejected
+    "description \"../j\"\n"
+    4
+    "the line `description \"../j\"` is not read: expected '=' in: description \"../j\"."
+
+test "forms: text after a package value is a fault at its line" =
+  formRejected
+    "description = \"../j\" junk\n"
+    4
+    "the line `description = \"../j\" junk` is not read: trailing content after value for key 'description': junk."
+
+test "forms: a dotted package key is a fault at its line" =
+  formRejected
+    "a.b = \"x\"\n"
+    4
+    "the line `a.b = \"x\"` is not read: dotted key 'a.b' is not supported: use table headers instead."
+
+test "forms: an inline table as a package value is a fault at its line" =
+  formRejected
+    "description = { x = \"y\" }\n"
+    4
+    "the line `description = { x = \"y\" }` is not read: unsupported value for key 'description': { x = \"y\" } (expected a quoted string, a string array, an integer, or true/false)."
+
+-- `check`, `run` and `build` of the project whose whole manifest is [manifest]
+-- accept it: the import of `json5` is the package beside it, and `run` and the
+-- built binary print `json5-dep`.
+formRuns : String -> <Exec, IO> Expectation
+formRuns manifest = withScratchDir (dir => needs (formProjectOf
+  dir
+  manifest
+  False) (entry =>
+  let env = fetchEnv "\{dir}/cache"
+  expectAll [
+    labelFail
+      "check"
+      (exitsZero env "check \{entry}" ["check", entry] (_ _ => pass)),
+    labelFail "run" (runPrints env entry "json5-dep"),
+    labelFail "build" (builtPrints env entry "json5-dep"),
+  ]))
+
+test "forms: a comment after a dependency value is not part of it" =
+  formRuns
+    "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"../json5\" # c\n"
+
+test "forms: an escape in a dependency path is decoded, and resolves" =
+  formRuns
+    "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"..\\u002Fjson5\"\n"
+
+test "forms: a dependencies header with a trailing comment is the section" =
+  formRuns
+    "[package]\nname = \"app\"\n\n[dependencies] # note\njson5 = \"../json5\"\n"
+
+test "forms: a package header with spaces inside its brackets is the section" =
+  formRuns
+    "[ package ]\nname = \"app\"\n\n[dependencies]\njson5 = \"../json5\"\n"
+
+test "forms: a comment after a package value is not part of it" =
+  formRuns
+    "[package]\nname = \"app\"\ndescription = \"x\" # c\n\n[dependencies]\njson5 = \"../json5\"\n"
+
+-- # reader: one probe tree per manifest form (`test/cross_project_fixtures/reader/`)
+--
+-- A refused line is its fault at its line, on every verb that loads; a line the
+-- reader reads is read as its key says.
+
+-- The probe trees, as canonical paths.
+readerDir : Unit -> <IO> String
+readerDir _ =
+  resultOrPanic "readerDir" (canonicalizePath (fixtureIn corpus "reader"))
+
+-- The entry of the probe [probe].
+readerEntry : String -> <IO> String
+readerEntry probe = "\{readerDir ()}/\{probe}/app/main.mdk"
+
+-- `medaka check`, `run` and `build` of the probe [probe] reject it with exit 1,
+-- saying [text] at line [line] of its manifest.
+readerRefused : String -> Int -> String -> <Exec, IO> Expectation
+readerRefused probe line text =
+  let said =
+    "\{readerDir ()}/\{probe}/app/medaka.toml:\{intToString line}: \{text}"
+  rejectedAt (readerEntry probe) [said]
+
+-- The fault of a line that opens a multi-line string under the key [key].
+openerText : String -> String
+openerText key =
+  "`\{key}` opens a multi-line string, which medaka.toml does not read; write it on one line. The lines after it are not read."
+
+test "reader: a multi-line string is refused at its opener" = expectAll [
+  readerRefused "mlstring-plain" 3 (openerText "description"),
+  readerRefused "mlstring-allow" 3 (openerText "description"),
+  readerRefused "mlstring-dep-line" 3 (openerText "notes"),
+]
+
+-- The lines after an opener are not read: a `[dependencies]` line inside the
+-- string is no dependency, and draws no fault of its own.
+test "reader: a dependency line inside a multi-line string is not read" =
+  let entry = readerEntry "mlstring-deps"
+  let opener = openerText "description"
+  let said = "\{readerDir ()}/mlstring-deps/app/medaka.toml:3: \{opener}"
+  exitsOne
+    []
+    "check \{entry}"
+    ["check", entry]
+    (out => expectAll [
+      labelFail "opener" (expectTextContainsAll [said] out),
+      labelFail
+        "no fault at line 4"
+        (expectEqual False (contains "medaka.toml:4:" out)),
+      labelFail
+        "no fault at line 5"
+        (expectEqual False (contains "medaka.toml:5:" out)),
+    ])
+
+test "reader: an unquoted foreign-library value is refused at its line" =
+  readerRefused
+    "ffi-unquoted"
+    4
+    "the line `m = vendor` is not read: unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)."
+
+test "reader: a key with a prime is refused as a dependency name at its line" =
+  readerRefused
+    "prime-key"
+    4
+    "dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
+
+test "reader: text after a quoted dependency value is a fault of its value" =
+  readerRefused "tail-junk" 4 (json5NotAString "\"../json5\" then more")
+
+test "reader: a byte order mark before [target] is skipped, and its profile is read" =
+  rejectedAt (readerEntry "bom-target") ["unknown target `nope`"]
+
+test "reader: an internal-only primitive is refused without the allow-internal key" =
+  rejectedAt (readerEntry "internal-control") ["is an internal-only primitive"]
+
+test "reader: a dependency line with a trailing comment is read" =
+  acceptedAt (readerEntry "control") "json5-core"
+
+test "reader: an escape in a dependency path is decoded before it is read" =
+  acceptedAt (readerEntry "escape-path") "json5-core"
+
+test "reader: a header with a trailing comment is read" =
+  acceptedAt (readerEntry "ffi-header-comment") "ok"
+
+test "reader: a spaced [ lint ] header is read and accepts the file" =
+  acceptedAt (readerEntry "spaced-lint") "ok"
 
 -- Neither commit is in the cache: the two-roots fault is found without them,
 -- and neither line is reported as not fetched.

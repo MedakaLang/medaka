@@ -1,0 +1,1 @@
+main = println (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))
