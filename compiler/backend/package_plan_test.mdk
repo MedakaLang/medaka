@@ -1,7 +1,7 @@
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
-  PackageInstance(..), planPackage, validatePackagePlan, exportRowsFor,
-  instanceRowsFor
+  PackageInstance(..), PackageMethod(..), planPackage, validatePackagePlan,
+  exportRowsFor, instanceRowsFor
 }
 import backend.emit_plan.{EmitPlan, ReachUnits(..), buildEmitPlan}
 import backend.package_identity.{IdentityPlan, PackageIdentity}
@@ -217,7 +217,11 @@ test "method exports reference complete supplied and inherited clause groups" =
         "I@T"
         (ImplSym "T" "I" "I@T")
         []
-        [PVar "receiver" noDeclLoc noBinderId, PVar "x" noDeclLoc noBinderId]
+        [
+          PVar "$dict_default_0" noDeclLoc noBinderId,
+          PVar "x" noDeclLoc noBinderId,
+          PVar "y" noDeclLoc noBinderId,
+        ]
         (literal 2))
   let cp =
     CProgram
@@ -235,7 +239,11 @@ test "method exports reference complete supplied and inherited clause groups" =
   expectOkThen
     (plan => expectAll [
       expectEqual
-        [("a", "I@U"), ("default", "I@T"), ("z", "I@T")]
+        [
+          PackageMethod "a" "I@U" 1,
+          PackageMethod "default" "I@T" 2,
+          PackageMethod "z" "I@T" 1,
+        ]
         (plan : PackagePlan).methods,
       expectEqual expected.bindings plan.bindings,
       expectEqual [] (validatePackagePlan (emission cp) cp plan),
@@ -243,6 +251,15 @@ test "method exports reference complete supplied and inherited clause groups" =
         (not
           (isEmpty
             (validatePackagePlan { emission cp | implGroups = [] } cp plan))),
+      expectTrue
+        (not
+          (isEmpty
+            (validatePackagePlan (emission cp) cp { plan |
+              methods =
+                map
+                  ((m : PackageMethod) => { m | pmArity = m.pmArity + 1 })
+                  plan.methods,
+            }))),
     ])
     (planPackage (emission cp) cp)
 
@@ -267,7 +284,7 @@ test "package validation rejects missing extra and changed exports" =
         ("kind", altered PackageGlobal "a"),
         ("arity", altered (PackageFunction 3) "a"),
         ("owner", altered (PackageFunction 1) "other"),
-        ("method", { expected | methods = [("invented", "I@T")] }),
+        ("method", { expected | methods = [PackageMethod "invented" "I@T" 1] }),
         ("init order", { expected | initializers = ["b", "a"] }),
         ("missing init", { expected | initializers = ["a"] }),
       ])
@@ -456,7 +473,7 @@ instanceProgram =
 export
 instanceFixture : PackagePlan
 instanceFixture = PackagePlan [] (flatMap
-  (m => map (k => (m, "I@" ++ k)) ["A", "U", "W"])
+  (m => map (k => PackageMethod m ("I@" ++ k) 1) ["A", "U", "W"])
   ["m", "n"]) [] [
   PackageInstance "lib" "I@A" "I" 1 0 2,
   PackageInstance "app" "I@U" "I" 1 0 2,

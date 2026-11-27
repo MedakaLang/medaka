@@ -9,12 +9,16 @@ import backend.package_identity_sexp.{
 }
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
-  PackageInstance(..)
+  PackageInstance(..), PackageMethod(..)
+}
+import ir.core_ir.{
+  LinkedRows(..), LinkedBinding(..), LinkedInstance(..), LinkedMethod(..)
 }
 import support.sexp_value.{
   SExp(..), SexpError, parseSExp, renderSExp, expectAtom, atomInt
 }
 import map as M
+import list.{reverse}
 
 public export data PackageInterface = PackageInterface {
   identity : PackageIdentity,
@@ -23,7 +27,7 @@ public export data PackageInterface = PackageInterface {
 }
 
 formatVersion : String
-formatVersion = "2"
+formatVersion = "3"
 
 atoms : List String -> SExp
 atoms xs = SList (map SAtom xs)
@@ -44,6 +48,9 @@ kindNode : PackageBindingKind -> SExp
 kindNode (PackageFunction n) = SList [SAtom "fn", int n]
 kindNode PackageGlobal = SAtom "global"
 
+methodRow : PackageMethod -> SExp
+methodRow m = SList [SAtom m.pmMethod, SAtom m.pmKey, int m.pmArity]
+
 instanceRow : PackageInstance -> SExp
 instanceRow i = SList [
   SAtom i.owner,
@@ -61,7 +68,7 @@ body p = SList [
   SAtom (encodePackageIdentity p.identity),
   atoms p.modules,
   SList (map bindingRow p.plan.bindings),
-  SList (map ((m, k) => atoms [m, k]) p.plan.methods),
+  SList (map methodRow p.plan.methods),
   atoms p.plan.initializers,
   SList (map instanceRow p.plan.instances),
 ]
@@ -105,8 +112,10 @@ readBinding (SList [SAtom owner, SAtom name, SAtom coreName, kind, dicts]) = do
   Ok (PackageBinding owner name coreName k d)
 readBinding _ = shapeErr "invalid binding row"
 
-readMethod : SExp -> Result String (String, String)
-readMethod (SList [SAtom method, SAtom key]) = Ok (method, key)
+readMethod : SExp -> Result String PackageMethod
+readMethod (SList [SAtom method, SAtom key, arity]) = do
+  n <- sexpErr (atomInt "arity" arity)
+  Ok (PackageMethod method key n)
 readMethod _ = shapeErr "invalid method row"
 
 readInstance : SExp -> Result String PackageInstance
@@ -157,6 +166,47 @@ decodeInterface text = do
       else
         readBody b
     _ => shapeErr "malformed envelope"
+
+-- The rows a program that links [p] instead of lowering its modules reads: each
+-- binding's Core name, owner, physical arity and leading dictionaries, and each
+-- instance's counts with the value arity of every method row of its key.
+export
+linkedRowsOfPackage : PackageInterface -> LinkedRows
+linkedRowsOfPackage p =
+  let byKey =
+    fold
+      (acc (m : PackageMethod) =>
+        M.set
+          m.pmKey
+          (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
+            :: optionOr [] (M.get m.pmKey acc))
+          acc)
+      M.Tip
+      p.plan.methods
+  LinkedRows {
+    linkedBindings =
+      map
+        ((b : PackageBinding) => LinkedBinding {
+          lbName = b.coreName,
+          lbOwner = b.owner,
+          lbArity = match b.kind
+            PackageFunction n => n
+            PackageGlobal => 0,
+          lbDicts = b.dicts,
+        })
+        p.plan.bindings,
+    linkedInstances =
+      map
+        ((i : PackageInstance) => LinkedInstance {
+          liKey = i.key,
+          liIface = i.iface,
+          liSupers = i.supers,
+          liRequires = i.requirements,
+          liSlots = i.slots,
+          liMethods = reverse (optionOr [] (M.get i.key byKey)),
+        })
+        p.plan.instances,
+  }
 
 -- One message per wanted row (owner, name, physical arity, 0 for a value)
 -- the interface does not export as asked.
