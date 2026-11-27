@@ -1,5 +1,5 @@
 # META
-source_lines=1300
+source_lines=1301
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -176,11 +176,12 @@ extern fileExists : (path : String) -> <FileRead path> Bool
 -- `Err` with the host's message. Symbolic links are followed.
 extern fileMode : (path : String) -> <FileRead path> Result String Int
 
--- | The absolute path with `.`, `..`, and symbolic links resolved. The
--- input, unchanged, when it cannot be resolved. A resolved path whose bytes
--- are not valid UTF-8 reads with U+FFFD in their place, and so may not name
--- the entry it came from.
-extern canonicalizePath : (path : String) -> <FileRead path> String
+-- | The absolute path with `.`, `..`, and symbolic links resolved, or
+-- `Err` with the host's message when it cannot be resolved (a missing
+-- path is `ENOENT`). A resolved path whose bytes are not valid UTF-8 reads
+-- with U+FFFD in their place, and so may not name the entry it came from.
+extern canonicalizePath : (path : String) ->
+  <FileRead path> Result String String
 
 -- | The names of the entries in a directory. A name whose bytes are not
 -- valid UTF-8 reads with U+FFFD in their place, so two such names can read
@@ -1332,7 +1333,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "appendFileExceptStdout" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "fileExists" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "Bool"))))
 (DExtern false "fileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
-(DExtern false "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
+(DExtern false "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "listDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DExtern false "createPrivateEntryRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Bool") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool"))))))
 (DExtern false "makeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
@@ -1584,7 +1585,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "appendFileExceptStdout" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "fileExists" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "Bool"))))
 (DExtern false "fileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
-(DExtern false "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
+(DExtern false "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "listDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DExtern false "createPrivateEntryRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Bool") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool"))))))
 (DExtern false "makeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))

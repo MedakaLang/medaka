@@ -253,7 +253,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' alias_method cwd join exists_panic canonicalize_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes '
+CONFINE_WASM=' alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -559,13 +559,12 @@ confine_case join . "Ok (top secret)
 Ok granted
 Err (ENOTCAPABLE: outdir/../secret.txt $outside [\"cfg/a.txt\", \"outdir/*\"])"
 confine_case exists_panic . "True" panic
-confine_case canonicalize_panic . "True" panic
-# canonicalizePath answers the same absolute path on every engine: `.` dropped,
-# `..` and a symlink resolved, and a path with no canonical form unchanged.
+# canon_case <fixture> <stdout>: canonicalizePath answers the same on every engine,
+# the tree's physical path standing for @PHYS@ in <stdout>.
 canon_case() {
   tree="${TMPDIR:-/tmp}/medaka_canon_$$"
   bin="${TMPDIR:-/tmp}/medaka_canon_$$_bin"
-  src="$CONFINE/canonicalize_dots.mdk"
+  src="$CONFINE/$1.mdk"
   (cd "$FIX" && perl -e 'alarm 180; exec @ARGV or die qq(exec: $!)' -- "$M" build "$src" -o "$bin" >/dev/null 2>&1)
   engines='run build'
   if [ "$wasm_ok" -eq 1 ]; then
@@ -574,9 +573,7 @@ canon_case() {
   fi
   confine_tree "$tree"
   phys="$(cd "$tree" && pwd -P)"
-  want="$phys/cfg/a.txt
-$phys/cfg/a.txt
-cfg/../nowhere/./x.txt"
+  want="$(printf '%s\n' "$2" | sed "s|@PHYS@|$phys|g")"
   detail=""
   for engine in $engines; do
     case "$engine" in
@@ -587,9 +584,18 @@ cfg/../nowhere/./x.txt"
     [ "$out" = "$want" ] || detail="$detail $engine printed [$out];"
   done
   rm -rf "$tree" "$bin" "$bin.ll" "$bin.wasm"
-  if [ -z "$detail" ]; then ok confine_canonicalize_dots; else bad confine_canonicalize_dots "$detail"; fi
+  if [ -z "$detail" ]; then ok "confine_$1"; else bad "confine_$1" "$detail"; fi
 }
-canon_case
+# `.` dropped, `..` and a symlink resolved, and a path with no canonical form an Err.
+canon_case canonicalize_dots "@PHYS@/cfg/a.txt
+@PHYS@/cfg/a.txt
+ENOENT"
+# Ok with the path, ENOENT for a missing one, and a refusal an Err, as every Result
+# file extern answers one.
+canon_case canonicalize_result "Ok @PHYS@/cfg/a.txt
+ENOENT
+ENOTCAPABLE
+ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
 # Canonical paths compare as bytes: names that are not UTF-8 stay distinct.  The
 # interpreter's confinePath (compiler/eval/eval.mdk) compares canonicalizePath's
 # U+FFFD text instead and admits the escape, so `run` is not an engine here.

@@ -2204,8 +2204,8 @@ randomFloatRuntimeLines callW _tailW = [
 --     Contents that are not UTF-8 are an Err naming the path ($mdk_str_not_utf8).
 --   fileExists: push path, mdk_file_exists() -> i32 (1/0) -> Bool i31; 2 is a
 --     refusal, whose message is on the result channel ($mdk_refused_panic).
---   canonicalizePath: push path, mdk_canonicalize_path() -> i32 (1=the canonical
---     path, or the path itself when it has none, on the result channel / 0=a refusal).
+--   canonicalizePath: push path, mdk_canonicalize_path() -> i32 (1=Ok the canonical
+--     path / 0=Err message, a refusal among them), both on the result channel.
 --   A file extern whose path is an authority pushes its grant first
 --   ($mdk_push_grant): mdk_grant_reset(), then each element's bytes through
 --   mdk_grant_push(byte), each element ended by mdk_grant_push(-1).  `[]` pushes
@@ -2264,7 +2264,6 @@ ioHostRuntimeLines callW tailW keys =
     ++ gatedOn "mdk_rename" keys (ioPushGrantMoreLines callW tailW)
     ++ gatedOn "mdk_result_len" keys (ioResultLines callW tailW)
     ++ (if contains "mdk_file_exists" keys
-      || contains "mdk_canonicalize_path" keys
       || contains "mdk_os_entropy" keys then
       ioRefusedPanicLines callW tailW
     else
@@ -2764,12 +2763,13 @@ ioCanonicalizeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
 ioCanonicalizeLines callW _tailW = [
-  "  ;; canonicalizePath : $str path -> $str.  1=the host's answer / 0=refused.",
+  "  ;; canonicalizePath : $str path -> Result String String.  1=Ok path / 0=Err message.",
   "  (func $mdk_canonicalize_path_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
   "    (\{callW "mdk_push_grant" 1} (local.get $g))",
   "    (\{callW "mdk_push_path" 1} (local.get $path))",
-  "    (if (i32.eqz (\{callW "mdk_canonicalize_path" 0})) (then (\{callW "mdk_refused_panic" 0})))",
-  "    (\{callW "mdk_io_result_to_str" 0}))",
+  "    (if (result (ref eq)) (\{callW "mdk_canonicalize_path" 0})",
+  "      (then (struct.new $C_Ok (i32.const 0) (\{callW "mdk_io_result_to_str" 0})))",
+  "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
 ]
 
 ioWriteFileLines : (String -> Int -> String) ->

@@ -316,8 +316,9 @@ runtimeAbiRows = [
       writtenValueArity = 1,
       loweredCoreArity = 2,
       parameterHeads = ["String"],
-      resultHead = "String",
-      canonicalSignature = "v1:(path : String) -> <FileRead path> String",
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result String String",
     },
   ),
   (

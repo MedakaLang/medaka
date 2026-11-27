@@ -26,6 +26,5 @@ visitor_battery/15_tail_loop_1M D1 eval stops at its call-depth limit on a 1M-it
 visitor_battery/27_collatz_100k D1 eval stops at its call-depth limit; the VM completes vm-stdout: (77031, 351)
 visitor_battery/51_infinite_loop D1-unrun an endless recursion: eval stops at its depth limit, the VM keeps running until its bound kills it
 vm_parity_fixtures/vmp_lambda_fallthrough J1 a lambda pattern fall-through: eval prints the position of the call, the VM no position (MedakaLang/medaka#5359 item 2)
-vm_parity_fixtures/vmp_canonicalize_denied J1 canonicalizePath refuses a path outside its grant: eval prints the position of the call, the VM and native none
 vm_parity_fixtures/vmp_untyped_index_trap J1 an index through an untyped helper reaches the dictionary index method at site 0: eval prints the helper's position, the VM and native none (MedakaLang/medaka#5359 item 2)
 vm_parity_fixtures/vmp_impl_fallthrough J3 an impl-method clause fall-through: eval prints E-PANIC no matching impl for dispatch, the VM and native E-NONEXHAUSTIVE-MATCH

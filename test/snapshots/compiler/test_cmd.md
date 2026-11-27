@@ -546,7 +546,7 @@ typecheckExempt target userDecls tsrc
 --   • segment matching, because `compiler`/`stdlib` must be real path
 --     components.  A tree under `…/mycompiler/…` or `…/newstdlib/…` contains
 --     the substring without containing the directory.
--- `canonicalizePath` returns its input unchanged on an unresolvable path, so an
+-- `canonicalOrSelf` returns its input unchanged on an unresolvable path, so an
 -- already-relative, already-`compiler/`-rooted target still classifies the same.
 --
 -- The project half (`underProjectTestDir`) covers the vehicles that live

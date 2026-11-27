@@ -2954,7 +2954,7 @@ explainRelative root canon =
       (stripPrefix prefix canon)
 
 -- The canonical form of an absolute path that may not exist.  `normalize` runs
--- FIRST: canonicalizePath hands back an unresolvable path unchanged, so a `..`
+-- FIRST: canonicalOrSelf hands back an unresolvable path unchanged, so a `..`
 -- left in place would let `/repo/../etc/x` pass the prefix test as under
 -- `/repo`.  An existing path is then canonicalized whole.  A missing one (a file
 -- a diff deleted) has its PARENT canonicalized and its basename re-appended, so

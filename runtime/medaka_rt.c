@@ -4121,15 +4121,14 @@ long long mdk_file_exists(long long path, long long grant) {
   return access((const char *)path + 24, F_OK) == 0 ? 1 : 0;
 }
 
-/* canonicalizePath : String -> String — realpath(3); input unchanged on failure
- * (matches the OCaml oracle's `try Unix.realpath p with _ -> p`). */
+/* canonicalizePath : String -> Result String String — Ok realpath(3) / Err
+ * "ERRNO: msg" when realpath fails. */
 long long mdk_canonicalize_path(long long path, long long grant) {
-  long long refused = mdk_confine_bounds(path, grant, 0, 0);
-  if (refused) mdk_panic(refused);
+  MDK_CONFINE(path, grant, 0, 0);
   const char *p = (const char *)path + 24;
   char buf[PATH_MAX];
-  if (realpath(p, buf) != 0) return mdk_str_cstr(buf);
-  return mdk_str_cstr(p);
+  if (realpath(p, buf) != 0) return mdk_ok(mdk_str_cstr(buf));
+  return mdk_err_errno(errno);
 }
 
 /* listDir : String -> Result String (List String).
@@ -4479,7 +4478,7 @@ long long mdk_run_command_batch(long long prog_w, long long jobs_w,
  * (DISTRIBUTION-DESIGN.md D1).  Linux: readlink /proc/self/exe.  macOS:
  * _NSGetExecutablePath (may itself be a relative path or contain symlinks) —
  * realpath(3) resolves both platforms' raw path to a canonical absolute form,
- * mirroring mdk_canonicalize_path's fallback-to-raw-on-failure shape. */
+ * and the raw path stands when it fails. */
 long long mdk_executable_path(long long unit_ignored) {
   (void)unit_ignored;
   char buf[PATH_MAX];
