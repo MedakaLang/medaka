@@ -69,6 +69,7 @@ import driver.package_graph.{
   resolveImport,
   rootName,
   rootOverrides,
+  rootPackageDir,
   shadowedBy,
   unquote,
 }
@@ -2096,7 +2097,13 @@ otherRemedy stdlib graph root dir boundary name =
   let declared = declaredNamesOf (contextOf graph root)
   let declaredAs = find (kd => canonicalOrSelf (snd kd) == cBoundary) declared
   let cache = map canonicalOrSelf (packageCacheRoot ())
-  let key = if keyAccepted stdlib dir cBoundary name then name else "<key>"
+  let taken = any (kd => fst kd == name) declared
+  let key =
+    if not taken
+      && keyAccepted stdlib dir (rootPackageDir graph) cBoundary name then
+      name
+    else
+      "<key>"
   if cDir == cBoundary then
     OwnPackage
   else match declaredAs
@@ -2155,11 +2162,13 @@ overriddenLine graph cDir cBoundary =
 
 -- Whether [name] is a key a manifest at [dir] may declare the package at the
 -- canonical directory [cBoundary] under: one import segment that shadows
--- nothing of [dir] or of the stdlib (`shadowedBy`).
-keyAccepted : Option String -> String -> String -> String -> <IO> Bool
-keyAccepted stdlib dir cBoundary name =
+-- nothing of [dir], of the root package at [rootDir] or of the stdlib
+-- (`shadowedBy`).  A key the manifest declares already is taken (`otherRemedy`).
+keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool
+keyAccepted stdlib dir rootDir cBoundary name =
   isImportSegment name
-    && isNone (shadowedBy (omFromNames [cBoundary] omEmpty) dir "" stdlib name)
+    && isNone
+      (shadowedBy (omFromNames [cBoundary] omEmpty) dir rootDir stdlib name)
 
 -- The value to write in the manifest of the package at [dir] for the
 -- dependency [l]: a git source as written, which names the same entry from any

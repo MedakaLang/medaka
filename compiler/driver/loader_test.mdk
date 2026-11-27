@@ -11,7 +11,7 @@ import test.{Expectation(..), expectEach, expectEqual, expectTrue}
 import test_process.{withScratchDir}
 import fs.{mkdirAll}
 import io.{runVerb}
-import list.{get, nub, nubBy, sort, take}
+import list.{get, last, nub, nubBy, sort, take}
 import string.{split, stripPrefix}
 import driver.loader.{
   contextRootOf,
@@ -25,6 +25,7 @@ import driver.loader.{
   OtherRemedy(..),
   keyAccepted,
   noImportNotes,
+  otherRemedy,
   lineValueIsTrue,
   scanLintInternal,
   scanSiteRoot,
@@ -853,7 +854,7 @@ test "a package's name is offered as a key only when a manifest takes it" = with
   (dir => match mkdirAll "\{dir}/inner"
     Err e => Fail e "a made directory" "none"
     Ok _ =>
-      let accepts name = keyAccepted (Some "stdlib") dir "\{dir}/inner" name
+      let accepts name = keyAccepted (Some "stdlib") dir "" "\{dir}/inner" name
       expectEach [
         ("a plain name", expectTrue (accepts "inner")),
         ("a name with a hyphen", expectTrue (not (accepts "my-app"))),
@@ -863,3 +864,102 @@ test "a package's name is offered as a key only when a manifest takes it" = with
         ("a stdlib module of the prelude", expectTrue (not (accepts "core"))),
         ("a stdlib directory", expectTrue (not (accepts "crypto"))),
       ])
+
+-- The root package's top-level entries shadow a key as the declaring package's
+-- do, though the declaring package is another.
+test "a name that shadows a top-level entry of the root package is no key" = withScratchDir
+  (dir => needs (writeTree dir [
+    ("root/foo/z.mdk", ""),
+    ("root/bar.mdk", ""),
+  ]) (_ =>
+    let accepts name =
+      keyAccepted (Some "stdlib") dir "\{dir}/root" "\{dir}/inner" name
+    expectEach [
+      ("a directory of the root package", expectTrue (not (accepts "foo"))),
+      ("a module of the root package", expectTrue (not (accepts "bar"))),
+      ("a name the root package lacks", expectTrue (accepts "baz")),
+    ]))
+
+-- Writes each (path, text) of [files] below [dir], making its directory.
+writeTree : String -> List (String, String) -> <IO> Result String Unit
+writeTree dir files =
+  let made = map (f => mkdirAll (dirOf "\{dir}/\{fst f}")) files
+  let written = map (f => writeFile "\{dir}/\{fst f}" (snd f)) files
+  match find isErr (made ++ written)
+    Some (Err e) => Err e
+    _ => Ok ()
+
+remedyKind : OtherRemedy -> String
+remedyKind AddLine = "add a line"
+remedyKind ChooseKey = "choose a key"
+remedyKind _ = "other"
+
+-- The step offered for the package at [boundary], named by its last segment,
+-- to the module of the package at [dir] that the load of `app/main.mdk` under
+-- [base] reaches under [root].
+remedyFor : String -> String -> String -> String -> <IO> String
+remedyFor base root dir boundary =
+  match packageGraphOf "\{base}/app/main.mdk" ["\{base}/app", "stdlib"]
+    Err _ => "a rejected tree"
+    Ok g =>
+      remedyKind
+        (otherRemedy
+          (Some "stdlib")
+          g
+          root
+          dir
+          boundary
+          (optionOr "" (last (split "/" boundary))))
+
+needs : Result String a -> (a -> <IO> Expectation) -> <IO> Expectation
+needs (Err e) _ = Fail e "a written tree" "none"
+needs (Ok a) k = k a
+
+-- An importer in the dependency `d`, whose nested package `foo` is named as a
+-- top-level directory of the root package `app`, is offered a key of its
+-- choice; the nested package `bar` is offered a line.
+test "a dependency's nested package named like a directory of the root package is offered a key of the importer's choice" = withScratchDir
+  (dir => needs (writeTree dir [
+    ("app/medaka.toml", "[dependencies]\nd = \"../d\"\n"),
+    ("app/foo/z.mdk", ""),
+    ("app/main.mdk", ""),
+    ("d/medaka.toml", ""),
+    ("d/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
+    ("d/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
+  ]) (_ =>
+    let d = "\{dir}/app/../d"
+    expectEach [
+      (
+        "named like a directory of the root package",
+        expectEqual "choose a key" (remedyFor dir d d "\{d}/foo"),
+      ),
+      (
+        "named like nothing there",
+        expectEqual "add a line" (remedyFor dir d d "\{d}/bar"),
+      ),
+    ]))
+
+-- A key the importer's manifest declares already, for another directory, is
+-- no key for a nested package: the line would be declared twice.
+test "a nested package named like a key the importer declares is offered a key of the importer's choice" = withScratchDir
+  (dir => needs (writeTree dir [
+    (
+      "app/medaka.toml",
+      "[dependencies]\nfoo = \"../other\"\n",
+    ),
+    ("app/main.mdk", ""),
+    ("app/sub/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
+    ("app/sub/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
+    ("other/medaka.toml", "[package]\nname = \"other\"\n"),
+  ]) (_ =>
+    let app = "\{dir}/app"
+    expectEach [
+      (
+        "named like a declared key",
+        expectEqual "choose a key" (remedyFor dir app app "\{app}/sub/foo"),
+      ),
+      (
+        "named like no declared key",
+        expectEqual "add a line" (remedyFor dir app app "\{app}/sub/bar"),
+      ),
+    ]))
