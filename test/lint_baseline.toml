@@ -24,7 +24,7 @@ count = 6
 [[entry]]
 file = "compiler/backend/emit_support.mdk"
 rule = "rule-comment-shout"
-count = 5
+count = 4
 
 [[entry]]
 file = "compiler/backend/llvm_emit.mdk"
@@ -72,11 +72,6 @@ rule = "rule-comment-shout"
 count = 6
 
 [[entry]]
-file = "compiler/backend/wasm_emit.mdk"
-rule = "rule-stdlib-reimpl"
-count = 1
-
-[[entry]]
 file = "compiler/backend/wasm_preamble.mdk"
 rule = "rule-comment-emoji"
 count = 2
@@ -99,27 +94,27 @@ count = 10
 [[entry]]
 file = "compiler/driver/diagnostics.mdk"
 rule = "rule-comment-emoji"
-count = 7
+count = 6
 
 [[entry]]
 file = "compiler/driver/diagnostics.mdk"
 rule = "rule-comment-shout"
-count = 6
+count = 5
 
 [[entry]]
 file = "compiler/driver/loader.mdk"
 rule = "rule-comment-emoji"
-count = 12
+count = 2
 
 [[entry]]
 file = "compiler/driver/loader.mdk"
 rule = "rule-comment-shout"
-count = 8
+count = 2
 
 [[entry]]
 file = "compiler/driver/loader.mdk"
 rule = "rule-stdlib-reimpl"
-count = 3
+count = 2
 
 [[entry]]
 file = "compiler/driver/main_autoprint.mdk"
@@ -239,12 +234,12 @@ count = 1
 [[entry]]
 file = "compiler/frontend/ast.mdk"
 rule = "rule-comment-emoji"
-count = 46
+count = 45
 
 [[entry]]
 file = "compiler/frontend/ast.mdk"
 rule = "rule-comment-shout"
-count = 35
+count = 34
 
 [[entry]]
 file = "compiler/frontend/exhaust.mdk"
@@ -279,7 +274,7 @@ count = 1
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
 rule = "rule-comment-emoji"
-count = 65
+count = 57
 
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
@@ -289,7 +284,7 @@ count = 1
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
 rule = "rule-comment-shout"
-count = 45
+count = 41
 
 [[entry]]
 file = "compiler/ir/core_ir.mdk"
@@ -489,7 +484,7 @@ count = 4
 [[entry]]
 file = "compiler/tools/test_cmd.mdk"
 rule = "rule-comment-shout"
-count = 4
+count = 3
 
 [[entry]]
 file = "compiler/tools/test_runner.mdk"
@@ -504,7 +499,7 @@ count = 1
 [[entry]]
 file = "compiler/types/private_mangle.mdk"
 rule = "rule-comment-emoji"
-count = 4
+count = 3
 
 [[entry]]
 file = "compiler/types/private_mangle.mdk"
