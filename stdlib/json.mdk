@@ -26,7 +26,6 @@
 -- error, not silent corruption.
 
 import core.{Ordering(..), Debug, Display, Option, Result, map}
-import list.{reverse}
 import array
 import string.{contains, fromChars, isDigit, join, repeat, toInt}
 
@@ -78,6 +77,57 @@ jObject xs = JObject (arrayFromList xs)
 charOfCode : Int -> Char
 charOfCode k = optionOr ' ' (charFromCode k)
 
+-- # Width loops
+
+-- A call chain past 25000 frames is a runtime error under `medaka run`, and a
+-- tail call still costs a frame there, so a loop over the characters,
+-- elements, members or lines of its input cannot be plain recursion. Such a
+-- loop runs as direct recursion for at most `charChunk` (or `itemChunk`, when
+-- a step descends into a value) steps, then answers `WideMore` with its state,
+-- and `wideFinish` re-enters it from a driver whose call depth is the log of
+-- the number of chunks, as `string.repeat` does. The first chunk runs before
+-- the driver is entered, so a short input costs a nested value no extra frame.
+-- `Result` would read as success and failure, which a `WideMore` is not.
+-- lint-disable-next-line rule-clone-type
+data WideStep s r = WideMore s | WideDone r
+
+charChunk : Int
+charChunk = 256
+
+itemChunk : Unit -> Int
+itemChunk () = 32
+
+wideFinish : (s -> WideStep s r) -> WideStep s r -> r
+wideFinish step first = wideOuter step 0 first
+
+wideOuter : (s -> WideStep s r) -> Int -> WideStep s r -> r
+wideOuter _ _ (WideDone r) = r
+wideOuter step k (WideMore s) = wideOuter step (k + 1) (wideBurst step k s)
+
+-- `2^k` steps from `s`, or fewer when one answers `WideDone`, at call depth `k`.
+wideBurst : (s -> WideStep s r) -> Int -> s -> WideStep s r
+wideBurst step k s
+  | k == 0 = step s
+  | otherwise = match wideBurst step (k - 1) s
+    WideDone r => WideDone r
+    WideMore s1 => wideBurst step (k - 1) s1
+
+-- `list.reverse` recurses once per element, so a list as long as the input
+-- goes through here instead.
+reverseWide : List a -> List a
+-- lint-disable-next-line rule-stdlib-reimpl
+reverseWide xs = wideFinish reverseStep (reverseUpTo xs [] charChunk)
+
+reverseStep : (List a, List a) -> WideStep (List a, List a) (List a)
+reverseStep (xs, acc) = reverseUpTo xs acc charChunk
+
+reverseUpTo : List a -> List a -> Int -> WideStep (List a, List a) (List a)
+reverseUpTo xs acc k
+  | k == 0 = WideMore (xs, acc)
+  | otherwise = match xs
+    [] => WideDone acc
+    y :: ys => reverseUpTo ys (y :: acc) (k - 1)
+
 -- # Serialization
 
 -- `floatToString` can emit a trailing-dot form (e.g. `1000.0` → "1000.") which
@@ -121,17 +171,33 @@ escapeChar c
   | charCode c < 32 = unicodeEscape (charCode c)
   | otherwise = charToStr c
 
-escapeGo : Array Char -> Int -> List String -> List String
-escapeGo arr i acc
-  | i < 0 = acc
-  | otherwise = escapeGo arr (i - 1) (escapeChar (arrayGetUnsafe i arr) :: acc)
+-- The pieces of `arr[0..=i]`, escaped, ahead of `acc`; walks from the end so
+-- the pieces come out in source order.
+escapeGo : Array Char ->
+  Int ->
+  List String ->
+  Int ->
+  WideStep (Int, List String) (List String)
+escapeGo arr i acc k
+  | i < 0 = WideDone acc
+  | k == 0 = WideMore (i, acc)
+  | otherwise =
+    escapeGo arr (i - 1) (escapeChar (arrayGetUnsafe i arr) :: acc) (k - 1)
+
+escapeStep : Array Char ->
+  (Int, List String) ->
+  WideStep (Int, List String) (List String)
+escapeStep arr (i, acc) = escapeGo arr i acc charChunk
 
 -- A `String` as a quoted, escaped JSON string literal.
 escapeString : String -> String
 escapeString s =
   let arr = stringToChars s
-  let pieces = escapeGo arr (arrayLength arr - 1) []
-  stringConcat (["\""] ++ pieces ++ ["\""])
+  let pieces =
+    wideFinish
+      (escapeStep arr)
+      (escapeGo arr (arrayLength arr - 1) ["\""] charChunk)
+  stringConcat ("\"" :: pieces)
 
 -- The text of a value, as pieces pushed onto `acc` in reverse order and
 -- joined once by the caller.
@@ -142,25 +208,59 @@ stringifyInto (JBool False) acc = "false" :: acc
 stringifyInto (JInt n) acc = intToString n :: acc
 stringifyInto (JFloat f) acc = renderFloat f :: acc
 stringifyInto (JString s) acc = escapeString s :: acc
-stringifyInto (JArray arr) acc = "]" :: arrayPiecesInto arr 0 ("[" :: acc)
-stringifyInto (JObject pairs) acc = "}" :: objectPiecesInto pairs 0 ("{" :: acc)
+stringifyInto (JArray arr) acc =
+  let pieces =
+    wideFinish
+      (arrayPiecesStep arr)
+      (arrayPiecesInto arr 0 ("[" :: acc) (itemChunk ()))
+  "]" :: pieces
+stringifyInto (JObject pairs) acc =
+  let pieces =
+    wideFinish
+      (objectPiecesStep pairs)
+      (objectPiecesInto pairs 0 ("{" :: acc) (itemChunk ()))
+  "}" :: pieces
 
 -- Elements from index `i` on, with a `,` before every element but the first.
-arrayPiecesInto : Array Json -> Int -> List String -> List String
-arrayPiecesInto arr i acc
-  | i >= arrayLength arr = acc
+arrayPiecesInto : Array Json ->
+  Int ->
+  List String ->
+  Int ->
+  WideStep (Int, List String) (List String)
+arrayPiecesInto arr i acc k
+  | i >= arrayLength arr = WideDone acc
+  | k == 0 = WideMore (i, acc)
   | otherwise =
     let sep = if i == 0 then acc else "," :: acc
-    arrayPiecesInto arr (i + 1) (stringifyInto (arrayGetUnsafe i arr) sep)
+    arrayPiecesInto
+      arr
+      (i + 1)
+      (stringifyInto (arrayGetUnsafe i arr) sep)
+      (k - 1)
 
-objectPiecesInto : Array (String, Json) -> Int -> List String -> List String
-objectPiecesInto pairs i acc
-  | i >= arrayLength pairs = acc
+arrayPiecesStep : Array Json ->
+  (Int, List String) ->
+  WideStep (Int, List String) (List String)
+arrayPiecesStep arr (i, acc) = arrayPiecesInto arr i acc (itemChunk ())
+
+objectPiecesInto : Array (String, Json) ->
+  Int ->
+  List String ->
+  Int ->
+  WideStep (Int, List String) (List String)
+objectPiecesInto pairs i acc k
+  | i >= arrayLength pairs = WideDone acc
+  | k == 0 = WideMore (i, acc)
   | otherwise =
     let p = arrayGetUnsafe i pairs
     let sep = if i == 0 then acc else "," :: acc
     let keyed = ":" :: escapeString (fst p) :: sep
-    objectPiecesInto pairs (i + 1) (stringifyInto (snd p) keyed)
+    objectPiecesInto pairs (i + 1) (stringifyInto (snd p) keyed) (k - 1)
+
+objectPiecesStep : Array (String, Json) ->
+  (Int, List String) ->
+  WideStep (Int, List String) (List String)
+objectPiecesStep pairs (i, acc) = objectPiecesInto pairs i acc (itemChunk ())
 
 {- | The value as compact JSON text, with no whitespace between tokens.
 
@@ -178,7 +278,7 @@ objectPiecesInto pairs i acc
    "{\"a\":[1,{}],\"b\":null}" -}
 export
 stringify : Json -> String
-stringify j = stringConcat (reverse (stringifyInto j []))
+stringify j = stringConcat (reverseWide (stringifyInto j []))
 
 -- > stringify JNull
 -- "null"
@@ -205,48 +305,81 @@ isWs : Char -> Bool
 isWs c =
   charCode c == 32 || charCode c == 9 || charCode c == 10 || charCode c == 13
 
-skipWs : Array Char -> Int -> Int
-skipWs arr i
-  | i < arrayLength arr && isWs (arrayGetUnsafe i arr) = skipWs arr (i + 1)
+-- The first index at or after `i` that is not whitespace, stopping at `lim`.
+-- At most `k` characters are skipped; `charChunk` skipped says the run may go on.
+skipWsUpTo : Array Char -> Int -> Int -> Int -> Int
+-- Bound: hot loop, one call per token: the where-go form allocates a closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+skipWsUpTo arr i lim k
+  | k > 0 && i < lim && isWs (arrayGetUnsafe i arr) =
+    skipWsUpTo arr (i + 1) lim (k - 1)
   | otherwise = i
 
--- String body (i points just past the opening quote; acc is reversed chars).
-parseStr : Array Char -> Int -> List Char -> Result String (String, Int)
-parseStr arr i acc
-  | i >= arrayLength arr = Err "unterminated string"
-  | otherwise = parseStrChar arr i acc (arrayGetUnsafe i arr)
+skipWsLimit : Array Char -> Int -> Int -> Int
+skipWsLimit arr i lim =
+  let j = skipWsUpTo arr i lim charChunk
+  if j - i == charChunk then wideFinish (skipWsStep arr lim) (WideMore j) else j
+
+skipWsStep : Array Char -> Int -> Int -> WideStep Int Int
+skipWsStep arr lim i =
+  let j = skipWsUpTo arr i lim charChunk
+  if j - i == charChunk then WideMore j else WideDone j
+
+skipWs : Array Char -> Int -> Int
+skipWs arr i = skipWsLimit arr i (arrayLength arr)
+
+-- String body (i points just past the opening quote). The state is the next
+-- index and the chars read so far, last first.
+parseStr : Array Char -> Int -> Result String (String, Int)
+parseStr arr i = wideFinish (parseStrStep arr) (parseStrGo arr i [] charChunk)
+
+parseStrStep : Array Char ->
+  (Int, List Char) ->
+  WideStep (Int, List Char) (Result String (String, Int))
+parseStrStep arr (i, acc) = parseStrGo arr i acc charChunk
+
+parseStrGo : Array Char ->
+  Int ->
+  List Char ->
+  Int ->
+  WideStep (Int, List Char) (Result String (String, Int))
+parseStrGo arr i acc k
+  | i >= arrayLength arr = WideDone (Err "unterminated string")
+  | k == 0 = WideMore (i, acc)
+  | otherwise = parseStrChar arr i acc k (arrayGetUnsafe i arr)
 
 parseStrChar : Array Char ->
   Int ->
   List Char ->
-  Char ->
-  Result String (String, Int)
-parseStrChar arr i acc c
-  | charCode c == 34 = Ok (fromChars (reverse acc), i + 1)
-  | charCode c == 92 = parseEsc arr (i + 1) acc
-  | charCode c < 32 = Err "unescaped control character in string"
-  | otherwise = parseStr arr (i + 1) (c :: acc)
-
-parseEsc : Array Char -> Int -> List Char -> Result String (String, Int)
-parseEsc arr i acc
-  | i >= arrayLength arr = Err "unterminated escape"
-  | otherwise = parseEscChar arr i acc (arrayGetUnsafe i arr)
-
-parseEscChar : Array Char ->
   Int ->
-  List Char ->
   Char ->
-  Result String (String, Int)
-parseEscChar arr i acc c
-  | charCode c == 34 = parseStr arr (i + 1) (c :: acc)
-  | charCode c == 92 = parseStr arr (i + 1) (c :: acc)
-  | charCode c == 47 = parseStr arr (i + 1) (c :: acc)
-  | c == 'n' = parseStr arr (i + 1) (charOfCode 10 :: acc)
-  | c == 't' = parseStr arr (i + 1) (charOfCode 9 :: acc)
-  | c == 'r' = parseStr arr (i + 1) (charOfCode 13 :: acc)
-  | c == 'b' = parseStr arr (i + 1) (charOfCode 8 :: acc)
-  | c == 'f' = parseStr arr (i + 1) (charOfCode 12 :: acc)
-  | c == 'u' = parseUnicode arr (i + 1) acc
+  WideStep (Int, List Char) (Result String (String, Int))
+parseStrChar arr i acc k c
+  | charCode c == 34 = WideDone (Ok (fromChars (reverseWide acc), i + 1))
+  | charCode c == 92 = match parseEsc arr (i + 1)
+    Ok (e, j) => parseStrGo arr j (e :: acc) (k - 1)
+    Err why => WideDone (Err why)
+  | charCode c < 32 = WideDone (Err "unescaped control character in string")
+  | otherwise = parseStrGo arr (i + 1) (c :: acc) (k - 1)
+
+-- The char an escape stands for and the index after it (`i` is just past the
+-- backslash).
+parseEsc : Array Char -> Int -> Result String (Char, Int)
+parseEsc arr i
+  | i >= arrayLength arr = Err "unterminated escape"
+  | otherwise = parseEscChar arr i (arrayGetUnsafe i arr)
+
+parseEscChar : Array Char -> Int -> Char -> Result String (Char, Int)
+parseEscChar arr i c
+  | charCode c == 34 = Ok (c, i + 1)
+  | charCode c == 92 = Ok (c, i + 1)
+  | charCode c == 47 = Ok (c, i + 1)
+  | c == 'n' = Ok (charOfCode 10, i + 1)
+  | c == 't' = Ok (charOfCode 9, i + 1)
+  | c == 'r' = Ok (charOfCode 13, i + 1)
+  | c == 'b' = Ok (charOfCode 8, i + 1)
+  | c == 'f' = Ok (charOfCode 12, i + 1)
+  | c == 'u' = parseUnicode arr (i + 1)
   | otherwise = Err "invalid escape sequence"
 
 hexVal : Char -> Option Int
@@ -288,57 +421,39 @@ isLowSurrogate k = k >= 56320 && k <= 57343
 combineSurrogates : Int -> Int -> Int
 combineSurrogates hi lo = 65536 + (hi - 55296) * 1024 + (lo - 56320)
 
-parseUnicode : Array Char -> Int -> List Char -> Result String (String, Int)
-parseUnicode arr i acc
+parseUnicode : Array Char -> Int -> Result String (Char, Int)
+parseUnicode arr i
   | i + 4 > arrayLength arr = Err "invalid \\u escape"
-  | otherwise = parseUnicodeAt arr i acc (hex4 arr i)
+  | otherwise = parseUnicodeAt arr i (hex4 arr i)
 
-parseUnicodeAt : Array Char ->
-  Int ->
-  List Char ->
-  Option Int ->
-  Result String (String, Int)
-parseUnicodeAt _arr _i _acc None = Err "invalid \\u escape"
-parseUnicodeAt arr i acc (Some k)
-  | isHighSurrogate k = parseLowSurrogate arr i acc k
-  | otherwise = parseUnicodeScalar arr (i + 4) acc k
+parseUnicodeAt : Array Char -> Int -> Option Int -> Result String (Char, Int)
+parseUnicodeAt _arr _i None = Err "invalid \\u escape"
+parseUnicodeAt arr i (Some k)
+  | isHighSurrogate k = parseLowSurrogate arr i k
+  | otherwise = parseUnicodeScalar (i + 4) k
 
 -- A high surrogate at [i, i+4) must be immediately followed by a `\uXXXX`
 -- low surrogate at [i+4, i+10) to complete a valid astral codepoint; anything
 -- else (EOF, no `\u`, or a `\u` that isn't a low surrogate) is a lone
 -- surrogate, which is invalid JSON.
-parseLowSurrogate : Array Char ->
-  Int ->
-  List Char ->
-  Int ->
-  Result String (String, Int)
-parseLowSurrogate arr i acc hi
+parseLowSurrogate : Array Char -> Int -> Int -> Result String (Char, Int)
+parseLowSurrogate arr i hi
   | i + 10 > arrayLength arr = Err "invalid \\u escape"
   | arrayGetUnsafe (i + 4) arr /= '\\' = Err "invalid \\u escape"
   | arrayGetUnsafe (i + 5) arr /= 'u' = Err "invalid \\u escape"
-  | otherwise = parseLowSurrogateAt arr i acc hi (hex4 arr (i + 6))
+  | otherwise = parseLowSurrogateAt i hi (hex4 arr (i + 6))
 
-parseLowSurrogateAt : Array Char ->
-  Int ->
-  List Char ->
-  Int ->
-  Option Int ->
-  Result String (String, Int)
-parseLowSurrogateAt arr i acc hi (Some lo)
-  | isLowSurrogate lo =
-    parseUnicodeScalar arr (i + 10) acc (combineSurrogates hi lo)
-parseLowSurrogateAt _arr _i _acc _hi _ = Err "invalid \\u escape"
+parseLowSurrogateAt : Int -> Int -> Option Int -> Result String (Char, Int)
+parseLowSurrogateAt i hi (Some lo)
+  | isLowSurrogate lo = parseUnicodeScalar (i + 10) (combineSurrogates hi lo)
+parseLowSurrogateAt _i _hi _ = Err "invalid \\u escape"
 
 -- A codepoint that isn't a surrogate (a lone low surrogate lands here too,
 -- via the `otherwise` arm of `parseUnicodeAt` — `charFromCode` rejects it)
--- → the matching `Char`, appended to `acc`; resumes the string scan at `j`.
-parseUnicodeScalar : Array Char ->
-  Int ->
-  List Char ->
-  Int ->
-  Result String (String, Int)
-parseUnicodeScalar arr j acc k = match charFromCode k
-  Some c => parseStr arr j (c :: acc)
+-- → the matching `Char`; the string scan resumes at `j`.
+parseUnicodeScalar : Int -> Int -> Result String (Char, Int)
+parseUnicodeScalar j k = match charFromCode k
+  Some c => Ok (c, j)
   None => Err "invalid \\u escape"
 
 -- Numbers: scan the token, classify int vs float, build the value.
@@ -347,11 +462,23 @@ skipSign arr i
   | i < arrayLength arr && arrayGetUnsafe i arr == '-' = i + 1
   | otherwise = i
 
-skipDigits : Array Char -> Int -> Int
-skipDigits arr i
-  | i < arrayLength arr && isDigit (arrayGetUnsafe i arr) =
-    skipDigits arr (i + 1)
+-- The first index at or after `i` that is not a digit; at most `k` digits are
+-- skipped, and `charChunk` skipped says the run may go on.
+skipDigitsUpTo : Array Char -> Int -> Int -> Int
+skipDigitsUpTo arr i k
+  | k > 0 && i < arrayLength arr && isDigit (arrayGetUnsafe i arr) =
+    skipDigitsUpTo arr (i + 1) (k - 1)
   | otherwise = i
+
+skipDigitsStep : Array Char -> Int -> WideStep Int Int
+skipDigitsStep arr i =
+  let j = skipDigitsUpTo arr i charChunk
+  if j - i == charChunk then WideMore j else WideDone j
+
+skipDigits : Array Char -> Int -> Int
+skipDigits arr i =
+  let j = skipDigitsUpTo arr i charChunk
+  if j - i == charChunk then wideFinish (skipDigitsStep arr) (WideMore j) else j
 
 -- (newPosition, sawFraction)
 skipFrac : Array Char -> Int -> (Int, Bool)
@@ -462,28 +589,44 @@ parseArrayAt arr d j
   | j < arrayLength arr && arrayGetUnsafe j arr == ']' =
     Ok (JArray (arrayFromList []), j + 1)
   | otherwise = do
-    (xs, k) <- parseElems arr d j []
-    Ok (JArray (arrayFromList (reverse xs)), k)
+    (xs, k) <- wideFinish
+      (parseElemsStep arr d)
+      (parseElems arr d j [] (itemChunk ()))
+    Ok (JArray (arrayFromList (reverseWide xs)), k)
 
+-- The elements read so far, last first, and the index after the closing `]`.
+-- A chunk stops after `k` elements with the state to resume from.
 parseElems : Array Char ->
   Int ->
   Int ->
   List Json ->
-  Result String (List Json, Int)
-parseElems arr d i acc = do
-  (v, j) <- parseValue arr d i
-  parseElemsCont arr d (skipWs arr j) (v :: acc)
+  Int ->
+  WideStep (Int, List Json) (Result String (List Json, Int))
+parseElems arr d i acc k = match parseValue arr d i
+  Err why => WideDone (Err why)
+  Ok (v, j) => parseElemsCont arr d (skipWs arr j) (v :: acc) k
+
+parseElemsStep : Array Char ->
+  Int ->
+  (Int, List Json) ->
+  WideStep (Int, List Json) (Result String (List Json, Int))
+parseElemsStep arr d (i, acc) = parseElems arr d i acc (itemChunk ())
 
 parseElemsCont : Array Char ->
   Int ->
   Int ->
   List Json ->
-  Result String (List Json, Int)
-parseElemsCont arr d k acc
-  | k >= arrayLength arr = Err "unterminated array"
-  | arrayGetUnsafe k arr == ',' = parseElems arr d (k + 1) acc
-  | arrayGetUnsafe k arr == ']' = Ok (acc, k + 1)
-  | otherwise = Err "expected ',' or ']' in array"
+  Int ->
+  WideStep (Int, List Json) (Result String (List Json, Int))
+parseElemsCont arr d k acc budget
+  | k >= arrayLength arr = WideDone (Err "unterminated array")
+  | arrayGetUnsafe k arr == ',' =
+    if budget == 0 then
+      WideMore (k + 1, acc)
+    else
+      parseElems arr d (k + 1) acc (budget - 1)
+  | arrayGetUnsafe k arr == ']' = WideDone (Ok (acc, k + 1))
+  | otherwise = WideDone (Err "expected ',' or ']' in array")
 
 parseObject : Array Char -> Int -> Int -> Result String (Json, Int)
 parseObject arr d i = parseObjectAt arr d (skipWs arr i)
@@ -493,51 +636,68 @@ parseObjectAt arr d j
   | j < arrayLength arr && arrayGetUnsafe j arr == '}' =
     Ok (JObject (arrayFromList []), j + 1)
   | otherwise = do
-    (ms, k) <- parseMembers arr d j []
-    Ok (JObject (arrayFromList (reverse ms)), k)
+    (ms, k) <- wideFinish
+      (parseMembersStep arr d)
+      (parseMembers arr d j [] (itemChunk ()))
+    Ok (JObject (arrayFromList (reverseWide ms)), k)
 
+-- The members read so far, last first, and the index after the closing `}`.
 parseMembers : Array Char ->
   Int ->
   Int ->
   List (String, Json) ->
-  Result String (List (String, Json), Int)
-parseMembers arr d i acc = parseMemberStart arr d (skipWs arr i) acc
+  Int ->
+  WideStep (Int, List (String, Json)) (Result String (List (String, Json), Int))
+parseMembers arr d i acc k = parseMemberStart arr d (skipWs arr i) acc k
+
+parseMembersStep : Array Char ->
+  Int ->
+  (Int, List (String, Json)) ->
+  WideStep (Int, List (String, Json)) (Result String (List (String, Json), Int))
+parseMembersStep arr d (i, acc) = parseMembers arr d i acc (itemChunk ())
 
 parseMemberStart : Array Char ->
   Int ->
   Int ->
   List (String, Json) ->
-  Result String (List (String, Json), Int)
-parseMemberStart arr d j acc
-  | j >= arrayLength arr = Err "unterminated object"
-  | arrayGetUnsafe j arr == '"' = do
-    (key, k) <- parseStr arr (j + 1) []
-    parseAfterKey arr d (skipWs arr k) key acc
-  | otherwise = Err "expected string key in object"
+  Int ->
+  WideStep (Int, List (String, Json)) (Result String (List (String, Json), Int))
+parseMemberStart arr d j acc budget
+  | j >= arrayLength arr = WideDone (Err "unterminated object")
+  | arrayGetUnsafe j arr == '"' = match parseStr arr (j + 1)
+    Err why => WideDone (Err why)
+    Ok (key, k) => parseAfterKey arr d (skipWs arr k) key acc budget
+  | otherwise = WideDone (Err "expected string key in object")
 
 parseAfterKey : Array Char ->
   Int ->
   Int ->
   String ->
   List (String, Json) ->
-  Result String (List (String, Json), Int)
-parseAfterKey arr d k key acc
-  | k >= arrayLength arr = Err "unterminated object"
-  | arrayGetUnsafe k arr == ':' = do
-    (v, m) <- parseValue arr d (k + 1)
-    parseMemberCont arr d (skipWs arr m) ((key, v) :: acc)
-  | otherwise = Err "expected ':' after object key"
+  Int ->
+  WideStep (Int, List (String, Json)) (Result String (List (String, Json), Int))
+parseAfterKey arr d k key acc budget
+  | k >= arrayLength arr = WideDone (Err "unterminated object")
+  | arrayGetUnsafe k arr == ':' = match parseValue arr d (k + 1)
+    Err why => WideDone (Err why)
+    Ok (v, m) => parseMemberCont arr d (skipWs arr m) ((key, v) :: acc) budget
+  | otherwise = WideDone (Err "expected ':' after object key")
 
 parseMemberCont : Array Char ->
   Int ->
   Int ->
   List (String, Json) ->
-  Result String (List (String, Json), Int)
-parseMemberCont arr d m acc
-  | m >= arrayLength arr = Err "unterminated object"
-  | arrayGetUnsafe m arr == ',' = parseMembers arr d (m + 1) acc
-  | arrayGetUnsafe m arr == '}' = Ok (acc, m + 1)
-  | otherwise = Err "expected ',' or '}' in object"
+  Int ->
+  WideStep (Int, List (String, Json)) (Result String (List (String, Json), Int))
+parseMemberCont arr d m acc budget
+  | m >= arrayLength arr = WideDone (Err "unterminated object")
+  | arrayGetUnsafe m arr == ',' =
+    if budget == 0 then
+      WideMore (m + 1, acc)
+    else
+      parseMembers arr d (m + 1) acc (budget - 1)
+  | arrayGetUnsafe m arr == '}' = WideDone (Ok (acc, m + 1))
+  | otherwise = WideDone (Err "expected ',' or '}' in object")
 
 -- Value dispatch. `d` is the number of enclosing `[` and `{` around the value
 -- being read; the check runs before a bracket is descended into, so the
@@ -556,7 +716,7 @@ dispatchValue arr d j c
   | c == '{' = parseObject arr (d + 1) (j + 1)
   | c == '[' = parseArray arr (d + 1) (j + 1)
   | c == '"' = do
-    (s, k) <- parseStr arr (j + 1) []
+    (s, k) <- parseStr arr (j + 1)
     Ok (JString s, k)
   | c == 't' = parseLit arr j "true" (JBool True)
   | c == 'f' = parseLit arr j "false" (JBool False)
@@ -634,13 +794,15 @@ get key (JObject pairs) = lookupGo key pairs 0 (arrayLength pairs)
 get _ _ = None
 
 lookupGo : String -> Array (String, Json) -> Int -> Int -> Option Json
-lookupGo key pairs i0 n = go i0
+lookupGo key pairs i0 n = wideFinish step (go i0 charChunk)
   where
-    go i
-      | i >= n = None
+    step i = go i charChunk
+    go i k
+      | i >= n = WideDone None
+      | k == 0 = WideMore i
       | fst (arrayGetUnsafe i pairs) == key =
-        Some (snd (arrayGetUnsafe i pairs))
-      | otherwise = go (i + 1)
+        WideDone (Some (snd (arrayGetUnsafe i pairs)))
+      | otherwise = go (i + 1) (k - 1)
 
 {- | The element at index `k` of a `JArray`, or `None` when `k` is out of
    range or the value is not an array.
@@ -762,11 +924,14 @@ indexOfStep s =
     None
 
 allDigits : Array Char -> Int -> Int -> Bool
-allDigits cs i0 n = go i0
+allDigits cs i0 n = wideFinish step (go i0 charChunk)
   where
-    go i
-      | i >= n = True
-      | otherwise = isDigit (arrayGetUnsafe i cs) && go (i + 1)
+    step i = go i charChunk
+    go i k
+      | i >= n = WideDone True
+      | k == 0 = WideMore i
+      | isDigit (arrayGetUnsafe i cs) = go (i + 1) (k - 1)
+      | otherwise = WideDone False
 
 kindName : Json -> String
 kindName JNull = "null"
@@ -806,7 +971,7 @@ indexInto k arr
 -- the same text.
 walkedPath : List String -> String
 walkedPath [] = "<root>"
-walkedPath steps = join "." (map pathStep (reverse steps))
+walkedPath steps = join "." (map pathStep (reverseWide steps))
 
 pathStep : String -> String
 pathStep step
@@ -856,39 +1021,41 @@ prettyInto : Int -> Int -> Json -> List String -> List String
 prettyInto n level (JArray arr) acc
   | arrayLength arr == 0 = "[]" :: acc
   | otherwise =
-    "]" :: newlineAt n level :: prettyElems n (level + 1) arr 0 ("[" :: acc)
+    let pieces = prettyElems n (level + 1) arr ("[" :: acc)
+    "]" :: newlineAt n level :: pieces
 prettyInto n level (JObject pairs) acc
   | arrayLength pairs == 0 = "{}" :: acc
   | otherwise =
-    "}" :: newlineAt n level :: prettyMembers n (level + 1) pairs 0 ("{" :: acc)
+    let pieces = prettyMembers n (level + 1) pairs ("{" :: acc)
+    "}" :: newlineAt n level :: pieces
 prettyInto _ _ j acc = stringifyInto j acc
 
-prettyElems : Int -> Int -> Array Json -> Int -> List String -> List String
-prettyElems n level arr i0 acc0 = go i0 acc0
+prettyElems : Int -> Int -> Array Json -> List String -> List String
+prettyElems n level arr acc0 = wideFinish step (go 0 acc0 (itemChunk ()))
   where
-    go i acc
-      | i >= arrayLength arr = acc
+    step (i, acc) = go i acc (itemChunk ())
+    go i acc k
+      | i >= arrayLength arr = WideDone acc
+      | k == 0 = WideMore (i, acc)
       | otherwise =
         let sep = if i == 0 then acc else "," :: acc
         go
           (i + 1)
           (prettyInto n level (arrayGetUnsafe i arr) (newlineAt n level :: sep))
+          (k - 1)
 
-prettyMembers : Int ->
-  Int ->
-  Array (String, Json) ->
-  Int ->
-  List String ->
-  List String
-prettyMembers n level pairs i0 acc0 = go i0 acc0
+prettyMembers : Int -> Int -> Array (String, Json) -> List String -> List String
+prettyMembers n level pairs acc0 = wideFinish step (go 0 acc0 (itemChunk ()))
   where
-    go i acc
-      | i >= arrayLength pairs = acc
+    step (i, acc) = go i acc (itemChunk ())
+    go i acc k
+      | i >= arrayLength pairs = WideDone acc
+      | k == 0 = WideMore (i, acc)
       | otherwise =
         let p = arrayGetUnsafe i pairs
         let sep = if i == 0 then acc else "," :: acc
         let keyed = ": " :: escapeString (fst p) :: newlineAt n level :: sep
-        go (i + 1) (prettyInto n level (snd p) keyed)
+        go (i + 1) (prettyInto n level (snd p) keyed) (k - 1)
 
 {- | The value as JSON text spread over lines, indented `n` spaces per level.
 
@@ -904,37 +1071,55 @@ prettyMembers n level pairs i0 acc0 = go i0 acc0
    "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {}\n}" -}
 export
 pretty : Int -> Json -> String
-pretty n j = stringConcat (reverse (prettyInto (max 0 n) 0 j []))
+pretty n j = stringConcat (reverseWide (prettyInto (max 0 n) 0 j []))
 
 -- # Lines of JSON
 
--- The index of the first `\n` at or after `i`, or the array length.
-lineEnd : Array Char -> Int -> Int
-lineEnd arr i
+-- The index of the first `\n` at or after `i`, or the array length. At most
+-- `k` characters are passed; `charChunk` passed says the line may go on.
+lineEndUpTo : Array Char -> Int -> Int -> Int
+lineEndUpTo arr i k
   | i >= arrayLength arr || arrayGetUnsafe i arr == '\n' = i
-  | otherwise = lineEnd arr (i + 1)
+  | k == 0 = i
+  | otherwise = lineEndUpTo arr (i + 1) (k - 1)
+
+lineEndStep : Array Char -> Int -> WideStep Int Int
+lineEndStep arr i =
+  let j = lineEndUpTo arr i charChunk
+  if j - i == charChunk then WideMore j else WideDone j
+
+lineEnd : Array Char -> Int -> Int
+lineEnd arr i =
+  let j = lineEndUpTo arr i charChunk
+  if j - i == charChunk then wideFinish (lineEndStep arr) (WideMore j) else j
 
 blankBetween : Array Char -> Int -> Int -> Bool
-blankBetween arr i0 e = go i0
-  where
-    go i
-      | i >= e = True
-      | otherwise = isWs (arrayGetUnsafe i arr) && go (i + 1)
+blankBetween arr i e = skipWsLimit arr i e >= e
 
 parseLinesGo : Array Char ->
   Int ->
   Int ->
   List (Result String Json) ->
-  List (Result String Json)
-parseLinesGo arr start lineNo acc
-  | start > arrayLength arr = acc
+  Int ->
+  WideStep (Int, Int, List (Result String Json)) (List (Result String Json))
+parseLinesGo arr start lineNo acc k
+  | start > arrayLength arr = WideDone acc
+  | k == 0 = WideMore (start, lineNo, acc)
   | otherwise =
     let e = lineEnd arr start
     let next = parseLinesGo arr (e + 1) (lineNo + 1)
     if blankBetween arr start e then
-      next acc
+      next acc (k - 1)
     else
-      next (lineResult lineNo (parseTop (sliceChars arr start e)) :: acc)
+      next
+        (lineResult lineNo (parseTop (sliceChars arr start e)) :: acc)
+        (k - 1)
+
+parseLinesStep : Array Char ->
+  (Int, Int, List (Result String Json)) ->
+  WideStep (Int, Int, List (Result String Json)) (List (Result String Json))
+parseLinesStep arr (start, lineNo, acc) =
+  parseLinesGo arr start lineNo acc (itemChunk ())
 
 sliceChars : Array Char -> Int -> Int -> Array Char
 sliceChars arr start end =
@@ -956,7 +1141,10 @@ lineResult lineNo (Err e) =
    [Ok {"a":1}, Err "line 3: unexpected end of input"] -}
 export
 parseLines : String -> List (Result String Json)
-parseLines s = reverse (parseLinesGo (stringToChars s) 0 1 [])
+parseLines s =
+  let arr = stringToChars s
+  reverseWide
+    (wideFinish (parseLinesStep arr) (parseLinesGo arr 0 1 [] (itemChunk ())))
 
 {- | The values as compact JSON, each followed by a newline. The empty list
    gives `""`. `parseLines` reads the text back.
@@ -966,26 +1154,51 @@ parseLines s = reverse (parseLinesGo (stringToChars s) 0 1 [])
 export
 stringifyLines : List Json -> String
 stringifyLines js =
-  stringConcat (map (j => stringConcat [stringify j, "\n"]) js)
+  stringConcat
+    (reverseWide
+      (wideFinish stringifyLinesStep (stringifyLinesGo js [] (itemChunk ()))))
+
+stringifyLinesStep : (List Json, List String) ->
+  WideStep (List Json, List String) (List String)
+stringifyLinesStep (js, acc) = stringifyLinesGo js acc (itemChunk ())
+
+-- The lines' pieces ahead of `acc`, last first.
+stringifyLinesGo : List Json ->
+  List String ->
+  Int ->
+  WideStep (List Json, List String) (List String)
+stringifyLinesGo js acc k
+  | k == 0 = WideMore (js, acc)
+  | otherwise = match js
+    [] => WideDone acc
+    j :: rest => stringifyLinesGo rest ("\n" :: stringify j :: acc) (k - 1)
 
 -- ── Instances ───────────────────────────────────────────────────────────
 
 arrEqJson : Array Json -> Array Json -> Int -> Bool
-arrEqJson a b i0 = go i0
+arrEqJson a b i0 = wideFinish step (go i0 (itemChunk ()))
   where
-    go i
-      | i >= arrayLength a = True
-      | otherwise = eq (arrayGetUnsafe i a) (arrayGetUnsafe i b) && go (i + 1)
+    step i = go i (itemChunk ())
+    go i k
+      | i >= arrayLength a = WideDone True
+      | k == 0 = WideMore i
+      | eq (arrayGetUnsafe i a) (arrayGetUnsafe i b) = go (i + 1) (k - 1)
+      | otherwise = WideDone False
 
 objEqJson : Array (String, Json) -> Array (String, Json) -> Int -> Bool
-objEqJson a b i0 = go i0
+objEqJson a b i0 = wideFinish step (go i0 (itemChunk ()))
   where
-    go i
-      | i >= arrayLength a = True
+    step i = go i (itemChunk ())
+    go i k
+      | i >= arrayLength a = WideDone True
+      | k == 0 = WideMore i
       | otherwise =
         let pa = arrayGetUnsafe i a
         let pb = arrayGetUnsafe i b
-        fst pa == fst pb && eq (snd pa) (snd pb) && go (i + 1)
+        if fst pa == fst pb && eq (snd pa) (snd pb) then
+          go (i + 1) (k - 1)
+        else
+          WideDone False
 
 {- | Values are equal when they have the same structure. Objects compare
    member by member in order, so the same members in a different order are

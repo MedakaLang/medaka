@@ -3,8 +3,12 @@
 
 import json.{
   Json(..),
-  atPath,
+  asArray,
   asNumber,
+  asObject,
+  at,
+  atPath,
+  get,
   jArray,
   jObject,
   parse,
@@ -21,6 +25,7 @@ import test.{
   expectEqual,
   expectEqualText,
   expectErrContains,
+  expectNotEqual,
   expectOkThen,
 }
 
@@ -349,3 +354,188 @@ test "parseLines refuses only the line nested over 2048 deep" =
       (map stringify)
       (parseLines
         (stringConcat [nestedArrays 2048, "\n\n", nestedArrays 2049, "\n[2]"])))
+
+-- Width. `medaka run` stops a call chain at 25000 frames, so these inputs are
+-- wide and shallow: one level deep, thousands of steps across. Each is built
+-- with `repeat` or `join`, which are not recursive in the width.
+
+flatArray : Int -> String
+flatArray n = stringConcat ["[", join "," (replicate n "1"), "]"]
+
+memberText : Int -> String
+memberText i = stringConcat ["\"k", intToString i, "\":", intToString i]
+
+flatObject : Int -> String
+flatObject n = stringConcat ["{", join "," (map memberText [1..=n]), "}"]
+
+quoted : String -> String
+quoted body = stringConcat ["\"", body, "\""]
+
+ones : Int -> Json
+ones n = JArray (arrayMakeWith n (_ => JInt 1))
+
+keyed : Int -> Json
+keyed n =
+  JObject (arrayMakeWith n (i => (stringConcat ["k", intToString i], JInt i)))
+
+lastIsTwo : Int -> Json
+lastIsTwo n = JArray (arrayMakeWith n (i => JInt (if i == n - 1 then 2 else 1)))
+
+-- `expectEqual` renders both sides, and rendering `Ok` around a wide value
+-- recurses once per character under `medaka run`, so the value is compared
+-- on its own.
+readsAs : Json -> Result String Json -> Expectation
+readsAs want = expectOkThen (j => expectEqual want j)
+
+rowCount : List a -> Int
+rowCount rows = arrayLength (arrayFromList rows)
+
+-- MedakaLang/medaka#5372 (json.parse overflows the interpreter's stack)
+test "parse reads a flat array of 8000 elements" =
+  expectOkThen
+    (j => expectAll [
+      expectEqual (Some 8000) (map arrayLength (asArray j)),
+      expectEqual (Some (JInt 1)) (at 7999 j),
+      expectEqual None (at 8000 j),
+    ])
+    (parse (flatArray 8000))
+
+test "parse reads a flat array of 100000 elements" =
+  expectOkThen
+    (j => expectAll [
+      expectEqual (Some 100000) (map arrayLength (asArray j)),
+      expectEqual (Some (JInt 7)) (at 99999 j),
+    ])
+    (parse (stringConcat ["[", join "," (replicate 99999 "1"), ",7]"]))
+
+test "parse reads an object of 4000 members" =
+  expectOkThen
+    (j => expectAll [
+      expectEqual (Some 4000) (map arrayLength (asObject j)),
+      expectEqual (Some (JInt 4000)) (get "k4000" j),
+      expectEqual (Some (JInt 1)) (get "k1" j),
+      expectEqual None (get "k4001" j),
+    ])
+    (parse (flatObject 4000))
+
+test "parse reads a string of 10002 characters" =
+  expectEqual
+    (Ok (JString (repeat 10002 "a")))
+    (parse (quoted (repeat 10002 "a")))
+
+test "parse reads a string of 200000 characters" =
+  expectEqual
+    (Ok (JString (repeat 200000 "a")))
+    (parse (quoted (repeat 200000 "a")))
+
+test "parse reads 30000 escapes in one string" = expectAll [
+  expectEqual
+    (Ok (JString (repeat 30000 "\n")))
+    (parse (quoted (repeat 30000 "\\n"))),
+  expectEqual
+    (Ok (JString (repeat 30000 "A")))
+    (parse (quoted (repeat 30000 "\\u0041"))),
+]
+
+test "parse skips 600000 spaces before a value" =
+  expectEqual (Ok (JInt 1)) (parse (stringConcat [repeat 600000 " ", "1"]))
+
+test "parse skips 300000 spaces on both sides of an element" =
+  expectEqual
+    (Ok (jArray [JInt 1]))
+    (parse (stringConcat ["[", repeat 300000 " ", "1", repeat 300000 " ", "]"]))
+
+test "parse reads a number of 100000 digits" = expectAll [
+  expectEqual (Err "invalid number") (parse (repeat 100000 "7")),
+  expectEqual
+    (Ok (jArray [JFloat 0.0, JInt 2]))
+    (parse (stringConcat ["[0.", repeat 100000 "0", "5,2]"])),
+]
+
+test "parseLines reads one line of 60000 characters" =
+  expectEqual
+    [Ok (JString (repeat 60000 "a"))]
+    (parseLines (quoted (repeat 60000 "a")))
+
+test "parseLines reads 30000 lines" =
+  let rows = parseLines (join "\n" (replicate 30000 "1"))
+  expectAll [
+    expectEqual 30000 (rowCount rows),
+    expectEqual (Ok (JInt 1)) (arrayGetUnsafe 29999 (arrayFromList rows)),
+  ]
+
+test "parseLines numbers the last of 30000 lines" =
+  let rows = parseLines (stringConcat [join "\n" (replicate 29999 "1"), "\nx"])
+  expectAll [
+    expectEqual 30000 (rowCount rows),
+    expectEqual
+      (Err "line 30000: unexpected character 'x'")
+      (arrayGetUnsafe 29999 (arrayFromList rows)),
+  ]
+
+test "parseLines skips 30000 blank lines and a blank line of 60000 spaces" = expectAll
+  [
+    expectEqual 0 (rowCount (parseLines (repeat 30000 "\n"))),
+    expectEqual 0 (rowCount (parseLines (repeat 60000 " "))),
+  ]
+
+test "stringify writes an array of 30000 elements and parse reads it back" =
+  let text = stringify (ones 30000)
+  expectAll [
+    expectEqual 60001 (stringLength text),
+    readsAs (ones 30000) (parse text),
+  ]
+
+test "stringify writes an object of 4000 members and parse reads it back" =
+  let text = stringify (keyed 4000)
+  expectAll [
+    expectEqualText "{\"k0\":0,\"k1\":1" (stringSlice 0 14 text),
+    readsAs (keyed 4000) (parse text),
+  ]
+
+test "stringify writes a string of 30000 characters" = expectAll [
+  expectEqual 30002 (stringLength (stringify (JString (repeat 30000 "a")))),
+  expectEqual 60002 (stringLength (stringify (JString (repeat 30000 "\n")))),
+  expectEqual
+    (Ok (JString (repeat 30000 "\n")))
+    (parse (stringify (JString (repeat 30000 "\n")))),
+]
+
+test "pretty writes an array of 30000 elements and parse reads it back" =
+  let text = pretty 2 (ones 30000)
+  expectAll [
+    expectEqual 150002 (stringLength text),
+    readsAs (ones 30000) (parse text),
+  ]
+
+test "pretty writes an object of 4000 members and parse reads it back" =
+  readsAs (keyed 4000) (parse (pretty 2 (keyed 4000)))
+
+test "stringifyLines writes 30000 values and parseLines reads them back" =
+  let text = stringifyLines (replicate 30000 (JInt 1))
+  expectAll [
+    expectEqual 60000 (stringLength text),
+    expectEqual 30000 (rowCount (parseLines text)),
+  ]
+
+test "get finds the last key of an object of 30000 members" = expectAll [
+  expectEqual (Some (JInt 29999)) (get "k29999" (keyed 30000)),
+  expectEqual None (get "k30000" (keyed 30000)),
+]
+
+test "equality compares arrays and objects of 30000 members" = expectAll [
+  expectEqual (ones 30000) (ones 30000),
+  expectNotEqual (ones 30000) (lastIsTwo 30000),
+  expectEqual (keyed 30000) (keyed 30000),
+  expectNotEqual (keyed 30000) (keyed 29999),
+]
+
+test "atPath reads index 29999 and refuses a step of 30000 digits" = expectAll [
+  expectEqual (Ok (JInt 1)) (atPath ["29999"] (ones 30000)),
+  expectErrContains
+    "invalid array index"
+    (atPath [repeat 30000 "0"] (ones 30000)),
+  expectErrContains
+    "invalid array index"
+    (atPath [stringConcat ["1", repeat 30000 "0"]] (ones 30000)),
+]
