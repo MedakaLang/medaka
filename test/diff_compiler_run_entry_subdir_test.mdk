@@ -383,7 +383,8 @@ dependencyFixtureFiles t = [
       ],
   ),
   -- A declared dependency inside the project tree, imported as `d.x` by `a`
-  -- and as `vendor.d.x` by `main`: one module, one counter.
+  -- and by `main_named`: one module, one counter.  `main` imports it as
+  -- `vendor.d.x`, a spelling that passes the dependency's root.
   ("\{t}/depintree/medaka.toml", manifest "p" [("d", "./vendor/d")]),
   ("\{t}/depintree/vendor/d/medaka.toml", manifest "d" []),
   (
@@ -400,10 +401,21 @@ dependencyFixtureFiles t = [
   ),
   (
     "\{t}/depintree/main.mdk",
+    unlines [
+      "import a.{bumpA}",
+      "import vendor.d.x.{counter}",
+      "main =",
+      "  bumpA ()",
+      "  bumpA ()",
+      "  println (\"count=\" ++ intToString !counter)",
+    ],
+  ),
+  (
+    "\{t}/depintree/main_named.mdk",
     unlines
       [
         "import a.{bumpA}",
-        "import vendor.d.x.{counter}",
+        "import d.x.{counter}",
         "main =",
         "  bumpA ()",
         "  bumpA ()",
@@ -433,17 +445,25 @@ dependencyFixtureFiles t = [
   ),
   (
     "\{t}/depimpl/main.mdk",
+    unlines [
+      "import a.{mk}",
+      "import vendor.d.x.{Tag(..), show2}",
+      "main = println (show2 (mk 3))",
+    ],
+  ),
+  (
+    "\{t}/depimpl/main_named.mdk",
     unlines
       [
         "import a.{mk}",
-        "import vendor.d.x.{Tag(..), show2}",
+        "import d.x.{Tag(..), show2}",
         "main = println (show2 (mk 3))",
       ],
   ),
   -- A dependency inside the project tree whose module imports a sibling
-  -- `helper`, which the project root has too, imported as `d.x` and as
-  -- `vendor.d.x` in either order: the dependency's module reads its own
-  -- package's `helper` whichever spelling reaches it first.
+  -- `helper`, which the project root has too: imported as `d.x`, the
+  -- dependency's module reads its own package's `helper`.  `main_dfirst` and
+  -- `main_vfirst` also import it as `vendor.d.x`, after and before `d.x`.
   ("\{t}/depsib/medaka.toml", manifest "p" [("d", "./vendor/d")]),
   ("\{t}/depsib/vendor/d/medaka.toml", manifest "d" []),
   (
@@ -468,12 +488,15 @@ dependencyFixtureFiles t = [
   ),
   (
     "\{t}/depsib/main_vfirst.mdk",
-    unlines
-      [
-        "import vendor.d.x.{w as w2}",
-        "import d.x.{w}",
-        "main = println (w ++ \", \" ++ w2)",
-      ],
+    unlines [
+      "import vendor.d.x.{w as w2}",
+      "import d.x.{w}",
+      "main = println (w ++ \", \" ++ w2)",
+    ],
+  ),
+  (
+    "\{t}/depsib/main_named.mdk",
+    unlines ["import d.x.{w}", "main = println w"],
   ),
   -- A module whose file is a link to a file outside every load root, imported
   -- as `x` from the entry's directory `e` and as `e.x` from the project root
@@ -874,19 +897,31 @@ test "two dependencies each declaring foo for different roots are refused (Medak
     "dependency `foo` names two directories", "in the root manifest"
   ])
 
-test "a dependency inside the project tree is one module under both spellings (MedakaLang/medaka#5259)" =
-  onFixtures (t => expectOnEngines "\{t}/depintree" "main.mdk" ["count=2"])
+-- A dependency inside the project tree is reached by its declared name only:
+-- `vendor.d.x` passes the root of `d`, so it is refused at that import.
+crossesIntoD : List String
+crossesIntoD = ["belongs to package `d`", "write `import d.x`"]
 
-test "an instance of a dependency inside the project tree is found under both spellings" =
-  onFixtures (t => expectOnEngines "\{t}/depimpl" "main.mdk" ["tag3"])
+test "a dependency inside the project tree is one module wherever its name imports it (MedakaLang/medaka#5259)" = onFixtures
+  (t => expectOnEngines "\{t}/depintree" "main_named.mdk" ["count=2"])
 
-test "a dependency reached first by its directory resolves its imports in its own package" = onFixtures
-  (t =>
-    expectOnEngines "\{t}/depsib" "main_vfirst.mdk" ["dep-helper, dep-helper"])
+test "a dependency inside the project tree imported by its directory is refused" = onFixtures
+  (t => expectRejectedOnEngines "\{t}/depintree" "main.mdk" crossesIntoD)
 
-test "a dependency reached first by its name resolves its imports in its own package" = onFixtures
-  (t =>
-    expectOnEngines "\{t}/depsib" "main_dfirst.mdk" ["dep-helper, dep-helper"])
+test "an instance of a dependency inside the project tree is found under its name" =
+  onFixtures (t => expectOnEngines "\{t}/depimpl" "main_named.mdk" ["tag3"])
+
+test "an instance's module imported by its directory is refused" = onFixtures
+  (t => expectRejectedOnEngines "\{t}/depimpl" "main.mdk" crossesIntoD)
+
+test "a dependency inside the project tree resolves its imports in its own package" = onFixtures
+  (t => expectOnEngines "\{t}/depsib" "main_named.mdk" ["dep-helper"])
+
+test "a dependency imported by its directory is refused, whichever spelling comes first" = onFixtures
+  (t => expectAll [
+    expectRejectedOnEngines "\{t}/depsib" "main_vfirst.mdk" crossesIntoD,
+    expectRejectedOnEngines "\{t}/depsib" "main_dfirst.mdk" crossesIntoD,
+  ])
 
 test "a linked module reached first by the entry's directory resolves its imports in its home's package" = onFixtures
   (t =>

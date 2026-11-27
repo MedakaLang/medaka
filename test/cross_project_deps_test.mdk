@@ -642,6 +642,108 @@ test "graph message: two lines for one name in one manifest say so and ask for o
     "\{fix}/app/medaka.toml"
     "dependency `gamma` is declared twice in \{fix}/app/medaka.toml (lines 7 and 8): keep one."
 
+-- # extent: a file belongs to the package whose root is nearest above it
+--
+-- Each row writes its tree into a scratch directory.  An import whose spelling
+-- passes another package's root on the way to the file is a fault at that
+-- import, naming the package and how to import it; a directory of a package
+-- that is a dependency's root is that dependency, not a name it shadows.
+
+-- `medaka check`, `run`, `build` and `test` reject [entry] (`test` its
+-- sibling [testEntry]) saying [text], `test` at least [testNeedle], and
+-- `check --json` reports [text] as `R-MODULE-LOAD` in [importer].
+extentRejected : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+extentRejected entry testEntry importer text testNeedle =
+  expectAll
+    (jsonSays [] entry "R-MODULE-LOAD" importer text
+      :: exitsOne
+        []
+        "test \{testEntry}"
+        ["test", testEntry]
+        (out => labelFail "test" (expectTextContainsAll [testNeedle] out))
+      :: map (rejectsOn [] [text] entry) ["check", "run", "build"])
+
+-- `app` imports `sub.m`, and `app/sub` holds a manifest of its own.
+test "extent: a module of a package nested in the project is not the project's" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          ("medaka.toml", "[package]\nname = \"app\"\n"),
+          ("helper.mdk", "export\ntag : String\ntag = \"APP-helper\"\n"),
+          ("main.mdk", "import sub.m as M\n\nmain = println M.val\n"),
+          (
+            "main_test.mdk",
+            "import test.{expectEqual}\nimport sub.m as M\n\ntest \"m\" = expectEqual \"SUB-helper\" M.val\n",
+          ),
+        ]
+        putFiles "\{dir}/app/sub" [
+          ("medaka.toml", "[package]\nname = \"sub\"\n"),
+          ("helper.mdk", "export\ntag : String\ntag = \"SUB-helper\"\n"),
+          ("m.mdk", "import helper as H\n\nexport\nval : String\nval = H.tag\n"),
+        ])
+      (_ =>
+        extentRejected
+          "\{dir}/app/main.mdk"
+          "\{dir}/app/main_test.mdk"
+          "\{dir}/app/main.mdk"
+          "import `sub.m` in \{dir}/app/main.mdk: \{dir}/app/sub/m.mdk belongs to package `sub` (\{dir}/app/sub), not to `app`. Add `sub = \"./sub\"` under `[dependencies]` in \{dir}/app/medaka.toml."
+          "belongs to package `sub`"))
+
+-- `app` declares `gamma = "./vendor/gamma"` and imports it by its directory.
+test "extent: a dependency inside the project is imported by its name only" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngamma = \"./vendor/gamma\"\n",
+          ),
+          (
+            "main.mdk",
+            "import gamma.core as G\nimport vendor.gamma.core as V\n\nmain = println G.hello\n",
+          ),
+          (
+            "main_test.mdk",
+            "import test.{expectEqual}\nimport vendor.gamma.core as V\n\ntest \"v\" = expectEqual \"gamma\" V.hello\n",
+          ),
+        ]
+        putFiles "\{dir}/app/vendor/gamma" [("core.mdk", helloCore "gamma")])
+      (_ =>
+        extentRejected
+          "\{dir}/app/main.mdk"
+          "\{dir}/app/main_test.mdk"
+          "\{dir}/app/main.mdk"
+          "import `vendor.gamma.core` in \{dir}/app/main.mdk: \{dir}/app/vendor/gamma/core.mdk belongs to package `gamma` (\{dir}/app/vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`."
+          "write `import gamma.core`"))
+
+-- `app` declares `sub = "./sub"`, its own directory, which holds a manifest.
+test "extent: a dependency in a directory of its declaring package is accepted" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nsub = \"./sub\"\n",
+          ),
+          ("main.mdk", "import sub.core as X\n\nmain = println X.hello\n"),
+        ]
+        putFiles "\{dir}/app/sub" (packageFiles "sub" (helloCore "sub-x") []))
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        expectAll [
+          labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
+          labelFail "run" (runPrints [] entry "sub-x"),
+          labelFail "build" (builtPrints [] entry "sub-x"),
+        ]))
+
 -- # override: a requirement the root manifest replaced is said
 --
 -- The note is a warning: every verb that accepted the project still does, and

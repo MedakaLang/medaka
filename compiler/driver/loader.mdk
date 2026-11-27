@@ -60,7 +60,7 @@ import driver.package_graph.{
   unquote,
 }
 import string as Str
-import list.{head, take}
+import list.{head, last, take}
 import support.util.{
   contains,
   reverseL,
@@ -521,7 +521,11 @@ public export data PackageNotes = PackageNotes {
 -- package the importer does not declare, the names of the declaring package and
 -- of the importer, the importer's manifest and the path that manifest should
 -- give the package.  For an import that finds nothing in a dependency: the
--- dependency's name, its directory and the names it declares.
+-- dependency's name, its directory and the names it declares.  For an import
+-- that reaches a file of another package: the importer's name and manifest,
+-- the name of the package the file belongs to (`None` for the stdlib), the
+-- name the importer declares that package under, if any, and the path its
+-- manifest should give it.
 public export data ImportNotes = ImportNotes {
   inModules : List String,
   inDeclarer : Option String,
@@ -530,6 +534,8 @@ public export data ImportNotes = ImportNotes {
   inPath : Option String,
   inRoot : Option String,
   inDeclares : List String,
+  inOwner : Option String,
+  inDeclaredAs : Option String,
 }
 
 noImportNotes : ImportNotes
@@ -541,6 +547,8 @@ noImportNotes = ImportNotes {
   inPath = None,
   inRoot = None,
   inDeclares = [],
+  inOwner = None,
+  inDeclaredAs = None,
 }
 
 -- Flatten a LoadError to the free-text message the pre-#100 `Result String` API
@@ -677,6 +685,23 @@ importErrorText written importer (NotInPackage name root) notes =
   "import `\{written}`\{inImporter importer}: package `\{name}` (\{root}) has no module `\{missing}`. \{modulesText notes.inModules}"
 importErrorText written importer (Undeclared l) notes =
   "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{noteText notes.inDeclarer}` (declared at \{lineRef l}); `\{noteText notes.inImporter}` does not declare it. Add `\{l.dlName} = \"\{noteText notes.inPath}\"` under `[dependencies]` in \{noteText notes.inManifest}."
+importErrorText written importer (OtherPackage file boundary) notes =
+  let own = noteText notes.inImporter
+  let rest =
+    slashToDot (stripMdk (optionOr file (Str.stripPrefix "\{boundary}/" file)))
+  let at = "import `\{written}`\{inImporter importer}: \{file} belongs to"
+  match notes.inOwner
+    None => "\{at} the stdlib, not to `\{own}`. Write `import \{rest}`."
+    Some name =>
+      let first = "\{at} package `\{name}` (\{boundary}), not to `\{own}`."
+      match notes.inDeclaredAs
+        Some k =>
+          "\{first} `\{own}` declares it as `\{k}`: write `import \{k}.\{rest}`."
+        None =>
+          if isImportSegment name then
+            "\{first} Add `\{name} = \"\{noteText notes.inPath}\"` under `[dependencies]` in \{noteText notes.inManifest}."
+          else
+            first
 importErrorText written importer _ notes =
   "import `\{written}`\{inImporter importer}: no module `\{written}` in package `\{noteText notes.inImporter}` (\{noteText notes.inRoot}) or the stdlib. \{declaresText (noteText notes.inImporter) notes.inDeclares}"
 
@@ -887,6 +912,9 @@ loadedHomes mods =
 --
 -- Which file an import reads is the package graph's answer: `resolveImport`
 -- from the importing module's package context (`driver/package_graph.mdk`).
+-- An import reaches a file only inside one package, so a dependency inside
+-- the project tree is reached by its name only: its directory spelling passes
+-- its root and is refused.
 -- The walk follows each import to that file and mints the file's `ModuleId`
 -- (`mintImported`) from the realpath of the file and the load's `MintScope`,
 -- which is fixed before the walk starts.  The importing module, the import's
@@ -1048,8 +1076,8 @@ mintAt scope cPath at =
 -- is that package's root or lies inside it; else that outermost search root.
 -- Every root holding one file lies on its path, so neither the order of the
 -- roots nor the root an import resolved under decides the home: a dependency
--- inside the project tree is the dependency's whether it was imported by its
--- name or by its directory, and `src/util.mdk` under a project root is
+-- inside the project tree is the dependency's, and an import reaches it by its
+-- name only (`resolveImport`), and `src/util.mdk` under a project root is
 -- `src.util` whether it was imported as `util` from `src/` or as `src.util`.
 fileHome : MintScope -> String -> Option (ModuleHome, String)
 fileHome scope at = match find (c => underDir c at) (toList scope.stdlibRoot)
@@ -1344,7 +1372,7 @@ canonRoundTrips ctx c cPath = match resolveImport ctx c
 -- else, when no load root contains it (a link to a file outside every root),
 -- [homeRoot] as the load writes it, which is what the same file placed at its
 -- home would resolve in.  So a dependency inside the project tree resolves its
--- imports in its own package whether it was imported by its name or by its directory,
+-- imports in its own package,
 -- a file under the entry's directory reached as `util` and as `src.util`
 -- resolves its imports in one context, and a link to a stdlib file is read as
 -- the stdlib's.  Which context a module resolves in is the package graph's
@@ -1907,27 +1935,45 @@ visitModF parseFn read scope graph roots stack visited acc importer edge =
 
 -- What the wording of an import fault reads from the disk: the modules of the
 -- package it names, or the packages involved when the importer does not declare
--- the one it names.
-importNotes : String -> String -> ImportTarget -> <IO> ImportNotes
-importNotes _ _ (NotInPackage _ root) =
+-- the one it names or reaches a file of another.  [stdlib] is the load's
+-- stdlib root.
+importNotes : Option String ->
+  String ->
+  String ->
+  ImportTarget ->
+  <IO> ImportNotes
+importNotes _ _ _ (NotInPackage _ root) =
   { noImportNotes | inModules = sortUniqS (moduleIdsUnder [] root "") }
-importNotes importer _ (Undeclared l) =
+importNotes _ importer _ (Undeclared l) =
   let dir = packageDirOf importer
-  ImportNotes {
-    inModules = [],
+  { noImportNotes |
     inDeclarer = Some (packageNameIn (dirOf l.dlManifest)),
     inImporter = Some (packageNameIn dir),
     inManifest = Some "\{dir}/medaka.toml",
     inPath = Some (pathFromManifest dir l),
-    inRoot = None,
-    inDeclares = [],
   }
-importNotes _ root NotFound = { noImportNotes |
+importNotes stdlib importer root (OtherPackage _ boundary) =
+  let dir = if importer == "" then root else packageDirOf importer
+  let cBoundary = canonicalizePath boundary
+  let declaredAs =
+    find (l => canonicalizePath l.dlRoot == cBoundary) (readDepLines dir)
+  { noImportNotes |
+    inImporter = Some (packageNameIn dir),
+    inManifest = Some "\{dir}/medaka.toml",
+    inPath = Some (relativeBetween (canonicalizePath dir) cBoundary),
+    inOwner =
+      if map canonicalizePath stdlib == Some cBoundary then
+        None
+      else
+        Some (packageNameIn boundary),
+    inDeclaredAs = map (l => l.dlName) declaredAs,
+  }
+importNotes _ _ root NotFound = { noImportNotes |
   inImporter = Some (packageNameIn root),
   inRoot = Some root,
   inDeclares = uniqueNames (map (l => l.dlName) (readDepLines root)),
 }
-importNotes _ _ _ = noImportNotes
+importNotes _ _ _ (Found _ _) = noImportNotes
 
 -- The value to write in the manifest of the package at [dir] for the
 -- dependency [l]: a git source as written, which names the same entry from any
@@ -2066,7 +2112,7 @@ missingImport : PackageGraph ->
   <IO> LoadError
 missingImport graph roots importer written root NotFound =
   if inDependency graph root then
-    packageImportFault importer written root NotFound
+    packageImportFault (last roots) importer written root NotFound
   else match notImportableFile importer (root :: roots) written
     None => LoadMsg "unknown module: \{written}"
     Some file =>
@@ -2074,21 +2120,23 @@ missingImport graph roots importer written root NotFound =
         (notImportableMessage written file)
         importer
         (importSiteOf importer written)
-missingImport _ _ importer written root target =
-  packageImportFault importer written root target
+missingImport _ roots importer written root target =
+  packageImportFault (last roots) importer written root target
 
-packageImportFault : String ->
+-- [stdlib] is the load's stdlib root, the last of its roots.
+packageImportFault : Option String ->
+  String ->
   String ->
   String ->
   ImportTarget ->
   <IO> LoadError
-packageImportFault importer written root target =
+packageImportFault stdlib importer written root target =
   LoadImport
     written
     importer
     target
     (importSiteOf importer written)
-    (importNotes importer root target)
+    (importNotes stdlib importer root target)
 
 -- An import of `m` that found no module, from a module (not the entry): the
 -- first file under `roots` whose path spells `m` with a dot kept in a name,
