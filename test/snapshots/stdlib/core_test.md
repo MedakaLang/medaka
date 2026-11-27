@@ -1,5 +1,5 @@
 # META
-source_lines=543
+source_lines=560
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the list and array rendering and string indexing in
@@ -10,6 +10,7 @@ stages=DESUGAR,MARK
 -- counts codepoints, not bytes.
 
 import test.{expectEqual, expectTrue, expectFalse, expectAll, Expectation}
+import array as A
 import map.{Map}
 
 -- # Debug and Display of lists
@@ -358,6 +359,22 @@ test "find returns the first hit and stops there" =
 test "find returns the first of several matches" =
   expectEqual (Some 4) (find (> 3) [1, 4, 9])
 
+countedArrayFind : Int -> Array Int -> (Option Int, Int)
+countedArrayFind target xs =
+  let calls = Ref 0
+  let r = A.find (x => (calls := !calls + 1) |> (u => x == target)) xs
+  (r, !calls)
+
+test "array find returns the first hit and stops there" =
+  expectEqual
+    [(Some 1, 1), (Some 5, 5), (Some 10, 10), (None, 10)]
+    (map (n => countedArrayFind n tenArray) probeTargets)
+
+test "array find on an empty array and with several matches" =
+  expectEqual
+    (None, Some 4)
+    (A.find (> 0) ([||] : Array Int), A.find (> 3) [|1, 4, 9|])
+
 test "elem on a list finds early, middle, late and misses" =
   let xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
   expectEqual
@@ -548,6 +565,7 @@ prop "Arbitrary at a pair, a Result and an Array draws within the Int bounds" (p
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "Expectation" false))))
+(DUse false (UseAlias ("array") "A"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DTest false "debug of an empty list" (EApp (EApp (EVar "expectEqual") (ELit (LString "[]"))) (EApp (EVar "debug") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DTest false "debug of a one-element list has no separator" (EApp (EApp (EVar "expectEqual") (ELit (LString "[1]"))) (EApp (EVar "debug") (EListLit (ELit (LInt 1))))))
@@ -631,6 +649,10 @@ prop "Arbitrary at a pair, a Result and an Array draws within the Int bounds" (p
 (DTest false "all stops at the first failure and runs n times on success" (EApp (EApp (EApp (EVar "expectOnBoth") (EListLit (ETuple (EVar "False") (ELit (LInt 1))) (ETuple (EVar "False") (ELit (LInt 5))) (ETuple (EVar "False") (ELit (LInt 10))) (ETuple (EVar "True") (ELit (LInt 10))))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "countedAll") (EVar "n")) (EVar "tenList")))) (EVar "probeTargets"))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "countedAll") (EVar "n")) (EVar "tenArray")))) (EVar "probeTargets"))))
 (DTest false "find returns the first hit and stops there" (EApp (EApp (EApp (EVar "expectOnBoth") (EListLit (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (ELit (LInt 1))) (ETuple (EApp (EVar "Some") (ELit (LInt 5))) (ELit (LInt 5))) (ETuple (EApp (EVar "Some") (ELit (LInt 10))) (ELit (LInt 10))) (ETuple (EVar "None") (ELit (LInt 10))))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "countedFind") (EVar "n")) (EVar "tenList")))) (EVar "probeTargets"))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "countedFind") (EVar "n")) (EVar "tenArray")))) (EVar "probeTargets"))))
 (DTest false "find returns the first of several matches" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 4)))) (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 3))))) (EListLit (ELit (LInt 1)) (ELit (LInt 4)) (ELit (LInt 9))))))
+(DTypeSig false "countedArrayFind" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyTuple (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int")))))
+(DFunDef false "countedArrayFind" ((PVar "target") (PVar "xs")) (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "r") (EApp (EApp (EVar "A.find") (ELam ((PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1)))) (ELam ((PVar "u")) (EBinOp "==" (EVar "x") (EVar "target")))))) (EVar "xs"))) (DoExpr (ETuple (EVar "r") (EUnOp "!" (EVar "calls"))))))
+(DTest false "array find returns the first hit and stops there" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (ELit (LInt 1))) (ETuple (EApp (EVar "Some") (ELit (LInt 5))) (ELit (LInt 5))) (ETuple (EApp (EVar "Some") (ELit (LInt 10))) (ELit (LInt 10))) (ETuple (EVar "None") (ELit (LInt 10))))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "countedArrayFind") (EVar "n")) (EVar "tenArray")))) (EVar "probeTargets"))))
+(DTest false "array find on an empty array and with several matches" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EApp (EVar "Some") (ELit (LInt 4))))) (ETuple (EApp (EApp (EVar "A.find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int")))) (EApp (EApp (EVar "A.find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 3))))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 4)) (ELit (LInt 9)))))))
 (DTest false "elem on a list finds early, middle, late and misses" (EBlock (DoLet false false (PVar "xs") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)) (ELit (LInt 6)) (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 9)) (ELit (LInt 10)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "True") (EVar "True") (EVar "True") (EVar "False"))) (EListLit (EApp (EApp (EVar "elem") (ELit (LInt 1))) (EVar "xs")) (EApp (EApp (EVar "elem") (ELit (LInt 5))) (EVar "xs")) (EApp (EApp (EVar "elem") (ELit (LInt 10))) (EVar "xs")) (EApp (EApp (EVar "elem") (ELit (LInt 99))) (EVar "xs")))))))
 (DTest false "elem on an array finds early, middle, late and misses" (EBlock (DoLet false false (PVar "xs") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)) (ELit (LInt 6)) (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 9)) (ELit (LInt 10)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "True") (EVar "True") (EVar "True") (EVar "False"))) (EListLit (EApp (EApp (EVar "elem") (ELit (LInt 1))) (EVar "xs")) (EApp (EApp (EVar "elem") (ELit (LInt 5))) (EVar "xs")) (EApp (EApp (EVar "elem") (ELit (LInt 10))) (EVar "xs")) (EApp (EApp (EVar "elem") (ELit (LInt 99))) (EVar "xs")))))))
 (DTest false "any, all, elem and find on empty containers" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "True") (EVar "False") (EVar "None"))) (ETuple (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int")))) (EApp (EApp (EVar "elem") (ELit (LInt 1))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int")))))))
@@ -667,6 +689,7 @@ prop "Arbitrary at a pair, a Result and an Array draws within the Int bounds" (p
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "Expectation" false))))
+(DUse false (UseAlias ("array") "A"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DTest false "debug of an empty list" (EApp (EApp (EVar "expectEqual") (ELit (LString "[]"))) (EApp (EMethodRef "debug") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DTest false "debug of a one-element list has no separator" (EApp (EApp (EVar "expectEqual") (ELit (LString "[1]"))) (EApp (EMethodRef "debug") (EListLit (ELit (LInt 1))))))
@@ -750,6 +773,10 @@ prop "Arbitrary at a pair, a Result and an Array draws within the Int bounds" (p
 (DTest false "all stops at the first failure and runs n times on success" (EApp (EApp (EApp (EDictApp "expectOnBoth") (EListLit (ETuple (EVar "False") (ELit (LInt 1))) (ETuple (EVar "False") (ELit (LInt 5))) (ETuple (EVar "False") (ELit (LInt 10))) (ETuple (EVar "True") (ELit (LInt 10))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EDictApp "countedAll") (EVar "n")) (EVar "tenList")))) (EVar "probeTargets"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EDictApp "countedAll") (EVar "n")) (EVar "tenArray")))) (EVar "probeTargets"))))
 (DTest false "find returns the first hit and stops there" (EApp (EApp (EApp (EDictApp "expectOnBoth") (EListLit (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (ELit (LInt 1))) (ETuple (EApp (EVar "Some") (ELit (LInt 5))) (ELit (LInt 5))) (ETuple (EApp (EVar "Some") (ELit (LInt 10))) (ELit (LInt 10))) (ETuple (EVar "None") (ELit (LInt 10))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EDictApp "countedFind") (EVar "n")) (EVar "tenList")))) (EVar "probeTargets"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EDictApp "countedFind") (EVar "n")) (EVar "tenArray")))) (EVar "probeTargets"))))
 (DTest false "find returns the first of several matches" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 4)))) (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 3))))) (EListLit (ELit (LInt 1)) (ELit (LInt 4)) (ELit (LInt 9))))))
+(DTypeSig false "countedArrayFind" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyTuple (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int")))))
+(DFunDef false "countedArrayFind" ((PVar "target") (PVar "xs")) (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "r") (EApp (EApp (EVar "A.find") (ELam ((PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1)))) (ELam ((PVar "u")) (EBinOp "==" (EVar "x") (EVar "target")))))) (EVar "xs"))) (DoExpr (ETuple (EVar "r") (EUnOp "!" (EVar "calls"))))))
+(DTest false "array find returns the first hit and stops there" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (ELit (LInt 1))) (ETuple (EApp (EVar "Some") (ELit (LInt 5))) (ELit (LInt 5))) (ETuple (EApp (EVar "Some") (ELit (LInt 10))) (ELit (LInt 10))) (ETuple (EVar "None") (ELit (LInt 10))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "countedArrayFind") (EVar "n")) (EVar "tenArray")))) (EVar "probeTargets"))))
+(DTest false "array find on an empty array and with several matches" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EApp (EVar "Some") (ELit (LInt 4))))) (ETuple (EApp (EApp (EVar "A.find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int")))) (EApp (EApp (EVar "A.find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 3))))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 4)) (ELit (LInt 9)))))))
 (DTest false "elem on a list finds early, middle, late and misses" (EBlock (DoLet false false (PVar "xs") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)) (ELit (LInt 6)) (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 9)) (ELit (LInt 10)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "True") (EVar "True") (EVar "True") (EVar "False"))) (EListLit (EApp (EApp (EDictApp "elem") (ELit (LInt 1))) (EVar "xs")) (EApp (EApp (EDictApp "elem") (ELit (LInt 5))) (EVar "xs")) (EApp (EApp (EDictApp "elem") (ELit (LInt 10))) (EVar "xs")) (EApp (EApp (EDictApp "elem") (ELit (LInt 99))) (EVar "xs")))))))
 (DTest false "elem on an array finds early, middle, late and misses" (EBlock (DoLet false false (PVar "xs") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)) (ELit (LInt 6)) (ELit (LInt 7)) (ELit (LInt 8)) (ELit (LInt 9)) (ELit (LInt 10)))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (EVar "True") (EVar "True") (EVar "True") (EVar "False"))) (EListLit (EApp (EApp (EDictApp "elem") (ELit (LInt 1))) (EVar "xs")) (EApp (EApp (EDictApp "elem") (ELit (LInt 5))) (EVar "xs")) (EApp (EApp (EDictApp "elem") (ELit (LInt 10))) (EVar "xs")) (EApp (EApp (EDictApp "elem") (ELit (LInt 99))) (EVar "xs")))))))
 (DTest false "any, all, elem and find on empty containers" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "False") (EVar "True") (EVar "False") (EVar "None"))) (ETuple (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int")))) (EApp (EApp (EDictApp "elem") (ELit (LInt 1))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int")))))))
