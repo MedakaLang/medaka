@@ -617,16 +617,16 @@ test "a declared name is checked against the root package's top-level entries" =
   ]
 
 -- (name, owner, kind) of each shadowing fault of the load of `app/main.mdk`
--- under [dir]; any other fault is `("", RootPackage, ShadowModule)`.
+-- under [dir]; any other fault is left out.
 shadowsIn : String -> <IO> List (String, ShadowOwner, ShadowKind)
 shadowsIn dir =
   match packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
     Ok _ => []
-    Err errs => map shadowFact errs
+    Err errs => flatMap shadowFact errs
 
-shadowFact : PackageError -> (String, ShadowOwner, ShadowKind)
-shadowFact (ShadowingName l what) = (l.dlName, what.shOwner, what.shKind)
-shadowFact _ = ("", RootPackage, ShadowModule)
+shadowFact : PackageError -> List (String, ShadowOwner, ShadowKind)
+shadowFact (ShadowingName l what) = [(l.dlName, what.shOwner, what.shKind)]
+shadowFact _ = []
 
 -- Writes each (path, text) of [files] below [dir], making its directory.
 writeTree : String -> List (String, String) -> <IO> Result String Unit

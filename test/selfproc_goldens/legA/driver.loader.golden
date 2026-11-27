@@ -43,6 +43,7 @@ importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
 importNotes : Option String -> PackageGraph -> String -> String -> ImportTarget -> <IO> ImportNotes
 importSiteOf : String -> String -> Option (String, Loc)
 importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
+importerNotes : String -> <IO> ImportNotes
 importingPackageDir : PackageGraph -> String -> String -> <IO> String
 inFetchedCache : Option String -> String -> Bool
 inImporter : String -> String

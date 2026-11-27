@@ -721,7 +721,7 @@ importErrorText written importer (NotInPackage name root) notes =
   let missing = optionOr written (Str.stripPrefix "\{name}." written)
   "import `\{written}`\{inImporter importer}: package `\{name}` (\{root}) has no module `\{missing}`. \{modulesText notes.inModules}"
 importErrorText written importer (Undeclared l) notes =
-  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{noteText notes.inDeclarer}` (declared at \{lineRef l}); `\{noteText notes.inImporter}` does not declare it. Add `\{l.dlName} = \"\{noteText notes.inPath}\"` under `[dependencies]` in \{noteText notes.inManifest}."
+  "import `\{written}`\{inImporter importer}: `\{l.dlName}` is a dependency of `\{noteText notes.inDeclarer}` (declared at \{lineRef l}); \{ownText notes} does not declare it. \{addLineText l.dlName notes}"
 importErrorText written importer (OtherPackage file boundary) notes =
   let own = noteText notes.inImporter
   let rest =
@@ -1163,9 +1163,9 @@ mintAt scope cPath at =
 -- dependency package holding it, unless the outermost search root holding it
 -- is that package's root or lies inside it; else that outermost search root.
 -- Every root holding one file lies on its path, so neither the order of the
--- roots nor the root an import resolved under decides the home: a dependency
+-- roots nor the root an import resolved under decides the home.  A dependency
 -- inside the project tree is the dependency's, and an import reaches it by its
--- name only (`resolveImport`), and `src/util.mdk` under a project root is
+-- name only (`resolveImport`).  `src/util.mdk` under a project root is
 -- `src.util` whether it was imported as `util` from `src/` or as `src.util`.
 fileHome : MintScope -> String -> Option (ModuleHome, String)
 fileHome scope at = match find (c => underDir c at) (toList scope.stdlibRoot)
@@ -1464,8 +1464,8 @@ canonRoundTrips ctx c cPath = match resolveImport ctx c
 -- home would resolve in.  A link into another package's directory reaches
 -- none of these: `resolveImport` judges a file by its real path too, and
 -- faults it.  So a dependency inside the project tree resolves its imports in
--- its own package, and a file under the entry's directory reached as `util`
--- and as `src.util` resolves its imports in one context.  Which context a
+-- its own package.  A file under the entry's directory reached as `util` and
+-- as `src.util` resolves its imports in one context.  Which context a
 -- module resolves in is the package graph's rule; the module's key is the
 -- mint's.
 contextRootOf : PackageGraph ->
@@ -2036,12 +2036,10 @@ importNotes : Option String ->
   <IO> ImportNotes
 importNotes _ _ _ _ (NotInPackage _ root) =
   { noImportNotes | inModules = sortUniqS (moduleIdsUnder [] root "") }
-importNotes _ _ importer _ (Undeclared l) =
-  let dir = packageDirOf importer
-  { noImportNotes |
+importNotes _ graph importer root (Undeclared l) =
+  let dir = importingPackageDir graph importer root
+  { importerNotes dir |
     inDeclarer = Some (packageNameIn (dirOf l.dlManifest)),
-    inImporter = Some (packageNameIn dir),
-    inManifest = Some "\{dir}/medaka.toml",
     inPath = Some (pathFromManifest dir l),
   }
 importNotes stdlib graph importer root (OtherPackage _ boundary) =
@@ -2049,11 +2047,7 @@ importNotes stdlib graph importer root (OtherPackage _ boundary) =
   let cBoundary = canonicalizePath boundary
   let name = packageNameIn boundary
   let isStdlib = map canonicalizePath stdlib == Some cBoundary
-  { noImportNotes |
-    inImporter = Some (packageNameIn dir),
-    inRootDir = Some dir,
-    inManifest = Some "\{dir}/medaka.toml",
-    inHasManifest = fileExists "\{dir}/medaka.toml",
+  { importerNotes dir |
     inPath = Some (relativeBetween (canonicalizePath dir) cBoundary),
     inOwner = if isStdlib then None else Some name,
     inRemedy =
@@ -2068,6 +2062,16 @@ importNotes _ _ _ root NotFound = { noImportNotes |
   inDeclares = uniqueNames (map (l => l.dlName) (readDepLines root)),
 }
 importNotes _ _ _ _ (Found _ _) = noImportNotes
+
+-- The notes naming the importer's package at [dir]: its name, directory and
+-- manifest, which a dependency may not have.
+importerNotes : String -> <IO> ImportNotes
+importerNotes dir = { noImportNotes |
+  inImporter = Some (packageNameIn dir),
+  inRootDir = Some dir,
+  inManifest = Some "\{dir}/medaka.toml",
+  inHasManifest = fileExists "\{dir}/medaka.toml",
+}
 
 -- The directory of the package that holds the module [importer], which the
 -- load found under [root].  A dependency's package is [root] whether or not it

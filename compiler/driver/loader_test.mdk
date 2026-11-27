@@ -15,6 +15,7 @@ import list.{get, nub, nubBy, sort, take}
 import string.{split, stripPrefix}
 import driver.loader.{
   contextRootOf,
+  slashToDot,
   siblingSubjectId,
   loadErrorMessage,
   loadProgramFilesE,
@@ -40,7 +41,7 @@ import driver.package_graph.{
 }
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
 import support.path.{dirOf, relativeBetween, stripMdk}
-import support.util.{contains, joinWith, sortUniqS, startsWith}
+import support.util.{contains, joinWith, orElseOpt, sortUniqS, startsWith}
 
 proj : String
 proj = "test/loader_sibling_fixtures/proj"
@@ -252,75 +253,76 @@ byMask (x :: xs) mask =
 -- A generated declaration: the declaring package, the name, the package
 -- named.  The project declares only `a` and `d`, so `foo` and `src` are
 -- names only a dependency declares.
-mintDecl : (Int, Int, Int) -> (String, String, String)
+data MintDecl = MintDecl {
+  mdDeclarer : String,
+  mdName : String,
+  mdTarget : String,
+}
+
+mintDecl : (Int, Int, Int) -> MintDecl
 mintDecl (declarer, name, target) =
   let from = pickOf ("proj" :: mintPackages) declarer
   let names = if from == "proj" then ["a", "d"] else ["foo", "src", "d"]
-  (from, pickOf names name, pickOf mintPackages target)
+  MintDecl {
+    mdDeclarer = from,
+    mdName = pickOf names name,
+    mdTarget = pickOf mintPackages target,
+  }
 
 -- How a declaration spells its package's root: some through `lib/..`, so one
 -- root has two spellings.
-declSpelling : String -> (String, String, String) -> String
-declSpelling dir (_, name, target) =
-  if name == "d" || name == "src" then
-    "\{dir}/lib/../\{target}"
+declSpelling : String -> MintDecl -> String
+declSpelling dir d =
+  if d.mdName == "d" || d.mdName == "src" then
+    "\{dir}/lib/../\{d.mdTarget}"
   else
-    "\{dir}/\{target}"
+    "\{dir}/\{d.mdTarget}"
 
-manifestOf : String -> List (String, String, String) -> String -> String
+manifestOf : String -> List MintDecl -> String -> String
 manifestOf dir decls declarer =
   let lines =
-    map
-      (d => match d
-        (_, name, _) => "\{name} = \"\{declSpelling dir d}\"")
-      (filter (d => declarerOf d == declarer) decls)
+    decls
+      |> filter (d => d.mdDeclarer == declarer)
+      |> map (d => "\{d.mdName} = \"\{declSpelling dir d}\"")
   stringJoin "\n" ("[dependencies]" :: lines) ++ "\n"
 
-declarerOf : (String, String, String) -> String
-declarerOf (declarer, _, _) = declarer
+-- The declarations the package [from] makes, every one of them.
+declsOf : List MintDecl -> String -> List MintDecl
+declsOf decls from = filter (d => d.mdDeclarer == from) decls
 
--- The packages a load whose entry is in `proj` can cross into: `proj`, then
--- every package a package already reached declares.
-reachedPackages : List (String, String, String) -> List String -> List String
-reachedPackages decls seen =
-  let next =
-    sortUniqS
-      (seen
-        ++ map
-          (d => match d
-            (_, _, target) => target)
-          (filter (d => contains (declarerOf d) seen) decls))
-  if length next == length seen then seen else reachedPackages decls next
+-- The packages a load whose entry is in `proj` can cross into: the packages
+-- of [seen], then every package that [step] gives for a package already
+-- reached.
+reachedVia : (String -> List MintDecl) -> List String -> List String
+reachedVia step seen =
+  let next = sortUniqS (seen ++ map (d => d.mdTarget) (flatMap step seen))
+  if length next == length seen then seen else reachedVia step next
 
 -- Every root an import can resolve a file under, as (directory relative to
 -- the scratch directory, the root as the walk spells it): the search roots,
 -- and each reached package under each spelling of each name declared for it.
-reachRoots : String ->
-  List String ->
-  List (String, String, String) ->
-  List (String, String)
+reachRoots : String -> List String -> List MintDecl -> List (String, String)
 reachRoots dir roots decls =
-  let reached = reachedPackages decls ["proj"]
+  let reached = reachedVia (declsOf decls) ["proj"]
   map (r => (optionOr r (stripPrefix "\{dir}/" r), r)) roots
     ++ map
-      (d => match d
-        (_, _, target) => (target, declSpelling dir d))
-      (filter (d => contains (declarerOf d) reached) decls)
+      (d => (d.mdTarget, declSpelling dir d))
+      (filter (d => contains d.mdDeclarer reached) decls)
 
 -- Write the files and the manifests, then answer `check dir`; the directory
 -- is removed afterwards.
 onMintTree : List String ->
-  List (String, String, String) ->
+  List MintDecl ->
   (String -> <IO> Bool) ->
   <Exec, IO, FileRead, FileWrite> Bool
 onMintTree files decls check =
-  onTree files decls (sortUniqS (map declarerOf decls)) [] check
+  onTree files decls (sortUniqS (map (d => d.mdDeclarer) decls)) [] check
 
 -- The same with a manifest in each of [manifestDirs], which hold the
 -- declarations of their package, and each of [links]: (from, to) is a link
 -- `<from>/ln` to the directory `<to>`.
 onTree : List String ->
-  List (String, String, String) ->
+  List MintDecl ->
   List String ->
   List (String, String) ->
   (String -> <IO> Bool) ->
@@ -357,11 +359,7 @@ linkUnder dir (from, to) =
 -- The id each root that holds `file` mints for it, as if an import had
 -- resolved there: one per import spelling that reaches the file.  `[]` for a
 -- file no import reaches.
-idsVia : List String ->
-  List (String, String, String) ->
-  String ->
-  String ->
-  <IO> List ModuleId
+idsVia : List String -> List MintDecl -> String -> String -> <IO> List ModuleId
 idsVia roots decls dir file =
   let scope = mintScopeOf (readDeps "\{dir}/proj") roots
   map
@@ -494,40 +492,20 @@ linkedFiles links files =
 entryRels : List String
 entryRels = ["proj/src", "proj", "lib"]
 
-nameOf : (String, String, String) -> String
-nameOf (_, name, _) = name
-
-targetOf : (String, String, String) -> String
-targetOf (_, _, target) = target
-
 -- The declaration [from] means [name] by: the entry's first line for it, when
 -- there is one, else [from]'s own first line.
-effectiveDecl : List (String, String, String) ->
-  String ->
-  String ->
-  Option (String, String, String)
+effectiveDecl : List MintDecl -> String -> String -> Option MintDecl
 effectiveDecl decls from name =
-  let declares who d = declarerOf d == who && nameOf d == name
-  match find (declares "proj") decls
-    Some d => Some d
-    None => find (declares from) decls
+  let declares who d = d.mdDeclarer == who && d.mdName == name
+  orElseOpt (find (declares "proj") decls) (find (declares from) decls)
 
 -- The effective declarations of the package [from].
-effectiveDecls : List (String, String, String) ->
-  String ->
-  List (String, String, String)
+effectiveDecls : List MintDecl -> String -> List MintDecl
 effectiveDecls decls from =
-  flatMap
-    (name => toList (effectiveDecl decls from name))
-    (sortUniqS (map nameOf (filter (d => declarerOf d == from) decls)))
-
--- The packages the load of an entry in `proj` reaches: `proj`, then every
--- package an effective declaration of a reached package names.
-reachedVia : List (String, String, String) -> List String -> List String
-reachedVia decls seen =
-  let next =
-    sortUniqS (seen ++ map targetOf (flatMap (effectiveDecls decls) seen))
-  if length next == length seen then seen else reachedVia decls next
+  declsOf decls from
+    |> map (d => d.mdName)
+    |> sortUniqS
+    |> flatMap (name => toList (effectiveDecl decls from name))
 
 -- The nearest package root at or above the directory [d] and below the root
 -- [root] that holds it: a dependency root the load reaches, the stdlib or a
@@ -605,7 +583,7 @@ foreignPackageAt manifests deps links root path =
 -- The files [segs] spell from the context of the root [r] in a load whose
 -- roots are [order], in the order resolution tries them: below the package a
 -- declared first segment names, else below each search root.
-candidates : List (String, String, String) ->
+candidates : List MintDecl ->
   List String ->
   String ->
   List String ->
@@ -615,8 +593,8 @@ candidates decls order r segs =
   let names = if r == "std" then [] else effectiveDecls decls declarer
   match segs
     [] => []
-    seg0 :: rest => match find (d => nameOf d == seg0) names
-      Some d => if isEmpty rest then [] else [(targetOf d, rest)]
+    seg0 :: rest => match find (d => d.mdName == seg0) names
+      Some d => if isEmpty rest then [] else [(d.mdTarget, rest)]
       None =>
         let roots =
           if contains r entryRels then
@@ -633,7 +611,7 @@ candidates decls order r segs =
 expectedOf : List String ->
   List String ->
   List String ->
-  List (String, String, String) ->
+  List MintDecl ->
   List (String, String) ->
   List String ->
   String ->
@@ -648,8 +626,8 @@ expectedOf files manifests deps decls links order r spelling =
     ((root, path) => (path, foreignPackageAt manifests deps links root path))
     (find ((_, path) => contains path files) paths)
 
-sameDir : String -> String -> String -> <IO> Bool
-sameDir dir rel spelled =
+samePath : String -> String -> String -> <IO> Bool
+samePath dir rel spelled =
   canonicalizePath spelled == canonicalizePath "\{dir}/\{rel}"
 
 -- [actual] is what [expected] says it is.
@@ -657,33 +635,30 @@ resolvesAs : String ->
   Option (String, Option String) ->
   ImportTarget ->
   <IO> Bool
-resolvesAs dir (Some (path, None)) (Found file _) = sameDir dir path file
+resolvesAs dir (Some (path, None)) (Found file _) = samePath dir path file
 resolvesAs dir (Some (path, Some pkg)) (OtherPackage file boundary) =
-  sameDir dir path file && sameDir dir pkg boundary
+  samePath dir path file && samePath dir pkg boundary
 resolvesAs _ (Some _) _ = False
 resolvesAs _ None (Found _ _) = False
 resolvesAs _ None (OtherPackage _ _) = False
 resolvesAs _ None _ = True
 
 -- Every spelling of [file] below a root of the load or a declared package.
-spellingsOf : List String ->
-  List (String, String, String) ->
-  String ->
-  List String
+spellingsOf : List String -> List MintDecl -> String -> List String
 spellingsOf roots decls file =
   let below root =
     map
-      (rest => joinWith "." (split "/" (stripMdk rest)))
+      (rest => slashToDot (stripMdk rest))
       (toList (stripPrefix "\{root}/" file))
   flatMap below roots
-    ++ flatMap (d => map (s => "\{nameOf d}.\{s}") (below (targetOf d))) decls
+    ++ flatMap (d => map (s => "\{d.mdName}.\{s}") (below d.mdTarget)) decls
 
 -- Whether every spelling of every one of [files] (as `linkedFiles` gives
 -- them) resolves as the model says from every context, or `None` when the
 -- package graph rejects the tree, which leaves no context to resolve from.
 extentHoldsUnder : List String ->
   List String ->
-  List (String, String, String) ->
+  List MintDecl ->
   List (String, String) ->
   String ->
   List String ->
@@ -693,12 +668,12 @@ extentHoldsUnder files manifests decls links dir roots =
     Err _ => None
     Ok g =>
       let order = map (r => optionOr r (stripPrefix "\{dir}/" r)) roots
-      let reached = reachedVia decls ["proj"]
+      let reached = reachedVia (effectiveDecls decls) ["proj"]
       let deps = filter (/= "proj") reached
       let contexts =
         map (r => (r, "\{dir}/\{r}")) (entryRels ++ ["std"])
           ++ map
-            (d => (targetOf d, declSpelling dir d))
+            (d => (d.mdTarget, declSpelling dir d))
             (flatMap (effectiveDecls decls) reached)
       let spellings =
         sortUniqS
@@ -716,15 +691,18 @@ extentHoldsUnder files manifests decls links dir roots =
               spellings)
           contexts)
 
--- The trees of [tree], [declared], [mask] and [links] resolve as the model
--- says in both root orders.  A tree the package graph rejects is skipped: it
--- holds, having nothing to resolve.
-extentHolds : List (Int, Int, Int) ->
+-- Whether the trees of [tree], [declared], [mask] and [links] resolve as the
+-- model says in both root orders, each order's outcome being judged by
+-- [accepts].  The fixed rows accept `Some True` only; the property also
+-- accepts `None`, a tree the package graph rejects, which leaves nothing to
+-- resolve.
+extentHolds : (Option Bool -> Bool) ->
+  List (Int, Int, Int) ->
   List (Int, Int, Int) ->
   Int ->
   List (Int, Int) ->
   <Exec, IO, FileRead, FileWrite> Bool
-extentHolds tree declared mask linkPairs =
+extentHolds accepts tree declared mask linkPairs =
   let written = sortUniqS (flatMap mintFiles tree)
   let decls = map mintDecl declared
   let links = extentLinks linkPairs
@@ -732,12 +710,11 @@ extentHolds tree declared mask linkPairs =
   let manifests =
     sortUniqS
       ("proj"
-        :: map declarerOf decls
+        :: map (d => d.mdDeclarer) decls
           ++ byMask extentManifestDirs ((mask % 64 + 64) % 64))
-  let skippedOr outcome = optionOr True outcome
   onTree written decls manifests links (dir =>
-    skippedOr (extentHoldsUnder files manifests decls links dir (mintRoots dir))
-      && skippedOr
+    accepts (extentHoldsUnder files manifests decls links dir (mintRoots dir))
+      && accepts
         (extentHoldsUnder
           files
           manifests
@@ -747,38 +724,40 @@ extentHolds tree declared mask linkPairs =
           (mintRootsReordered dir)))
 
 prop "from every context, resolveImport answers each spelling as a model of the package roots does, links included" (tree : List (Int, Int, Int)) (declared : List (Int, Int, Int)) (mask : Int) (links : List (Int, Int)) =
-  extentHolds tree declared mask links
+  extentHolds (/= Some False) tree declared mask links
 
 -- Fixed layouts.  `proj/foo` holds a manifest, and `proj/foo/x.mdk` is
 -- spelled `foo.x` from the project.
 test "a module of an undeclared package nested in the project is that package's" =
-  expectTrue (extentHolds [(1, 4, 4), (128, 0, 1)] [] 1 [])
+  expectTrue (extentHolds (== Some True) [(1, 4, 4), (128, 0, 1)] [] 1 [])
 
 -- `proj` declares `d = proj/vendor/d`; `vendor.d.x` passes its root.
 test "a dependency inside the project is reached by its name only" =
-  expectTrue (extentHolds [(32, 0, 4), (1, 0, 4)] [(0, 1, 2)] 0 [])
+  expectTrue
+    (extentHolds (== Some True) [(32, 0, 4), (1, 0, 4)] [(0, 1, 2)] 0 [])
 
 -- `proj` declares `a = dA`, `dA/sub` holds a manifest, and `dA/sub/x.mdk` is
 -- spelled `sub.x` from `dA` and `a.sub.x` from the project.
 test "a package nested in a dependency is not the dependency's" =
-  expectTrue (extentHolds [(64, 0, 4), (8, 0, 4)] [(0, 0, 0)] 8 [])
+  expectTrue
+    (extentHolds (== Some True) [(64, 0, 4), (8, 0, 4)] [(0, 0, 0)] 8 [])
 
 -- `proj/foo` holds a manifest, and `proj/ln` links to `proj/foo/a`, so
 -- `ln.x` from the project is `proj/foo/a/x.mdk`, a file of `proj/foo`.
 test "a link from the project into a package nested in it is that package's" =
-  expectTrue (extentHolds [(128, 2, 4)] [] 1 [(0, 4)])
+  expectTrue (extentHolds (== Some True) [(128, 2, 4)] [] 1 [(0, 4)])
 
 -- `proj` declares `a = dA`, and `proj/ln` links to `dA/a`.
 test "a link from the project into a dependency's interior is the dependency's" =
-  expectTrue (extentHolds [(8, 2, 4)] [(0, 0, 0)] 0 [(0, 0)])
+  expectTrue (extentHolds (== Some True) [(8, 2, 4)] [(0, 0, 0)] 0 [(0, 0)])
 
 -- `proj/ln` links to `std/a`, a directory of the stdlib.
 test "a link from the project into the stdlib is the stdlib's" =
-  expectTrue (extentHolds [(4, 2, 4)] [] 0 [(0, 3)])
+  expectTrue (extentHolds (== Some True) [(4, 2, 4)] [] 0 [(0, 3)])
 
 -- `lib/ln` links to `proj/src/a`: both are roots of the entry's package.
 test "a link between two roots of the entry's package stays in it" =
-  expectTrue (extentHolds [(256, 2, 4)] [] 0 [(4, 7)])
+  expectTrue (extentHolds (== Some True) [(256, 2, 4)] [] 0 [(4, 7)])
 
 -- ── the modules of a package, as an error lists them ─────────────────────────
 
