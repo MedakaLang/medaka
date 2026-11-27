@@ -1,5 +1,5 @@
 # META
-source_lines=631
+source_lines=629
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -628,8 +628,6 @@ preludeModuleId = "core"
 
 export
 envOr : String -> String -> <IO> String
--- Intentional cross-file duplicate of the same helper in lsp_harness_main.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
--- lint-disable-next-line rule-duplicate-body
 envOr name dflt = match getEnv name
   Some v => if v == "" then dflt else v
   None => dflt

@@ -169,6 +169,7 @@ import driver.front_gate.{
 }
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
+  CheckSeed,
   desugaredModPairs,
   preludeDriveInputs,
   CheckDrive(..),
@@ -1475,7 +1476,7 @@ requireArgs sp argv = match parseArgs sp argv
 -- content it reads is discarded and `checkJsonFile` re-reads `target` for the
 -- real run with full import resolution.  [seed] is handed the loaded modules
 -- before the drive (`seedCheckFiles`).
-runCheckJsonCmd : (List String -> List (String, String, List Decl) -> <IO> Unit) ->
+runCheckJsonCmd : CheckSeed ->
   Bool ->
   Float ->
   Bool ->

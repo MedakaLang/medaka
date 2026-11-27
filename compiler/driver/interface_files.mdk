@@ -7,9 +7,10 @@ import support.path.{joinPath, dirOf, stripMdk, hostText}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames
 }
-import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith}
+import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith, initList}
 import driver.loader.{
-  loadProgramFilesLocatedCachedSourcesE, loadErrorMessage, loadedSourceOf
+  LoadedDecls, loadProgramFilesLocatedCachedSourcesE, loadErrorMessage,
+  loadedSourceOf
 }
 import io.{runCommandOk}
 import frontend.visibility.{useModuleIds}
@@ -130,6 +131,10 @@ faultComponent (WrongFormat _) = "format"
 faultComponent (Malformed _) = "file"
 faultComponent (StaleKey component) = component
 
+-- Whether `MEDAKA_NO_INTERFACE` is set to anything: no interface file is read.
+interfacesDisabled : Unit -> <IO> Bool
+interfacesDisabled _ = envOr "MEDAKA_NO_INTERFACE" "" /= ""
+
 -- How `<stdlibDir>/[file]` stands against [inputs], with what [read] decodes
 -- from it when it is fresh.  [read] decodes the text once the gate it is given
 -- finds the header's key fresh, so a stale file never has its body decoded;
@@ -143,7 +148,7 @@ verdictOfFile : String ->
   PreludeInputs ->
   <IO> (FileVerdict, Option a)
 verdictOfFile file absent keyOf read inputs
-  | envOr "MEDAKA_NO_INTERFACE" "" /= "" = (FileDisabled, None)
+  | interfacesDisabled () = (FileDisabled, None)
   | otherwise = match readFile (joinPath inputs.pnStdlibDir file)
     Err _ => (absent, None)
     Ok text =>
@@ -228,7 +233,7 @@ lastPreludeStaleLine _ = do
 -- [inputs]' key there is nothing to report: the interface's own verdict covers it.
 readPreludeDecls : PreludeInputs -> <IO> (FileVerdict, Option String)
 readPreludeDecls inputs
-  | envOr "MEDAKA_NO_INTERFACE" "" /= "" = (FileDisabled, None)
+  | interfacesDisabled () = (FileDisabled, None)
   | not (interfaceHeaderFresh inputs) = (FileMissing, None)
   | otherwise =
     verdictOfFile
@@ -340,6 +345,7 @@ reportStaleLine stop staging (Some msg)
 -- write`, holds core's elaborated, dict-passed trees.  A process that loads it
 -- holds them, and a tree-arm drive that also hits the interface skips core's
 -- pass; any other verdict leaves the drives to elaborate `core.mdk`.
+
 -- The environment variable an emitter child reads the compiler identity from.
 -- The child is built without one, so the `medaka` that spawns it hands over its
 -- own: the two are built together, and the files were written by that `medaka`.
@@ -546,18 +552,19 @@ loadProbe probe =
   match result
     Err e => Err (loadErrorMessage e)
     Ok mods =>
-      Ok
-        (filter
-          (m => m.lmPath /= probe.pbEntry)
-          (map (loadedFrom sources) mods))
+      traverse
+        (loadedFrom sources)
+        (filter ((_, path, _) => path /= probe.pbEntry) mods)
 
-loadedFrom : OrdMap String -> (String, String, List Decl) -> LoadedModule
-loadedFrom sources (mid, path, decls) = LoadedModule {
-  lmId = mid,
-  lmPath = path,
-  lmSource = optionOr "" (omLookup path sources),
-  lmImports = dedup (useModuleIds decls),
-}
+loadedFrom : OrdMap String -> LoadedDecls -> Result String LoadedModule
+loadedFrom sources (mid, path, decls) = match omLookup path sources
+  None => Err "the load returned no source for `\{path}`"
+  Some src => Ok LoadedModule {
+    lmId = mid,
+    lmPath = path,
+    lmSource = src,
+    lmImports = dedup (useModuleIds decls),
+  }
 
 -- The file key each of [mods] is written under by the running compiler, in the
 -- order of [mods] (a load order), for the prelude texts of [inputs].
@@ -657,7 +664,7 @@ export
 seedCheckFiles : (String -> <IO> Unit) ->
   PreludeInputs ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> Unit
 seedCheckFiles stop inputs owned loaded =
   reportStaleLine
@@ -673,10 +680,10 @@ seedCheckFiles stop inputs owned loaded =
 -- raised to on this process (`tc_state.mdk:raiseHighWaterTo`).
 seedModuleFiles : PreludeInputs ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> List (String, FileVerdict)
 seedModuleFiles inputs owned loaded
-  | envOr "MEDAKA_NO_INTERFACE" "" /= "" = []
+  | interfacesDisabled () = []
   | otherwise = match stdlibModulesOf inputs.pnStdlibDir owned loaded
     [] => []
     mods =>
@@ -693,7 +700,7 @@ seedModuleFiles inputs owned loaded
 -- stdlib module's id is not one of them.
 stdlibModulesOf : String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> List LoadedModule
 stdlibModulesOf stdlibDir owned loaded =
   let ownedSet = omFromNames owned omEmpty
@@ -710,10 +717,7 @@ stdlibModulesOf stdlibDir owned loaded =
           (loadedSourceOf path)
       else
         None)
-    (dropLast loaded)
-
-dropLast : List a -> List a
-dropLast xs = take (length xs - 1) xs
+    (initList loaded)
 
 -- The seed so far: the identity each seeded module was given, the largest
 -- high-water of the files read, and each module's verdict, newest first.

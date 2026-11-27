@@ -7,6 +7,7 @@
 -- Prints PASS/FAIL per fixture + a `HARNESS: N passed, M failed` summary.
 -- (The gate test/lsp_harness.sh wires this up.)
 
+import support.util.{envOr}
 import tools.lsp_harness.{
   Frame,
   initializeMsg,
@@ -35,13 +36,6 @@ import tools.lsp_harness.{
   check,
   summary,
 }
-
-envOr : String -> String -> <IO> String
--- Intentional cross-file duplicate of the same helper in build_cmd.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
--- lint-disable-next-line rule-duplicate-body
-envOr name dflt = match getEnv name
-  Some v => if v == "" then dflt else v
-  None => dflt
 
 fileUri : String -> String
 fileUri path = stringConcat ["file://", path]

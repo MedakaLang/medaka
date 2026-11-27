@@ -114,6 +114,7 @@ import types.target_profile.{TargetProfile, selectedProfile}
 import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
 import driver.loader.{
   LoadError(..),
+  LoadedDecls,
   OverrideNote(..),
   loadErrorSite,
   loadProgramFilesLocatedCached,
@@ -3256,6 +3257,10 @@ checkJsonFile allowInternal rsrc csrc target stdlibDir =
     checkJsonFileParts (_ _ => ()) allowInternal rsrc csrc target stdlibDir
   (ppCheckJson cj, hasErr)
 
+-- What `checkJsonFileParts` calls before the drive: the stdlib-owned module ids
+-- and the loaded modules.
+export type CheckSeed = List String -> List LoadedDecls -> <IO> Unit
+
 -- The same check, one step before serialization — see `CheckJson`.  `medaka
 -- check --json` runs this rather than `checkJsonFile` so it can fold the
 -- target refusal into the SAME `{"files":[…]}` envelope, judged from the drive
@@ -3263,7 +3268,7 @@ checkJsonFile allowInternal rsrc csrc target stdlibDir =
 -- modules once the load succeeds, before the drive: `check --json` seeds the
 -- module cache from interface files there, every other caller nothing.
 export
-checkJsonFileParts : (List String -> List (String, String, List Decl) -> <IO> Unit) ->
+checkJsonFileParts : CheckSeed ->
   Bool ->
   String ->
   String ->

@@ -213,11 +213,19 @@ openFramed : String ->
   Result InterfaceFault (List SExp, String, String)
 openFramed tag version count text = do
   (node, covered) <- firstLine "file" "no header line" text
-  match declaredVersion tag node
-    Some v if v /= version => Err (WrongFormat v)
-    _ => do
-      (fields, digest) <- mapErr Malformed (headerOf tag version count node)
-      Ok (fields, digest, covered)
+  (fields, digest) <- headerFields tag version count node
+  Ok (fields, digest, covered)
+
+-- The [count] fields and the digest of the header [node]: a version other than
+-- [version] is `WrongFormat`, before the header's shape is checked.
+headerFields : String ->
+  Int ->
+  Int ->
+  SExp ->
+  Result InterfaceFault (List SExp, String)
+headerFields tag version count node = match declaredVersion tag node
+  Some v if v /= version => Err (WrongFormat v)
+  _ => mapErr Malformed (headerOf tag version count node)
 
 -- The text through the first newline, and the bytes after it: cut by byte
 -- offset, so the cost does not grow with the length of the rest.
@@ -241,13 +249,10 @@ openFramedPrefix tag version count text = match splitAfterLine text
   None => refuse "file" "no header line"
   Some (headerText, body) => do
     node <- mapErr Malformed (parseSExp headerText)
-    match declaredVersion tag node
-      Some v if v /= version => Err (WrongFormat v)
-      _ => do
-        (fields, digest) <- mapErr Malformed (headerOf tag version count node)
-        match splitAfterLine body
-          None => refuse "file" "no index line"
-          Some (prefix, rest) => Ok (fields, digest, prefix, rest)
+    (fields, digest) <- headerFields tag version count node
+    match splitAfterLine body
+      None => refuse "file" "no index line"
+      Some (prefix, rest) => Ok (fields, digest, prefix, rest)
 
 -- The key a file framed under [tag] at [version] claims and the bytes its
 -- digest covers.  The version is checked first, then the header, then [gate]

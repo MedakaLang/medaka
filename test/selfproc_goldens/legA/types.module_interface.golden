@@ -13,9 +13,10 @@ freezeModuleTrees : String -> List Decl -> List (String, PubScheme) -> ModuleRow
 freshModuleSerial : Unit -> Int
 idsUnder : List String -> Map String (List Int) -> List (String, List Int)
 importDigests : Map String String -> List String -> List (String, String)
+importPairText : (String, String) -> String
 insertIds : List Int -> Map Int Unit -> Map Int Unit
 insertRow : String -> (Ident, String, a) -> SpellingPop a -> SpellingPop a
-keyOne : (String -> String) -> Int -> List String -> String -> Map String String -> (String, String, List String) -> (Map String String, FileKey)
+keyOne : (String -> String) -> FileKey -> Map String String -> (String, String, List String) -> (Map String String, FileKey)
 mergePop : SpellingPop a -> SpellingPop a -> SpellingPop a
 methodCellEntriesFrom : Array (Option EvCell) -> Int -> Int -> List EvEntry -> List EvEntry
 methodGrantKeys : List Decl -> List String
