@@ -3,7 +3,7 @@
 -- does not stall a fast one.  Prints the order events complete in; the fast
 -- client's round trip finishes while the slow client is still asleep.
 -- Also exercises the deadline form: a client that never receives a reply
--- gets `Err "timed out"` from `recvWithin` and the program still exits,
+-- gets `Err "EAGAIN: timed out"` from `recvWithin` and the program still exits,
 -- because closing the listener ends the `serve` loop.
 import async.{Async, liftIO, sleep, spawn, spawnTask, await, concurrent}
 import net.{Listener, Connection, listen, listenPort, connect}

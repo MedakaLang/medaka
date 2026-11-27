@@ -1,7 +1,13 @@
 -- `canonicalizePath` drops `.`, resolves `..` and symbolic links, and answers
--- an absolute path; a path with no canonical form is answered unchanged.
--- run.sh installs inlink -> cfg/a.txt.
+-- an absolute path; a path with no canonical form is an `Err`, its token here
+-- `ENOENT`.  run.sh installs inlink -> cfg/a.txt.
+import fs.{errCode}
+
+shown : Result String String -> String
+shown (Ok path) = path
+shown (Err e) = errCode e
+
 main =
-  println (canonicalizePath "cfg/./sub/../a.txt")
-  println (canonicalizePath "./inlink")
-  println (canonicalizePath "cfg/../nowhere/./x.txt")
+  println (shown (canonicalizePath "cfg/./sub/../a.txt"))
+  println (shown (canonicalizePath "./inlink"))
+  println (shown (canonicalizePath "cfg/../nowhere/./x.txt"))

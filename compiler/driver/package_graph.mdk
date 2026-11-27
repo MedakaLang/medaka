@@ -35,7 +35,7 @@
 
 import list.{insertAt, last}
 import support.char.{isControlChar, isHexDigit, isSpace}
-import support.path.{baseOf, cacheRootOf, dirOf}
+import support.path.{baseOf, cacheRootOf, canonicalOrSelf, dirOf}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -109,7 +109,7 @@ findManifestDir cur =
     let p = parentSpelling cur
     if p == cur || stringLength p == 0 then
       None
-    else if baseOf p == ".." && canonicalizePath p == canonicalizePath cur then
+    else if baseOf p == ".." && canonicalOrSelf p == canonicalOrSelf cur then
       None
     else
       findManifestDir p
@@ -696,7 +696,7 @@ packageCacheRoot _ = do
   if startsWith "/" root then
     Some "\{root}/pkg"
   else
-    Some "\{canonicalizePath "."}/\{root}/pkg"
+    Some "\{canonicalOrSelf "."}/\{root}/pkg"
 
 -- A manifest line without its surrounding whitespace and its `#` comment.
 codeOf : String -> String
@@ -852,12 +852,12 @@ readFacts entry roots =
   let stdlib = lastRoot roots
   let entryDir = dirOf entry
   let rootDir = optionOr entryDir (findManifestDir entryDir)
-  let rootCanon = canonicalizePath rootDir
-  let cachePkg = map canonicalizePath (packageCacheRoot ())
+  let rootCanon = canonicalOrSelf rootDir
+  let cachePkg = map canonicalOrSelf (packageCacheRoot ())
   Facts {
     fRoots = roots,
     fStdlib = stdlib,
-    fCanon = omFromPairs (map (r => (r, canonicalizePath r)) roots) omEmpty,
+    fCanon = omFromPairs (map (r => (r, canonicalOrSelf r)) roots) omEmpty,
     fRootCanon = rootCanon,
     fCachePkg = cachePkg,
     fPackages =
@@ -914,7 +914,7 @@ lineFact cachePkg dir rootDir stdlib l =
       let onDisk = onDiskAt l.dlRoot
       LineFact {
         lfLine = l,
-        lfCanon = canonicalizePath l.dlRoot,
+        lfCanon = canonicalOrSelf l.dlRoot,
         lfPlaced = onDisk == ADirectory,
         lfOnDisk = onDisk,
         lfShadows = shadows,

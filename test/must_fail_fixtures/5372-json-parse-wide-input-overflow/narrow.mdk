@@ -1,0 +1,12 @@
+import json.{parse}
+import list.{replicate}
+import string.{join}
+
+flatArray n = "[" ++ join "," (replicate n "1") ++ "]"
+
+main =
+  let src = flatArray 100
+  let _ = println ("source length \{stringLength src}")
+  match parse src
+    Ok _ => println "parsed ok"
+    Err e => println ("parse error: " ++ e)

@@ -420,7 +420,9 @@ static int adapter_rows(void) {
       !hash->invoke(mode_args, &result, NULL) || !ok_payload(result, &payload)) goto done;
   mdk_vm_word native_hash = mdk_hash_file(path, allow), native_payload;
   if (!ok_payload(native_hash, &native_payload) || !same_text(payload, native_payload)) goto done;
-  if (!canonical->invoke(mode_args, &result, NULL) || !same_text(result, mdk_canonicalize_path(path, allow))) goto done;
+  mdk_vm_word native_canonical;
+  if (!canonical->invoke(mode_args, &result, NULL) || !ok_payload(result, &payload) ||
+      !ok_payload(mdk_canonicalize_path(path, allow), &native_canonical) || !same_text(payload, native_canonical)) goto done;
 
   /* A stream is opened, written, closed, reopened, repositioned and read back. */
   mdk_vm_word open_denied[] = {spath, deny}, open_args[] = {spath, sallow}, token;

@@ -3,9 +3,9 @@
 -- the entry, then none.  Every verb that typechecks selects through here, and
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
+import support.path.{hostText, dirOf, canonicalOrSelf}
 import toml.{parse as parseToml}
 import support.manifest.{targetProfile, statesTargetSection}
-import support.path.{dirOf}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.loader.{findProjectRoot}
 
@@ -15,7 +15,7 @@ import driver.loader.{findProjectRoot}
 export
 manifestPathOf : String -> <IO> Option String
 manifestPathOf entry =
-  map (++ "/medaka.toml") (findProjectRoot (canonicalizePath (dirOf entry)))
+  map (++ "/medaka.toml") (findProjectRoot (canonicalOrSelf (dirOf entry)))
 
 -- The manifest's `[target] profile` for the project holding `entry`; `Err`
 -- when a manifest exists but its `[target]` cannot be read.  A manifest the
@@ -27,7 +27,7 @@ manifestProfileOf entry = match manifestPathOf entry
   None => Ok None
   Some path =>
     let read = do
-      text <- readFile path
+      text <- mapErr hostText (readFile path)
       match parseToml text
         Err e =>
           if statesTargetSection text then

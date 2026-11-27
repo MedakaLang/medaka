@@ -99,7 +99,7 @@ import array as A
 import async.{Async, liftIO, runAsyncMain, sleep, spawn}
 import bytes as B
 import bytes.{Bytes, fromArray}
-import fs.{isDir}
+import fs.{errCode, isDir}
 import hex.{decode, encode}
 import io.{isPrivateMode, writeFilePrivate}
 import lib.blob.{validMimeShape}
@@ -193,7 +193,6 @@ import shell.server.{
   servingStopping,
 }
 import string.{
-  contains,
   drop,
   indexOf,
   lines,
@@ -757,12 +756,12 @@ runKeygenChosen parsed = match (
     keygenSigningKeyAndTokenSecret ()
 
 -- The root is spelled with its trailing separator (`shell.datadir`), so a
--- plain file there fails the stat itself with "Not a directory" rather than
+-- plain file there fails the stat itself with `ENOTDIR` rather than
 -- answering `Ok False`; both are the same refusal.
 requireDir : DataDir d -> <FileRead d> Result String Unit
 requireDir (DataDir root) = match isDir root
   Err message =>
-    if contains "Not a directory" message then
+    if errCode message == "ENOTDIR" then
       Err "data directory \{root} is not a directory"
     else
       Err "data directory \{root}: \{message}"
