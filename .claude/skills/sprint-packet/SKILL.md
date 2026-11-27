@@ -87,6 +87,9 @@ records what it printed; a review finding that already says the base prints the 
 A packet or report that says a verb or door (`run`, native `test`, the native doctest runner, a test
 sibling, LSP) behaves as stage Y does, or "has no Z", cites a probe run on that door. An unprobed door
 is listed as a risk and gets a battery column.
+A packet that adds a door, or a message that names or claims parity with `medaka check`, probes the same
+input on `check` and on that door and compares the printed remedy text; every door routes resolve's errors
+through the one hint function `check` uses.
 
 A slice that adds or tightens a text scanner (a reader, a renamer) lists in §4 the spellings the token's neighbours can
 take (quoting, spacing, a prefix or BOM, a rewritten token inside a string) and a row per spelling, with a mutant that goes
