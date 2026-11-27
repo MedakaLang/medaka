@@ -76,11 +76,11 @@ moduleDiagnostics source = graphDiagnostics [("law", source)]
    Each module is `(id, source)`; a module imports another by its id, the
    list is in dependency order, and the last module is the entry.
 
-   The graph route runs no resolve pass, so every module must be
+   The harness reads only the checker's diagnostics, so every module must be
    resolve-clean: a name that does not resolve reaches the checker unbound
-   and panics it (`unbound method: …`), which ends the whole native test
-   file, not just the one case. Production rejects such a graph before
-   typechecking; a law must never generate one. -}
+   and adds a `T-UNBOUND` the law did not mean to generate (a method miss in
+   a module resolve rejected is that diagnostic, not a panic). Production
+   rejects such a graph before typechecking; a law must never generate one. -}
 graphResults : List (String, String) -> List ModDiags
 graphResults modules =
   let parsed = map ((id, source) => (id, desugar (parseLocated source))) modules

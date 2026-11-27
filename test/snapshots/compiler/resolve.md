@@ -1,5 +1,5 @@
 # META
-source_lines=6754
+source_lines=6777
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -118,6 +118,7 @@ import support.util.{
   startsWith,
   sortUniqS,
   isEmptyL,
+  isNonEmptyL,
   selfBinding,
 }
 import frontend.ast.{SiblingPair}
@@ -4990,6 +4991,28 @@ export
 resolvedErrorsByModule : ResolvedProgram -> List (String, List ResError)
 resolvedErrorsByModule (ResolvedProgram _ _ _ mods) = map moduleErrorPair mods
 
+-- The ids of the modules whose resolve verdict is "rejected": each module with a
+-- resolve error, and each module that imports one of those, directly or through
+-- others (the modules are dependency-first, so one pass reaches every importer).
+-- A drive answers a method occurrence nothing binds in such a module as it answers
+-- a value occurrence nothing binds; in any other module the miss is a typechecker
+-- defect and stays a panic.
+export
+resolvedRejectedModules : ResolvedProgram -> List String
+resolvedRejectedModules (ResolvedProgram _ _ _ mods) = go [] mods
+  where
+    go acc [] = acc
+    go acc (m :: rest) =
+      if rejected acc m then
+        go (resolvedModuleId m :: acc) rest
+      else
+        go acc rest
+    rejected acc m =
+      isNonEmptyL (resolveErrors m)
+        || anyList
+          (p => contains (useModId p) acc)
+          (usePathsOf (resolvedDecls m))
+
 -- Each module's errors against its own file in [modPaths] (see
 -- `resolveModulesErrorsByFile`).
 export
@@ -6763,7 +6786,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ns" true) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "isHint" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "selfBinding" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "selfBinding" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "filterInSet" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsCtors" false) (mem "nsTypeCtors" false) (mem "nsFieldOwners" false) (mem "nsInterfaces" false) (mem "nsIfaceOrigins" false) (mem "nsTypeOrigins" false) (mem "nsCtorOrigins" false) (mem "nsEffects" false) (mem "nsNewtypeCtors" false) (mem "exportsIn" false) (mem "directIn" false) (mem "buildExportsWith" false) (mem "pubIfaceMethodSets" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameCollision" true) (mem "NameRung" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "bindingImporters" false) (mem "importedSurfaces" false) (mem "PreludeNames" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "ownCollisions" false) (mem "preludeNamesOf" false) (mem "scopeCollisions" false))))
@@ -7903,6 +7926,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resolvedModules" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedDecls") (EVar "m"))))) (EVar "mods")))
 (DTypeSig true "resolvedErrorsByModule" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "resolvedErrorsByModule" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EVar "map") (EVar "moduleErrorPair")) (EVar "mods")))
+(DTypeSig true "resolvedRejectedModules" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "resolvedRejectedModules" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "m") (PVar "rest"))) (EIf (EApp (EApp (EVar "rejected") (EVar "acc")) (EVar "m")) (EApp (EApp (EVar "go") (EBinOp "::" (EApp (EVar "resolvedModuleId") (EVar "m")) (EVar "acc"))) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "acc")) (EVar "rest"))))) (lgb "rejected" (clause ((PVar "acc") (PVar "m")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolveErrors") (EVar "m"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EApp (EVar "contains") (EApp (EVar "useModId") (EVar "p"))) (EVar "acc")))) (EApp (EVar "usePathsOf") (EApp (EVar "resolvedDecls") (EVar "m")))))))) (EApp (EApp (EVar "go") (EListLit)) (EVar "mods"))))
 (DTypeSig true "resolvedErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "resolvedErrorsByFile" ((PVar "modPaths") (PVar "r")) (EApp (EApp (EVar "map") (EApp (EVar "fileOfModuleErrors") (EVar "modPaths"))) (EApp (EVar "resolvedErrorsByModule") (EVar "r"))))
 (DTypeSig false "moduleErrorPair" (TyFun (TyCon "ResolvedModule") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -8355,7 +8380,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ns" true) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "isHint" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "selfBinding" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "selfBinding" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "filterInSet" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsCtors" false) (mem "nsTypeCtors" false) (mem "nsFieldOwners" false) (mem "nsInterfaces" false) (mem "nsIfaceOrigins" false) (mem "nsTypeOrigins" false) (mem "nsCtorOrigins" false) (mem "nsEffects" false) (mem "nsNewtypeCtors" false) (mem "exportsIn" false) (mem "directIn" false) (mem "buildExportsWith" false) (mem "pubIfaceMethodSets" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameCollision" true) (mem "NameRung" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "bindingImporters" false) (mem "importedSurfaces" false) (mem "PreludeNames" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "ownCollisions" false) (mem "preludeNamesOf" false) (mem "scopeCollisions" false))))
@@ -9495,6 +9520,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resolvedModules" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedDecls") (EVar "m"))))) (EVar "mods")))
 (DTypeSig true "resolvedErrorsByModule" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "resolvedErrorsByModule" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EMethodRef "map") (EVar "moduleErrorPair")) (EVar "mods")))
+(DTypeSig true "resolvedRejectedModules" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "resolvedRejectedModules" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "m") (PVar "rest"))) (EIf (EApp (EApp (EVar "rejected") (EVar "acc")) (EVar "m")) (EApp (EApp (EVar "go") (EBinOp "::" (EApp (EVar "resolvedModuleId") (EVar "m")) (EVar "acc"))) (EVar "rest")) (EApp (EApp (EVar "go") (EVar "acc")) (EVar "rest"))))) (lgb "rejected" (clause ((PVar "acc") (PVar "m")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolveErrors") (EVar "m"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EApp (EVar "contains") (EApp (EVar "useModId") (EVar "p"))) (EVar "acc")))) (EApp (EVar "usePathsOf") (EApp (EVar "resolvedDecls") (EVar "m")))))))) (EApp (EApp (EVar "go") (EListLit)) (EVar "mods"))))
 (DTypeSig true "resolvedErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "resolvedErrorsByFile" ((PVar "modPaths") (PVar "r")) (EApp (EApp (EMethodRef "map") (EApp (EVar "fileOfModuleErrors") (EVar "modPaths"))) (EApp (EVar "resolvedErrorsByModule") (EVar "r"))))
 (DTypeSig false "moduleErrorPair" (TyFun (TyCon "ResolvedModule") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))

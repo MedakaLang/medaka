@@ -355,6 +355,7 @@ resolvedExports : ResolvedModule -> Option ModuleExports
 resolvedModuleId : ResolvedModule -> String
 resolvedModules : ResolvedProgram -> List (String, List Decl)
 resolvedPreludeKey : ResolvedProgram -> Option (Int, Int)
+resolvedRejectedModules : ResolvedProgram -> List String
 resolvedRuntime : ResolvedProgram -> List Decl
 restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
 rewriteNonRec : List String -> ResError -> ResError

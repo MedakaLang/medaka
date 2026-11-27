@@ -2840,6 +2840,54 @@ export value = 9
             ("second definition", expectEqual expected (resultTo 11 objs)),
           ])
 
+-- A hover on a project whose entry writes a bare method its import does not
+-- bind (`import m.{I}` binds the interface, not `pick`): resolve rejects the
+-- entry, the hover's drive reports the name instead of aborting, and the server
+-- answers, keeps running and exits 0.
+test "hover in a module resolve rejected answers and the server survives" = withScratchDir
+  (dir => match layOut dir [
+    ("medaka.toml", "[project]\nname = \"hoverreject\"\n"),
+    (
+      "method.mdk",
+      """export interface AliasPick a where
+  pick : Int -> a -> Int
+impl AliasPick String where
+  pick n _ = n
+""",
+    ),
+    ("main.mdk", """import method.{AliasPick}
+main : Int
+main = pick 1 "x"
+"""),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let main = stringConcat ["file://", dir, "/main.mdk"]
+      let (errors, out) = drive [
+        didOpenMsg
+          main
+          """import method.{AliasPick}
+main : Int
+main = pick 1 "x"
+""",
+        rpc 2 "textDocument/hover" (posParams main 2 7),
+        rpc 3 "shutdown" (jObject []),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process exits 0, no panic", expectEqual [] errors),
+          ("hover is answered", expectEqual (Some JNull) (resultTo 2 objs)),
+          ("shutdown is answered", expectEqual (Some JNull) (resultTo 3 objs)),
+          (
+            "the publish names the unbound method",
+            expectTextContainsAll
+              ["unbound variable `pick`"]
+              (join "" (map stringify (publishes objs))),
+          ),
+        ])
+
 test "project definition retains requested root across cache eviction" = withScratchDir
   (dir => match layOut dir [
     ("medaka.toml", "[project]\nname = \"capacity\"\n"),

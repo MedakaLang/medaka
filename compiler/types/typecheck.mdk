@@ -212,6 +212,7 @@ import frontend.resolve.{
   resolvedRuntime,
   resolvedCore,
   resolvedModules,
+  resolvedRejectedModules,
 }
 -- The type-aware non-exhaustive-`match` check (`checkMatchExhaustive` in compiler/frontend/exhaust.mdk)
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only
@@ -530,6 +531,7 @@ defaultDriveInputs = DriveInputs {
   diProfileName = "",
   diPreludeKey = None,
   diSibling = [],
+  diRejected = [],
 }
 
 -- The drive inputs a driver builds from the profile it selected and the loader's
@@ -2005,7 +2007,7 @@ checkModulesK inputs resolved =
       (resolvedModules resolved)
   let (runtimeSeed, coreSchemes, coreCtx) =
     checkModulesPreambleK
-      inputs
+      { inputs | diRejected = resolvedRejectedModules resolved }
       (resolvedPreludeKey resolved)
       (resolvedRuntime resolved)
       coreDecls
@@ -2034,7 +2036,7 @@ checkModulesPartialLast inputs resolved =
       (resolvedModules resolved)
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreCtx = coreCtx, ... } =
     graphPreamble
-      inputs
+      { inputs | diRejected = resolvedRejectedModules resolved }
       omEmpty
       GOutDiags
       (resolvedPreludeKey resolved)
@@ -2357,7 +2359,7 @@ driveArgs : DriveInputs ->
   DriveArgs
 driveArgs inputs valueMain executes preludeKey keyed resolved =
   DriveArgs
-    inputs
+    ({ inputs | diRejected = resolvedRejectedModules resolved })
     valueMain
     executes
     preludeKey
@@ -3102,9 +3104,7 @@ checkModulesEntryReportOut inputs resolved =
 checkModulesEntryHasErrors : DriveInputs -> ResolvedProgram -> Bool
 checkModulesEntryHasErrors inputs resolved =
   let (_, errs, _) = checkModulesEntryFull inputs resolved
-  match errs
-    [] => False
-    _ => True
+  listLen errs > 0
 
 -- ── ONE-MODULE Module-arm wrapper (S-check-one-wrapper, E-1 #1115) ─────────
 -- The scheme/diagnostic-tree analogue of `elaborateOne` (above): runs a SINGLE

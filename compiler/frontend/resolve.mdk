@@ -114,6 +114,7 @@ import support.util.{
   startsWith,
   sortUniqS,
   isEmptyL,
+  isNonEmptyL,
   selfBinding,
 }
 import frontend.ast.{SiblingPair}
@@ -4985,6 +4986,28 @@ resolvedModules (ResolvedProgram _ _ _ mods) =
 export
 resolvedErrorsByModule : ResolvedProgram -> List (String, List ResError)
 resolvedErrorsByModule (ResolvedProgram _ _ _ mods) = map moduleErrorPair mods
+
+-- The ids of the modules whose resolve verdict is "rejected": each module with a
+-- resolve error, and each module that imports one of those, directly or through
+-- others (the modules are dependency-first, so one pass reaches every importer).
+-- A drive answers a method occurrence nothing binds in such a module as it answers
+-- a value occurrence nothing binds; in any other module the miss is a typechecker
+-- defect and stays a panic.
+export
+resolvedRejectedModules : ResolvedProgram -> List String
+resolvedRejectedModules (ResolvedProgram _ _ _ mods) = go [] mods
+  where
+    go acc [] = acc
+    go acc (m :: rest) =
+      if rejected acc m then
+        go (resolvedModuleId m :: acc) rest
+      else
+        go acc rest
+    rejected acc m =
+      isNonEmptyL (resolveErrors m)
+        || anyList
+          (p => contains (useModId p) acc)
+          (usePathsOf (resolvedDecls m))
 
 -- Each module's errors against its own file in [modPaths] (see
 -- `resolveModulesErrorsByFile`).

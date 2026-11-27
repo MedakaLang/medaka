@@ -5,7 +5,10 @@ import test.{expectAll, expectEach, expectEqual, expectNotEqual, expectTrue}
 import frontend.ast.{Loc(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
-import frontend.resolve.{ResolveWalk(..), openWalk, resolveFile, resolveGraph}
+import frontend.resolve.{
+  ResolveWalk(..), openWalk, resolveFile, resolveGraph, resolvedErrorsByModule,
+  resErrorCode
+}
 import types.typecheck.{
   defaultDriveInputs, checkOneDiags, checkOneSchemeFullK,
   checkModulesDiagsChain, ModDiags, TcDiag(..), tcCode, tcMsg
@@ -640,6 +643,44 @@ test "an alias import's method never outranks an explicit standalone, in either 
   expectEach [
     ("alias first", expectEqual [] methodFirst),
     ("explicit first", expectEqual [] standaloneFirst),
+  ]
+
+test "a method nothing binds in a resolve-rejected module is an unbound-name diagnostic" =
+  -- `import m.{I}` binds the interface, not its method `pick` (L2): resolve
+  -- rejects the bare `pick`, and the drive answers it as it answers a value
+  -- nothing binds (`T-UNBOUND`).
+  let method =
+    "export interface AliasPick a where\n  pick : Int -> a -> Int\nimpl AliasPick String where\n  pick n _ = n\n"
+  let resolved = resolveGraph (openWalk
+    []
+    (desugar (parseLocated effectPrelude))) [
+    ("method", desugar (parseLocated method)),
+    (
+      "entry",
+      desugar
+        (parseLocated
+          "import method.{AliasPick}\nmain : Int\nmain = pick 1 \"x\"\n"),
+    ),
+  ]
+  let diags =
+    flatMap
+      moduleErrorsIn
+      (checkModulesDiagsChain defaultDriveInputs "" [] resolved)
+  expectEach [
+    (
+      "resolve names pick",
+      expectEqual
+        [("method", []), ("entry", ["R-UNBOUND"])]
+        (map
+          ((mid, errs) => (mid, map (e => codeText (resErrorCode e)) errs))
+          (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "the drive holds one unbound-name diagnostic",
+      expectEqual
+        [("T-UNBOUND", "unbound variable `pick`")]
+        (map (d => (codeText (tcCode d), tcMsg d)) diags),
+    ),
   ]
 
 test "a shadow-selected standalone application records its inferred interface obligation" =
