@@ -1,5 +1,5 @@
 # META
-source_lines=3031
+source_lines=3038
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{sitePackable}
@@ -2239,7 +2239,11 @@ helperManifestWith _ _ _ "osEntropyLines" =
 helperManifestWith _ _ _ "copyFileLines" =
   helperFunctions
     [("mdk_copy_file_io", 4)]
-    ["mdk_read_file_bytes_io", "mdk_write_file_bytes_io"]
+    [
+      "mdk_read_file_bytes_io",
+      "mdk_write_file_bytes_io",
+      "mdk_u8_to_str_lossy",
+    ]
 helperManifestWith _ _ _ "readFileBytesLines" =
   helperFunctions
     [("mdk_read_file_bytes_io", 2)]
@@ -2447,10 +2451,12 @@ helperNamedUses _ "writeFileBytesLines" = [
 ]
 helperNamedUses _ "osEntropyLines" = [(WasmType "arr", 3)]
 helperNamedUses _ "copyFileLines" = [
+  (WasmType "C_Err", 1),
   (WasmType "C_Ok", 2),
   (WasmType "T_Result", 2),
   (WasmType "arr", 1),
-  (WasmType "str", 2),
+  (WasmType "str", 3),
+  (WasmType "u8arr", 3),
 ]
 helperNamedUses _ "readFileBytesLines" = [
   (WasmType "C_Err", 1),
@@ -2589,7 +2595,7 @@ helperDependencies _ "jsffiResultStrLines" = ["utf8LossyRuntimeLines"]
 helperDependencies _ "osEntropyLines" = ["ioRefusedPanicLines"]
 helperDependencies _ "randomFloatRuntimeLines" = ["rngRuntimeLines"]
 helperDependencies _ "copyFileLines" =
-  ["readFileBytesLines", "writeFileBytesLines"]
+  ["readFileBytesLines", "utf8LossyRuntimeLines", "writeFileBytesLines"]
 helperDependencies _ "readFileBytesLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "siteRuntimeLines" =
@@ -2707,7 +2713,8 @@ helperTypes "jsffiArrayLines" = ["arr"]
 helperTypes "jsffiResultStrLines" = ["str", "u8arr"]
 helperTypes "osEntropyLines" = ["arr"]
 helperTypes "randomFloatRuntimeLines" = ["float"]
-helperTypes "copyFileLines" = ["C_Ok", "T_Result", "arr", "str"]
+helperTypes "copyFileLines" =
+  ["C_Err", "C_Ok", "T_Result", "arr", "str", "u8arr"]
 helperTypes "readFileBytesLines" = ["C_Err", "C_Ok", "arr", "str"]
 helperTypes "stderrRuntimeLines" = ["str", "u8arr"]
 helperTypes "strCodecRuntimeLines" = ["arr", "str", "u8arr"]
@@ -3578,7 +3585,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioArgsLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_arg_to_str")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_args_io")) (ELit (LInt 0))))) (EListLit (ELit (LString "mdk_arg_len")) (ELit (LString "mdk_arg_byte")) (ELit (LString "mdk_u8_to_str_lossy")) (ELit (LString "mdk_args_count")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "writeFileBytesLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_write_file_bytes_io")) (ELit (LInt 3))))) (EApp (EVar "writtenPathCalls") (ELit (LString "mdk_write_file_commit")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "osEntropyLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_os_entropy_io")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_os_entropy")) (ELit (LString "mdk_refused_panic")) (ELit (LString "mdk_result_len")) (ELit (LString "mdk_result_byte")))))
-(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "copyFileLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_copy_file_io")) (ELit (LInt 4))))) (EListLit (ELit (LString "mdk_read_file_bytes_io")) (ELit (LString "mdk_write_file_bytes_io")))))
+(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "copyFileLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_copy_file_io")) (ELit (LInt 4))))) (EListLit (ELit (LString "mdk_read_file_bytes_io")) (ELit (LString "mdk_write_file_bytes_io")) (ELit (LString "mdk_u8_to_str_lossy")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "readFileBytesLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_read_file_bytes_io")) (ELit (LInt 2))))) (EApp (EVar "grantedPathCalls") (EListLit (ELit (LString "mdk_read_file")) (ELit (LString "mdk_result_len")) (ELit (LString "mdk_result_byte"))))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "floatStrLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_string_to_float")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_path_reset")) (ELit (LString "mdk_path_push")) (ELit (LString "mdk_str_to_float")) (ELit (LString "mdk_str_to_float_ok")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "floatFixedLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_float_to_fixed")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_float_fixed")) (ELit (LString "mdk_float_fixed_byte")))))
@@ -3651,7 +3658,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioArgsLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "writeFileBytesLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "osEntropyLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 3)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "copyFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "T_Result"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "copyFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "T_Result"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "readFileBytesLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "floatStrLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "floatFixedLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
@@ -3726,7 +3733,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperDependencies" (PWild (PLit (LString "jsffiResultStrLines"))) (EListLit (ELit (LString "utf8LossyRuntimeLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "osEntropyLines"))) (EListLit (ELit (LString "ioRefusedPanicLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "randomFloatRuntimeLines"))) (EListLit (ELit (LString "rngRuntimeLines"))))
-(DFunDef false "helperDependencies" (PWild (PLit (LString "copyFileLines"))) (EListLit (ELit (LString "readFileBytesLines")) (ELit (LString "writeFileBytesLines"))))
+(DFunDef false "helperDependencies" (PWild (PLit (LString "copyFileLines"))) (EListLit (ELit (LString "readFileBytesLines")) (ELit (LString "utf8LossyRuntimeLines")) (ELit (LString "writeFileBytesLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "readFileBytesLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "siteRuntimeLines"))) (EListLit (ELit (LString "stderrByteImportLines")) (ELit (LString "trapIntRuntimeLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "stderrRuntimeLines"))) (EListLit (ELit (LString "stderrByteImportLines"))))
@@ -3825,7 +3832,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperTypes" ((PLit (LString "jsffiResultStrLines"))) (EListLit (ELit (LString "str")) (ELit (LString "u8arr"))))
 (DFunDef false "helperTypes" ((PLit (LString "osEntropyLines"))) (EListLit (ELit (LString "arr"))))
 (DFunDef false "helperTypes" ((PLit (LString "randomFloatRuntimeLines"))) (EListLit (ELit (LString "float"))))
-(DFunDef false "helperTypes" ((PLit (LString "copyFileLines"))) (EListLit (ELit (LString "C_Ok")) (ELit (LString "T_Result")) (ELit (LString "arr")) (ELit (LString "str"))))
+(DFunDef false "helperTypes" ((PLit (LString "copyFileLines"))) (EListLit (ELit (LString "C_Err")) (ELit (LString "C_Ok")) (ELit (LString "T_Result")) (ELit (LString "arr")) (ELit (LString "str")) (ELit (LString "u8arr"))))
 (DFunDef false "helperTypes" ((PLit (LString "readFileBytesLines"))) (EListLit (ELit (LString "C_Err")) (ELit (LString "C_Ok")) (ELit (LString "arr")) (ELit (LString "str"))))
 (DFunDef false "helperTypes" ((PLit (LString "stderrRuntimeLines"))) (EListLit (ELit (LString "str")) (ELit (LString "u8arr"))))
 (DFunDef false "helperTypes" ((PLit (LString "strCodecRuntimeLines"))) (EListLit (ELit (LString "arr")) (ELit (LString "str")) (ELit (LString "u8arr"))))
@@ -4512,7 +4519,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioArgsLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_arg_to_str")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_args_io")) (ELit (LInt 0))))) (EListLit (ELit (LString "mdk_arg_len")) (ELit (LString "mdk_arg_byte")) (ELit (LString "mdk_u8_to_str_lossy")) (ELit (LString "mdk_args_count")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "writeFileBytesLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_write_file_bytes_io")) (ELit (LInt 3))))) (EApp (EVar "writtenPathCalls") (ELit (LString "mdk_write_file_commit")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "osEntropyLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_os_entropy_io")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_os_entropy")) (ELit (LString "mdk_refused_panic")) (ELit (LString "mdk_result_len")) (ELit (LString "mdk_result_byte")))))
-(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "copyFileLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_copy_file_io")) (ELit (LInt 4))))) (EListLit (ELit (LString "mdk_read_file_bytes_io")) (ELit (LString "mdk_write_file_bytes_io")))))
+(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "copyFileLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_copy_file_io")) (ELit (LInt 4))))) (EListLit (ELit (LString "mdk_read_file_bytes_io")) (ELit (LString "mdk_write_file_bytes_io")) (ELit (LString "mdk_u8_to_str_lossy")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "readFileBytesLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_read_file_bytes_io")) (ELit (LInt 2))))) (EApp (EVar "grantedPathCalls") (EListLit (ELit (LString "mdk_read_file")) (ELit (LString "mdk_result_len")) (ELit (LString "mdk_result_byte"))))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "floatStrLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_string_to_float")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_path_reset")) (ELit (LString "mdk_path_push")) (ELit (LString "mdk_str_to_float")) (ELit (LString "mdk_str_to_float_ok")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "floatFixedLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_float_to_fixed")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_float_fixed")) (ELit (LString "mdk_float_fixed_byte")))))
@@ -4585,7 +4592,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioArgsLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "writeFileBytesLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "osEntropyLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 3)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "copyFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "T_Result"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "copyFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "T_Result"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "readFileBytesLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "arr"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "floatStrLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "floatFixedLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
@@ -4660,7 +4667,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperDependencies" (PWild (PLit (LString "jsffiResultStrLines"))) (EListLit (ELit (LString "utf8LossyRuntimeLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "osEntropyLines"))) (EListLit (ELit (LString "ioRefusedPanicLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "randomFloatRuntimeLines"))) (EListLit (ELit (LString "rngRuntimeLines"))))
-(DFunDef false "helperDependencies" (PWild (PLit (LString "copyFileLines"))) (EListLit (ELit (LString "readFileBytesLines")) (ELit (LString "writeFileBytesLines"))))
+(DFunDef false "helperDependencies" (PWild (PLit (LString "copyFileLines"))) (EListLit (ELit (LString "readFileBytesLines")) (ELit (LString "utf8LossyRuntimeLines")) (ELit (LString "writeFileBytesLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "readFileBytesLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "siteRuntimeLines"))) (EListLit (ELit (LString "stderrByteImportLines")) (ELit (LString "trapIntRuntimeLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "stderrRuntimeLines"))) (EListLit (ELit (LString "stderrByteImportLines"))))
@@ -4759,7 +4766,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperTypes" ((PLit (LString "jsffiResultStrLines"))) (EListLit (ELit (LString "str")) (ELit (LString "u8arr"))))
 (DFunDef false "helperTypes" ((PLit (LString "osEntropyLines"))) (EListLit (ELit (LString "arr"))))
 (DFunDef false "helperTypes" ((PLit (LString "randomFloatRuntimeLines"))) (EListLit (ELit (LString "float"))))
-(DFunDef false "helperTypes" ((PLit (LString "copyFileLines"))) (EListLit (ELit (LString "C_Ok")) (ELit (LString "T_Result")) (ELit (LString "arr")) (ELit (LString "str"))))
+(DFunDef false "helperTypes" ((PLit (LString "copyFileLines"))) (EListLit (ELit (LString "C_Err")) (ELit (LString "C_Ok")) (ELit (LString "T_Result")) (ELit (LString "arr")) (ELit (LString "str")) (ELit (LString "u8arr"))))
 (DFunDef false "helperTypes" ((PLit (LString "readFileBytesLines"))) (EListLit (ELit (LString "C_Err")) (ELit (LString "C_Ok")) (ELit (LString "arr")) (ELit (LString "str"))))
 (DFunDef false "helperTypes" ((PLit (LString "stderrRuntimeLines"))) (EListLit (ELit (LString "str")) (ELit (LString "u8arr"))))
 (DFunDef false "helperTypes" ((PLit (LString "strCodecRuntimeLines"))) (EListLit (ELit (LString "arr")) (ELit (LString "str")) (ELit (LString "u8arr"))))

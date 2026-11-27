@@ -2872,14 +2872,21 @@ confined _ _ _ _ _ = panic "file extern: the granted authority is not a List"
 
 -- A path holding a NUL names one file to the grant check and another to the
 -- file system call, which stops at the NUL, so every path entry refuses it
--- before judging the grant, as `mdk_confine` does; `fileExists` answers False.
+-- before judging the grant, as `MDK_CONFINE` does; `fileExists` answers False.
 holdsNul : Value e -> Bool
 holdsNul (VString s) = isSome (stringIndexOf "\0" s)
 holdsNul _ = False
 
+nulMessage : String
+nulMessage = "Invalid argument"
+
 nulRefused : Confine -> Value e
 nulRefused FollowPanic = VBool False
-nulRefused _ = tokenErr "EINVAL" "Invalid argument"
+nulRefused _ = tokenErr "EINVAL" nulMessage
+
+-- The stream answer to a NUL path: kind 4 is `mdk_file_error_kind(EINVAL)`.
+nulStreamErr : Value e
+nulStreamErr = VCon "Err" [VTuple [VInt 4, VString nulMessage]]
 
 confinedBy : Bool ->
   Confine ->
@@ -5213,7 +5220,7 @@ streamConfined : Bool ->
   <IO> Value <IO>
 streamConfined write (VList elems) path k =
   if holdsNul path then
-    VCon "Err" [VTuple [VInt 4, VString "Invalid argument"]]
+    nulStreamErr
   else match confineFileBounds write False (map unString elems) (unString path)
     None => k ()
     Some message => VCon "Err" [VTuple [VInt 2, VString message]]

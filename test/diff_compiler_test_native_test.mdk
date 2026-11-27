@@ -112,7 +112,7 @@ doctestRow dir mod expected =
         checkHits mod expected (R.findAll (countRe target) (out ++ err))
 
 -- The pinned count for one module: the golden's own "<label>: P/P passed"
--- summary line (#5407). A golden that cannot be read, holds no such line or
+-- summary line. A golden that cannot be read, holds no such line or
 -- more than one, or whose line has P /= T, is an error naming the golden.
 pinnedCount : String -> String -> <FileRead> Result String String
 pinnedCount golden label = match readFile golden

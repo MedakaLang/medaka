@@ -5,12 +5,12 @@
 -- a different line.  Needs --allow-internal for the array and ByteBlock externs.
 logged : Ref (List String) -> String -> a -> a
 logged lg tag v =
-  let u = lg := tag :: !lg
+  lg := tag :: !lg
   v
 
 bump : Ref Int -> List Int
 bump c =
-  let u = c := !c + 1
+  c := !c + 1
   [!c, !c]
 
 main =
@@ -18,47 +18,69 @@ main =
   -- arrayMake (size, init): order
   let a1 = arrayMake (logged lg "n" 2) (logged lg "init" 7)
   println (debug ("arrayMake", a1, !lg))
-  let u1 = lg := []
+  lg := []
   -- arrayGetUnsafe (idx, arr): order
-  let g = arrayGetUnsafe (logged lg "i" 1) (logged lg "arr" (arrayFromList [10, 20, 30]))
+  let g =
+    arrayGetUnsafe
+      (logged lg "i" 1)
+      (logged lg "arr" (arrayFromList [10, 20, 30]))
   println (debug ("arrayGetUnsafe", g, !lg))
-  let u2 = lg := []
+  lg := []
   -- arraySetUnsafe (idx, val, arr): order
   let tgt = arrayFromList [0, 0, 0]
-  let s = arraySetUnsafe (logged lg "i" 2) (logged lg "v" 5) (logged lg "arr" tgt)
+  arraySetUnsafe (logged lg "i" 2) (logged lg "v" 5) (logged lg "arr" tgt)
   println (debug ("arraySetUnsafe", tgt, !lg))
-  let u3 = lg := []
+  lg := []
   -- arraySetUnsafe with every argument itself an array builtin
   let tgt2 = arrayFromList [0, 0, 0]
-  let s2 = arraySetUnsafe (arrayGetUnsafe 0 (arrayFromList [2])) (arrayGetUnsafe 1 (arrayFromList [1, 6])) (arrayGetUnsafe 0 (arrayFromList [tgt2]))
+  let s2 =
+    arraySetUnsafe
+      (arrayGetUnsafe 0 (arrayFromList [2]))
+      (arrayGetUnsafe 1 (arrayFromList [1, 6]))
+      (arrayGetUnsafe 0 (arrayFromList [tgt2]))
   println (debug ("arraySetUnsafe nested", tgt2, s2))
   -- arrayMakeWith: the function argument runs arrayFromList at the same depth
-  let b = arrayMakeWith 3 (let inner = arrayFromList [100, 200] in (i => arrayGetUnsafe 0 inner + i))
+  let b =
+    arrayMakeWith
+      3
+      (let inner = arrayFromList [100, 200] in i => arrayGetUnsafe 0 inner + i)
   println (debug ("arrayMakeWith nested", b))
   -- arrayMakeWith (size, f): order
   let d = arrayMakeWith (logged lg "n" 2) (logged lg "f" (i => i * 10))
   println (debug ("arrayMakeWith order", d, !lg))
-  let u4 = lg := []
+  lg := []
   -- arrayFill (val, arr): the value argument runs arrayCopy at the same depth
   let dst = arrayFromList [1, 2, 3, 4]
-  let f = arrayFill (arrayGetUnsafe 0 (arrayCopy (arrayFromList [9, 9, 9, 9, 9, 9]))) dst
+  arrayFill
+    (arrayGetUnsafe 0 (arrayCopy (arrayFromList [9, 9, 9, 9, 9, 9])))
+    dst
   println (debug ("arrayFill nested", dst))
   -- arrayFill (val, arr): order
   let dst2 = arrayFromList [1, 2]
-  let f2 = arrayFill (logged lg "val" 4) (logged lg "arr" dst2)
+  arrayFill (logged lg "val" 4) (logged lg "arr" dst2)
   println (debug ("arrayFill order", dst2, !lg))
-  let u5 = lg := []
+  lg := []
   -- arrayFromList over an argument that itself builds an array at the same depth
   let c = arrayFromList (toList (arrayFromList [1, 2, 3]))
   println (debug ("arrayFromList nested", c))
   -- arrayBlit (src, srcOff, dst, dstOff, len): order
   let bd = arrayFromList [0, 0, 0]
-  let bl = arrayBlit (logged lg "src" (arrayFromList [7, 8, 9])) (logged lg "so" 0) (logged lg "dst" bd) (logged lg "do" 0) (logged lg "len" 2)
+  arrayBlit
+    (logged lg "src" (arrayFromList [7, 8, 9]))
+    (logged lg "so" 0)
+    (logged lg "dst" bd)
+    (logged lg "do" 0)
+    (logged lg "len" 2)
   println (debug ("arrayBlit", bd, !lg))
-  let u6 = lg := []
+  lg := []
   -- arrayBlit with array builtins in every position
   let bd2 = arrayFromList [0, 0, 0, 0]
-  let bl2 = arrayBlit (arrayCopy (arrayFromList [5, 6, 7])) (arrayGetUnsafe 0 (arrayFromList [1])) bd2 (arrayGetUnsafe 0 (arrayFromList [2])) (arrayLength (arrayFromList [1, 2]))
+  arrayBlit
+    (arrayCopy (arrayFromList [5, 6, 7]))
+    (arrayGetUnsafe 0 (arrayFromList [1]))
+    bd2
+    (arrayGetUnsafe 0 (arrayFromList [2]))
+    (arrayLength (arrayFromList [1, 2]))
   println (debug ("arrayBlit nested", bd2))
   -- arrayFromList evaluates its argument once
   let cnt = Ref 0
@@ -66,45 +88,66 @@ main =
   println (debug ("arrayFromList once", once, !cnt))
   -- bytesToFloat64 (arr, off): the offset runs arrayFromList at the same depth
   let bytes = arrayFromList [63, 240, 0, 0, 0, 0, 0, 0]
-  let fl = bytesToFloat64 bytes (arrayGetUnsafe 0 (arrayFromList [0, 9, 9, 9, 9, 9, 9, 9, 9]))
+  let fl =
+    bytesToFloat64
+      bytes
+      (arrayGetUnsafe 0 (arrayFromList [0, 9, 9, 9, 9, 9, 9, 9, 9]))
   println (debug ("bytesToFloat64 nested", fl))
   -- bytesToFloat64 (arr, off): order
   let fl2 = bytesToFloat64 (logged lg "arr" bytes) (logged lg "off" 0)
   println (debug ("bytesToFloat64 order", fl2, !lg))
-  let u7 = lg := []
+  lg := []
   -- ByteBlock lowerings: order
   let bb = byteBlockMake 4
   let bg = byteBlockGetUnsafe (logged lg "i" 0) (logged lg "b" bb)
   println (debug ("byteBlockGetUnsafe", bg, !lg))
-  let u8 = lg := []
-  let bs = byteBlockSetUnsafe (logged lg "i" 1) (logged lg "v" 7) (logged lg "b" bb)
+  lg := []
+  byteBlockSetUnsafe (logged lg "i" 1) (logged lg "v" 7) (logged lg "b" bb)
   println (debug ("byteBlockSetUnsafe", byteBlockToIntArray bb, !lg))
-  let u9 = lg := []
+  lg := []
   let bsrc = byteBlockFromIntArray (arrayFromList [1, 2, 3, 4])
-  let bbl = byteBlockBlit (logged lg "src" bsrc) (logged lg "so" 0) (logged lg "dst" bb) (logged lg "do" 0) (logged lg "len" 2)
+  byteBlockBlit
+    (logged lg "src" bsrc)
+    (logged lg "so" 0)
+    (logged lg "dst" bb)
+    (logged lg "do" 0)
+    (logged lg "len" 2)
   println (debug ("byteBlockBlit", byteBlockToIntArray bb, !lg))
-  let u10 = lg := []
+  lg := []
   -- ByteBlock lowerings with ByteBlock builtins in every position
   let bb2 = byteBlockMake 4
-  let bs2 = byteBlockSetUnsafe (byteBlockGetUnsafe 0 (byteBlockFromIntArray (arrayFromList [2]))) (byteBlockGetUnsafe 0 (byteBlockFromIntArray (arrayFromList [9]))) bb2
+  byteBlockSetUnsafe
+    (byteBlockGetUnsafe 0 (byteBlockFromIntArray (arrayFromList [2])))
+    (byteBlockGetUnsafe 0 (byteBlockFromIntArray (arrayFromList [9])))
+    bb2
   println (debug ("byteBlockSetUnsafe nested", byteBlockToIntArray bb2))
   let bb3 = byteBlockMake 4
-  let bbl2 = byteBlockBlit (byteBlockFromIntArray (arrayFromList [5, 6, 7])) (byteBlockGetUnsafe 0 (byteBlockFromIntArray (arrayFromList [1]))) bb3 (byteBlockGetUnsafe 0 (byteBlockFromIntArray (arrayFromList [2]))) (byteBlockLength (byteBlockMake 2))
+  byteBlockBlit
+    (byteBlockFromIntArray (arrayFromList [5, 6, 7]))
+    (byteBlockGetUnsafe 0 (byteBlockFromIntArray (arrayFromList [1])))
+    bb3
+    (byteBlockGetUnsafe 0 (byteBlockFromIntArray (arrayFromList [2])))
+    (byteBlockLength (byteBlockMake 2))
   println (debug ("byteBlockBlit nested", byteBlockToIntArray bb3))
   -- range list / range array whose upper bound is itself a range at the same depth
-  let r1 = [0..(length [10..14] - 1)]
+  let r1 = [0..length [10..14] - 1]
   println (debug ("rangeList nested", r1))
-  let r2 = [|0..(arrayLength [|5..9|] - 1)|]
+  let r2 = [|0..arrayLength [|5..9|] - 1|]
   println (debug ("rangeArray nested", r2))
-  let r3 = [(logged lg "lo" 1)..=(logged lg "hi" 3)]
+  let r3 = [logged lg "lo" 1..=logged lg "hi" 3]
   println (debug ("rangeList order", r3, !lg))
-  let u11 = lg := []
-  let r4 = [|(logged lg "lo" 1)..=(logged lg "hi" 3)|]
+  lg := []
+  let r4 = [|logged lg "lo" 1..=logged lg "hi" 3|]
   println (debug ("rangeArray order", r4, !lg))
   -- array builtins in a match arm: the arm is emitted deeper than the match's own
   -- scratch slots, so the function must declare the scratch locals the arm records
   let dm = match find (x => x > 1) [1, 2, 3]
-    Some k => if arrayLength (arrayFromList [k, k]) == 2 && arrayGetUnsafe 0 (arrayFromList [k, k]) == 2 then "ok" else "bad"
+    Some k =>
+      if arrayLength (arrayFromList [k, k]) == 2
+        && arrayGetUnsafe 0 (arrayFromList [k, k]) == 2 then
+        "ok"
+      else
+        "bad"
     None => "none"
   println (debug ("match arm", dm))
   -- the same builtins passed point-free
@@ -113,9 +156,9 @@ main =
   println (debug ("arrayGetUnsafe eta", e1))
   let e2 = byteBlockBlit
   let ebb = byteBlockMake 3
-  let e3 = e2 (byteBlockFromIntArray (arrayFromList [1, 2, 3])) 0 ebb 1 2
+  e2 (byteBlockFromIntArray (arrayFromList [1, 2, 3])) 0 ebb 1 2
   println (debug ("byteBlockBlit eta", byteBlockToIntArray ebb))
   let e4 = arraySetUnsafe
   let etgt = arrayFromList [0, 0]
-  let e5 = e4 1 9 etgt
+  e4 1 9 etgt
   println (debug ("arraySetUnsafe eta", etgt))

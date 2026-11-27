@@ -271,6 +271,7 @@ import ir.core_ir.{
   siteSentinelName,
 }
 import list.{range, replicate, get, zip}
+import map.{values}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import backend.extern_catalog.{
   RuntimeExternDomain,
@@ -287,7 +288,6 @@ import support.ordmap.{
   omInsert,
   omLookup,
   omHasKey,
-  omKeys,
   omFromNames,
   omFromPairs,
   omMapValues,
@@ -10400,19 +10400,14 @@ w7ScopeClose emit outer =
 -- can pass `maxRefDepth` (a leaf operand of an array extern under nested matches
 -- reports no depth of its own), so the recorded depths bound the declarations too.
 w7LocalDecls : OrdMap Int -> Int -> List String
-w7LocalDecls used maxDepth = match omKeys used
-  [] => []
-  names =>
-    let usedBound = 1 + foldMaxI (flatMap (w7UsedDepth used) names)
+w7LocalDecls used maxDepth =
+  if omSize used == 0 then
+    []
+  else
+    let usedBound = 1 + foldMaxI (values used)
     flatMap
       (d => w7LocalsAtDepth used d)
       (range 0 (maxI (maxI maxDepth 1) usedBound))
-
--- the depth suffix recorded for the W7 local `name` (none if it was not recorded).
-w7UsedDepth : OrdMap Int -> String -> List Int
-w7UsedDepth used name = match omLookup name used
-  Some d => [d]
-  None => []
 
 w7LocalsAtDepth : OrdMap Int -> Int -> List String
 w7LocalsAtDepth used d =
