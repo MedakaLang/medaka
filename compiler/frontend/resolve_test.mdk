@@ -24,7 +24,7 @@ import support.diag_codes.{codeText}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectNone, expectTrue, fail
 }
-import list.{replicate}
+import list.{replicate, sort}
 import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
@@ -42,8 +42,16 @@ import frontend.resolve.{
   resErrorCode,
   resErrorDidYouMean,
   resErrorLoc,
+  resErrorSexp,
+  resolveFile,
+  resolveGraph,
   resolveModule,
+  resolveModulesToLines,
   resolveProgram,
+  resolvedErrorsByModule,
+  resolvedModules,
+  restrictResolved,
+  openWalk,
   sugQueryOf,
   stampDeclWith,
   stampTopScope,
@@ -84,7 +92,9 @@ import frontend.visibility.{
 import ir.sexp.{exprSexp}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert}
 import support.util.{contains, filterList}
-import string.{indexOf, stripPrefix}
+import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
+import path.{basename, dirname, stem}
+import fs.{fixtureDirs, fixtureFilesIn}
 
 visibilitySourcePath : String
 visibilitySourcePath = "compiler/frontend/visibility.mdk"
@@ -1170,3 +1180,156 @@ interface B a where
   m : a -> Int
 main = 1
 """)
+
+-- ── the resolved program ────────────────────────────────────────────────────
+
+-- The runtime and prelude the resolve fixtures are graded against, as
+-- `entries/resolve_main.mdk` reads them: the runtime desugared, the prelude's
+-- names from its parse.
+fixturePrelude : Unit -> <FileRead> Result String (List Decl, List Decl)
+fixturePrelude _ = do
+  rsrc <- readFile "stdlib/runtime.mdk"
+  csrc <- readFile "stdlib/core.mdk"
+  Ok (desugar (parse rsrc), parse csrc)
+
+nonBlankSorted : List String -> List String
+nonBlankSorted xs = sort (filterList (x => trim x /= "") xs)
+
+-- One single-file fixture as `resolveFile` reports it, as `resolveProgram`
+-- reports it, and as its `.expected` lines state it, each sorted.
+fileFixtureRow : List Decl ->
+  List Decl ->
+  String ->
+  <FileRead> Result String (String, List String, List String, List String)
+fileFixtureRow rt core path = do
+  src <- readFile path
+  want <- readFile "\{dirname path}/\{stem path}.expected"
+  let prog = desugar (parse src)
+  let produced =
+    resolvedErrorsByModule (resolveFile (openWalk rt core) "main" prog)
+  Ok (
+    stem path,
+    sort (map ppResError (flatMap snd produced)),
+    sort (map ppResError (resolveProgram rt core prog)),
+    nonBlankSorted (lines want),
+  )
+
+-- One graph fixture (its `order` names its modules dependency-first) as
+-- `resolveGraph` reports it, as `resolveModulesToLines` reports it, and as its
+-- `expected` lines state it, each sorted.
+graphFixtureRow : List Decl ->
+  List Decl ->
+  String ->
+  <FileRead> Result String (String, List String, List String, List String)
+graphFixtureRow rt core dir = do
+  order <- readFile "\{dir}/order"
+  want <- readFile "\{dir}/expected"
+  mods <- fixtureModules dir (words order)
+  let produced = resolvedErrorsByModule (resolveGraph (openWalk rt core) mods)
+  Ok (
+    basename dir,
+    sort (map resErrorSexp (flatMap snd produced)),
+    nonBlankSorted (lines (resolveModulesToLines rt core mods)),
+    nonBlankSorted (lines want),
+  )
+
+fixtureModules : String ->
+  List String ->
+  <FileRead> Result String (List (String, List Decl))
+fixtureModules _ [] = Ok []
+fixtureModules dir (f :: rest) = do
+  src <- readFile "\{dir}/\{f}"
+  others <- fixtureModules dir rest
+  Ok ((stem f, desugar (parse src)) :: others)
+
+-- Each row's producer errors against the old entry point's and the fixture's
+-- stated ones.
+producerAgrees : (String, List String, List String, List String) ->
+  (String, Expectation)
+producerAgrees (name, produced, old, want) =
+  (name, expectAll [expectEqual old produced, expectEqual want produced])
+
+allRows : (String -> <FileRead> Result String a) ->
+  List String ->
+  <FileRead> Result String (List a)
+allRows _ [] = Ok []
+allRows row (p :: rest) = do
+  here <- row p
+  others <- allRows row rest
+  Ok (here :: others)
+
+-- Every single-file resolve fixture's row.
+fileFixtureRows : Unit ->
+  <FileRead> Result String (List (String, List String, List String, List String))
+fileFixtureRows _ = do
+  prelude <- fixturePrelude ()
+  files <- fixtureFilesIn "test/resolve_fixtures"
+  allRows
+    (fileFixtureRow (fst prelude) (snd prelude))
+    (filterList (endsWith ".mdk") files)
+
+-- Every multi-module resolve fixture's row.
+graphFixtureRows : Unit ->
+  <FileRead> Result String (List (String, List String, List String, List String))
+graphFixtureRows _ = do
+  prelude <- fixturePrelude ()
+  dirs <- fixtureDirs "test/resolve_module_fixtures"
+  allRows (graphFixtureRow (fst prelude) (snd prelude)) (sort dirs)
+
+test "the single-file producer reports what resolveProgram and each resolve fixture's .expected state" =
+  match fileFixtureRows ()
+    Err e => fail e
+    Ok rows => expectAll [
+      expectEqual 22 (length rows),
+      expectEach (map producerAgrees rows),
+    ]
+
+test "the graph producer reports what resolveModulesToLines and each module fixture's expected state" =
+  match graphFixtureRows ()
+    Err e => fail e
+    Ok rows => expectAll
+      [
+        expectEqual 20 (length rows),
+        -- ten of the twenty state at least one error, so agreement is not
+        -- agreement on nothing
+        expectEqual
+          10
+          (length (filterList ((_, _, _, want) => not (isEmpty want)) rows)),
+        expectEach (map producerAgrees rows),
+      ]
+
+-- Three modules: `b` imports `a` and names an unbound value; `c` stands alone.
+restrictionGraph : List (String, List Decl)
+restrictionGraph = [
+  ("a", desugar (parse "export\nav : Int\nav = 1\n")),
+  ("b", desugar (parse "import a.{av}\n\nbv = missing av\n")),
+  ("c", desugar (parse "cv = 3\n")),
+]
+
+test "a restriction keeps exactly the modules it names, in dependency order" =
+  let resolved = resolveGraph (openWalk [] []) restrictionGraph
+  let kept = restrictResolved ["c", "a"] resolved
+  expectEach [
+    (
+      "the graph resolves every module",
+      expectEqual ["a", "b", "c"] (map fst (resolvedModules resolved)),
+    ),
+    (
+      "the unbound name is b's alone",
+      expectEqual
+        [("a", []), ("b", ["unbound variable `missing`"]), ("c", [])]
+        (map
+          ((m, es) => (m, map ppResError es))
+          (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "the restriction keeps a and c",
+      expectEqual ["a", "c"] (map fst (resolvedModules kept)),
+    ),
+    (
+      "and their errors alone",
+      expectEqual
+        [("a", 0), ("c", 0)]
+        (map ((m, es) => (m, length es)) (resolvedErrorsByModule kept)),
+    ),
+  ]

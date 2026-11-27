@@ -67,6 +67,7 @@ import frontend.resolve.{
   resErrorLoc,
   resolveModulesErrorsByFile,
   resolveProgramG2,
+  resolvedModules,
 }
 import driver.loader.{
   loadProgramFilesLocatedCachedSourcesE,
@@ -756,7 +757,7 @@ singleRootScope coreDecls target roots userDecls =
 -- drive must read it, because a caller's own `userDecls` may come from an
 -- unlocated parse, and a diagnostic raised against that tree has no range.
 frontUserDecls : FrontDriveIn -> List Decl -> List Decl
-frontUserDecls d fallback = match d.fdPairs
+frontUserDecls d fallback = match resolvedModules d.fdResolved
   (_, decls) :: _ => decls
   [] => fallback
 
@@ -818,7 +819,7 @@ gatedDrive sibling rsrc csrc chainKey sources mods drive =
   let front =
     frontEnd
       noStdlibExports
-      (d => drive d.fdPairs)
+      (d => drive (resolvedModules d.fdResolved))
       FrontInput {
         fiInputs = { driveInputsFor !selectedProfile False [] |
           diSibling = sibling,

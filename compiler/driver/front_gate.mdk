@@ -16,9 +16,12 @@ import frontend.parser.{
   parseErrorDiagnostic,
 }
 import frontend.desugar.{desugarIn}
-import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.resolve.{
-  ResolveWalk(..), internalGuardFor, moduleTrusted, resolveModulesErrorsByFile
+  ResolvedProgram,
+  resolveFile,
+  resolveGraph,
+  resolvedErrorsByFile,
+  resolvedErrorsByModule,
 }
 import driver.diagnostics.{
   CheckJson(..),
@@ -31,6 +34,7 @@ import driver.diagnostics.{
   cjSingleParts,
   cjWithOverrideNotes,
   emitOverrideNotes,
+  frontResolveWalk,
   ppCheckJson,
   readFileSafe,
   siblingPairsOf,
@@ -152,14 +156,12 @@ frontGateOfEnv _ = match getEnv frontGateEnv
 
 -- What the gate hands on when it admits a program: the search roots it loaded
 -- with, the loader's (module, path, raw decls) graph with the entry last, and
--- the desugared trees elaboration reads, so the program is loaded, parsed and
--- desugared once.
+-- the program as the gate's resolve read it (the desugared trees elaboration
+-- reads), so the program is loaded, parsed, desugared and resolved once.
 public export data FrontGraph = FrontGraph {
   fgRoots : List String,
   fgMods : List (String, String, List Decl),
-  fgRuntimeD : List Decl,
-  fgCoreD : List Decl,
-  fgModsD : List (String, List Decl),
+  fgResolved : ResolvedProgram,
 }
 
 -- `build`'s front-end verdict on `entry`: load, a located parse or load error,
@@ -182,28 +184,36 @@ frontGate allowInternal stdlibDir rsrc csrc entry =
     Ok (mods, notes) =>
       emitOverrideNotes notes
       let pairs = map dropPathTriple mods
-      let graph = frontGraphOf roots rsrc csrc mods
       let trusted = projectTrustedMods entry roots stdlibDir pairs
-      let resolved =
-        resolveRefusal allowInternal stdlibDir trusted rsrc csrc entry graph
-      match resolved
+      let resolved = gateResolve allowInternal trusted rsrc csrc roots mods
+      match resolveRefusal stdlibDir entry mods resolved
         Some msg => Err msg
         None => match mainRefusal entry pairs
           Some msg => Err msg
-          None => Ok graph
+          None => Ok FrontGraph {
+            fgRoots = roots,
+            fgMods = mods,
+            fgResolved = resolved,
+          }
 
-frontGraphOf : List String ->
+-- The gate's one resolve, by module count, as `check` resolves: one module as a
+-- single file, a graph module by module with its test sibling view.  The walk
+-- looks the preludes up before the modules are desugared: binder ordinals are
+-- minted in that order.
+gateResolve : Bool ->
+  List String ->
   String ->
   String ->
+  List String ->
   List (String, String, List Decl) ->
-  FrontGraph
-frontGraphOf roots rsrc csrc mods = FrontGraph {
-  fgRoots = roots,
-  fgMods = mods,
-  fgRuntimeD = desugaredPrelude rsrc,
-  fgCoreD = desugaredPrelude csrc,
-  fgModsD = map ((mid, _, p) => (mid, desugarIn mid p)) mods,
-}
+  <IO> ResolvedProgram
+gateResolve allowInternal trusted rsrc csrc _ [(mid, _, raw)] =
+  let walk = frontResolveWalk allowInternal trusted [] rsrc csrc
+  resolveFile walk mid (desugarIn mid raw)
+gateResolve allowInternal trusted rsrc csrc roots mods =
+  let walk =
+    frontResolveWalk allowInternal trusted (siblingPairsOf roots mods) rsrc csrc
+  resolveGraph walk (map ((mid, _, p) => (mid, desugarIn mid p)) mods)
 
 -- A failed load: the entry's own parse error if it has one, else the loader's
 -- error.  The entry is read here, not before the load, so a valid entry is read
@@ -217,50 +227,31 @@ loadRefusal stdlibDir entry lerr = match readSource entry
 
 -- Resolve's verdict, by module count.  One module: the errors of the raw-tree
 -- surface passes (`surfaceErrors`), against the entry file.  A graph: each
--- module's resolve errors against its own file (`resolveModulesErrorsByFile`),
--- the seam `check` uses.
-resolveRefusal : Bool ->
+-- module's resolve errors against its own file (`resolvedErrorsByFile`), the
+-- seam `check` uses.
+resolveRefusal : String ->
   String ->
-  List String ->
-  String ->
-  String ->
-  String ->
-  FrontGraph ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
   <IO> Option String
-resolveRefusal allowInternal stdlibDir trusted rsrc csrc entry g =
-  let trees = (g.fgMods, g.fgModsD)
-  match trees
-    ([(mid, _, raw)], [(_, desugared)]) =>
-      let errs =
-        surfaceErrors
-          (cliStdlibExports stdlibDir)
-          g.fgRuntimeD
-          g.fgCoreD
-          raw
-          desugared
-          (internalGuardFor (moduleTrusted allowInternal trusted mid))
-      match errs
-        [] => None
-        _ =>
-          let lines = srcLinesArr (entrySource entry)
-          Some (joinNl (map (ppDiagCliLines lines entry) errs))
+resolveRefusal stdlibDir entry [(_, _, raw)] resolved =
+  let errs =
+    surfaceErrors
+      (cliStdlibExports stdlibDir)
+      raw
+      (flatMap snd (resolvedErrorsByModule resolved))
+  match errs
+    [] => None
     _ =>
-      let text =
-        ppResolveErrorsByFile
-          (hintResErrorPairs
-            (cliStdlibExports stdlibDir)
-            (resolveModulesErrorsByFile
-              (map modIdToPath g.fgMods)
-              ResolveWalk {
-                rwAllowInternal = allowInternal,
-                rwTrusted = trusted,
-                rwSibling = siblingPairsOf g.fgRoots g.fgMods,
-                rwPreludeKey = Some (preludeGeneration rsrc csrc),
-                rwRuntime = g.fgRuntimeD,
-                rwPrelude = g.fgCoreD,
-              }
-              g.fgModsD))
-      if text == "" then None else Some text
+      let lines = srcLinesArr (entrySource entry)
+      Some (joinNl (map (ppDiagCliLines lines entry) errs))
+resolveRefusal stdlibDir _ mods resolved =
+  let text =
+    ppResolveErrorsByFile
+      (hintResErrorPairs
+        (cliStdlibExports stdlibDir)
+        (resolvedErrorsByFile (map modIdToPath mods) resolved))
+  if text == "" then None else Some text
 
 -- A program `build` cannot start: a function-shaped `main` or none at all in
 -- the entry, which the loader puts last.
@@ -350,8 +341,8 @@ public export data JsonFront = JsonFront {
   jfNotes : List OverrideNote,
 }
 
--- `frontGate` for the `--json` route, up to the resolve: a load failure is
--- `check --json`'s envelope for it.  Resolve runs in the build's one
+-- `frontGate` for the `--json` route, up to the resolve: the loaded graph, or a
+-- load failure as `check --json`'s envelope for it.  Resolve runs in the build's one
 -- `frontEnd` run, as `check --json` runs it (`DriveUnblocked`), so a refused
 -- graph's envelope also carries what `check` reports for the modules resolve
 -- did not block; that check drive is the build's only one, since nothing is
@@ -361,19 +352,16 @@ export
 frontGateJson : Bool ->
   String ->
   String ->
-  String ->
-  String ->
-  <IO> Result CheckJson (FrontGraph, JsonFront)
-frontGateJson allowInternal stdlibDir rsrc csrc entry =
+  <IO> Result CheckJson (List (String, String, List Decl), JsonFront)
+frontGateJson allowInternal stdlibDir entry =
   let roots = entrySearchRoots (dirOf entry) ++ [stdlibDir]
   match loadProgramFilesLocatedNotesE (_ => None) entry roots
     Err lerr => Err (cjLoadFailure entry (readFileSafe entry) stdlibDir lerr)
     Ok (mods, notes) =>
       let pairs = map dropPathTriple mods
-      let graph = frontGraphOf roots rsrc csrc mods
       let trusted = projectTrustedMods entry roots stdlibDir pairs
       Ok (
-        graph,
+        mods,
         JsonFront {
           jfEntry = entry,
           jfStdlibDir = stdlibDir,

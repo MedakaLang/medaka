@@ -5,6 +5,7 @@ import tools.vm_run.{
 import backend.package_interface.{decodeInterface}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
 import driver.front_gate.{frontGate}
+import frontend.resolve.{resolvedCore, resolvedModules, resolvedRuntime}
 import types.target_profile.{selectedProfile}
 import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, reportErrorMessages
@@ -555,9 +556,9 @@ runVmPackage entryPath host interfacePath arguments = do
       flat
       owned
       (siblingPairsOf roots loaded)
-  let runtime = front.fgRuntimeD
-  let core = front.fgCoreD
-  let desugared = front.fgModsD
+  let runtime = resolvedRuntime front.fgResolved
+  let core = resolvedCore front.fgResolved
+  let desugared = resolvedModules front.fgResolved
   let driver = EntryKey "async" "runAsyncMain"
   let (elab, report, outputs) =
     elaborateModulesWithReport

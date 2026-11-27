@@ -43,6 +43,13 @@ import ir.core_ir_lower.{
 }
 import frontend.desugar.{desugar, desugarIn}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.resolve.{
+  ResolvedProgram,
+  resolveGraph,
+  resolvedCore,
+  resolvedModules,
+  resolvedRuntime,
+}
 import driver.build_cmd.{
   loadPreludeElab,
   loadPreludeInterface,
@@ -87,6 +94,7 @@ import driver.diagnostics.{
   emitDiagExitCode,
   emitGateDiags,
   frontEnd,
+  frontResolveWalk,
   siblingPairsOf,
   siblingPairsAt,
   siblingTargetEnv,
@@ -232,15 +240,21 @@ driveModules runEmit =
   driveModulesLocated (ask _ => runEmit (emitDriveInputs !selectedProfile ask))
 
 -- What an emit is handed beside its graph: the prelude sources the graph's
--- prelude decls were desugared from, on the `--json` route the envelope file and
--- what the gate kept for it (`None` on every other route), and the graph's stdlib
--- ownership (`stdlibOwnership`: the flat entry's, then the owned module ids).
+-- prelude decls were desugared from, how its front end is reached, and the
+-- graph's stdlib ownership (`stdlibOwnership`: the flat entry's, then the owned
+-- module ids).
 public export data EmitAsk = EmitAsk {
   askPreludeSrcs : (String, String),
-  askJson : Option (String, JsonFront),
+  askFront : EmitFront,
   askOwnership : (Bool, List String),
   askSibling : List SiblingPair,
 }
+
+-- `EmitResolved resolved`: the graph as `build`'s gate resolved it, or as an
+-- ungated run resolved it without refusing anything.  `EmitJson path front`: the
+-- `--json` route, whose front end resolves, with the envelope file and what the
+-- gate kept for it.
+export data EmitFront = EmitResolved ResolvedProgram | EmitJson String JsonFront
 
 -- The inputs of an emit's drive under [profile], with the graph's stdlib ownership
 -- and the prelude key of the sources the graph's prelude decls were desugared from.
@@ -324,22 +338,22 @@ driveModulesGo runEmit runtimeP coreP entry roots =
       -- `medaka build --json` asked for the gate's verdict as `check --json`'s
       -- envelope, written to `path` (`driver/front_gate.mdk`).
       (Some allowInternal, Some path) =>
-        let verdict = frontGateJson allowInternal (dirOf coreP) rsrc csrc entry
+        let verdict = frontGateJson allowInternal (dirOf coreP) entry
         writeGateAck ()
         match verdict
           Err cj => refuseJson path cj
-          Ok (g, front) =>
+          Ok (mods, front) =>
             emitLoaded
               runEmit
               (rsrc, csrc)
-              (Some (path, front))
+              (_ => EmitJson path front)
               coreP
               entry
-              g.fgRoots
-              g.fgMods
-              g.fgRuntimeD
-              g.fgCoreD
-              g.fgModsD
+              front.jfRoots
+              mods
+              (desugaredPrelude rsrc)
+              (desugaredPrelude csrc)
+              (map (dropPathTriple >> desugarPair) mods)
       -- `medaka build` asked for its front-end gate, whose verdict is final and
       -- whose graph is the one elaborated (`driver/front_gate.mdk`).
       (Some allowInternal, None) =>
@@ -350,31 +364,42 @@ driveModulesGo runEmit runtimeP coreP entry roots =
             ePutStrLn msg
             stageExit emitDiagExitCode
           Ok g =>
+            let resolved = g.fgResolved
             emitLoaded
               runEmit
               (rsrc, csrc)
-              None
+              (_ => EmitResolved resolved)
               coreP
               entry
               g.fgRoots
               g.fgMods
-              g.fgRuntimeD
-              g.fgCoreD
-              g.fgModsD
+              (resolvedRuntime resolved)
+              (resolvedCore resolved)
+              (resolvedModules resolved)
+      -- No gate: the graph is resolved once, under `medaka test`'s walk (internal
+      -- externs allowed), so its drive is handed resolve's value; nothing is
+      -- refused, because the parent already gave the verdict.
       (None, _) => match loadProgramFilesLocatedE (_ => None) entry roots
         Err e => failWith (moduleLoadHint (loadErrorMessage e))
         Ok mods =>
+          let runtimeD = desugaredPrelude rsrc
+          let coreD = desugaredPrelude csrc
+          let modsD = map (dropPathTriple >> desugarPair) mods
           emitLoaded
             runEmit
             (rsrc, csrc)
-            None
+            (sibling =>
+              EmitResolved
+                (resolveGraph
+                  (frontResolveWalk True [] sibling rsrc csrc)
+                  modsD))
             coreP
             entry
             roots
             mods
-            (desugaredPrelude rsrc)
-            (desugaredPrelude csrc)
-            (map (dropPathTriple >> desugarPair) mods)
+            runtimeD
+            coreD
+            modsD
 
 -- A `--json` refusal: the envelope goes to the file, nothing to stderr, under
 -- the code that tells `build` the child's verdict is a diagnostic.
@@ -391,9 +416,10 @@ refuseJson path cj =
 -- the fact `check` derives, from the roots the graph was loaded with.  The stdlib
 -- root is `dirOf coreP`: this driver's CLI shape hands it the stdlib's own
 -- `core.mdk`, which is the file the parent spells `<root>/stdlib/core.mdk`.
+-- [frontOf] gives the route's front end from the graph's test sibling pairs.
 emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   (String, String) ->
-  Option (String, JsonFront) ->
+  (List SiblingPair -> EmitFront) ->
   String ->
   String ->
   List String ->
@@ -402,7 +428,7 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   List Decl ->
   List (String, List Decl) ->
   <IO> Unit
-emitLoaded runEmit srcs json coreP entry roots mods runtimeD coreD modsD =
+emitLoaded runEmit srcs frontOf coreP entry roots mods runtimeD coreD modsD =
   holdShippedPrelude (dirOf coreP) (fst srcs) (snd srcs)
   -- Only a `medaka test` scratch entry stands for another file: the
   -- `scratchEntryName` prefixes of native_test_decls, native_props and
@@ -420,13 +446,14 @@ emitLoaded runEmit srcs json coreP entry roots mods runtimeD coreD modsD =
       standsFor
       loaded
       (stdlibOwnership entry roots (dirOf coreP) loaded)
+  let sibling = match standsFor
+    Some real => siblingPairsAt real roots mods
+    None => siblingPairsOf roots mods
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
-    askJson = json,
+    askFront = frontOf sibling,
     askOwnership = ownership,
-    askSibling = match standsFor
-      Some real => siblingPairsAt real roots mods
-      None => siblingPairsOf roots mods,
+    askSibling = sibling,
   }
   runEmit ask mods runtimeD coreD modsD
 
@@ -668,9 +695,9 @@ data EmitKept = EmitKept {
 }
 
 -- `runEmitWith` on the route `ask` names: one `frontEnd` run whose drive is the
--- build's elaboration.  Off the `--json` route the gate (`frontGate`) has
--- already resolved the graph, or nothing does, so the front end resolves
--- nothing (`ResolvedByGate`).  On it the front end resolves as `check --json`
+-- build's elaboration.  Off the `--json` route the graph was resolved before it
+-- reached here (by the gate, `frontGate`, or by the ungated run), so the front
+-- end resolves nothing and drives that value (`ResolvedByGate`).  On it the front end resolves as `check --json`
 -- does, its verdict is the envelope file's, and a clean one is written after the
 -- emit returns, so the file holds a clean envelope only for a program that was
 -- emitted.
@@ -693,9 +720,9 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
   -- driver's wrap, renaming the elaborated trees
   -- (`mangleUnitsEv`).
   let paths = map modIdToPath modsWithPath
-  let reported = match ask.askJson
-    None => paths
-    Some (_, front) =>
+  let reported = match ask.askFront
+    EmitResolved _ => paths
+    EmitJson _ front =>
       map ((mid, path) => (mid, jsonFrontKey front modsWithPath path)) paths
   -- The profile is selected inside the drive, after any resolve the front end
   -- runs and before the elaboration: the typechecker bounds `IO` by the
@@ -720,17 +747,17 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
         outputs,
       )
   let (rsrc, csrc) = ask.askPreludeSrcs
-  let out = match ask.askJson
-    None => frontEnd noStdlibExports drive FrontInput {
+  let out = match ask.askFront
+    EmitResolved resolved => frontEnd noStdlibExports drive FrontInput {
       fiInputs = emitDriveInputs !selectedProfile ask,
       fiAllowInternal = True,
       fiTrusted = [],
       fiRuntimeSrc = rsrc,
       fiCoreSrc = csrc,
-      fiPolicy = ResolvedByGate,
+      fiPolicy = ResolvedByGate resolved,
       fiProgram = FrontGraph modsWithPath modules,
     }
-    Some (_, front) =>
+    EmitJson _ front =>
       let program = match modsWithPath
         [m] => FrontFile m
         _ => FrontGraph modsWithPath modules
@@ -762,12 +789,12 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
         coreDecls
         modules
         out.foReport
-  match (ask.askJson, out.foDriven)
-    (None, Some kept) =>
+  match (ask.askFront, out.foDriven)
+    (EmitResolved _, Some kept) =>
       emitFullGate modsWithPath out.foDiags out.foReport
       emitTargetGate modsWithPath runtimeDecls kept.ekProfile kept.ekRefusal
       emitAsked ()
-    (Some (path, front), Some kept) =>
+    (EmitJson path front, Some kept) =>
       let cj =
         emitJsonGate
           path
@@ -782,9 +809,9 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       writeDiagJson path cj
     -- Resolve rejected the graph, so nothing was elaborated: the envelope holds
     -- its resolve errors and what the unblocked modules' check drive reported.
-    (Some (path, front), None) =>
+    (EmitJson path front, None) =>
       refuseJson path (fst (jsonEnvelope front modsWithPath out.foDiags))
-    (None, None) =>
+    (EmitResolved _, None) =>
       failWith
         "error: the build's front end did not drive a graph its gate admitted"
 

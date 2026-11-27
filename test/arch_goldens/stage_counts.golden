@@ -65,7 +65,7 @@ test_probe.load.cached	1
 test_probe.load.located	1
 test_probe.parse.prescan	13
 test_probe.read.source	13
-test_probe.resolve	5
+test_probe.resolve	12
 test_probe.typecheck.drive	2
 test_probe.typecheck.module	12
 lint_probe.exit	0
@@ -310,7 +310,7 @@ test_tonly_native.load.cached	1
 test_tonly_native.load.located	1
 test_tonly_native.parse.prescan	12
 test_tonly_native.read.source	12
-test_tonly_native.resolve	5
+test_tonly_native.resolve	11
 test_tonly_native.typecheck.drive	1
 test_tonly_native.typecheck.module	6
 test_doc_native.exit	0
@@ -323,7 +323,7 @@ test_doc_native.lint.comments	1
 test_doc_native.load.located	1
 test_doc_native.parse.prescan	4
 test_doc_native.read.source	3
-test_doc_native.resolve	2
+test_doc_native.resolve	4
 test_doc_native.typecheck.drive	2
 test_doc_native.typecheck.module	3
 test_bytebuilder.exit	0
@@ -337,7 +337,7 @@ test_bytebuilder.load.cached	1
 test_bytebuilder.load.located	1
 test_bytebuilder.parse.prescan	101
 test_bytebuilder.read.source	25
-test_bytebuilder.resolve	22
+test_bytebuilder.resolve	35
 test_bytebuilder.typecheck.drive	2
 test_bytebuilder.typecheck.module	24
 lsp.a_references.exit	0
