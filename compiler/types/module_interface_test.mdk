@@ -1366,27 +1366,31 @@ test "a module outside a module's imports does not change its file key, whatever
 test "a prelude digest, the compiler identity or the format version changes every key" =
   let mods = fkChain "a1" "c1"
   let base = fkDigests mods
-  let noneShared = other => not (any (p => fst p == snd p) (zip base other))
+  let shared = other => filter (p => fst p == snd p) (zip base other)
   expectEach [
     (
       "first prelude digest",
-      expectTrue
-        (noneShared (fkDigestsWith 7 ["p-core2", "p-runtime"] "cc-1" mods)),
+      expectEqual
+        []
+        (shared (fkDigestsWith 7 ["p-core2", "p-runtime"] "cc-1" mods)),
     ),
     (
       "second prelude digest",
-      expectTrue
-        (noneShared (fkDigestsWith 7 ["p-core", "p-runtime2"] "cc-1" mods)),
+      expectEqual
+        []
+        (shared (fkDigestsWith 7 ["p-core", "p-runtime2"] "cc-1" mods)),
     ),
     (
       "compiler identity",
-      expectTrue
-        (noneShared (fkDigestsWith 7 ["p-core", "p-runtime"] "cc-2" mods)),
+      expectEqual
+        []
+        (shared (fkDigestsWith 7 ["p-core", "p-runtime"] "cc-2" mods)),
     ),
     (
       "format version",
-      expectTrue
-        (noneShared (fkDigestsWith 8 ["p-core", "p-runtime"] "cc-1" mods)),
+      expectEqual
+        []
+        (shared (fkDigestsWith 8 ["p-core", "p-runtime"] "cc-1" mods)),
     ),
   ]
 

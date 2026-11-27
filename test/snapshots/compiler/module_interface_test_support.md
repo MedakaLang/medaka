@@ -1,10 +1,13 @@
 # META
-source_lines=127
+source_lines=182
 stages=DESUGAR,MARK
 # SOURCE
 -- Helpers the tests of the module interface cache share (`module_interface_test`,
--- `module_interface_sexp_test`, `typecheck_test`): a keyed drive over named
--- sources, the fixture chain leaf, mid, entry, and the rendering of a report.
+-- `module_interface_sexp_test`, `typecheck_test`, `interface_files_test`,
+-- `interface_cmd_test`): a keyed drive over named sources, the fixture chain leaf,
+-- mid, entry, the rendering of a report, and the scratch stdlib and spawned
+-- binary the file-writing tests run against.
+import test_process.{underRoot, medakaBin}
 import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import frontend.ast.{Decl}
@@ -129,8 +132,61 @@ renderRow (mid, (schemes, errs, warns)) =
 export
 diagCode : TcDiag -> String
 diagCode (TcDiag code _ _ _ _ _) = codeText code
+
+-- The real prelude texts, runtime.mdk and core.mdk, written into the existing
+-- directory [dir] and returned as read.
+export
+stagePrelude : String -> <IO> Result String (String, String)
+stagePrelude dir = do
+  runtimeSrc <- readFile (underRoot "stdlib/runtime.mdk")
+  coreSrc <- readFile (underRoot "stdlib/core.mdk")
+  _ <- writeFile "\{dir}/runtime.mdk" runtimeSrc
+  _ <- writeFile "\{dir}/core.mdk" coreSrc
+  Ok (runtimeSrc, coreSrc)
+
+-- A stdlib module exporting `twice`.
+export
+twiceSrc : String
+twiceSrc = """
+  export
+  twice : Int -> Int
+  twice n = n + n
+  """
+
+-- A stdlib module importing `twice` from the module [twiceModule] and exporting
+-- `quad`.
+export
+quadSrcOver : String -> String
+quadSrcOver twiceModule =
+  "import \{twiceModule}.{twice}\n\n"
+    ++ """
+      export
+      quad : Int -> Int
+      quad n = twice (twice n)
+      """
+
+-- `env` arguments running the built binary [verb] under the scratch MEDAKA_ROOT
+-- [root] with [env] set, after clearing the switches a test's own run may carry.
+export
+underCheckRoot : String ->
+  List String ->
+  List String ->
+  <Env "MEDAKA_ROOT", Env "MEDAKA"> List String
+underCheckRoot root env verb =
+  [
+      "-u",
+      "MEDAKA_PERF",
+      "MEDAKA_ROOT=\{root}",
+      "MEDAKA_STRICT=",
+      "MEDAKA_NO_INTERFACE=",
+      "MEDAKA_STAGE_COUNTS=",
+    ]
+    ++ env
+    ++ [medakaBin ()]
+    ++ verb
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("test_process") ((mem "underRoot" false) (mem "medakaBin" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -166,8 +222,17 @@ diagCode (TcDiag code _ _ _ _ _) = codeText code
 (DFunDef false "renderRow" ((PTuple (PVar "mid") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "s")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EVar "snd") (EVar "s"))))) (ELit (LString ""))))) (EVar "schemes")) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " error "))) (EApp (EVar "$core.display") (EApp (EVar "diagCode") (EVar "d")))) (ELit (LString ""))))) (EVar "errs"))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " warning "))) (EApp (EVar "$core.display") (EApp (EVar "diagCode") (EVar "d")))) (ELit (LString ""))))) (EVar "warns"))))
 (DTypeSig true "diagCode" (TyFun (TyCon "TcDiag") (TyCon "String")))
 (DFunDef false "diagCode" ((PCon "TcDiag" (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EVar "codeText") (EVar "code")))
+(DTypeSig true "stagePrelude" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "stagePrelude" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/runtime.mdk"))))) (ELam ((PVar "runtimeSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/core.mdk"))))) (ELam ((PVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/runtime.mdk")))) (EVar "runtimeSrc"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/core.mdk")))) (EVar "coreSrc"))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "runtimeSrc") (EVar "coreSrc"))))))))))))
+(DTypeSig true "twiceSrc" (TyCon "String"))
+(DFunDef false "twiceSrc" () (ELit (LString "export\ntwice : Int -> Int\ntwice n = n + n\n")))
+(DTypeSig true "quadSrcOver" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "quadSrcOver" ((PVar "twiceModule")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "twiceModule"))) (ELit (LString ".{twice}\n\n"))) (ELit (LString "export\nquad : Int -> Int\nquad n = twice (twice n)\n"))))
+(DTypeSig true "underCheckRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA")) None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "underCheckRoot" ((PVar "root") (PVar "env") (PVar "verb")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-u")) (ELit (LString "MEDAKA_PERF")) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))) (ELit (LString "MEDAKA_STRICT=")) (ELit (LString "MEDAKA_NO_INTERFACE=")) (ELit (LString "MEDAKA_STAGE_COUNTS="))) (EVar "env")) (EListLit (EApp (EVar "medakaBin") (ELit LUnit)))) (EVar "verb")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("test_process") ((mem "underRoot" false) (mem "medakaBin" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -203,3 +268,11 @@ diagCode (TcDiag code _ _ _ _ _) = codeText code
 (DFunDef false "renderRow" ((PTuple (PVar "mid") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "s")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EVar "snd") (EVar "s"))))) (ELit (LString ""))))) (EVar "schemes")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " error "))) (EApp (EVar "$core.display") (EApp (EVar "diagCode") (EVar "d")))) (ELit (LString ""))))) (EVar "errs"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " warning "))) (EApp (EVar "$core.display") (EApp (EVar "diagCode") (EVar "d")))) (ELit (LString ""))))) (EVar "warns"))))
 (DTypeSig true "diagCode" (TyFun (TyCon "TcDiag") (TyCon "String")))
 (DFunDef false "diagCode" ((PCon "TcDiag" (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EVar "codeText") (EVar "code")))
+(DTypeSig true "stagePrelude" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "stagePrelude" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/runtime.mdk"))))) (ELam ((PVar "runtimeSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/core.mdk"))))) (ELam ((PVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/runtime.mdk")))) (EVar "runtimeSrc"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/core.mdk")))) (EVar "coreSrc"))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "runtimeSrc") (EVar "coreSrc"))))))))))))
+(DTypeSig true "twiceSrc" (TyCon "String"))
+(DFunDef false "twiceSrc" () (ELit (LString "export\ntwice : Int -> Int\ntwice n = n + n\n")))
+(DTypeSig true "quadSrcOver" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "quadSrcOver" ((PVar "twiceModule")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "twiceModule"))) (ELit (LString ".{twice}\n\n"))) (ELit (LString "export\nquad : Int -> Int\nquad n = twice (twice n)\n"))))
+(DTypeSig true "underCheckRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA")) None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "underCheckRoot" ((PVar "root") (PVar "env") (PVar "verb")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-u")) (ELit (LString "MEDAKA_PERF")) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))) (ELit (LString "MEDAKA_STRICT=")) (ELit (LString "MEDAKA_NO_INTERFACE=")) (ELit (LString "MEDAKA_STAGE_COUNTS="))) (EVar "env")) (EListLit (EApp (EVar "medakaBin") (ELit LUnit)))) (EVar "verb")))

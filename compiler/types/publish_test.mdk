@@ -1533,7 +1533,9 @@ ownDrive owned =
     ("m", desugar (parseLocated ownMod)),
     (
       "e",
-      desugar (parseLocated "import m.{useX}\nentry = useX 1\n"),
+      desugar (parseLocated """import m.{useX}
+entry = useX 1
+"""),
     ),
   ]
   flatMap
