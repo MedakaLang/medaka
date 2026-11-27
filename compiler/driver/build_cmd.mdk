@@ -1176,20 +1176,22 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
             -- the project root is found by walking up from the entry, exactly as
             -- readDeps' callers in loader.mdk do.
             let ffiRoot = findProjectRootOrSelf (dirOf inputAbs)
-            let res =
-              clangLink
-                LinkJob {
-                  ljCc = cc,
-                  ljRtC = rtC,
-                  ljLlPath = llPath,
-                  ljOut = outPath,
-                  ljInput = inputAbs,
-                  ljTmpDir = tmpDir,
-                  ljProfile = options.boProfile,
-                }
-                ffiRoot
-                (readForeignLibs ffiRoot)
-                options.boStamp
+            let res = match readForeignLibs ffiRoot
+              Err why => buildErr "error: \{why}"
+              Ok libs =>
+                clangLink
+                  LinkJob {
+                    ljCc = cc,
+                    ljRtC = rtC,
+                    ljLlPath = llPath,
+                    ljOut = outPath,
+                    ljInput = inputAbs,
+                    ljTmpDir = tmpDir,
+                    ljProfile = options.boProfile,
+                  }
+                  ffiRoot
+                  libs
+                  options.boStamp
             let (keptIr, keepNotes) =
               if effectiveKeepIr options.boKeepIr then
                 keepIrOutcome (outPath ++ ".ll") ir

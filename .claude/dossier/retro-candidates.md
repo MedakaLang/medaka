@@ -42,14 +42,6 @@ created; each had one recorded incident behind it.
   line"); that one concerns an unmeasured item, this one an unenumerated environment matrix, so the next retro
   decides whether they merge into one promotion. Would land in: `sprint-plan` step 3, acceptance shape.
   Expires: 2026-12-22.
-- **A packet whose slice adds backticked names to stdlib doc comments names `diff_compiler_doc_stdlib_reference`.**
-  First sighting: interp-v3-1-split-program, 2026-11-12: a `buildWithGc` doc comment wrote `` `brew` ``, the
-  gate (which requires every backticked name to resolve on the page) went red in `gates_2` after the queue
-  started, and no implementer check listed it. Held: relevance. Checked: the gate's `sources` already list
-  `stdlib/*.mdk`, so derivation is not the gap. Second sighting: stdlib-prelude-owed (2026-11-27): the contract
-  named the gate as expected red until the regen slice, which hid a backticked letter (`z`,
-  `stdlib/string.mdk:253`) until S-regen-mech refused; routed to MedakaLang/medaka#5406 (doc_stdlib_reference
-  prose half as its own test), row stays until it closes. Would land in: `sprint-packet` §4. Expires: 2026-12-23.
 - **A `gh` body file gets a unique name (`mktemp`), never a fixed scratch path.** First sighting:
   mcp-runtime-06-owned-group, 2026-11-11: `Write` refused a fixed `pr-body.md` that an earlier sprint left in the
   shared scratch dir, and the following `gh api -X PATCH -F body=@pr-body.md` published that other sprint's body

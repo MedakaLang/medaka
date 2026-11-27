@@ -1,11 +1,12 @@
 # META
-source_lines=855
+source_lines=1003
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
 
 import array as A
 import bytes as B
+import file as F
 import fs.{
   copyFile, copyTree, editFile, errCode, fixtureFilesIn, glob, isDir, isFile,
   mkdirAll, namePath, stat, walkDir, walkFiles, walkFilesSkipping
@@ -17,7 +18,7 @@ import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
   expectFalse, expectOkThen, fail, pass
 }
-import io.{runVerb}
+import io.{ownerOnlyMode, runVerb}
 import test_process.{scratchDir, withScratchDir}
 
 -- `readFile` refuses a file that is not UTF-8 rather than decoding it lossily,
@@ -857,16 +858,164 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
       after <- contents inside
       Ok (before, after)
     expectOkThen ((before, after) => expectEqual before after) outcome)
+
+-- A path holding a NUL is refused with `EINVAL` by every path-taking builtin,
+-- before any grant is judged and before any system call, so none of them acts
+-- on the prefix the system call would stop at.  The scratch directory holds a
+-- file `a` and a directory `d`; the paths below name them (or a name that must
+-- stay absent) followed by a NUL and more text.
+nulPath : String -> String -> String
+nulPath dir name = joinPath dir (name ++ "\0x")
+
+nulSetup : String -> <FileWrite> Result String Unit
+nulSetup dir = do
+  () <- writeFile (joinPath dir "a") "keep"
+  makeDir (joinPath dir "d")
+
+nulFixture : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nulFixture body = withScratchDir (dir => match nulSetup dir
+  Err e => fail "setup failed: \{e}"
+  Ok _ => body dir)
+
+-- Nothing the refused calls could have made exists, and `a` is as it was.
+nulUntouched : String -> <FileRead> Expectation
+nulUntouched dir = expectAll [
+  expectEqual (Ok "keep") (readFile (joinPath dir "a")),
+  expectEqual (Ok ["a", "d"]) (map sort (listDir dir)),
+]
+
+-- One refused call on `name`'s path, then the check that nothing it could have
+-- made exists.
+nulRefuses : (String -> <Exec, IO, FileRead, FileWrite> Result String a) ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nulRefuses call dir name = expectAll [
+  expectEqual "EINVAL" (codeOf (call (nulPath dir name))),
+  nulUntouched dir,
+]
+
+test "readFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses readFile dir "a")
+
+test "readFileBytes refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses readFileBytes dir "a")
+
+test "hashFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses hashFile dir "a")
+
+test "canonicalizePath refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses canonicalizePath dir "a")
+
+test "statFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses statFile dir "a")
+
+test "fileMode refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses fileMode dir "a")
+
+test "listDir refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses listDir dir "d")
+
+test "fsync refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses fsync dir "a")
+
+test "fileExists answers False for a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectFalse (fileExists (nulPath dir "a")),
+    expectFalse (fileExists (nulPath dir "d")),
+    nulUntouched dir,
+  ])
+
+test "writeFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (writeFile (nulPath dir "w") "v")),
+  expectEqual "EINVAL" (codeOf (writeFile (nulPath dir "a") "v")),
+  nulUntouched dir,
+])
+
+test "appendFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (appendFile (nulPath dir "w") "v")),
+  expectEqual "EINVAL" (codeOf (appendFile (nulPath dir "a") "v")),
+  nulUntouched dir,
+])
+
+test "appendFileExceptStdout refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (appendFileExceptStdout (nulPath dir "w") "v")),
+    nulUntouched dir,
+  ])
+
+test "writeFileBytes refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (writeFileBytes (nulPath dir "w") [|1, 2|])),
+    expectEqual "EINVAL" (codeOf (writeFileBytes (nulPath dir "a") [|1, 2|])),
+    nulUntouched dir,
+  ])
+
+test "writeFileMode refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (writeFileMode (nulPath dir "w") ownerOnlyMode "v")),
+    nulUntouched dir,
+  ])
+
+test "makeDir refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses makeDir dir "m")
+
+test "removeFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses removeFile dir "a")
+
+test "removeDir refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses removeDir dir "d")
+
+test "rename refuses a path holding a NUL, as source or as destination" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (rename (nulPath dir "a") (joinPath dir "c"))),
+    expectEqual "EINVAL" (codeOf (rename (joinPath dir "a") (nulPath dir "c"))),
+    nulUntouched dir,
+  ])
+
+-- The kind a stream opener's `FileError` carries, `"Ok"` for a success.
+openKind : Result F.FileError a -> String
+openKind (Ok _) = "Ok"
+openKind (Err e) = debug e.kind
+
+test "openReader refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "InvalidInput" (openKind (F.openReader (nulPath dir "a"))),
+  expectEqual "InvalidInput" (openKind (F.openReader (nulPath dir "w"))),
+  nulUntouched dir,
+])
+
+test "openWriter refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "InvalidInput" (openKind (F.openWriter (nulPath dir "w"))),
+  expectEqual "InvalidInput" (openKind (F.openWriter (nulPath dir "a"))),
+  nulUntouched dir,
+])
+
+test "copyFile refuses a path holding a NUL, as source or as destination" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (copyFile (nulPath dir "a") (joinPath dir "c"))),
+    expectEqual
+      "EINVAL"
+      (codeOf (copyFile (joinPath dir "a") (nulPath dir "w"))),
+    nulUntouched dir,
+  ])
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseAlias ("file") "F"))
 (DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
-(DUse false (UseGroup ("io") ((mem "runVerb" false))))
+(DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "runVerb" false))))
 (DUse false (UseGroup ("test_process") ((mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
 (DTypeSig false "codeOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyCon "String")))
@@ -1001,16 +1150,51 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "copyTree of a file src is not a directory and creates no dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "a.txt")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTDIR: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": not a directory"))))) (EApp (EApp (EVar "copyTree") (EVar "file")) (EVar "dst"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "dst"))))))))))
 (DTest false "copyTree creates the missing parents of dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dst")) (ELit (LString "p/q/copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "nested"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "entries") (EVar "nested"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "treeEntries"))) (EVar "outcome")))))))
 (DTest false "copyTree into a directory inside src copies src as it was" (EApp (EVar "withSourceTree") (ELam ((PVar "src") PWild) (EBlock (DoLet false false (PVar "inside") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "src"))) (ELam ((PVar "before")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "inside"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "inside"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ETuple (EVar "before") (EVar "after")))))))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "before") (PVar "after"))) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EVar "after")))) (EVar "outcome")))))))
+(DTypeSig false "nulPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "nulPath" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EVar "name") (ELit (LString "\0x")))))
+(DTypeSig false "nulSetup" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "nulSetup" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "keep")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "makeDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "d")))))))))
+(DTypeSig false "nulFixture" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "nulFixture" ((PVar "body")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "nulSetup") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "body") (EVar "dir")))))))
+(DTypeSig false "nulUntouched" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Expectation"))))
+(DFunDef false "nulUntouched" ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "keep")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "d"))))) (EApp (EApp (EVar "map") (EVar "sort")) (EApp (EVar "listDir") (EVar "dir")))))))
+(DTypeSig false "nulRefuses" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))))
+(DFunDef false "nulRefuses" ((PVar "call") (PVar "dir") (PVar "name")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EVar "call") (EApp (EApp (EVar "nulPath") (EVar "dir")) (EVar "name"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))
+(DTest false "readFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "readFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "readFileBytes refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "readFileBytes")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "hashFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "hashFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "canonicalizePath refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "canonicalizePath")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "statFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "statFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "fileMode refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "fileMode")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "listDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "listDir")) (EVar "dir")) (ELit (LString "d"))))))
+(DTest false "fsync refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "fsync")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "fileExists answers False for a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a"))))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "d"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "appendFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "appendFileExceptStdout refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFileExceptStdout") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFileBytes refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFileMode refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EApp (EVar "writeFileMode") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (EVar "ownerOnlyMode")) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "makeDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "makeDir")) (EVar "dir")) (ELit (LString "m"))))))
+(DTest false "removeFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "removeFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "removeDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "removeDir")) (EVar "dir")) (ELit (LString "d"))))))
+(DTest false "rename refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "rename") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "rename") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTypeSig false "openKind" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyVar "a")) (TyCon "String")))
+(DFunDef false "openKind" ((PCon "Ok" PWild)) (ELit (LString "Ok")))
+(DFunDef false "openKind" ((PCon "Err" (PVar "e"))) (EApp (EVar "debug") (EFieldAccess (EVar "e") "kind")))
+(DTest false "openReader refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "openWriter refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "copyFile refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseAlias ("file") "F"))
 (DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
-(DUse false (UseGroup ("io") ((mem "runVerb" false))))
+(DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "runVerb" false))))
 (DUse false (UseGroup ("test_process") ((mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
 (DTypeSig false "codeOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyCon "String")))
@@ -1145,3 +1329,37 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "copyTree of a file src is not a directory and creates no dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "a.txt")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTDIR: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": not a directory"))))) (EApp (EApp (EVar "copyTree") (EVar "file")) (EVar "dst"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "dst"))))))))))
 (DTest false "copyTree creates the missing parents of dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dst")) (ELit (LString "p/q/copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "nested"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "entries") (EVar "nested"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "treeEntries"))) (EVar "outcome")))))))
 (DTest false "copyTree into a directory inside src copies src as it was" (EApp (EVar "withSourceTree") (ELam ((PVar "src") PWild) (EBlock (DoLet false false (PVar "inside") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "src"))) (ELam ((PVar "before")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "inside"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "inside"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ETuple (EVar "before") (EVar "after")))))))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "before") (PVar "after"))) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EVar "after")))) (EVar "outcome")))))))
+(DTypeSig false "nulPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "nulPath" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EVar "name") (ELit (LString "\0x")))))
+(DTypeSig false "nulSetup" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "nulSetup" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "keep")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "makeDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "d")))))))))
+(DTypeSig false "nulFixture" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "nulFixture" ((PVar "body")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "nulSetup") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "body") (EVar "dir")))))))
+(DTypeSig false "nulUntouched" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Expectation"))))
+(DFunDef false "nulUntouched" ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "keep")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "d"))))) (EApp (EApp (EMethodRef "map") (EVar "sort")) (EApp (EVar "listDir") (EVar "dir")))))))
+(DTypeSig false "nulRefuses" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))))
+(DFunDef false "nulRefuses" ((PVar "call") (PVar "dir") (PVar "name")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EVar "call") (EApp (EApp (EVar "nulPath") (EVar "dir")) (EVar "name"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))
+(DTest false "readFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "readFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "readFileBytes refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "readFileBytes")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "hashFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "hashFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "canonicalizePath refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "canonicalizePath")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "statFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "statFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "fileMode refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "fileMode")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "listDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "listDir")) (EVar "dir")) (ELit (LString "d"))))))
+(DTest false "fsync refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "fsync")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "fileExists answers False for a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a"))))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "d"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "appendFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "appendFileExceptStdout refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFileExceptStdout") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFileBytes refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFileMode refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EApp (EVar "writeFileMode") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (EVar "ownerOnlyMode")) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "makeDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "makeDir")) (EVar "dir")) (ELit (LString "m"))))))
+(DTest false "removeFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "removeFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "removeDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "removeDir")) (EVar "dir")) (ELit (LString "d"))))))
+(DTest false "rename refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "rename") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "rename") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTypeSig false "openKind" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyVar "a")) (TyCon "String")))
+(DFunDef false "openKind" ((PCon "Ok" PWild)) (ELit (LString "Ok")))
+(DFunDef false "openKind" ((PCon "Err" (PVar "e"))) (EApp (EMethodRef "debug") (EFieldAccess (EVar "e") "kind")))
+(DTest false "openReader refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "openWriter refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "copyFile refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))

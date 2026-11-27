@@ -72,11 +72,6 @@ rule = "rule-comment-shout"
 count = 6
 
 [[entry]]
-file = "compiler/backend/wasm_emit.mdk"
-rule = "rule-stdlib-reimpl"
-count = 1
-
-[[entry]]
 file = "compiler/backend/wasm_preamble.mdk"
 rule = "rule-comment-emoji"
 count = 2

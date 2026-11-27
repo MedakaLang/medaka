@@ -34,6 +34,7 @@ frontend.runtime_constructors
 frontend.visibility
 support.char
 support.diag_codes
+support.manifest
 support.opcount
 support.ordmap
 support.path

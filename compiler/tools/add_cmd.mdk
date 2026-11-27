@@ -6,7 +6,7 @@
    configuration of the working directory's repository rewrites the URL.  That
    one entry is fetched from the URL even when the cache holds it, and it is
    named by its package's `[package] name`, which `add` refuses when it is not
-   a dependency name, holds a `'` or is a reserved word.  A lock held over the
+   a dependency name or is a reserved word.  A lock held over the
    manifest (a directory `medaka.toml.lock` that only one `add` can make) is
    refused before any of that.  Then, holding the lock, the line is written by
    the graph's editor and judged by the graph, the project's cache is filled
@@ -29,11 +29,11 @@ import driver.package_graph.{
   DepChange(..),
   DepEdit(..),
   DepEditFault(..),
-  DepLine(..),
   NewDep(..),
   PackageError(..),
   allowedTransport,
   badValue,
+  faultSites,
   findManifestDir,
   isCommitId,
   isName,
@@ -43,7 +43,7 @@ import driver.package_graph.{
 import frontend.parser.{parseResult}
 import tools.fetch_cmd.{fetchEntry, isNotFetched, remoteRefs, runFetch}
 import args.{ArgSpec, spec, withStrictDash}
-import list.{lookup}
+import list.{findMap, lookup}
 import string.{
   contains,
   indexOf,
@@ -52,9 +52,11 @@ import string.{
   startsWith,
   stripPrefix,
   toChars,
+  trimAscii,
   unwords,
 }
 import support.char.{isHexDigit}
+import support.manifest.{ManifestLine(..), linesOfKey, readManifestAt}
 import support.path.{canonicalOrSelf, dirOf, hostText}
 import temp.{createFileIn}
 
@@ -74,7 +76,7 @@ addHelpText = stringConcat [
   "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n",
   "fetched from <url> even when the cache holds it, so a URL that does not serve\n",
   "it is refused. A dependency already on that name is moved to the new commit.\n",
-  "A package whose name is not a dependency name, holds a `'` or is a reserved\n",
+  "A package whose name is not a dependency name or is a reserved\n",
   "word is refused, and the line is left for you to write under a name you choose.\n\n",
   "While it writes and fills the cache, `add` holds the directory\n",
   "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n",
@@ -257,13 +259,12 @@ addCommit stdlibDir dir url commit = match fetchEntry url commit
         None => write stdlibDir dir key "git+\{url}#\{commit}"
       None => refuse (unnamed entry url commit)
 
--- Why a name the graph accepts is one `add` will not write, if it is: a `'`,
--- which TOML does not allow in a bare key, or a reserved word, which no
--- `import <name>.x` can spell.  A name the graph refuses is the editor's.
+-- Why a name the graph accepts is one `add` will not write, if it is: a
+-- reserved word, which no `import <name>.x` can spell.  A name the graph
+-- refuses is the editor's.
 unusable : String -> Option String
 unusable key
   | not (isName key) = None
-  | contains "'" key = Some "is not a TOML bare key (it holds a `'`)"
   | isErr (parseResult "import \{key}.x") =
     Some
       "is a reserved word of the language, so `import \{key}.x` cannot be written"
@@ -275,15 +276,29 @@ byHand : String -> String -> String -> String
 byHand why url commit =
   "\{why}. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+\{url}#\{commit}\""
 
--- What `add` says of a package it cannot name.
+-- What `add` says of a package it cannot name: a manifest's `name` line the
+-- reader refuses is named, since the package does have a name line.
 unnamed : String -> String -> String -> <IO> String
 unnamed entry url commit =
   let why =
     if fileExists "\{entry}/medaka.toml" then
-      "its medaka.toml has no `[package] name`"
+      let refused = match refusedName (optionOr [] (readManifestAt entry))
+        Some (n, text) =>
+          " (line \{intToString n}, `\{trimAscii text}`, is not read)"
+        None => ""
+      "its medaka.toml has no `[package] name` line the reader reads\{refused}; a `name` line must be `name = \"<name>\"`, in double quotes"
     else
       "it has no medaka.toml"
   "the package at \{url} cannot be named: \{why}. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+\{url}#\{commit}\""
+
+-- The number and text of the first `name` line of `[package]` that the reader
+-- refuses, if there is one.
+refusedName : List ManifestLine -> Option (Int, String)
+refusedName ls = findMap refusedLine (linesOfKey (== "package") "name" ls)
+
+refusedLine : ManifestLine -> Option (Int, String)
+refusedLine (RefusedLine n text _ _) = Some (n, text)
+refusedLine _ = None
 
 -- Write `[key] = "[value]"` into the project's manifest and fill the cache.
 -- The manifest is read, edited, written, judged, the cache filled and the graph
@@ -381,7 +396,7 @@ faulted _ _ file _ (DuplicateKey ls) =
 faulted _ _ _ _ BadValue = complain (unwritable "the URL")
 faulted _ _ _ key BadKey =
   complain
-    "the package's name `\{key}` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)"
+    "the package's name `\{key}` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)"
 faulted _ _ file key (TailAfterValue n t) =
   complain
     "the line of `\{key}` in \{file}:\{intToString n} has text after its value (`\{t}`); delete it or correct the line, then run medaka add again"
@@ -450,18 +465,7 @@ rejects wasClean manifest n err =
 
 -- Whether [err] is at line [n] of [manifest].
 atLine : String -> Int -> PackageError -> Bool
-atLine manifest n err =
-  any (l => l.dlManifest == manifest && l.dlLine == n) (linesOf err)
-
-linesOf : PackageError -> List DepLine
-linesOf (TwoRoots a b) = [a, b]
-linesOf (ShadowingName l _) = [l]
-linesOf (MissingDirectory l) = [l]
-linesOf (NotADirectory l) = [l]
-linesOf (BadForm l _) = [l]
-linesOf (NotFetched l) = [l]
-linesOf (NoCacheDirectory l) = [l]
-linesOf (LeavesEntry l _) = [l]
+atLine manifest n err = any (== (manifest, n)) (faultSites err)
 
 -- Put [before], the manifest as it was read, back over [edit]'s text, and say
 -- what the graph found.

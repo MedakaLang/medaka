@@ -314,10 +314,11 @@ not UTF-8 stay distinct, where text decoded with U+FFFD would make them equal.
 `canonicalizePath` hands the guest a resolved name that is not UTF-8 with each
 ill-formed subpart as U+FFFD, as native's `mdk_str_lossy` does. A bound entered
 with no grant pushed refuses every path of its mode, as an operation with no
-grant does. The known differences from native are three. The worker's vfs has no
-symbolic links. The host measures lengths against Linux's `PATH_MAX`, 4096
-bytes, where a native build on macOS has 1024. A path holding a NUL byte is an
-`Err` on the host (Node refuses it), where native reads the path up to the NUL.
+grant does. A path holding a NUL byte is refused with `Err "EINVAL: …"` before
+the grant is judged (`fileExists` answers `False`), as native does. The known
+differences from native are two. The worker's vfs has no symbolic links. The
+host measures lengths against Linux's `PATH_MAX`, 4096 bytes, where a native
+build on macOS has 1024.
 The modes follow `runtime/medaka_rt.c`
 (`MDK_CONFINE(path, grant, entry, write)`): `readFile`, `readFileBytes`, `fileMode`,
 `fileExists`, `canonicalizePath`, `listDir` and `statFile` are `(0, 0)`; `writeFile`,

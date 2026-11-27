@@ -91,7 +91,7 @@ Everything else stays out. In particular:
   `map.Map`). Every backticked name must be visible on the rendered page: a
   local, a private helper, an abstract type's constructor, or an `extern`'s
   argument is not, so the prose describes it instead of naming it
-  (`test/diff_compiler_doc_stdlib_reference.sh` checks this; a literal of
+  (`test/diff_compiler_doc_stdlib_reference_test.mdk` checks this; a literal of
   another language, such as a regex atom, goes in
   `test/STDLIB-DOC-NAME-EXCEPTIONS.txt`).
 - Prefer "when" to "if" for conditions on values: "empty when `n <= 0`".

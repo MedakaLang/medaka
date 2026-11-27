@@ -1,5 +1,5 @@
 # META
-source_lines=351
+source_lines=542
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the path, pretty-printing and line readers in `stdlib/json.mdk`,
@@ -7,8 +7,12 @@ stages=DESUGAR,MARK
 
 import json.{
   Json(..),
-  atPath,
+  asArray,
   asNumber,
+  asObject,
+  at,
+  atPath,
+  get,
   jArray,
   jObject,
   parse,
@@ -25,6 +29,7 @@ import test.{
   expectEqual,
   expectEqualText,
   expectErrContains,
+  expectNotEqual,
   expectOkThen,
 }
 
@@ -353,11 +358,197 @@ test "parseLines refuses only the line nested over 2048 deep" =
       (map stringify)
       (parseLines
         (stringConcat [nestedArrays 2048, "\n\n", nestedArrays 2049, "\n[2]"])))
+
+-- Width. `medaka run` stops a call chain at 25000 frames, so these inputs are
+-- wide and shallow: one level deep, thousands of steps across. Each is built
+-- with `repeat`, `join`, `replicate` or `arrayMakeWith`, none of which is
+-- recursive in the width.
+
+flatArray : Int -> String
+flatArray n = stringConcat ["[", join "," (replicate n "1"), "]"]
+
+memberText : Int -> String
+memberText i = stringConcat ["\"k", intToString i, "\":", intToString i]
+
+flatObject : Int -> String
+flatObject n = stringConcat ["{", join "," (map memberText [1..=n]), "}"]
+
+quoted : String -> String
+quoted body = stringConcat ["\"", body, "\""]
+
+ones : Int -> Json
+ones n = JArray (arrayMakeWith n (_ => JInt 1))
+
+keyed : Int -> Json
+keyed n =
+  JObject (arrayMakeWith n (i => (stringConcat ["k", intToString i], JInt i)))
+
+lastIsTwo : Int -> Json
+lastIsTwo n = JArray (arrayMakeWith n (i => JInt (if i == n - 1 then 2 else 1)))
+
+-- `expectEqual` renders both sides, and rendering `Ok` around a wide value
+-- recurses once per character under `medaka run`, so the value is compared
+-- on its own.
+readsAs : Json -> Result String Json -> Expectation
+readsAs want = expectOkThen (j => expectEqual want j)
+
+rowCount : List a -> Int
+rowCount rows = arrayLength (arrayFromList rows)
+
+-- MedakaLang/medaka#5372 (json.parse overflows the interpreter's stack)
+test "parse reads a flat array of 8000 elements" =
+  expectOkThen
+    (j => expectAll [
+      expectEqual (Some 8000) (map arrayLength (asArray j)),
+      expectEqual (Some (JInt 1)) (at 7999 j),
+      expectEqual None (at 8000 j),
+    ])
+    (parse (flatArray 8000))
+
+test "parse reads a flat array of 100000 elements" =
+  expectOkThen
+    (j => expectAll [
+      expectEqual (Some 100000) (map arrayLength (asArray j)),
+      expectEqual (Some (JInt 7)) (at 99999 j),
+    ])
+    (parse (stringConcat ["[", join "," (replicate 99999 "1"), ",7]"]))
+
+test "parse reads an object of 4000 members" =
+  expectOkThen
+    (j => expectAll [
+      expectEqual (Some 4000) (map arrayLength (asObject j)),
+      expectEqual (Some (JInt 4000)) (get "k4000" j),
+      expectEqual (Some (JInt 1)) (get "k1" j),
+      expectEqual None (get "k4001" j),
+    ])
+    (parse (flatObject 4000))
+
+test "parse reads a string of 10002 characters" =
+  expectEqual
+    (Ok (JString (repeat 10002 "a")))
+    (parse (quoted (repeat 10002 "a")))
+
+test "parse reads a string of 200000 characters" =
+  expectEqual
+    (Ok (JString (repeat 200000 "a")))
+    (parse (quoted (repeat 200000 "a")))
+
+test "parse reads 30000 escapes in one string" = expectAll [
+  expectEqual
+    (Ok (JString (repeat 30000 "\n")))
+    (parse (quoted (repeat 30000 "\\n"))),
+  expectEqual
+    (Ok (JString (repeat 30000 "A")))
+    (parse (quoted (repeat 30000 "\\u0041"))),
+]
+
+test "parse skips 600000 spaces before a value" =
+  expectEqual (Ok (JInt 1)) (parse (stringConcat [repeat 600000 " ", "1"]))
+
+test "parse skips 300000 spaces on both sides of an element" =
+  expectEqual
+    (Ok (jArray [JInt 1]))
+    (parse (stringConcat ["[", repeat 300000 " ", "1", repeat 300000 " ", "]"]))
+
+test "parse reads a number of 100000 digits" = expectAll [
+  expectEqual (Err "invalid number") (parse (repeat 100000 "7")),
+  expectEqual
+    (Ok (jArray [JFloat 0.0, JInt 2]))
+    (parse (stringConcat ["[0.", repeat 100000 "0", "5,2]"])),
+]
+
+test "parseLines reads one line of 60000 characters" =
+  expectEqual
+    [Ok (JString (repeat 60000 "a"))]
+    (parseLines (quoted (repeat 60000 "a")))
+
+test "parseLines reads 30000 lines" =
+  let rows = parseLines (join "\n" (replicate 30000 "1"))
+  expectAll [
+    expectEqual 30000 (rowCount rows),
+    expectEqual (Ok (JInt 1)) (arrayGetUnsafe 29999 (arrayFromList rows)),
+  ]
+
+test "parseLines numbers the last of 30000 lines" =
+  let rows = parseLines (stringConcat [join "\n" (replicate 29999 "1"), "\nx"])
+  expectAll [
+    expectEqual 30000 (rowCount rows),
+    expectEqual
+      (Err "line 30000: unexpected character 'x'")
+      (arrayGetUnsafe 29999 (arrayFromList rows)),
+  ]
+
+test "parseLines skips 30000 blank lines and a blank line of 60000 spaces" = expectAll
+  [
+    expectEqual 0 (rowCount (parseLines (repeat 30000 "\n"))),
+    expectEqual 0 (rowCount (parseLines (repeat 60000 " "))),
+  ]
+
+test "stringify writes an array of 30000 elements and parse reads it back" =
+  let text = stringify (ones 30000)
+  expectAll [
+    expectEqual 60001 (stringLength text),
+    readsAs (ones 30000) (parse text),
+  ]
+
+test "stringify writes an object of 4000 members and parse reads it back" =
+  let text = stringify (keyed 4000)
+  expectAll [
+    expectEqualText "{\"k0\":0,\"k1\":1" (stringSlice 0 14 text),
+    readsAs (keyed 4000) (parse text),
+  ]
+
+test "stringify writes a string of 30000 characters" = expectAll [
+  expectEqual 30002 (stringLength (stringify (JString (repeat 30000 "a")))),
+  expectEqual 60002 (stringLength (stringify (JString (repeat 30000 "\n")))),
+  expectEqual
+    (Ok (JString (repeat 30000 "\n")))
+    (parse (stringify (JString (repeat 30000 "\n")))),
+]
+
+test "pretty writes an array of 30000 elements and parse reads it back" =
+  let text = pretty 2 (ones 30000)
+  expectAll [
+    expectEqual 150002 (stringLength text),
+    readsAs (ones 30000) (parse text),
+  ]
+
+test "pretty writes an object of 4000 members and parse reads it back" =
+  readsAs (keyed 4000) (parse (pretty 2 (keyed 4000)))
+
+test "stringifyLines writes 30000 values and parseLines reads them back" =
+  let text = stringifyLines (replicate 30000 (JInt 1))
+  expectAll [
+    expectEqual 60000 (stringLength text),
+    expectEqual 30000 (rowCount (parseLines text)),
+  ]
+
+test "get finds the last key of an object of 30000 members" = expectAll [
+  expectEqual (Some (JInt 29999)) (get "k29999" (keyed 30000)),
+  expectEqual None (get "k30000" (keyed 30000)),
+]
+
+test "equality compares arrays and objects of 30000 members" = expectAll [
+  expectEqual (ones 30000) (ones 30000),
+  expectNotEqual (ones 30000) (lastIsTwo 30000),
+  expectEqual (keyed 30000) (keyed 30000),
+  expectNotEqual (keyed 30000) (keyed 29999),
+]
+
+test "atPath reads index 29999 and refuses a step of 30000 digits" = expectAll [
+  expectEqual (Ok (JInt 1)) (atPath ["29999"] (ones 30000)),
+  expectErrContains
+    "invalid array index"
+    (atPath [repeat 30000 "0"] (ones 30000)),
+  expectErrContains
+    "invalid array index"
+    (atPath [stringConcat ["1", repeat 30000 "0"]] (ones 30000)),
+]
 # DESUGAR
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "atPath" false) (mem "asNumber" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asNumber" false) (mem "asObject" false) (mem "at" false) (mem "atPath" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "repeat" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualText" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualText" false) (mem "expectErrContains" false) (mem "expectNotEqual" false) (mem "expectOkThen" false))))
 (DTypeSig false "sample" (TyCon "Json"))
 (DFunDef false "sample" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "items")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 10))) (EApp (EVar "JInt") (ELit (LInt 20))) (EApp (EVar "JInt") (ELit (LInt 30)))))) (ETuple (ELit (LString "s")) (EApp (EVar "JString") (ELit (LString "x"))))))) (ETuple (ELit (LString "7")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "n")) (EVar "JNull")) (ETuple (ELit (LString "i")) (EApp (EVar "JInt") (ELit (LInt 1)))) (ETuple (ELit (LString "f")) (EApp (EVar "JFloat") (ELit (LFloat 1.5)))) (ETuple (ELit (LString "b")) (EApp (EVar "JBool") (EVar "False"))))))
 (DTypeSig false "pathErr" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
@@ -420,11 +611,51 @@ test "parseLines refuses only the line nested over 2048 deep" =
 (DTest false "parse counts depth along a path, not over siblings" (EApp (EVar "readsBack") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (ELit (LInt 5))) (EApp (EVar "nestedArrays") (ELit (LInt 2047))))) (ELit (LString "]"))))))
 (DTest false "parse returns the refusal for a value nested 100000 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "["))))))))
 (DTest false "parseLines refuses only the line nested over 2048 deep" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))) (EApp (EVar "Err") (ELit (LString "line 3: nesting deeper than 2048 levels"))) (EApp (EVar "Ok") (ELit (LString "[2]"))))) (EApp (EApp (EVar "map") (EApp (EVar "map") (EVar "stringify"))) (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "nestedArrays") (ELit (LInt 2048))) (ELit (LString "\n\n")) (EApp (EVar "nestedArrays") (ELit (LInt 2049))) (ELit (LString "\n[2]"))))))))
+(DTypeSig false "flatArray" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "flatArray" ((PVar "n")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "n")) (ELit (LString "1")))) (ELit (LString "]")))))
+(DTypeSig false "memberText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "memberText" ((PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\":")) (EApp (EVar "intToString") (EVar "i")))))
+(DTypeSig false "flatObject" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "flatObject" ((PVar "n")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "map") (EVar "memberText")) (ERangeList (ELit (LInt 1)) (EVar "n") true))) (ELit (LString "}")))))
+(DTypeSig false "quoted" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "quoted" ((PVar "body")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"")) (EVar "body") (ELit (LString "\"")))))
+(DTypeSig false "ones" (TyFun (TyCon "Int") (TyCon "Json")))
+(DFunDef false "ones" ((PVar "n")) (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam (PWild) (EApp (EVar "JInt") (ELit (LInt 1)))))))
+(DTypeSig false "keyed" (TyFun (TyCon "Int") (TyCon "Json")))
+(DFunDef false "keyed" ((PVar "n")) (EApp (EVar "JObject") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (ETuple (EApp (EVar "stringConcat") (EListLit (ELit (LString "k")) (EApp (EVar "intToString") (EVar "i")))) (EApp (EVar "JInt") (EVar "i")))))))
+(DTypeSig false "lastIsTwo" (TyFun (TyCon "Int") (TyCon "Json")))
+(DFunDef false "lastIsTwo" ((PVar "n")) (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EVar "JInt") (EIf (EBinOp "==" (EVar "i") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (ELit (LInt 2)) (ELit (LInt 1))))))))
+(DTypeSig false "readsAs" (TyFun (TyCon "Json") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")) (TyCon "Expectation"))))
+(DFunDef false "readsAs" ((PVar "want")) (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EVar "want")) (EVar "j")))))
+(DTypeSig false "rowCount" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))
+(DFunDef false "rowCount" ((PVar "rows")) (EApp (EVar "arrayLength") (EApp (EVar "arrayFromList") (EVar "rows"))))
+(DTest false "parse reads a flat array of 8000 elements" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 8000)))) (EApp (EApp (EVar "map") (EVar "arrayLength")) (EApp (EVar "asArray") (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "at") (ELit (LInt 7999))) (EVar "j"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "at") (ELit (LInt 8000))) (EVar "j"))))))) (EApp (EVar "parse") (EApp (EVar "flatArray") (ELit (LInt 8000))))))
+(DTest false "parse reads a flat array of 100000 elements" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 100000)))) (EApp (EApp (EVar "map") (EVar "arrayLength")) (EApp (EVar "asArray") (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 7))))) (EApp (EApp (EVar "at") (ELit (LInt 99999))) (EVar "j"))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (ELit (LInt 99999))) (ELit (LString "1")))) (ELit (LString ",7]")))))))
+(DTest false "parse reads an object of 4000 members" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 4000)))) (EApp (EApp (EVar "map") (EVar "arrayLength")) (EApp (EVar "asObject") (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 4000))))) (EApp (EApp (EVar "get") (ELit (LString "k4000"))) (EVar "j"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "get") (ELit (LString "k1"))) (EVar "j"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "get") (ELit (LString "k4001"))) (EVar "j"))))))) (EApp (EVar "parse") (EApp (EVar "flatObject") (ELit (LInt 4000))))))
+(DTest false "parse reads a string of 10002 characters" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 10002))) (ELit (LString "a")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 10002))) (ELit (LString "a")))))))
+(DTest false "parse reads a string of 200000 characters" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))))))
+(DTest false "parse reads 30000 escapes in one string" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\\n")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "A")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\\u0041")))))))))
+(DTest false "parse skips 600000 spaces before a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 600000))) (ELit (LString " "))) (ELit (LString "1")))))))
+(DTest false "parse skips 300000 spaces on both sides of an element" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "]")))))))
+(DTest false "parse reads a number of 100000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "invalid number")))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "7"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (ELit (LFloat 0.0))) (EApp (EVar "JInt") (ELit (LInt 2))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[0.")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "0"))) (ELit (LString "5,2]")))))))))
+(DTest false "parseLines reads one line of 60000 characters" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString "a"))))))) (EApp (EVar "parseLines") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString "a")))))))
+(DTest false "parseLines reads 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 30000))) (ELit (LString "1")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
+(DTest false "parseLines numbers the last of 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 29999))) (ELit (LString "1")))) (ELit (LString "\nx")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 30000: unexpected character 'x'")))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
+(DTest false "parseLines skips 30000 blank lines and a blank line of 60000 spaces" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString " ")))))))))
+(DTest false "stringify writes an array of 30000 elements and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringify") (EApp (EVar "ones") (ELit (LInt 30000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 60001))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "readsAs") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "parse") (EVar "text"))))))))
+(DTest false "stringify writes an object of 4000 members and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringify") (EApp (EVar "keyed") (ELit (LInt 4000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqualText") (ELit (LString "{\"k0\":0,\"k1\":1"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 14))) (EVar "text"))) (EApp (EApp (EVar "readsAs") (EApp (EVar "keyed") (ELit (LInt 4000)))) (EApp (EVar "parse") (EVar "text"))))))))
+(DTest false "stringify writes a string of 30000 characters" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30002))) (EApp (EVar "stringLength") (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "a"))))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 60002))) (EApp (EVar "stringLength") (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n"))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EVar "parse") (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n"))))))))))
+(DTest false "pretty writes an array of 30000 elements and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "ones") (ELit (LInt 30000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 150002))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "readsAs") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "parse") (EVar "text"))))))))
+(DTest false "pretty writes an object of 4000 members and parse reads it back" (EApp (EApp (EVar "readsAs") (EApp (EVar "keyed") (ELit (LInt 4000)))) (EApp (EVar "parse") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "keyed") (ELit (LInt 4000)))))))
+(DTest false "stringifyLines writes 30000 values and parseLines reads them back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringifyLines") (EApp (EApp (EVar "replicate") (ELit (LInt 30000))) (EApp (EVar "JInt") (ELit (LInt 1)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 60000))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EVar "text")))))))))
+(DTest false "get finds the last key of an object of 30000 members" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 29999))))) (EApp (EApp (EVar "get") (ELit (LString "k29999"))) (EApp (EVar "keyed") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "get") (ELit (LString "k30000"))) (EApp (EVar "keyed") (ELit (LInt 30000))))))))
+(DTest false "equality compares arrays and objects of 30000 members" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "lastIsTwo") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EVar "keyed") (ELit (LInt 29999)))))))
+(DTest false "atPath reads index 29999 and refuses a step of 30000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "atPath") (EListLit (ELit (LString "29999")))) (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid array index"))) (EApp (EApp (EVar "atPath") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "0"))))) (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid array index"))) (EApp (EApp (EVar "atPath") (EListLit (EApp (EVar "stringConcat") (EListLit (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "0"))))))) (EApp (EVar "ones") (ELit (LInt 30000))))))))
 # MARK
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "atPath" false) (mem "asNumber" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asNumber" false) (mem "asObject" false) (mem "at" false) (mem "atPath" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "repeat" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualText" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualText" false) (mem "expectErrContains" false) (mem "expectNotEqual" false) (mem "expectOkThen" false))))
 (DTypeSig false "sample" (TyCon "Json"))
 (DFunDef false "sample" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "items")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 10))) (EApp (EVar "JInt") (ELit (LInt 20))) (EApp (EVar "JInt") (ELit (LInt 30)))))) (ETuple (ELit (LString "s")) (EApp (EVar "JString") (ELit (LString "x"))))))) (ETuple (ELit (LString "7")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "n")) (EVar "JNull")) (ETuple (ELit (LString "i")) (EApp (EVar "JInt") (ELit (LInt 1)))) (ETuple (ELit (LString "f")) (EApp (EVar "JFloat") (ELit (LFloat 1.5)))) (ETuple (ELit (LString "b")) (EApp (EVar "JBool") (EVar "False"))))))
 (DTypeSig false "pathErr" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
@@ -487,3 +718,43 @@ test "parseLines refuses only the line nested over 2048 deep" =
 (DTest false "parse counts depth along a path, not over siblings" (EApp (EVar "readsBack") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (ELit (LInt 5))) (EApp (EVar "nestedArrays") (ELit (LInt 2047))))) (ELit (LString "]"))))))
 (DTest false "parse returns the refusal for a value nested 100000 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 100000))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "["))))))))
 (DTest false "parseLines refuses only the line nested over 2048 deep" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))) (EApp (EVar "Err") (ELit (LString "line 3: nesting deeper than 2048 levels"))) (EApp (EVar "Ok") (ELit (LString "[2]"))))) (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EVar "stringify"))) (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EVar "nestedArrays") (ELit (LInt 2048))) (ELit (LString "\n\n")) (EApp (EVar "nestedArrays") (ELit (LInt 2049))) (ELit (LString "\n[2]"))))))))
+(DTypeSig false "flatArray" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "flatArray" ((PVar "n")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "n")) (ELit (LString "1")))) (ELit (LString "]")))))
+(DTypeSig false "memberText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "memberText" ((PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\":")) (EApp (EVar "intToString") (EVar "i")))))
+(DTypeSig false "flatObject" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "flatObject" ((PVar "n")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EVar "memberText")) (ERangeList (ELit (LInt 1)) (EVar "n") true))) (ELit (LString "}")))))
+(DTypeSig false "quoted" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "quoted" ((PVar "body")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"")) (EVar "body") (ELit (LString "\"")))))
+(DTypeSig false "ones" (TyFun (TyCon "Int") (TyCon "Json")))
+(DFunDef false "ones" ((PVar "n")) (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam (PWild) (EApp (EVar "JInt") (ELit (LInt 1)))))))
+(DTypeSig false "keyed" (TyFun (TyCon "Int") (TyCon "Json")))
+(DFunDef false "keyed" ((PVar "n")) (EApp (EVar "JObject") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (ETuple (EApp (EVar "stringConcat") (EListLit (ELit (LString "k")) (EApp (EVar "intToString") (EVar "i")))) (EApp (EVar "JInt") (EVar "i")))))))
+(DTypeSig false "lastIsTwo" (TyFun (TyCon "Int") (TyCon "Json")))
+(DFunDef false "lastIsTwo" ((PVar "n")) (EApp (EVar "JArray") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EVar "JInt") (EIf (EBinOp "==" (EVar "i") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (ELit (LInt 2)) (ELit (LInt 1))))))))
+(DTypeSig false "readsAs" (TyFun (TyCon "Json") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")) (TyCon "Expectation"))))
+(DFunDef false "readsAs" ((PVar "want")) (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EVar "want")) (EVar "j")))))
+(DTypeSig false "rowCount" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))
+(DFunDef false "rowCount" ((PVar "rows")) (EApp (EVar "arrayLength") (EApp (EVar "arrayFromList") (EVar "rows"))))
+(DTest false "parse reads a flat array of 8000 elements" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 8000)))) (EApp (EApp (EMethodRef "map") (EVar "arrayLength")) (EApp (EVar "asArray") (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "at") (ELit (LInt 7999))) (EVar "j"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "at") (ELit (LInt 8000))) (EVar "j"))))))) (EApp (EVar "parse") (EApp (EVar "flatArray") (ELit (LInt 8000))))))
+(DTest false "parse reads a flat array of 100000 elements" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 100000)))) (EApp (EApp (EMethodRef "map") (EVar "arrayLength")) (EApp (EVar "asArray") (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 7))))) (EApp (EApp (EVar "at") (ELit (LInt 99999))) (EVar "j"))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (ELit (LInt 99999))) (ELit (LString "1")))) (ELit (LString ",7]")))))))
+(DTest false "parse reads an object of 4000 members" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 4000)))) (EApp (EApp (EMethodRef "map") (EVar "arrayLength")) (EApp (EVar "asObject") (EVar "j")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 4000))))) (EApp (EApp (EVar "get") (ELit (LString "k4000"))) (EVar "j"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "get") (ELit (LString "k1"))) (EVar "j"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "get") (ELit (LString "k4001"))) (EVar "j"))))))) (EApp (EVar "parse") (EApp (EVar "flatObject") (ELit (LInt 4000))))))
+(DTest false "parse reads a string of 10002 characters" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 10002))) (ELit (LString "a")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 10002))) (ELit (LString "a")))))))
+(DTest false "parse reads a string of 200000 characters" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))))))
+(DTest false "parse reads 30000 escapes in one string" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\\n")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "A")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\\u0041")))))))))
+(DTest false "parse skips 600000 spaces before a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 600000))) (ELit (LString " "))) (ELit (LString "1")))))))
+(DTest false "parse skips 300000 spaces on both sides of an element" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "]")))))))
+(DTest false "parse reads a number of 100000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "invalid number")))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "7"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (ELit (LFloat 0.0))) (EApp (EVar "JInt") (ELit (LInt 2))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[0.")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "0"))) (ELit (LString "5,2]")))))))))
+(DTest false "parseLines reads one line of 60000 characters" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString "a"))))))) (EApp (EVar "parseLines") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString "a")))))))
+(DTest false "parseLines reads 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 30000))) (ELit (LString "1")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
+(DTest false "parseLines numbers the last of 30000 lines" (EBlock (DoLet false false (PVar "rows") (EApp (EVar "parseLines") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "replicate") (ELit (LInt 29999))) (ELit (LString "1")))) (ELit (LString "\nx")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EVar "rows"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "line 30000: unexpected character 'x'")))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 29999))) (EApp (EVar "arrayFromList") (EVar "rows")))))))))
+(DTest false "parseLines skips 30000 blank lines and a blank line of 60000 spaces" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EApp (EApp (EVar "repeat") (ELit (LInt 60000))) (ELit (LString " ")))))))))
+(DTest false "stringify writes an array of 30000 elements and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringify") (EApp (EVar "ones") (ELit (LInt 30000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 60001))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "readsAs") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "parse") (EVar "text"))))))))
+(DTest false "stringify writes an object of 4000 members and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringify") (EApp (EVar "keyed") (ELit (LInt 4000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqualText") (ELit (LString "{\"k0\":0,\"k1\":1"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 14))) (EVar "text"))) (EApp (EApp (EVar "readsAs") (EApp (EVar "keyed") (ELit (LInt 4000)))) (EApp (EVar "parse") (EVar "text"))))))))
+(DTest false "stringify writes a string of 30000 characters" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 30002))) (EApp (EVar "stringLength") (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "a"))))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 60002))) (EApp (EVar "stringLength") (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n"))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EVar "parse") (EApp (EVar "stringify") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n"))))))))))
+(DTest false "pretty writes an array of 30000 elements and parse reads it back" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "ones") (ELit (LInt 30000))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 150002))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "readsAs") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "parse") (EVar "text"))))))))
+(DTest false "pretty writes an object of 4000 members and parse reads it back" (EApp (EApp (EVar "readsAs") (EApp (EVar "keyed") (ELit (LInt 4000)))) (EApp (EVar "parse") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EApp (EVar "keyed") (ELit (LInt 4000)))))))
+(DTest false "stringifyLines writes 30000 values and parseLines reads them back" (EBlock (DoLet false false (PVar "text") (EApp (EVar "stringifyLines") (EApp (EApp (EVar "replicate") (ELit (LInt 30000))) (EApp (EVar "JInt") (ELit (LInt 1)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 60000))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 30000))) (EApp (EVar "rowCount") (EApp (EVar "parseLines") (EVar "text")))))))))
+(DTest false "get finds the last key of an object of 30000 members" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 29999))))) (EApp (EApp (EVar "get") (ELit (LString "k29999"))) (EApp (EVar "keyed") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "get") (ELit (LString "k30000"))) (EApp (EVar "keyed") (ELit (LInt 30000))))))))
+(DTest false "equality compares arrays and objects of 30000 members" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "lastIsTwo") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EVar "keyed") (ELit (LInt 29999)))))))
+(DTest false "atPath reads index 29999 and refuses a step of 30000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "atPath") (EListLit (ELit (LString "29999")))) (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid array index"))) (EApp (EApp (EVar "atPath") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "0"))))) (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid array index"))) (EApp (EApp (EVar "atPath") (EListLit (EApp (EVar "stringConcat") (EListLit (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "0"))))))) (EApp (EVar "ones") (ELit (LInt 30000))))))))

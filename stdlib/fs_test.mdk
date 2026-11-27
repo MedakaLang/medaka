@@ -2,6 +2,7 @@
 
 import array as A
 import bytes as B
+import file as F
 import fs.{
   copyFile, copyTree, editFile, errCode, fixtureFilesIn, glob, isDir, isFile,
   mkdirAll, namePath, stat, walkDir, walkFiles, walkFilesSkipping
@@ -13,7 +14,7 @@ import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
   expectFalse, expectOkThen, fail, pass
 }
-import io.{runVerb}
+import io.{ownerOnlyMode, runVerb}
 import test_process.{scratchDir, withScratchDir}
 
 -- `readFile` refuses a file that is not UTF-8 rather than decoding it lossily,
@@ -853,3 +854,150 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
       after <- contents inside
       Ok (before, after)
     expectOkThen ((before, after) => expectEqual before after) outcome)
+
+-- A path holding a NUL is refused with `EINVAL` by every path-taking builtin,
+-- before any grant is judged and before any system call, so none of them acts
+-- on the prefix the system call would stop at.  The scratch directory holds a
+-- file `a` and a directory `d`; the paths below name them (or a name that must
+-- stay absent) followed by a NUL and more text.
+nulPath : String -> String -> String
+nulPath dir name = joinPath dir (name ++ "\0x")
+
+nulSetup : String -> <FileWrite> Result String Unit
+nulSetup dir = do
+  () <- writeFile (joinPath dir "a") "keep"
+  makeDir (joinPath dir "d")
+
+nulFixture : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nulFixture body = withScratchDir (dir => match nulSetup dir
+  Err e => fail "setup failed: \{e}"
+  Ok _ => body dir)
+
+-- Nothing the refused calls could have made exists, and `a` is as it was.
+nulUntouched : String -> <FileRead> Expectation
+nulUntouched dir = expectAll [
+  expectEqual (Ok "keep") (readFile (joinPath dir "a")),
+  expectEqual (Ok ["a", "d"]) (map sort (listDir dir)),
+]
+
+-- One refused call on `name`'s path, then the check that nothing it could have
+-- made exists.
+nulRefuses : (String -> <Exec, IO, FileRead, FileWrite> Result String a) ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nulRefuses call dir name = expectAll [
+  expectEqual "EINVAL" (codeOf (call (nulPath dir name))),
+  nulUntouched dir,
+]
+
+test "readFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses readFile dir "a")
+
+test "readFileBytes refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses readFileBytes dir "a")
+
+test "hashFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses hashFile dir "a")
+
+test "canonicalizePath refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses canonicalizePath dir "a")
+
+test "statFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses statFile dir "a")
+
+test "fileMode refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses fileMode dir "a")
+
+test "listDir refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses listDir dir "d")
+
+test "fsync refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses fsync dir "a")
+
+test "fileExists answers False for a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectFalse (fileExists (nulPath dir "a")),
+    expectFalse (fileExists (nulPath dir "d")),
+    nulUntouched dir,
+  ])
+
+test "writeFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (writeFile (nulPath dir "w") "v")),
+  expectEqual "EINVAL" (codeOf (writeFile (nulPath dir "a") "v")),
+  nulUntouched dir,
+])
+
+test "appendFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (appendFile (nulPath dir "w") "v")),
+  expectEqual "EINVAL" (codeOf (appendFile (nulPath dir "a") "v")),
+  nulUntouched dir,
+])
+
+test "appendFileExceptStdout refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (appendFileExceptStdout (nulPath dir "w") "v")),
+    nulUntouched dir,
+  ])
+
+test "writeFileBytes refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (writeFileBytes (nulPath dir "w") [|1, 2|])),
+    expectEqual "EINVAL" (codeOf (writeFileBytes (nulPath dir "a") [|1, 2|])),
+    nulUntouched dir,
+  ])
+
+test "writeFileMode refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (writeFileMode (nulPath dir "w") ownerOnlyMode "v")),
+    nulUntouched dir,
+  ])
+
+test "makeDir refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses makeDir dir "m")
+
+test "removeFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses removeFile dir "a")
+
+test "removeDir refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses removeDir dir "d")
+
+test "rename refuses a path holding a NUL, as source or as destination" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (rename (nulPath dir "a") (joinPath dir "c"))),
+    expectEqual "EINVAL" (codeOf (rename (joinPath dir "a") (nulPath dir "c"))),
+    nulUntouched dir,
+  ])
+
+-- The kind a stream opener's `FileError` carries, `"Ok"` for a success.
+openKind : Result F.FileError a -> String
+openKind (Ok _) = "Ok"
+openKind (Err e) = debug e.kind
+
+test "openReader refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "InvalidInput" (openKind (F.openReader (nulPath dir "a"))),
+  expectEqual "InvalidInput" (openKind (F.openReader (nulPath dir "w"))),
+  nulUntouched dir,
+])
+
+test "openWriter refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "InvalidInput" (openKind (F.openWriter (nulPath dir "w"))),
+  expectEqual "InvalidInput" (openKind (F.openWriter (nulPath dir "a"))),
+  nulUntouched dir,
+])
+
+test "copyFile refuses a path holding a NUL, as source or as destination" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (copyFile (nulPath dir "a") (joinPath dir "c"))),
+    expectEqual
+      "EINVAL"
+      (codeOf (copyFile (joinPath dir "a") (nulPath dir "w"))),
+    nulUntouched dir,
+  ])
