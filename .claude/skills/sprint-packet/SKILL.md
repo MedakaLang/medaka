@@ -212,7 +212,9 @@ author-side half of the `style-review` pass, and they front-load the findings
 that pass would otherwise raise a day later.
 
 1. **Which `stdlib/` or `compiler/support/` functions did you look for before
-   writing any new helper? Name them** — or say "no new helper written". (The
+   writing any new helper? Name them, and the file you edit and its siblings
+   (grep it for the verb you are about to define)** — or say "no new helper
+   written". (The
    reference is `docs/stdlib/index.md`, name-by-name; `rule-stdlib-reimpl` in
    `compiler/tools/lint.mdk` is a floor, not the check — it cannot see a
    renamed reimplementation.)
