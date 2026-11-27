@@ -23,7 +23,7 @@
 
 import support.cli_targets.{hostText}
 import string.{lines, stripPrefix, trim}
-import support.path.{dirOf}
+import support.path.{dirOf, canonicalOrSelf}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
 export
@@ -44,7 +44,7 @@ pinnedSet paths = omFromNames paths omEmpty
 export
 pinnedRefusal : String -> <IO> Option String
 pinnedRefusal target =
-  let canon = canonicalizePath target
+  let canon = canonicalOrSelf target
   if fileExists canon then
     refusalAbove target canon (parentDir canon)
   else

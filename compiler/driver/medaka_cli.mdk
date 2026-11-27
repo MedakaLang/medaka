@@ -81,7 +81,7 @@ import support.util.{
 import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
-import support.path.{baseOf, chopExt, dirOf, joinPath}
+import support.path.{baseOf, chopExt, dirOf, joinPath, canonicalOrSelf}
 import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
   perfEnabled,
@@ -3273,7 +3273,7 @@ runTestProjectCmd : List Engine ->
   Option Int ->
   <IO> Unit
 runTestProjectCmd engines cases filterOpt seedOpt =
-  let cwd = canonicalizePath "."
+  let cwd = canonicalOrSelf "."
   match findProjectRoot cwd
     None =>
       dieMsg
@@ -4096,7 +4096,7 @@ runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode jsonMode b
   -- The baseline keys on paths relative to the process's working directory (see
   -- lint_baseline.mdk's header), so the anchor is resolved once, here, and
   -- handed down alongside the parsed rows.
-  let cwd = canonicalizePath "."
+  let cwd = canonicalOrSelf "."
   let baseCtx = loadLintBaselineCtx cwd baselineArg
   let exempt = loadLintExempt cwd exemptArg
   let internalFlag = flag "--internal" a
@@ -4554,7 +4554,7 @@ replUsageLine = stringConcat [
 -- explicit/unknown arg needs handling before the loop starts.
 runReplCmd : List String -> <IO> Unit
 runReplCmd [] =
-  carryTargetProfile None (canonicalizePath "." ++ "/repl")
+  carryTargetProfile None (canonicalOrSelf "." ++ "/repl")
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")

@@ -43,7 +43,7 @@ import driver.loader.{
   moduleFileOf,
   readDeps,
 }
-import support.path.{dirOf, baseOf, joinPath}
+import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf}
 import path.{normalize}
 import fs.{mkdirAll}
 import io.{runCommandOk}
@@ -2965,11 +2965,11 @@ realAbsolute : String -> <IO> String
 realAbsolute tok =
   let norm = normalize tok
   if fileExists norm then
-    canonicalizePath norm
+    canonicalOrSelf norm
   else
     -- `dirOf "/x"` is "", which stands for the root.
     let dir = dirOf norm
-    childOf (canonicalizePath (if dir == "" then "/" else dir)) (baseOf norm)
+    childOf (canonicalOrSelf (if dir == "" then "/" else dir)) (baseOf norm)
 
 childOf : String -> String -> String
 childOf dir name = if dir == "/" then "/\{name}" else joinPath dir name
@@ -2985,7 +2985,7 @@ explainTargetIn root tok =
 explainTarget : String -> <IO> Result String String
 explainTarget tok =
   explainTargetIn
-    (canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
+    (canonicalOrSelf (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
     tok
 
 explainCmdBody : List String -> <IO> Unit
@@ -3203,7 +3203,7 @@ projectForRoot root xs0 dr = go xs0
   where
     go [] = None
     go (q :: qs) =
-      if canonicalizePath (joinPath root q) == canonicalizePath dr then
+      if canonicalOrSelf (joinPath root q) == canonicalOrSelf dr then
         Some q
       else
         go qs

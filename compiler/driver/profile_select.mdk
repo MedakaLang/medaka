@@ -6,7 +6,7 @@
 import support.cli_targets.{hostText}
 import toml.{parse as parseToml}
 import support.manifest.{targetProfile, statesTargetSection}
-import support.path.{dirOf}
+import support.path.{dirOf, canonicalOrSelf}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.loader.{findProjectRoot}
 
@@ -16,7 +16,7 @@ import driver.loader.{findProjectRoot}
 export
 manifestPathOf : String -> <IO> Option String
 manifestPathOf entry =
-  map (++ "/medaka.toml") (findProjectRoot (canonicalizePath (dirOf entry)))
+  map (++ "/medaka.toml") (findProjectRoot (canonicalOrSelf (dirOf entry)))
 
 -- The manifest's `[target] profile` for the project holding `entry`; `Err`
 -- when a manifest exists but its `[target]` cannot be read.  A manifest the

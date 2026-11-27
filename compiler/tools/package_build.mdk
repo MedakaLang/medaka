@@ -42,6 +42,7 @@ import ir.core_ir_lower.{
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
 import list.{indexed, last}
+import support.path.{canonicalOrSelf}
 import string.{join, startsWith, stripPrefix, toChars, isAlphaNum}
 
 -- The package's native module text, with its `mdk_pkg` record, and the interface
@@ -105,7 +106,7 @@ buildPackageAt : String ->
 buildPackageAt runtimeP coreP stdlibRoot = do
   rsrc <- mapErr hostText (readFile runtimeP)
   csrc <- mapErr hostText (readFile coreP)
-  let root = canonicalizePath stdlibRoot
+  let root = canonicalOrSelf stdlibRoot
   ids <- packageModules root
   let roots = [".", root]
   loaded <- mapErr

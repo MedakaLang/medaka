@@ -19,7 +19,7 @@ import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
   targetSearchRoots
 }
-import support.path.{joinPath, baseOf, dirOf}
+import support.path.{joinPath, baseOf, dirOf, canonicalOrSelf}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}
@@ -262,7 +262,7 @@ probeImportSpellings : String -> List PlanModule -> <IO> ImportSpellings
 probeImportSpellings target modules =
   let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
   let roots = targetSearchRoots stdlibDir target
-  let deps = readDeps (canonicalizePath (findProjectRootOrSelf (dirOf target)))
+  let deps = readDeps (canonicalOrSelf (findProjectRootOrSelf (dirOf target)))
   fold
     (spellings (PlanModule name _ _) =>
       if isPathKey name then

@@ -34,7 +34,7 @@
 -- in.  Faults are returned as data; the loader words them.
 
 import support.char.{isHexDigit}
-import support.path.{baseOf, cacheRootOf, dirOf}
+import support.path.{baseOf, cacheRootOf, dirOf, canonicalOrSelf}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -391,7 +391,7 @@ packageCacheRoot _ = do
   if startsWith "/" root then
     Some "\{root}/pkg"
   else
-    Some "\{canonicalizePath "."}/\{root}/pkg"
+    Some "\{canonicalOrSelf "."}/\{root}/pkg"
 
 -- A manifest line without its surrounding whitespace and its `#` comment.
 codeOf : String -> String
@@ -547,12 +547,12 @@ readFacts entry roots =
   let stdlib = lastRoot roots
   let entryDir = dirOf entry
   let rootDir = optionOr entryDir (findManifestDir entryDir)
-  let rootCanon = canonicalizePath rootDir
-  let cachePkg = map canonicalizePath (packageCacheRoot ())
+  let rootCanon = canonicalOrSelf rootDir
+  let cachePkg = map canonicalOrSelf (packageCacheRoot ())
   Facts {
     fRoots = roots,
     fStdlib = stdlib,
-    fCanon = omFromPairs (map (r => (r, canonicalizePath r)) roots) omEmpty,
+    fCanon = omFromPairs (map (r => (r, canonicalOrSelf r)) roots) omEmpty,
     fRootCanon = rootCanon,
     fCachePkg = cachePkg,
     fPackages =
@@ -609,7 +609,7 @@ lineFact cachePkg dir rootDir stdlib l =
       let onDisk = onDiskAt l.dlRoot
       LineFact {
         lfLine = l,
-        lfCanon = canonicalizePath l.dlRoot,
+        lfCanon = canonicalOrSelf l.dlRoot,
         lfPlaced = onDisk == ADirectory,
         lfOnDisk = onDisk,
         lfShadows = shadows,
