@@ -181,13 +181,17 @@ siteRootOf text = scanSiteRoot (readManifestText text)
 lintInternal : String -> Bool
 lintInternal text = scanLintInternal (readManifestText text)
 
--- One row: whether [text] grants `allow-internal`, or switches on lint's
--- internal scope.
-allowRow : String -> String -> Bool -> (String, Expectation)
-allowRow name text granted = (name, expectEqual granted (allowsInternal text))
+-- One row: whether [reader] says yes of [text].
+boolRow : (String -> Bool) -> String -> String -> Bool -> (String, Expectation)
+boolRow reader name text expected = (name, expectEqual expected (reader text))
 
+-- One row: whether [text] grants `allow-internal`.
+allowRow : String -> String -> Bool -> (String, Expectation)
+allowRow name text granted = boolRow allowsInternal name text granted
+
+-- One row: whether [text] switches on lint's internal scope.
 lintRow : String -> String -> Bool -> (String, Expectation)
-lintRow name text on = (name, expectEqual on (lintInternal text))
+lintRow name text on = boolRow lintInternal name text on
 
 -- The libraries of a manifest text, with the project root `r`.
 libsOf : String -> Result String (List (String, String))

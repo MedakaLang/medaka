@@ -101,7 +101,7 @@ test "a table header with a no-break space inside the brackets keeps it" =
   expectEqual (Ok (Toml [("a .k", TString "v")])) (parse "[a ]\nk = \"v\"\n")
 
 -- Each header spelling, including brackets inside brackets and empty names.
-test "each header spelling reads as before" = expectEach [
+test "the one header matcher reads every spelling" = expectEach [
   ("[a]", expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse "[a]\nk = 1")),
   ("[ a ]", expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse "[ a ]\nk = 1")),
   (

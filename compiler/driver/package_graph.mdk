@@ -53,7 +53,12 @@ import support.ordmap.{
 }
 import string as Str
 import support.manifest.{
-  ManifestLine(..), Opener, controlIn, readManifestAt, readManifestText
+  ManifestLine(..),
+  Opener,
+  controlIn,
+  readManifestAt,
+  readManifestText,
+  withoutBom,
 }
 import support.util.{joinWith, reverseL, splitNl, startsWith, sortUniqS}
 import toml.{TomlValue(..)}
@@ -161,19 +166,19 @@ public export data Unread = Unread {
 -- lint-disable-next-line rule-clone-type
 data Said = SaysDep DepLine | SaysUnread Unread
 
-depsOf : List Said -> List DepLine
-depsOf said = flatMap depOf said
+-- The dependency lines of [said] and its unread lines, each in order.
+partitionSaid : List Said -> (List DepLine, List Unread)
+partitionSaid [] = ([], [])
+partitionSaid ((SaysDep d) :: rest) =
+  let (deps, unread) = partitionSaid rest
+  (d :: deps, unread)
+partitionSaid ((SaysUnread u) :: rest) =
+  let (deps, unread) = partitionSaid rest
+  (deps, u :: unread)
 
-depOf : Said -> List DepLine
-depOf (SaysDep d) = [d]
-depOf (SaysUnread _) = []
-
-unreadOf : List Said -> List Unread
-unreadOf said = flatMap unreadIn said
-
-unreadIn : Said -> List Unread
-unreadIn (SaysUnread u) = [u]
-unreadIn (SaysDep _) = []
+-- The lines of [deps] for the dependency [key].
+depsNamed : String -> List DepLine -> List DepLine
+depsNamed key = filter (d => d.dlName == key)
 
 -- What the lines of `<dir>/medaka.toml` say, git sources placed under the
 -- package cache; nothing when there is no manifest.
@@ -185,7 +190,7 @@ readSaid dir = match readManifestAt dir
 -- The `[dependencies]` lines of `<dir>/medaka.toml`, or [] when there is none.
 export
 readDepLines : String -> <IO> List DepLine
-readDepLines dir = depsOf (readSaid dir)
+readDepLines dir = fst (partitionSaid (readSaid dir))
 
 -- The `name` of `<dir>/medaka.toml`'s `[package]` section, if it has one.
 export
@@ -193,11 +198,6 @@ readPackageName : String -> <IO> Option String
 readPackageName dir = do
   ls <- readManifestAt dir
   packageNameOf ls
-
--- A manifest's text without the byte order mark an editor may put first, which
--- the editor writes back.
-withoutBom : String -> String
-withoutBom src = optionOr src (Str.stripPrefix "﻿" src)
 
 -- The first `name` key of the `[package]` section whose value is a string.
 packageNameOf : List ManifestLine -> Option String
@@ -231,7 +231,7 @@ scanDeps cache dir ls = go "" ls
         said ++ go opened rest
       KeyLine n s key value text =>
         let said =
-          if s == "dependencies" then
+          if isDependenciesSection s then
             [
               depLine
                 n
@@ -247,9 +247,9 @@ scanDeps cache dir ls = go "" ls
       RefusedLine n text why opens =>
         let code = codeOf text
         let said =
-          if section == "dependencies" && not (Str.contains "=" code) then
+          if isDependenciesSection section && not (Str.contains "=" code) then
             [depLine n code code (BadSource NoEquals)]
-          else if section == "dependencies" then
+          else if isDependenciesSection section then
             let k = keyBeforeEq code
             [
               depLine
@@ -276,6 +276,11 @@ scanDeps cache dir ls = go "" ls
         [depLine n name (Str.trimAscii text) (BadSource OtherSpelling)]
       None => []
 
+-- Whether [section] is `[dependencies]`.
+export
+isDependenciesSection : String -> Bool
+isDependenciesSection section = section == "dependencies"
+
 -- The name of the table a header opens: its section, or for an element of an
 -- array of tables the section without the element's index.
 headerName : Bool -> String -> String
@@ -292,7 +297,7 @@ headerName True opened = match Str.lastIndexOf "." opened
 depsHeaderFault : Bool -> String -> Option (String, FormFault)
 depsHeaderFault isArray name
   | isArray = map (n => (n, OtherSpelling)) (depsKeyName name)
-  | name == "dependencies" = None
+  | isDependenciesSection name = None
   | otherwise = do
     rest <- Str.stripPrefix "dependencies" (squeezed name)
     if rest == "" then
@@ -379,8 +384,8 @@ editDependency text key value =
   let bom = optionOr "" (Str.stripSuffix body text)
   let read = readManifestText body
   let said = scanDeps None "." read
-  let deps = depsOf said
-  let mine = filter (d => d.dlName == key) deps
+  let (deps, _) = partitionSaid said
+  let mine = depsNamed key deps
   if refusesAny key said then
     Err ReaderFault
   else match mine
@@ -395,14 +400,15 @@ editDependency text key value =
 -- `refusesEdit`.
 refusesAny : String -> List Said -> Bool
 refusesAny key said =
-  not (isEmpty (unreadOf said)) || any (refusesEdit key) (depsOf said)
+  let (deps, unread) = partitionSaid said
+  not (isEmpty unread) || any (refusesEdit key) deps
 
 -- [edit] when the reader reads its text as one line for [key] holding [value]
 -- and refuses nothing an edit of [key] would refuse.
 readBack : String -> String -> DepEdit -> Result DepEditFault DepEdit
 readBack key value edit =
   let said = scanDeps None "." (readManifestText edit.deText)
-  let mine = filter (d => d.dlName == key) (depsOf said)
+  let mine = depsNamed key (fst (partitionSaid said))
   match mine
     [d] if isGoodSource d.dlSource
       && d.dlPath == value
@@ -529,7 +535,8 @@ lastDepsHeader : List ManifestLine -> Option Int
 lastDepsHeader ls = ls |> flatMap depsHeaderAt |> last
 
 depsHeaderAt : ManifestLine -> List Int
-depsHeaderAt (HeaderLine n "dependencies" False _) = [n]
+depsHeaderAt (HeaderLine n section False _)
+  | isDependenciesSection section = [n]
 depsHeaderAt _ = []
 
 -- The number of the first header of [ls] after line [h], if there is one.
@@ -880,6 +887,22 @@ public export data PackageError =
   | UnreadLine Unread
   deriving (Eq, Debug)
 
+-- The (manifest, line) of each line [err] is at.
+export
+faultSites : PackageError -> List (String, Int)
+faultSites (TwoRoots a b) = [siteOf a, siteOf b]
+faultSites (ShadowingName l _) = [siteOf l]
+faultSites (MissingDirectory l) = [siteOf l]
+faultSites (NotADirectory l) = [siteOf l]
+faultSites (BadForm l _) = [siteOf l]
+faultSites (NotFetched l) = [siteOf l]
+faultSites (NoCacheDirectory l) = [siteOf l]
+faultSites (LeavesEntry l _) = [siteOf l]
+faultSites (UnreadLine u) = [(u.urManifest, u.urLine)]
+
+siteOf : DepLine -> (String, Int)
+siteOf l = (l.dlManifest, l.dlLine)
+
 -- ── what the disk says ───────────────────────────────────────────────────────
 
 -- What is at a line's directory.
@@ -962,13 +985,13 @@ readPackages cachePkg rootDir stdlib pending0 seen0 unread0 = go pending0 seen0 
         go rest seen unread
       else
         let said = readSaid dir
-        let deps = depsOf said
+        let (deps, unreads) = partitionSaid said
         let roots = canonicalSet (map (l => l.dlRoot) deps ++ toList stdlib)
         let lines = map (lineFact cachePkg dir rootDir stdlib roots) deps
         go
           (lineTargets lines ++ rest)
           (omInsert c lines seen)
-          (omInsert c (unreadOf said) unread)
+          (omInsert c unreads unread)
 
 -- The canonical spellings of [dirs], as a set.
 canonicalSet : List String -> <IO> OrdMap Unit

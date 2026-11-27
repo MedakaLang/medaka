@@ -413,10 +413,10 @@ bracketed open close s
   | stringLength s <= stringLength open + stringLength close = None
   | startsWith open s && endsWith close s =
     Some
-      (trimAscii
-        (drop
-          (stringLength open)
-          (take (stringLength s - stringLength close) s)))
+      (s
+        |> take (stringLength s - stringLength close)
+        |> drop (stringLength open)
+        |> trimAscii)
   | otherwise = None
 
 -- Detect a section header and classify it, or return None.

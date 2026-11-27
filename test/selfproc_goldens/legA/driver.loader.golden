@@ -54,6 +54,7 @@ innerPackageOf : String -> Option (String, String) -> (String, String) -> Option
 isGitLine : DepLine -> Bool
 isImportSegment : String -> Bool
 isTestFile : String -> <IO> Bool
+isTrueKey : Option TomlValue -> Bool
 joinArrow : List String -> String
 joinSlash : List String -> String
 keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool

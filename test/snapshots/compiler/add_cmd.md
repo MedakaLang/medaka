@@ -1,5 +1,5 @@
 # META
-source_lines=559
+source_lines=543
 stages=DESUGAR,MARK
 # SOURCE
 {- add_cmd.mdk: `medaka add <url>[@<ref>]`, the one verb that writes a git
@@ -33,12 +33,11 @@ import driver.package_graph.{
   DepChange(..),
   DepEdit(..),
   DepEditFault(..),
-  DepLine(..),
   NewDep(..),
   PackageError(..),
-  Unread(..),
   allowedTransport,
   badValue,
+  faultSites,
   findManifestDir,
   isCommitId,
   isName,
@@ -470,22 +469,7 @@ rejects wasClean manifest n err =
 
 -- Whether [err] is at line [n] of [manifest].
 atLine : String -> Int -> PackageError -> Bool
-atLine manifest n err = any (== (manifest, n)) (sitesOf err)
-
--- The (manifest, line) of each line [err] is at.
-sitesOf : PackageError -> List (String, Int)
-sitesOf (TwoRoots a b) = [siteOf a, siteOf b]
-sitesOf (ShadowingName l _) = [siteOf l]
-sitesOf (MissingDirectory l) = [siteOf l]
-sitesOf (NotADirectory l) = [siteOf l]
-sitesOf (BadForm l _) = [siteOf l]
-sitesOf (NotFetched l) = [siteOf l]
-sitesOf (NoCacheDirectory l) = [siteOf l]
-sitesOf (LeavesEntry l _) = [siteOf l]
-sitesOf (UnreadLine u) = [(u.urManifest, u.urLine)]
-
-siteOf : DepLine -> (String, Int)
-siteOf l = (l.dlManifest, l.dlLine)
+atLine manifest n err = any (== (manifest, n)) (faultSites err)
 
 -- Put [before], the manifest as it was read, back over [edit]'s text, and say
 -- what the graph found.
@@ -564,7 +548,7 @@ syncDir dir = match fsync dir
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "DepLine" true) (mem "NewDep" true) (mem "PackageError" true) (mem "Unread" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "fetchEntry" false) (mem "isNotFetched" false) (mem "remoteRefs" false) (mem "runFetch" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
@@ -670,19 +654,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "rejects" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool"))))))
 (DFunDef false "rejects" ((PVar "wasClean") (PVar "manifest") (PVar "n") (PVar "err")) (EBinOp "||" (EApp (EApp (EApp (EVar "atLine") (EVar "manifest")) (EVar "n")) (EVar "err")) (EBinOp "&&" (EVar "wasClean") (EApp (EVar "not") (EApp (EVar "isNotFetched") (EVar "err"))))))
 (DTypeSig false "atLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool")))))
-(DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ETuple (EVar "manifest") (EVar "n"))))) (EApp (EVar "sitesOf") (EVar "err"))))
-(DTypeSig false "sitesOf" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "sitesOf" ((PCon "TwoRoots" (PVar "a") (PVar "b"))) (EListLit (EApp (EVar "siteOf") (EVar "a")) (EApp (EVar "siteOf") (EVar "b"))))
-(DFunDef false "sitesOf" ((PCon "ShadowingName" (PVar "l") PWild)) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "MissingDirectory" (PVar "l"))) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "NotADirectory" (PVar "l"))) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "BadForm" (PVar "l") PWild)) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "NotFetched" (PVar "l"))) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "NoCacheDirectory" (PVar "l"))) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "LeavesEntry" (PVar "l") PWild)) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "UnreadLine" (PVar "u"))) (EListLit (ETuple (EFieldAccess (EVar "u") "urManifest") (EFieldAccess (EVar "u") "urLine"))))
-(DTypeSig false "siteOf" (TyFun (TyCon "DepLine") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "siteOf" ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "dlManifest") (EFieldAccess (EVar "l") "dlLine")))
+(DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ETuple (EVar "manifest") (EVar "n"))))) (EApp (EVar "faultSites") (EVar "err"))))
 (DTypeSig false "takenBack" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "takenBack" ((PVar "file") (PVar "before") (PVar "edit") (PVar "e")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EVar "withoutNotFetched") (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "restored") (EVar "file")) (EVar "before")) (EVar "edit")))))
 (DTypeSig false "restored" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -708,7 +680,7 @@ syncDir dir = match fsync dir
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "DepLine" true) (mem "NewDep" true) (mem "PackageError" true) (mem "Unread" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "fetchEntry" false) (mem "isNotFetched" false) (mem "remoteRefs" false) (mem "runFetch" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
@@ -814,19 +786,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "rejects" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool"))))))
 (DFunDef false "rejects" ((PVar "wasClean") (PVar "manifest") (PVar "n") (PVar "err")) (EBinOp "||" (EApp (EApp (EApp (EVar "atLine") (EVar "manifest")) (EVar "n")) (EVar "err")) (EBinOp "&&" (EVar "wasClean") (EApp (EVar "not") (EApp (EVar "isNotFetched") (EVar "err"))))))
 (DTypeSig false "atLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool")))))
-(DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ETuple (EVar "manifest") (EVar "n"))))) (EApp (EVar "sitesOf") (EVar "err"))))
-(DTypeSig false "sitesOf" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))
-(DFunDef false "sitesOf" ((PCon "TwoRoots" (PVar "a") (PVar "b"))) (EListLit (EApp (EVar "siteOf") (EVar "a")) (EApp (EVar "siteOf") (EVar "b"))))
-(DFunDef false "sitesOf" ((PCon "ShadowingName" (PVar "l") PWild)) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "MissingDirectory" (PVar "l"))) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "NotADirectory" (PVar "l"))) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "BadForm" (PVar "l") PWild)) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "NotFetched" (PVar "l"))) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "NoCacheDirectory" (PVar "l"))) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "LeavesEntry" (PVar "l") PWild)) (EListLit (EApp (EVar "siteOf") (EVar "l"))))
-(DFunDef false "sitesOf" ((PCon "UnreadLine" (PVar "u"))) (EListLit (ETuple (EFieldAccess (EVar "u") "urManifest") (EFieldAccess (EVar "u") "urLine"))))
-(DTypeSig false "siteOf" (TyFun (TyCon "DepLine") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "siteOf" ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "dlManifest") (EFieldAccess (EVar "l") "dlLine")))
+(DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ETuple (EVar "manifest") (EVar "n"))))) (EApp (EVar "faultSites") (EVar "err"))))
 (DTypeSig false "takenBack" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "takenBack" ((PVar "file") (PVar "before") (PVar "edit") (PVar "e")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EVar "withoutNotFetched") (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "restored") (EVar "file")) (EVar "before")) (EVar "edit")))))
 (DTypeSig false "restored" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyEffect ("IO") None (TyCon "Unit"))))))
