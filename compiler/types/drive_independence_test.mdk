@@ -12,7 +12,7 @@ import types.tc_types.{ElabResult(..), GraphCtx(..), ModuleCtx(..)}
 import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkModulesPartialK, checkModulesChainReportForGraph,
-  checkModulesK, elaborateModulesWithReport, hadTypeErrors,
+  checkModules, elaborateModulesWithReport, hadTypeErrors,
   checkModulesPartialLast
 }
 import types.tc_solve_test_support.{matchWarningsNow}
@@ -100,7 +100,7 @@ partialWarns key ms =
 plainK : Option (Int, Int) -> List (String, String) -> Int
 plainK key ms =
   length
-    (checkModulesK
+    (checkModules
       defaultDriveInputs
       (resolveGraph
         { openWalk [] (prelude ()) | rwPreludeKey = key }

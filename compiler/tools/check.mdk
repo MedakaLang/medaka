@@ -29,12 +29,13 @@ import frontend.parser.{parse}
 import frontend.parse_cache.{parsePrelude}
 import frontend.desugar.{desugar}
 import list.{last}
-import support.util.{joinNl}
+import support.util.{joinNl, isNonEmptyL}
 import frontend.resolve.{
+  ResError,
   ResolvedProgram,
   openWalk,
   resolveFile,
-  resolvedErrorsByModule,
+  resolvedErrors,
   singleFileImportErrors,
   ppResError,
   importedCtorDeclsLast,
@@ -87,15 +88,10 @@ routeImportCheck : String ->
 routeImportCheck "" rsrc csrc runtimeP coreP raw desugared =
   let resolved =
     resolveFile (frontResolveWalk True [] [] rsrc csrc) "__user__" desugared
-  reportFor (resolveLines resolved) resolved runtimeP coreP raw
+  reportFor (resolvedErrors resolved) resolved runtimeP coreP raw
 routeImportCheck diags _ _ _ _ _ _ = diags
 
--- The errors resolve reported for the single file, one message per line.
-resolveLines : ResolvedProgram -> String
-resolveLines resolved =
-  joinNl (map ppResError (flatMap snd (resolvedErrorsByModule resolved)))
-
-reportFor : String ->
+reportFor : List ResError ->
   ResolvedProgram ->
   List Decl ->
   List Decl ->
@@ -106,9 +102,9 @@ reportFor : String ->
 -- them means exporting this module's report assembly to an entry that exists to
 -- reproduce its semantics exactly. Consolidate the two drivers or neither.
 -- lint-disable-next-line rule-duplicate-body
-reportFor "" resolved runtimeP coreP raw =
+reportFor [] resolved runtimeP coreP raw =
   cleanReport resolved runtimeP coreP raw
-reportFor resDiags _ _ _ _ = resDiags
+reportFor resErrs _ _ _ _ = joinNl (map ppResError resErrs)
 
 cleanReport : ResolvedProgram -> List Decl -> List Decl -> List Decl -> String
 cleanReport resolved runtimeP coreP raw =
@@ -152,9 +148,8 @@ checkHasErrors rsrc csrc tsrc =
     [] =>
       let resolved =
         resolveFile (openWalk runtimeP (desugar coreP)) "__user__" desugared
-      match resolveLines resolved
-        "" => checkOneErrorsWithRuntime defaultDriveInputs resolved
-        _ => True
+      isNonEmptyL (resolvedErrors resolved)
+        || checkOneErrorsWithRuntime defaultDriveInputs resolved
 
 -- ── multi-module `check` (DRIVER-COLLAPSE Phase 4, OPTION A) ───────────────
 -- The unified `medaka check` path for IMPORT-BEARING files.  The CLI loads the

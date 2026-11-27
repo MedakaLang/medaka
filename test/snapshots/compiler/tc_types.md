@@ -3319,7 +3319,7 @@ public export data ModuleSeed = ModuleSeed {
 }
 
 -- Shared preamble of the ONE graph driver (`driveGraphK`), and of the schemes-only
--- `checkModulesK` beside it: reset the cross-module accumulators, derive the graph
+-- `checkModules` beside it: reset the cross-module accumulators, derive the graph
 -- identity indexes and the declaration envelope, register abstract record types,
 -- compute the mark sets, and run the core pass.  `graphPreamble` below is the
 -- function; `checkModulesPreambleK` is its two-component projection.

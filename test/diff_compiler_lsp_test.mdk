@@ -2888,6 +2888,57 @@ main = pick 1 "x"
           ),
         ])
 
+-- A hover in a module that resolve accepts, over a dependency whose bare method
+-- resolve rejected: the importer's hover drives the dependency's tree too, so it
+-- must answer with the importer's own type and the server must exit 0.
+test "hover in a clean module over a resolve-rejected dependency answers and the server survives" = withScratchDir
+  (dir => match layOut dir [
+    ("medaka.toml", "[project]\nname = \"hoverimporter\"\n"),
+    (
+      "method.mdk",
+      """export interface AliasPick a where
+  pick : Int -> a -> Int
+impl AliasPick String where
+  pick n _ = n
+""",
+    ),
+    (
+      "dep.mdk",
+      """import method.{AliasPick}
+export h : Int -> Int
+h n = pick n "x"
+""",
+    ),
+    ("main.mdk", """import dep.{h}
+main : Int
+main = h 3
+u = h
+"""),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let main = stringConcat ["file://", dir, "/main.mdk"]
+      let (errors, out) = drive [
+        didOpenMsg main """import dep.{h}
+main : Int
+main = h 3
+u = h
+""",
+        rpc 2 "textDocument/hover" (posParams main 3 0),
+        rpc 3 "shutdown" (jObject []),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process exits 0, no panic", expectEqual [] errors),
+          (
+            "hover answers the importer's type",
+            expectEqual "u : Int -> Int" (hoverAnswer 2 objs),
+          ),
+          ("shutdown is answered", expectEqual (Some JNull) (resultTo 3 objs)),
+        ])
+
 test "project definition retains requested root across cache eviction" = withScratchDir
   (dir => match layOut dir [
     ("medaka.toml", "[project]\nname = \"capacity\"\n"),

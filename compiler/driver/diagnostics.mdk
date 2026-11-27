@@ -52,13 +52,13 @@ import frontend.resolve.{
   resErrorCode,
   resErrorDidYouMean,
   resErrorIsPrivateName,
-  resolveErrors,
+  resolvedModuleErrors,
   resolveFile,
   resolveGraph,
   resolveModuleIn,
   resolvedCore,
   resolvedErrorsByFile,
-  resolvedErrorsByModule,
+  resolvedErrors,
   resolvedExports,
   resolvedModules,
   resolvedPreludeKey,
@@ -899,8 +899,7 @@ analyzeSurface exportsFor modName driveName walk raw desugared =
   -- `raw`, not `desugared`.
   let deriveDiags = map deriveErrToDiag (checkDerives raw)
   let resolved = resolveFile walk driveName desugared
-  let resErrs =
-    hintResErrors exportsFor (flatMap snd (resolvedErrorsByModule resolved))
+  let resErrs = hintResErrors exportsFor (resolvedErrors resolved)
   let resDiags = map diagOfResError resErrs
   let guardDiags = map guardWarnToDiag guardWarns
   let shadowDiags = map (preludeShadowWarnToDiag modName) shadowWarns
@@ -1697,7 +1696,8 @@ projectEntrySchemes load =
 -- `projectEntrySchemes` handing back its drive's `PartialAnalysis`: every
 -- module's schemes, the prelude's, and the last-checked module's locals and seed.
 projectEntryAnalysis : ProjectLoad -> <IO> Option PartialAnalysis
-projectEntryAnalysis load = projectEntryAnalysisOr (_ => []) (_ => None) load
+projectEntryAnalysis load =
+  projectEntryAnalysisOr noStdlibExports (_ => None) load
 
 -- `projectEntryAnalysis` that first asks `kept` for an analysis of the graph it
 -- loaded, and drives only when `kept` has none.  The drive is handed the graph
@@ -1720,9 +1720,9 @@ projectEntryAnalysisOr exportsFor kept load =
       Some pa => Some pa
       None =>
         let sibling = siblingPairsOf roots mods
-        -- #2719 (a1): the walk's prelude key is the SAME one `analyzeProject`
-        -- mints, so hover/completion shares the process-wide prelude interface
-        -- instead of re-typechecking and re-solving runtime + core per request.
+        -- The walk's prelude key is the SAME one `analyzeProject` mints, so
+        -- hover/completion shares the process-wide prelude interface instead of
+        -- re-typechecking and re-solving runtime + core per request.
         let walk =
           frontResolveWalk True [] sibling load.plRuntimeSrc load.plCoreSrc
         let (_, resolved) =
@@ -1822,7 +1822,7 @@ resolvePass exportsFor walk subjectOf served known ids ((m@(mid, path, desugared
       served
   let (diags, resolved, ident) = servedPass resolveSlot graph ids m (_ =>
     let r = resolveModuleIn walk subject known mid desugared
-    (map diagOfResError (hintResErrors exportsFor (resolveErrors r)), r))
+    (map diagOfResError (hintResErrors exportsFor (resolvedModuleErrors r)), r))
   resolvePass
     exportsFor
     walk
@@ -1875,7 +1875,7 @@ typecheckPassReport steps inputs chainKey mods resolved buckets =
   let modPairs = resolvedModules resolved
   -- The graph analogue of a single file's `resolveClean` gate, per module: a
   -- module resolve rejected, or one importing such a module, is not typechecked
-  -- (a bare method name resolve left unbound would panic in `inferMethodAt`).
+  -- (its resolve errors already are the verdict, so a drive adds nothing).
   -- The blocked set is closed under importers, so what remains is closed under
   -- imports and still checks in dependency order.
   -- A rejected graph still records the interfaces and pass entries of the modules

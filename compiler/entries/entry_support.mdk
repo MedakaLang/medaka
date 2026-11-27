@@ -233,9 +233,9 @@ usageModules = "usage: <runtime.mdk> <core.mdk> <entry.mdk> [root ...]"
 -- + its transitive imports via the loader (dependency-first), desugars runtime +
 -- core + every loaded module, then calls `runEmit inputs resolved` over the graph
 -- as the child's front end resolved it (which owns elaboration/lowering/emission
--- and does its own IO).  Shared by the
--- LLVM/WasmGC multi-module emit drivers (llvm_bootstrap_lex_main,
--- llvm_emit_modules_main, wasm_emit_gaps_main, wasm_emit_modules_main).
+-- and does its own IO).  Shared by the LLVM/WasmGC multi-module emit drivers
+-- (llvm_bootstrap_lex_main, llvm_emit_modules_main, wasm_emit_gaps_main,
+-- wasm_emit_modules_main).
 export
 driveModules : (DriveInputs -> ResolvedProgram -> <IO> Unit) -> <IO> Unit
 driveModules runEmit = driveModulesLocated (ask _ _ _ modsD =>
@@ -702,10 +702,10 @@ data EmitKept = EmitKept {
 -- `runEmitWith` on the route `ask` names: one `frontEnd` run whose drive is the
 -- build's elaboration.  Off the `--json` route the graph was resolved before it
 -- reached here (by the gate, `frontGate`, or by the ungated run), so the front
--- end resolves nothing and drives that value (`ResolvedByGate`).  On it the front end resolves as `check --json`
--- does, its verdict is the envelope file's, and a clean one is written after the
--- emit returns, so the file holds a clean envelope only for a program that was
--- emitted.
+-- end resolves nothing and drives that value (`ResolvedByGate`).  On it the
+-- front end resolves as `check --json` does, its verdict is the envelope
+-- file's, and a clean one is written after the emit returns, so the file holds
+-- a clean envelope only for a program that was emitted.
 runEmitAsked : EmitAsk ->
   ManifestRequirement ->
   EntryKey ->

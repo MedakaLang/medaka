@@ -818,11 +818,11 @@ singleDoctestPhase phase =
 -- loaded, with [drive] as its typecheck, so resolve runs before any drive.  A
 -- graph resolve rejects is judged as `check --json` judges it: its resolve
 -- errors, then a check drive of the modules the rejection does not block
--- (`DriveUnblocked`).  [drive] never sees such a graph, because a tree drive
--- reaches inference on a method name resolve left unbound and panics there
--- (#1897).  An admitted graph is driven by [drive], and its per-module
--- diagnostics are bucketed by the fold `check` uses.  The elaboration is `None`
--- exactly when resolve rejected the graph, and the gate is then an error.
+-- (`DriveUnblocked`).  [drive] never sees such a graph, because its resolve
+-- errors already are the verdict and a drive would add nothing to them.  An
+-- admitted graph is driven by [drive], and its per-module diagnostics are
+-- bucketed by the fold `check` uses.  The elaboration is `None` exactly when
+-- resolve rejected the graph, and the gate is then an error.
 gatedDrive : List SiblingPair ->
   String ->
   String ->

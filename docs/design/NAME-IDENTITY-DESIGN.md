@@ -212,9 +212,9 @@ neither is one:
 
 ### 3.8 The type of the boundary
 
-Resolve's output is a value of a type only resolve can construct. `ResolvedModule` is one module's declarations, resolve errors and exports; `ResolvedProgram` is the prelude key, the runtime and core it resolved against, and the modules in dependency order. Both are `export data` in `compiler/frontend/resolve.mdk` and their constructors are private to it. The producers are `resolveFile`, `resolveGraph`, `resolveModuleIn` (the pass cache's one module), `assembleResolved` and `restrictResolved`; the readers are `resolvedModules`, `resolvedErrorsByModule`, `resolveErrors`, `resolvedExports` and `resolvedRejectedModules`.
+Resolve's output is a value of a type only resolve can construct. `ResolvedModule` is one module's declarations, resolve errors and exports; `ResolvedProgram` is the prelude key, the runtime and core it resolved against, and the modules in dependency order. Both are `export data` in `compiler/frontend/resolve.mdk` and their constructors are private to it. The producers are `resolveFile`, `resolveGraph`, `resolveModuleIn` (the pass cache's one module), `assembleResolved` and `restrictResolved`; the readers are `resolvedModules`, `resolvedErrorsByModule`, `resolvedModuleErrors`, `resolvedExports` and `resolvedRejectedModules`.
 
-Every typecheck drive in `compiler/types/typecheck.mdk` takes a `ResolvedProgram` (implemented by names-nm6). A front door that skips resolve has no input to give a drive, so it does not compile. #4956 (the resolve-less driver panics on an unbound method) and #3934 (`test --engines eval` resolves a user's `empty` to the prelude's) were possible because the drives took raw trees. A method nothing binds in a module resolve rejected is a `T-UNBOUND` diagnostic; a miss in a module resolve accepted still panics (#1897).
+Every typecheck drive in `compiler/types/typecheck.mdk` takes a `ResolvedProgram`. A front door that skips resolve has no input to give a drive, so it does not compile. #4956 (the resolve-less driver panics on an unbound method) and #3934 (`test --engines eval` resolves a user's `empty` to the prelude's) were possible because the drives took raw trees. A method nothing binds in a module resolve rejected is a `T-UNBOUND` diagnostic; a miss in a module resolve accepted still panics (#1897).
 
 ## 4. Where the answer lives: the measurement
 
@@ -302,7 +302,7 @@ see: they read `EVar` today and will read `ERef`.
 
 ### 5.3 Every front door
 
-Every door that reaches the typechecker, with the producer that makes the `ResolvedProgram` its drive takes (names-nm6). `frontResolveWalk` (`driver/diagnostics.mdk`) builds the walk; `openWalk` is the no-guard walk.
+Every door that reaches the typechecker, with the producer that makes the `ResolvedProgram` its drive takes. `frontResolveWalk` (`driver/diagnostics.mdk`) builds the walk; `openWalk` is the no-guard walk.
 
 | door | driver | resolve |
 |---|---|---|
@@ -322,7 +322,7 @@ Every door that reaches the typechecker, with the producer that makes the `Resol
 | the entries (`check_batch`, `profile_main`, the typed emit and probe drivers) | `compiler/entries/*` | a producer over `openWalk`, once per drive |
 | `entries/native_doctest_probe_main.mdk` | `runProbe` → `runNativeDoctests`, from raw `buildSynthResults` | none: it is not a door of `medaka test` and exists so `test/typecheck_compiler_source.sh` typechecks `tools.native_doctest`; the doctest verdict is `examplesResolved` and `singleExamplesResolved` |
 
-No door reaches a drive without a `ResolvedProgram`: the drives take one (§3.8), so a door with none calls a producer. What is open: the graph arm of `medaka test` resolves the shared dependency modules twice, the written graph in the gate and the injected graph in the examples (`test_bytebuilder.resolve` is 35: the parent's 22 is two graphs of 11, and the emitter child adds 13); one value for both needs a common-prefix producer in `resolve.mdk` and a `FrontPolicy` arm that takes a resolved written graph. Two more doors still resolve one tree twice in one process: `medaka test --engines eval stdlib/core.mdk` (`singlePairDrive` resolves the written prelude again against an empty prelude) and the playground's `doEmit` (it re-resolves the graph its analyze resolved, to keep the binder mint order). The ungated emitter child's resolve costs about 3% of the instructions of a native `medaka test` over `stdlib/string.mdk`, because its drive now reads its trees from the value. The question whether the ungated child should refuse a rejected program is open (MedakaLang/medaka#5263).
+No door reaches a drive without a `ResolvedProgram`: the drives take one (§3.8), so a door with none calls a producer. What is open: the graph arm of `medaka test` resolves the shared dependency modules twice, the written graph in the gate and the injected graph in the examples (the `test_bytebuilder.resolve` row of `test/arch_goldens/stage_counts.golden` counts it: the parent resolves the written graph and the injected graph, and the emitter child resolves its own); one value for both needs a common-prefix producer in `resolve.mdk` and a `FrontPolicy` arm that takes a resolved written graph. Two more doors still resolve one tree twice in one process: `medaka test --engines eval stdlib/core.mdk` (`singlePairDrive` resolves the written prelude again against an empty prelude) and the playground's `doEmit` (it re-resolves the graph its analyze resolved, to keep the binder mint order). The ungated emitter child's resolve costs about 3% of the instructions of a native `medaka test` over `stdlib/string.mdk`, because its drive now reads its trees from the value. The question whether the ungated child should refuse a rejected program is open (MedakaLang/medaka#5263).
 
 ## 6. The consumers
 

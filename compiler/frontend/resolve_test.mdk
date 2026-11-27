@@ -50,6 +50,7 @@ import frontend.resolve.{
   resolveProgram,
   resolvedErrorsByModule,
   resolvedModules,
+  resolvedRejectedModules,
   restrictResolved,
   openWalk,
   sugQueryOf,
@@ -1331,5 +1332,31 @@ test "a restriction keeps exactly the modules it names, in dependency order" =
       expectEqual
         [("a", 0), ("c", 0)]
         (map ((m, es) => (m, length es)) (resolvedErrorsByModule kept)),
+    ),
+  ]
+
+-- `a` has the one resolve error, `b` imports `a`, `c` imports only `b`, and `d`
+-- imports nothing: the rule rejects `a`, and every module that imports a
+-- rejected one directly (`b`) or through others (`c`), and nothing else.
+rejectionGraph : List (String, List Decl)
+rejectionGraph = [
+  ("a", desugar (parse "export\nav : Int\nav = missing\n")),
+  ("b", desugar (parse "import a.{av}\n\nexport\nbv : Int\nbv = av\n")),
+  ("c", desugar (parse "import b.{bv}\n\ncv : Int\ncv = bv\n")),
+  ("d", desugar (parse "dv : Int\ndv = 3\n")),
+]
+
+test "the rejected set is each module with an error and each importer of one, transitively" =
+  let resolved = resolveGraph (openWalk [] []) rejectionGraph
+  expectEach [
+    (
+      "only a carries a resolve error",
+      expectEqual
+        [("a", 1), ("b", 0), ("c", 0), ("d", 0)]
+        (map ((m, es) => (m, length es)) (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "a, b and c are rejected and d is not",
+      expectEqual ["a", "b", "c"] (sort (resolvedRejectedModules resolved)),
     ),
   ]

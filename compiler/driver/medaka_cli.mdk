@@ -1130,8 +1130,6 @@ checkRoute inputs typesMode allowInternal trusted roots rsrc csrc tsrc target mo
   match program
     FrontFile (_, _, decls) =>
       checkFileReport typesMode rsrc csrc tsrc target decls front
-    FrontNamedFile _ _ (_, _, decls) =>
-      checkFileReport typesMode rsrc csrc tsrc target decls front
     FrontGraph mods modPairs =>
       checkProjectReport
         rsrc
@@ -3050,9 +3048,9 @@ runRunCmd argv =
 -- eval unless the drive's report carries a checked program (`trChecked`).  A
 -- type error makes evalModulesOutputRunFacts miscompile (the G1 bug), so we never
 -- reach it.  Resolve-phase errors (e.g. PrivateNameAccess) ride a SEPARATE
--- channel the report does not cover, so resolveModulesErrorsByFile is
--- consulted FIRST (mirroring `check`/`build`) and run aborts with the same
--- humane diagnostic before elaborate/eval.
+-- channel the report does not cover, so the resolve errors are consulted
+-- FIRST (mirroring `check`/`build`) and run aborts with the same humane
+-- diagnostic before elaborate/eval.
 
 desugarPair : (String, List Decl) -> (String, List Decl)
 desugarPair (mid, p) = (mid, desugarIn mid p)

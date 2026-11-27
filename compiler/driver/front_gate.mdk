@@ -22,7 +22,7 @@ import frontend.resolve.{
   resolveFile,
   resolveGraph,
   resolvedErrorsByFile,
-  resolvedErrorsByModule,
+  resolvedErrors,
 }
 import driver.diagnostics.{
   CheckJson(..),
@@ -236,10 +236,7 @@ resolveRefusal : String ->
   <IO> Option String
 resolveRefusal stdlibDir entry [(_, _, raw)] resolved =
   let errs =
-    surfaceErrors
-      (cliStdlibExports stdlibDir)
-      raw
-      (flatMap snd (resolvedErrorsByModule resolved))
+    surfaceErrors (cliStdlibExports stdlibDir) raw (resolvedErrors resolved)
   match errs
     [] => None
     _ =>

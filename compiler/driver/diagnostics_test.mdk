@@ -26,8 +26,8 @@ import driver.diagnostics.{
   frontResolveWalk
 }
 import frontend.resolve.{
-  ResolvedModule, ResolveWalk, assembleResolved, ppResError, resolveErrors,
-  resolveModuleIn, resolvedExports, resolvedModules
+  ResolvedModule, ResolveWalk, assembleResolved, ppResError,
+  resolvedModuleErrors, resolveModuleIn, resolvedExports, resolvedModules
 }
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
@@ -566,7 +566,7 @@ resolvedView walk m = (
   map
     ((mid, decls) => (mid, programToSexp decls))
     (resolvedModules (assembleResolved walk [m])),
-  map ppResError (resolveErrors m),
+  map ppResError (resolvedModuleErrors m),
   map exportsView (resolvedExports m),
 )
 

@@ -3189,7 +3189,8 @@ resolveProgramG2 : List String ->
   List Decl ->
   List ResError
 resolveProgramG2 internalGuard runtimeDecls preludeDecls prog =
-  resolveErrors (fileModule internalGuard runtimeDecls preludeDecls "" prog)
+  resolvedModuleErrors
+    (fileModule internalGuard runtimeDecls preludeDecls "" prog)
 
 -- The single-file resolve of [prog] as the module [name].  A single file builds
 -- no exports: nothing after it reads them.
@@ -4821,34 +4822,12 @@ resolveModulesToLines runtimeDecls preludeDecls mods =
       (resolveModulesErrors runtimeDecls preludeDecls omEmpty mods))
 
 -- Rendering lives at ONE place, `driver.diagnostics.ppResolveErrorsByFile`, which
--- walks the pairs `resolveModulesErrorsByFile` below hands it and formats each
+-- walks the pairs `resolvedErrorsByFile` hands it and formats each
 -- `ResError` through `diagOfResError` + `ppDiagCliLines`.  It cannot live HERE:
 -- the caret block needs the module's SOURCE TEXT (resolve is pure, and the
 -- loader drops source after parsing), and `diagnostics.mdk` imports THIS module,
 -- so the dependency only runs one way.  The per-module ATTRIBUTION is owned here:
--- see `resolveModulesErrorsByFile`.
-
--- Attributes each module's resolve errors to that module's OWN file, looked up
--- in `modPaths` (a modId → real file path assoc the loader carries), and stops
--- one step short of rendering.  `check` (#41), `run` and `build` (#186/#1360)
--- all gate on this seam.  Fixes the multi-module misattribution where an
--- IMPORTED module's error printed the ENTRY file's path (#41): the multi-module
--- `parseLocated` Locs carry `file == ""`, so a single shared fallback file sent
--- EVERY module's errors to the entry.  Pairing each error with its module's path
--- fixes the attribution at the render boundary — resolve is re-run per module
--- here anyway (to thread exports), so it is the natural place to do it.
---
--- 🚨 A modId absent from `modPaths` degrades to `""` (which renders as
--- `<unknown location>`), NEVER to another module's file.  That degradation is
--- the whole point of #41/#186/#1360 and must not be "improved" into a
--- single-`target` fallback.
-export
-resolveModulesErrorsByFile : List (String, String) ->
-  ResolveWalk ->
-  List (String, List Decl) ->
-  List (String, List ResError)
-resolveModulesErrorsByFile modPaths walk mods =
-  resolvedErrorsByFile modPaths (resolveGraph walk mods)
+-- see `resolvedErrorsByFile`.
 
 fileOfModuleErrors : List (String, String) ->
   (String, List ResError) ->
@@ -4982,6 +4961,11 @@ resolvedModules : ResolvedProgram -> List (String, List Decl)
 resolvedModules (ResolvedProgram _ _ _ mods) =
   map (m => (resolvedModuleId m, resolvedDecls m)) mods
 
+-- The errors of every module, dependency-first, flattened.
+export
+resolvedErrors : ResolvedProgram -> List ResError
+resolvedErrors r = flatMap snd (resolvedErrorsByModule r)
+
 -- Each module's id and errors, dependency-first.
 export
 resolvedErrorsByModule : ResolvedProgram -> List (String, List ResError)
@@ -4995,22 +4979,32 @@ resolvedErrorsByModule (ResolvedProgram _ _ _ mods) = map moduleErrorPair mods
 -- defect and stays a panic.
 export
 resolvedRejectedModules : ResolvedProgram -> List String
-resolvedRejectedModules (ResolvedProgram _ _ _ mods) = go [] mods
+resolvedRejectedModules (ResolvedProgram _ _ _ mods) = go [] omEmpty mods
   where
-    go acc [] = acc
-    go acc (m :: rest) =
-      if rejected acc m then
-        go (resolvedModuleId m :: acc) rest
+    go acc _ [] = acc
+    go acc seen (m :: rest) =
+      if rejected seen m then
+        go
+          (resolvedModuleId m :: acc)
+          (omInsert (resolvedModuleId m) () seen)
+          rest
       else
-        go acc rest
-    rejected acc m =
-      isNonEmptyL (resolveErrors m)
+        go acc seen rest
+    rejected seen m =
+      isNonEmptyL (resolvedModuleErrors m)
         || anyList
-          (p => contains (useModId p) acc)
+          (p => omHasKey (useModId p) seen)
           (usePathsOf (resolvedDecls m))
 
--- Each module's errors against its own file in [modPaths] (see
--- `resolveModulesErrorsByFile`).
+-- Each module's errors against that module's OWN file, looked up in [modPaths]
+-- (a modId -> real file path assoc the loader carries); it stops one step short
+-- of rendering.  `check` (#41), `run` and `build` (#186/#1360) all gate on this
+-- seam.  The multi-module `parseLocated` Locs carry `file == ""`, so a single
+-- shared fallback file would send EVERY module's errors to the entry; pairing
+-- each error with its module's path fixes the attribution at the render
+-- boundary.  A modId absent from `modPaths` degrades to `""` (which renders as
+-- `<unknown location>`), never to another module's file: that must not be
+-- "improved" into a single-`target` fallback.
 export
 resolvedErrorsByFile : List (String, String) ->
   ResolvedProgram ->
@@ -5019,7 +5013,7 @@ resolvedErrorsByFile modPaths r =
   map (fileOfModuleErrors modPaths) (resolvedErrorsByModule r)
 
 moduleErrorPair : ResolvedModule -> (String, List ResError)
-moduleErrorPair m = (resolvedModuleId m, resolveErrors m)
+moduleErrorPair m = (resolvedModuleId m, resolvedModuleErrors m)
 
 resolvedModuleId : ResolvedModule -> String
 resolvedModuleId (ResolvedModule mid _ _ _) = mid
@@ -5028,8 +5022,8 @@ resolvedDecls : ResolvedModule -> List Decl
 resolvedDecls (ResolvedModule _ prog _ _) = prog
 
 export
-resolveErrors : ResolvedModule -> List ResError
-resolveErrors (ResolvedModule _ _ errs _) = errs
+resolvedModuleErrors : ResolvedModule -> List ResError
+resolvedModuleErrors (ResolvedModule _ _ errs _) = errs
 
 export
 resolvedExports : ResolvedModule -> Option ModuleExports

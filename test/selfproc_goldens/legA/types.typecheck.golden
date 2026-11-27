@@ -19,6 +19,7 @@ buildDispositions : GraphCtx -> DeclEnvs -> DispositionTable
 captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
 chainArgs : DriveInputs -> Bool -> String -> List (Option String) -> ResolvedProgram -> DriveArgs
 chainFullKey : Int -> Int -> String -> String
+chainKeyed : String -> List (Option String) -> Option (Int, Int) -> Option (String, List (Option String))
 checkCoreMemoized : ModuleCtx -> Option (Int, Int) -> List Decl -> List Decl -> List (String, Scheme) -> (ModuleBindings, List (String, PubScheme), ModuleCtx)
 checkModules : DriveInputs -> ResolvedProgram -> List (String, List (String, PubScheme))
 checkModulesAllLines : DriveInputs -> ResolvedProgram -> String
@@ -35,7 +36,6 @@ checkModulesEntryFullSplitK : DriveInputs -> Bool -> Option (Int, Int) -> Resolv
 checkModulesEntryHasErrors : DriveInputs -> ResolvedProgram -> Bool
 checkModulesEntryLines : DriveInputs -> ResolvedProgram -> String
 checkModulesEntryReportOut : DriveInputs -> ResolvedProgram -> (String, DriveOutputs)
-checkModulesK : DriveInputs -> ResolvedProgram -> List (String, List (String, PubScheme))
 checkModulesPartialK : DriveInputs -> ResolvedProgram -> PartialAnalysis
 checkModulesPartialLast : DriveInputs -> ResolvedProgram -> (PartialAnalysis, ModuleCtx)
 checkModulesPreambleK : DriveInputs -> Option (Int, Int) -> List Decl -> List Decl -> List (String, List Decl) -> (List (String, Scheme), ModuleBindings, ModuleCtx)
@@ -143,10 +143,12 @@ seedContext : ModuleCtx -> Map String (List VecObl) -> String -> List VecObl
 serveOps : ServeOps
 setDictEligible : GraphCtx -> List String -> Unit
 setMainSchemeIfEntry : GraphCtx -> ModulePlace -> List (String, PubScheme) -> Unit
+stampedGraph : DriveInputs -> ResolvedProgram -> (List Decl, List (String, List Decl))
 suppliedBy : Option String -> (String, a) -> (String, (Option String, a))
 synthesizedAdmissions : List (String, List String) -> List Decl -> List (String, String)
 tcConfigOf : List (String, Param) -> DriveInputs -> TcConfig
 treeArmElab : DriveInputs -> List Decl -> Option PreludeElab
 treeArmHit : DriveInputs -> List Decl -> GraphCtx -> Option (PreludeElab, PreludeInterface)
 typeErrorLines : List String -> List String
+withRejected : DriveInputs -> ResolvedProgram -> DriveInputs
 workModules : FoldPlan a b -> Option (ModuleServe a) -> (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) -> OracleAcc -> List Decl -> List (String, a) -> ModuleCtx -> List (String, List Decl) -> (List (String, a), Option (ModuleServe a), ModuleCtx)

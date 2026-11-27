@@ -26,10 +26,11 @@ import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.resolve.{
+  ResError,
   ResolvedProgram,
   openWalk,
   resolveFile,
-  resolvedErrorsByModule,
+  resolvedErrors,
   ppResError,
 }
 import driver.diagnostics.{checkedGuardLines}
@@ -57,14 +58,9 @@ runCheckCached runtimeP coreP tsrc =
   let desugared = desugar raw
   let resolved =
     resolveFile (openWalk runtimeP (desugar coreP)) "__user__" desugared
-  reportFor
-    (joinNl (map ppResError (flatMap snd (resolvedErrorsByModule resolved))))
-    resolved
-    runtimeP
-    coreP
-    raw
+  reportFor (resolvedErrors resolved) resolved runtimeP coreP raw
 
-reportFor : String ->
+reportFor : List ResError ->
   ResolvedProgram ->
   List Decl ->
   List Decl ->
@@ -76,9 +72,9 @@ reportFor : String ->
 -- entry exists to reproduce EXACTLY, whose divergence hazard the file header
 -- above records. Consolidate the two drivers or neither.
 -- lint-disable-next-line rule-duplicate-body
-reportFor "" resolved runtimeP coreP raw =
+reportFor [] resolved runtimeP coreP raw =
   cleanReport resolved runtimeP coreP raw
-reportFor resDiags _ _ _ _ = resDiags
+reportFor resErrs _ _ _ _ = joinNl (map ppResError resErrs)
 
 cleanReport : ResolvedProgram -> List Decl -> List Decl -> List Decl -> String
 cleanReport resolved runtimeP coreP raw =

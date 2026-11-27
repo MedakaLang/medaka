@@ -3,8 +3,7 @@ checkModulesReport : String -> List (String, (List (String, PubScheme), List TcD
 cleanReport : ResolvedProgram -> List Decl -> List Decl -> List Decl -> String
 entryExhaust : List Decl -> List Decl -> List SiblingPair -> List (String, List Decl) -> String
 joinNonEmpty : String -> String -> String
-reportFor : String -> ResolvedProgram -> List Decl -> List Decl -> List Decl -> String
-resolveLines : ResolvedProgram -> String
+reportFor : List ResError -> ResolvedProgram -> List Decl -> List Decl -> List Decl -> String
 routeImportCheck : String -> String -> String -> List Decl -> List Decl -> List Decl -> List Decl -> String
 runCheck : String -> String -> String -> String
 runCheckFromDecls : String -> String -> List Decl -> String

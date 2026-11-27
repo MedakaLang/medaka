@@ -33,9 +33,7 @@ import frontend.parser.{
   parseResult, ParseError, parseErrorLine, parseErrorCol, parseErrorMessage
 }
 import frontend.desugar.{desugar}
-import frontend.resolve.{
-  openWalk, resolveFile, resolvedErrorsByModule, ppResError
-}
+import frontend.resolve.{openWalk, resolveFile, resolvedErrors, ppResError}
 import types.repr.{Mono(..), ppScheme, Scheme(..), normalize}
 import types.typecheck.{
   driveInputsFor, elaborateModulesWithSchemes, pubSchemes, tcMsg
@@ -249,7 +247,7 @@ runPipeline combined =
   let preludeDecls = !preludeDeclsRef
   let resolved =
     resolveFile (openWalk runtimeDecls preludeDecls) "__repl__" combined
-  let resErrs = flatMap snd (resolvedErrorsByModule resolved)
+  let resErrs = resolvedErrors resolved
   match resErrs
     e :: _ => (map ppResError resErrs, [], [])
     [] =>

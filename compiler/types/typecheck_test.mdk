@@ -4961,7 +4961,7 @@ seedCoreDecls _ =
         "area s = match s", "  Circle => 1", "  Square => 2"
       ]))
 
--- The record `checkModulesK`'s fold hands its first user module, whose oracle and
+-- The record `checkModules`'s fold hands its first user module, whose oracle and
 -- warnings `cmCheckWorker` seeds that module with (`checkRunResidue`).  With no
 -- user module, `checkModulesPartialLast` (the same preamble and fold) returns it.
 firstModuleSeed : Unit -> (List String, Bool)

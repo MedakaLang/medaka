@@ -230,7 +230,11 @@ decodable encoding, in the backend. This is A4 applied to names; the contract is
   give a local occurrence no identity. Core IR's `CVar` does not distinguish a local from
   a global, so the mangler, five optimiser passes, both evaluators, the VM and both
   backends each keep a scope of spellings. Thirty-seven modules outside `frontend/` match
-  on an import declaration. Every front door reaches a typecheck drive through a `ResolvedProgram` (names-nm6): the drives take one, so a door with no resolve has no input to give it; `docs/design/NAME-IDENTITY-DESIGN.md` §5.3 lists each door and the producer it calls.
+  on an import declaration.
+  Every front door reaches a typecheck drive through a `ResolvedProgram`: the drives
+  take one, so a door with no resolve has no input to give it;
+  `docs/design/NAME-IDENTITY-DESIGN.md` §5.3 lists each door and the producer it
+  calls.
 - *Check:* the three censuses of #5258 (generated names a user can spell, readers of
   import declarations outside `frontend/`, functions that cut or compare a spelling),
   pinned and falling; the resolved-tree validator on every verb (milestone
