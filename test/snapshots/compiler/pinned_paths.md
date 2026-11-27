@@ -27,7 +27,7 @@ stages=DESUGAR,MARK
 
 import support.cli_targets.{hostText}
 import string.{lines, stripPrefix, trim}
-import support.path.{dirOf}
+import support.path.{dirOf, canonicalOrSelf}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
 export
@@ -48,7 +48,7 @@ pinnedSet paths = omFromNames paths omEmpty
 export
 pinnedRefusal : String -> <IO> Option String
 pinnedRefusal target =
-  let canon = canonicalizePath target
+  let canon = canonicalOrSelf target
   if fileExists canon then
     refusalAbove target canon (parentDir canon)
   else
@@ -121,7 +121,7 @@ unresolvedMessage target =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DTypeSig true "pinnedListPath" (TyCon "String"))
 (DFunDef false "pinnedListPath" () (ELit (LString "test/pinned_paths.txt")))
@@ -130,7 +130,7 @@ unresolvedMessage target =
 (DTypeSig false "pinnedSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "pinnedSet" ((PVar "paths")) (EApp (EApp (EVar "omFromNames") (EVar "paths")) (EVar "omEmpty")))
 (DTypeSig true "pinnedRefusal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "pinnedRefusal" ((PVar "target")) (EBlock (DoLet false false (PVar "canon") (EApp (EVar "canonicalizePath") (EVar "target"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "canon")) (EApp (EApp (EApp (EVar "refusalAbove") (EVar "target")) (EVar "canon")) (EApp (EVar "parentDir") (EVar "canon"))) (EApp (EVar "Some") (EApp (EVar "unresolvedMessage") (EVar "target")))))))
+(DFunDef false "pinnedRefusal" ((PVar "target")) (EBlock (DoLet false false (PVar "canon") (EApp (EVar "canonicalOrSelf") (EVar "target"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "canon")) (EApp (EApp (EApp (EVar "refusalAbove") (EVar "target")) (EVar "canon")) (EApp (EVar "parentDir") (EVar "canon"))) (EApp (EVar "Some") (EApp (EVar "unresolvedMessage") (EVar "target")))))))
 (DTypeSig false "refusalAbove" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "refusalAbove" ((PVar "target") (PVar "canon") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "dir")) (EMatch (EApp (EApp (EApp (EVar "refusalAt") (EVar "target")) (EVar "canon")) (EVar "dir")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EVar "None") (EApp (EVar "go") (EApp (EVar "parentDir") (EVar "dir"))))))))) (EApp (EVar "go") (EVar "start"))))
 (DTypeSig false "refusalAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
@@ -155,7 +155,7 @@ unresolvedMessage target =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DTypeSig true "pinnedListPath" (TyCon "String"))
 (DFunDef false "pinnedListPath" () (ELit (LString "test/pinned_paths.txt")))
@@ -164,7 +164,7 @@ unresolvedMessage target =
 (DTypeSig false "pinnedSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "pinnedSet" ((PVar "paths")) (EApp (EApp (EVar "omFromNames") (EVar "paths")) (EVar "omEmpty")))
 (DTypeSig true "pinnedRefusal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "pinnedRefusal" ((PVar "target")) (EBlock (DoLet false false (PVar "canon") (EApp (EVar "canonicalizePath") (EVar "target"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "canon")) (EApp (EApp (EApp (EVar "refusalAbove") (EVar "target")) (EVar "canon")) (EApp (EVar "parentDir") (EVar "canon"))) (EApp (EVar "Some") (EApp (EVar "unresolvedMessage") (EVar "target")))))))
+(DFunDef false "pinnedRefusal" ((PVar "target")) (EBlock (DoLet false false (PVar "canon") (EApp (EVar "canonicalOrSelf") (EVar "target"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "canon")) (EApp (EApp (EApp (EVar "refusalAbove") (EVar "target")) (EVar "canon")) (EApp (EVar "parentDir") (EVar "canon"))) (EApp (EVar "Some") (EApp (EVar "unresolvedMessage") (EVar "target")))))))
 (DTypeSig false "refusalAbove" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "refusalAbove" ((PVar "target") (PVar "canon") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "dir")) (EMatch (EApp (EApp (EApp (EVar "refusalAt") (EVar "target")) (EVar "canon")) (EVar "dir")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EVar "None") (EApp (EVar "go") (EApp (EVar "parentDir") (EVar "dir"))))))))) (EApp (EVar "go") (EVar "start"))))
 (DTypeSig false "refusalAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))

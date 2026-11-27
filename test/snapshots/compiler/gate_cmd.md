@@ -47,7 +47,7 @@ import driver.loader.{
   moduleFileOf,
   readDeps,
 }
-import support.path.{dirOf, baseOf, joinPath}
+import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf}
 import path.{normalize}
 import fs.{mkdirAll}
 import io.{runCommandOk}
@@ -2969,11 +2969,11 @@ realAbsolute : String -> <IO> String
 realAbsolute tok =
   let norm = normalize tok
   if fileExists norm then
-    canonicalizePath norm
+    canonicalOrSelf norm
   else
     -- `dirOf "/x"` is "", which stands for the root.
     let dir = dirOf norm
-    childOf (canonicalizePath (if dir == "" then "/" else dir)) (baseOf norm)
+    childOf (canonicalOrSelf (if dir == "" then "/" else dir)) (baseOf norm)
 
 childOf : String -> String -> String
 childOf dir name = if dir == "/" then "/\{name}" else joinPath dir name
@@ -2989,7 +2989,7 @@ explainTargetIn root tok =
 explainTarget : String -> <IO> Result String String
 explainTarget tok =
   explainTargetIn
-    (canonicalizePath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
+    (canonicalOrSelf (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
     tok
 
 explainCmdBody : List String -> <IO> Unit
@@ -3207,7 +3207,7 @@ projectForRoot root xs0 dr = go xs0
   where
     go [] = None
     go (q :: qs) =
-      if canonicalizePath (joinPath root q) == canonicalizePath dr then
+      if canonicalOrSelf (joinPath root q) == canonicalOrSelf dr then
         Some q
       else
         go qs
@@ -3845,7 +3845,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false) (mem "parse" false "parseJson") (mem "get" false "jsonGet") (mem "asInt" false "jsonAsInt"))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "envOr" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "moduleFileOf" false) (mem "readDeps" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("path") ((mem "normalize" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
@@ -4440,13 +4440,13 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig true "explainRelative" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "explainRelative" ((PVar "root") (PVar "canon")) (EBlock (DoLet false false (PVar "prefix") (EIf (EBinOp "==" (EVar "root") (ELit (LString "/"))) (ELit (LString "/")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))))) (DoExpr (EIf (EBinOp "==" (EVar "canon") (EVar "root")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate explain: ")) (EApp (EVar "$core.display") (EVar "canon"))) (ELit (LString " is the repo root itself, not a path in it")))) (EApp (EApp (EVar "toResult") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate explain: ")) (EApp (EVar "$core.display") (EVar "canon"))) (ELit (LString " is outside the repo root "))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "")))) (EApp (EApp (EVar "stripPrefix") (EVar "prefix")) (EVar "canon")))))))
 (DTypeSig false "realAbsolute" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "realAbsolute" ((PVar "tok")) (EBlock (DoLet false false (PVar "norm") (EApp (EVar "normalize") (EVar "tok"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "norm")) (EApp (EVar "canonicalizePath") (EVar "norm")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "norm"))) (DoExpr (EApp (EApp (EVar "childOf") (EApp (EVar "canonicalizePath") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "/")) (EVar "dir")))) (EApp (EVar "baseOf") (EVar "norm")))))))))
+(DFunDef false "realAbsolute" ((PVar "tok")) (EBlock (DoLet false false (PVar "norm") (EApp (EVar "normalize") (EVar "tok"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "norm")) (EApp (EVar "canonicalOrSelf") (EVar "norm")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "norm"))) (DoExpr (EApp (EApp (EVar "childOf") (EApp (EVar "canonicalOrSelf") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "/")) (EVar "dir")))) (EApp (EVar "baseOf") (EVar "norm")))))))))
 (DTypeSig false "childOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "childOf" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (EBinOp "++" (ELit (LString "/")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))))
 (DTypeSig true "explainTargetIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "explainTargetIn" ((PVar "root") (PVar "tok")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "tok")) (EApp (EApp (EVar "explainRelative") (EVar "root")) (EApp (EVar "realAbsolute") (EVar "tok"))) (EApp (EVar "Ok") (EVar "tok"))))
 (DTypeSig false "explainTarget" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "explainTarget" ((PVar "tok")) (EApp (EApp (EVar "explainTargetIn") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (EVar "tok")))
+(DFunDef false "explainTarget" ((PVar "tok")) (EApp (EApp (EVar "explainTargetIn") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (EVar "tok")))
 (DTypeSig false "explainCmdBody" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "explainCmdBody" ((PVar "argv")) (EMatch (EApp (EVar "parseExplainArgs") (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "emit") (EApp (EVar "Err") (EVar "m")))) (arm (PCon "Ok" (PVar "a")) () (EMatch (EFieldAccess (EVar "a") "path") (arm (PCon "None") () (EApp (EVar "emit") (EApp (EVar "Err") (ELit (LString "usage: medaka gate explain <path> [--prose] [--registry <path>]"))))) (arm (PCon "Some" (PVar "raw")) () (EMatch (EApp (EVar "explainTarget") (EVar "raw")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "emit") (EApp (EVar "Err") (EVar "m")))) (arm (PCon "Ok" (PVar "tok")) () (EIf (EFieldAccess (EVar "a") "prose") (EApp (EVar "putStr") (EApp (EVar "proseVerdict") (EVar "tok"))) (EBlock (DoLet false false (PVar "path") (EApp (EVar "registryPath") (EFieldAccess (EVar "a") "registry"))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "emit") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate explain: cannot read registry: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "m")))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "parseRegistry") (EVar "src")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "emit") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate explain: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "gates")) () (EApp (EVar "putStr") (EApp (EApp (EVar "explainOutput") (EVar "tok")) (EVar "gates")))))))))))))))))
 (DTypeSig false "compilerProject" (TyCon "String"))
@@ -4478,7 +4478,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "corpusProjectEdges" (PWild (PList)) (EListLit))
 (DFunDef false "corpusProjectEdges" ((PVar "univ") (PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "cs") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "contains") (EVar "c")) (EVar "univ")))) (EFieldAccess (EVar "g") "corpus"))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "corpusProjectEdges") (EVar "univ")) (EVar "gs"))) (DoExpr (EIf (EApp (EVar "isEmptyStrs") (EVar "cs")) (EVar "rest") (EBinOp "::" (ETuple (EFieldAccess (EVar "g") "project") (EVar "cs")) (EVar "rest"))))))
 (DTypeSig false "projectForRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "projectForRoot" ((PVar "root") (PVar "xs0") (PVar "dr")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "q") (PVar "qs"))) (EIf (EBinOp "==" (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "q"))) (EApp (EVar "canonicalizePath") (EVar "dr"))) (EApp (EVar "Some") (EVar "q")) (EApp (EVar "go") (EVar "qs")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "projectForRoot" ((PVar "root") (PVar "xs0") (PVar "dr")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "q") (PVar "qs"))) (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "q"))) (EApp (EVar "canonicalOrSelf") (EVar "dr"))) (EApp (EVar "Some") (EVar "q")) (EApp (EVar "go") (EVar "qs")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "depRootsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "depRootsOf" ((PList)) (EListLit))
 (DFunDef false "depRootsOf" ((PCons (PTuple PWild (PVar "r")) (PVar "rest"))) (EBinOp "::" (EVar "r") (EApp (EVar "depRootsOf") (EVar "rest"))))
@@ -4619,7 +4619,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false) (mem "parse" false "parseJson") (mem "get" false "jsonGet") (mem "asInt" false "jsonAsInt"))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "envOr" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "moduleFileOf" false) (mem "readDeps" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("path") ((mem "normalize" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
@@ -5214,13 +5214,13 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig true "explainRelative" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "explainRelative" ((PVar "root") (PVar "canon")) (EBlock (DoLet false false (PVar "prefix") (EIf (EBinOp "==" (EVar "root") (ELit (LString "/"))) (ELit (LString "/")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))))) (DoExpr (EIf (EBinOp "==" (EVar "canon") (EVar "root")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate explain: ")) (EApp (EVar "$core.display") (EVar "canon"))) (ELit (LString " is the repo root itself, not a path in it")))) (EApp (EApp (EVar "toResult") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate explain: ")) (EApp (EVar "$core.display") (EVar "canon"))) (ELit (LString " is outside the repo root "))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "")))) (EApp (EApp (EVar "stripPrefix") (EVar "prefix")) (EVar "canon")))))))
 (DTypeSig false "realAbsolute" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "realAbsolute" ((PVar "tok")) (EBlock (DoLet false false (PVar "norm") (EApp (EVar "normalize") (EVar "tok"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "norm")) (EApp (EVar "canonicalizePath") (EVar "norm")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "norm"))) (DoExpr (EApp (EApp (EVar "childOf") (EApp (EVar "canonicalizePath") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "/")) (EVar "dir")))) (EApp (EVar "baseOf") (EVar "norm")))))))))
+(DFunDef false "realAbsolute" ((PVar "tok")) (EBlock (DoLet false false (PVar "norm") (EApp (EVar "normalize") (EVar "tok"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "norm")) (EApp (EVar "canonicalOrSelf") (EVar "norm")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "norm"))) (DoExpr (EApp (EApp (EVar "childOf") (EApp (EVar "canonicalOrSelf") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "/")) (EVar "dir")))) (EApp (EVar "baseOf") (EVar "norm")))))))))
 (DTypeSig false "childOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "childOf" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (EBinOp "++" (ELit (LString "/")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "name"))))
 (DTypeSig true "explainTargetIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "explainTargetIn" ((PVar "root") (PVar "tok")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "tok")) (EApp (EApp (EVar "explainRelative") (EVar "root")) (EApp (EVar "realAbsolute") (EVar "tok"))) (EApp (EVar "Ok") (EVar "tok"))))
 (DTypeSig false "explainTarget" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "explainTarget" ((PVar "tok")) (EApp (EApp (EVar "explainTargetIn") (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (EVar "tok")))
+(DFunDef false "explainTarget" ((PVar "tok")) (EApp (EApp (EVar "explainTargetIn") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))) (EVar "tok")))
 (DTypeSig false "explainCmdBody" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "explainCmdBody" ((PVar "argv")) (EMatch (EApp (EVar "parseExplainArgs") (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "emit") (EApp (EVar "Err") (EVar "m")))) (arm (PCon "Ok" (PVar "a")) () (EMatch (EFieldAccess (EVar "a") "path") (arm (PCon "None") () (EApp (EVar "emit") (EApp (EVar "Err") (ELit (LString "usage: medaka gate explain <path> [--prose] [--registry <path>]"))))) (arm (PCon "Some" (PVar "raw")) () (EMatch (EApp (EVar "explainTarget") (EVar "raw")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "emit") (EApp (EVar "Err") (EVar "m")))) (arm (PCon "Ok" (PVar "tok")) () (EIf (EFieldAccess (EVar "a") "prose") (EApp (EVar "putStr") (EApp (EVar "proseVerdict") (EVar "tok"))) (EBlock (DoLet false false (PVar "path") (EApp (EVar "registryPath") (EFieldAccess (EVar "a") "registry"))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "emit") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate explain: cannot read registry: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "m")))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "parseRegistry") (EVar "src")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "emit") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate explain: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "gates")) () (EApp (EVar "putStr") (EApp (EApp (EVar "explainOutput") (EVar "tok")) (EVar "gates")))))))))))))))))
 (DTypeSig false "compilerProject" (TyCon "String"))
@@ -5252,7 +5252,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "corpusProjectEdges" (PWild (PList)) (EListLit))
 (DFunDef false "corpusProjectEdges" ((PVar "univ") (PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "cs") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "contains") (EVar "c")) (EVar "univ")))) (EFieldAccess (EVar "g") "corpus"))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "corpusProjectEdges") (EVar "univ")) (EVar "gs"))) (DoExpr (EIf (EApp (EVar "isEmptyStrs") (EVar "cs")) (EVar "rest") (EBinOp "::" (ETuple (EFieldAccess (EVar "g") "project") (EVar "cs")) (EVar "rest"))))))
 (DTypeSig false "projectForRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "projectForRoot" ((PVar "root") (PVar "xs0") (PVar "dr")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "q") (PVar "qs"))) (EIf (EBinOp "==" (EApp (EVar "canonicalizePath") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "q"))) (EApp (EVar "canonicalizePath") (EVar "dr"))) (EApp (EVar "Some") (EVar "q")) (EApp (EVar "go") (EVar "qs")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "projectForRoot" ((PVar "root") (PVar "xs0") (PVar "dr")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "q") (PVar "qs"))) (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "q"))) (EApp (EVar "canonicalOrSelf") (EVar "dr"))) (EApp (EVar "Some") (EVar "q")) (EApp (EVar "go") (EVar "qs")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "depRootsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "depRootsOf" ((PList)) (EListLit))
 (DFunDef false "depRootsOf" ((PCons (PTuple PWild (PVar "r")) (PVar "rest"))) (EBinOp "::" (EVar "r") (EApp (EVar "depRootsOf") (EVar "rest"))))

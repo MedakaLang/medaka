@@ -22,7 +22,7 @@ import driver.package_graph.{
 }
 import list.{partition, zip}
 import string.{trimAscii}
-import support.path.{baseOf, dirOf}
+import support.path.{baseOf, dirOf, canonicalOrSelf}
 
 -- Fetch every git entry the project of [target] needs, [stdlibDir] being the
 -- stdlib root the project is judged against.  [target] is a file or directory
@@ -44,7 +44,7 @@ fetchProject stdlibDir target = match statFile target
   Ok (_, isDir, _, _) =>
     let entry =
       if isDir then
-        "\{canonicalizePath target}/medaka.toml"
+        "\{canonicalOrSelf target}/medaka.toml"
       else
         inRealDir target
     rounds entry (targetSearchRoots stdlibDir entry)
@@ -54,7 +54,7 @@ fetchProject stdlibDir target = match statFile target
 -- of the directory it is written in, as `check` looks.
 inRealDir : String -> <IO> String
 inRealDir target =
-  let dir = canonicalizePath (if dirOf target == "" then "/" else dirOf target)
+  let dir = canonicalOrSelf (if dirOf target == "" then "/" else dirOf target)
   if dir == "/" then "/\{baseOf target}" else "\{dir}/\{baseOf target}"
 
 -- Read the graph, fetch what it lacks, and read it again until it lacks
