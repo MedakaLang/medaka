@@ -354,6 +354,18 @@ and `medaka run main.mdk` prints `app-private`. The key in the line is the packa
 `[package] name`, which is also the key `medaka add` writes, so the line the message
 suggests and the line `add` would write are the same.
 
+Not every package name can be a key. A name such as `my-app` is not one import segment,
+`let` is a reserved word, `2d` starts with a digit, and `list` is a module of the
+stdlib, so a dependency under that key would be refused. For such a package the message
+leaves the key to you:
+
+```
+error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. Declare it under a key of your choice: `<key> = "./inner"` under `[dependencies]` in ./medaka.toml, then write `import <key>.x`.
+```
+
+Declaring `myapp = "./inner"` and writing `import myapp.x` loads the program. The key
+is the name imports use, so the package's own name need not be it.
+
 A declared package has one spelling of its imports. A different project, also named
 `app`, declares `gamma = "./vendor/gamma"` for a package that lives in its own
 directory `vendor/gamma`. `import gamma.core` reads that package's `core` module, and
@@ -372,7 +384,15 @@ error: main.mdk:1:0: import `vendor.gamma.core` in main.mdk: ./vendor/gamma/core
 Writing `import gamma.core` instead loads the program. The same rule applies inside a
 dependency: a package nested in a dependency's directory is not that dependency's, and
 the fault is reported in the dependency's file, with the line to add to the dependency's
-manifest.
+manifest. A dependency directory that has no `medaka.toml` is a package too: the fault
+names it by its directory, and the remedy creates its manifest, `medaka.toml` holding
+`[dependencies]` and the line.
+
+The package of a file is judged by where the file really is, as well as by how the
+import spells it. A symbolic link in your project that leads into another package's
+directory gives the same fault, in the same words, as spelling the directory out; a
+link to a directory that lies in no package keeps its spelling, and the file is read as
+the spelling says.
 
 Because a package inside the project is a dependency like any other, a key may be the
 name of the directory the package is in, which is the layout a workspace uses. With

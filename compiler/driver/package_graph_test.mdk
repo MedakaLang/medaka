@@ -532,6 +532,39 @@ test "a file reached through a link is judged by its real path" = withScratchDir
         ),
       ])
 
+-- The context records the real path of each root it names, as the load spells
+-- it, and a dependency reached through a link still resolves under the
+-- spelling of its root.
+test "a context records the canonical directory of each root it names" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [("real/m.mdk", ""), ("app/main.mdk", "")],
+      linkAt dir "lnk" "real",
+    ]
+    let ctx = declaredContext [("d", "\{dir}/lnk")] ["\{dir}/app", "stdlib"]
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "the link's root",
+          expectEqual
+            (Some (canonicalizePath "\{dir}/real"))
+            (omLookup "\{dir}/lnk" ctx.pcCanon),
+        ),
+        (
+          "a root of the entry's package",
+          expectEqual
+            (Some (canonicalizePath "\{dir}/app"))
+            (omLookup "\{dir}/app" ctx.pcCanon),
+        ),
+        (
+          "an import under the dependency",
+          expectEqual
+            (Found "\{dir}/lnk/m.mdk" "\{dir}/lnk")
+            (resolveImport ctx "d.m"),
+        ),
+      ])
+
 -- ── names that shadow a top-level entry ──────────────────────────────────────
 
 -- `alpha` declares `util`, a directory of the root package `app`.

@@ -981,6 +981,7 @@ lineTargets (lf :: rest) =
 -- stdlib.  A directory of the declaring or the root package that is a package
 -- root (`packageRootAt` over [roots]) is another package, not one of theirs,
 -- so an import cannot reach it by its name and it shadows nothing.
+export
 shadowedBy : OrdMap Unit ->
   String ->
   String ->
@@ -1369,12 +1370,15 @@ canonOf g root = optionOr root (omLookup root g.pgCanon)
 -- each dependency name of the load, a line that declares it.  `pcEntry` holds
 -- the canonical roots of the entry's package and `pcBounds` those of the
 -- load's other packages, which bound every package's files (`boundaryBelow`).
+-- `pcCanon` maps a root as the load spells it to its canonical directory, so
+-- that judging an import canonicalizes the file and not its root again.
 export data PackageCtx = PackageCtx {
   pcRoots : List String,
   pcNames : OrdMap String,
   pcDeclarers : OrdMap DepLine,
   pcEntry : OrdMap Unit,
   pcBounds : OrdMap Unit,
+  pcCanon : OrdMap String,
 }
 
 -- The context of the package that owns [root], the root a module was found
@@ -1394,6 +1398,7 @@ contextOf g root =
     pcDeclarers = g.pgDeclarers,
     pcEntry = g.pgEntryCanon,
     pcBounds = g.pgPackageRoots,
+    pcCanon = g.pgCanon,
   }
   if omHasKey c g.pgEntryCanon then
     { entryCtx | pcRoots = ownRootFirst root g.pgRoots }
@@ -1408,6 +1413,15 @@ contextOf g root =
       pcNames = names,
     }
     None => entryCtx
+
+-- The names [ctx]'s package declares, each with the directory its effective
+-- line names.
+export
+declaredNamesOf : PackageCtx -> List (String, String)
+declaredNamesOf ctx =
+  map
+    (name => (name, optionOr "" (omLookup name ctx.pcNames)))
+    (omKeys ctx.pcNames)
 
 -- [root] ahead of [roots], unless it already leads them.  Its later place in
 -- [roots] is kept, because a module id is measured from the last root that
@@ -1426,6 +1440,10 @@ declaredContext deps roots = PackageCtx {
   pcDeclarers = omEmpty,
   pcEntry = canonicalSet (entryRoots roots),
   pcBounds = canonicalSet (map snd deps ++ toList (lastRoot roots)),
+  pcCanon =
+    omFromPairs
+      (map (r => (r, canonicalizePath r)) (map snd deps ++ roots))
+      omEmpty,
 }
 
 -- What an import resolved to: a file and the root it was found under; a
@@ -1505,7 +1523,7 @@ linkedPackage : PackageCtx ->
   String ->
   <IO> Option (String, String)
 linkedPackage ctx root segs path =
-  let cRoot = canonicalizePath root
+  let cRoot = canonicalRoot ctx root
   let cPath = canonicalizePath path
   if cPath == modulePath cRoot segs then
     None
@@ -1563,8 +1581,15 @@ boundaryBelow ctx root segs = go root (take (length segs - 1) segs) None
         packageRootAt ctx.pcBounds sub c
           && not
             (omHasKey c ctx.pcEntry
-              && omHasKey (canonicalizePath root) ctx.pcEntry)
+              && omHasKey (canonicalRoot ctx root) ctx.pcEntry)
       go sub rest (if bounds then Some sub else innermost)
+
+-- The canonical directory of [root]: the context's own record of it, else its
+-- real path.
+canonicalRoot : PackageCtx -> String -> <IO> String
+canonicalRoot ctx root = match omLookup root ctx.pcCanon
+  Some c => c
+  None => canonicalizePath root
 
 modulePath : String -> List String -> String
 modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
