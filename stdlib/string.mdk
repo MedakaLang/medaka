@@ -250,8 +250,8 @@ toInt s = stringToInt s
 
 {- | `n` written in `radix`, the radix first.
 
-   The digits are `0` to `9` then lowercase `a` to `z`, with a leading `-` for
-   a negative `n` and no prefix. `None` when `radix` is outside 2 to 36. The
+   The digits are 0 to 9 then the lowercase letters a to z, with a leading `-`
+   for a negative `n` and no prefix. `None` when `radix` is outside 2 to 36. The
    most negative `Int` renders correctly.
 
    > fromIntRadix 16 255

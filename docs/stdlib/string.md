@@ -280,6 +280,48 @@ Some 42
 None
 ```
 
+### `fromIntRadix`
+
+```
+fromIntRadix : Int -> Int -> Option String
+fromIntRadix radix n
+```
+
+`n` written in `radix`, the radix first.
+
+The digits are 0 to 9 then the lowercase letters a to z, with a leading `-`
+for a negative `n` and no prefix. `None` when `radix` is outside 2 to 36. The
+most negative `Int` renders correctly.
+
+```medaka
+> fromIntRadix 16 255
+Some "ff"
+> fromIntRadix 2 (-5)
+Some "-101"
+```
+
+### `toIntRadix`
+
+```
+toIntRadix : Int -> String -> Option Int
+toIntRadix radix s
+```
+
+The integer written in `s` in `radix`, the radix first.
+
+Letters are read in either case, and one leading `-` is allowed. Leading
+zeros are fine. `None` for a radix outside 2 to 36, an empty string, a lone
+`-`, a `+`, a prefix such as `0x`, an underscore, whitespace, a digit
+outside the radix, or a value outside the `Int` range; the text of the
+smallest and the largest `Int` is accepted.
+
+```medaka
+> toIntRadix 16 "FF"
+Some 255
+> toIntRadix 2 "12"
+None
+```
+
 ### `toFloat`
 
 ```
@@ -664,6 +706,25 @@ Other characters are unchanged.
 ```medaka
 > toLower "HÉLLO"
 "hÉllo"
+```
+
+### `equalsIgnoreCaseAscii`
+
+```
+equalsIgnoreCaseAscii : String -> String -> Bool
+equalsIgnoreCaseAscii a b
+```
+
+Whether two strings are the same except for the case of ASCII letters.
+
+A non-ASCII character matches only itself, so `"É"` and `"é"` differ.
+Neither string is copied.
+
+```medaka
+> equalsIgnoreCaseAscii "Content-Length" "content-length"
+True
+> equalsIgnoreCaseAscii "É" "é"
+False
 ```
 
 ### `capitalize`

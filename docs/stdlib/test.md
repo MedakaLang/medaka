@@ -9,7 +9,7 @@ and run the file with `medaka test`, which also runs the file's doctests
 and `prop` declarations. `runTests` runs a list of tests from an ordinary
 program instead.
 
-### `Expectation`
+## `Expectation`
 
 ```
 data Expectation
