@@ -45,8 +45,11 @@ created; each had one recorded incident behind it.
 - **A packet whose slice adds backticked names to stdlib doc comments names `diff_compiler_doc_stdlib_reference`.**
   First sighting: interp-v3-1-split-program, 2026-11-12: a `buildWithGc` doc comment wrote `` `brew` ``, the
   gate (which requires every backticked name to resolve on the page) went red in `gates_2` after the queue
-  started, and no implementer check listed it. Held: relevance. It may belong in a preflight derivation for
-  `stdlib/` doc edits instead; check that first. Would land in: `sprint-packet` §4. Expires: 2026-12-23.
+  started, and no implementer check listed it. Held: relevance. Checked: the gate's `sources` already list
+  `stdlib/*.mdk`, so derivation is not the gap. Second sighting: stdlib-prelude-owed (2026-11-27): the contract
+  named the gate as expected red until the regen slice, which hid a backticked letter (`z`,
+  `stdlib/string.mdk:253`) until S-regen-mech refused; routed to MedakaLang/medaka#5406 (doc_stdlib_reference
+  prose half as its own test), row stays until it closes. Would land in: `sprint-packet` §4. Expires: 2026-12-23.
 - **A `gh` body file gets a unique name (`mktemp`), never a fixed scratch path.** First sighting:
   mcp-runtime-06-owned-group, 2026-11-11: `Write` refused a fixed `pr-body.md` that an earlier sprint left in the
   shared scratch dir, and the following `gh api -X PATCH -F body=@pr-body.md` published that other sprint's body
@@ -60,7 +63,6 @@ created; each had one recorded incident behind it.
   Expires: 2026-12-24.
 
 - **A contract's §4 lists every producer and consumer of a fact by naming the fact in a grep per stage (frontend, types, driver, tools, eval, ir, the emit mangler), not by the type alone.** First sighting: names-nm3-reexports, 2026-11-26: the carrier grep (`expValueOrigins`, `ModuleExports {`) missed the typechecker's own definer and method tables, which cost FIX-1, FIX-2 refusals and a contract amendment. Held: cost (a grep per stage at plan time) and one sighting. Would land in: `sprint-plan` step 3. Second, partial sighting: stdlib-io-error-codes (2026-11-26): both moves of `main` falsified a contract site list unseen; routed to MedakaLang/medaka#5397, row stays (Held: cost). Expires: 2027-01-06.
-- **The LEG A exception in `sprint-packet` (the "LEG A diff must be additive-only allows one exception" paragraph, around lines 147-152 of `.claude/skills/sprint-packet/SKILL.md`) names one golden family's rule, so by routing question 2 it belongs in `.claude/dossier/sprint-families.md`.** First sighting: stdlib-approved-owed, 2026-11-26. Held: the home is unclear (no existing family section mentions LEG A; the nearest are "Core pass / IR-node migration" and the NM sections, and a rename sprint moved no LEG A row), and moving without a section risks losing the exception; the next retro picks the section. Would land in: `sprint-families.md`, section to be chosen. Expires: 2027-01-06.
 
 - **The `gh workflow run ci.yml --ref sprint/<stage>` unnarrowed-run step (`sprint-orchestrator` end-of-sprint step 1b) is deleted while work lands on GitLab.** First sighting: interp-v3-5-vm-parity, 2026-11-26: a GitLab sprint never dispatches it, since the MR pipeline and merge train run the full suite, and nothing in the sprint's STATUS or NOTES records a dispatch. Held: relevance (GitLab is interim and the step returns when the org is unflagged, so a deletion would be undone). Would land in: `sprint-orchestrator` end-of-sprint step 1b, as a GitHub-only note. Expires: 2027-01-07.
 - **A census report's unjudged rows (nonzero exit with zero results, or no output) are counted, each with a cause, and the census slice's acceptance is zero or listed.** First sighting: names-nm5-resolve-every-path, 2026-11-26: 45 of 140 doctest-census rows had no per-example verdict and were called "not judged"; one of them, `sqlite/lib/sqlexec.mdk`, was the module the rule then rejected, found only by the merge-request pipeline. Held: relevance (the census script is sprint-local; `sprint-plan` step 4 already says the census is a run of the new rule over the tree). Would land in: `sprint-plan` step 4. Expires: 2027-01-06.
