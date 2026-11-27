@@ -1,0 +1,5 @@
+import y as Y
+import helper as H
+
+main : <IO> Unit
+main = println "\{Y.val} \{H.tag}"

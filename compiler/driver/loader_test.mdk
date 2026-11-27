@@ -19,7 +19,11 @@ import driver.loader.{
   loadErrorMessage,
   loadProgramFilesE,
   modulesText,
+  ImportNotes(..),
   LoadError(..),
+  OtherRemedy(..),
+  keyAccepted,
+  noImportNotes,
   lineValueIsTrue,
   scanLintInternal,
   scanSiteRoot,
@@ -825,3 +829,58 @@ test "a trailing comment on a foreign library value is not part of its directory
           ("plain", "\{dir}/x"),
         ]
         (readForeignLibs dir))
+
+-- ── the step a fault of a file of another package names ─────────────────────
+
+-- The message of an import of `inner.y` from the package `app` that reaches a
+-- file of the package `inner`, whose step is [remedy].
+otherPackageText : OtherRemedy -> String
+otherPackageText remedy =
+  let notes = { noImportNotes |
+    inImporter = Some "app",
+    inOwner = Some "inner",
+    inManifest = Some "./medaka.toml",
+    inPath = Some "../c/pkg/j5/abc/inner",
+    inRemedy = remedy,
+  }
+  let target = OtherPackage "/c/pkg/j5/abc/inner/y.mdk" "/c/pkg/j5/abc/inner"
+  loadErrorMessage (LoadImport "j5.inner.y" "app/viaj5.mdk" target None notes)
+
+test "a package inside a fetched copy that no manifest names is not offered as a path" =
+  expectEqual
+    "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `inner` is inside a fetched copy of a package; a path into the cache is not a line to commit. Depend on `inner` from its own source."
+    (otherPackageText (FetchedBoundary None))
+
+test "a package whose name is a key is added under that key, and any other under a key of the importer's choice" = expectEach
+  [
+    (
+      "a key",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. Add `inner = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml."
+        (otherPackageText AddLine),
+    ),
+    (
+      "no key",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. Declare it under a key of your choice: `<key> = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml, then write `import <key>.y`."
+        (otherPackageText ChooseKey),
+    ),
+  ]
+
+-- A key a manifest at `app` may declare the package at `inner` under is one
+-- import segment that shadows no module or directory of `app` or of the
+-- stdlib.
+test "a package's name is offered as a key only when a manifest takes it" = withScratchDir
+  (dir => match mkdirAll "\{dir}/inner"
+    Err e => Fail e "a made directory" "none"
+    Ok _ =>
+      let accepts name = keyAccepted (Some "stdlib") dir "\{dir}/inner" name
+      expectEach [
+        ("a plain name", expectTrue (accepts "inner")),
+        ("a name with a hyphen", expectTrue (not (accepts "my-app"))),
+        ("a keyword", expectTrue (not (accepts "let"))),
+        ("a name with a leading digit", expectTrue (not (accepts "2d"))),
+        ("a stdlib module", expectTrue (not (accepts "list"))),
+        ("a stdlib module of the prelude", expectTrue (not (accepts "core"))),
+        ("a stdlib directory", expectTrue (not (accepts "crypto"))),
+      ])

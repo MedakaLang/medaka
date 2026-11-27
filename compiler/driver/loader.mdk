@@ -12,7 +12,14 @@
 
 import support.stage_count.{stageBump}
 import support.path.{dirOf, baseOf, relativeBetween, stripMdk}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omFromPairs}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omInsert,
+  omLookup,
+  omFromPairs,
+}
 import frontend.ast.{
   Decl(..),
   UsePath(..),
@@ -45,11 +52,13 @@ import driver.package_graph.{
   Shadowed(..),
   contextOf,
   declaredContext,
+  declaredNamesOf,
   depValue,
   findManifestDir,
   inDependency,
   joinPathL,
   keyBeforeEq,
+  packageCacheRoot,
   packageGraphOf,
   rawValAfterEq,
   readDepLines,
@@ -57,6 +66,7 @@ import driver.package_graph.{
   resolveImport,
   rootName,
   rootOverrides,
+  shadowedBy,
   unquote,
 }
 import string as Str
@@ -522,10 +532,11 @@ public export data PackageNotes = PackageNotes {
 -- of the importer, the importer's manifest and the path that manifest should
 -- give the package.  For an import that finds nothing in a dependency: the
 -- dependency's name, its directory and the names it declares.  For an import
--- that reaches a file of another package: the importer's name and manifest,
--- the name of the package the file belongs to (`None` for the stdlib), the
--- name the importer declares that package under, if any, and the path its
--- manifest should give it.
+-- that reaches a file of another package: the importer's name, the directory of
+-- its package and its manifest (`inHasManifest`: a dependency may have none),
+-- the name of the package the file belongs to (`None` for the stdlib), the path
+-- the importer's manifest should give it, and the step the reader takes
+-- (`OtherRemedy`).
 public export data ImportNotes = ImportNotes {
   inModules : List String,
   inDeclarer : Option String,
@@ -535,8 +546,32 @@ public export data ImportNotes = ImportNotes {
   inRoot : Option String,
   inDeclares : List String,
   inOwner : Option String,
-  inDeclaredAs : Option String,
+  inRootDir : Option String,
+  inHasManifest : Bool,
+  inRemedy : OtherRemedy,
 }
+
+-- What the reader does about a file of another package, decided where the
+-- fault is raised and worded by `importErrorText`.  `DeclaredAs k`: the
+-- importer's package declares that package under `k`.  `OwnPackage`: the file
+-- is the importer's own package's, reached through a dependency on its parent.
+-- `Overridden k by path`: the importer declares it as `k`, and the root
+-- package `by` replaces that line with `path`.  `FetchedImporter key`: the
+-- importer is a fetched copy, so its manifest is not the one to edit; `key` is
+-- what a manifest of it would write.  `FetchedBoundary key`: the package lies
+-- inside the fetched copy the importer's package declares as `key`.
+-- `SameName`: the package has the importer's own name.  `ChooseKey`: its name
+-- is no key a manifest accepts (`keyAccepted`).  `AddLine`: its name is.
+public export data OtherRemedy =
+  | NoRemedy
+  | DeclaredAs String
+  | OwnPackage
+  | Overridden String String String
+  | FetchedImporter String
+  | FetchedBoundary (Option String)
+  | SameName
+  | ChooseKey
+  | AddLine
 
 noImportNotes : ImportNotes
 noImportNotes = ImportNotes {
@@ -548,7 +583,9 @@ noImportNotes = ImportNotes {
   inRoot = None,
   inDeclares = [],
   inOwner = None,
-  inDeclaredAs = None,
+  inRootDir = None,
+  inHasManifest = True,
+  inRemedy = NoRemedy,
 }
 
 -- Flatten a LoadError to the free-text message the pre-#100 `Result String` API
@@ -692,18 +729,69 @@ importErrorText written importer (OtherPackage file boundary) notes =
   let at = "import `\{written}`\{inImporter importer}: \{file} belongs to"
   match notes.inOwner
     None => "\{at} the stdlib, not to `\{own}`. Write `import \{rest}`."
-    Some name =>
-      let first = "\{at} package `\{name}` (\{boundary}), not to `\{own}`."
-      match notes.inDeclaredAs
-        Some k =>
-          "\{first} `\{own}` declares it as `\{k}`: write `import \{k}.\{rest}`."
-        None =>
-          if isImportSegment name then
-            "\{first} Add `\{name} = \"\{noteText notes.inPath}\"` under `[dependencies]` in \{noteText notes.inManifest}."
-          else
-            first
+    Some name => match notes.inRemedy
+      OwnPackage =>
+        "\{at} this package, `\{own}` (\{boundary}), which a dependency on its parent reaches. Write `import \{rest}`."
+      SameName =>
+        "\{at} a different package that is also named `\{own}` (\{boundary}), not to the one that imports it. \{chooseKeyText rest notes}"
+      remedy =>
+        let first =
+          "\{at} package `\{name}` (\{boundary}), not to \{ownText notes}."
+        "\{first} \{otherRemedyText name rest notes remedy}"
 importErrorText written importer _ notes =
   "import `\{written}`\{inImporter importer}: no module `\{written}` in package `\{noteText notes.inImporter}` (\{noteText notes.inRoot}) or the stdlib. \{declaresText (noteText notes.inImporter) notes.inDeclares}"
+
+-- The importer's package as a fault names it: by its name, and by its
+-- directory when it has no manifest to hold the name.
+ownText : ImportNotes -> String
+ownText notes =
+  let own = noteText notes.inImporter
+  if notes.inHasManifest then
+    "`\{own}`"
+  else
+    "`\{own}` (\{noteText notes.inRootDir})"
+
+-- The step that makes an import of a file of the package [name] load.
+otherRemedyText : String -> String -> ImportNotes -> OtherRemedy -> String
+otherRemedyText _ rest notes (DeclaredAs k) =
+  "`\{noteText notes.inImporter}` declares it as `\{k}`: write `import \{k}.\{rest}`."
+otherRemedyText _ rest notes (Overridden k by path) =
+  "`\{noteText notes.inImporter}` declares it as `\{k}`, but `\{by}` overrides `\{k}` to `\{path}`. \{chooseKeyText rest notes}"
+otherRemedyText _ _ notes (FetchedImporter key) =
+  "`\{noteText notes.inImporter}` is a fetched, immutable copy, so its manifest is not edited here: use a commit of it whose `[dependencies]` hold `\{key} = \"\{noteText notes.inPath}\"`."
+otherRemedyText name _ _ (FetchedBoundary (Some k)) =
+  "`\{name}` is inside the fetched copy of `\{k}` and is reached through `\{k}`; a path into the cache is not a line to commit. Depend on `\{name}` from its own source, or use what `\{k}` offers."
+otherRemedyText name _ _ (FetchedBoundary None) =
+  "`\{name}` is inside a fetched copy of a package; a path into the cache is not a line to commit. Depend on `\{name}` from its own source."
+otherRemedyText _ rest notes ChooseKey = chooseKeyText rest notes
+otherRemedyText name _ notes AddLine = addLineText "\{name}" notes
+otherRemedyText _ _ _ OwnPackage = ""
+otherRemedyText _ _ _ SameName = ""
+otherRemedyText _ _ _ NoRemedy = ""
+
+-- Add the line `[key] = "<path>"` to the importer's manifest, which may not
+-- exist yet.
+addLineText : String -> ImportNotes -> String
+addLineText key notes =
+  let line = "`\{key} = \"\{noteText notes.inPath}\"`"
+  let manifest = noteText notes.inManifest
+  if notes.inHasManifest then
+    "Add \{line} under `[dependencies]` in \{manifest}."
+  else
+    "Create \{manifest} with \{line} under `[dependencies]`."
+
+-- The step for a package whose name no manifest takes as a key: the key is the
+-- importer's to choose.
+chooseKeyText : String -> ImportNotes -> String
+chooseKeyText rest notes =
+  let line = "`<key> = \"\{noteText notes.inPath}\"`"
+  let manifest = noteText notes.inManifest
+  let place =
+    if notes.inHasManifest then
+      "under `[dependencies]` in \{manifest}"
+    else
+      "under `[dependencies]` in a new \{manifest}"
+  "Declare it under a key of your choice: \{line} \{place}, then write `import <key>.\{rest}`."
 
 -- A note a fault's wording reads; the fault's own arm fills every note it reads.
 noteText : Option String -> String
@@ -1941,13 +2029,14 @@ visitModF parseFn read scope graph roots stack visited acc importer edge =
 -- the one it names or reaches a file of another.  [stdlib] is the load's
 -- stdlib root.
 importNotes : Option String ->
+  PackageGraph ->
   String ->
   String ->
   ImportTarget ->
   <IO> ImportNotes
-importNotes _ _ _ (NotInPackage _ root) =
+importNotes _ _ _ _ (NotInPackage _ root) =
   { noImportNotes | inModules = sortUniqS (moduleIdsUnder [] root "") }
-importNotes _ importer _ (Undeclared l) =
+importNotes _ _ importer _ (Undeclared l) =
   let dir = packageDirOf importer
   { noImportNotes |
     inDeclarer = Some (packageNameIn (dirOf l.dlManifest)),
@@ -1955,28 +2044,128 @@ importNotes _ importer _ (Undeclared l) =
     inManifest = Some "\{dir}/medaka.toml",
     inPath = Some (pathFromManifest dir l),
   }
-importNotes stdlib importer root (OtherPackage _ boundary) =
-  let dir = if importer == "" then root else packageDirOf importer
+importNotes stdlib graph importer root (OtherPackage _ boundary) =
+  let dir = importingPackageDir graph importer root
   let cBoundary = canonicalizePath boundary
-  let declaredAs =
-    find (l => canonicalizePath l.dlRoot == cBoundary) (readDepLines dir)
+  let name = packageNameIn boundary
+  let isStdlib = map canonicalizePath stdlib == Some cBoundary
   { noImportNotes |
     inImporter = Some (packageNameIn dir),
+    inRootDir = Some dir,
     inManifest = Some "\{dir}/medaka.toml",
+    inHasManifest = fileExists "\{dir}/medaka.toml",
     inPath = Some (relativeBetween (canonicalizePath dir) cBoundary),
-    inOwner =
-      if map canonicalizePath stdlib == Some cBoundary then
-        None
+    inOwner = if isStdlib then None else Some name,
+    inRemedy =
+      if isStdlib then
+        NoRemedy
       else
-        Some (packageNameIn boundary),
-    inDeclaredAs = map (l => l.dlName) declaredAs,
+        otherRemedy stdlib graph root dir boundary name,
   }
-importNotes _ _ root NotFound = { noImportNotes |
+importNotes _ _ _ root NotFound = { noImportNotes |
   inImporter = Some (packageNameIn root),
   inRoot = Some root,
   inDeclares = uniqueNames (map (l => l.dlName) (readDepLines root)),
 }
-importNotes _ _ _ (Found _ _) = noImportNotes
+importNotes _ _ _ _ (Found _ _) = noImportNotes
+
+-- The directory of the package that holds the module [importer], which the
+-- load found under [root].  A dependency's package is [root] whether or not it
+-- has a manifest; the entry's is that of the nearest manifest.
+importingPackageDir : PackageGraph -> String -> String -> <IO> String
+importingPackageDir graph importer root =
+  if importer == "" then
+    root
+  else
+    let found = packageDirOf importer
+    if inDependency graph root
+      && canonicalizePath found /= canonicalizePath root then
+      root
+    else
+      found
+
+-- What the reader does about a file of the package [name], rooted at
+-- [boundary], that the module of the package at [dir] (found under [root])
+-- imports.  The first of: the file is [dir]'s own; [dir] declares the package;
+-- [dir] is a fetched copy; the package lies in a fetched copy; [dir]'s line is
+-- replaced by the root manifest's; the name is [dir]'s own; the name is no key.
+otherRemedy : Option String ->
+  PackageGraph ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <IO> OtherRemedy
+otherRemedy stdlib graph root dir boundary name =
+  let cBoundary = canonicalizePath boundary
+  let cDir = canonicalizePath dir
+  let declared = declaredNamesOf (contextOf graph root)
+  let declaredAs = find (kd => canonicalizePath (snd kd) == cBoundary) declared
+  let cache = map canonicalizePath (packageCacheRoot ())
+  let key = if keyAccepted stdlib dir cBoundary name then name else "<key>"
+  if cDir == cBoundary then
+    OwnPackage
+  else match declaredAs
+    Some (k, _) => DeclaredAs k
+    None =>
+      if inFetchedCache cache cDir then
+        FetchedImporter key
+      else if inFetchedCache cache cBoundary then
+        FetchedBoundary (fetchedKey cache declared cBoundary)
+      else match overriddenLine graph cDir cBoundary
+        Some (k, by, path) => Overridden k by path
+        None =>
+          if name == packageNameIn dir then
+            SameName
+          else if key == name then
+            AddLine
+          else
+            ChooseKey
+
+-- Whether the canonical directory [c] lies in the package cache [cache].
+inFetchedCache : Option String -> String -> Bool
+inFetchedCache None _ = False
+inFetchedCache (Some cache) c = startsWith "\{cache}/" c
+
+-- The name a package declares for the fetched copy that holds the canonical
+-- directory [c]: the entry is the first two segments of [c] below the cache.
+fetchedKey : Option String ->
+  List (String, String) ->
+  String ->
+  <IO> Option String
+fetchedKey None _ _ = None
+fetchedKey (Some cache) declared c =
+  let below = optionOr c (Str.stripPrefix "\{cache}/" c)
+  let entry = "\{cache}/\{joinWith "/" (take 2 (Str.split "/" below))}"
+  map fst (find (kd => canonicalizePath (snd kd) == entry) declared)
+
+-- The root manifest's replacement of the line that the package at the
+-- canonical directory [cDir] wrote for [cBoundary]: the key that line has, the
+-- name of the root package and the path it gives the key.
+overriddenLine : PackageGraph ->
+  String ->
+  String ->
+  <IO> Option (String, String, String)
+overriddenLine graph cDir cBoundary =
+  map
+    (pair => (
+      (fst pair).dlName,
+      packageNameIn (dirOf (snd pair).dlManifest),
+      (snd pair).dlPath,
+    ))
+    (find
+      (pair =>
+        canonicalizePath (fst pair).dlRoot == cBoundary
+          && canonicalizePath (dirOf (fst pair).dlManifest) == cDir)
+      (rootOverrides graph))
+
+-- Whether [name] is a key a manifest at [dir] may declare the package at the
+-- canonical directory [cBoundary] under: one import segment that shadows
+-- nothing of [dir] or of the stdlib (`shadowedBy`).
+keyAccepted : Option String -> String -> String -> String -> <IO> Bool
+keyAccepted stdlib dir cBoundary name =
+  isImportSegment name
+    && isNone (shadowedBy (omFromNames [cBoundary] omEmpty) dir "" stdlib name)
 
 -- The value to write in the manifest of the package at [dir] for the
 -- dependency [l]: a git source as written, which names the same entry from any
@@ -2115,7 +2304,7 @@ missingImport : PackageGraph ->
   <IO> LoadError
 missingImport graph roots importer written root NotFound =
   if inDependency graph root then
-    packageImportFault (last roots) importer written root NotFound
+    packageImportFault (last roots) graph importer written root NotFound
   else match notImportableFile importer (root :: roots) written
     None => LoadMsg "unknown module: \{written}"
     Some file =>
@@ -2123,23 +2312,24 @@ missingImport graph roots importer written root NotFound =
         (notImportableMessage written file)
         importer
         (importSiteOf importer written)
-missingImport _ roots importer written root target =
-  packageImportFault (last roots) importer written root target
+missingImport graph roots importer written root target =
+  packageImportFault (last roots) graph importer written root target
 
 -- [stdlib] is the load's stdlib root, the last of its roots.
 packageImportFault : Option String ->
+  PackageGraph ->
   String ->
   String ->
   String ->
   ImportTarget ->
   <IO> LoadError
-packageImportFault stdlib importer written root target =
+packageImportFault stdlib graph importer written root target =
   LoadImport
     written
     importer
     target
     (importSiteOf importer written)
-    (importNotes stdlib importer root target)
+    (importNotes stdlib graph importer root target)
 
 -- An import of `m` that found no module, from a module (not the entry): the
 -- first file under `roots` whose path spells `m` with a dot kept in a name,
