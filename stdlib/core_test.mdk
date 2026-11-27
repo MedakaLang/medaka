@@ -445,3 +445,99 @@ test "Bounded Ordering limits" = expectAll [
   expectEqual Gt (maxBound : Ordering),
   expectTrue ((minBound : Ordering) <= (maxBound : Ordering)),
 ]
+
+-- # Semigroup and Monoid on Option
+
+-- The props call `append` rather than `++`: `medaka test` runs a prop untyped,
+-- and the interpreter's untyped `++` rejects `Some` and `None`.
+prop "Option append is associative" (a : Option (List Int)) (b : Option (List Int)) (c : Option (List Int)) =
+  eq (append (append a b) c) (append a (append b c))
+
+prop "None is the left identity of Option append" (a : Option (List Int)) =
+  eq (append (empty : Option (List Int)) a) a
+
+prop "None is the right identity of Option append" (a : Option (List Int)) =
+  eq (append a (empty : Option (List Int))) a
+
+test "Option append lifts the payload append and skips None" = expectAll [
+  expectEqual (Some [1, 2]) (Some [1] ++ None ++ Some [2]),
+  expectEqual (Some "ab") (Some "a" ++ Some "b"),
+  expectEqual (None : Option String) (None ++ None),
+]
+
+-- # Traversable Array
+
+test "traverse over arrays collects, fails on the first None, and keeps empty empty" = expectAll
+  [
+    expectEqual (Some [||]) (traverse (x => Some x) ([||] : Array Int)),
+    expectEqual (Some [|2, 4, 6|]) (traverse (x => Some (x * 2)) [|1, 2, 3|]),
+    expectEqual
+      (None : Option (Array Int))
+      (traverse (x => if x > 0 then Some x else None) [|1, -2, 3|]),
+  ]
+
+test "traverse over an array returns the first Err" =
+  expectEqual
+    (Err 2 : Result Int (Array Int))
+    (traverse (x => if x > 1 then Err x else Ok x) [|1, 2, 3, 4|])
+
+test "sequence over an array of Some and of Ok" = expectAll [
+  expectEqual (Some [|1, 2|]) (sequence [|Some 1, Some 2|]),
+  expectEqual (None : Option (Array Int)) (sequence [|Some 1, None|]),
+  expectEqual
+    (Err "e" : Result String (Array Int))
+    (sequence [|Ok 1, Err "e", Ok 3|]),
+]
+
+test "traverse over an array visits elements in index order" =
+  let log : Ref (List Int) = Ref []
+  let out = traverse (x => (log := x :: !log) |> (u => Some x)) [|1, 2, 3|]
+  expectEqual (Some [|1, 2, 3|], [3, 2, 1]) (out, !log)
+
+test "traverse over 6000 elements agrees on Array and List" =
+  let xs = [1..=6000]
+  let onArray = map arrayLength (traverse Some (arrayFromList xs))
+  let onList = map length (traverse Some xs)
+  expectEqual (Some 6000, Some 6000) (onArray, onList)
+
+-- # Arbitrary for Result, tuples and Array
+
+test "shrink of a Result shrinks the side it holds" = expectAll [
+  expectEqual [Ok 0, Ok 2] (shrink (Ok 4 : Result Int Int)),
+  expectEqual [Err 0, Err 3] (shrink (Err 6 : Result Int Int)),
+]
+
+test "shrink of a pair shrinks one component at a time, leftmost first" =
+  expectEqual [(0, 6), (2, 6), (4, 0), (4, 3)] (shrink (4 : Int, 6 : Int))
+
+test "shrink of a 5-tuple shrinks one component at a time, leftmost first" =
+  expectEqual
+    [
+      (0, 0, 6, 0, 2),
+      (2, 0, 6, 0, 2),
+      (4, 0, 0, 0, 2),
+      (4, 0, 3, 0, 2),
+      (4, 0, 6, 0, 0),
+      (4, 0, 6, 0, 1),
+    ]
+    (shrink (4 : Int, 0 : Int, 6 : Int, 0 : Int, 2 : Int))
+
+data P = P (Int, Bool) (Result Int Int) (Array Int)
+
+impl Arbitrary P where
+  arbitrary () =
+    let t = arbitrary ()
+    let r = arbitrary ()
+    let a = arbitrary ()
+    P t r a
+
+withinBounds : Int -> Bool
+withinBounds n = n >= -1000 && n <= 1000
+
+withinResult : Result Int Int -> Bool
+withinResult (Ok x) = withinBounds x
+withinResult (Err e) = withinBounds e
+
+prop "Arbitrary at a pair, a Result and an Array draws within the Int bounds" (p : P) =
+  match p
+    P (n, _) r a => withinBounds n && withinResult r && arrayLength a <= 10
