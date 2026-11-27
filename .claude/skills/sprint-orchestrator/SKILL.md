@@ -216,7 +216,11 @@ in doubt, serial.
    ⚠️ **A fix round that adds logic gets one cheap read-only re-read.** A new
    rule, exit-code path or helper (not only comment or typo edits) is read once
    at its pinned SHA by a sonnet agent, before the PR is armed. Re-run
-   `medaka gate verify` after any test helper the round added.
+   `medaka gate verify` after any test helper the round added. Its brief names
+   the guarantee the fix restores and asks, for every exit path and every work
+   loop the fix touched: which input reaches the guarantee's exception (a fault
+   only a later step sees), and which input makes the loop run again with no
+   progress.
 4. **Land.** `medaka fmt --write` + `medaka lint` clean on touched files;
    `make preflight` if the diff touches blast-radius paths, else let CI
    answer. Mark the PR ready (`gh pr ready N`), then start
