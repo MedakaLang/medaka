@@ -1,5 +1,5 @@
 # META
-source_lines=1301
+source_lines=1302
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -178,7 +178,8 @@ extern fileMode : (path : String) -> <FileRead path> Result String Int
 
 -- | The absolute path with `.`, `..`, and symbolic links resolved, or
 -- `Err` with the host's message when it cannot be resolved (a missing
--- path is `ENOENT`). A resolved path whose bytes are not valid UTF-8 reads
+-- path is `ENOENT`; a path the granted authority refuses is
+-- `Err "ENOTCAPABLE: …"`). A resolved path whose bytes are not valid UTF-8 reads
 -- with U+FFFD in their place, and so may not name the entry it came from.
 extern canonicalizePath : (path : String) ->
   <FileRead path> Result String String

@@ -213,6 +213,9 @@ main =
 main =
   let _ = println (show (fetchText "https://stub.test/ok"))
   let _ = println (show (fetchText "https://stub.test/missing"))
+  let _ = println (show (fetchText "https://stub.test/argtype"))
+  let _ = println (show (fetchText "https://stub.test/dns"))
+  let _ = println (show (fetchText "https://stub.test/odd"))
   println (show (fetchText "https://stub.test/down"))
 `,
   fetchschemes: String.raw`show r = match r
@@ -981,6 +984,10 @@ const { readFileSync } = await import('node:fs');
 const fetch = async (url) => {
   if (url.endsWith('/ok')) return { ok: true, status: 200, statusText: 'OK', arrayBuffer: async () => new TextEncoder().encode('hello').buffer };
   if (url.endsWith('/missing')) return { ok: false, status: 404, statusText: 'Not Found' };
+  const thrown = (message, code, cause) => Object.assign(new TypeError(message), { code }, cause ? { cause } : {});
+  if (url.endsWith('/argtype')) throw thrown('bad', 'ERR_INVALID_ARG_TYPE');
+  if (url.endsWith('/dns')) throw thrown('fetch failed', undefined, { code: 'ENOTFOUND' });
+  if (url.endsWith('/odd')) throw thrown('odd', 'ERR_SOMETHING_ELSE');
   throw new TypeError('fetch failed');
 };
 const host = createHost('wasmgc/edge', { fetch });
@@ -998,9 +1005,9 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), kind: r.kind, out: host.sink
     try { return JSON.parse(r.stdout); } catch (e) { return { raw: r.stdout + r.stderr, status: r.status }; }
   };
   const jspi = runChild(['--experimental-wasm-jspi']);
-  check('(u1) JSPI: fetchText answers Ok body for a 200, Err "404 Not Found" for a 404 and Err message for a rejection',
+  check('(u1) JSPI: fetchText answers Ok body for a 200, Err "404 Not Found" for a 404 and a token-first Err for a rejection (ERR_INVALID_ARG_* is EINVAL, ENOTFOUND is EAI_NONAME, any other code EUNKNOWN)',
     jspi.jspi === true && jspi.kind === 'done'
-      && jspi.out === 'ok: hello\nerr: 404 Not Found\nerr: EUNKNOWN: fetch failed\n',
+      && jspi.out === 'ok: hello\nerr: 404 Not Found\nerr: EINVAL: bad\nerr: EAI_NONAME: fetch failed\nerr: EUNKNOWN: odd\nerr: EUNKNOWN: fetch failed\n',
     JSON.stringify(jspi));
   const plain = runChild(NO_JSPI);
   check('(u2) no JSPI: fetchText is a CapabilityError naming JSPI',

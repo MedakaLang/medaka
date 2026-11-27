@@ -1131,8 +1131,8 @@ export function createHost(profile, opts = {}) {
         host.resultBuf = enc(res.statusText ? `${res.status} ${res.statusText}` : String(res.status));
         return 0;
       } catch (e) {
-        const message = String((e && e.message) || e);
-        host.resultBuf = enc(`${errnoCode(e && e.cause && e.cause.code) ?? errnoCode(e && e.code) ?? 'EUNKNOWN'}: ${message}`);
+        const cause = e && e.cause && errnoCode(e.cause.code) ? e.cause : e;
+        host.resultBuf = enc(hostErrText({ code: cause && cause.code, message: String((e && e.message) || e) }));
         return 0;
       }
     },

@@ -40,28 +40,27 @@ codeOf (Err e) = errCode e
 readUnderCfg : String -> <FileRead "cfg/*"> Result String String
 readUnderCfg name = readFile ("cfg/" ++ name)
 
+-- `f.txt`, `bad.bin` (not UTF-8) and `full/inner`, a directory that is not empty.
+buildErrorFixtures : String -> <FileWrite> Result String Unit
+buildErrorFixtures root = do
+  () <- writeFile (joinPath root "f.txt") "x"
+  () <- writeFileBytes (joinPath root "bad.bin") [|0x61, 0xc0, 0xae|]
+  () <- mkdirAll (joinPath root "full/inner")
+  Ok ()
+
 -- Each host failure opens with its errno name.
 test "file externs open an Err with the errno token of the failure" = withScratchDir
-  (dir =>
-    let missing = joinPath dir "absent"
-    let file = joinPath dir "f.txt"
-    let full = joinPath dir "full"
-    let bad = joinPath dir "bad.bin"
-    match writeFile file "x"
-      Err e => fail "setup failed: \{e}"
-      Ok _ => match writeFileBytes bad [|0x61, 0xc0, 0xae|]
-        Err e => fail "setup failed: \{e}"
-        Ok _ => match mkdirAll (joinPath full "inner")
-          Err e => fail "setup failed: \{e}"
-          Ok _ => expectAll [
-            expectEqual "ENOENT" (codeOf (readFile missing)),
-            expectEqual "EISDIR" (codeOf (readFile dir)),
-            expectEqual "EILSEQ" (codeOf (readFile bad)),
-            expectEqual "EEXIST" (codeOf (makeDir dir)),
-            expectEqual "ENOTEMPTY" (codeOf (removeDir full)),
-            expectEqual "ENOTDIR" (codeOf (listDir file)),
-            expectEqual "ENOTCAPABLE" (codeOf (readUnderCfg "../f.txt")),
-          ])
+  (dir => match buildErrorFixtures dir
+    Err e => fail "setup failed: \{e}"
+    Ok _ => expectAll [
+      expectEqual "ENOENT" (codeOf (readFile (joinPath dir "absent"))),
+      expectEqual "EISDIR" (codeOf (readFile dir)),
+      expectEqual "EILSEQ" (codeOf (readFile (joinPath dir "bad.bin"))),
+      expectEqual "EEXIST" (codeOf (makeDir dir)),
+      expectEqual "ENOTEMPTY" (codeOf (removeDir (joinPath dir "full"))),
+      expectEqual "ENOTDIR" (codeOf (listDir (joinPath dir "f.txt"))),
+      expectEqual "ENOTCAPABLE" (codeOf (readUnderCfg "../f.txt")),
+    ])
 
 test "mkdirAll of a directory that exists is Ok" =
   withScratchDir (dir => expectEqual (Ok ()) (mkdirAll dir))
@@ -183,6 +182,14 @@ test "editFile on an Err from the function writes nothing and prefixes the path"
     Err e => fail "setup failed: \{e}"
     Ok (s0, s1, r) =>
       expectEqual (s0, Err "\{joinPath dir "target.txt"}: nope") (s1, r))
+
+test "editFile names the path in front of the function's own text, whatever it begins with" = withScratchDir
+  (dir => match editOutcome dir "abc" (_ => Err "ERROR: parse failed")
+    Err e => fail "setup failed: \{e}"
+    Ok (s0, s1, r) =>
+      expectEqual
+        (s0, Err "\{joinPath dir "target.txt"}: ERROR: parse failed")
+        (s1, r))
 
 test "editFile with an Ok that changes nothing leaves text and mtime alone" = withScratchDir
   (dir => match editOutcome dir "abc" Ok
@@ -337,6 +344,11 @@ test "glob with a ** segment walks the whole tree and meets the dangling link" =
 
 test "walkDir names the entry it cannot examine" = withDangling (dir =>
   expectErrContains (joinPath dir "dang/deep/broken: ") (walkDir dir))
+
+test "walkDir of a missing root is an Err naming the root" = withScratchDir
+  (dir =>
+    let root = joinPath dir "absent"
+    expectErrContains "\{root}: " (walkDir root))
 
 test "walkFiles names the entry that failed" = withDangling (dir =>
   expectErrContains (joinPath dir "dang/deep/broken: ") (walkFiles dir))
@@ -779,7 +791,7 @@ test "copyTree refuses an empty src and creates no dst" = withSourceTree
     expectFalse (fileExists dst),
   ])
 
-test "copyTree refuses a dangling symbolic link as dst and creates its target" = withSourceTree
+test "copyTree refuses a dangling symbolic link as dst, however many slashes follow it, and creates its target" = withSourceTree
   (src dst =>
     let target = joinPath (dirname dst) "link-target"
     match runVerb "ln" ["-s", target, dst]
@@ -795,19 +807,6 @@ test "copyTree refuses a dangling symbolic link as dst and creates its target" =
             expectEqual
               (Err "EEXIST: \{dst}/: already exists")
               (copyTree src "\{dst}/"),
-            expectFalse (fileExists target),
-          ])
-
-test "copyTree refuses a dangling symbolic link as dst however many slashes follow it" = withSourceTree
-  (src dst =>
-    let target = joinPath (dirname dst) "link-target"
-    match runVerb "ln" ["-s", target, dst]
-      Err e => fail "setup failed: \{e}"
-      Ok (code, _, err) =>
-        if code /= 0 then
-          fail "setup failed: \{err}"
-        else
-          expectAll [
             expectEqual
               (Err "EEXIST: \{dst}//: already exists")
               (copyTree src "\{dst}//"),

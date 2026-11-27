@@ -14,7 +14,7 @@ import string.{join, endsWith, stripPrefix, stripSuffix, replaceAll}
 export
 packageModules : String -> <FileRead> Result String (List String)
 packageModules root = do
-  paths <- walkFiles root
+  paths <- mapErr hostText (walkFiles root)
   Ok
     (sort
       (flatMap

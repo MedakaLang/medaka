@@ -214,7 +214,8 @@ canonicalizePath : (path : String) -> <FileRead path> Result String String
 
 The absolute path with `.`, `..`, and symbolic links resolved, or
 `Err` with the host's message when it cannot be resolved (a missing
-path is `ENOENT`). A resolved path whose bytes are not valid UTF-8 reads
+path is `ENOENT`; a path the granted authority refuses is
+`Err "ENOTCAPABLE: …"`). A resolved path whose bytes are not valid UTF-8 reads
 with U+FFFD in their place, and so may not name the entry it came from.
 
 ### `listDir`

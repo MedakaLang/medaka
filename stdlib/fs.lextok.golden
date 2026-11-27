@@ -359,7 +359,7 @@ IDENT "e"
 FAT_ARROW
 UPPER "Err"
 LPAREN
-IDENT "namePath"
+IDENT "namePath0"
 IDENT "path"
 IDENT "e"
 RPAREN
@@ -859,78 +859,49 @@ NEWLINE
 IDENT "isCodeToken"
 IDENT "token"
 EQUAL
-INDENT
-IDENT "startsWith"
+MATCH
+IDENT "stripPrefix"
 STRING "E"
 IDENT "token"
+INDENT
+UPPER "Some"
+IDENT "rest"
+FAT_ARROW
+IDENT "rest"
+NEQ
+STRING ""
 AND
-IDENT "arrayLength"
+IDENT "all"
+IDENT "isCodeChar"
 LPAREN
 IDENT "toChars"
-IDENT "token"
+IDENT "rest"
 RPAREN
-GEQ
-INT 2
-AND
-IDENT "codeCharsFrom"
-LPAREN
-IDENT "toChars"
-IDENT "token"
-RPAREN
-INT 1
+NEWLINE
+UPPER "None"
+FAT_ARROW
+UPPER "False"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "codeCharsFrom"
+IDENT "isCodeChar"
 COLON
-UPPER "Array"
 UPPER "Char"
-ARROW
-UPPER "Int"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "codeCharsFrom"
-IDENT "cs"
-IDENT "i"
+IDENT "isCodeChar"
+IDENT "c"
 EQUAL
-INDENT
-IDENT "i"
-GEQ
-IDENT "arrayLength"
-IDENT "cs"
-OR
-LPAREN
 IDENT "isUpper"
-LPAREN
-IDENT "arrayGetUnsafe"
-IDENT "i"
-IDENT "cs"
-RPAREN
+IDENT "c"
 OR
 IDENT "isDigit"
-LPAREN
-IDENT "arrayGetUnsafe"
-IDENT "i"
-IDENT "cs"
-RPAREN
+IDENT "c"
 OR
-IDENT "arrayGetUnsafe"
-IDENT "i"
-IDENT "cs"
+IDENT "c"
 EQ_EQ
 CHAR "_"
-RPAREN
-AND
-IDENT "codeCharsFrom"
-IDENT "cs"
-LPAREN
-IDENT "i"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
 NEWLINE
 IDENT "namePath"
 COLON
@@ -1226,8 +1197,15 @@ DO
 INDENT
 IDENT "entries"
 LARROW
+IDENT "mapErr"
+LPAREN
+IDENT "namePath"
+IDENT "root"
+RPAREN
+LPAREN
 IDENT "listDir"
 IDENT "root"
+RPAREN
 NEWLINE
 IDENT "walkEntries"
 IDENT "root"

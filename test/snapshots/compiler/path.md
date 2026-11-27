@@ -1,5 +1,5 @@
 # META
-source_lines=136
+source_lines=137
 stages=DESUGAR,MARK
 # SOURCE
 -- Compiler-private POSIX-"/" path string operations: dirOf / baseOf, chopExt,
@@ -125,8 +125,9 @@ joinSegments [] = ""
 joinSegments [s] = s
 joinSegments (s :: rest) = "\{s}/\{joinSegments rest}"
 
--- The non-empty segments of a `/`-separated path.  `path.segments` of the
--- stdlib would put that module into the closure of every importer of this one.
+-- The non-empty segments of a `/`-separated path, as stdlib `path.segments`
+-- gives them.  `import path` from this module names this module, not the
+-- stdlib's, so that function cannot be imported here.
 pathSegments : String -> List String
 -- lint-disable-next-line rule-stdlib-reimpl
 pathSegments path = match stringIndexOf "/" path
