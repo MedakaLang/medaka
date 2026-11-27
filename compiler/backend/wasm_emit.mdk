@@ -270,7 +270,7 @@ import ir.core_ir.{
   CallSite(..),
   siteSentinelName,
 }
-import list.{replicate, get, zip}
+import list.{range, replicate, get, zip}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import backend.extern_catalog.{
   RuntimeExternDomain,
@@ -933,7 +933,7 @@ emitFfiEtaW prog name = match jsImportForW prog name
     let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WFfi name 0)
     let params = synthWParams arity
     let body =
-      flatMap argLoadPosition (rangeList 0 arity)
+      flatMap argLoadPosition (range 0 arity)
         ++ map (p => "local.get $" ++ wParamId p) params
         ++ [callFnW prog CallValueW (jsffiWrapperW prog imp) arity, "return"]
     noteFuncRef prog lamName
@@ -2441,7 +2441,7 @@ slotTypeLines types =
       "    (type $\{WD.slotTypeName n} (func\{joinWith "" (replicate n " (param (ref eq))")} (result (ref eq))))")
     (filterList
       (n => contains (WD.slotTypeName n) types)
-      (rangeList 1 (WD.slotTypeMax + 1)))
+      (range 1 (WD.slotTypeMax + 1)))
 
 -- ── W7 collection types (§3.3) ───────────────────────────────────────────────
 -- Conditionally emitted by usage (peer to strTypes):
@@ -3021,7 +3021,7 @@ emitOrdinaryFnW prog name params arity clauses =
 data WParam = WSource String | ParamPosition Int
 
 synthWParams : Int -> List WParam
-synthWParams n = map ParamPosition (rangeList 0 n)
+synthWParams n = map ParamPosition (range 0 n)
 
 wParamId : WParam -> String
 wParamId (WSource name) = gname name
@@ -3039,7 +3039,7 @@ wParamLocal : WParam -> String
 wParamLocal p = "(local $" ++ wParamId p ++ " (ref eq))"
 
 synthParams : Int -> List String
-synthParams n = map (i => "__wparg" ++ intToString i) (rangeList 0 n)
+synthParams n = map (i => "__wparg" ++ intToString i) (range 0 n)
 
 -- wasm param names for a clause group.  A single clause whose params are all plain and
 -- whose body has no guard fallthrough takes the fast path (emitClausesRefEnv and the
@@ -3503,7 +3503,7 @@ defineClosureW prog fnSym arity =
 -- array and makes the tail call [call] on them.
 closWrapperLines : String -> String -> Int -> List String
 closWrapperLines wrapper call arity =
-  codeFuncLines wrapper (flatMap closArgW (rangeList 0 arity) ++ [call])
+  codeFuncLines wrapper (flatMap closArgW (range 0 arity) ++ [call])
 
 -- the `$codety` function [name] with [body]
 codeFuncLines : String -> List String -> List String
@@ -4031,13 +4031,13 @@ slotParamsW slot =
       ""
       (map
         (i => " (param $sm\{intToString i} (ref eq))")
-        (rangeList 0 slot.contextDicts))
+        (range 0 slot.contextDicts))
   let values =
     joinWith
       ""
       (map
         (i => " (param $sa\{intToString i} (ref eq))")
-        (rangeList 0 slot.valueArity))
+        (range 0 slot.valueArity))
   "(param $sd (ref eq))\{methodDicts}\{values}"
 
 -- operand [i] of a slot function of [slot]: the dictionary, then the
@@ -4087,23 +4087,23 @@ slotBodyW prog iface slot callee (g@(ImplG _method _ _ total _ fnName)) operand 
   let dicts = leadingDictsW slot callee g
   let own = total - dicts
   let dictLoads =
-    flatMap operand (rangeList 1 (ctx + 1))
+    flatMap operand (range 1 (ctx + 1))
       ++ (if callee.inherited then
         operand 0
       else
         flatMap
           (i => operand 0 ++ superFieldW (supers + i))
-          (rangeList 0 (dicts - ctx)))
+          (range 0 (dicts - ctx)))
   let value = i => operand (1 + ctx + i)
   if own == values then
     dictLoads
-      ++ flatMap value (rangeList 0 values)
+      ++ flatMap value (range 0 values)
       ++ [callFnW prog CallTailW fnName (dicts + values)]
   else if own >= 0 && own < values then
     dictLoads
-      ++ flatMap value (rangeList 0 own)
+      ++ flatMap value (range 0 own)
       ++ [callFnW prog CallValueW fnName (dicts + own)]
-      ++ flatMap value (rangeList own values)
+      ++ flatMap value (range own values)
       ++ [
         "array.new_fixed $argarr " ++ intToString (values - own),
         callFnW prog CallTailW "__mdk_apply" 2,
@@ -4111,7 +4111,7 @@ slotBodyW prog iface slot callee (g@(ImplG _method _ _ total _ fnName)) operand 
   else
     defineClosureW prog fnName total
       ++ dictLoads
-      ++ flatMap value (rangeList 0 values)
+      ++ flatMap value (range 0 values)
       ++ [
         "array.new_fixed $argarr " ++ intToString (dicts + values),
         callFnW prog CallTailW "__mdk_apply" 2,
@@ -4284,7 +4284,7 @@ emitDictValueRef prog env d name routes =
 -- fresh eta param names `$hov0..$hov(n-1)` (`$`-prefixed, so no source name can
 -- collide); each lambda owns its own param scope so fixed names never collide.
 etaValNames : Int -> List String
-etaValNames n = map (i => "$hov" ++ intToString i) (rangeList 0 n)
+etaValNames n = map (i => "$hov" ++ intToString i) (range 0 n)
 
 -- [hd] applied to [args], stamped with the mode `core_ir_lower.stampCallModes` would
 -- give it: the application an eta-value closure's body makes.  It is that body's
@@ -4855,9 +4855,10 @@ emitExternEtaClosure prog name =
   wConstClos prog lamName arity
 
 -- The depth-0 `$__aex*`/`$__raarr*` array-intrinsic scratch locals (the array-extern
--- rows of w7LocalKinds at depth 0) that an ARRAY-extern eta (func …)
--- must declare to host emitArrayExternRef's loop counter / size / result $arr / list
--- cursor / closure-init-value cells / i64 reinterpret accumulator.
+-- rows of w7LocalKinds at depth 0) that an ARRAY- or BYTE-BLOCK-extern eta (func …)
+-- must declare to host emitArrayExternRef's and emitByteBlockExternRef's loop counter /
+-- size / result $arr / list cursor / closure-init-value cells / i64 reinterpret
+-- accumulator.  An arm that stashes its arguments may use only these.
 arrayEtaScratchLocals : List String
 arrayEtaScratchLocals = [
   "(local \{syntheticLocalName WN.W7Aexi 0} i32)",
@@ -4873,7 +4874,7 @@ arrayEtaScratchLocals = [
 emitExternEtaDefine : Prog -> String -> String -> Int -> List String
 emitExternEtaDefine prog lamName name arity =
   let params = synthParams arity
-  let argPrologue = flatMap argLoadPosition (rangeList 0 arity)
+  let argPrologue = flatMap argLoadPosition (range 0 arity)
   let argVars = map (p => CVar p AGlobal) params
   -- An ARRAY extern referenced point-free (e.g. `arrayFromList` passed to the byteparser
   -- parse path) must route to emitArrayExternRef — mirroring the DIRECT-call arm at
@@ -4898,6 +4899,7 @@ emitExternEtaDefine prog lamName name arity =
   let _ = w7ScopeClose (progEmit prog) w7Outer
   let arrayScratch = match family
     Some WasmArray => arrayEtaScratchLocals
+    Some WasmByteBlock => arrayEtaScratchLocals
     _ => []
   let localLines = map wParamLocal (synthWParams arity) ++ arrayScratch
   [
@@ -4930,7 +4932,7 @@ emitCtorEtaClosure prog ctor =
 emitCtorEtaDefine : Prog -> String -> String -> Int -> List String
 emitCtorEtaDefine prog lamName ctor arity =
   let params = synthParams arity
-  let argPrologue = flatMap argLoadPosition (rangeList 0 arity)
+  let argPrologue = flatMap argLoadPosition (range 0 arity)
   let argVars = map (p => CVar p AGlobal) params
   let body =
     emitCtorConstruct prog (syntheticEnv params 0 envEmpty) 0 ctor argVars
@@ -6507,9 +6509,13 @@ emitLeafExternRef prog env d name0 args0 = go name0 args0
     go "panicAt" _ = gapLP prog "wasm: panicAt takes exactly two arguments"
     -- #670: `sliceError lo hiIncl` reuses the existing coded E-SLICE-OOB trap (the
     -- same fixed text the built-in slice path emits) -- both bound arguments are
-    -- dropped, where native's @mdk_slice_oob formats them into the line.
-    go "sliceError" [_lo, _hi] =
-      wasmTrap (progEmit prog) ESliceOob "slice out of bounds"
+    -- evaluated and dropped, where native's @mdk_slice_oob formats them into the line.
+    go "sliceError" [lo, hi] =
+      emitRefExpr prog env d lo
+        ++ ["drop"]
+        ++ emitRefExpr prog env d hi
+        ++ ["drop"]
+        ++ wasmTrap (progEmit prog) ESliceOob "slice out of bounds"
     go "sliceError" _ =
       gapLP prog "wasm #670: sliceError takes exactly two arguments"
     -- The `int`-prefixed bit externs are the originals under unshadowable names.
@@ -6676,6 +6682,9 @@ floatArgW prog env d a =
   emitRefExpr prog env d a ++ ["ref.cast (ref $float)", "struct.get $float 0"]
 
 -- ── W10: Array intrinsic externs ─────────────────────────────────────────────
+-- Every arm emits all of its arguments, left to right, onto the operand stack and
+-- only then stashes them in scratch locals: an argument is emitted at the arm's own
+-- depth, so a nested builtin there reuses (and would overwrite) the same locals.
 -- All work over `$arr = (array (mut (ref eq)))`.  Index/size args are i31 Ints
 -- (unboxed to i32); element args are (ref eq).  NOTE the arg orders (runtime.mdk):
 --   arrayLength    arr               → array.len → i31
@@ -6692,19 +6701,25 @@ emitArrayExternRef prog _env _d "arrayLength" _ =
   gapLP prog "wasm W10: arrayLength takes exactly one argument"
 -- idx is the FIRST arg, the array the SECOND.  Cast arr, unbox idx, array.get.
 emitArrayExternRef prog env d "arrayGetUnsafe" [i, a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $arr)"]
-    ++ emitRefExpr prog env d i
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
+  let arrL = w7Local (progEmit prog) WN.W7Aexarr d
+  let iL = w7Local (progEmit prog) WN.W7Aexi d
+  emitRefExpr prog env d i
+    ++ emitRefExpr prog env d a
+    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL]
+    ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ iL]
+    ++ ["local.get " ++ arrL, "local.get " ++ iL]
     ++ ["array.get $arr", "ref.as_non_null"]
 emitArrayExternRef prog _env _d "arrayGetUnsafe" _ =
   gapLP prog "wasm W10: arrayGetUnsafe takes exactly two arguments"
 -- size FIRST, init SECOND.  array.new takes (init, size) from the stack.
 emitArrayExternRef prog env d "arrayMake" [n, init] =
-  emitRefExpr prog env d init
-    ++ emitRefExpr prog env d n
+  let nL = w7Local (progEmit prog) WN.W7Aexn d
+  let vL = w7Local (progEmit prog) WN.W7Aexv d
+  emitRefExpr prog env d n
     ++ ["ref.cast (ref i31)", "i31.get_s"]
-    ++ ["array.new $arr"]
+    ++ emitRefExpr prog env d init
+    ++ ["local.set " ++ vL, "local.set " ++ nL]
+    ++ ["local.get " ++ vL, "local.get " ++ nL, "array.new $arr"]
 emitArrayExternRef prog _env _d "arrayMake" _ =
   gapLP prog "wasm W10: arrayMake takes exactly two arguments"
 emitArrayExternRef prog env d "arrayCopy" [a] =
@@ -6741,11 +6756,15 @@ emitArrayExternRef prog _env _d "arrayCopy" _ =
   gapLP prog "wasm W10: arrayCopy takes exactly one argument"
 -- idx, val, arr.  array.set takes (arrayref, index, value); result Unit (i31 0).
 emitArrayExternRef prog env d "arraySetUnsafe" [i, v, a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $arr)"]
-    ++ emitRefExpr prog env d i
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
+  let arrL = w7Local (progEmit prog) WN.W7Aexarr d
+  let iL = w7Local (progEmit prog) WN.W7Aexi d
+  let vL = w7Local (progEmit prog) WN.W7Aexv d
+  emitRefExpr prog env d i
     ++ emitRefExpr prog env d v
+    ++ emitRefExpr prog env d a
+    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL, "local.set " ++ vL]
+    ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ iL]
+    ++ ["local.get " ++ arrL, "local.get " ++ iL, "local.get " ++ vL]
     ++ ["array.set $arr", "i32.const 0", "ref.i31"]
 emitArrayExternRef prog _env _d "arraySetUnsafe" _ =
   gapLP prog "wasm W10: arraySetUnsafe takes exactly three arguments"
@@ -6757,9 +6776,9 @@ emitArrayExternRef prog env d "arrayMakeWith" [n, f] =
   let nL = w7Local (progEmit prog) WN.W7Aexn d
   let fL = w7Local (progEmit prog) WN.W7Aexf d
   emitRefExpr prog env d n
-    ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ nL]
+    ++ ["ref.cast (ref i31)", "i31.get_s"]
     ++ emitRefExpr prog env d f
-    ++ ["local.set " ++ fL]
+    ++ ["local.set " ++ fL, "local.set " ++ nL]
     ++ [
       "i32.const 0",
       "ref.i31",
@@ -6800,9 +6819,10 @@ emitArrayExternRef prog env d "arrayFromList" [lst] =
   let iL = w7Local (progEmit prog) WN.W7Aexi d
   let nL = w7Local (progEmit prog) WN.W7Aexn d
   let curL = w7Local (progEmit prog) WN.W7Aexlst d
+  let headL = w7Local (progEmit prog) WN.W7Aexv d
   -- pass 1: length.  cursor = lst; while not i31: n++, cursor = tail.
   emitRefExpr prog env d lst
-    ++ ["local.set " ++ curL]
+    ++ ["local.tee " ++ headL, "local.set " ++ curL]
     ++ ["i32.const 0", "local.set " ++ nL]
     ++ [
       "block " ++ labelName WN.WLabelAexcd d,
@@ -6830,8 +6850,7 @@ emitArrayExternRef prog env d "arrayFromList" [lst] =
       "local.set " ++ arrL,
     ]
     -- pass 2: fill.  cursor = lst; i = 0; while not i31: set arr[i]=head, i++, cursor=tail.
-    ++ emitRefExpr prog env d lst
-    ++ ["local.set " ++ curL]
+    ++ ["local.get " ++ headL, "local.set " ++ curL]
     ++ ["i32.const 0", "local.set " ++ iL]
     ++ [
       "block " ++ labelName WN.WLabelAexfd d,
@@ -6861,16 +6880,26 @@ emitArrayExternRef prog _env _d "arrayFromList" _ =
 -- dst, dstOff, len.  Wasm array.copy takes: [dst, dstOff, src, srcOff, len] (all i32).
 -- Int args (offsets/len) are i31 small ints; unbox with i31.get_s to i32.  Result = Unit.
 emitArrayExternRef prog env d "arrayBlit" [src, srcOff, dst, dstOff, len] =
-  emitRefExpr prog env d dst
-    ++ ["ref.cast (ref $arr)"]
-    ++ emitRefExpr prog env d dstOff
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
-    ++ emitRefExpr prog env d src
-    ++ ["ref.cast (ref $arr)"]
+  let srcL = w7Local (progEmit prog) WN.W7Aexarr d
+  let dstL = w7Local (progEmit prog) WN.W7Raarr d
+  let soL = w7Local (progEmit prog) WN.W7Aexf d
+  let doL = w7Local (progEmit prog) WN.W7Aexv d
+  let nL = w7Local (progEmit prog) WN.W7Aexn d
+  emitRefExpr prog env d src
     ++ emitRefExpr prog env d srcOff
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
+    ++ emitRefExpr prog env d dst
+    ++ emitRefExpr prog env d dstOff
     ++ emitRefExpr prog env d len
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
+    ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ nL]
+    ++ ["local.set " ++ doL]
+    ++ ["ref.cast (ref $arr)", "local.set " ++ dstL]
+    ++ ["local.set " ++ soL]
+    ++ ["ref.cast (ref $arr)", "local.set " ++ srcL]
+    ++ ["local.get " ++ dstL]
+    ++ ["local.get " ++ doL, "ref.cast (ref i31)", "i31.get_s"]
+    ++ ["local.get " ++ srcL]
+    ++ ["local.get " ++ soL, "ref.cast (ref i31)", "i31.get_s"]
+    ++ ["local.get " ++ nL]
     ++ ["array.copy $arr $arr", "i32.const 0", "ref.i31"]
 emitArrayExternRef prog _env _d "arrayBlit" _ =
   gapLP prog "wasm stage-A: arrayBlit takes exactly five arguments"
@@ -6881,16 +6910,15 @@ emitArrayExternRef prog env d "arrayFill" [val, arr] =
   let iL = w7Local (progEmit prog) WN.W7Aexi d
   let nL = w7Local (progEmit prog) WN.W7Aexn d
   let vL = w7Local (progEmit prog) WN.W7Aexv d
-  emitRefExpr prog env d arr
-    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL]
+  emitRefExpr prog env d val
+    ++ emitRefExpr prog env d arr
+    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL, "local.set " ++ vL]
     ++ [
       "local.get " ++ arrL,
       "ref.as_non_null",
       "array.len",
       "local.set " ++ nL,
     ]
-    ++ emitRefExpr prog env d val
-    ++ ["local.set " ++ vL]
     ++ ["i32.const 0", "local.set " ++ iL]
     ++ [
       "block " ++ labelName WN.WLabelAfld d,
@@ -6948,9 +6976,9 @@ emitArrayExternRef prog env d "bytesToFloat64" [arr, off] =
   let offL = w7Local (progEmit prog) WN.W7Aexi d
   let bitsL = w7Local (progEmit prog) WN.W7Aexbits d
   emitRefExpr prog env d arr
-    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL]
     ++ emitRefExpr prog env d off
     ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ offL]
+    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL]
     ++ ["i64.const 0", "local.set " ++ bitsL]
     ++ flatMap
       (i => b2fByteRead prog arrL offL bitsL i)
@@ -6992,9 +7020,12 @@ emitByteBlockExternRef prog env d "byteBlockLength" [b] =
 emitByteBlockExternRef prog _env _d "byteBlockLength" _ =
   gapLP prog "wasm: byteBlockLength takes exactly one argument"
 emitByteBlockExternRef prog env d "byteBlockGetUnsafe" [i, b] =
-  emitRefExpr prog env d b
-    ++ ["ref.cast (ref $u8arr)"]
-    ++ bbIntArg prog env d i
+  let iL = w7Local (progEmit prog) WN.W7Aexi d
+  let bL = w7Local (progEmit prog) WN.W7Aexv d
+  bbIntArg prog env d i
+    ++ emitRefExpr prog env d b
+    ++ ["local.set " ++ bL, "local.set " ++ iL]
+    ++ ["local.get " ++ bL, "ref.cast (ref $u8arr)", "local.get " ++ iL]
     ++ ["array.get_u $u8arr", "ref.i31"]
 emitByteBlockExternRef prog _env _d "byteBlockGetUnsafe" _ =
   gapLP prog "wasm: byteBlockGetUnsafe takes exactly two arguments"
@@ -7002,11 +7033,15 @@ emitByteBlockExternRef prog _env _d "byteBlockGetUnsafe" _ =
 -- explicit mask is what makes the 0..255 domain READABLE here rather than a
 -- property of the array type; both agree with native's (unsigned char) cast.
 emitByteBlockExternRef prog env d "byteBlockSetUnsafe" [i, v, b] =
-  emitRefExpr prog env d b
-    ++ ["ref.cast (ref $u8arr)"]
-    ++ bbIntArg prog env d i
+  let iL = w7Local (progEmit prog) WN.W7Aexi d
+  let vL = w7Local (progEmit prog) WN.W7Aexn d
+  let bL = w7Local (progEmit prog) WN.W7Aexv d
+  bbIntArg prog env d i
     ++ bbIntArg prog env d v
-    ++ ["i32.const 255", "i32.and"]
+    ++ emitRefExpr prog env d b
+    ++ ["local.set " ++ bL, "local.set " ++ vL, "local.set " ++ iL]
+    ++ ["local.get " ++ bL, "ref.cast (ref $u8arr)", "local.get " ++ iL]
+    ++ ["local.get " ++ vL, "i32.const 255", "i32.and"]
     ++ ["array.set $u8arr", "i32.const 0", "ref.i31"]
 emitByteBlockExternRef prog _env _d "byteBlockSetUnsafe" _ =
   gapLP prog "wasm: byteBlockSetUnsafe takes exactly three arguments"
@@ -7016,18 +7051,28 @@ emitByteBlockExternRef prog env d "byteBlockCopyUnsafe" [n, b] =
     ++ ["ref.cast (ref $u8arr)", rtCallW prog "mdk_bb_copy" 2]
 emitByteBlockExternRef prog _env _d "byteBlockCopyUnsafe" _ =
   gapLP prog "wasm: byteBlockCopyUnsafe takes exactly two arguments"
--- array.copy takes (dst, dstOff, src, srcOff, len), so the destination operands
--- are pushed before the source ones even though the extern's argument order is
--- source-first; `byteBlockSetUnsafe` above reorders for the same reason.  The
--- copy is overlap-safe by the WasmGC spec, matching native's memmove.
+-- array.copy takes (dst, dstOff, src, srcOff, len), so the operands are stashed
+-- and reloaded destination-first even though the extern's argument order is
+-- source-first.  The source offset keeps its boxed word in a scratch local and
+-- unboxes on reload: the family's scratch set holds two i32 locals, not three.
+-- The copy is overlap-safe by the WasmGC spec, matching native's memmove.
 emitByteBlockExternRef prog env d "byteBlockBlit" [src, srcOff, dst, dstOff, len] =
-  emitRefExpr prog env d dst
-    ++ ["ref.cast (ref $u8arr)"]
+  let srcL = w7Local (progEmit prog) WN.W7Aexv d
+  let dstL = w7Local (progEmit prog) WN.W7Aexf d
+  let soL = w7Local (progEmit prog) WN.W7Aexlst d
+  let doL = w7Local (progEmit prog) WN.W7Aexi d
+  let nL = w7Local (progEmit prog) WN.W7Aexn d
+  emitRefExpr prog env d src
+    ++ emitRefExpr prog env d srcOff
+    ++ emitRefExpr prog env d dst
     ++ bbIntArg prog env d dstOff
-    ++ emitRefExpr prog env d src
-    ++ ["ref.cast (ref $u8arr)"]
-    ++ bbIntArg prog env d srcOff
     ++ bbIntArg prog env d len
+    ++ ["local.set " ++ nL, "local.set " ++ doL]
+    ++ ["local.set " ++ dstL, "local.set " ++ soL, "local.set " ++ srcL]
+    ++ ["local.get " ++ dstL, "ref.cast (ref $u8arr)", "local.get " ++ doL]
+    ++ ["local.get " ++ srcL, "ref.cast (ref $u8arr)"]
+    ++ ["local.get " ++ soL, unboxIntW prog, "i32.wrap_i64"]
+    ++ ["local.get " ++ nL]
     ++ ["array.copy $u8arr $u8arr", "i32.const 0", "ref.i31"]
 emitByteBlockExternRef prog _env _d "byteBlockBlit" _ =
   gapLP prog "wasm: byteBlockBlit takes exactly five arguments"
@@ -7892,7 +7937,7 @@ emitWasmTrmcCore prog funcSym self lblRoot arity clauses ctorSet =
       ++ dctorLocal
       ++ map
         (k => "(local " ++ wTrmcTempL k ++ " (ref null eq))")
-        (rangeList 0 (arity + 1))
+        (range 0 (arity + 1))
   let allLocals = clauseLocals clauses
   let extraLocals =
     filterList (notIn (sourceParams params)) (dedupKeep allLocals)
@@ -8566,14 +8611,12 @@ emitBrTableTowerTail : Prog ->
   Int ->
   List String
 emitBrTableTowerTail prog env arity d root svRead rest arms branches dft ty sd nOrd =
-  let labels = map (labelBranch WN.WSwitchTail sd) (rangeList 0 nOrd)
+  let labels = map (labelBranch WN.WSwitchTail sd) (range 0 nOrd)
   let dftLabel = labelName WN.WSwitchTail sd
   let tableInstr = "br_table \{joinWith " " labels} \{dftLabel}"
   let opens =
     ["block " ++ dftLabel]
-      ++ map
-        (k => "block " ++ labelBranch WN.WSwitchTail sd k)
-        (rangeList 0 nOrd)
+      ++ map (k => "block " ++ labelBranch WN.WSwitchTail sd k) (range 0 nOrd)
   let pick = discrimReadOf prog svRead ty ++ [tableInstr]
   opens
     ++ pick
@@ -8645,7 +8688,7 @@ emitOrdinalSlotTail prog env arity d root svRead rest arms branches _ty sd k =
                 "ref.cast (ref $" ++ typeNameW prog cs ++ ")",
                 "struct.get $\{typeNameW prog cs} \{intToString (i + 1)}",
               ])
-          (rangeList 0 a)
+          (range 0 a)
       emitTreeTail prog env arity d root (fieldOccs ++ rest) arms sub
     None => ["br " ++ labelName WN.WSwitchTail sd]
 
@@ -8777,7 +8820,7 @@ emitLamDefine prog lamName pats captured capEnv body =
   let synthPs = synthWParams arity
   let w7Outer = w7ScopeOpen (progEmit prog)
   let capPrologue = flatMap capLoadAt (zipIdx captured 0)
-  let argLoads = flatMap argLoadPosition (rangeList 0 arity)
+  let argLoads = flatMap argLoadPosition (range 0 arity)
   let (paramBinds, bodyEnv0) = bindParamPats prog capEnv (zipPatsP pats synthPs)
   let bodyEnv = bodyEnv0
   let patBoundVars = flatMap patBinders pats
@@ -9061,7 +9104,7 @@ emitLgLifted prog gid names groupCaps groupEnv binds (CBind name clauses bindLoc
   let w7Outer = w7ScopeOpen (progEmit prog)
   let capPrologue = flatMap capLoadAt (zipIdx groupCaps 0)
   let memberRebuilds = liftedMemberRebuilds prog gid groupCaps binds
-  let argPrologue = flatMap argLoadPosition (rangeList 0 arity)
+  let argPrologue = flatMap argLoadPosition (range 0 arity)
   -- a lifted letgroup member is an independent function: clear any live TMC /
   -- dispatch-group context so its body doesn't leak `$__tmc_*`/`$tmcloop` references
   -- (see emitLamDefine — same hazard when lifted under a live trmc context).
@@ -9288,13 +9331,15 @@ emitRangeListRef prog env d lo hi incl =
   let loL = w7Local (progEmit prog) WN.W7Rllo d
   -- count = (incl ? hi+1 : hi) - lo ; clamped at 0 by the loop guard.
   let adj = if incl then ["i64.const 1", "i64.add"] else []
-  -- stash lo, init acc=Nil, i = count-1, loop i>=0: acc = Cons (lo+i) acc.
+  -- bounds first (left to right), then stash lo, init acc=Nil, i = count-1,
+  -- loop i>=0: acc = Cons (lo+i) acc.
   loI
-    ++ ["local.set " ++ loL]
-    ++ ["i32.const 1", "ref.i31", "local.set " ++ accL]
     ++ hiI
     ++ adj
+    ++ ["local.set " ++ iL, "local.set " ++ loL]
+    ++ ["i32.const 1", "ref.i31", "local.set " ++ accL]
     ++ [
+      "local.get " ++ iL,
       "local.get " ++ loL,
       "i64.sub",
       "i64.const 1",
@@ -9339,10 +9384,15 @@ emitRangeArrayRef prog env d lo hi incl =
   -- stays i32, the width `array.new`/`array.set` take.
   let adj = if incl then ["i64.const 1", "i64.add"] else []
   loI
-    ++ ["local.set " ++ loL]
     ++ hiI
     ++ adj
-    ++ ["local.get " ++ loL, "i64.sub", "local.set " ++ cntL]
+    ++ ["local.set " ++ cntL, "local.set " ++ loL]
+    ++ [
+      "local.get " ++ cntL,
+      "local.get " ++ loL,
+      "i64.sub",
+      "local.set " ++ cntL,
+    ]
     -- clamp negative count to 0
     ++ [
       "local.get " ++ cntL,
@@ -9487,7 +9537,7 @@ emitUpdateCopy prog env d ctor base fields =
     ++ tagField
     ++ flatMap
       (idx => oneUpdateField prog env d ctor bL fields idx)
-      (rangeList 0 (ctorArity prog ctor))
+      (range 0 (ctorArity prog ctor))
     ++ ["struct.new $" ++ typeNameW prog (ctorStructName ctor)]
 
 oneUpdateField : Prog ->
@@ -9926,11 +9976,11 @@ emitBrTableTower : Prog ->
   Int ->
   List String
 emitBrTableTower prog env d decLabel root svRead rest arms branches dft ty sd nOrd =
-  let labels = map (labelBranch WN.WSwitch sd) (rangeList 0 nOrd)
+  let labels = map (labelBranch WN.WSwitch sd) (range 0 nOrd)
   let tableInstr = "br_table \{joinWith " " labels} \{labelName WN.WSwitch sd}"
   let opens =
     ["block " ++ labelName WN.WSwitch sd]
-      ++ map (k => "block " ++ labelBranch WN.WSwitch sd k) (rangeList 0 nOrd)
+      ++ map (k => "block " ++ labelBranch WN.WSwitch sd k) (range 0 nOrd)
   let pick = discrimReadOf prog svRead ty ++ [tableInstr]
   opens
     ++ pick
@@ -10007,7 +10057,7 @@ emitOrdinalSlot prog env d decLabel root svRead rest arms branches _ty sd k =
                 "ref.cast (ref $" ++ typeNameW prog cs ++ ")",
                 "struct.get $\{typeNameW prog cs} \{intToString (i + 1)}",
               ])
-          (rangeList 0 a)
+          (range 0 a)
       emitTreeRef prog env d decLabel root (fieldOccs ++ rest) arms sub
     None => ["br " ++ labelName WN.WSwitch sd]
 
@@ -10350,7 +10400,7 @@ w7ScopeClose emit outer =
 w7LocalDecls : OrdMap Unit -> Int -> List String
 w7LocalDecls used maxDepth = match omKeys used
   [] => []
-  _ => flatMap (d => w7LocalsAtDepth used d) (rangeList 0 (maxI maxDepth 1))
+  _ => flatMap (d => w7LocalsAtDepth used d) (range 0 (maxI maxDepth 1))
 
 w7LocalsAtDepth : OrdMap Unit -> Int -> List String
 w7LocalsAtDepth used d =
@@ -10705,7 +10755,7 @@ scratchLocal : Int -> String
 scratchLocal d = WN.wasmName (WN.WSyntheticLocal WN.WScratch d)
 
 scratchLocals : Int -> List String
-scratchLocals n = map scratchLocal (rangeList 0 n)
+scratchLocals n = map scratchLocal (range 0 n)
 
 -- the number of scratch locals an expression needs = (highest scratch index used
 -- anywhere) + 1.  This MIRRORS the actual depth threading: emitDecisionRef at depth
@@ -10959,10 +11009,6 @@ dedupGo (x :: xs) seen acc =
 
 fst : (a, b) -> a
 fst (x, _) = x
-
--- inclusive-exclusive integer range [lo, hi) as a list.
-rangeList : Int -> Int -> List Int
-rangeList lo hi = if lo >= hi then [] else lo :: rangeList (lo + 1) hi
 
 tailList : List a -> List a
 tailList [] = []
