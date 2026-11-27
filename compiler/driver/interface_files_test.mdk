@@ -2,13 +2,20 @@
 -- declarations `readPreludeSourcesAs` (build_cmd.mdk) hands the desugar memo,
 -- and the stale line the verb prints for them.
 
-import test.{Expectation, expectAll, expectEqual, fail, labelFail}
+import test.{
+  Expectation, expectAll, expectEqual, expectNotEqual, fail, labelFail
+}
 import test_process.{underRoot, withScratchDir}
-import list.{get, indexed}
+import list.{get, indexed, zip}
+import support.util.{lookupAssoc}
 import driver.build_cmd.{readPreludeSourcesAs}
 import driver.interface_files.{
-  staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..)
+  staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
+  FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
+  stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict
 }
+import types.module_interface.{FileKey(..), fileKeyText}
+import types.module_interface_sexp.{encodeModuleFile}
 import frontend.ast.{Decl(..), Ty(..), noDeclLoc}
 import frontend.desugar.{desugar, reserveBinderOrdinals}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -201,3 +208,174 @@ test "a seeded miss is the in-process desugar at shifts 0 and 1000, and a refuse
         labelFail "counters that do not describe the tree" lied,
         labelFail "an id changed in range, the counters unchanged" moved,
       ])
+
+-- ── a stdlib module's interface file ────────────────────────────────────────
+-- Each case stages a scratch stdlib directory (the real runtime.mdk and core.mdk
+-- and the modules the case names) and loads, keys and judges the modules there.
+-- They follow the prelude case above, which depends on the counter standing where
+-- the writer's did: loading a module desugars it.
+
+test "a module's file is named beside its source, and its id is its path below the stdlib root" = expectAll
+  [
+    labelFail
+      "the file"
+      (expectEqual
+        "/s/crypto/hmac.mdki"
+        (moduleInterfacePath "/s/crypto/hmac.mdk")),
+    labelFail
+      "a top-level module"
+      (expectEqual (Some "map") (moduleIdUnder "/s" "/s/map.mdk")),
+    labelFail
+      "a nested module"
+      (expectEqual
+        (Some "crypto.hmac")
+        (moduleIdUnder "/s" "/s/crypto/hmac.mdk")),
+    labelFail
+      "a module outside the root"
+      (expectEqual None (moduleIdUnder "/s" "/t/map.mdk")),
+  ]
+
+-- [dir] holding the real prelude texts and [mods] as `<name>.mdk`.
+stagedStdlib : String ->
+  List (String, String) ->
+  <IO> Result String PreludeInputs
+stagedStdlib dir mods = do
+  runtimeSrc <- readFile (underRoot "stdlib/runtime.mdk")
+  coreSrc <- readFile (underRoot "stdlib/core.mdk")
+  _ <- writeFile "\{dir}/runtime.mdk" runtimeSrc
+  _ <- writeFile "\{dir}/core.mdk" coreSrc
+  _ <- makeDir "\{dir}/sub"
+  _ <- traverse (m => writeFile "\{dir}/\{fst m}.mdk" (snd m)) mods
+  Ok PreludeInputs {
+    pnStdlibDir = dir,
+    pnRuntimeSrc = runtimeSrc,
+    pnCoreSrc = coreSrc,
+    pnCompiler = "test-compiler",
+  }
+
+leafSrc : String
+leafSrc = "export\ntwice : Int -> Int\ntwice n = n + n\n"
+
+midSrc : String
+midSrc =
+  "import leaf.{twice}\n\nexport\nquad : Int -> Int\nquad n = twice (twice n)\n"
+
+otherSrc : String
+otherSrc = "export\nthrice : Int -> Int\nthrice n = n + n + n\n"
+
+-- The file keys of the closures of [ids] below [dir], by module id.
+keysOf : PreludeInputs ->
+  List String ->
+  <IO> Result String (List (String, FileKey))
+keysOf inputs ids = do
+  mods <- loadModuleClosure inputs.pnStdlibDir ids
+  Ok (zip (map (m => m.lmId) mods) (moduleFileKeys inputs mods))
+
+test "the stdlib root of a module is the nearest directory holding the prelude, and none outside one" = withScratchDir
+  (dir => match stagedStdlib dir []
+    Err e => fail e
+    Ok _ => expectAll [
+      labelFail
+        "beside the prelude"
+        (expectEqual (Some dir) (stdlibRootOf "\{dir}/map.mdk")),
+      labelFail
+        "in a subdirectory"
+        (expectEqual (Some dir) (stdlibRootOf "\{dir}/sub/hmac.mdk")),
+      labelFail
+        "in no stdlib"
+        (expectEqual None (stdlibRootOf "/nonexistent/x/y.mdk")),
+    ])
+
+test "the closure of a module loads in order with its direct imports, and an edit to an import changes the file key of every module above it only" = withScratchDir
+  (dir =>
+    let files = [("leaf", leafSrc), ("mid", midSrc), ("other", otherSrc)]
+    match stagedStdlib dir files
+      Err e => fail e
+      Ok inputs =>
+        let alone = keysOf inputs ["mid"]
+        let beside = keysOf inputs ["other", "mid"]
+        match writeFile "\{dir}/leaf.mdk" (leafSrc ++ "-- edited\n")
+          Err e => fail e
+          Ok _ =>
+            let edited = keysOf inputs ["other", "mid"]
+            match (alone, beside, edited)
+              (Ok a, Ok b, Ok c) =>
+                let keyOf keys name =
+                  map
+                    (k => fileKeyText (snd k))
+                    (find (k => fst k == name) keys)
+                let imports keys name =
+                  map
+                    (k => map fst (snd k).fkImports)
+                    (find (k => fst k == name) keys)
+                expectAll [
+                  labelFail
+                    "the closure is the import first"
+                    (expectEqual ["leaf", "mid"] (map fst a)),
+                  labelFail
+                    "a module names its direct imports"
+                    (expectEqual (Some ["leaf"]) (imports a "mid")),
+                  labelFail
+                    "a module loaded before it, outside its closure, changes nothing"
+                    (expectAll [
+                      expectEqual (keyOf a "leaf") (keyOf b "leaf"),
+                      expectEqual (keyOf a "mid") (keyOf b "mid"),
+                    ]),
+                  labelFail
+                    "an edited import changes its own key and its dependent's"
+                    (expectAll [
+                      expectNotEqual (keyOf b "leaf") (keyOf c "leaf"),
+                      expectNotEqual (keyOf b "mid") (keyOf c "mid"),
+                    ]),
+                  labelFail
+                    "and leaves the unrelated module's"
+                    (expectEqual (keyOf b "other") (keyOf c "other")),
+                ]
+              _ => fail "a load failed")
+
+verdictLabel : FileVerdict -> String
+verdictLabel FileLoaded = "fresh"
+verdictLabel FileMissing = "missing"
+verdictLabel (FileStale component) = "stale: \{component}"
+verdictLabel FileDisabled = "disabled"
+
+test "a header-only reader calls a file fresh, or stale in the first component that differs, and missing without one" = withScratchDir
+  (dir => match stagedStdlib dir [("leaf", leafSrc), ("mid", midSrc)]
+    Err e => fail e
+    Ok inputs => match keysOf inputs ["mid"]
+      Err e => fail e
+      Ok keys => match (lookupAssoc "leaf" keys, lookupAssoc "mid" keys)
+        (Some leaf, Some _) =>
+          let leafPath = "\{dir}/leaf.mdk"
+          let missing = moduleFileVerdict leaf leafPath
+          let headerOnly = encodeModuleFile leaf 0 []
+          match writeFile (moduleInterfacePath leafPath) headerOnly
+            Err e => fail e
+            Ok _ =>
+              let fresh = moduleFileVerdict leaf leafPath
+              let other =
+                moduleFileVerdict { leaf | fkCompiler = "other" } leafPath
+              let otherModule =
+                moduleFileVerdict { leaf | fkModule = "mid" } leafPath
+              match writeFile (moduleInterfacePath leafPath) "(medaka-module 8"
+                Err e => fail e
+                Ok _ => expectAll [
+                  labelFail
+                    "no file"
+                    (expectEqual "missing" (verdictLabel missing)),
+                  labelFail
+                    "a file written under the key"
+                    (expectEqual "fresh" (verdictLabel fresh)),
+                  labelFail
+                    "another compiler"
+                    (expectEqual "stale: compiler" (verdictLabel other)),
+                  labelFail
+                    "another module's key"
+                    (expectEqual "stale: module" (verdictLabel otherModule)),
+                  labelFail
+                    "a torn header"
+                    (expectEqual
+                      "stale: file"
+                      (verdictLabel (moduleFileVerdict leaf leafPath))),
+                ]
+        _ => fail "the closure did not hold both modules")

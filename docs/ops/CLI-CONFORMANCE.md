@@ -465,6 +465,24 @@ Under `--json`, `run` and `build` carry the line as the envelope's `stalePrelude
 `check --json` prints it on stderr only. `MEDAKA_STRICT` (any non-empty value) stops the verb on the
 line with exit 1, as it does for the trees line.
 
+**The other stdlib modules' interfaces (`stdlib/<module>.mdki`).** `medaka interface write
+<module.mdk>...` checks every module named in one drive per profile (the full IO join and
+`wasmgc/browser-worker`, or each `--target`) below the stdlib directory that holds `runtime.mdk`
+and `core.mdk`, and writes `<module>.mdki` beside each. A module's file holds one section per
+distinct interface, each listing the joins it is valid under, and is keyed by the module's import
+closure (its id, its source digest, its imports' key digests, the two prelude digests and the
+compiler), not by a path or a process. A module that does not check under a profile has no section
+for it; a module that checks under none, or that imports one that does not, leaves no file, has its
+diagnostics printed, and makes the command exit 1, while the other modules named are still written.
+No `.mdke` or `.mdkd` is written for a module. `interface show <file.mdki>` reads the header tag
+(`medaka-module` for a module's file) and prints the key fields, the writer's variable high-water,
+the section count and, per section, its joins and counts. `interface verify <module.mdk>...` reads
+the header alone and prints `fresh`, `stale: <component>` (`module`, `source`, `imports`, `prelude`,
+`compiler` or `format`; `source` also when the module does not load) or `missing`, exit 0 only on
+`fresh`; with several modules each line is `<module.mdk>: <verdict>`. `make medaka` and both CI
+binary setups write and verify every stdlib module's file after core's. No verb reads a module's
+file yet.
+
 ✅ **DRAINED by S-5.** `check --types` under `--json` used to be a silent drop: `medaka check
 --types ok.mdk` printed `main : Unit`; `medaka check --json --types ok.mdk` printed the same
 envelope as without `--types`, no message, no note in `checkHelpText`. The envelope has no

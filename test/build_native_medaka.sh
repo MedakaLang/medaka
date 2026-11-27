@@ -1434,6 +1434,14 @@ if [ "$CLI_STAMP_APPLIES" = "1" ]; then
     echo "FAIL: '$OUT interface write stdlib/core.mdk' failed, so stdlib/core.mdki, core.mdke and core.mdkd are not fresh:"
     cat "$WORK/iface.out"; exit 1
   fi
+  # Every other stdlib module gets its own <module>.mdki in the same way, in one call so
+  # the modules share their checking; a module that fails leaves no file and fails the
+  # build, its diagnostic naming it.
+  if ! find "$ROOT/stdlib" -name '*.mdk' ! -name '*_test.mdk' ! -name core.mdk ! -name runtime.mdk -print0 \
+      | xargs -0 "$OUT" interface write >"$WORK/iface.out" 2>&1; then
+    echo "FAIL: '$OUT interface write' over the stdlib modules failed, so some stdlib/<module>.mdki are not fresh:"
+    cat "$WORK/iface.out"; exit 1
+  fi
 fi
 
 # Record WHICH SOURCE this emitter was built from — FP_FULL (compiler + runtime), so
