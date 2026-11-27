@@ -136,7 +136,7 @@ import json.{
 }
 import support.path.{dirOf, joinPath}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey}
-import driver.build_cmd.{loadPreludeInterface, shippedInputsFor}
+import driver.interface_files.{loadPreludeInterface, shippedInputsFor}
 import support.char.{isIdentChar, isDigit}
 import entries.entry_support.{
   rootsOrDefault,

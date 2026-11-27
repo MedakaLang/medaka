@@ -73,10 +73,18 @@ import driver.loader.{
   findProjectRootOrSelf,
   readSource,
 }
-import driver.build_cmd.{
-  readPreludeSources, envOr, defaultMedakaRoot, loadPreludeInterface,
-  loadPreludeElab, treesLoaded, withHeldPrelude, FileVerdict, SideFile(..),
-  PreludeInputs(..), staleLine, preludeDeclsVerdict, reportStaleLine
+import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
+import driver.interface_files.{
+  loadPreludeInterface,
+  loadPreludeElab,
+  treesLoaded,
+  withHeldPrelude,
+  FileVerdict,
+  SideFile(..),
+  PreludeInputs(..),
+  staleLine,
+  preludeDeclsVerdict,
+  reportStaleLine,
 }
 import driver.profile_select.{carryProjectProfile}
 import types.typecheck.{
@@ -246,6 +254,7 @@ import driver.diagnostics.{
 }
 export import support.util.{rootsOrDefault}
 import support.util.{
+  envOr,
   listLen,
   testFileSuffix,
   joinNl,

@@ -38,7 +38,7 @@ import types.repr.{Mono(..), ppScheme, Scheme(..), normalize}
 import types.typecheck.{
   driveInputsFor, elaborateModulesWithSchemes, pubSchemes, tcMsg
 }
-import driver.build_cmd.{withHeldPrelude}
+import driver.interface_files.{withHeldPrelude}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}

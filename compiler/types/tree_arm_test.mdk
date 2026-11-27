@@ -23,7 +23,7 @@ import support.util.{joinNl, splitOnChar}
 import list.{reverse}
 import map.{entries}
 import frontend.desugar_cache.{preludeGeneration}
-import driver.build_cmd.{
+import driver.interface_files.{
   FileVerdict(..), loadPreludeElab, loadPreludeInterface, shippedInputs
 }
 import eval.eval.{evalModulesOutputFacts}

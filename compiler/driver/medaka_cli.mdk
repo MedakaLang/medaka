@@ -19,7 +19,7 @@ import types.capability_manifest.{
 --   ./medaka help | --help | -h   usage
 --
 -- Stdlib paths (runtime.mdk / core.mdk) resolve from MEDAKA_ROOT, mirroring
--- compiler/driver/build_cmd.mdk's envOr — compiler has no getcwd/executable_name
+-- compiler/support/util.mdk's envOr — compiler has no getcwd/executable_name
 -- extern.  The implemented subcommands are exactly the dispatch arms below
 -- (check/fmt/new/build/run/test/repl/lsp/doc/check-policy/manifest/gate/interface); any other
 -- subcommand falls through to the catch-all, which prints "not yet in native
@@ -49,9 +49,10 @@ import driver.build_cmd.{
   runBuild,
   emitRtObj,
   emitPreludeObj,
-  envOr,
   defaultMedakaRoot,
   readPreludeSources,
+}
+import driver.interface_files.{
   loadPreludeInterface,
   PreludeInputs(..),
   SideFile(..),
@@ -64,6 +65,7 @@ import driver.build_cmd.{
   reportStaleLine,
 }
 import support.util.{
+  envOr,
   reverseL,
   testFileSuffix,
   joinNl,

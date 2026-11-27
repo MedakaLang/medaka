@@ -19,8 +19,9 @@ import io.{runCommandOk}
 import list.{zip}
 import map.{entries}
 import string as S
-import driver.build_cmd.{
-  PreludeInputs(..), readPreludeFile, preludeInterfaceKey, faultComponent
+import driver.build_cmd.{readPreludeFile}
+import driver.interface_files.{
+  PreludeInputs(..), preludeInterfaceKey, faultComponent
 }
 import driver.diagnostics.{analyzeFrom, ppDiagCliSrc, diagIsError}
 import driver.front_gate.{cliStdlibExports}
