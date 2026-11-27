@@ -1110,7 +1110,8 @@ export function createHost(profile, opts = {}) {
     },
     // GET the url on the path channel: 1 with the body of a 2xx response on the result
     // channel, 0 with "<status> <statusText>" (just the status when the text is empty)
-    // for any other status or the failure's message when no response arrives.  Only
+    // for any other status, or `TOKEN: <message>` when no response arrives (the errno
+    // name, EINVAL for a Node ERR_INVALID_ARG_* code, else EUNKNOWN).  Only
     // http and https URLs are fetched: other schemes (file: on Bun and Deno reads local
     // files) fail before `fetch` is called.  The url is taken before the first await,
     // so the channel is free again while the guest is suspended.

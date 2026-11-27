@@ -791,7 +791,7 @@ test "copyTree refuses an empty src and creates no dst" = withSourceTree
     expectFalse (fileExists dst),
   ])
 
-test "copyTree refuses a dangling symbolic link as dst, however many slashes follow it, and creates its target" = withSourceTree
+test "copyTree refuses a dangling symbolic link as dst, however many slashes follow it, and does not create its target" = withSourceTree
   (src dst =>
     let target = joinPath (dirname dst) "link-target"
     match runVerb "ln" ["-s", target, dst]
