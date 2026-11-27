@@ -1,5 +1,5 @@
 # META
-source_lines=273
+source_lines=274
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the array-of-tables readers in `stdlib/toml.mdk`.
@@ -8,6 +8,7 @@ import toml.{
   Toml(..), TomlValue(..), parse, tableCount, tableEntry, tableEntries,
   getString
 }
+import math.{floorMod}
 import test.{expectEach, expectEqual, expectErrContains, expectOkThen}
 
 multi : String
@@ -266,7 +267,7 @@ test "display spells escapes the way parse reads them" = expectEach [
 -- A string built from arbitrary code points below U+012C: quotes, backslashes,
 -- newlines and every other control character all occur.
 stringOfCodes : List Int -> String
-stringOfCodes ns = stringConcat (map (n => codeStr ((n % 300 + 300) % 300)) ns)
+stringOfCodes ns = stringConcat (map (n => codeStr (floorMod n 300)) ns)
 
 prop "parse reads back what display writes for a string" (ns : List Int) =
   let s = stringOfCodes ns
@@ -277,6 +278,7 @@ prop "parse reads back what display writes for an array of strings" (ns : List I
   parse ("xs = " ++ display (TArray xs)) == Ok (Toml [("xs", TArray xs)])
 # DESUGAR
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
 (DTypeSig false "multi" (TyCon "String"))
 (DFunDef false "multi" () (ELit (LString "[package]\nname = \"p\"\n[[gate]]\nname = \"a\"\nshard = 1\n[[other]]\nname = \"x\"\n[[gate]]\nname = \"b\"\n[[other]]\nname = \"y\"\n[[gate]]\nname = \"c\"\nshard = 3\n")))
@@ -311,11 +313,12 @@ prop "parse reads back what display writes for an array of strings" (ns : List I
 (DTest false "an array of strings with escapes parses" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "xs")) (EApp (EVar "TArray") (EListLit (ELit (LString "a\"b")) (ELit (LString "c\\d")) (ELit (LString "e\nf"))))))))) (EApp (EVar "parse") (ELit (LString "xs = [\"a\\\"b\", \"c\\\\d\", \"e\\nf\"] # note")))))
 (DTest false "display spells escapes the way parse reads them" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "quote and backslash")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\"a\\\"\\\\\""))) (EApp (EVar "display") (EApp (EVar "TString") (ELit (LString "a\"\\")))))) (ETuple (ELit (LString "newline")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\"\\n\""))) (EApp (EVar "display") (EApp (EVar "TString") (ELit (LString "\n")))))) (ETuple (ELit (LString "control")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\"\\u0001\""))) (EApp (EVar "display") (EApp (EVar "TString") (EApp (EVar "codeStr") (ELit (LInt 1))))))) (ETuple (ELit (LString "array")) (EApp (EApp (EVar "expectEqual") (ELit (LString "[\"x\\\"y\", \"z\"]"))) (EApp (EVar "display") (EApp (EVar "TArray") (EListLit (ELit (LString "x\"y")) (ELit (LString "z"))))))))))
 (DTypeSig false "stringOfCodes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
-(DFunDef false "stringOfCodes" ((PVar "ns")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EVar "codeStr") (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "n") (ELit (LInt 300))) (ELit (LInt 300))) (ELit (LInt 300)))))) (EVar "ns"))))
+(DFunDef false "stringOfCodes" ((PVar "ns")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EVar "codeStr") (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 300)))))) (EVar "ns"))))
 (DProp false "parse reads back what display writes for a string" ((pp "ns" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "stringOfCodes") (EVar "ns"))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (ELit (LString "k = ")) (EApp (EVar "display") (EApp (EVar "TString") (EVar "s"))))) (EApp (EVar "str") (EVar "s"))))))
 (DProp false "parse reads back what display writes for an array of strings" ((pp "ns" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ms" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "xs") (EListLit (EApp (EVar "stringOfCodes") (EVar "ns")) (EApp (EVar "stringOfCodes") (EVar "ms")))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (ELit (LString "xs = ")) (EApp (EVar "display") (EApp (EVar "TArray") (EVar "xs"))))) (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "xs")) (EApp (EVar "TArray") (EVar "xs"))))))))))
 # MARK
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false) (mem "tableCount" false) (mem "tableEntry" false) (mem "tableEntries" false) (mem "getString" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectOkThen" false))))
 (DTypeSig false "multi" (TyCon "String"))
 (DFunDef false "multi" () (ELit (LString "[package]\nname = \"p\"\n[[gate]]\nname = \"a\"\nshard = 1\n[[other]]\nname = \"x\"\n[[gate]]\nname = \"b\"\n[[other]]\nname = \"y\"\n[[gate]]\nname = \"c\"\nshard = 3\n")))
@@ -350,6 +353,6 @@ prop "parse reads back what display writes for an array of strings" (ns : List I
 (DTest false "an array of strings with escapes parses" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "xs")) (EApp (EVar "TArray") (EListLit (ELit (LString "a\"b")) (ELit (LString "c\\d")) (ELit (LString "e\nf"))))))))) (EApp (EVar "parse") (ELit (LString "xs = [\"a\\\"b\", \"c\\\\d\", \"e\\nf\"] # note")))))
 (DTest false "display spells escapes the way parse reads them" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "quote and backslash")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\"a\\\"\\\\\""))) (EApp (EMethodRef "display") (EApp (EVar "TString") (ELit (LString "a\"\\")))))) (ETuple (ELit (LString "newline")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\"\\n\""))) (EApp (EMethodRef "display") (EApp (EVar "TString") (ELit (LString "\n")))))) (ETuple (ELit (LString "control")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\"\\u0001\""))) (EApp (EMethodRef "display") (EApp (EVar "TString") (EApp (EVar "codeStr") (ELit (LInt 1))))))) (ETuple (ELit (LString "array")) (EApp (EApp (EVar "expectEqual") (ELit (LString "[\"x\\\"y\", \"z\"]"))) (EApp (EMethodRef "display") (EApp (EVar "TArray") (EListLit (ELit (LString "x\"y")) (ELit (LString "z"))))))))))
 (DTypeSig false "stringOfCodes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
-(DFunDef false "stringOfCodes" ((PVar "ns")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EVar "codeStr") (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "n") (ELit (LInt 300))) (ELit (LInt 300))) (ELit (LInt 300)))))) (EVar "ns"))))
+(DFunDef false "stringOfCodes" ((PVar "ns")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EVar "codeStr") (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 300)))))) (EVar "ns"))))
 (DProp false "parse reads back what display writes for a string" ((pp "ns" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "stringOfCodes") (EVar "ns"))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (ELit (LString "k = ")) (EApp (EMethodRef "display") (EApp (EVar "TString") (EVar "s"))))) (EApp (EVar "str") (EVar "s"))))))
 (DProp false "parse reads back what display writes for an array of strings" ((pp "ns" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ms" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "xs") (EListLit (EApp (EVar "stringOfCodes") (EVar "ns")) (EApp (EVar "stringOfCodes") (EVar "ms")))) (DoExpr (EBinOp "==" (EApp (EVar "parse") (EBinOp "++" (ELit (LString "xs = ")) (EApp (EMethodRef "display") (EApp (EVar "TArray") (EVar "xs"))))) (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "xs")) (EApp (EVar "TArray") (EVar "xs"))))))))))
