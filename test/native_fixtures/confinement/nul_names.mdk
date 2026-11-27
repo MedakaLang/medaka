@@ -1,10 +1,10 @@
--- A path with an embedded NUL names the file the operating system reaches by
--- stopping at the NUL, so the grant check judges that same prefix.  The names
--- below end in a NUL, or carry text after it: a dangling link, a link out and a
--- parent climb are refused as they are without the NUL, and a name inside the
--- grant is admitted as its prefix.  run.sh builds the tree and runs it under
--- `run` and as a built binary; confine_untouched checks that nothing outside
--- cfg/ was created.
+-- A path with an embedded NUL is refused with an Err before the grant is judged
+-- and before any system call, because the grant check and the operating system
+-- would otherwise read different names.  The names below end in a NUL, or carry
+-- text after it: a dangling link, a link out, a parent climb and a name inside
+-- the grant are all refused the same way, so none of them is acted on as its
+-- prefix.  run.sh builds the tree and runs it under `run`, as a built binary and
+-- on wasm; confine_untouched checks that nothing outside cfg/ was created.
 import string.{contains}
 
 said : Result String a -> String

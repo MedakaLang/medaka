@@ -3741,8 +3741,17 @@ static long long mdk_err_gai(int gai) {
   return mdk_err_token(mdk_gai_name(gai), mdk_str_cstr(gai_strerror(gai)));
 }
 
+/* A path cell holding a NUL names a different file to the grant check than to
+ * the system call, which stops at the NUL, so every path entry refuses it
+ * before judging the grant or touching the file system. */
+static int mdk_path_has_nul(long long path) {
+  long long length = ((const long long *)path)[1];
+  return length < 0 || memchr((const char *)path + 24, 0, (size_t)length) != NULL;
+}
+
 #define MDK_CONFINE(path, grant, entry, write)                       \
   do {                                                        \
+    if (mdk_path_has_nul(path)) return mdk_err_errno(EINVAL); \
     long long refused_ = mdk_confine_bounds((path), (grant), (entry), (write)); \
     if (refused_) return mdk_err_token("ENOTCAPABLE", refused_); \
   } while (0)
@@ -3893,6 +3902,7 @@ long long mdk_read_file_bytes(long long path, long long grant) {
  * existing read-before-write contract even when the two paths are aliases. */
 long long mdk_copy_file(long long src, long long dst, long long src_grant,
                         long long dst_grant) {
+  if (mdk_path_has_nul(dst)) return mdk_err_errno(EINVAL);
   MDK_CONFINE(src, src_grant, 0, 0);
   const char *source_path = (const char *)src + 24;
   struct stat source_stat;
@@ -4116,6 +4126,7 @@ long long mdk_file_mode(long long path, long long grant) {
 
 /* fileExists : String -> Bool — raw 0/1, emitter tags via tagInt. */
 long long mdk_file_exists(long long path, long long grant) {
+  if (mdk_path_has_nul(path)) return 0;
   long long refused = mdk_confine_bounds(path, grant, 0, 0);
   if (refused) mdk_panic(refused);
   return access((const char *)path + 24, F_OK) == 0 ? 1 : 0;
@@ -4149,11 +4160,8 @@ long long mdk_list_dir(long long path, long long grant) {
 
 /* Create exclusively with private permissions. EEXIST is a retryable collision. */
 long long mdk_create_private_entry(long long path, long long directory, long long grant) {
-  const char *p = (const char *)path + 24;
-  long long length = ((const long long *)path)[1];
-  if (length < 0 || memchr(p, 0, (size_t)length))
-    return mdk_err_errno(EINVAL);
   MDK_CONFINE(path, grant, 1, 1);
+  const char *p = (const char *)path + 24;
   if (directory == 3) {
     if (mkdir(p, 0700) == 0) return mdk_ok(3);
   } else {
@@ -4192,6 +4200,7 @@ long long mdk_remove_file(long long path, long long grant) {
 /* rename : String -> String -> Result String Unit — rename(2) old new. */
 long long mdk_rename(long long oldp, long long newp, long long grant_src,
                      long long grant_dst) {
+  if (mdk_path_has_nul(newp)) return mdk_err_errno(EINVAL);
   MDK_CONFINE(oldp, grant_src, 1, 1);
   MDK_CONFINE(newp, grant_dst, 1, 1);
   const char *o = (const char *)oldp + 24;
@@ -5726,12 +5735,11 @@ static int mdk_stream_bounds_admit(const char *canonical, long long grant,
                                    int writing);
 
 static long long mdk_file_open_stream(long long path, long long grant, int writing) {
+  if (mdk_path_has_nul(path)) return mdk_file_error(EINVAL);
   long long refused = mdk_confine_bounds(path, grant, 0, writing);
   if (refused) return mdk_file_error_message(2, refused);
   const char *p = (const char *)path + 24;
   long long path_len = ((const long long *)path)[1];
-  if (path_len < 0 || memchr(p, 0, (size_t)path_len))
-    return mdk_file_error(EINVAL);
   mdk_file_stream *stream = (mdk_file_stream *)malloc(sizeof(*stream));
   if (!stream) return mdk_file_error(ENOMEM);
   stream->path = (char *)malloc((size_t)path_len + 1);
@@ -5881,6 +5889,7 @@ static int mdk_stream_bounds_admit(const char *canonical, long long grant,
  * match the original one so a caller cannot relabel an open descriptor. */
 static long long mdk_file_stream_check(mdk_file_stream *stream, long long path,
                                        long long grant, int writing) {
+  if (mdk_path_has_nul(path)) return mdk_file_error(EINVAL);
   long long refused = mdk_confine_bounds(path, grant, 0, writing);
   if (refused) return mdk_file_error_message(2, refused);
   if (!mdk_stream_bounds_admit(stream->canonical, grant, writing)) {

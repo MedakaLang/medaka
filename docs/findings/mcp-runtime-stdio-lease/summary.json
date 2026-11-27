@@ -1,22 +1,22 @@
 {
   "schema": 1,
   "source_pins": {
-    "runtime/medaka_rt.c": "17eb350cac7689db7a8fbf6e74966ce40b7afab8e7c3d0ac9fd3d3e49472ed94",
+    "runtime/medaka_rt.c": "1d3131f667b643c838f569c003d44a417108e07ed9e9a889a12b334505f8119e",
     "runtime/medaka_process.c": "7c044e800468f6aa8d166503162c1722dbf9120c1642b67f3e600c52dbca7b24",
-    "stdlib/core.mdk": "b564de274c2b92a95e303ed051bacbf3f28b85b8c472514bd13c346f6a5fd08c",
+    "stdlib/core.mdk": "1f425a84a73ce2ed4650a6f50523d186c2a28e45384d67c28cd1369264e388f0",
     "compiler/medaka.toml": "71e3b0f835a66dbbbd249d91241c006a978d0e5f0f9b760b4eff9f98cf31a5e1",
-    "runtime/medaka_runtime.h": "38a0786ab4c5acf39fdf0453eb9a321bb40a3197bc589a16e7824416c9147e02",
+    "runtime/medaka_runtime.h": "a51118779f22019537c90f91d6c6922f921b5de583f0d288bf7a9c54a34ab415",
     "runtime/medaka_process.h": "c22ade34cf30e6f707cf2307eb1c060214db2d9bad5bdbaefd3216873f755834",
     "runtime/medaka_abi.h": "cae89e026f26eb7fe179ef272c8fd813bce78b1d94697ee2483534b96cd46c37",
-    "scripts/mcp_bench/prototypes/stdio_lease_fixture.c": "a99872a781484c00e719d27c57bd30c4d04d04d1161b4fc682ec04391105fa68",
-    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "5efc014f65d3a12e462850176b58d2bcf8b20779aed381cdc2a6de92bd81261e",
+    "scripts/mcp_bench/prototypes/stdio_lease_fixture.c": "cadf20433f27834a55264008c99ed93f59618ce197036fd9750ea85f8fb66f6d",
+    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "829a275d687823ad275ab816ea5da5e6361222ac29a0694eea91cc777290585d",
     "scripts/mcp_bench/prototypes/stdio_descriptor_census.py": "dc0d9c2a8b6b37d224f95695772d25cdb0c8eef4889113ba046fdc2fab69ccac",
     "scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk": "69be3f31c63621884395553167019b810e39ad5bffbf0a7c62aaa60f714752b7"
   },
   "patches": {
     "stdio_lease_runtime.c": {
-      "source": "b5f9eeae017f7a26c2f934cca7d69e0036f648dfb13b22260ea48e487bfaaa08",
-      "patch": "86f7280371a05abbc2e3e218c8f8ac8ef2ebe372b6be54911c8e39ef142deb1d"
+      "source": "6eaaea8158e107a8862d921b29c2d909f7085f0832be88cc62e693a8e4dc3edf",
+      "patch": "cd5c8b076291bfa9fecd5cc85a4599391ea2cc582d5c209345edae3b217b4803"
     },
     "stdio_lease_process.c": {
       "source": "cb13f292a2c84dc9e6290057ee1c7c438041ac5679df972915e3639c2dfe3db9",
@@ -107,5 +107,5 @@
     },
     "inventory_sha256": "14a08ebe431d36bc044b31fda40edbba5eeb35a89e46f64f63e2e0b0d3a39b8a"
   },
-  "record_sha256": "c221b93b315cf58e238dd595afbf197de262d37e58adcf8f34f36f2ecfcb7711"
+  "record_sha256": "6e4dfe9a4cd7f2949a8fe25b6921a16f1a79f3171519907673b6ac67b78a6b91"
 }

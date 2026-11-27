@@ -853,3 +853,144 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
       after <- contents inside
       Ok (before, after)
     expectOkThen ((before, after) => expectEqual before after) outcome)
+
+-- A path holding a NUL is refused with `EINVAL` by every path-taking builtin,
+-- before any grant is judged and before any system call, so none of them acts
+-- on the prefix the system call would stop at.  The scratch directory holds a
+-- file `a` and a directory `d`; the paths below name them (or a name that must
+-- stay absent) followed by a NUL and more text.
+nulPath : String -> String -> String
+nulPath dir name = joinPath dir (name ++ "\0x")
+
+nulSetup : String -> <FileWrite> Result String Unit
+nulSetup dir = do
+  () <- writeFile (joinPath dir "a") "keep"
+  makeDir (joinPath dir "d")
+
+nulFixture : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nulFixture body = withScratchDir (dir => match nulSetup dir
+  Err e => fail "setup failed: \{e}"
+  Ok _ => body dir)
+
+-- Nothing the refused calls could have made exists, and `a` is as it was.
+nulUntouched : String -> <FileRead> Expectation
+nulUntouched dir = expectAll [
+  expectEqual (Ok "keep") (readFile (joinPath dir "a")),
+  expectEqual (Ok ["a", "d"]) (map sort (listDir dir)),
+]
+
+test "readFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (readFile (nulPath dir "a"))),
+  nulUntouched dir,
+])
+
+test "readFileBytes refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (readFileBytes (nulPath dir "a"))),
+    nulUntouched dir,
+  ])
+
+test "hashFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (hashFile (nulPath dir "a"))),
+  nulUntouched dir,
+])
+
+test "canonicalizePath refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (canonicalizePath (nulPath dir "a"))),
+    nulUntouched dir,
+  ])
+
+test "statFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (statFile (nulPath dir "a"))),
+  nulUntouched dir,
+])
+
+test "fileMode refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (fileMode (nulPath dir "a"))),
+  nulUntouched dir,
+])
+
+test "listDir refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (listDir (nulPath dir "d"))),
+  nulUntouched dir,
+])
+
+test "fsync refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (fsync (nulPath dir "a"))),
+  nulUntouched dir,
+])
+
+test "fileExists answers False for a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectFalse (fileExists (nulPath dir "a")),
+    expectFalse (fileExists (nulPath dir "d")),
+    nulUntouched dir,
+  ])
+
+test "writeFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (writeFile (nulPath dir "w") "v")),
+  expectEqual "EINVAL" (codeOf (writeFile (nulPath dir "a") "v")),
+  nulUntouched dir,
+])
+
+test "appendFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (appendFile (nulPath dir "w") "v")),
+  expectEqual "EINVAL" (codeOf (appendFile (nulPath dir "a") "v")),
+  nulUntouched dir,
+])
+
+test "appendFileExceptStdout refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (appendFileExceptStdout (nulPath dir "w") "v")),
+    nulUntouched dir,
+  ])
+
+test "writeFileBytes refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (writeFileBytes (nulPath dir "w") [|1, 2|])),
+    expectEqual "EINVAL" (codeOf (writeFileBytes (nulPath dir "a") [|1, 2|])),
+    nulUntouched dir,
+  ])
+
+test "writeFileMode refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (writeFileMode (nulPath dir "w") 384 "v")),
+    nulUntouched dir,
+  ])
+
+test "makeDir refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (makeDir (nulPath dir "m"))),
+  nulUntouched dir,
+])
+
+test "removeFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (removeFile (nulPath dir "a"))),
+  nulUntouched dir,
+])
+
+test "removeDir refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (removeDir (nulPath dir "d"))),
+  nulUntouched dir,
+])
+
+test "rename refuses a path holding a NUL, as source or as destination" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (rename (nulPath dir "a") (joinPath dir "c"))),
+    expectEqual "EINVAL" (codeOf (rename (joinPath dir "a") (nulPath dir "c"))),
+    nulUntouched dir,
+  ])
+
+test "copyFile refuses a path holding a NUL, as source or as destination" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (copyFile (nulPath dir "a") (joinPath dir "c"))),
+    expectEqual
+      "EINVAL"
+      (codeOf (copyFile (joinPath dir "a") (nulPath dir "w"))),
+    nulUntouched dir,
+  ])

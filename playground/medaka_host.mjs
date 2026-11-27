@@ -808,6 +808,15 @@ export function createHost(profile, opts = {}) {
     return refused;
   };
   const refusal = (path, entry, write) => refusalUnder(takeGrant(), path, entry, write);
+  // A path holding a NUL is refused before any grant is judged or the file system is
+  // touched, as native does (native's system calls stop at the NUL, so the grant and the
+  // call would otherwise see different names).  The operation's grants are still taken.
+  const nulRefused = (...paths) => {
+    if (!paths.some((p) => p.includes('\0'))) return false;
+    takeGrant();
+    return true;
+  };
+  const refuseNul = () => refuse('EINVAL: invalid path');
   const refuse = (msg) => { host.resultBuf = enc(msg); return 0; };
   // A refusal an `Err`-returning extern reports; fileExists keeps the raw text, which
   // the guest panics with.
@@ -818,6 +827,7 @@ export function createHost(profile, opts = {}) {
     const bytes = new Uint8Array(host.writeBuf);
     host.writeBuf = [];
     const p = takePath();
+    if (nulRefused(p)) return refuseNul();
     const refused = refusal(p, false, 1);
     if (refused !== null) return refuseErr(refused);
     try {
@@ -829,6 +839,7 @@ export function createHost(profile, opts = {}) {
   // then take its stat for mdk_stat_field.
   const takeStat = () => {
     const p = takePath();
+    if (nulRefused(p)) return refuseNul();
     const refused = refusal(p, false, 0);
     if (refused !== null) return refuseErr(refused);
     try { host.stat = host.vfs.stat(p); return 1; } catch (e) { return fail(e); }
@@ -896,6 +907,7 @@ export function createHost(profile, opts = {}) {
     mdk_file_bound_exit: () => { host.bounds.pop(); },
     mdk_read_file: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, false, 0);
       if (refused !== null) return refuseErr(refused);
       try { host.resultBuf = host.vfs.readFile(p); return 1; } catch (e) { return fail(e); }
@@ -904,6 +916,7 @@ export function createHost(profile, opts = {}) {
     // and the guest panics with it.
     mdk_file_exists: () => {
       const p = takePath();
+      if (nulRefused(p)) return 0;
       const refused = refusal(p, false, 0);
       if (refused !== null) { refuse(refused); return 2; }
       return host.vfs.exists(p) ? 1 : 0;
@@ -913,6 +926,7 @@ export function createHost(profile, opts = {}) {
     // each ill-formed subpart as U+FFFD, as native's mdk_str_lossy gives it.
     mdk_canonicalize_path: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, false, 0);
       if (refused !== null) return refuseErr(refused);
       try {
@@ -936,6 +950,7 @@ export function createHost(profile, opts = {}) {
     mdk_rename: (srcLen) => {
       const bytes = host.pathBuf; host.pathBuf = [];
       const src = dec(bytes.slice(0, srcLen)), dst = dec(bytes.slice(srcLen));
+      if (nulRefused(src, dst)) return refuseNul();
       const gs = host.grantFirst, gd = takeGrant();
       const refused = refusalUnder(gs, src, true, 1) ?? refusalUnder(gd, dst, true, 1);
       if (refused !== null) return refuseErr(refused);
@@ -944,6 +959,7 @@ export function createHost(profile, opts = {}) {
     // listDir: the entry names, sorted by their UTF-8 bytes, each followed by a NUL.
     mdk_list_dir: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, false, 0);
       if (refused !== null) return refuseErr(refused);
       let names;
@@ -969,26 +985,29 @@ export function createHost(profile, opts = {}) {
     // present; the removals take it, not its target).
     mdk_create_private_entry: (directory) => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, true, 1);
       if (refused !== null) return refuseErr(refused);
-      if (p.includes('\0')) return refuse('EINVAL: invalid path');
       try { return host.vfs.createPrivateEntry(p, !!directory) ? 1 : 2; }
       catch (e) { return fail(e); }
     },
     mdk_make_dir: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, true, 1);
       if (refused !== null) return refuseErr(refused);
       try { host.vfs.mkdir(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_file: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, true, 1);
       if (refused !== null) return refuseErr(refused);
       try { host.vfs.unlink(p); return 1; } catch (e) { return fail(e); }
     },
     mdk_remove_dir: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, true, 1);
       if (refused !== null) return refuseErr(refused);
       try { host.vfs.rmdir(p); return 1; } catch (e) { return fail(e); }
@@ -997,6 +1016,7 @@ export function createHost(profile, opts = {}) {
     // component.
     mdk_fsync: () => {
       const p = takePath();
+      if (nulRefused(p)) return refuseNul();
       const refused = refusal(p, false, 1);
       if (refused !== null) return refuseErr(refused);
       try { host.vfs.fsync(p); return 1; } catch (e) { return fail(e); }
