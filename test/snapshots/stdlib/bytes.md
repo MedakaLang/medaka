@@ -1,5 +1,5 @@
 # META
-source_lines=1031
+source_lines=1059
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable string of bytes.
@@ -714,6 +714,34 @@ export impl Ord Bytes where
   compare (Bytes a) (Bytes b) =
     compareGo a b 0 (byteBlockLength a) (byteBlockLength b)
 
+{- | Whether two byte strings are the same except for the case of ASCII
+   letters.
+
+   A byte of `0x80` or above matches only itself. Neither byte string is
+   copied.
+
+   > equalsIgnoreCaseAscii (encodeUtf8 "Content-Length") (encodeUtf8 "content-length")
+   True
+   > equalsIgnoreCaseAscii (encodeUtf8 "a") (encodeUtf8 "ab")
+   False -}
+export
+equalsIgnoreCaseAscii : Bytes -> Bytes -> Bool
+equalsIgnoreCaseAscii (Bytes a) (Bytes b) =
+  let n = byteBlockLength a
+  n == byteBlockLength b && foldedEqGo a b 0 n
+
+foldedEqGo : ByteBlock -> ByteBlock -> Int -> Int -> Bool
+foldedEqGo a b i n =
+  if i >= n then
+    True
+  else
+    let x = asciiFoldByte (byteBlockGetUnsafe i a)
+    let y = asciiFoldByte (byteBlockGetUnsafe i b)
+    if x == y then foldedEqGo a b (i + 1) n else False
+
+asciiFoldByte : Int -> Int
+asciiFoldByte c = if c < 65 || c > 90 then c else c + 32
+
 -- The prelude's compound fold, `acc * 33 + hash byte`, one `derivedHashStep`
 -- per byte.
 hashGo : Int -> ByteBlock -> Int -> Int -> Int
@@ -1130,6 +1158,12 @@ utf8Valid bb = validate 0 n == n
 (DTypeSig false "compareGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Ordering")))))))
 (DFunDef false "compareGo" ((PVar "a") (PVar "b") (PVar "i") (PVar "na") (PVar "nb")) (EIf (EBinOp ">=" (EVar "i") (EVar "na")) (EIf (EBinOp ">=" (EVar "i") (EVar "nb")) (EVar "Eq") (EVar "Lt")) (EIf (EBinOp ">=" (EVar "i") (EVar "nb")) (EVar "Gt") (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "a"))) (DoLet false false (PVar "y") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "b"))) (DoExpr (EIf (EBinOp "<" (EVar "x") (EVar "y")) (EVar "Lt") (EIf (EBinOp ">" (EVar "x") (EVar "y")) (EVar "Gt") (EApp (EApp (EApp (EApp (EApp (EVar "compareGo") (EVar "a")) (EVar "b")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "na")) (EVar "nb")))))))))
 (DImpl true "Ord" ((TyCon "Bytes")) () ((im "compare" ((PCon "Bytes" (PVar "a")) (PCon "Bytes" (PVar "b"))) (EApp (EApp (EApp (EApp (EApp (EVar "compareGo") (EVar "a")) (EVar "b")) (ELit (LInt 0))) (EApp (EVar "byteBlockLength") (EVar "a"))) (EApp (EVar "byteBlockLength") (EVar "b"))))))
+(DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyCon "Bool"))))
+(DFunDef false "equalsIgnoreCaseAscii" ((PCon "Bytes" (PVar "a")) (PCon "Bytes" (PVar "b"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "foldedEqGo") (EVar "a")) (EVar "b")) (ELit (LInt 0))) (EVar "n"))))))
+(DTypeSig false "foldedEqGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
+(DFunDef false "foldedEqGo" ((PVar "a") (PVar "b") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EBlock (DoLet false false (PVar "x") (EApp (EVar "asciiFoldByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "a")))) (DoLet false false (PVar "y") (EApp (EVar "asciiFoldByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "b")))) (DoExpr (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EApp (EApp (EVar "foldedEqGo") (EVar "a")) (EVar "b")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "False"))))))
+(DTypeSig false "asciiFoldByte" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "asciiFoldByte" ((PVar "c")) (EIf (EBinOp "||" (EBinOp "<" (EVar "c") (ELit (LInt 65))) (EBinOp ">" (EVar "c") (ELit (LInt 90)))) (EVar "c") (EBinOp "+" (EVar "c") (ELit (LInt 32)))))
 (DTypeSig false "hashGo" (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "hashGo" ((PVar "acc") (PVar "bb") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "acc") (EApp (EApp (EApp (EApp (EVar "hashGo") (EApp (EApp (EVar "derivedHashStep") (EVar "acc")) (EApp (EVar "hashInt") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "bb"))))) (EVar "bb")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n"))))
 (DImpl true "Hashable" ((TyCon "Bytes")) () ((im "hash" ((PCon "Bytes" (PVar "bb"))) (EApp (EApp (EApp (EApp (EVar "hashGo") (ELit (LInt 0))) (EVar "bb")) (ELit (LInt 0))) (EApp (EVar "byteBlockLength") (EVar "bb"))))))
@@ -1269,6 +1303,12 @@ utf8Valid bb = validate 0 n == n
 (DTypeSig false "compareGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Ordering")))))))
 (DFunDef false "compareGo" ((PVar "a") (PVar "b") (PVar "i") (PVar "na") (PVar "nb")) (EIf (EBinOp ">=" (EVar "i") (EVar "na")) (EIf (EBinOp ">=" (EVar "i") (EVar "nb")) (EVar "Eq") (EVar "Lt")) (EIf (EBinOp ">=" (EVar "i") (EVar "nb")) (EVar "Gt") (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "a"))) (DoLet false false (PVar "y") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "b"))) (DoExpr (EIf (EBinOp "<" (EVar "x") (EVar "y")) (EVar "Lt") (EIf (EBinOp ">" (EVar "x") (EVar "y")) (EVar "Gt") (EApp (EApp (EApp (EApp (EApp (EVar "compareGo") (EVar "a")) (EVar "b")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "na")) (EVar "nb")))))))))
 (DImpl true "Ord" ((TyCon "Bytes")) () ((im "compare" ((PCon "Bytes" (PVar "a")) (PCon "Bytes" (PVar "b"))) (EApp (EApp (EApp (EApp (EApp (EVar "compareGo") (EVar "a")) (EVar "b")) (ELit (LInt 0))) (EApp (EVar "byteBlockLength") (EVar "a"))) (EApp (EVar "byteBlockLength") (EVar "b"))))))
+(DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyCon "Bool"))))
+(DFunDef false "equalsIgnoreCaseAscii" ((PCon "Bytes" (PVar "a")) (PCon "Bytes" (PVar "b"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "n") (EApp (EVar "byteBlockLength") (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "foldedEqGo") (EVar "a")) (EVar "b")) (ELit (LInt 0))) (EVar "n"))))))
+(DTypeSig false "foldedEqGo" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
+(DFunDef false "foldedEqGo" ((PVar "a") (PVar "b") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EBlock (DoLet false false (PVar "x") (EApp (EVar "asciiFoldByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "a")))) (DoLet false false (PVar "y") (EApp (EVar "asciiFoldByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "b")))) (DoExpr (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EApp (EApp (EVar "foldedEqGo") (EVar "a")) (EVar "b")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "False"))))))
+(DTypeSig false "asciiFoldByte" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "asciiFoldByte" ((PVar "c")) (EIf (EBinOp "||" (EBinOp "<" (EVar "c") (ELit (LInt 65))) (EBinOp ">" (EVar "c") (ELit (LInt 90)))) (EVar "c") (EBinOp "+" (EVar "c") (ELit (LInt 32)))))
 (DTypeSig false "hashGo" (TyFun (TyCon "Int") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "hashGo" ((PVar "acc") (PVar "bb") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "acc") (EApp (EApp (EApp (EApp (EVar "hashGo") (EApp (EApp (EVar "derivedHashStep") (EVar "acc")) (EApp (EVar "hashInt") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "bb"))))) (EVar "bb")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n"))))
 (DImpl true "Hashable" ((TyCon "Bytes")) () ((im "hash" ((PCon "Bytes" (PVar "bb"))) (EApp (EApp (EApp (EApp (EVar "hashGo") (ELit (LInt 0))) (EVar "bb")) (ELit (LInt 0))) (EApp (EVar "byteBlockLength") (EVar "bb"))))))

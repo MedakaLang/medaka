@@ -9,12 +9,12 @@
 
 import bytes.{
   decodeUtf8, decodeUtf8Lossy, elemIndexWithin, encodeUtf8,
-  fromArrayAssumeByteDomain
+  equalsIgnoreCaseAscii, fromArrayAssumeByteDomain
 }
 import list.{replicate}
 import math.{floorMod}
 import string.{fromUtf8, repeat, split, toChars}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 -- # The reference reading
 
@@ -171,3 +171,41 @@ test "an overlong encoding is U+FFFD, never the ASCII it spells" =
 test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
   let raw = arrayMakeWith 128 (i => if isEven i then 255 else 44)
   expectEqual (replicate 64 "�" ++ [""]) (split "," (fromUtf8 raw))
+
+-- # Case-insensitive ASCII comparison
+
+test "equalsIgnoreCaseAscii ignores the case of ASCII letters" = expectAll [
+  expectTrue
+    (equalsIgnoreCaseAscii
+      (encodeUtf8 "Content-Length")
+      (encodeUtf8 "content-length")),
+  expectTrue (equalsIgnoreCaseAscii (encodeUtf8 "aBc-1") (encodeUtf8 "AbC-1")),
+  expectTrue (equalsIgnoreCaseAscii (encodeUtf8 "") (encodeUtf8 "")),
+]
+
+test "equalsIgnoreCaseAscii is False for different lengths and letters" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "a") (encodeUtf8 "ab")),
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "") (encodeUtf8 "a")),
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "abc") (encodeUtf8 "abd")),
+  ]
+
+test "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "@") (encodeUtf8 "`")),
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "[") (encodeUtf8 "{")),
+  ]
+
+test "equalsIgnoreCaseAscii gives a byte of 0x80 or above only itself" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "É") (encodeUtf8 "é")),
+    expectTrue (equalsIgnoreCaseAscii (encodeUtf8 "aÉ") (encodeUtf8 "AÉ")),
+    expectFalse
+      (equalsIgnoreCaseAscii
+        (fromArrayAssumeByteDomain [|0x61, 0xc3, 0x89|])
+        (fromArrayAssumeByteDomain [|0x41, 0xc3, 0xa9|])),
+    expectFalse
+      (equalsIgnoreCaseAscii
+        (fromArrayAssumeByteDomain [|0xff|])
+        (fromArrayAssumeByteDomain [|0x7f|])),
+  ]

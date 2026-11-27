@@ -27,11 +27,10 @@ import net.{Connection, close, connect, recv, sendAll, setTimeout}
 import regex.{Regex, find, mustCompile}
 import string.{
   contains,
-  fromChars,
+  fromIntRadix,
   lines,
   split,
   startsWith,
-  toChars,
   toInt,
   trim,
 }
@@ -55,20 +54,10 @@ hexOf x = Hex.encode x
 -- status line, headers, and a `content-length:` body (never chunked; see
 -- `serializeResponse`).
 
-hexDigits : Array Char
-hexDigits = toChars "0123456789abcdef"
-
-hexDigitChar : Int -> Char
-hexDigitChar d = hexDigits[d]
-
-toHexGo : Int -> List Char -> List Char
-toHexGo n acc =
-  if n == 0 then acc else toHexGo (n / 16) (hexDigitChar (n % 16) :: acc)
-
 -- | Lowercase hex text of a non-negative `Int`, no leading zeros (a valid
 -- HTTP chunk-size line).
 toHexString : Int -> String
-toHexString n = if n == 0 then "0" else fromChars (toHexGo n [])
+toHexString n = option "" (text => text) (fromIntRadix 16 n)
 
 statusOf : String -> Result String Int
 statusOf statusLine = match split " " statusLine

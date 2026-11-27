@@ -194,13 +194,13 @@ import shell.server.{
 }
 import string.{
   drop,
+  equalsIgnoreCaseAscii,
   indexOf,
   lines,
   startsWith,
   stripSuffix,
   take,
   toInt,
-  toLower,
   trim,
 }
 import time.{Duration, millis, now, nowEpochSeconds}
@@ -327,7 +327,7 @@ requireDidHostnameCase did hostname =
   let ownDid = "did:web:\{hostname}"
   if not (startsWith "did:web:" did) || did == ownDid then
     Ok ()
-  else if toLower did == toLower ownDid then
+  else if equalsIgnoreCaseAscii did ownDid then
     Err
       "refusing to start: --did \{did} and --hostname \{hostname} name the same did:web host in different case; the well-known document is served by an exact match, so this configuration would silently keep serving the server document instead of this account's — match the case exactly (e.g. --did \{ownDid})"
   else
