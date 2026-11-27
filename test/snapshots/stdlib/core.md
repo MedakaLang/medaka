@@ -1765,8 +1765,8 @@ export impl Traversable Array where
 -- `foldUntil`.  The `Continue` results of a miss are shared constants, so a
 -- miss allocates no step result per element.  The `Foldable` default of
 -- `foldUntil` goes through `toList`, which conses one cell per element and
--- builds the whole list even when the first element decides; only `List` and
--- `Array` override it to walk in place.
+-- builds the whole list even when the first element decides, so a container
+-- whose elements are not already a list overrides `foldUntil` to walk in place.
 anyMiss : ControlFlow Bool
 anyMiss = Continue False
 

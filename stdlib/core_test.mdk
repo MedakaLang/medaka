@@ -6,6 +6,7 @@
 -- counts codepoints, not bytes.
 
 import test.{expectEqual, expectTrue, expectFalse, expectAll, Expectation}
+import array as A
 import map.{Map}
 
 -- # Debug and Display of lists
@@ -353,6 +354,22 @@ test "find returns the first hit and stops there" =
 
 test "find returns the first of several matches" =
   expectEqual (Some 4) (find (> 3) [1, 4, 9])
+
+countedArrayFind : Int -> Array Int -> (Option Int, Int)
+countedArrayFind target xs =
+  let calls = Ref 0
+  let r = A.find (x => (calls := !calls + 1) |> (u => x == target)) xs
+  (r, !calls)
+
+test "array find returns the first hit and stops there" =
+  expectEqual
+    [(Some 1, 1), (Some 5, 5), (Some 10, 10), (None, 10)]
+    (map (n => countedArrayFind n tenArray) probeTargets)
+
+test "array find on an empty array and with several matches" =
+  expectEqual
+    (None, Some 4)
+    (A.find (> 0) ([||] : Array Int), A.find (> 3) [|1, 4, 9|])
 
 test "elem on a list finds early, middle, late and misses" =
   let xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
