@@ -12,6 +12,7 @@
 
 import support.stage_count.{stageBump}
 import support.cli_targets.{hostText}
+import fs.{errCode}
 import support.path.{dirOf, baseOf, relativeBetween, stripMdk}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omFromPairs}
 import frontend.ast.{
@@ -144,19 +145,7 @@ readSourceE path =
   stageBump "read.source"
   match readFile path
     Ok src => Ok src
-    Err e =>
-      if endsWith readFileNotUtf8Suffix e then
-        Err None
-      else
-        Err (Some (hostText e))
-
--- What `readFile` puts after the path when it refuses a file that is not
--- valid UTF-8: `mdk_read_file` in runtime/medaka_rt.c, and `$mdk_str_not_utf8`
--- in compiler/backend/wasm_preamble.mdk for the wasm runtime.  Matched rather
--- than confirmed with `readFileBytes`, whose wasm host surface carries the
--- file-writing imports too, which the playground's compiler does not provide.
-readFileNotUtf8Suffix : String
-readFileNotUtf8Suffix = ": not valid UTF-8 (use readFileBytes for raw bytes)"
+    Err e => if errCode e == "EILSEQ" then Err None else Err (Some (hostText e))
 
 -- The message for a source file that is not valid UTF-8.
 export

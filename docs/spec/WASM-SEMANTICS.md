@@ -291,7 +291,7 @@ a write into a directory that does not exist, and a write to a directory are eac
 an `Err`. The error texts are Node's, as on `run.js`: `ENOENT: no such file or
 directory, open '<path>'`, `EISDIR: illegal operation on a directory, read`, and
 `ENOTDIR: not a directory, open '<path>'`. Native prints the C library's text,
-for example `No such file or directory`. A file's permission bits are stored per file:
+for example `ENOENT: No such file or directory`. A file's permission bits are stored per file:
 a file made without a mode reads `0o644`, a mode given at write sticks, an overwrite
 without one keeps it, and a rename carries it; a directory reads `0o755`. Pinned by
 `playground/medaka_host_test.mjs` probes (e), (g), (l), (m) and (p).
@@ -302,9 +302,10 @@ ports `mdk_canon_path`, `mdk_element_admits` and `mdk_confine_bounds`. A path's
 canonical form is the `realpath` of its longest prefix that resolves, then the
 rest, which may hold no `..` and whose first component must be absent; each
 element is canonicalized the same way, and the operation's grant and then each
-active bound of its mode must admit the path. A refusal is the native text,
-`<path> is outside the granted authority ["e1", "e2"]`: an `Err` from a
-`Result` extern, a panic from `fileExists` and `canonicalizePath`. The vfs
+active bound of its mode must admit the path. A refusal is the native text:
+an `Err` from a `Result` extern is `ENOTCAPABLE: <path> is outside the granted
+authority ["e1", "e2"]`, and a panic from `fileExists` and `canonicalizePath`
+is the same text without the token. The vfs
 supplies `realpath` and `lexists` (`run.js`: `fs.realpathSync.native`, `lstat`;
 `MemoryVfs`: no symbolic links). Both take and return byte strings, one char
 per byte, and every comparison and length is over those bytes, as `strcmp`,

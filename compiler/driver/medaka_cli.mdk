@@ -4,6 +4,7 @@ import tools.run_args.{
 import tools.run_finish.{finishRun}
 import support.diag_codes.{DiagCode(..), codeText}
 import driver.main_autoprint.{executedMainInputs}
+import fs.{errCode}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), InvocationProtocol(..)
 }
@@ -3516,16 +3517,11 @@ runDocLibraryTargets outDir targets =
     Err msg => dieMsg msg
     Ok v => v
 
--- `makeDir` (global extern) errors EEXIST on an already-present directory;
--- tolerate that one case, exactly like `fs.mdk`'s `mkdirAll` does for its own
--- EEXIST arm — kept local rather than `import fs` to avoid pulling `fs`'s
--- `FileStat` type into this hot module for a single directory create
--- ([T-STDLIB-IMPORT]: a bare new-type import measurably doubled Ir on a
--- throwaway program).
+-- `EEXIST` means the directory is already there, which is not a failure here.
 ensureOutDir : String -> <FileWrite> Result String Unit
 ensureOutDir dir = match makeDir dir
   Ok _ => Ok ()
-  Err e => if isSome (stringIndexOf "exists" e) then Ok () else Err e
+  Err e => if errCode e == "EEXIST" then Ok () else Err e
 
 -- Read + doc every kept target, short-circuiting on the first read failure.
 collectModuleDocs : String ->
