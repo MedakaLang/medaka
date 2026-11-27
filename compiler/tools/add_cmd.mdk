@@ -6,7 +6,7 @@
    configuration of the working directory's repository rewrites the URL.  That
    one entry is fetched from the URL even when the cache holds it, and it is
    named by its package's `[package] name`, which `add` refuses when it is not
-   a dependency name, holds a `'` or is a reserved word.  A lock held over the
+   a dependency name or is a reserved word.  A lock held over the
    manifest (a directory `medaka.toml.lock` that only one `add` can make) is
    refused before any of that.  Then, holding the lock, the line is written by
    the graph's editor and judged by the graph, the project's cache is filled
@@ -32,6 +32,7 @@ import driver.package_graph.{
   DepLine(..),
   NewDep(..),
   PackageError(..),
+  Unread(..),
   allowedTransport,
   badValue,
   findManifestDir,
@@ -74,7 +75,7 @@ addHelpText = stringConcat [
   "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n",
   "fetched from <url> even when the cache holds it, so a URL that does not serve\n",
   "it is refused. A dependency already on that name is moved to the new commit.\n",
-  "A package whose name is not a dependency name, holds a `'` or is a reserved\n",
+  "A package whose name is not a dependency name or is a reserved\n",
   "word is refused, and the line is left for you to write under a name you choose.\n\n",
   "While it writes and fills the cache, `add` holds the directory\n",
   "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n",
@@ -257,13 +258,12 @@ addCommit stdlibDir dir url commit = match fetchEntry url commit
         None => write stdlibDir dir key "git+\{url}#\{commit}"
       None => refuse (unnamed entry url commit)
 
--- Why a name the graph accepts is one `add` will not write, if it is: a `'`,
--- which TOML does not allow in a bare key, or a reserved word, which no
--- `import <name>.x` can spell.  A name the graph refuses is the editor's.
+-- Why a name the graph accepts is one `add` will not write, if it is: a
+-- reserved word, which no `import <name>.x` can spell.  A name the graph
+-- refuses is the editor's.
 unusable : String -> Option String
 unusable key
   | not (isName key) = None
-  | contains "'" key = Some "is not a TOML bare key (it holds a `'`)"
   | isErr (parseResult "import \{key}.x") =
     Some
       "is a reserved word of the language, so `import \{key}.x` cannot be written"
@@ -381,7 +381,7 @@ faulted _ _ file _ (DuplicateKey ls) =
 faulted _ _ _ _ BadValue = complain (unwritable "the URL")
 faulted _ _ _ key BadKey =
   complain
-    "the package's name `\{key}` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)"
+    "the package's name `\{key}` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)"
 faulted _ _ file key (TailAfterValue n t) =
   complain
     "the line of `\{key}` in \{file}:\{intToString n} has text after its value (`\{t}`); delete it or correct the line, then run medaka add again"
@@ -450,18 +450,22 @@ rejects wasClean manifest n err =
 
 -- Whether [err] is at line [n] of [manifest].
 atLine : String -> Int -> PackageError -> Bool
-atLine manifest n err =
-  any (l => l.dlManifest == manifest && l.dlLine == n) (linesOf err)
+atLine manifest n err = any (== (manifest, n)) (sitesOf err)
 
-linesOf : PackageError -> List DepLine
-linesOf (TwoRoots a b) = [a, b]
-linesOf (ShadowingName l _) = [l]
-linesOf (MissingDirectory l) = [l]
-linesOf (NotADirectory l) = [l]
-linesOf (BadForm l _) = [l]
-linesOf (NotFetched l) = [l]
-linesOf (NoCacheDirectory l) = [l]
-linesOf (LeavesEntry l _) = [l]
+-- The (manifest, line) of each line [err] is at.
+sitesOf : PackageError -> List (String, Int)
+sitesOf (TwoRoots a b) = [siteOf a, siteOf b]
+sitesOf (ShadowingName l _) = [siteOf l]
+sitesOf (MissingDirectory l) = [siteOf l]
+sitesOf (NotADirectory l) = [siteOf l]
+sitesOf (BadForm l _) = [siteOf l]
+sitesOf (NotFetched l) = [siteOf l]
+sitesOf (NoCacheDirectory l) = [siteOf l]
+sitesOf (LeavesEntry l _) = [siteOf l]
+sitesOf (UnreadLine u) = [(u.urManifest, u.urLine)]
+
+siteOf : DepLine -> (String, Int)
+siteOf l = (l.dlManifest, l.dlLine)
 
 -- Put [before], the manifest as it was read, back over [edit]'s text, and say
 -- what the graph found.

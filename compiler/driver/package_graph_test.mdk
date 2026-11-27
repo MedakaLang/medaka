@@ -29,7 +29,7 @@ import driver.package_graph.{
   contextOf,
   decide,
   declaredContext,
-  depLinesOf,
+  depsOf,
   findManifestDir,
   gitCacheEntry,
   guessesName,
@@ -42,6 +42,7 @@ import driver.package_graph.{
   rootName,
   rootOverrides,
   rootPackageDir,
+  scanDeps,
   setDependencyLine,
   shadowedBy,
 }
@@ -49,13 +50,18 @@ import fs.{mkdirAll}
 import io.{runVerb}
 import list.{drop, get, take}
 import string as Str
-import string.{lines}
+import support.manifest.{readManifestText}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, reverseL, splitNl, sortUniqS}
 import test_process.{withScratchDir}
 
--- ── the scanner ──────────────────────────────────────────────────────────────
+-- ── the dependency lines ─────────────────────────────────────────────────────
+
+-- The `[dependencies]` lines of a manifest's text [src], whose directory is
+-- [dir], with git sources placed under the package cache [cache].
+depLinesOf : Option String -> String -> String -> List DepLine
+depLinesOf cache dir src = depsOf (scanDeps cache dir (readManifestText src))
 
 -- (name, path, line) of each dependency line of [src].
 scanned : String -> List (String, String, Int)
@@ -270,7 +276,7 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
         [
           ("Json5", PathSource, 2),
           ("_json5", PathSource, 3),
-          ("json5'", PathSource, 4),
+          ("json5'", BadSource NotAName, 4),
         ]
         (formsOf
           "[dependencies]\nJson5 = \"../a\"\n_json5 = \"../b\"\njson5' = \"../c\"\n"),
@@ -388,7 +394,7 @@ test "a form feed on the key side is trimmed like any ASCII whitespace" =
 
 -- The package name of a manifest's text.
 named : String -> Option String
-named src = packageNameOf (lines src)
+named src = packageNameOf (readManifestText src)
 
 test "the package name is the name key of the package section only" = expectEach
   [
@@ -762,6 +768,7 @@ factsFetched fetched reqs = Facts {
   fRootCanon = "/r",
   fCachePkg = Some "/cache/pkg",
   fPackages = packageFacts fetched reqs packages,
+  fUnread = omEmpty,
 }
 
 -- The lines of each of the packages [ps], from [reqs].
@@ -1421,5 +1428,8 @@ prop "removing the written line gives back the input" (raw : List Indices) (k : 
 undoesAdd : String -> DepEdit -> Bool
 undoesAdd text e =
   let first =
-    if isSome (lastDepsHeader (splitNl text)) then e.deLine else e.deLine - 2
+    if isSome (lastDepsHeader (readManifestText text)) then
+      e.deLine
+    else
+      e.deLine - 2
   withoutLines first e.deLine e.deText == text

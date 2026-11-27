@@ -391,10 +391,10 @@ manifestMatrix tmp = expectEach [
   ),
   (
     "18 malformed-reject",
-    manifestCase
+    manifestFaultCase
       tmp
       "malformed-reject"
-      False
+      "is not read"
       "[package]\nname = \"probe\"\nallow-internal = true-ish\n",
   ),
   (

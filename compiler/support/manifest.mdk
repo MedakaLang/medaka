@@ -1,4 +1,13 @@
-{- manifest.mdk — typed accessors for `medaka.toml`'s own schema.
+{- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
+   for its schema.
+
+   `readManifestText` reads a manifest's text into its lines: each a section
+   header, a key with its value, or a line the reader refuses, with its line
+   number.  It reads with `stdlib/toml.mdk`: a line means what `toml.parse`
+   reads it as in its section, and a line `toml.parse` refuses is refused, so
+   the forms a manifest may use are exactly the forms `toml.parse` reads.  It
+   knows TOML, not the schema: what a section or a key means stays with the
+   module that reads it.
 
    `medaka.toml`'s field layout is the COMPILER's business, not the standard
    library's (I-1): a user reading `docs/stdlib/toml.md` should find a general
@@ -9,17 +18,187 @@
    The ruling that put them here is "manifest-schema accessors do not live in
    a general TOML module", so this file stays correct whichever general module
    supplies `Toml`/`getString`/`getArray` — `stdlib/toml.mdk` today, parsec
-   if #2240 retires it.
-
-   Note that `compiler/driver/loader.mdk` still reads `medaka.toml`'s
-   `[foreign-libraries]` with its own line scanner rather than through this
-   module; that is deliberate (the loader is on the hot path and importing
-   `toml` would drag the `Toml` type and its impls into dispatch scope for
-   every compile — [T-STDLIB-IMPORT]), not an oversight. -}
+   if #2240 retires it. -}
 
 import toml.{Toml(..), TomlValue(..), getString, getArray, parse}
-import list.{lookup}
-import string.{startsWith, lines, trimAscii}
+import list as L
+import string.{
+  startsWith, lines, trimAscii, contains, drop, indexOf, stripPrefix,
+  stripSuffix, toChars
+}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+
+-- ── the lines of a manifest ─────────────────────────────────────────────────
+
+-- The value a refused line opens and does not close on that line, with the key
+-- it is the value of: a multi-line string, or an array without its `]`.  TOML
+-- continues such a value on the lines after it.  Neither is a failure of the
+-- other.
+-- lint-disable-next-line rule-clone-type
+public export data Opener =
+  | OpensString String
+  | OpensArray String
+  deriving (Eq, Debug)
+
+-- One line of a manifest, with its 1-based number and its text.  A header
+-- carries the section it opens, named as `toml.parse` qualifies the keys under
+-- it (`gate.1` under the second `[[gate]]`), and whether it opens an element
+-- of an array of tables.  A key carries its section (`""` before any header),
+-- the key as `toml.parse` returns it, quotes kept, and its value.  A refused
+-- line carries `toml.parse`'s reason and the value it opens, if it opens one.
+-- A blank or comment line is no line of the list.
+public export data ManifestLine =
+  | HeaderLine Int String Bool String
+  | KeyLine Int String String TomlValue String
+  | RefusedLine Int String String (Option Opener)
+  deriving (Eq, Debug)
+
+{- | The lines of a manifest's text, read as `toml.parse` reads them.
+
+   One byte order mark before the text is dropped.  After a line that opens a
+   multi-line string or array no line is read, because a line inside one
+   would be read as what it is not.
+
+   > readManifestText "[package]\nname = \"app\" # c"
+   [HeaderLine 1 "package" False "[package]", KeyLine 2 "package" "name" (TString "app") "name = \"app\" # c"]
+
+   > readManifestText "[package]\nnotes = \"\"\"\n[dependencies]\n\"\"\""
+   [HeaderLine 1 "package" False "[package]", RefusedLine 2 "notes = \"\"\"" "trailing content after value for key 'notes': \"" (Some (OpensString "notes"))] -}
+export
+readManifestText : String -> List ManifestLine
+readManifestText text =
+  readFrom 1 "" omEmpty (lines (optionOr text (stripPrefix "﻿" text)))
+
+-- > readManifestText "[[gate]]\nk = 1\n[[gate]]\n[ ]\nk = true"
+-- [HeaderLine 1 "gate.0" True "[[gate]]", KeyLine 2 "gate.0" "k" (TInt 1) "k = 1", HeaderLine 3 "gate.1" True "[[gate]]", HeaderLine 4 "" False "[ ]", KeyLine 5 "" "k" (TBool True) "k = true"]
+-- > readManifestText "m = vendor\n\n# c\nk = 1"
+-- [RefusedLine 1 "m = vendor" "unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)" None, KeyLine 4 "" "k" (TInt 1) "k = 1"]
+
+-- The lines from [n] on, in [section], with the count of `[[name]]` headers
+-- seen so far for each name.
+readFrom : Int -> String -> OrdMap Int -> List String -> List ManifestLine
+readFrom _ _ _ [] = []
+readFrom n section counts (l :: rest) = match lineReading l
+  Blank => readFrom (n + 1) section counts rest
+  Key k v => KeyLine n section k v l :: readFrom (n + 1) section counts rest
+  Table name => HeaderLine n name False l :: readFrom (n + 1) name counts rest
+  ArrayTable name =>
+    let idx = optionOr 0 (omLookup name counts)
+    let opened = "\{name}.\{intToString idx}"
+    HeaderLine n opened True l
+      :: readFrom (n + 1) opened (omInsert name (idx + 1) counts) rest
+  Refused why => match openerOf l
+    Some opens => [RefusedLine n l why (Some opens)]
+    None => RefusedLine n l why None :: readFrom (n + 1) section counts rest
+
+-- What `toml.parse` reads one line as.
+data Reading =
+  | Blank
+  | Key String TomlValue
+  | Table String
+  | ArrayTable String
+  | Refused String
+
+-- `toml` exports the reading of a whole document only, and its grammar is
+-- line-local: each line is read on its own, in its section.  So a line's
+-- reading is that of the document holding the line alone.
+lineReading : String -> Reading
+lineReading l = match parse l
+  Err why => Refused why
+  Ok (Toml [(k, v)]) => Key k v
+  Ok _ => headerReading l
+
+-- A line `toml.parse` reads as no key: a blank line, a comment or a header.  A
+-- key `k` written after it tells them apart: a blank line leaves `k`
+-- unqualified, a `[name]` header qualifies it as `name.k` however often it is
+-- written, and a `[[name]]` header opens element 0, then element 1.  A header
+-- naming the top-level table (`[ ]`) leaves `k` unqualified too, but only it
+-- takes `k` out of a section opened before it.
+headerReading : String -> Reading
+headerReading l =
+  let once = probedKey "\{l}\nk = 0"
+  let twice = probedKey "\{l}\n\{l}\nk = 0"
+  if once /= twice then
+    ArrayTable (optionOr once (stripSuffix ".0.k" once))
+  else if once /= "k" then
+    Table (optionOr once (stripSuffix ".k" once))
+  else if probedKey "[s]\n\{l}\nk = 0" == "k" then
+    Table ""
+  else
+    Blank
+
+-- The first key of the document [text], qualified, or "" when it has none.
+probedKey : String -> String
+probedKey text = match parse text
+  Ok (Toml ((k, _) :: _)) => k
+  _ => ""
+
+-- The value the refused line [line] opens, if it opens one: a value that
+-- starts with `"""` or `'''` and does not close on the line, or a `[` whose
+-- array does not close on the line.
+openerOf : String -> Option Opener
+openerOf line = do
+  eq <- indexOf "=" line
+  let key = trimAscii (stringSlice 0 eq line)
+  let value = trimAscii (stringSlice (eq + 1) (stringLength line) line)
+  if startsWith "\"\"\"" value then
+    if closesBasic (charsOf (drop 3 value)) then
+      None
+    else
+      Some (OpensString key)
+  else if startsWith "'''" value then
+    if contains "'''" (drop 3 value) then None else Some (OpensString key)
+  else if startsWith "[" value && not (arrayCloses 0 (charsOf value)) then
+    Some (OpensArray key)
+  else
+    None
+
+charsOf : String -> List Char
+charsOf s = toList (toChars s)
+
+-- Whether the text after a `"""` closes the string it opens: three quotes, a
+-- quote escaped by a backslash not among them.
+closesBasic : List Char -> Bool
+closesBasic [] = False
+closesBasic (c :: rest)
+  | c == '\\' = closesBasic (L.drop 1 rest)
+  | c == '"' && L.take 2 rest == ['"', '"'] = True
+  | otherwise = closesBasic rest
+
+-- Whether an array closes on its line: its brackets, [depth] of them open
+-- before [cs], balance outside quoted strings and before a comment.
+arrayCloses : Int -> List Char -> Bool
+arrayCloses _ [] = False
+arrayCloses depth (c :: rest)
+  | c == '[' = arrayCloses (depth + 1) rest
+  | c == ']' = depth == 1 || arrayCloses (depth - 1) rest
+  | c == '"' = arrayCloses depth (afterQuote '"' rest)
+  | c == '\'' = arrayCloses depth (afterQuote '\'' rest)
+  | c == '#' = False
+  | otherwise = arrayCloses depth rest
+
+-- The characters after the [quote] that closes a string; a backslash escapes
+-- the character after it in a double-quoted string.
+afterQuote : Char -> List Char -> List Char
+afterQuote _ [] = []
+afterQuote quote (c :: rest)
+  | c == quote = rest
+  | c == '\\' && quote == '"' = afterQuote quote (L.drop 1 rest)
+  | otherwise = afterQuote quote rest
+
+{- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
+   it cannot be read. -}
+export
+readManifestAt : String -> <IO> Option (List ManifestLine)
+readManifestAt dir =
+  let path = "\{dir}/medaka.toml"
+  if fileExists path then match readFile path
+    Err _ => None
+    Ok src => Some (readManifestText src)
+  else
+    None
+
+-- ── accessors over a parsed document ────────────────────────────────────────
 
 {- | `name` from a parsed `[package]` section, or `None` when it is absent.
 
@@ -87,7 +266,7 @@ targetProfile : Toml -> Result String (Option String)
 targetProfile (Toml kvs) =
   match filter (kv => startsWith "target." (fst kv)) kvs
     [] => Ok None
-    stated => match lookup "target.profile" stated
+    stated => match L.lookup "target.profile" stated
       Some (TString p) => Ok (Some p)
       Some _ =>
         Err
