@@ -1749,10 +1749,10 @@ export impl Traversable (Result e) where
     Err e => pure (Err e)
     Ok x => map Ok (f x)
 
--- Single clause, as for `Traversable List` above.
 -- | Runs the action on each element in index order; the first failure is the
 -- result.
 export impl Traversable Array where
+  -- Single clause, as for `Traversable List` above.
   traverse f arr = map arrayFromList (traverse f (toList arr))
 
 -- # Folding

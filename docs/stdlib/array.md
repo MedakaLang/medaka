@@ -503,7 +503,7 @@ Like `map`, with `f` also receiving each element's index.
 
 ## Instances
 
-- `Array`: [`Filterable`](#filterable-array), [`Debug`](#debug-array-a), `Eq`, [`Ord`](#ord-array-a), `Mappable`, `Foldable`, `Semigroup`, [`Monoid`](#monoid-array-a), [`Display`](#display-array-a), `Hashable`, [`Index`](#index-array-a-int-a), [`IndexMut`](#indexmut-array-a-int-a), [`Slice`](#slice-array-a), `Traversable`, [`Arbitrary`](#arbitrary-array-a)
+- `Array`: [`Filterable`](#filterable-array), [`Debug`](#debug-array-a), `Eq`, [`Ord`](#ord-array-a), `Mappable`, `Foldable`, `Semigroup`, [`Monoid`](#monoid-array-a), [`Display`](#display-array-a), `Hashable`, [`Index`](#index-array-a-int-a), [`IndexMut`](#indexmut-array-a-int-a), [`Slice`](#slice-array-a), [`Traversable`](#traversable-array), [`Arbitrary`](#arbitrary-array-a)
 
 ### `Filterable Array`
 
@@ -604,6 +604,15 @@ Panics with a slice error when the range runs outside the array;
 > slice [|10, 20, 30, 40, 50|] 1 3
 [|20, 30|]
 ```
+
+### `Traversable Array`
+
+```
+impl Traversable Array
+```
+
+Runs the action on each element in index order; the first failure is the
+result.
 
 ### `Arbitrary (Array a)`
 
