@@ -43,7 +43,7 @@ pinnedSet : List String -> OrdMap Unit
 pinnedSet paths = omFromNames paths omEmpty
 
 -- Why the target is not rewritten, or `None` when it may be.  `target` must
--- exist: `canonicalizePath` hands back a missing path unchanged, and a path
+-- exist: `canonicalOrSelf` hands back a missing path unchanged, and a path
 -- the guard cannot resolve is refused rather than looked up as spelled.
 export
 pinnedRefusal : String -> <IO> Option String

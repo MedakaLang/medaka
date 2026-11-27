@@ -1235,7 +1235,7 @@ main = let path = "\{dir}/rows.txt" in let stream = "\{dir}/rows.bin" in match w
                   Ok reader => match fileSeekReadRaw stream reader 1
                     Ok _ => match fileReadRaw stream reader 4
                       Ok block => match fileCloseReadRaw stream reader
-                        Ok _ => if stringLength digest > 0 && arrayLength block == 1 && arrayGetUnsafe 0 block == 105 && stringLength (canonicalizePath path) > 0 then 42 else 2
+                        Ok _ => if stringLength digest > 0 && arrayLength block == 1 && arrayGetUnsafe 0 block == 105 && stringLength (resultOr "" (canonicalizePath path)) > 0 then 42 else 2
                         Err _ => 3
                       Err _ => 4
                     Err _ => 5

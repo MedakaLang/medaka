@@ -809,8 +809,8 @@ export function createHost(profile, opts = {}) {
   };
   const refusal = (path, entry, write) => refusalUnder(takeGrant(), path, entry, write);
   const refuse = (msg) => { host.resultBuf = enc(msg); return 0; };
-  // A refusal an `Err`-returning extern reports; fileExists and canonicalizePath keep
-  // the raw text, which the guest panics with.
+  // A refusal an `Err`-returning extern reports; fileExists keeps the raw text, which
+  // the guest panics with.
   const refuseErr = (msg) => refuse(`ENOTCAPABLE: ${msg}`);
   // The write channel's bytes to the path on the path channel, in write mode.
   // `mode`, when given, is the permission bits the file is left at (writeFileMode).
@@ -900,25 +900,25 @@ export function createHost(profile, opts = {}) {
       if (refused !== null) return refuseErr(refused);
       try { host.resultBuf = host.vfs.readFile(p); return 1; } catch (e) { return fail(e); }
     },
-    // fileExists and canonicalizePath return no Result: a refusal is 2 / 0 with its
-    // text on the result channel, and the guest panics with it.
+    // fileExists returns no Result: a refusal is 2 with its text on the result channel,
+    // and the guest panics with it.
     mdk_file_exists: () => {
       const p = takePath();
       const refused = refusal(p, false, 0);
       if (refused !== null) { refuse(refused); return 2; }
       return host.vfs.exists(p) ? 1 : 0;
     },
-    // realpath(3), or the path unchanged when it has none (mdk_canonicalize_path).  A
-    // resolved name that is not UTF-8 reaches the guest with each ill-formed subpart
-    // as U+FFFD, as native's mdk_str_lossy gives it.
+    // realpath(3) (mdk_canonicalize_path): 1 with the resolved path, or 0 with the
+    // error or the refusal.  A resolved name that is not UTF-8 reaches the guest with
+    // each ill-formed subpart as U+FFFD, as native's mdk_str_lossy gives it.
     mdk_canonicalize_path: () => {
       const p = takePath();
       const refused = refusal(p, false, 0);
-      if (refused !== null) return refuse(refused);
-      let out = p;
-      try { out = dec(byteStringBytes(host.vfs.realpath(byteString(enc(p))))); } catch (e) { out = p; }
-      host.resultBuf = enc(out);
-      return 1;
+      if (refused !== null) return refuseErr(refused);
+      try {
+        host.resultBuf = enc(dec(byteStringBytes(host.vfs.realpath(byteString(enc(p))))));
+        return 1;
+      } catch (e) { return fail(e); }
     },
     // writeFileBytes: the path arrives on the path channel, the bytes stream into
     // writeBuf, commit writes them.  Ok -> 1; an error caches its message -> 0.

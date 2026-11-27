@@ -552,6 +552,8 @@ LT
 UPPER "FileRead"
 IDENT "path"
 GT
+UPPER "Result"
+UPPER "String"
 UPPER "String"
 NEWLINE
 EXTERN

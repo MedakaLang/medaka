@@ -267,9 +267,7 @@ refuses a path unless some granted element admits the path's canonical form:
 
 The refusal is `Err "ENOTCAPABLE: <path> is outside the granted authority [<elements>]"`
 from an extern that returns a `Result`, and a panic with the same text, no token,
-from
-`fileExists` and `canonicalizePath`, whose answers could otherwise be mistaken
-for a real one. The whole domain confines nothing. `Net` has the same problem
+from `fileExists`, whose answer could otherwise be mistaken for a real one. The whole domain confines nothing. `Net` has the same problem
 and not yet the answer: a host part such as `a.com/../x`, a percent-encoded
 byte, or a `.` segment is not normalized, and the socket externs, which take a
 host and a port, receive no grant. That is open.

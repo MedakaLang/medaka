@@ -1,11 +1,12 @@
--- `canonicalizePath` returns no Result, so a refused path panics rather than
--- answering with its input.
-import string.{endsWith}
-
-canonCfg : String -> <FileRead "cfg/*"> String
+-- A refused path is an `Err` opening with `ENOTCAPABLE`, as every `Result`
+-- file extern answers a refusal, so the program runs on past it.
+canonCfg : String -> <FileRead "cfg/*"> Result String String
 canonCfg name = canonicalizePath ("cfg/" ++ name)
 
+shown : Result String String -> String
+shown (Ok _) = "admitted"
+shown (Err e) = e
+
 main =
-  println (endsWith "/cfg/a.txt" (canonCfg "sub/../a.txt"))
-  println (canonCfg "../secret.txt")
-  println "unreachable"
+  println (shown (canonCfg "../secret.txt"))
+  println "after"

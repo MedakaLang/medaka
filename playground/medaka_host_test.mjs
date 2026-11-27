@@ -167,7 +167,7 @@ main =
   println "stat: \{okErr (statFile "")}"
   println "read: \{okErr (readFile "")}"
   println "exists: \{debug (fileExists "")}"
-  println "canon: [\{canonicalizePath ""}]"
+  println "canon: \{okErr (canonicalizePath "")}"
   println "write: \{okErr (writeFile "" "x")}"
   println "mkdir: \{okErr (makeDir "")}"
 `,
@@ -794,7 +794,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
 // root is the working directory, so a relative path and its absolute spelling alias.
 {
   const msgs = await runInWorker(build('empty', 'wasmgc/browser-worker'));
-  const native = 'list: Err\nstat: Err\nread: Err\nexists: False\ncanon: []\nwrite: Err\nmkdir: Err\n';
+  const native = 'list: Err\nstat: Err\nread: Err\nexists: False\ncanon: Err\nwrite: Err\nmkdir: Err\n';
   check('(p) worker: the empty path names no entry',
     last(msgs).type === 'done' && streamText(msgs, 'stdout') === native,
     JSON.stringify(msgs));

@@ -2964,18 +2964,11 @@ joinComponents absolute cs =
 appendComponent : String -> String -> String
 appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 
--- realpath(3) of a path, or None when realpath fails, which is when
--- `mdk_canon_path` (runtime/medaka_rt.c) finds no canonical form.
--- `canonicalizePath` returns its input unchanged on failure, so the input is
--- given a form no resolved path has: a relative path is not absolute, and an
--- absolute one is prefixed with `/.`, which realpath removes.
+-- realpath(3) of an existing path, or None when the path does not exist or
+-- realpath fails, which is when `mdk_canon_path` (runtime/medaka_rt.c) finds
+-- no canonical form.
 resolvePath : String -> <FileRead | e> Option String
-resolvePath p =
-  if fileExists p then
-    let r = canonicalizePath (if startsWith "/" p then "/." ++ p else p)
-    if startsWith "/" r && not (startsWith "/./" r) then Some r else None
-  else
-    None
+resolvePath p = if fileExists p then fromResult (canonicalizePath p) else None
 
 -- The path the operating system sees: a C string ends at its first NUL, so the
 -- checker must judge that prefix, as `mdk_canon_path` does, and not the whole
@@ -5276,7 +5269,8 @@ pFileMode (VString path) = resultToValue (mapResultOk VInt (fileMode path))
 pFileMode _ = panic "fileMode: not a String"
 
 pCanonicalizePath : Value e -> <FileRead | e> Value e
-pCanonicalizePath (VString path) = VString (canonicalizePath path)
+pCanonicalizePath (VString path) =
+  resultToValue (mapResultOk VString (canonicalizePath path))
 pCanonicalizePath _ = panic "canonicalizePath: not a String"
 
 pListDir : Value e -> <FileRead | e> Value e
@@ -5521,7 +5515,7 @@ ioHostExterns _ = [
   ("hashFile", granted1 False Follow pHashFile),
   ("fileExists", granted1 False FollowPanic pFileExists),
   ("fileMode", granted1 False Follow pFileMode),
-  ("canonicalizePath", granted1 False FollowPanic pCanonicalizePath),
+  ("canonicalizePath", granted1 False Follow pCanonicalizePath),
   ("listDir", granted1 False Follow pListDir),
   ("statFile", granted1 False Follow pStatFile),
   ("writeFile", granted2 pWriteFile),

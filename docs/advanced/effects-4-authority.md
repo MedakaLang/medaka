@@ -280,8 +280,7 @@ Err (ENOTCAPABLE: cfg/../secret.txt is outside the granted authority ["cfg/*"])
 The same holds for a symlink inside `cfg/` that points out of it, and for a file
 not created yet: a new file under `cfg/` resolves through the part of its path
 that exists. A function that returns a `Result` answers with that `Err`;
-`fileExists` and `canonicalizePath`, which have no error to return, panic with the
-same message. The grant is also what the manifest records, so a host that trusts
+`fileExists`, which has no error to return, panics with the same message. The grant is also what the manifest records, so a host that trusts
 `cfg/*` from the manifest reads it as the program does. A bare `<FileRead>`
 grants every path, and confines nothing.
 
