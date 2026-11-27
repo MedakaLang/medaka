@@ -1,0 +1,4 @@
+import app.apponly as P
+
+main : <IO> Unit
+main = println P.secret

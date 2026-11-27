@@ -1,0 +1,4 @@
+import sub.m as M
+
+main : <IO> Unit
+main = println M.val

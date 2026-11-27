@@ -1,0 +1,5 @@
+import gamma.core as G
+import vendor.gamma.core as V
+
+main : <IO> Unit
+main = println (G.unTag (V.mk 3))
