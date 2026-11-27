@@ -94,7 +94,9 @@ import types.typecheck.{
   elaborateModulesChainReport,
   elaborateModulesWithReport,
 }
-import types.tc_types.{DriveInputs(..), DriveOutputs, ElabResult(..)}
+import types.tc_types.{
+  DriveInputs(..), DriveOutputs, ElabResult(..), StepKeys(..)
+}
 import types.publish.{TcReport}
 import types.module_interface.{retainModuleInterfaces}
 import types.target_profile.{selectedProfile}
@@ -1180,7 +1182,7 @@ keyedElab sibling rsrc csrc chainKey mods valueMain pairs =
     valueMain
     (preludeGeneration rsrc csrc)
     chainKey
-    (graphIdOf mods).giSteps
+    (Recording (graphIdOf mods).giSteps)
     (desugaredPrelude rsrc)
     coreDecls
     pairs

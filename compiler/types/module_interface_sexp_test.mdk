@@ -28,9 +28,12 @@ import types.module_interface.{
   seedModuleInterfaces
 }
 import types.module_interface_sexp.{
-  ModuleSection(..), decodeModuleFileGated, encodeModuleFile, keyDifference,
-  moduleFormatVersion, readModuleFileKey
+  ModuleSection(..), decodeModuleFileGated, decodeModuleSectionGated,
+  encodeModuleFile, keyDifference, moduleFormatVersion, readModuleFileKey
 }
+import types.effect_domain.{Param(..)}
+import types.effect_rows.{Atom, atomWith, builtinLabel}
+import types.prelude_interface.{joinKey}
 import types.publish.{TcDiag(..)}
 import types.runtime_types.{BinderRow(..), RuntimeType}
 import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
@@ -354,6 +357,97 @@ test "a drive over decoded interfaces prints what the recording drive printed" =
             fail "the mid interface did not read back: \{verdict (Err e)}"
       Err e => fail "the leaf interface did not read back: \{verdict (Err e)}"
     _ => fail "the chain recorded no interface"
+
+-- ── one section of a file ───────────────────────────────────────────────────
+
+-- An IO join of the one label [label].
+joinOf : String -> List Atom
+joinOf label = [atomWith (builtinLabel label) PUnit]
+
+-- A reader of the one section whose joins hold [join].
+holding : List Atom -> List (List Atom) -> Bool
+holding join joins = any (j => joinKey j == joinKey join) joins
+
+-- What a one-section read gave: the module whose row the chosen interface
+-- holds, `none` for no section, else the refusal.
+picked : Result InterfaceFault (Int, Option ModuleInterface) -> String
+picked (Ok (_, Some mi)) = fst mi.miRow
+picked (Ok (_, None)) = "none"
+picked (Err e) = verdict (Err e)
+
+-- A file of two sections, the second valid under two joins.  The reader decodes
+-- the section whose joins hold the drive's, a file with no such section is a
+-- miss, and a stale key is refused before any section is looked at.
+test "the section whose joins hold the drive's join is the one read, and a file with none is a miss" =
+  let _ = chainDriveOf "mj" 7761 "mj-k"
+  match (interfaceOf "mj_leaf", interfaceOf "mj_mid")
+    (Some leaf, Some mid) =>
+      let text = encodeModuleFile (fileKeyOf "mj_mid") writerHigh [
+        ModuleSection { msJoins = [joinOf "Clock"], msInterface = leaf },
+        ModuleSection {
+          msJoins = [joinOf "Rand", joinOf "Env"],
+          msInterface = mid,
+        },
+      ]
+      let read gate join =
+        decodeModuleSectionGated gate (holding join) mid.miKey text
+      expectEach [
+        (
+          "the first join",
+          expectEqual "mj_leaf" (picked (read noGate (joinOf "Clock"))),
+        ),
+        (
+          "the second section's first join",
+          expectEqual "mj_mid" (picked (read noGate (joinOf "Rand"))),
+        ),
+        (
+          "its second join",
+          expectEqual "mj_mid" (picked (read noGate (joinOf "Env"))),
+        ),
+        (
+          "no section holds the join",
+          expectEqual "none" (picked (read noGate (joinOf "Exec"))),
+        ),
+        (
+          "a stale key",
+          expectEqual
+            "stale module"
+            (picked (read (_ => Some "module") (joinOf "Clock"))),
+        ),
+        (
+          "a lying digest",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (picked
+              (decodeModuleSectionGated
+                noGate
+                (holding (joinOf "Clock"))
+                mid.miKey
+                (lyingDigest text))),
+        ),
+        (
+          "the chosen section reads as the whole file's does",
+          expectEqual
+            (match decodeModuleFileGated noGate mid.miKey text
+              Ok (_, [_, s]) => renderRow s.msInterface.miRow
+              _ => [])
+            (match read noGate (joinOf "Env")
+              Ok (_, Some mi) => renderRow mi.miRow
+              _ => ["no section"]),
+        ),
+        (
+          "the high-water",
+          expectEqual (Some writerHigh) (highOf (read noGate (joinOf "Exec"))),
+        ),
+      ]
+    _ => fail "the chain recorded no interface"
+
+noGate : FileKey -> Option String
+noGate _ = None
+
+highOf : Result InterfaceFault (Int, Option ModuleInterface) -> Option Int
+highOf (Ok (high, _)) = Some high
+highOf (Err _) = None
 
 -- ── forged files ────────────────────────────────────────────────────────────
 

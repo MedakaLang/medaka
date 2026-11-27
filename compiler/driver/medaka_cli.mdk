@@ -63,6 +63,7 @@ import driver.interface_files.{
   loadPreludeElab,
   preludeDeclsVerdict,
   reportStaleLine,
+  seedCheckFiles,
 }
 import support.util.{
   envOr,
@@ -848,6 +849,7 @@ runCheckCmd argv =
                 ePutStrLn
                   "medaka check: --types has no effect under --json; the envelope carries no scheme dump"
             runCheckJsonCmd
+              (seedCheckFiles dieMsg prelude)
               perfOn
               perfT0
               allowInternal
@@ -879,6 +881,7 @@ runCheckCmd argv =
                   -- one is stdlib-root ownership with no `allow-internal` opt-out.
                   let (flatStdlib, ownedStdlib) =
                     stdlibOwnership target roots stdlibDir mods
+                  seedCheckFiles dieMsg prelude ownedStdlib modsWithPath
                   let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
                     diOwnershipKnown = True,
                     diSibling = siblingPairsOf roots modsWithPath,
@@ -1462,8 +1465,10 @@ requireArgs sp argv = match parseArgs sp argv
 -- diagnostic (`checkJsonFile` reads the path itself via `readFileSafe`, which
 -- swallows the error as `""`). This guard only validates readability; the
 -- content it reads is discarded and `checkJsonFile` re-reads `target` for the
--- real run with full import resolution.
-runCheckJsonCmd : Bool ->
+-- real run with full import resolution.  [seed] is handed the loaded modules
+-- before the drive (`seedCheckFiles`).
+runCheckJsonCmd : (List String -> List (String, String, List Decl) -> <IO> Unit) ->
+  Bool ->
   Float ->
   Bool ->
   String ->
@@ -1471,7 +1476,7 @@ runCheckJsonCmd : Bool ->
   String ->
   String ->
   <IO> Unit
-runCheckJsonCmd perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
+runCheckJsonCmd seed perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
   match readSourceE target
     Err e =>
       emitAbortTotal ()
@@ -1479,7 +1484,7 @@ runCheckJsonCmd perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
       stageExit 1
     Ok _ =>
       let (cj, hasErr, drive) =
-        checkJsonFileParts allowInternal rsrc csrc target stdlibDir
+        checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir
       let refused =
         if hasErr then
           None

@@ -2,6 +2,7 @@
 -- Every scope id is projected while its request graph is still live.  Tests
 -- compare immutable module/owner labels across requests, never raw ordinals.
 
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation,
@@ -2069,7 +2070,7 @@ chainDiagsGraph inputs preludeKey chainKey stepKeys runtimeDecls coreDecls modul
         noValueMain
         preludeKey
         chainKey
-        stepKeys
+        (Recording stepKeys)
         runtimeDecls
         coreDecls
         modules)
@@ -3311,7 +3312,7 @@ ioJoinCheck name sources =
       (inputsUnder name)
       None
       ""
-      []
+      (Recording [])
       []
       (desugar (parseLocated ioJoinPrelude))
       (map (s => (fst s, desugar (parseLocated (snd s)))) sources))
@@ -3354,7 +3355,8 @@ main = add "a" NoDisp
       ),
     ]
     (ioJoinErrors
-      (checkModulesDiagsChain defaultDriveInputs None "" [] [] core [
+      (checkModulesDiagsChain defaultDriveInputs None "" (Recording
+        []) [] core [
         ("lib", desugar (parseLocated lib)),
         ("entry", desugar (parseLocated entry)),
       ]))
@@ -3525,17 +3527,14 @@ ioJoinKeyedCheck name =
   let lib = "export\nlistDir : Unit -> <IO> Unit\nlistDir _ = runIt \"ls\"\n"
   let entry = "import lib.{listDir}\n\nmain : <IO> Unit\nmain = say \"hi\"\n"
   ioJoinErrors
-    (checkModulesDiagsChain
-      (inputsUnder name)
-      (Some (4032, 4033))
-      "io-join-profile-key"
-      [Some "lib-v1", None]
-      []
-      (desugar (parseLocated ioJoinPrelude))
-      [
-        ("lib", desugar (parseLocated lib)),
-        ("entry", desugar (parseLocated entry)),
-      ])
+    (checkModulesDiagsChain (inputsUnder name) (Some (
+      4032,
+      4033,
+    )) "io-join-profile-key" (Recording [Some "lib-v1", None]) [] (desugar
+      (parseLocated ioJoinPrelude)) [
+      ("lib", desugar (parseLocated lib)),
+      ("entry", desugar (parseLocated entry)),
+    ])
 
 test "the memoized drive gives each profile its own result in one process" =
   let first = ioJoinKeyedCheck None
@@ -3584,7 +3583,14 @@ preludeOutcome prelude sources =
     flatMap
       (row => match row
         (_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)
-      (checkModulesDiagsChain defaultDriveInputs None "" [] [] core modules)
+      (checkModulesDiagsChain
+        defaultDriveInputs
+        None
+        ""
+        (Recording [])
+        []
+        core
+        modules)
   if isEmptyL codes then
     let elab = elaborateModules defaultDriveInputs [] core modules
     let coreD = elab.erCore
@@ -5744,7 +5750,7 @@ importedReturnObserved reverseOrder =
       False
       None
       ""
-      []
+      (Recording [])
       []
       (desugar (parse numericPreludeSource))
       (map (item => (fst item, desugar (parseLocated (snd item)))) sources)
@@ -5815,19 +5821,16 @@ cachedMethodReturnObserved entrySource =
     "cached = cachedChoose ()",
   ]
   let sink = beginMethodReturnTrace ()
-  let (report, _) =
-    checkModulesChainReportFor
-      (traced sink)
-      False
-      (Some (991, 997))
-      "method-return-identity-cache"
-      [Some "stable-method-return-prefix-v1", None]
-      []
-      (desugar (parse numericPreludeSource))
-      [
-        ("return_cache_prefix", desugar (parseLocated prefix)),
-        ("return_cache_entry", desugar (parseLocated entrySource)),
-      ]
+  let (report, _) = checkModulesChainReportFor (traced sink) False (Some (
+    991,
+    997,
+  )) "method-return-identity-cache" (Recording [
+    Some "stable-method-return-prefix-v1",
+    None,
+  ]) [] (desugar (parse numericPreludeSource)) [
+    ("return_cache_prefix", desugar (parseLocated prefix)),
+    ("return_cache_entry", desugar (parseLocated entrySource)),
+  ]
   let stages =
     map
       (entry => entry.mrtStage)
@@ -5937,18 +5940,16 @@ returnMemoObservedGraph : String ->
 returnMemoObservedGraph prefixSource entrySource stepKey =
   let ((report, outputs), gctx) =
     checkModulesChainReportForGraph
-      (chainArgs
-        defaultDriveInputs
-        noValueMain
-        (Some (1091, 1093))
-        "method-return-request-fence"
-        [Some stepKey, None]
-        []
-        (desugar (parse numericPreludeSource))
-        [
-          ("return_memo_prefix", desugar (parseLocated prefixSource)),
-          ("return_memo_entry", desugar (parseLocated entrySource)),
-        ])
+      (chainArgs defaultDriveInputs noValueMain (Some (
+        1091,
+        1093,
+      )) "method-return-request-fence" (Recording [
+        Some stepKey,
+        None,
+      ]) [] (desugar (parse numericPreludeSource)) [
+        ("return_memo_prefix", desugar (parseLocated prefixSource)),
+        ("return_memo_entry", desugar (parseLocated entrySource)),
+      ])
   (
     ReturnMemoRequestView {
       rmrvModules = map returnMemoModuleView report.trDiagnostics,
@@ -6346,18 +6347,14 @@ accDriveServed : String ->
 accDriveServed chainKey prefixSource entrySource stepKey =
   let ((report, outputs), gctx) =
     checkModulesChainReportForGraph
-      (chainArgs
-        defaultDriveInputs
-        False
-        (Some (4053, 4055))
-        chainKey
-        [Some stepKey, None]
-        []
-        (desugar (parse numericPreludeSource))
-        [
-          ("acc_prefix", desugar (parseLocated prefixSource)),
-          ("acc_entry", desugar (parseLocated entrySource)),
-        ])
+      (chainArgs defaultDriveInputs False (Some (
+        4053,
+        4055,
+      )) chainKey (Recording [Some stepKey, None]) [] (desugar
+        (parse numericPreludeSource)) [
+        ("acc_prefix", desugar (parseLocated prefixSource)),
+        ("acc_entry", desugar (parseLocated entrySource)),
+      ])
   (report, methodReturnMemoCurrentViews gctx, outputs.doServedModules)
 
 -- Schemes WITH their context, diagnostics, the memo views, and the checked
@@ -6671,8 +6668,8 @@ g v = v.x
 
 main = g mkW
 """
-  let diags = checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-    (parseLocated "")) [
+  let diags = checkModulesDiagsChain defaultDriveInputs None "" (Recording
+    []) [] (desugar (parseLocated "")) [
     ("m", desugar (parseLocated providerSource)),
     ("main", desugar (parseLocated importerSource)),
   ]

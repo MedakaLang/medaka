@@ -1,5 +1,5 @@
 # META
-source_lines=376
+source_lines=418
 stages=DESUGAR,MARK
 # SOURCE
 -- Which modules of a keyed drive are served, checked, recorded, and the per-drive
@@ -37,6 +37,8 @@ import types.tc_types.{
   ExportBinding, GraphCtx(..), InvocationView, ModuleCtx(..), ModuleServe(..),
   ServeStep(..)
 }
+export import types.tc_types.{StepKeys(..)}
+import types.prelude_interface.{joinKey}
 import frontend.ast.{Decl}
 
 -- What the policy needs from the typechecker: the drain of the queues a module's
@@ -50,13 +52,14 @@ public export data ServeOps = ServeOps {
 -- A diagnostics drive's per-module payload (`graphModuleWorker`).
 export type DiagsPayload = (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView)
 
--- The serve policy's state: whether the drive serves trees, the source keys of the
--- modules still to come, the graph key, the interface rows of the modules so far,
--- the identity of each module so far, the modules checked and not recorded, and the
--- counts `ModuleServe` reports.
+-- The serve policy's state: whether the drive serves trees, whether it records,
+-- the source keys of the modules still to come, the graph key, the interface rows
+-- of the modules so far, the identity of each module so far, the modules checked
+-- and not recorded, and the counts `ModuleServe` reports.
 export data ServeState = ServeState {
   ssOps : ServeOps,
   ssTrees : Bool,
+  ssRecords : Bool,
   ssCapture : OrdMap Unit,
   ssKeys : List (Option String),
   ssGraph : String,
@@ -69,35 +72,42 @@ export data ServeState = ServeState {
 }
 
 -- The policy's start for a drive over [modules] whose chain key and source keys are
--- [keyed]: the graph key is the drive's configuration, the chain key's prelude
--- generation (not its entry or roots), and every module's instance heads and
--- constrained signature names, which a module reads whether or not it imports
--- their definer (`chainGraphKey`).  A module's key adds the interface declarations
--- of the modules before it (`graphPart`).
+-- [keyed]: the graph key of a recording drive is the drive's configuration, the
+-- chain key's prelude generation (not its entry or roots), and every module's
+-- instance heads and constrained signature names, which a module reads whether or
+-- not it imports their definer (`chainGraphKey`).  A module's key adds the
+-- interface declarations of the modules before it (`graphPart`).  A read-only
+-- drive builds no graph key: what it serves was read from interface files, whose
+-- content is a function of the module's import closure.
 export
 serveStateOf : ServeOps ->
   OrdMap Unit ->
   GraphCtx ->
   List (String, List Decl) ->
-  (String, List (Option String)) ->
+  (String, StepKeys) ->
   ServeState
-serveStateOf ops capture gctx modules (chain, steps) = ServeState {
-  ssOps = ops,
-  ssTrees = False,
-  ssCapture = capture,
-  ssKeys = steps,
-  ssGraph =
-    if anyList isSome steps then
-      "\{gctx.config.value.tcKey}\n\{generationLine chain}\n\{chainGraphKey modules}"
-    else
-      "",
-  ssIfaces = [],
-  ssIdents = omEmpty,
-  ssUnrecorded = omEmpty,
-  ssRows = 0,
-  ssFrozen = 0,
-  ssServed = 0,
-}
+serveStateOf ops capture gctx modules (chain, keys) =
+  let (records, steps) = match keys
+    Recording ks => (True, ks)
+    ReadOnly ks => (False, ks)
+  ServeState {
+    ssOps = ops,
+    ssTrees = False,
+    ssRecords = records,
+    ssCapture = capture,
+    ssKeys = steps,
+    ssGraph =
+      if records && anyList isSome steps then
+        "\{gctx.config.value.tcKey}\n\{generationLine chain}\n\{chainGraphKey modules}"
+      else
+        "",
+    ssIfaces = [],
+    ssIdents = omEmpty,
+    ssUnrecorded = omEmpty,
+    ssRows = 0,
+    ssFrozen = 0,
+    ssServed = 0,
+  }
 
 -- The chain key's first line, the prelude generation.  The entry is read only once the
 -- whole graph is checked, and the roots only choose the file an import resolves to,
@@ -117,7 +127,8 @@ generationLine chain = match lines chain
 -- so an interface brings no queued goal; the drain is scoped to what the module's
 -- own check queued (`recordScoped`).  The key carries each direct import's identity,
 -- and an import checked and not recorded has a fresh serial no interface carries, so
--- a change anywhere in a module's import closure re-checks it.
+-- a change anywhere in a module's import closure re-checks it.  A read-only drive
+-- serves the same way and leaves every miss unrecorded.
 export
 diagsServe : ServeState -> ModuleServe DiagsPayload
 diagsServe st = ModuleServe {
@@ -142,19 +153,17 @@ serveStep : ServeState ->
 serveStep st mid prog prev =
   let next = { st |
     ssKeys = drop 1 st.ssKeys,
-    ssIfaces = st.ssIfaces ++ interfaceRows mid prog,
+    ssIfaces =
+      if st.ssRecords then st.ssIfaces ++ interfaceRows mid prog else [],
     ssRows = st.ssRows + 1,
   }
   let unrecorded done = (done, diagsServe (unrecordedState next mid))
-  match st.ssKeys
-    (Some source) :: _ =>
+  match stepSource st prev mid
+    Some source =>
       let key = ModuleKey {
         mkModule = mid,
         mkSource = source,
-        mkImports =
-          map
-            (m => (m, optionOr "" (omLookup m st.ssIdents)))
-            (dedup (useModuleIds prog)),
+        mkImports = importIdentities st (dedup (useModuleIds prog)),
         mkGraph = graphPart st prev,
       }
       match servable st (moduleCacheHit key)
@@ -179,12 +188,40 @@ serveStep st mid prog prev =
           let before = captureModuleRows prev.mcGraph
           let mark = queueMarkOf prev.mcGraph
           ServeCheck (mctx own private done =>
-            if anyList (m => omHasKey m st.ssUnrecorded) (map fst key.mkImports)
+            if not st.ssRecords
+              || anyList
+                (m => omHasKey m st.ssUnrecorded)
+                (map fst key.mkImports)
               || ownRootsOpen st.ssOps mctx.mcGraph mark then
               unrecorded done
             else
               recordScoped next key before mctx own private done mark)
-    _ => ServeCheck (_ _ _ done => unrecorded done)
+    None => ServeCheck (_ _ _ done => unrecorded done)
+
+-- Each of [imports] with the identity the drive gave it.  A recording drive
+-- names every import, the prelude with no identity; a read-only drive names only
+-- the modules it stepped before, as an interface file's reader does
+-- (`interface_files.seedModuleFiles`): the prelude an interface file was checked
+-- against is in the file's key, and whether desugaring names it here is not.
+importIdentities : ServeState -> List String -> List (String, String)
+importIdentities st imports
+  | st.ssRecords = map (m => (m, optionOr "" (omLookup m st.ssIdents))) imports
+  | otherwise =
+    filterMap (m => map (ident => (m, ident)) (omLookup m st.ssIdents)) imports
+
+-- The source key the next module is looked up under, if any.  A read-only drive
+-- serves what interface files hold, which is neither a module's private bindings
+-- nor its invocation view: the subject of a test sibling and a module in the
+-- capture set are checked.
+stepSource : ServeState -> ModuleCtx -> String -> Option String
+stepSource st prev mid = match st.ssKeys
+  (Some source) :: _ =>
+    if st.ssRecords
+      || not (isSubject prev mid || omHasKey mid st.ssCapture) then
+      Some source
+    else
+      None
+  _ => None
 
 -- Whether [mid] is a test subject of the graph [prev] belongs to: a module its
 -- sibling sees in the full view, so one whose private bindings the drive keeps.
@@ -194,14 +231,19 @@ isSubject prev mid = isSubjectIn prev.mcGraph.config.value.tcSibling mid
 
 -- The key's graph part for the module [prev] precedes: the graph key and the
 -- interface declarations of the modules before it, whose method names it reads by
--- bare name whether or not it imports their declarer.
+-- bare name whether or not it imports their declarer.  A read-only drive's is the
+-- drive's IO join alone, rendered as the interface file's section it was read
+-- from was stamped (`interface_files.seedModuleFiles`): a module's file content is
+-- a function of its import closure and the join it was checked under.
 graphPart : ServeState -> ModuleCtx -> String
-graphPart st prev =
-  let graph = joinNl (st.ssGraph :: st.ssIfaces)
-  if st.ssTrees then
-    joinNl ("\{graph}\ntrees" :: sort prev.mcGraph.promotionHarvestRef.value)
-  else
-    graph
+graphPart st prev
+  | not st.ssRecords = joinKey prev.mcGraph.config.value.tcIoJoin
+  | otherwise =
+    let graph = joinNl (st.ssGraph :: st.ssIfaces)
+    if st.ssTrees then
+      joinNl ("\{graph}\ntrees" :: sort prev.mcGraph.promotionHarvestRef.value)
+    else
+      graph
 
 -- A tree drive serves only an interface that carries trees.
 servable : ServeState -> Option ModuleInterface -> Option ModuleInterface
@@ -391,12 +433,14 @@ withMarked ((mid, (marked, _, _, _, view)), (_, (schemes, errs, warns))) =
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "PubScheme" false) (mem "TcDiag" false) (mem "freezeRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ExportBinding" false) (mem "GraphCtx" true) (mem "InvocationView" false) (mem "ModuleCtx" true) (mem "ModuleServe" true) (mem "ServeStep" true))))
+(DUse true (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
+(DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DData Public "ServeOps" () ((variant "ServeOps" (ConNamed (field "soDrain" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags"))))) (field "soUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))))) ())
 (DTypeAlias true "DiagsPayload" () (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "Option") (TyCon "InvocationView"))))
-(DData Abstract "ServeState" () ((variant "ServeState" (ConNamed (field "ssOps" (TyCon "ServeOps")) (field "ssTrees" (TyCon "Bool")) (field "ssCapture" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ssKeys" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))) (field "ssGraph" (TyCon "String")) (field "ssIfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "ssIdents" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "ssUnrecorded" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ssRows" (TyCon "Int")) (field "ssFrozen" (TyCon "Int")) (field "ssServed" (TyCon "Int"))))) ())
-(DTypeSig true "serveStateOf" (TyFun (TyCon "ServeOps") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))) (TyCon "ServeState")))))))
-(DFunDef false "serveStateOf" ((PVar "ops") (PVar "capture") (PVar "gctx") (PVar "modules") (PTuple (PVar "chain") (PVar "steps"))) (ERecordCreate "ServeState" ((fa "ssOps" (EVar "ops")) (fa "ssTrees" (EVar "False")) (fa "ssCapture" (EVar "capture")) (fa "ssKeys" (EVar "steps")) (fa "ssGraph" (EIf (EApp (EApp (EVar "anyList") (EVar "isSome")) (EVar "steps")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcKey"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "generationLine") (EVar "chain")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "chainGraphKey") (EVar "modules")))) (ELit (LString ""))) (ELit (LString "")))) (fa "ssIfaces" (EListLit)) (fa "ssIdents" (EVar "omEmpty")) (fa "ssUnrecorded" (EVar "omEmpty")) (fa "ssRows" (ELit (LInt 0))) (fa "ssFrozen" (ELit (LInt 0))) (fa "ssServed" (ELit (LInt 0))))))
+(DData Abstract "ServeState" () ((variant "ServeState" (ConNamed (field "ssOps" (TyCon "ServeOps")) (field "ssTrees" (TyCon "Bool")) (field "ssRecords" (TyCon "Bool")) (field "ssCapture" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ssKeys" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))) (field "ssGraph" (TyCon "String")) (field "ssIfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "ssIdents" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "ssUnrecorded" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ssRows" (TyCon "Int")) (field "ssFrozen" (TyCon "Int")) (field "ssServed" (TyCon "Int"))))) ())
+(DTypeSig true "serveStateOf" (TyFun (TyCon "ServeOps") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyTuple (TyCon "String") (TyCon "StepKeys")) (TyCon "ServeState")))))))
+(DFunDef false "serveStateOf" ((PVar "ops") (PVar "capture") (PVar "gctx") (PVar "modules") (PTuple (PVar "chain") (PVar "keys"))) (EBlock (DoLet false false (PTuple (PVar "records") (PVar "steps")) (EMatch (EVar "keys") (arm (PCon "Recording" (PVar "ks")) () (ETuple (EVar "True") (EVar "ks"))) (arm (PCon "ReadOnly" (PVar "ks")) () (ETuple (EVar "False") (EVar "ks"))))) (DoExpr (ERecordCreate "ServeState" ((fa "ssOps" (EVar "ops")) (fa "ssTrees" (EVar "False")) (fa "ssRecords" (EVar "records")) (fa "ssCapture" (EVar "capture")) (fa "ssKeys" (EVar "steps")) (fa "ssGraph" (EIf (EBinOp "&&" (EVar "records") (EApp (EApp (EVar "anyList") (EVar "isSome")) (EVar "steps"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcKey"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "generationLine") (EVar "chain")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "chainGraphKey") (EVar "modules")))) (ELit (LString ""))) (ELit (LString "")))) (fa "ssIfaces" (EListLit)) (fa "ssIdents" (EVar "omEmpty")) (fa "ssUnrecorded" (EVar "omEmpty")) (fa "ssRows" (ELit (LInt 0))) (fa "ssFrozen" (ELit (LInt 0))) (fa "ssServed" (ELit (LInt 0))))))))
 (DTypeSig false "generationLine" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "generationLine" ((PVar "chain")) (EMatch (EApp (EVar "lines") (EVar "chain")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (ELit (LString "")))))
 (DTypeSig true "diagsServe" (TyFun (TyCon "ServeState") (TyApp (TyCon "ModuleServe") (TyCon "DiagsPayload"))))
@@ -404,11 +448,15 @@ withMarked ((mid, (marked, _, _, _, view)), (_, (schemes, errs, warns))) =
 (DTypeSig true "treeServe" (TyFun (TyCon "ServeState") (TyApp (TyCon "ModuleServe") (TyCon "DiagsPayload"))))
 (DFunDef false "treeServe" ((PVar "st")) (EApp (EVar "diagsServe") (ERecordUpdate (EVar "st") ((fa "ssTrees" (EVar "True"))))))
 (DTypeSig false "serveStep" (TyFun (TyCon "ServeState") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload")))))))
-(DFunDef false "serveStep" ((PVar "st") (PVar "mid") (PVar "prog") (PVar "prev")) (EBlock (DoLet false false (PVar "next") (ERecordUpdate (EVar "st") ((fa "ssKeys" (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EFieldAccess (EVar "st") "ssKeys"))) (fa "ssIfaces" (EBinOp "++" (EFieldAccess (EVar "st") "ssIfaces") (EApp (EApp (EVar "interfaceRows") (EVar "mid")) (EVar "prog")))) (fa "ssRows" (EBinOp "+" (EFieldAccess (EVar "st") "ssRows") (ELit (LInt 1))))))) (DoLet false true (PVar "unrecorded") (ELam ((PVar "done")) (ETuple (EVar "done") (EApp (EVar "diagsServe") (EApp (EApp (EVar "unrecordedState") (EVar "next")) (EVar "mid")))))) (DoExpr (EMatch (EFieldAccess (EVar "st") "ssKeys") (arm (PCons (PCon "Some" (PVar "source")) PWild) () (EBlock (DoLet false false (PVar "key") (ERecordCreate "ModuleKey" ((fa "mkModule" (EVar "mid")) (fa "mkSource" (EVar "source")) (fa "mkImports" (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EVar "m") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "st") "ssIdents")))))) (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "prog"))))) (fa "mkGraph" (EApp (EApp (EVar "graphPart") (EVar "st")) (EVar "prev")))))) (DoExpr (EMatch (EApp (EApp (EVar "servable") (EVar "st")) (EApp (EVar "moduleCacheHit") (EVar "key"))) (arm (PCon "Some" (PVar "mi")) () (EBlock (DoLet false false (PTuple (PTuple PWild (PTuple (PVar "schemes") (PVar "errs") (PVar "warns"))) (PVar "own")) (EApp (EApp (EVar "applyModuleInterface") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mi"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ServeHit") (EVar "own")) (EIf (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EApp (EVar "privateBindingsOf") (EVar "mi")) (EListLit))) (ETuple (EApp (EApp (EApp (EVar "servedTrees") (EVar "st")) (EVar "prev")) (EVar "mi")) (EVar "schemes") (EVar "errs") (EVar "warns") (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "st") "ssCapture")) (EApp (EVar "Some") (EApp (EVar "readInvocationView") (EFieldAccess (EVar "mi") "miInvocationView"))) (EVar "None")))) (EApp (EVar "diagsServe") (EApp (EApp (EApp (EVar "servedState") (EVar "next")) (EVar "mid")) (EVar "mi"))))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "before") (EApp (EVar "captureModuleRows") (EFieldAccess (EVar "prev") "mcGraph"))) (DoLet false false (PVar "mark") (EApp (EVar "queueMarkOf") (EFieldAccess (EVar "prev") "mcGraph"))) (DoExpr (EApp (EVar "ServeCheck") (ELam ((PVar "mctx") (PVar "own") (PVar "private") (PVar "done")) (EIf (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EFieldAccess (EVar "st") "ssUnrecorded")))) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "key") "mkImports"))) (EApp (EApp (EApp (EVar "ownRootsOpen") (EFieldAccess (EVar "st") "ssOps")) (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mark"))) (EApp (EVar "unrecorded") (EVar "done")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordScoped") (EVar "next")) (EVar "key")) (EVar "before")) (EVar "mctx")) (EVar "own")) (EVar "private")) (EVar "done")) (EVar "mark")))))))))))) (arm PWild () (EApp (EVar "ServeCheck") (ELam (PWild PWild PWild (PVar "done")) (EApp (EVar "unrecorded") (EVar "done")))))))))
+(DFunDef false "serveStep" ((PVar "st") (PVar "mid") (PVar "prog") (PVar "prev")) (EBlock (DoLet false false (PVar "next") (ERecordUpdate (EVar "st") ((fa "ssKeys" (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EFieldAccess (EVar "st") "ssKeys"))) (fa "ssIfaces" (EIf (EFieldAccess (EVar "st") "ssRecords") (EBinOp "++" (EFieldAccess (EVar "st") "ssIfaces") (EApp (EApp (EVar "interfaceRows") (EVar "mid")) (EVar "prog"))) (EListLit))) (fa "ssRows" (EBinOp "+" (EFieldAccess (EVar "st") "ssRows") (ELit (LInt 1))))))) (DoLet false true (PVar "unrecorded") (ELam ((PVar "done")) (ETuple (EVar "done") (EApp (EVar "diagsServe") (EApp (EApp (EVar "unrecordedState") (EVar "next")) (EVar "mid")))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "stepSource") (EVar "st")) (EVar "prev")) (EVar "mid")) (arm (PCon "Some" (PVar "source")) () (EBlock (DoLet false false (PVar "key") (ERecordCreate "ModuleKey" ((fa "mkModule" (EVar "mid")) (fa "mkSource" (EVar "source")) (fa "mkImports" (EApp (EApp (EVar "importIdentities") (EVar "st")) (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "prog"))))) (fa "mkGraph" (EApp (EApp (EVar "graphPart") (EVar "st")) (EVar "prev")))))) (DoExpr (EMatch (EApp (EApp (EVar "servable") (EVar "st")) (EApp (EVar "moduleCacheHit") (EVar "key"))) (arm (PCon "Some" (PVar "mi")) () (EBlock (DoLet false false (PTuple (PTuple PWild (PTuple (PVar "schemes") (PVar "errs") (PVar "warns"))) (PVar "own")) (EApp (EApp (EVar "applyModuleInterface") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mi"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ServeHit") (EVar "own")) (EIf (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EApp (EVar "privateBindingsOf") (EVar "mi")) (EListLit))) (ETuple (EApp (EApp (EApp (EVar "servedTrees") (EVar "st")) (EVar "prev")) (EVar "mi")) (EVar "schemes") (EVar "errs") (EVar "warns") (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "st") "ssCapture")) (EApp (EVar "Some") (EApp (EVar "readInvocationView") (EFieldAccess (EVar "mi") "miInvocationView"))) (EVar "None")))) (EApp (EVar "diagsServe") (EApp (EApp (EApp (EVar "servedState") (EVar "next")) (EVar "mid")) (EVar "mi"))))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "before") (EApp (EVar "captureModuleRows") (EFieldAccess (EVar "prev") "mcGraph"))) (DoLet false false (PVar "mark") (EApp (EVar "queueMarkOf") (EFieldAccess (EVar "prev") "mcGraph"))) (DoExpr (EApp (EVar "ServeCheck") (ELam ((PVar "mctx") (PVar "own") (PVar "private") (PVar "done")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EFieldAccess (EVar "st") "ssUnrecorded")))) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "key") "mkImports")))) (EApp (EApp (EApp (EVar "ownRootsOpen") (EFieldAccess (EVar "st") "ssOps")) (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mark"))) (EApp (EVar "unrecorded") (EVar "done")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordScoped") (EVar "next")) (EVar "key")) (EVar "before")) (EVar "mctx")) (EVar "own")) (EVar "private")) (EVar "done")) (EVar "mark")))))))))))) (arm (PCon "None") () (EApp (EVar "ServeCheck") (ELam (PWild PWild PWild (PVar "done")) (EApp (EVar "unrecorded") (EVar "done")))))))))
+(DTypeSig false "importIdentities" (TyFun (TyCon "ServeState") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "importIdentities" ((PVar "st") (PVar "imports")) (EIf (EFieldAccess (EVar "st") "ssRecords") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EVar "m") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "st") "ssIdents")))))) (EVar "imports")) (EIf (EVar "otherwise") (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EApp (EApp (EVar "map") (ELam ((PVar "ident")) (ETuple (EVar "m") (EVar "ident")))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "st") "ssIdents"))))) (EVar "imports")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "stepSource" (TyFun (TyCon "ServeState") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "stepSource" ((PVar "st") (PVar "prev") (PVar "mid")) (EMatch (EFieldAccess (EVar "st") "ssKeys") (arm (PCons (PCon "Some" (PVar "source")) PWild) () (EIf (EBinOp "||" (EFieldAccess (EVar "st") "ssRecords") (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "st") "ssCapture"))))) (EApp (EVar "Some") (EVar "source")) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "isSubject" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isSubject" ((PVar "prev") (PVar "mid")) (EApp (EApp (EVar "isSubjectIn") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid")))
 (DTypeSig false "graphPart" (TyFun (TyCon "ServeState") (TyFun (TyCon "ModuleCtx") (TyCon "String"))))
-(DFunDef false "graphPart" ((PVar "st") (PVar "prev")) (EBlock (DoLet false false (PVar "graph") (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "st") "ssGraph") (EFieldAccess (EVar "st") "ssIfaces")))) (DoExpr (EIf (EFieldAccess (EVar "st") "ssTrees") (EApp (EVar "joinNl") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "graph"))) (ELit (LString "\ntrees"))) (EApp (EVar "sort") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value")))) (EVar "graph")))))
+(DFunDef false "graphPart" ((PVar "st") (PVar "prev")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EVar "joinKey") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcIoJoin")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "graph") (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "st") "ssGraph") (EFieldAccess (EVar "st") "ssIfaces")))) (DoExpr (EIf (EFieldAccess (EVar "st") "ssTrees") (EApp (EVar "joinNl") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "graph"))) (ELit (LString "\ntrees"))) (EApp (EVar "sort") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value")))) (EVar "graph")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "servable" (TyFun (TyCon "ServeState") (TyFun (TyApp (TyCon "Option") (TyCon "ModuleInterface")) (TyApp (TyCon "Option") (TyCon "ModuleInterface")))))
 (DFunDef false "servable" ((PVar "st") (PCon "Some" (PVar "mi"))) (EIf (EBinOp "&&" (EFieldAccess (EVar "st") "ssTrees") (EApp (EVar "isNone") (EFieldAccess (EVar "mi") "miTrees"))) (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "servable" (PWild (PVar "hit")) (EVar "hit"))
@@ -452,12 +500,14 @@ withMarked ((mid, (marked, _, _, _, view)), (_, (schemes, errs, warns))) =
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "PubScheme" false) (mem "TcDiag" false) (mem "freezeRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ExportBinding" false) (mem "GraphCtx" true) (mem "InvocationView" false) (mem "ModuleCtx" true) (mem "ModuleServe" true) (mem "ServeStep" true))))
+(DUse true (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
+(DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DData Public "ServeOps" () ((variant "ServeOps" (ConNamed (field "soDrain" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags"))))) (field "soUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))))) ())
 (DTypeAlias true "DiagsPayload" () (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "Option") (TyCon "InvocationView"))))
-(DData Abstract "ServeState" () ((variant "ServeState" (ConNamed (field "ssOps" (TyCon "ServeOps")) (field "ssTrees" (TyCon "Bool")) (field "ssCapture" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ssKeys" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))) (field "ssGraph" (TyCon "String")) (field "ssIfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "ssIdents" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "ssUnrecorded" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ssRows" (TyCon "Int")) (field "ssFrozen" (TyCon "Int")) (field "ssServed" (TyCon "Int"))))) ())
-(DTypeSig true "serveStateOf" (TyFun (TyCon "ServeOps") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))) (TyCon "ServeState")))))))
-(DFunDef false "serveStateOf" ((PVar "ops") (PVar "capture") (PVar "gctx") (PVar "modules") (PTuple (PVar "chain") (PVar "steps"))) (ERecordCreate "ServeState" ((fa "ssOps" (EVar "ops")) (fa "ssTrees" (EVar "False")) (fa "ssCapture" (EVar "capture")) (fa "ssKeys" (EVar "steps")) (fa "ssGraph" (EIf (EApp (EApp (EVar "anyList") (EVar "isSome")) (EVar "steps")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcKey"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "generationLine") (EVar "chain")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "chainGraphKey") (EVar "modules")))) (ELit (LString ""))) (ELit (LString "")))) (fa "ssIfaces" (EListLit)) (fa "ssIdents" (EVar "omEmpty")) (fa "ssUnrecorded" (EVar "omEmpty")) (fa "ssRows" (ELit (LInt 0))) (fa "ssFrozen" (ELit (LInt 0))) (fa "ssServed" (ELit (LInt 0))))))
+(DData Abstract "ServeState" () ((variant "ServeState" (ConNamed (field "ssOps" (TyCon "ServeOps")) (field "ssTrees" (TyCon "Bool")) (field "ssRecords" (TyCon "Bool")) (field "ssCapture" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ssKeys" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))) (field "ssGraph" (TyCon "String")) (field "ssIfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "ssIdents" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "ssUnrecorded" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ssRows" (TyCon "Int")) (field "ssFrozen" (TyCon "Int")) (field "ssServed" (TyCon "Int"))))) ())
+(DTypeSig true "serveStateOf" (TyFun (TyCon "ServeOps") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyTuple (TyCon "String") (TyCon "StepKeys")) (TyCon "ServeState")))))))
+(DFunDef false "serveStateOf" ((PVar "ops") (PVar "capture") (PVar "gctx") (PVar "modules") (PTuple (PVar "chain") (PVar "keys"))) (EBlock (DoLet false false (PTuple (PVar "records") (PVar "steps")) (EMatch (EVar "keys") (arm (PCon "Recording" (PVar "ks")) () (ETuple (EVar "True") (EVar "ks"))) (arm (PCon "ReadOnly" (PVar "ks")) () (ETuple (EVar "False") (EVar "ks"))))) (DoExpr (ERecordCreate "ServeState" ((fa "ssOps" (EVar "ops")) (fa "ssTrees" (EVar "False")) (fa "ssRecords" (EVar "records")) (fa "ssCapture" (EVar "capture")) (fa "ssKeys" (EVar "steps")) (fa "ssGraph" (EIf (EBinOp "&&" (EVar "records") (EApp (EApp (EVar "anyList") (EVar "isSome")) (EVar "steps"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcKey"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "generationLine") (EVar "chain")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "chainGraphKey") (EVar "modules")))) (ELit (LString ""))) (ELit (LString "")))) (fa "ssIfaces" (EListLit)) (fa "ssIdents" (EVar "omEmpty")) (fa "ssUnrecorded" (EVar "omEmpty")) (fa "ssRows" (ELit (LInt 0))) (fa "ssFrozen" (ELit (LInt 0))) (fa "ssServed" (ELit (LInt 0))))))))
 (DTypeSig false "generationLine" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "generationLine" ((PVar "chain")) (EMatch (EApp (EVar "lines") (EVar "chain")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (ELit (LString "")))))
 (DTypeSig true "diagsServe" (TyFun (TyCon "ServeState") (TyApp (TyCon "ModuleServe") (TyCon "DiagsPayload"))))
@@ -465,11 +515,15 @@ withMarked ((mid, (marked, _, _, _, view)), (_, (schemes, errs, warns))) =
 (DTypeSig true "treeServe" (TyFun (TyCon "ServeState") (TyApp (TyCon "ModuleServe") (TyCon "DiagsPayload"))))
 (DFunDef false "treeServe" ((PVar "st")) (EApp (EVar "diagsServe") (ERecordUpdate (EVar "st") ((fa "ssTrees" (EVar "True"))))))
 (DTypeSig false "serveStep" (TyFun (TyCon "ServeState") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload")))))))
-(DFunDef false "serveStep" ((PVar "st") (PVar "mid") (PVar "prog") (PVar "prev")) (EBlock (DoLet false false (PVar "next") (ERecordUpdate (EVar "st") ((fa "ssKeys" (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EFieldAccess (EVar "st") "ssKeys"))) (fa "ssIfaces" (EBinOp "++" (EFieldAccess (EVar "st") "ssIfaces") (EApp (EApp (EVar "interfaceRows") (EVar "mid")) (EVar "prog")))) (fa "ssRows" (EBinOp "+" (EFieldAccess (EVar "st") "ssRows") (ELit (LInt 1))))))) (DoLet false true (PVar "unrecorded") (ELam ((PVar "done")) (ETuple (EVar "done") (EApp (EVar "diagsServe") (EApp (EApp (EVar "unrecordedState") (EVar "next")) (EVar "mid")))))) (DoExpr (EMatch (EFieldAccess (EVar "st") "ssKeys") (arm (PCons (PCon "Some" (PVar "source")) PWild) () (EBlock (DoLet false false (PVar "key") (ERecordCreate "ModuleKey" ((fa "mkModule" (EVar "mid")) (fa "mkSource" (EVar "source")) (fa "mkImports" (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EVar "m") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "st") "ssIdents")))))) (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "prog"))))) (fa "mkGraph" (EApp (EApp (EVar "graphPart") (EVar "st")) (EVar "prev")))))) (DoExpr (EMatch (EApp (EApp (EVar "servable") (EVar "st")) (EApp (EVar "moduleCacheHit") (EVar "key"))) (arm (PCon "Some" (PVar "mi")) () (EBlock (DoLet false false (PTuple (PTuple PWild (PTuple (PVar "schemes") (PVar "errs") (PVar "warns"))) (PVar "own")) (EApp (EApp (EVar "applyModuleInterface") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mi"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ServeHit") (EVar "own")) (EIf (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EApp (EVar "privateBindingsOf") (EVar "mi")) (EListLit))) (ETuple (EApp (EApp (EApp (EVar "servedTrees") (EVar "st")) (EVar "prev")) (EVar "mi")) (EVar "schemes") (EVar "errs") (EVar "warns") (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "st") "ssCapture")) (EApp (EVar "Some") (EApp (EVar "readInvocationView") (EFieldAccess (EVar "mi") "miInvocationView"))) (EVar "None")))) (EApp (EVar "diagsServe") (EApp (EApp (EApp (EVar "servedState") (EVar "next")) (EVar "mid")) (EVar "mi"))))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "before") (EApp (EVar "captureModuleRows") (EFieldAccess (EVar "prev") "mcGraph"))) (DoLet false false (PVar "mark") (EApp (EVar "queueMarkOf") (EFieldAccess (EVar "prev") "mcGraph"))) (DoExpr (EApp (EVar "ServeCheck") (ELam ((PVar "mctx") (PVar "own") (PVar "private") (PVar "done")) (EIf (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EFieldAccess (EVar "st") "ssUnrecorded")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "key") "mkImports"))) (EApp (EApp (EApp (EVar "ownRootsOpen") (EFieldAccess (EVar "st") "ssOps")) (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mark"))) (EApp (EVar "unrecorded") (EVar "done")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordScoped") (EVar "next")) (EVar "key")) (EVar "before")) (EVar "mctx")) (EVar "own")) (EVar "private")) (EVar "done")) (EVar "mark")))))))))))) (arm PWild () (EApp (EVar "ServeCheck") (ELam (PWild PWild PWild (PVar "done")) (EApp (EVar "unrecorded") (EVar "done")))))))))
+(DFunDef false "serveStep" ((PVar "st") (PVar "mid") (PVar "prog") (PVar "prev")) (EBlock (DoLet false false (PVar "next") (ERecordUpdate (EVar "st") ((fa "ssKeys" (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EFieldAccess (EVar "st") "ssKeys"))) (fa "ssIfaces" (EIf (EFieldAccess (EVar "st") "ssRecords") (EBinOp "++" (EFieldAccess (EVar "st") "ssIfaces") (EApp (EApp (EVar "interfaceRows") (EVar "mid")) (EVar "prog"))) (EListLit))) (fa "ssRows" (EBinOp "+" (EFieldAccess (EVar "st") "ssRows") (ELit (LInt 1))))))) (DoLet false true (PVar "unrecorded") (ELam ((PVar "done")) (ETuple (EVar "done") (EApp (EVar "diagsServe") (EApp (EApp (EVar "unrecordedState") (EVar "next")) (EVar "mid")))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "stepSource") (EVar "st")) (EVar "prev")) (EVar "mid")) (arm (PCon "Some" (PVar "source")) () (EBlock (DoLet false false (PVar "key") (ERecordCreate "ModuleKey" ((fa "mkModule" (EVar "mid")) (fa "mkSource" (EVar "source")) (fa "mkImports" (EApp (EApp (EVar "importIdentities") (EVar "st")) (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "prog"))))) (fa "mkGraph" (EApp (EApp (EVar "graphPart") (EVar "st")) (EVar "prev")))))) (DoExpr (EMatch (EApp (EApp (EVar "servable") (EVar "st")) (EApp (EVar "moduleCacheHit") (EVar "key"))) (arm (PCon "Some" (PVar "mi")) () (EBlock (DoLet false false (PTuple (PTuple PWild (PTuple (PVar "schemes") (PVar "errs") (PVar "warns"))) (PVar "own")) (EApp (EApp (EVar "applyModuleInterface") (EFieldAccess (EVar "prev") "mcGraph")) (EVar "mi"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ServeHit") (EVar "own")) (EIf (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EApp (EVar "privateBindingsOf") (EVar "mi")) (EListLit))) (ETuple (EApp (EApp (EApp (EVar "servedTrees") (EVar "st")) (EVar "prev")) (EVar "mi")) (EVar "schemes") (EVar "errs") (EVar "warns") (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "st") "ssCapture")) (EApp (EVar "Some") (EApp (EVar "readInvocationView") (EFieldAccess (EVar "mi") "miInvocationView"))) (EVar "None")))) (EApp (EVar "diagsServe") (EApp (EApp (EApp (EVar "servedState") (EVar "next")) (EVar "mid")) (EVar "mi"))))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "before") (EApp (EVar "captureModuleRows") (EFieldAccess (EVar "prev") "mcGraph"))) (DoLet false false (PVar "mark") (EApp (EVar "queueMarkOf") (EFieldAccess (EVar "prev") "mcGraph"))) (DoExpr (EApp (EVar "ServeCheck") (ELam ((PVar "mctx") (PVar "own") (PVar "private") (PVar "done")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EFieldAccess (EVar "st") "ssUnrecorded")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "key") "mkImports")))) (EApp (EApp (EApp (EVar "ownRootsOpen") (EFieldAccess (EVar "st") "ssOps")) (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mark"))) (EApp (EVar "unrecorded") (EVar "done")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordScoped") (EVar "next")) (EVar "key")) (EVar "before")) (EVar "mctx")) (EVar "own")) (EVar "private")) (EVar "done")) (EVar "mark")))))))))))) (arm (PCon "None") () (EApp (EVar "ServeCheck") (ELam (PWild PWild PWild (PVar "done")) (EApp (EVar "unrecorded") (EVar "done")))))))))
+(DTypeSig false "importIdentities" (TyFun (TyCon "ServeState") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "importIdentities" ((PVar "st") (PVar "imports")) (EIf (EFieldAccess (EVar "st") "ssRecords") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EVar "m") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "st") "ssIdents")))))) (EVar "imports")) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ident")) (ETuple (EVar "m") (EVar "ident")))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "st") "ssIdents"))))) (EVar "imports")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "stepSource" (TyFun (TyCon "ServeState") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "stepSource" ((PVar "st") (PVar "prev") (PVar "mid")) (EMatch (EFieldAccess (EVar "st") "ssKeys") (arm (PCons (PCon "Some" (PVar "source")) PWild) () (EIf (EBinOp "||" (EFieldAccess (EVar "st") "ssRecords") (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "isSubject") (EVar "prev")) (EVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "st") "ssCapture"))))) (EApp (EVar "Some") (EVar "source")) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "isSubject" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isSubject" ((PVar "prev") (PVar "mid")) (EApp (EApp (EVar "isSubjectIn") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid")))
 (DTypeSig false "graphPart" (TyFun (TyCon "ServeState") (TyFun (TyCon "ModuleCtx") (TyCon "String"))))
-(DFunDef false "graphPart" ((PVar "st") (PVar "prev")) (EBlock (DoLet false false (PVar "graph") (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "st") "ssGraph") (EFieldAccess (EVar "st") "ssIfaces")))) (DoExpr (EIf (EFieldAccess (EVar "st") "ssTrees") (EApp (EVar "joinNl") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "graph"))) (ELit (LString "\ntrees"))) (EApp (EVar "sort") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value")))) (EVar "graph")))))
+(DFunDef false "graphPart" ((PVar "st") (PVar "prev")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EVar "joinKey") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcIoJoin")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "graph") (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "st") "ssGraph") (EFieldAccess (EVar "st") "ssIfaces")))) (DoExpr (EIf (EFieldAccess (EVar "st") "ssTrees") (EApp (EVar "joinNl") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "graph"))) (ELit (LString "\ntrees"))) (EApp (EVar "sort") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value")))) (EVar "graph")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "servable" (TyFun (TyCon "ServeState") (TyFun (TyApp (TyCon "Option") (TyCon "ModuleInterface")) (TyApp (TyCon "Option") (TyCon "ModuleInterface")))))
 (DFunDef false "servable" ((PVar "st") (PCon "Some" (PVar "mi"))) (EIf (EBinOp "&&" (EFieldAccess (EVar "st") "ssTrees") (EApp (EVar "isNone") (EFieldAccess (EVar "mi") "miTrees"))) (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "servable" (PWild (PVar "hit")) (EVar "hit"))

@@ -1,18 +1,31 @@
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
 -- its stdlib modules, their verdicts and stale lines, and the caches they seed.
 
-import list.{take, zip}
+import list.{take, zip, reverse}
 import string as S
 import support.path.{joinPath, dirOf, stripMdk}
-import support.ordmap.{OrdMap, omEmpty, omLookup}
-import support.util.{lookupAssoc, envOr, dedup, joinNl}
-import driver.loader.{loadProgramFilesLocatedCachedSourcesE, loadErrorMessage}
+import support.ordmap.{
+  OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames
+}
+import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith}
+import driver.loader.{
+  loadProgramFilesLocatedCachedSourcesE, loadErrorMessage, loadedSourceOf
+}
 import io.{runCommandOk}
 import frontend.visibility.{useModuleIds}
-import types.module_interface.{FileKey(..), fileKeysOf}
-import types.module_interface_sexp.{
-  moduleFormatVersion, readModuleFileKey, keyDifference
+import types.effect_rows.{Atom}
+import types.module_interface.{
+  FileKey(..), ModuleKey(..), fileKeysOf, moduleInterfaceIdentity,
+  moduleSourceKey, seedModuleInterfaces
 }
+import types.module_interface_sexp.{
+  moduleFormatVersion, readModuleFileKey, keyDifference,
+  decodeModuleSectionGated
+}
+import types.tc_state.{probeGraphCtx, raiseHighWaterTo}
+import types.tc_decls_types.{populateEffectDomainsGraph}
+import types.target_profile.{selectedProfile}
+import types.typecheck.{driveInputsFor, tcConfigOf}
 import frontend.desugar_cache.{
   desugaredPrelude, preludeGeneration, registerPreludeDecls
 }
@@ -25,7 +38,7 @@ import types.interface_sexp.{
   interfaceFormatVersion
 }
 import types.prelude_interface.{
-  InterfaceKey, interfaceKeyOf, keysMatch, seedPreludeInterface
+  InterfaceKey, interfaceKeyOf, keysMatch, seedPreludeInterface, joinKey
 }
 import types.prelude_elab.{
   PreludeElab, elabKeyOf, readElabFileGated, readElabKeyGated, relocDecls,
@@ -595,3 +608,162 @@ verdictAmong keys root path = match moduleIdUnder root path
   Some mid => match lookupAssoc mid keys
     None => FileStale "source"
     Some key => moduleFileVerdict key path
+
+-- ---- serving a check's stdlib modules ----
+-- A `check` seeds the process module cache from the fresh file of each stdlib
+-- module its program loads, and its read-only drive serves them
+-- (`types.serve_policy`).  A seeded interface is read under the key that drive
+-- gives the module: its source key, the identity each direct import was seeded
+-- with, and the drive's IO join, rendered.  Only the section whose joins hold that
+-- join is decoded; a file with none is a miss.  A module one of whose stdlib
+-- imports was not seeded is not seeded either, as its key could never match:
+-- its file's header alone is read, for the stale line.
+
+-- The IO join a drive of this process checks under: the selected profile's grants
+-- over the builtin effect domains, as the drive's configuration computes it
+-- (`tcConfigOf`).  A label a program declares registers under its module's name,
+-- so no declaration moves it; a join that differed anyway would only miss.
+driveJoin : Unit -> List Atom
+driveJoin _ =
+  let gctx = probeGraphCtx ()
+  populateEffectDomainsGraph gctx [] []
+  (tcConfigOf
+    gctx.effectDomains.value
+    (driveInputsFor !selectedProfile False [])).tcIoJoin
+
+-- The check family's stdlib module files, once [loaded] are: seed the module
+-- cache from each fresh one and report the stale ones in one line, through
+-- [stop] under MEDAKA_STRICT (`reportStaleLine`).  Only `check` and `check
+-- --json` call this: the LSP, the MCP server and every other verb seed no module
+-- file.
+export
+seedCheckFiles : (String -> <IO> Unit) ->
+  PreludeInputs ->
+  List String ->
+  List (String, String, List Decl) ->
+  <IO> Unit
+seedCheckFiles stop inputs owned loaded =
+  reportStaleLine
+    stop
+    None
+    (moduleStaleLine (seedModuleFiles inputs owned loaded))
+
+-- Seed the module cache from the files of the stdlib modules among [loaded] (the
+-- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),
+-- each against the key it has now for the prelude texts of [inputs].  Returns
+-- each module's id and verdict, in load order; `MEDAKA_NO_INTERFACE` disables
+-- every file.  The writer's variable high-water is raised on this process.
+seedModuleFiles : PreludeInputs ->
+  List String ->
+  List (String, String, List Decl) ->
+  <IO> List (String, FileVerdict)
+seedModuleFiles inputs owned loaded
+  | envOr "MEDAKA_NO_INTERFACE" "" /= "" = []
+  | otherwise = match stdlibModulesOf inputs.pnStdlibDir owned loaded
+    [] => []
+    mods =>
+      let join = driveJoin ()
+      let ids = omFromNames (map (m => m.lmId) mods) omEmpty
+      let seed = SeedState { sdSeeded = omEmpty, sdHigh = 0, sdVerdicts = [] }
+      let done =
+        fold (seedOne join ids) seed (zip mods (moduleFileKeys inputs mods))
+      raiseHighWaterTo done.sdHigh
+      reverse done.sdVerdicts
+
+-- The stdlib modules of a load before its entry: owned by the stdlib and read
+-- from the file their id names below [stdlibDir], so a user module that shares a
+-- stdlib module's id is not one of them.
+stdlibModulesOf : String ->
+  List String ->
+  List (String, String, List Decl) ->
+  <IO> List LoadedModule
+stdlibModulesOf stdlibDir owned loaded =
+  let ownedSet = omFromNames owned omEmpty
+  filterMap
+    ((mid, path, decls) =>
+      if omHasKey mid ownedSet && moduleIdUnder stdlibDir path == Some mid then
+        map
+          (src => LoadedModule {
+            lmId = mid,
+            lmPath = path,
+            lmSource = src,
+            lmImports = dedup (useModuleIds decls),
+          })
+          (loadedSourceOf path)
+      else
+        None)
+    (dropLast loaded)
+
+dropLast : List a -> List a
+dropLast xs = take (length xs - 1) xs
+
+-- The seed so far: the identity each seeded module was given, the largest
+-- high-water of the files read, and each module's verdict, newest first.
+data SeedState = SeedState {
+  sdSeeded : OrdMap String,
+  sdHigh : Int,
+  sdVerdicts : List (String, FileVerdict),
+}
+
+seedOne : List Atom ->
+  OrdMap Unit ->
+  SeedState ->
+  (LoadedModule, FileKey) ->
+  <IO> SeedState
+seedOne join ids st (m, key)
+  | all
+    (i => omHasKey i st.sdSeeded || not (omHasKey i ids))
+    m.lmImports = match readFile (moduleInterfacePath m.lmPath)
+    Err _ => withVerdict st m FileMissing
+    Ok text =>
+      let decoded =
+        decodeModuleSectionGated
+          (keyDifference key)
+          (joins => any (j => joinKey j == joinKey join) joins)
+          (receiverKey join st m)
+          text
+      match decoded
+        Err fault => withVerdict st m (FileStale (faultComponent fault))
+        Ok (_, None) => withVerdict st m FileMissing
+        Ok (high, Some mi) =>
+          seedModuleInterfaces [mi]
+          withVerdict
+            { st |
+              sdSeeded =
+                omInsert m.lmId (moduleInterfaceIdentity mi) st.sdSeeded,
+              sdHigh = max st.sdHigh high,
+            }
+            m
+            FileLoaded
+  | otherwise = withVerdict st m (moduleFileVerdict key m.lmPath)
+
+withVerdict : SeedState -> LoadedModule -> FileVerdict -> SeedState
+withVerdict st m verdict =
+  { st | sdVerdicts = (m.lmId, verdict) :: st.sdVerdicts }
+
+-- The key a read-only drive looks [m] up under, given the identities seeded so
+-- far: each import that is a seeded stdlib module with its identity, and no
+-- other import (the prelude), as that drive names them.
+receiverKey : List Atom -> SeedState -> LoadedModule -> ModuleKey
+receiverKey join st m = ModuleKey {
+  mkModule = m.lmId,
+  mkSource = moduleSourceKey m.lmId m.lmPath m.lmSource,
+  mkImports =
+    filterMap
+      (i => map (ident => (i, ident)) (omLookup i st.sdSeeded))
+      m.lmImports,
+  mkGraph = joinKey join,
+}
+
+-- The one line a check prints for the stdlib module files [verdicts] found stale,
+-- if any: each stale module's file and the component that differs.
+moduleStaleLine : List (String, FileVerdict) -> Option String
+moduleStaleLine verdicts = match filterMap staleModule verdicts
+  [] => None
+  stale =>
+    Some "stdlib module interfaces stale: checking \{joinWith ", " stale}"
+
+staleModule : (String, FileVerdict) -> Option String
+staleModule (mid, FileStale component) =
+  Some "stdlib/\{S.replace "." "/" mid}.mdk (\{component})"
+staleModule _ = None

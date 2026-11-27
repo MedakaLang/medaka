@@ -1,5 +1,5 @@
 # META
-source_lines=1057
+source_lines=1067
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -392,6 +392,16 @@ raiseToHighWater gctx =
   let r = gctx.graphRun
   r.tyvarCounter := max r.tyvarCounter.value lineage.lnTyvarHigh.value
   r.effvarCounter := max r.effvarCounter.value lineage.lnEffvarHigh.value
+
+-- Interfaces read from files hold variable ids no drive of this process minted:
+-- raising the high-water to [high], the largest of them, starts every later
+-- serving drive above them.  One bound covers both counters.
+export
+raiseHighWaterTo : Int -> Unit
+raiseHighWaterTo high =
+  let lineage = interners.value.lineage
+  lineage.lnTyvarHigh := max lineage.lnTyvarHigh.value high
+  lineage.lnEffvarHigh := max lineage.lnEffvarHigh.value high
 
 export
 noteHighWater : GraphCtx -> Unit
@@ -1113,6 +1123,8 @@ mintGraphCtx inputs admitted =
 (DFunDef false "noteInterners" ((PVar "c")) (EBlock (DoLet false false (PVar "high") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "next") (EApp (EVar "internersOf") (EVar "c"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "interners")) (EVariantUpdate "Interners" (EVar "next") ((fa "lineage" (EVariantUpdate "Lineage" (EFieldAccess (EVar "next") "lineage") ((fa "lnTyvarHigh" (EFieldAccess (EVar "high") "lnTyvarHigh")) (fa "lnEffvarHigh" (EFieldAccess (EVar "high") "lnEffvarHigh")))))))))))
 (DTypeSig true "raiseToHighWater" (TyFun (TyCon "GraphCtx") (TyCon "Unit")))
 (DFunDef false "raiseToHighWater" ((PVar "gctx")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "r") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "tyvarCounter")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "r") "tyvarCounter") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "effvarCounter")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "r") "effvarCounter") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value"))))))
+(DTypeSig true "raiseHighWaterTo" (TyFun (TyCon "Int") (TyCon "Unit")))
+(DFunDef false "raiseHighWaterTo" ((PVar "high")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnTyvarHigh")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EVar "high")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnEffvarHigh")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")) (EVar "high"))))))
 (DTypeSig true "noteHighWater" (TyFun (TyCon "GraphCtx") (TyCon "Unit")))
 (DFunDef false "noteHighWater" ((PVar "gctx")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "r") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnTyvarHigh")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "r") "tyvarCounter") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnEffvarHigh")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "r") "effvarCounter") "value"))))))
 (DTypeSig true "probeGraphCtx" (TyFun (TyCon "Unit") (TyCon "GraphCtx")))
@@ -1256,6 +1268,8 @@ mintGraphCtx inputs admitted =
 (DFunDef false "noteInterners" ((PVar "c")) (EBlock (DoLet false false (PVar "high") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "next") (EApp (EVar "internersOf") (EVar "c"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "interners")) (EVariantUpdate "Interners" (EVar "next") ((fa "lineage" (EVariantUpdate "Lineage" (EFieldAccess (EVar "next") "lineage") ((fa "lnTyvarHigh" (EFieldAccess (EVar "high") "lnTyvarHigh")) (fa "lnEffvarHigh" (EFieldAccess (EVar "high") "lnEffvarHigh")))))))))))
 (DTypeSig true "raiseToHighWater" (TyFun (TyCon "GraphCtx") (TyCon "Unit")))
 (DFunDef false "raiseToHighWater" ((PVar "gctx")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "r") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "tyvarCounter")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "r") "tyvarCounter") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "effvarCounter")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "r") "effvarCounter") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value"))))))
+(DTypeSig true "raiseHighWaterTo" (TyFun (TyCon "Int") (TyCon "Unit")))
+(DFunDef false "raiseHighWaterTo" ((PVar "high")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnTyvarHigh")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EVar "high")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnEffvarHigh")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")) (EVar "high"))))))
 (DTypeSig true "noteHighWater" (TyFun (TyCon "GraphCtx") (TyCon "Unit")))
 (DFunDef false "noteHighWater" ((PVar "gctx")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "r") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnTyvarHigh")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "r") "tyvarCounter") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnEffvarHigh")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "r") "effvarCounter") "value"))))))
 (DTypeSig true "probeGraphCtx" (TyFun (TyCon "Unit") (TyCon "GraphCtx")))

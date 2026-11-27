@@ -5,8 +5,9 @@
 import test.{
   Expectation, expectAll, expectEqual, expectNotEqual, fail, labelFail
 }
-import test_process.{underRoot, withScratchDir}
-import list.{get, indexed, zip}
+import test_process.{underRoot, withScratchDir, medakaBin}
+import list.{get, indexed, zip, take, drop}
+import string as S
 import support.util.{lookupAssoc}
 import driver.build_cmd.{readPreludeSourcesAs}
 import driver.interface_files.{
@@ -379,3 +380,278 @@ test "a header-only reader calls a file fresh, or stale in the first component t
                       (verdictLabel (moduleFileVerdict leaf leafPath))),
                 ]
         _ => fail "the closure did not hold both modules")
+
+-- ── a check serving its stdlib modules, through the built binary ────────────
+--
+-- Each case stages a scratch root whose `stdlib/` holds the real prelude texts and
+-- two modules, `a` and `b` importing it, writes their files with the spawned
+-- `interface write`, and runs `check` over a program there with the files on and
+-- off.  The scratch root holds no `core.mdki`, so core is checked on both arms and
+-- a served module shows as one module fewer in `typecheck.module`.
+
+checkStdlibA : String
+checkStdlibA = "export\ntwice : Int -> Int\ntwice n = n + n\n"
+
+checkStdlibB : String
+checkStdlibB =
+  "import a.{twice}\n\nexport\nquad : Int -> Int\nquad n = twice (twice n)\n"
+
+checkAppSrc : String
+checkAppSrc =
+  "import b.{quad}\n\nmain : <Stdout> Unit\nmain = println (intToString (quad 1))\n"
+
+-- A program that declares an effect the builtin table lacks.
+checkEffectSrc : String
+checkEffectSrc =
+  "import b.{quad}\n\neffect Beep\n\nmain : <Stdout> Unit\nmain = println (intToString (quad 2))\n"
+
+-- A module of the program's own directory named like the stdlib's `a`.
+checkUserASrc : String
+checkUserASrc = "export\ntwice : Int -> Int\ntwice n = n * 3\n"
+
+checkUserMainSrc : String
+checkUserMainSrc =
+  "import a.{twice}\n\nmain : <Stdout> Unit\nmain = println (intToString (twice 5))\n"
+
+stageCheckRoot : String -> <IO> Result String Unit
+stageCheckRoot root = do
+  runtimeSrc <- readFile (underRoot "stdlib/runtime.mdk")
+  coreSrc <- readFile (underRoot "stdlib/core.mdk")
+  _ <- makeDir "\{root}/stdlib"
+  _ <- makeDir "\{root}/app"
+  _ <- makeDir "\{root}/user"
+  _ <- writeFile "\{root}/stdlib/runtime.mdk" runtimeSrc
+  _ <- writeFile "\{root}/stdlib/core.mdk" coreSrc
+  _ <- writeFile "\{root}/stdlib/a.mdk" checkStdlibA
+  _ <- writeFile "\{root}/stdlib/b.mdk" checkStdlibB
+  _ <- writeFile "\{root}/app/main.mdk" checkAppSrc
+  _ <- writeFile "\{root}/app/eff.mdk" checkEffectSrc
+  _ <- writeFile "\{root}/user/a.mdk" checkUserASrc
+  writeFile "\{root}/user/main.mdk" checkUserMainSrc
+
+-- `env` arguments running the binary under [root] with [env] set, after clearing
+-- the switches this file's own run may carry.
+underCheckRoot : String ->
+  List String ->
+  List String ->
+  <Env "MEDAKA_ROOT", Env "MEDAKA"> List String
+underCheckRoot root env verb =
+  [
+      "-u",
+      "MEDAKA_PERF",
+      "MEDAKA_ROOT=\{root}",
+      "MEDAKA_STRICT=",
+      "MEDAKA_NO_INTERFACE=",
+      "MEDAKA_STAGE_COUNTS=",
+    ]
+    ++ env
+    ++ [medakaBin ()]
+    ++ verb
+
+writeModules : String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Unit
+writeModules root = match runCommandBatch "env" 1 [
+  underCheckRoot root [] [
+    "interface",
+    "write",
+    "\{root}/stdlib/a.mdk",
+    "\{root}/stdlib/b.mdk",
+  ],
+]
+  [Ok (0, _, _)] => Ok ()
+  other => Err "interface write failed: \{debug other}"
+
+-- One spawned run: exit code, stdout and stderr.
+data CheckRun = CheckRun {
+  crCode : Int,
+  crOut : String,
+  crErr : String,
+} deriving (Eq, Debug)
+
+checkRunOf : Result String (Int, String, String) -> CheckRun
+checkRunOf (Ok (code, out, err)) =
+  CheckRun { crCode = code, crOut = out, crErr = err }
+checkRunOf (Err e) = CheckRun { crCode = -1, crOut = "", crErr = e }
+
+-- The modules a run typechecked, from its `MEDAKA_STAGE_COUNTS` line.
+typecheckedIn : CheckRun -> Option Int
+typecheckedIn run =
+  match filter (S.contains "typecheck.module") (S.lines run.crErr)
+    [line] => match S.split "\t" line
+      [_, _, n] => S.toInt n
+      _ => None
+    _ => None
+
+-- For [program]: the run with the files on and off, and the module count of each.
+pairOf : String ->
+  String ->
+  <Env "MEDAKA_ROOT", Env "MEDAKA"> List (List String)
+pairOf root program = [
+  underCheckRoot root [] ["check", program],
+  underCheckRoot root ["MEDAKA_NO_INTERFACE=1"] ["check", program],
+  underCheckRoot root ["MEDAKA_STAGE_COUNTS=1"] ["check", program],
+  underCheckRoot
+    root
+    ["MEDAKA_NO_INTERFACE=1", "MEDAKA_STAGE_COUNTS=1"]
+    ["check", program],
+]
+
+-- [label]'s four runs: on and off give the same run, and the counts [want].
+pairVerdict : String -> (Option Int, Option Int) -> List CheckRun -> Expectation
+pairVerdict label want [on, off, onCount, offCount] =
+  labelFail
+    label
+    (expectAll [
+      labelFail "files on and off give the same run" (expectEqual off on),
+      labelFail "the run passes" (expectEqual 0 on.crCode),
+      labelFail
+        "modules typechecked, on and off"
+        (expectEqual want (typecheckedIn onCount, typecheckedIn offCount)),
+    ])
+pairVerdict label _ runs =
+  fail "\{label}: expected four runs, got \{length runs}"
+
+test "check serves each stdlib module from its fresh file, with output equal to the files off" = withScratchDir
+  (root => match stageCheckRoot root
+    Err e => fail e
+    Ok _ => match writeModules root
+      Err e => fail e
+      Ok _ =>
+        let runs =
+          map
+            checkRunOf
+            (runCommandBatch
+              "env"
+              4
+              (pairOf root "\{root}/app/main.mdk"
+                ++ pairOf root "\{root}/app/eff.mdk"
+                ++ pairOf root "\{root}/user/main.mdk"
+                ++ [
+                  underCheckRoot root [] [
+                    "check",
+                    "--json",
+                    "\{root}/app/main.mdk",
+                  ],
+                  underCheckRoot
+                    root
+                    ["MEDAKA_NO_INTERFACE=1"]
+                    ["check", "--json", "\{root}/app/main.mdk"],
+                  underCheckRoot
+                    root
+                    ["MEDAKA_STAGE_COUNTS=1"]
+                    ["check", "--json", "\{root}/app/main.mdk"],
+                ]))
+        expectAll [
+          pairVerdict "a program importing b" (Some 2, Some 4) (take 4 runs),
+          pairVerdict
+            "a program declaring an effect"
+            (Some 2, Some 4)
+            (take 4 (drop 4 runs)),
+          pairVerdict
+            "a user module named like a stdlib one is checked"
+            (Some 3, Some 3)
+            (take 4 (drop 8 runs)),
+          match drop 12 runs
+            [jsonOn, jsonOff, jsonCount] =>
+              labelFail
+                "check --json"
+                (expectAll [
+                  expectEqual jsonOff jsonOn,
+                  expectEqual (Some 2) (typecheckedIn jsonCount),
+                ])
+            other => fail "expected three --json runs, got \{length other}",
+        ])
+
+staleModulesLine : String
+staleModulesLine =
+  "stdlib module interfaces stale: checking stdlib/a.mdk (source), stdlib/b.mdk (imports)\n"
+
+test "a stale module file prints one line naming the stale modules, MEDAKA_STRICT stops on it, and a missing one is silent" = withScratchDir
+  (root => match stageCheckRoot root
+    Err e => fail e
+    Ok _ => match writeModules root
+      Err e => fail e
+      Ok _ =>
+        match writeFile "\{root}/stdlib/a.mdk" (checkStdlibA ++ "-- edited\n")
+          Err e => fail e
+          Ok _ =>
+            let app = "\{root}/app/main.mdk"
+            let stale =
+              map
+                checkRunOf
+                (runCommandBatch "env" 4 [
+                  underCheckRoot root [] ["check", app],
+                  underCheckRoot root ["MEDAKA_NO_INTERFACE=1"] ["check", app],
+                  underCheckRoot root ["MEDAKA_STRICT=1"] ["check", app],
+                  underCheckRoot root [] ["check", "--json", app],
+                  underCheckRoot
+                    root
+                    ["MEDAKA_NO_INTERFACE=1"]
+                    ["check", "--json", app],
+                  underCheckRoot root ["MEDAKA_STAGE_COUNTS=1"] ["check", app],
+                ])
+            let missing = match writeModules root
+              Err e => [CheckRun { crCode = -1, crOut = "", crErr = e }]
+              Ok _ => match removeFile "\{root}/stdlib/a.mdki"
+                Err e => [CheckRun { crCode = -1, crOut = "", crErr = e }]
+                Ok _ =>
+                  map
+                    checkRunOf
+                    (runCommandBatch "env" 2 [
+                      underCheckRoot root [] ["check", app],
+                      underCheckRoot
+                        root
+                        ["MEDAKA_NO_INTERFACE=1"]
+                        ["check", app],
+                      underCheckRoot
+                        root
+                        ["MEDAKA_STAGE_COUNTS=1"]
+                        ["check", app],
+                    ])
+            staleVerdicts stale missing)
+
+staleVerdicts : List CheckRun -> List CheckRun -> Expectation
+staleVerdicts [on, off, strict, jsonOn, jsonOff, counted] [mOn, mOff, mCounted] = expectAll
+  [
+    labelFail
+      "the stale run prints the one line on stderr"
+      (expectEqual staleModulesLine on.crErr),
+    labelFail
+      "and otherwise the files-off run"
+      (expectEqual { off | crErr = staleModulesLine } on),
+    labelFail
+      "check --json too"
+      (expectEqual { jsonOff | crErr = staleModulesLine } jsonOn),
+    labelFail
+      "MEDAKA_STRICT exits 1 on the line"
+      (expectEqual
+        (1, True)
+        (
+          strict.crCode,
+          S.contains "stdlib module interfaces stale" strict.crErr,
+        )),
+    labelFail
+      "both stale modules are checked"
+      (expectEqual (Some 4) (typecheckedIn counted)),
+    labelFail "a missing file prints nothing" (expectEqual mOff mOn),
+    labelFail
+      "and its importer is checked too"
+      (expectEqual (Some 4) (typecheckedIn mCounted)),
+  ]
+staleVerdicts stale missing =
+  fail "unexpected runs: \{debug stale} \{debug missing}"
+
+test "MEDAKA_NO_INTERFACE disables every module file" = withScratchDir
+  (root => match stageCheckRoot root
+    Err e => fail e
+    Ok _ => match writeModules root
+      Err e => fail e
+      Ok _ =>
+        match (runCommandBatch "env" 1 [
+          underCheckRoot
+            root
+            ["MEDAKA_NO_INTERFACE=1", "MEDAKA_STAGE_COUNTS=1"]
+            ["check", "\{root}/app/main.mdk"],
+        ])
+          [r] => expectEqual (Some 4) (typecheckedIn (checkRunOf r))
+          other => fail "expected one run, got \{length other}")

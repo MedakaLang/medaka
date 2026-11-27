@@ -244,6 +244,7 @@ seedPreludeInterface generation sections =
 
 -- Atoms carry no `Eq`; the identity key and the rendered authority together
 -- name an atom of a normalized join.
+export
 joinKey : List Atom -> String
 joinKey atoms = joinWith "," (map (a => "\{atomKey a} \{renderAtom a}") atoms)
 

@@ -389,6 +389,16 @@ raiseToHighWater gctx =
   r.tyvarCounter := max r.tyvarCounter.value lineage.lnTyvarHigh.value
   r.effvarCounter := max r.effvarCounter.value lineage.lnEffvarHigh.value
 
+-- Interfaces read from files hold variable ids no drive of this process minted:
+-- raising the high-water to [high], the largest of them, starts every later
+-- serving drive above them.  One bound covers both counters.
+export
+raiseHighWaterTo : Int -> Unit
+raiseHighWaterTo high =
+  let lineage = interners.value.lineage
+  lineage.lnTyvarHigh := max lineage.lnTyvarHigh.value high
+  lineage.lnEffvarHigh := max lineage.lnEffvarHigh.value high
+
 export
 noteHighWater : GraphCtx -> Unit
 noteHighWater gctx =
