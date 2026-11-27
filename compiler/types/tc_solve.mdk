@@ -76,7 +76,6 @@ import types.tc_mono.{
   cohApply,
   cohOverlap,
   cohOverlapGo,
-  containsI,
   dedupI,
   findTvarInMono,
   headTyconMono,
@@ -249,7 +248,7 @@ import support.util.{
   reverseL,
   splitOnChar,
 }
-import list.{drop, get, indexed, reverse, take, zip}
+import list.{get, indexed, reverse, zip}
 import types.evidence_complete.{innerNone}
 import types.scopes as Scopes
 import map as IdMap
@@ -343,20 +342,6 @@ recDictAppEntry o = match o.oPayload
 export
 goalsMark : GraphCtx -> Unit -> Int
 goalsMark gctx _ = gctx.graphRun.goalsN.value
-
--- drop the goals of `kinds` recorded since `mark`, keeping every other goal
--- (`inferPropBodies`' bracket: a prop body's operator sites must not be stamped)
-export
-dropGoalsSince : GraphCtx -> Int -> List GoalKind -> Unit
-dropGoalsSince gctx mark kinds =
-  let g = gctx.graphRun
-  let now = g.goals.value
-  let n = g.goalsN.value - mark
-  let tags = map goalKindTag kinds
-  let kept =
-    filterList (o => not (containsI (goalKindTag o.oKind) tags)) (take n now)
-  g.goals := kept ++ drop n now
-  g.goalsN := mark + listLen kept
 
 methodReturnOrigin : ModuleCtx -> Option Loc -> GoalOrigin
 methodReturnOrigin mctx loc =

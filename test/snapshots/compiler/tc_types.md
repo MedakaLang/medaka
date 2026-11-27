@@ -2006,7 +2006,7 @@ public export data GraphRun = GraphRun {
   -- the point that module's stampers used to run.  `drainStampQueue` replays them in
   -- module order at graph end.  See `StampCtx`.
   stampCtxs : Ref (List StampCtx),
-  -- the channel's length, maintained by `pushGoal` / `dropGoalsSince`, so a mark is
+  -- the channel's length, maintained by `pushGoal`, so a mark is
   -- O(1) — `goalsMark` is taken at every `let` and SCC bracket
   goalsN : Ref Int,
   -- The ordinal source for this run's evidence ids.  Graph-global and

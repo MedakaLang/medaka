@@ -4,6 +4,7 @@
 
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import json.{Json, parse, get, asArray, asInt, asString, stringify}
+import string.{unlines}
 import test.{
   Expectation, expectAll, expectEqual, expectErrContains, fail, labelFail, pass
 }
@@ -239,3 +240,104 @@ test "reversed engine order retains native before isolated evaluator rows" = wit
             ["native|order law|pass||91|20", "eval|order law|pass||91|20"]
             actual),
       ])
+
+-- # A prop's operators dispatch through the instance the typechecker chose
+
+expectRowsAndCode : Int ->
+  List String ->
+  Result String (Int, Json) ->
+  Expectation
+expectRowsAndCode _ _ (Err message) = fail message
+expectRowsAndCode wantCode want (Ok (code, report)) = expectAll [
+  labelFail (stringify report) (expectEqual wantCode code),
+  labelFail
+    (stringify report)
+    (expectEqual want (map rowShape (propertyRows report))),
+]
+
+neverEqSource : String
+neverEqSource = unlines [
+  "data Never = Never Int",
+  "impl Eq Never where",
+  "  eq _ _ = False",
+  "prop \"never equal\" (x : Int) = Never x == Never x",
+]
+
+mod3EqSource : String
+mod3EqSource = unlines [
+  "data Mod3 = Mod3 Int",
+  "impl Eq Mod3 where",
+  "  eq (Mod3 a) (Mod3 b) = a % 3 == b % 3",
+  "prop \"mod3 equal\" (x : Int) = Mod3 x == Mod3 (x + 3)",
+]
+
+semigroupSource : String
+semigroupSource = unlines [
+  "prop \"array plus\" (a : Array Int) (b : Array Int) =",
+  "  arrayLength (a ++ b) == arrayLength a + arrayLength b",
+  "prop \"option plus\" (a : Option (List Int)) (b : Option (List Int)) =",
+  "  (a ++ b) ++ a == a ++ (b ++ a)",
+]
+
+-- `Ver` equates versions by their first field and orders them backwards, so a
+-- structural answer differs from the instance's on every operator below.
+versionSource : String
+versionSource = unlines [
+  "data Ver = Ver Int Int",
+  "impl Eq Ver where",
+  "  eq (Ver a _) (Ver b _) = a == b",
+  "impl Ord Ver where",
+  "  compare (Ver a _) (Ver b _) = compare b a",
+  "sameAs : Eq a => a -> a -> Bool",
+  "sameAs x y = x == y",
+  "prop \"helper dispatches\" (n : Int) = sameAs (Ver n 0) (Ver n 1)",
+  "prop \"operators at a user instance\" (a : Int) (b : Int) =",
+  "  (Ver a 0 /= Ver b 1) == (a /= b)",
+  "    && (Ver a 0 < Ver b 0) == (b < a)",
+  "    && compare (Ver a 0) (Ver b 0) == compare b a",
+]
+
+test "a prop's == goes through a user Eq impl on both engines" = withFixture
+  neverEqSource
+  (target =>
+    expectRowsAndCode
+      1
+      [
+        "eval|never equal|fail|law-false|91|20",
+        "native|never equal|fail|law-false|91|20",
+      ]
+      (runReport target))
+
+test "a prop's == passes through a user Eq impl that equates distinct values" = withFixture
+  mod3EqSource
+  (target =>
+    expectRowsAndCode
+      0
+      ["eval|mod3 equal|pass||91|20", "native|mod3 equal|pass||91|20"]
+      (runReport target))
+
+test "a prop's ++ runs at Array and Option on both engines" = withFixture
+  semigroupSource
+  (target =>
+    expectRowsAndCode
+      0
+      [
+        "eval|array plus|pass||91|20",
+        "eval|option plus|pass||91|20",
+        "native|array plus|pass||91|20",
+        "native|option plus|pass||91|20",
+      ]
+      (runReport target))
+
+test "a prop's helper, /=, < and compare agree on both engines at a user instance" = withFixture
+  versionSource
+  (target =>
+    expectRowsAndCode
+      0
+      [
+        "eval|helper dispatches|pass||91|20",
+        "eval|operators at a user instance|pass||91|20",
+        "native|helper dispatches|pass||91|20",
+        "native|operators at a user instance|pass||91|20",
+      ]
+      (runReport target))
