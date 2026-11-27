@@ -248,6 +248,119 @@ toInt s = stringToInt s
 -- > toInt "99999999999999999999"
 -- None
 
+{- | `n` written in `radix`, the radix first.
+
+   The digits are `0` to `9` then lowercase `a` to `z`, with a leading `-` for
+   a negative `n` and no prefix. `None` when `radix` is outside 2 to 36. The
+   most negative `Int` renders correctly.
+
+   > fromIntRadix 16 255
+   Some "ff"
+   > fromIntRadix 2 (-5)
+   Some "-101" -}
+export
+fromIntRadix : Int -> Int -> Option String
+fromIntRadix radix n =
+  if radix < 2 || radix > 36 then
+    None
+  else
+    let body = radixDigitsFrom radix (if n > 0 then 0 - n else n) ""
+    Some (if n < 0 then "-" ++ body else body)
+
+-- > fromIntRadix 36 35
+-- Some "z"
+-- > fromIntRadix 10 0
+-- Some "0"
+-- > fromIntRadix 37 5
+-- None
+
+-- Renders the non-positive `m` by peeling the least significant digit with
+-- truncating division. Working below zero is what lets the most negative `Int`
+-- through, since negating it overflows.
+radixDigitsFrom : Int -> Int -> String -> String
+radixDigitsFrom radix m acc =
+  let d = 0 - m % radix
+  let acc2 = stringSlice d (d + 1) "0123456789abcdefghijklmnopqrstuvwxyz" ++ acc
+  let q = m / radix
+  if q == 0 then acc2 else radixDigitsFrom radix q acc2
+
+{- | The integer written in `s` in `radix`, the radix first.
+
+   Letters are read in either case, and one leading `-` is allowed. Leading
+   zeros are fine. `None` for a radix outside 2 to 36, an empty string, a lone
+   `-`, a `+`, a prefix such as `0x`, an underscore, whitespace, a digit
+   outside the radix, or a value outside the `Int` range; the text of the
+   smallest and the largest `Int` is accepted.
+
+   > toIntRadix 16 "FF"
+   Some 255
+   > toIntRadix 2 "12"
+   None -}
+export
+toIntRadix : Int -> String -> Option Int
+toIntRadix radix s =
+  let n = stringByteLength s
+  if radix < 2 || radix > 36 || n == 0 then
+    None
+  else
+    let negative = stringCodepointAtByte s 0 / 8 == 45
+    let start = if negative then 1 else 0
+    if start >= n then
+      None
+    else do
+      acc <- radixAccumulate radix s start n
+      if negative then
+        Some acc
+      else if acc == intMinBound then
+        None
+      else
+        Some (0 - acc)
+
+-- > toIntRadix 16 "ff"
+-- Some 255
+-- > toIntRadix 10 "-0"
+-- Some 0
+-- > toIntRadix 10 "007"
+-- Some 7
+-- > toIntRadix 10 "+1"
+-- None
+-- > toIntRadix 16 "0x1f"
+-- None
+-- > toIntRadix 16 "g"
+-- None
+-- > toIntRadix 10 "4611686018427387903"
+-- Some 4611686018427387903
+-- > toIntRadix 10 "4611686018427387904"
+-- None
+-- > toIntRadix 10 "-4611686018427387904"
+-- Some (-4611686018427387904)
+-- > toIntRadix 10 "-4611686018427387905"
+-- None
+
+-- Accumulates the digits as a negative number, so the text of the smallest
+-- `Int` fits. `acc * radix - d >= intMinBound` holds exactly when
+-- `acc >= (intMinBound + d) / radix`, and testing that first means no
+-- intermediate overflows.
+radixAccumulate : Int -> String -> Int -> Int -> Option Int
+radixAccumulate radix s start n = go start 0
+  where
+    go i acc
+      | i >= n = Some acc
+      | otherwise =
+        let d = radixDigitValue (stringCodepointAtByte s i / 8)
+        if d < 0 || d >= radix || acc < (intMinBound + d) / radix then
+          None
+        else
+          go (i + 1) (acc * radix - d)
+
+-- The digit value of an ASCII code in base 36, or `-1` for any other code.
+radixDigitValue : Int -> Int
+radixDigitValue c
+  | c >= 48 && c <= 57 = c - 48
+  | c >= 97 && c <= 122 = c - 87
+  | c >= 65 && c <= 90 = c - 55
+  | otherwise = 0 - 1
+
 {- | The floating-point number written in `s`, or `None` when `s` is not
    one.
 
@@ -615,6 +728,48 @@ toUpper s = stringToUpper s
 export
 toLower : String -> String
 toLower s = stringToLower s
+
+{- | Whether two strings are the same except for the case of ASCII letters.
+
+   A non-ASCII character matches only itself, so `"É"` and `"é"` differ.
+   Neither string is copied.
+
+   > equalsIgnoreCaseAscii "Content-Length" "content-length"
+   True
+   > equalsIgnoreCaseAscii "É" "é"
+   False -}
+export
+equalsIgnoreCaseAscii : String -> String -> Bool
+equalsIgnoreCaseAscii a b =
+  let n = stringByteLength a
+  n == stringByteLength b && foldedEqualFrom a b n
+
+-- > equalsIgnoreCaseAscii "a" "ab"
+-- False
+-- > equalsIgnoreCaseAscii "" ""
+-- True
+-- > equalsIgnoreCaseAscii "@" "`"
+-- False
+-- > equalsIgnoreCaseAscii "[" "{"
+-- False
+
+-- Walks both strings a codepoint at a time from byte 0 to `n`. Codepoints that fold
+-- equal have the same width, so one offset serves both strings.
+foldedEqualFrom : String -> String -> Int -> Bool
+foldedEqualFrom a b n = go 0
+  where
+    go i
+      | i >= n = True
+      | otherwise =
+        let pa = stringCodepointAtByte a i
+        let ca = pa / 8
+        if asciiFold ca == asciiFold (stringCodepointAtByte b i / 8) then
+          go (i + pa - ca * 8)
+        else
+          False
+
+asciiFold : Int -> Int
+asciiFold c = c + (if c >= 65 && c <= 90 then 32 else 0)
 
 {- | The string with its first character in uppercase.
 

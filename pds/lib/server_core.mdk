@@ -41,7 +41,7 @@ import lib.credential.{
 import lib.cors.{isPreflight, preflightResponse, withAllowOrigin}
 import lib.websocket.{handshakeAccept}
 import u8 as U8
-import string.{join, splitAt, toInt, toLower, trimAscii}
+import string.{equalsIgnoreCaseAscii, join, splitAt, toInt, toLower, trimAscii}
 import lib.atsyntax.{validateDid, validateHandle}
 import lib.jwt.{
   Claims(..),
@@ -211,7 +211,7 @@ accountHostname (Account _ _ hostname) = hostname
 export
 identifiesAccount : Account -> String -> Bool
 identifiesAccount account identifier =
-  toLower identifier == toLower (accountHandle account)
+  equalsIgnoreCaseAscii identifier (accountHandle account)
     || identifier == accountDid account
 
 {- | The audience an ACCESS token for this account carries: this PDS's own

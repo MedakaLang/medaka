@@ -1,5 +1,5 @@
 # META
-source_lines=1220
+source_lines=1375
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -251,6 +251,119 @@ toInt s = stringToInt s
 -- None
 -- > toInt "99999999999999999999"
 -- None
+
+{- | `n` written in `radix`, the radix first.
+
+   The digits are `0` to `9` then lowercase `a` to `z`, with a leading `-` for
+   a negative `n` and no prefix. `None` when `radix` is outside 2 to 36. The
+   most negative `Int` renders correctly.
+
+   > fromIntRadix 16 255
+   Some "ff"
+   > fromIntRadix 2 (-5)
+   Some "-101" -}
+export
+fromIntRadix : Int -> Int -> Option String
+fromIntRadix radix n =
+  if radix < 2 || radix > 36 then
+    None
+  else
+    let body = radixDigitsFrom radix (if n > 0 then 0 - n else n) ""
+    Some (if n < 0 then "-" ++ body else body)
+
+-- > fromIntRadix 36 35
+-- Some "z"
+-- > fromIntRadix 10 0
+-- Some "0"
+-- > fromIntRadix 37 5
+-- None
+
+-- Renders the non-positive `m` by peeling the least significant digit with
+-- truncating division. Working below zero is what lets the most negative `Int`
+-- through, since negating it overflows.
+radixDigitsFrom : Int -> Int -> String -> String
+radixDigitsFrom radix m acc =
+  let d = 0 - m % radix
+  let acc2 = stringSlice d (d + 1) "0123456789abcdefghijklmnopqrstuvwxyz" ++ acc
+  let q = m / radix
+  if q == 0 then acc2 else radixDigitsFrom radix q acc2
+
+{- | The integer written in `s` in `radix`, the radix first.
+
+   Letters are read in either case, and one leading `-` is allowed. Leading
+   zeros are fine. `None` for a radix outside 2 to 36, an empty string, a lone
+   `-`, a `+`, a prefix such as `0x`, an underscore, whitespace, a digit
+   outside the radix, or a value outside the `Int` range; the text of the
+   smallest and the largest `Int` is accepted.
+
+   > toIntRadix 16 "FF"
+   Some 255
+   > toIntRadix 2 "12"
+   None -}
+export
+toIntRadix : Int -> String -> Option Int
+toIntRadix radix s =
+  let n = stringByteLength s
+  if radix < 2 || radix > 36 || n == 0 then
+    None
+  else
+    let negative = stringCodepointAtByte s 0 / 8 == 45
+    let start = if negative then 1 else 0
+    if start >= n then
+      None
+    else do
+      acc <- radixAccumulate radix s start n
+      if negative then
+        Some acc
+      else if acc == intMinBound then
+        None
+      else
+        Some (0 - acc)
+
+-- > toIntRadix 16 "ff"
+-- Some 255
+-- > toIntRadix 10 "-0"
+-- Some 0
+-- > toIntRadix 10 "007"
+-- Some 7
+-- > toIntRadix 10 "+1"
+-- None
+-- > toIntRadix 16 "0x1f"
+-- None
+-- > toIntRadix 16 "g"
+-- None
+-- > toIntRadix 10 "4611686018427387903"
+-- Some 4611686018427387903
+-- > toIntRadix 10 "4611686018427387904"
+-- None
+-- > toIntRadix 10 "-4611686018427387904"
+-- Some (-4611686018427387904)
+-- > toIntRadix 10 "-4611686018427387905"
+-- None
+
+-- Accumulates the digits as a negative number, so the text of the smallest
+-- `Int` fits. `acc * radix - d >= intMinBound` holds exactly when
+-- `acc >= (intMinBound + d) / radix`, and testing that first means no
+-- intermediate overflows.
+radixAccumulate : Int -> String -> Int -> Int -> Option Int
+radixAccumulate radix s start n = go start 0
+  where
+    go i acc
+      | i >= n = Some acc
+      | otherwise =
+        let d = radixDigitValue (stringCodepointAtByte s i / 8)
+        if d < 0 || d >= radix || acc < (intMinBound + d) / radix then
+          None
+        else
+          go (i + 1) (acc * radix - d)
+
+-- The digit value of an ASCII code in base 36, or `-1` for any other code.
+radixDigitValue : Int -> Int
+radixDigitValue c
+  | c >= 48 && c <= 57 = c - 48
+  | c >= 97 && c <= 122 = c - 87
+  | c >= 65 && c <= 90 = c - 55
+  | otherwise = 0 - 1
 
 {- | The floating-point number written in `s`, or `None` when `s` is not
    one.
@@ -619,6 +732,48 @@ toUpper s = stringToUpper s
 export
 toLower : String -> String
 toLower s = stringToLower s
+
+{- | Whether two strings are the same except for the case of ASCII letters.
+
+   A non-ASCII character matches only itself, so `"É"` and `"é"` differ.
+   Neither string is copied.
+
+   > equalsIgnoreCaseAscii "Content-Length" "content-length"
+   True
+   > equalsIgnoreCaseAscii "É" "é"
+   False -}
+export
+equalsIgnoreCaseAscii : String -> String -> Bool
+equalsIgnoreCaseAscii a b =
+  let n = stringByteLength a
+  n == stringByteLength b && foldedEqualFrom a b n
+
+-- > equalsIgnoreCaseAscii "a" "ab"
+-- False
+-- > equalsIgnoreCaseAscii "" ""
+-- True
+-- > equalsIgnoreCaseAscii "@" "`"
+-- False
+-- > equalsIgnoreCaseAscii "[" "{"
+-- False
+
+-- Walks both strings a codepoint at a time from byte 0 to `n`. Codepoints that fold
+-- equal have the same width, so one offset serves both strings.
+foldedEqualFrom : String -> String -> Int -> Bool
+foldedEqualFrom a b n = go 0
+  where
+    go i
+      | i >= n = True
+      | otherwise =
+        let pa = stringCodepointAtByte a i
+        let ca = pa / 8
+        if asciiFold ca == asciiFold (stringCodepointAtByte b i / 8) then
+          go (i + pa - ca * 8)
+        else
+          False
+
+asciiFold : Int -> Int
+asciiFold c = c + (if c >= 65 && c <= 90 then 32 else 0)
 
 {- | The string with its first character in uppercase.
 
@@ -1263,6 +1418,16 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DFunDef false "utf8ByteLength" ((PVar "s")) (EApp (EVar "stringByteLength") (EVar "s")))
 (DTypeSig true "toInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "toInt" ((PVar "s")) (EApp (EVar "stringToInt") (EVar "s")))
+(DTypeSig true "fromIntRadix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "fromIntRadix" ((PVar "radix") (PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "radix") (ELit (LInt 2))) (EBinOp ">" (EVar "radix") (ELit (LInt 36)))) (EVar "None") (EBlock (DoLet false false (PVar "body") (EApp (EApp (EApp (EVar "radixDigitsFrom") (EVar "radix")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "-" (ELit (LInt 0)) (EVar "n")) (EVar "n"))) (ELit (LString "")))) (DoExpr (EApp (EVar "Some") (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp "++" (ELit (LString "-")) (EVar "body")) (EVar "body")))))))
+(DTypeSig false "radixDigitsFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "radixDigitsFrom" ((PVar "radix") (PVar "m") (PVar "acc")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (ELit (LInt 0)) (EBinOp "%" (EVar "m") (EVar "radix")))) (DoLet false false (PVar "acc2") (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (EVar "d")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (ELit (LString "0123456789abcdefghijklmnopqrstuvwxyz"))) (EVar "acc"))) (DoLet false false (PVar "q") (EBinOp "/" (EVar "m") (EVar "radix"))) (DoExpr (EIf (EBinOp "==" (EVar "q") (ELit (LInt 0))) (EVar "acc2") (EApp (EApp (EApp (EVar "radixDigitsFrom") (EVar "radix")) (EVar "q")) (EVar "acc2"))))))
+(DTypeSig true "toIntRadix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "toIntRadix" ((PVar "radix") (PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "radix") (ELit (LInt 2))) (EBinOp ">" (EVar "radix") (ELit (LInt 36)))) (EBinOp "==" (EVar "n") (ELit (LInt 0)))) (EVar "None") (EBlock (DoLet false false (PVar "negative") (EBinOp "==" (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (ELit (LInt 0))) (ELit (LInt 8))) (ELit (LInt 45)))) (DoLet false false (PVar "start") (EIf (EVar "negative") (ELit (LInt 1)) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "start") (EVar "n")) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "radixAccumulate") (EVar "radix")) (EVar "s")) (EVar "start")) (EVar "n"))) (ELam ((PVar "acc")) (EIf (EVar "negative") (EApp (EVar "Some") (EVar "acc")) (EIf (EBinOp "==" (EVar "acc") (EVar "intMinBound")) (EVar "None") (EApp (EVar "Some") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))))))
+(DTypeSig false "radixAccumulate" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "radixAccumulate" ((PVar "radix") (PVar "s") (PVar "start") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Some") (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "d") (EApp (EVar "radixDigitValue") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i")) (ELit (LInt 8))))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "d") (ELit (LInt 0))) (EBinOp ">=" (EVar "d") (EVar "radix"))) (EBinOp "<" (EVar "acc") (EBinOp "/" (EBinOp "+" (EVar "intMinBound") (EVar "d")) (EVar "radix")))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (EVar "radix")) (EVar "d")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "start")) (ELit (LInt 0)))))
+(DTypeSig false "radixDigitValue" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "radixDigitValue" ((PVar "c")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 48))) (EBinOp "<=" (EVar "c") (ELit (LInt 57)))) (EBinOp "-" (EVar "c") (ELit (LInt 48))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 97))) (EBinOp "<=" (EVar "c") (ELit (LInt 122)))) (EBinOp "-" (EVar "c") (ELit (LInt 87))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (EBinOp "-" (EVar "c") (ELit (LInt 55))) (EIf (EVar "otherwise") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "toFloat" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Float"))))
 (DFunDef false "toFloat" ((PVar "s")) (EApp (EVar "stringToFloat") (EVar "s")))
 (DTypeSig true "toFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
@@ -1323,6 +1488,12 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DFunDef false "toUpper" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
 (DTypeSig true "toLower" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toLower" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
+(DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "equalsIgnoreCaseAscii" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "n") (EApp (EVar "stringByteLength") (EVar "b"))) (EApp (EApp (EApp (EVar "foldedEqualFrom") (EVar "a")) (EVar "b")) (EVar "n"))))))
+(DTypeSig false "foldedEqualFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "foldedEqualFrom" ((PVar "a") (PVar "b") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "a")) (EVar "i"))) (DoLet false false (PVar "ca") (EBinOp "/" (EVar "pa") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "asciiFold") (EVar "ca")) (EApp (EVar "asciiFold") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "b")) (EVar "i")) (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "-" (EBinOp "+" (EVar "i") (EVar "pa")) (EBinOp "*" (EVar "ca") (ELit (LInt 8))))) (EVar "False")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "asciiFold" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "asciiFold" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
 (DTypeSig true "capitalize" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EVar "charToStr") (EApp (EVar "charToUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "toChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "replace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -1481,6 +1652,16 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DFunDef false "utf8ByteLength" ((PVar "s")) (EApp (EVar "stringByteLength") (EVar "s")))
 (DTypeSig true "toInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "toInt" ((PVar "s")) (EApp (EVar "stringToInt") (EVar "s")))
+(DTypeSig true "fromIntRadix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "fromIntRadix" ((PVar "radix") (PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "radix") (ELit (LInt 2))) (EBinOp ">" (EVar "radix") (ELit (LInt 36)))) (EVar "None") (EBlock (DoLet false false (PVar "body") (EApp (EApp (EApp (EVar "radixDigitsFrom") (EVar "radix")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "-" (ELit (LInt 0)) (EVar "n")) (EVar "n"))) (ELit (LString "")))) (DoExpr (EApp (EVar "Some") (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EBinOp "++" (ELit (LString "-")) (EVar "body")) (EVar "body")))))))
+(DTypeSig false "radixDigitsFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "radixDigitsFrom" ((PVar "radix") (PVar "m") (PVar "acc")) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (ELit (LInt 0)) (EBinOp "%" (EVar "m") (EVar "radix")))) (DoLet false false (PVar "acc2") (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (EVar "d")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (ELit (LString "0123456789abcdefghijklmnopqrstuvwxyz"))) (EVar "acc"))) (DoLet false false (PVar "q") (EBinOp "/" (EVar "m") (EVar "radix"))) (DoExpr (EIf (EBinOp "==" (EVar "q") (ELit (LInt 0))) (EVar "acc2") (EApp (EApp (EApp (EVar "radixDigitsFrom") (EVar "radix")) (EVar "q")) (EVar "acc2"))))))
+(DTypeSig true "toIntRadix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "toIntRadix" ((PVar "radix") (PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "radix") (ELit (LInt 2))) (EBinOp ">" (EVar "radix") (ELit (LInt 36)))) (EBinOp "==" (EVar "n") (ELit (LInt 0)))) (EVar "None") (EBlock (DoLet false false (PVar "negative") (EBinOp "==" (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (ELit (LInt 0))) (ELit (LInt 8))) (ELit (LInt 45)))) (DoLet false false (PVar "start") (EIf (EVar "negative") (ELit (LInt 1)) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "start") (EVar "n")) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "radixAccumulate") (EVar "radix")) (EVar "s")) (EVar "start")) (EVar "n"))) (ELam ((PVar "acc")) (EIf (EVar "negative") (EApp (EVar "Some") (EVar "acc")) (EIf (EBinOp "==" (EVar "acc") (EVar "intMinBound")) (EVar "None") (EApp (EVar "Some") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))))))
+(DTypeSig false "radixAccumulate" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "radixAccumulate" ((PVar "radix") (PVar "s") (PVar "start") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Some") (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "d") (EApp (EVar "radixDigitValue") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i")) (ELit (LInt 8))))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "d") (ELit (LInt 0))) (EBinOp ">=" (EVar "d") (EVar "radix"))) (EBinOp "<" (EVar "acc") (EBinOp "/" (EBinOp "+" (EVar "intMinBound") (EVar "d")) (EVar "radix")))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (EVar "radix")) (EVar "d")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "start")) (ELit (LInt 0)))))
+(DTypeSig false "radixDigitValue" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "radixDigitValue" ((PVar "c")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 48))) (EBinOp "<=" (EVar "c") (ELit (LInt 57)))) (EBinOp "-" (EVar "c") (ELit (LInt 48))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 97))) (EBinOp "<=" (EVar "c") (ELit (LInt 122)))) (EBinOp "-" (EVar "c") (ELit (LInt 87))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (EBinOp "-" (EVar "c") (ELit (LInt 55))) (EIf (EVar "otherwise") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "toFloat" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Float"))))
 (DFunDef false "toFloat" ((PVar "s")) (EApp (EVar "stringToFloat") (EVar "s")))
 (DTypeSig true "toFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
@@ -1541,6 +1722,12 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DFunDef false "toUpper" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
 (DTypeSig true "toLower" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toLower" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
+(DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "equalsIgnoreCaseAscii" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "n") (EApp (EVar "stringByteLength") (EVar "b"))) (EApp (EApp (EApp (EVar "foldedEqualFrom") (EVar "a")) (EVar "b")) (EVar "n"))))))
+(DTypeSig false "foldedEqualFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "foldedEqualFrom" ((PVar "a") (PVar "b") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "a")) (EVar "i"))) (DoLet false false (PVar "ca") (EBinOp "/" (EVar "pa") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "asciiFold") (EVar "ca")) (EApp (EVar "asciiFold") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "b")) (EVar "i")) (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "-" (EBinOp "+" (EVar "i") (EVar "pa")) (EBinOp "*" (EVar "ca") (ELit (LInt 8))))) (EVar "False")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig false "asciiFold" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "asciiFold" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
 (DTypeSig true "capitalize" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EVar "charToStr") (EApp (EVar "charToUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "toChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "replace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))

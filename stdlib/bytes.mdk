@@ -710,6 +710,34 @@ export impl Ord Bytes where
   compare (Bytes a) (Bytes b) =
     compareGo a b 0 (byteBlockLength a) (byteBlockLength b)
 
+{- | Whether two byte strings are the same except for the case of ASCII
+   letters.
+
+   A byte of `0x80` or above matches only itself. Neither byte string is
+   copied.
+
+   > equalsIgnoreCaseAscii (encodeUtf8 "Content-Length") (encodeUtf8 "content-length")
+   True
+   > equalsIgnoreCaseAscii (encodeUtf8 "a") (encodeUtf8 "ab")
+   False -}
+export
+equalsIgnoreCaseAscii : Bytes -> Bytes -> Bool
+equalsIgnoreCaseAscii (Bytes a) (Bytes b) =
+  let n = byteBlockLength a
+  n == byteBlockLength b && foldedEqGo a b 0 n
+
+foldedEqGo : ByteBlock -> ByteBlock -> Int -> Int -> Bool
+foldedEqGo a b i n =
+  if i >= n then
+    True
+  else
+    let x = asciiFoldByte (byteBlockGetUnsafe i a)
+    let y = asciiFoldByte (byteBlockGetUnsafe i b)
+    if x == y then foldedEqGo a b (i + 1) n else False
+
+asciiFoldByte : Int -> Int
+asciiFoldByte c = if c < 65 || c > 90 then c else c + 32
+
 -- The prelude's compound fold, `acc * 33 + hash byte`, one `derivedHashStep`
 -- per byte.
 hashGo : Int -> ByteBlock -> Int -> Int -> Int
