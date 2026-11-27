@@ -55,7 +55,7 @@ import string.{
   unwords,
 }
 import support.char.{isHexDigit}
-import support.path.{dirOf}
+import support.path.{canonicalOrSelf, dirOf, hostText}
 import temp.{createFileIn}
 
 export
@@ -107,7 +107,7 @@ runAdd stdlibDir [arg] = match splitArg arg
   Ok (url, ref) => match findManifestDir "."
     None =>
       refuse
-        "no medaka.toml in \{canonicalizePath "."} or any directory above it; `medaka new <name>` makes a project, and `add` makes no manifest"
+        "no medaka.toml in \{canonicalOrSelf "."} or any directory above it; `medaka new <name>` makes a project, and `add` makes no manifest"
     Some dir => match heldLock dir
       Some why => refuse why
       None => match resolve url ref
@@ -302,7 +302,7 @@ write stdlibDir dir key value =
 
 -- The manifest of the project at [dir], as the lock and the editor name it.
 manifestOf : String -> <IO> String
-manifestOf dir = canonicalizePath "\{dir}/medaka.toml"
+manifestOf dir = canonicalOrSelf "\{dir}/medaka.toml"
 
 lockOf : String -> String
 lockOf file = "\{file}.lock"
@@ -321,7 +321,7 @@ lockHeld file lock why =
   if fileExists lock then
     staleLock file lock
   else
-    "could not make the lock \{lock}: \{why}"
+    "could not make the lock \{lock}: \{hostText why}"
 
 -- The lock is a directory, so `rm` without `-r` does not remove it.
 staleLock : String -> String -> String
@@ -341,13 +341,13 @@ unlock lock = match removeDir lock
   Ok _ => ()
   Err why =>
     ePutStrLn
-      "medaka add: could not delete the lock \{lock}: \{why}; delete it before the next medaka add"
+      "medaka add: could not delete the lock \{lock}: \{hostText why}; delete it before the next medaka add"
 
 -- Edit [file] to hold `[key] = "[value]"`, judge it, fill the cache and judge
 -- again: the exit code, `add` having said why when it stopped.
 edited : String -> String -> String -> String -> String -> <IO> Int
 edited stdlibDir dir file key value = match readFile file
-  Err why => refuse "could not read \{file}: \{why}"
+  Err why => refuse "could not read \{file}: \{hostText why}"
   Ok text =>
     match setDependencyLine text NewDep { ndName = key, ndValue = value }
       Err fault =>
@@ -396,7 +396,7 @@ faulted stdlibDir dir file _ ReaderFault =
 -- The entry the graph is judged from: the project's manifest, as `fetch`
 -- names it.
 judgeEntry : String -> <IO> String
-judgeEntry dir = "\{canonicalizePath dir}/medaka.toml"
+judgeEntry dir = "\{canonicalOrSelf dir}/medaka.toml"
 
 -- The faults of the graph of the project at [dir], as `check` finds them.
 faultsOf : String -> String -> <IO> Option LoadError
@@ -494,7 +494,10 @@ withoutNotFetched e = e
 -- renamed over it, so the manifest is the old text or the new and never part
 -- of either.  A manifest that changed since it was read is left as it is.
 replaceText : String -> String -> String -> <IO> Result String Unit
-replaceText file seen text = do
+replaceText file seen text = mapErr hostText (stageReplace file seen text)
+
+stageReplace : String -> String -> String -> <IO> Result String Unit
+stageReplace file seen text = do
   mode <- fileMode file
   staged <- createFileIn (dirOf file)
   tidy staged (staging file seen text mode staged)

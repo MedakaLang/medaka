@@ -2574,7 +2574,7 @@ emitFileExtern e env "canonicalizePath" args = match emitArgs e env args
   [p, g] =>
     let r = freshReg e
     emit e (rtLine e r "i64" "mdk_canonicalize_path" (i64Ops [p, g]))
-    (r, LTStr)
+    (r, LTCon)
   _ => panic "llvm: canonicalizePath takes one argument and its grant"
 emitFileExtern e env "listDir" args = match emitArgs e env args
   [p, g] =>

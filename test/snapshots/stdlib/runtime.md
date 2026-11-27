@@ -1,5 +1,5 @@
 # META
-source_lines=1292
+source_lines=1302
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -77,6 +77,10 @@ extern Ref : a -> Ref a
 extern setRef : Ref a -> a -> Unit
 
 -- # Files
+
+-- An `Err` text from a file extern opens with a token, `"TOKEN: message"`: a
+-- POSIX errno name (`ENOENT`), `ENOTCAPABLE` for a path the granted authority
+-- refuses, or `EUNKNOWN` when no portable name exists. `fs.errCode` reads it.
 
 -- | Opens a binary file for reading, returning a stream token.
 extern fileOpenReadRaw : (path : String) ->
@@ -172,11 +176,13 @@ extern fileExists : (path : String) -> <FileRead path> Bool
 -- `Err` with the host's message. Symbolic links are followed.
 extern fileMode : (path : String) -> <FileRead path> Result String Int
 
--- | The absolute path with `.`, `..`, and symbolic links resolved. The
--- input, unchanged, when it cannot be resolved. A resolved path whose bytes
--- are not valid UTF-8 reads with U+FFFD in their place, and so may not name
--- the entry it came from.
-extern canonicalizePath : (path : String) -> <FileRead path> String
+-- | The absolute path with `.`, `..`, and symbolic links resolved, or
+-- `Err` with the host's message when it cannot be resolved (a missing
+-- path is `ENOENT`; a path the granted authority refuses is
+-- `Err "ENOTCAPABLE: …"`). A resolved path whose bytes are not valid UTF-8 reads
+-- with U+FFFD in their place, and so may not name the entry it came from.
+extern canonicalizePath : (path : String) ->
+  <FileRead path> Result String String
 
 -- | The names of the entries in a directory. A name whose bytes are not
 -- valid UTF-8 reads with U+FFFD in their place, so two such names can read
@@ -377,6 +383,10 @@ extern __fallthrough__ : Unit -> a
 extern assertSnapshot : String -> String -> <IO> Unit
 
 -- # Networking
+
+-- An `Err` text from a net extern opens with a token, `"TOKEN: message"`: a
+-- POSIX errno name (`ECONNREFUSED`), an `EAI_*` name for a failed name lookup
+-- (`EAI_NONAME`), or `EUNKNOWN`. `fs.errCode` reads it.
 
 -- Native-only; unbound under `medaka run`, rejected by --target wasm.  A
 -- socket is a `Socket h` or a `ListenSocket a` (declared `extern data` in
@@ -1324,7 +1334,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "appendFileExceptStdout" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "fileExists" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "Bool"))))
 (DExtern false "fileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
-(DExtern false "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
+(DExtern false "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "listDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DExtern false "createPrivateEntryRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Bool") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool"))))))
 (DExtern false "makeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
@@ -1576,7 +1586,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "appendFileExceptStdout" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "fileExists" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "Bool"))))
 (DExtern false "fileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
-(DExtern false "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
+(DExtern false "canonicalizePath" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "listDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DExtern false "createPrivateEntryRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Bool") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool"))))))
 (DExtern false "makeDir" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))

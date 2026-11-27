@@ -49,7 +49,7 @@ import list.{drop, get, take}
 import string as Str
 import string.{lines}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
-import support.path.{dirOf}
+import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, reverseL, splitNl, sortUniqS}
 import test_process.{withScratchDir}
 
@@ -548,13 +548,13 @@ test "a context records the canonical directory of each root it names" = withScr
         (
           "the link's root",
           expectEqual
-            (Some (canonicalizePath "\{dir}/real"))
+            (Some (canonicalOrSelf "\{dir}/real"))
             (omLookup "\{dir}/lnk" ctx.pcCanon),
         ),
         (
           "a root of the entry's package",
           expectEqual
-            (Some (canonicalizePath "\{dir}/app"))
+            (Some (canonicalOrSelf "\{dir}/app"))
             (omLookup "\{dir}/app" ctx.pcCanon),
         ),
         (

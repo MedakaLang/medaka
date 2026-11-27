@@ -209,13 +209,14 @@ A path's permission bits, `0` to `4095` (`384` is `rw-------`), or
 ### `canonicalizePath`
 
 ```
-canonicalizePath : (path : String) -> <FileRead path> String
+canonicalizePath : (path : String) -> <FileRead path> Result String String
 ```
 
-The absolute path with `.`, `..`, and symbolic links resolved. The
-input, unchanged, when it cannot be resolved. A resolved path whose bytes
-are not valid UTF-8 reads with U+FFFD in their place, and so may not name
-the entry it came from.
+The absolute path with `.`, `..`, and symbolic links resolved, or
+`Err` with the host's message when it cannot be resolved (a missing
+path is `ENOENT`; a path the granted authority refuses is
+`Err "ENOTCAPABLE: …"`). A resolved path whose bytes are not valid UTF-8 reads
+with U+FFFD in their place, and so may not name the entry it came from.
 
 ### `listDir`
 

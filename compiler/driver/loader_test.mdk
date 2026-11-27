@@ -40,7 +40,7 @@ import driver.package_graph.{
   resolveImport,
 }
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
-import support.path.{dirOf, relativeBetween, stripMdk}
+import support.path.{dirOf, relativeBetween, stripMdk, canonicalOrSelf}
 import support.util.{contains, joinWith, orElseOpt, sortUniqS, startsWith}
 
 proj : String
@@ -152,7 +152,7 @@ test "two spellings of one module give one id and one context root" =
 -- directory under two spellings.  Every module keeps the spelling it was found
 -- under: an absolute path here would reach a runtime error's location.
 test "a root named twice, relatively and absolutely, keeps the written spelling of every path" =
-  let roots = ["\{porder}/src", porder, canonicalizePath porder, "stdlib"]
+  let roots = ["\{porder}/src", porder, canonicalOrSelf porder, "stdlib"]
   let loaded = loadProgramFilesE (_ => None) "\{porder}/src/main_ab.mdk" roots
   expectEqual
     (Ok [
@@ -628,7 +628,7 @@ expectedOf files manifests deps decls links order r spelling =
 
 samePath : String -> String -> String -> <IO> Bool
 samePath dir rel spelled =
-  canonicalizePath spelled == canonicalizePath "\{dir}/\{rel}"
+  canonicalOrSelf spelled == canonicalOrSelf "\{dir}/\{rel}"
 
 -- [actual] is what [expected] says it is.
 resolvesAs : String ->

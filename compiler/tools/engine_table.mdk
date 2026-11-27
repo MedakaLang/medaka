@@ -20,6 +20,7 @@
 -- (`inertCalls`: `eval.eval`'s `pSetAbortReport` takes both strings and does
 -- nothing, because a guest program must not rewrite the host's abort report).
 
+import support.path.{hostText}
 import backend.extern_catalog.{
   Disposition(..),
   catalogRows,
@@ -272,7 +273,8 @@ loadRuntime _ = match readFile runtimePath
   Ok src => Ok (parse src)
   Err e =>
     let cwd = getEnv "PWD" |> optionOr "(unknown)"
-    Err "cannot read \{runtimePath} from working directory \{cwd}: \{e}"
+    Err
+      "cannot read \{runtimePath} from working directory \{cwd}: \{hostText e}"
 
 export
 engineRows : Unit -> <FileRead, Env> Result String (List EngineRow)

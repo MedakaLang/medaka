@@ -136,7 +136,7 @@ import driver.loader.{
   readDeps,
   findProjectRootOrSelf,
 }
-import support.path.{dirOf}
+import support.path.{dirOf, canonicalOrSelf}
 import driver.main_autoprint.{valueMainCandidate}
 import support.util.{
   endsWith,
@@ -3354,7 +3354,7 @@ siblingPairFor : List String ->
   String ->
   <IO> List SiblingPair
 siblingPairFor roots mods mid path =
-  if endsWith "_test.mdk" (canonicalizePath path) then
+  if endsWith "_test.mdk" (canonicalOrSelf path) then
     let deps = readDeps (findProjectRootOrSelf (dirOf path))
     match siblingSubjectId deps roots path
       Some subject =>

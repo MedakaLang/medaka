@@ -5,6 +5,7 @@ import tools.run_finish.{finishRun, RunOptions(..)}
 import tools.vm_run.{RunProgram(..)}
 import support.diag_codes.{DiagCode(..), codeText}
 import driver.main_autoprint.{executedMainInputs}
+import fs.{errCode}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), InvocationProtocol(..)
 }
@@ -81,7 +82,9 @@ import support.util.{
 import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
-import support.path.{baseOf, chopExt, dirOf, joinPath}
+import support.path.{
+  baseOf, chopExt, dirOf, joinPath, canonicalOrSelf, hostText
+}
 import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
   perfEnabled,
@@ -2050,7 +2053,7 @@ fmtOneReport mode file = match readSourceE file
               (True, False)
             None => match writeFile file formatted
               Err msg =>
-                ePutStrLn "\{file}: \{msg}"
+                ePutStrLn "\{file}: \{hostText msg}"
                 (True, False)
               Ok _ => (False, True)
 
@@ -2094,7 +2097,7 @@ fmtOne mode file = match readSourceE file
           else match pinnedRefusal file
             Some refusal => dieMsg refusal
             None => match writeFile file formatted
-              Err msg => dieMsg "\{file}: \{msg}"
+              Err msg => dieMsg "\{file}: \{hostText msg}"
               Ok _ => putStrLn "formatted 1 file"
 
 -- ── codemod ────────────────────────────────────────────────────────────────
@@ -2280,7 +2283,7 @@ codemodOneReport mode xf warnFn file = match readSourceE file
               True
             None => match writeFile file out
               Err msg =>
-                ePutStrLn "\{file}: \{msg}"
+                ePutStrLn "\{file}: \{hostText msg}"
                 True
               Ok _ => False
           _ =>
@@ -3224,7 +3227,7 @@ runTestProjectCmd : List Engine ->
   Option Int ->
   <IO> Unit
 runTestProjectCmd engines cases filterOpt seedOpt =
-  let cwd = canonicalizePath "."
+  let cwd = canonicalOrSelf "."
   match findProjectRoot cwd
     None =>
       dieMsg
@@ -3417,7 +3420,7 @@ runDocLibraryTargets outDir targets =
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
-    _ <- ensureOutDir outDir
+    _ <- mapErr hostText (ensureOutDir outDir)
     -- A `*_test.mdk` sibling holds a module's tests, not library surface, so
     -- the library reference has no page for it ([P-TEST-SIBLING]).
     mds <- collectModuleDocs
@@ -3442,16 +3445,11 @@ runDocLibraryTargets outDir targets =
     Err msg => dieMsg msg
     Ok v => v
 
--- `makeDir` (global extern) errors EEXIST on an already-present directory;
--- tolerate that one case, exactly like `fs.mdk`'s `mkdirAll` does for its own
--- EEXIST arm — kept local rather than `import fs` to avoid pulling `fs`'s
--- `FileStat` type into this hot module for a single directory create
--- ([T-STDLIB-IMPORT]: a bare new-type import measurably doubled Ir on a
--- throwaway program).
+-- `EEXIST` means the directory is already there, which is not a failure here.
 ensureOutDir : String -> <FileWrite> Result String Unit
 ensureOutDir dir = match makeDir dir
   Ok _ => Ok ()
-  Err e => if isSome (stringIndexOf "exists" e) then Ok () else Err e
+  Err e => if errCode e == "EEXIST" then Ok () else Err e
 
 -- Read + doc every kept target, short-circuiting on the first read failure.
 collectModuleDocs : String ->
@@ -3518,7 +3516,7 @@ writeLibraryFile : String -> String -> String -> <IO> Unit
 writeLibraryFile outDir name contents =
   match writeFile (joinPath outDir name) contents
     Ok _ => ()
-    Err msg => dieMsg msg
+    Err msg => dieMsg (hostText msg)
 
 -- ── check-policy ───────────────────────────────────────────────────────────
 -- WS-1a of EFFECTS-CONFORMANCE-ROADMAP.md.  Mirrors bin/main.ml's `check-policy`
@@ -4029,7 +4027,7 @@ runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode jsonMode b
   -- The baseline keys on paths relative to the process's working directory (see
   -- lint_baseline.mdk's header), so the anchor is resolved once, here, and
   -- handed down alongside the parsed rows.
-  let cwd = canonicalizePath "."
+  let cwd = canonicalOrSelf "."
   let baseCtx = loadLintBaselineCtx cwd baselineArg
   let exempt = loadLintExempt cwd exemptArg
   let internalFlag = flag "--internal" a
@@ -4189,7 +4187,7 @@ runLintWriteBaselineCmd idx internalFlag exempt disableNames onlyNames denyNames
   else
     let perFile = map (t => baselineFileCodes cwd t) triples
     match writeFile out (renderLintBaseline perFile)
-      Err msg => dieMsg "medaka lint: cannot write `\{out}`: \{msg}"
+      Err msg => dieMsg "medaka lint: cannot write `\{out}`: \{hostText msg}"
       Ok _ =>
         ePutStrLn
           "medaka lint: wrote \{out} from \{intToString (listLen files)} file(s)"
@@ -4487,7 +4485,7 @@ replUsageLine = stringConcat [
 -- explicit/unknown arg needs handling before the loop starts.
 runReplCmd : List String -> <IO> Unit
 runReplCmd [] =
-  carryTargetProfile None (canonicalizePath "." ++ "/repl")
+  carryTargetProfile None (canonicalOrSelf "." ++ "/repl")
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")

@@ -1663,7 +1663,8 @@ test "graph: a bad import in the entry package is an unknown module though a dep
 -- network, and the object cache is off so that no build writes into the tree.
 
 sourcesDir : Unit -> <IO> String
-sourcesDir _ = canonicalizePath (fixtureIn corpus "sources")
+sourcesDir _ =
+  resultOrPanic "sourcesDir" (canonicalizePath (fixtureIn corpus "sources"))
 
 commit : String
 commit = "3f2a9c1e5b7d00112233445566778899aabbccdd"

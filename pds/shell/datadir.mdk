@@ -25,7 +25,7 @@
    touch instead of the bare labels. -}
 
 import io.{ownerOnlyMode}
-import string.{contains}
+import fs.{errCode}
 
 -- | A data directory at the authority `d`: the root path, with its trailing
 -- separator.
@@ -58,7 +58,7 @@ ensureDirIn parent path =
     Ok ()
   else match makeDir path
     Ok () => fsync parent
-    Err message => if contains "exists" message then Ok () else Err message
+    Err message => if errCode message == "EEXIST" then Ok () else Err message
 
 {- | Replace `target` with `content` so that a crash leaves either the old
    file or the new one, `replaceDurably`'s order: written to `staged` at mode

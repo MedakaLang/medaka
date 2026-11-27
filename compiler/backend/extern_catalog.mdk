@@ -350,10 +350,7 @@ wasmHelperKeyRows = [
     "fileExists",
     grantChannelKeys ++ refusalPanicKeys ++ ["mdk_file_exists"],
   ),
-  (
-    "canonicalizePath",
-    grantChannelKeys ++ refusalPanicKeys ++ ["mdk_canonicalize_path"],
-  ),
+  ("canonicalizePath", fileOpKeys "mdk_canonicalize_path"),
   (
     "getEnv",
     [

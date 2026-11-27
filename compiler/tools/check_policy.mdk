@@ -256,7 +256,7 @@ stubSource = stringConcat
     "readFile p g = Err \"\"\n",
     "readFileBytes p g = Err \"\"\n",
     "fileExists p g = False\n",
-    "canonicalizePath p g = p\n",
+    "canonicalizePath p g = Err \"\"\n",
     "listDir p g = Err \"\"\n",
     "statFile p g = Err \"\"\n",
     -- file write

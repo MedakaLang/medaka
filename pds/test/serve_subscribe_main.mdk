@@ -22,6 +22,7 @@
 import array.{make}
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
+import fs.{errCode}
 import list.{reverse}
 import lib.car.{Car, carBlocks, carDecode, carRoots}
 import lib.cid.{Cid, cidToString}
@@ -1135,8 +1136,7 @@ soakLoop conn buf0 t0 budget events0 commits0 = go buf0 events0 commits0
         Ok (events, commits)
       else match nextEvent conn buffered
         Err message =>
-          if message == "Resource temporarily unavailable"
-            || message == "Operation timed out" then
+          if errCode message == "EAGAIN" || errCode message == "ETIMEDOUT" then
             go buffered events commits
           else
             Err message
