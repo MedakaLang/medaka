@@ -44,7 +44,7 @@ True
 False
 ```
 
-Instances: `Eq`, [`Ord`](#ord-option-a), [`Semigroup`](#semigroup-option-a), [`Monoid`](#monoid-option-a), `Debug`, `Display`, `Hashable`, `Mappable`, `Applicative`, `Thenable`, `Alternative`, `Foldable`, `Traversable`, [`Arbitrary`](#arbitrary-option-a)
+Instances: `Eq`, [`Ord`](#ord-option-a), [`Semigroup`](#semigroup-option-a), `Monoid`, `Debug`, `Display`, `Hashable`, `Mappable`, `Applicative`, `Thenable`, `Alternative`, `Foldable`, `Traversable`, [`Arbitrary`](#arbitrary-option-a)
 
 ### `Result`
 
@@ -1708,14 +1708,6 @@ impl Semigroup (Option a) requires Semigroup a
 
 Lifts `append` over `Some`; `None` is the identity on either side.
 
-### `Monoid (Option a)`
-
-```
-impl Monoid (Option a) requires Semigroup a
-```
-
-The empty option is `None`.
-
 ### `Bounded Int`
 
 ```
@@ -1809,7 +1801,7 @@ Half the draws are `None`. A `Some` shrinks to `None`.
 impl Arbitrary (Result e a) requires Arbitrary e, Arbitrary a
 ```
 
-Half the draws are `Err`. Each side shrinks through its own instance.
+Half the draws are `Err`.
 
 ### `Arbitrary (a, b)`
 
@@ -1817,5 +1809,6 @@ Half the draws are `Err`. Each side shrinks through its own instance.
 impl Arbitrary (a, b) requires Arbitrary a, Arbitrary b
 ```
 
-Components are drawn left to right. Shrinks one component at a time, leftmost first.
+Components are drawn left to right. Shrinks one component at a time,
+leftmost first.
 

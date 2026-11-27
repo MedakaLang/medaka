@@ -11,3 +11,9 @@ double x = x + x
 export
 triple : Int -> Int
 triple x = x + x + x
+
+-- | Negates a number. An indented suppression is not part of this doc either.
+--   lint-disable-next-line rule-clone-type
+export
+negate : Int -> Int
+negate x = 0 - x

@@ -233,7 +233,7 @@ commentBody t =
 -- (clText c)` (compiler/tools/doctest.mdk).  Kept here as the single place
 -- doc's example detection is tied to doctest's, so the two cannot drift.
 isDoctestInputText : String -> Bool
-isDoctestInputText t = dlen t >= 5 && dsub 0 5 t == "-- > "
+isDoctestInputText t = startsWith "-- > " t
 
 -- The prose body of a LINE comment, with one correction on top of
 -- `commentBody` (S2-2).
@@ -267,10 +267,7 @@ docLineBody t =
 -- the fence.
 unescapeGtPrefix : String -> String
 unescapeGtPrefix line =
-  if dlen line >= 3 && dsub 0 3 line == "\\> " then
-    dsub 1 (dlen line) line
-  else
-    line
+  if startsWith "\\> " line then dsub 1 (dlen line) line else line
 
 -- Expand a comment into table rows.  Block comments expand to one row per
 -- inner line (bare trimmed), all tagged with the block's start line.  Line
@@ -278,7 +275,7 @@ unescapeGtPrefix line =
 expandComment : Comment -> List CommentRow
 expandComment c =
   let t = commentText c
-  if dlen t >= 2 && dsub 0 2 t == "{-" then
+  if startsWith "{-" t then
     let n = dlen t
     -- OCaml String.sub t 2 (n-4): start 2, LENGTH n-4 → end index n-2.
     -- stringSlice takes (start, end), so end = n-2 (drops the 2-char `-}`).
@@ -361,10 +358,10 @@ markedDoc rows = match dropToMarker True rows
     trimAscii
       (joinWith
         "\n"
-        (t :: filterDoc (x => not (isLintDirective x)) (sameBlockTexts b rest)))
+        (t :: filter (x => not (isLintDirective x)) (sameBlockTexts b rest)))
 
 isLintDirective : String -> Bool
-isLintDirective t = dlen t >= 12 && dsub 0 12 t == "lint-disable"
+isLintDirective t = startsWith "lint-disable" (trimAscii t)
 
 dropToMarker : Bool -> List CommentRow -> List CommentRow
 dropToMarker _ [] = []
@@ -384,7 +381,7 @@ sameBlockTexts b ((_, t, b2) :: rest) =
 sectionsFrom : List CommentRow -> List (Int, String)
 sectionsFrom [] = []
 sectionsFrom ((l, t, b) :: rest) =
-  if b == 0 && dlen t >= 2 && dsub 0 2 t == "# " then
+  if b == 0 && startsWith "# " t then
     (l, trimAscii (dsub 2 (dlen t) t)) :: sectionsFrom rest
   else
     sectionsFrom rest
@@ -1045,7 +1042,7 @@ zipDoc (x :: xs) (y :: ys) = (x, y) :: zipDoc xs ys
 
 -- Does this prose line carry a leading `| ` (or bare `|`) Haddock marker?
 hasPipeMarker : String -> Bool
-hasPipeMarker line = dlen line >= 2 && dsub 0 2 line == "| " || line == "|"
+hasPipeMarker line = startsWith "| " line || line == "|"
 
 -- Strip a leading `| ` (or bare `|`) marker from a prose line.  Applied ONLY
 -- where a marker can legitimately sit (`markerEligibleAfter` below) — never to
@@ -1054,7 +1051,7 @@ hasPipeMarker line = dlen line >= 2 && dsub 0 2 line == "| " || line == "|"
 -- destroys what the author wrote (S2-3).
 stripPipePrefix : String -> String
 stripPipePrefix line =
-  if dlen line >= 2 && dsub 0 2 line == "| " then
+  if startsWith "| " line then
     dsub 2 (dlen line) line
   else if line == "|" then
     ""
@@ -1093,7 +1090,7 @@ data DocSegment = ProseSeg (List String) | ExampleSeg (List String)
 data SegMode = ModeProse | ModeExample
 
 isExampleStart : String -> Bool
-isExampleStart line = dlen line >= 2 && dsub 0 2 line == "> "
+isExampleStart line = startsWith "> " line
 
 allBlankLines : List String -> Bool
 allBlankLines [] = True
@@ -1234,8 +1231,7 @@ primitiveLayerBanner moduleName
 -- `renderMarkdown` and `pageAnchors` both take this run, so a dropped
 -- heading has no anchor row either.
 mainRun : List DocEntry -> List DocEntry
-mainRun entries =
-  dropEmptySections (filterDoc (e => not (isListedImpl e)) entries)
+mainRun entries = dropEmptySections (filter (e => not (isListedImpl e)) entries)
 
 dropEmptySections : List DocEntry -> List DocEntry
 dropEmptySections [] = []
@@ -1261,10 +1257,6 @@ isImpl _ = False
 isListedImpl : DocEntry -> Bool
 isListedImpl (DocEntry name _ _ _ (KImplOn _) _) = instanceHead name /= ""
 isListedImpl _ = False
-
-anyDoc : (a -> Bool) -> List a -> Bool
-anyDoc _ [] = False
-anyDoc p (x :: xs) = p x || anyDoc p xs
 
 -- The interface name of an impl entry: `Eq (List a)` -> `Eq`.
 instanceIface : String -> String
@@ -1302,7 +1294,7 @@ renderEntry underSection tbl entries (DocEntry name sig head doc kind _) =
 
 -- Every impl entry on the page whose head type constructor is `tyName`.
 instancesOf : String -> List DocEntry -> List DocEntry
-instancesOf tyName entries = filterDoc (e => implHeadIs tyName e) entries
+instancesOf tyName entries = filter (e => implHeadIs tyName e) entries
 
 implHeadIs : String -> DocEntry -> Bool
 implHeadIs tyName (DocEntry _ _ _ _ (KImplOn (Some hd)) _) = hd == tyName
@@ -1326,8 +1318,8 @@ instanceRef tbl e = match e
 -- documented impls as entries.  Empty when the page lists no impl at all.
 renderInstancesSection : AnchorTable -> List DocEntry -> String
 renderInstancesSection tbl entries =
-  let listed = filterDoc isListedImpl entries
-  let orphans = filterDoc (e => not (hasTypeEntry entries e)) listed
+  let listed = filter isListedImpl entries
+  let orphans = filter (e => not (hasTypeEntry entries e)) listed
   let keys = uniqueDoc (map instanceKey orphans)
   let bullets = match keys
     [] => ""
@@ -1336,7 +1328,7 @@ renderInstancesSection tbl entries =
     stringConcat
       (map
         (renderEntry True tbl entries)
-        (filterDoc (e => entryDoc e /= "") listed))
+        (filter (e => entryDoc e /= "") listed))
   if bullets == "" && documented == "" then
     ""
   else
@@ -1344,12 +1336,12 @@ renderInstancesSection tbl entries =
 
 orphanLine : AnchorTable -> List DocEntry -> String -> String
 orphanLine tbl orphans key =
-  let mine = filterDoc (e => instanceKey e == key) orphans
+  let mine = filter (e => instanceKey e == key) orphans
   "- `\{key}`: \{joinWith ", " (map (instanceRef tbl) mine)}"
 
 hasTypeEntry : List DocEntry -> DocEntry -> Bool
 hasTypeEntry entries (DocEntry _ _ _ _ (KImplOn (Some hd)) _) =
-  anyDoc (e => isTypeNamed hd e) entries
+  any (e => isTypeNamed hd e) entries
 hasTypeEntry _ _ = False
 
 isTypeNamed : String -> DocEntry -> Bool
@@ -1361,7 +1353,7 @@ entryDoc (DocEntry _ _ _ doc _ _) = doc
 
 uniqueDoc : List String -> List String
 uniqueDoc [] = []
-uniqueDoc (x :: xs) = x :: uniqueDoc (filterDoc (/= x) xs)
+uniqueDoc (x :: xs) = x :: uniqueDoc (filter (/= x) xs)
 
 -- ── top-level driver ────────────────────────────────────────────────────────
 -- Mirror bin/main.ml's `doc` arm: parse (capturing positions + comments),
@@ -1664,16 +1656,12 @@ rebucketOne : List (String, String) ->
   ModuleDoc ->
   ModuleDoc
 rebucketOne owners mentions moved (ModuleDoc here header es tyNames) =
-  let kept = filterDoc (e => isNoneDoc (entryTarget owners mentions here e)) es
+  let kept = filter (e => isNoneDoc (entryTarget owners mentions here e)) es
   let incoming = concatMapDoc (takeForModule here) moved
   ModuleDoc here header (kept ++ incoming) tyNames
 
 takeForModule : String -> (String, DocEntry) -> List DocEntry
 takeForModule here (m, e) = if m == here then [e] else []
-
-filterDoc : (a -> Bool) -> List a -> List a
-filterDoc _ [] = []
-filterDoc p (x :: xs) = if p x then x :: filterDoc p xs else filterDoc p xs
 
 isNoneDoc : Option String -> Bool
 isNoneDoc None = True
@@ -1717,9 +1705,9 @@ entryTag e
 -- closing "Instances" heading, then the documented impls under it.
 pageAnchors : String -> List DocEntry -> AnchorTable
 pageAnchors moduleName entries =
-  let listed = filterDoc isListedImpl entries
-  let orphans = filterDoc (e => not (hasTypeEntry entries e)) listed
-  let documented = filterDoc (e => entryDoc e /= "") listed
+  let listed = filter isListedImpl entries
+  let orphans = filter (e => not (hasTypeEntry entries e)) listed
+  let documented = filter (e => entryDoc e /= "") listed
   let main = mainRun entries
   let hasInstances = not (isNilDoc orphans) || not (isNilDoc documented)
   let instHead = if hasInstances then [("Instances", 0 - 1, "h")] else []
@@ -1749,7 +1737,7 @@ freshAnchor : List String -> String -> Int -> String
 -- lint-disable-next-line rule-threaded-invariant
 freshAnchor used base n =
   let cand = if n == 0 then base else "\{base}-\{n}"
-  if anyDoc (== cand) used then freshAnchor used base (n + 1) else cand
+  if any (== cand) used then freshAnchor used base (n + 1) else cand
 
 anchorOf : AnchorTable -> DocEntry -> String
 anchorOf tbl e = match e
@@ -1767,10 +1755,7 @@ stringTrimDashes s = stringTrimDashEnd (stringTrimDashStart s)
 
 stringTrimDashStart : String -> String
 stringTrimDashStart s =
-  if dlen s >= 1 && dsub 0 1 s == "-" then
-    stringTrimDashStart (dsub 1 (dlen s) s)
-  else
-    s
+  if startsWith "-" s then stringTrimDashStart (dsub 1 (dlen s) s) else s
 
 stringTrimDashEnd : String -> String
 stringTrimDashEnd s =
@@ -1787,9 +1772,7 @@ libraryInventoryJson mds = jArray (concatMapDoc inventoryEntriesFor mds)
 
 inventoryEntriesFor : ModuleDoc -> List Json
 inventoryEntriesFor (ModuleDoc moduleName _ entries _) =
-  map
-    (inventoryEntryJson moduleName)
-    (filterDoc (e => not (isSection e)) entries)
+  map (inventoryEntryJson moduleName) (filter (e => not (isSection e)) entries)
 
 inventoryEntryJson : String -> DocEntry -> Json
 inventoryEntryJson moduleName (DocEntry name sig _ _ _ _) = jObject [
@@ -1811,7 +1794,7 @@ renderIndexModule (ModuleDoc name header entries _) =
   let head = "## [`\{name}`](\{name}.md)\n\n"
   let summary = firstSentence (renderDocProse header)
   let summaryBlock = if summary == "" then "" else summary ++ "\n\n"
-  let listed = filterDoc (e => not (isImpl e) && not (isSection e)) entries
+  let listed = filter (e => not (isImpl e) && not (isSection e)) entries
   let tbl = pageAnchors name entries
   let links = joinWith "\n" (map (renderIndexLink name tbl) listed)
   "\{head}\{summaryBlock}\{links}\n\n"
