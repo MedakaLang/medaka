@@ -138,9 +138,9 @@ reject), exit code, diagnostic code and message class on both arms; location,
 envelope and ordering are free unless the slice is about them. Byte equality
 is demanded only for an accepted program's output.
 
-**Two standing checks sit outside the ceiling** because they are cheap and the
-record shows them red only at the merge queue: `medaka test <touched compiler
-directory>` and `medaka gate verify` followed by
+**Two standing checks are required in every packet's §6, named by command,
+despite the ceiling:** `medaka test <each touched compiler directory>` and
+`medaka gate verify` then
 `sh test/run_gates.sh diff_compiler_gate_registry diff_compiler_check_wrapper_callers`.
 They are not an invitation to enumerate further.
 
