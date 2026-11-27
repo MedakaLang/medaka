@@ -221,3 +221,11 @@ Family: a sprint that changes how a value read compiles on the bytecode VM and p
 Family: a sprint whose slices add a `test/gates.toml` row while work lands through the GitLab merge train. First sighting: `interp-v3-5-vm-parity` (MR !36, 2026-11-26). Delete this section when MedakaLang/medaka#5369 closes.
 
 - **The contract owes the cost row as the last item before arming `mr.sh land`.** Take the shard's timing artifact from the first MR pipeline, run `sh test/gate_cost_ingest.sh --allow-event local --allow-missing-job-wall <report>` after filling the report's four empty provenance fields with that pipeline's real identifiers (Val's option 1a, 2026-11-26), then `medaka gate balance && make gen-ci && sh scripts/gitlab_sync_shards.sh --write && medaka gate verify`, and commit with a `Gate-Budget-Override: uncosted:<name>` trailer. Do not unregister the gate: `medaka gate verify` refuses the orphaned test file.
+
+## Interface files (per-module `.mdki`) sprints
+
+Family: a sprint that writes, serves or keys the per-module interface files under `stdlib/`. First sighting: `interp-v3-6-stdlib-interfaces` (MedakaLang/medaka#5388, MR !43, 2026-11-27).
+
+- **Count and list the module files with `find stdlib -name '*.mdki'`**, never `ls stdlib/*.mdki`. `stdlib/crypto/` holds 4, so the top-level listing gave 52 where the tree has 56 (55 modules plus core; `runtime.mdk` has no file by design). The orchestrator's own miscount reached a ruling and the reviewer refuted it.
+- **A slice that edits `interface_files`, `module_interface`, `module_interface_sexp`, `serve_policy` or `interface_frame` adds those files to `diff_interface_onoff`'s `sources` in `test/gates.toml`.** `sources` is not the derived `shard` field. A packet that forbids touching `gates.toml` says "shard and cost rows", never the whole file: the serve-check-mech packet's ban forced review finding F2 into the fix round.
+- **A packet's key or relocation claim runs the stamped and the unstamped compiler.** Under an unstamped process `interface verify` reads a module file stale (compiler) while core's reads fresh; a claim proven on one build only is half proven.
