@@ -1,5 +1,5 @@
 # META
-source_lines=3828
+source_lines=3829
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
