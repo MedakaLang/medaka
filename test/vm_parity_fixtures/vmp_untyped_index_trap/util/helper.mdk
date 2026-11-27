@@ -1,0 +1,2 @@
+export
+pick xs i = xs[i]

@@ -156,7 +156,9 @@ matchPattern env input = go
     go (PAnn pattern _) = go pattern
     go (PRng lo hi inclusive) = rangePattern env input lo hi inclusive
     go (PRec _ _ _) =
-      failure env.output "record pattern emission is not supported yet"
+      failure
+        env.output
+        "record pattern emission is not supported yet: core_ir_lower rewritePat turns a record pattern of a declared type into a positional constructor pattern"
 
 -- Consumes the value on top of the stack. On success, every binder has its
 -- planned slot; on mismatch, control jumps to the caller's failure label.
@@ -173,7 +175,9 @@ emitPattern state output pattern bindings failed =
       (map (binding => ((binding : SlotBinding).name, binding.slot)) bindings)
   let env = PatternEmit state output slots failed
   if any (binding => (binding : SlotBinding).cell) bindings then
-    failure env.output "recursive pattern cells are not supported yet"
+    failure
+      env.output
+      "recursive pattern cells are not supported yet: bc_frames allocates cells only for recursive lets, which bc_emit_bindings emits without emitPattern"
   else if M.keys slots /= binderNames pattern then
     failure env.output "pattern binders disagree with frame metadata"
   else match (pattern, bindings)

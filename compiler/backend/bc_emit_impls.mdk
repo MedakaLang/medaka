@@ -8,7 +8,7 @@ import ir.core_ir.{
   CProgram(..), implOwner, CImplEntry(..), CImplBody(..), CClause(..),
   DeclFacts, entryParts, entryIface, entryKey, entryMethod, leadingDictParams
 }
-import frontend.ast.{Pat(..)}
+import frontend.ast.{Pat(..), noDeclLoc}
 import support.symbol_encoding.{encodePair}
 import array as A
 import map as M
@@ -38,7 +38,7 @@ reserveGroup state entries group = start ()
       [] => fault group.method "empty implementation group"
       first :: _ => do
         clauses <- collect group.indices []
-        frame <- match layoutFunction clauses
+        frame <- match layoutFunction noDeclLoc clauses
           Err faults => fault group.method (display faults)
           Ok frame => Ok frame
         let owner = "<impl:" ++ encodePair group.key group.method ++ ">"

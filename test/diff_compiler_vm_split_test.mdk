@@ -20,6 +20,9 @@
 -- (class `rejected-by-build`), each with the one diagnostic. Its `run` arms run
 -- `medaka run --engine vm` under `MEDAKA_VM_LINK=require` on the same programs
 -- and compare with the same references.
+import compiler_cli_test_support.{
+  LinkReport(..), countField, isLedgerRow, parseLinkReport, readReport
+}
 import test_process.{
   underRoot, boundedVerb, boundedVerbSeconds, medakaBin, withScratchDir
 }
@@ -54,9 +57,7 @@ parseLedger text =
     (line => match words line
       [name, class] => [(name, class)]
       _ => [])
-    (filter
-      (line => trim line /= "" && not (startsWith "#" (trim line)))
-      (lines text))
+    (filter isLedgerRow (lines text))
 
 -- The two fixture corpora.
 data Corpus = LlvmModules | SplitFixtures
@@ -357,13 +358,6 @@ makePackage stdlibRoot prefix =
     Err reason => Err reason
     Ok (0, _, _) => Ok (BuiltPackage "\{prefix}.mdkp" "\{prefix}.ll")
     Ok (code, out, err) => Err "package_main \{oracleFailed code out err}"
-
-countField : String -> List (String, Int)
-countField word = match split "=" word
-  [key, digits] => match toInt digits
-    Some n => [(key, n)]
-    None => []
-  _ => []
 
 -- The result of a run whose last stderr line is [report]
 -- (`package linked=<n> instances=<n> libframes=<n> G1=<n> ... exit=<n>`).
@@ -1132,46 +1126,6 @@ runCaptured launch policy report entry arguments = do
   text <- readReport report
   Ok (RunCapture code out err text)
 
--- The text of the report file [report], None when the run wrote none.
-readReport : String -> <FileRead> Result String (Option String)
-readReport report =
-  if fileExists report then do
-    text <- readFile report
-    Ok (Some text)
-  else
-    Ok None
-
--- A run report: `path=<linked|closed|refused> linked=<n> instances=<n>
--- libraryFrames=<n>` and, when the path is not the linked one, ` reason=<why>`.
-data RunReport = RunReport {
-  reportPath : String,
-  reportLinked : Int,
-  reportInstances : Int,
-  reportFrames : Int,
-  reportReason : Option String,
-}
-
-parseRunReport : String -> Option RunReport
-parseRunReport text = do
-  let fields = words (trim text)
-  path <- find (_ => True) (flatMap pathField fields)
-  let counts = flatMap countField fields
-  linked <- lookup "linked" counts
-  instances <- lookup "instances" counts
-  frames <- lookup "libraryFrames" counts
-  Some (RunReport path linked instances frames (reasonOf (trim text)))
-
-pathField : String -> List String
-pathField word = match stripPrefix "path=" word
-  Some path => [path]
-  None => []
-
--- What follows ` reason=` in a report line, None when it has none.
-reasonOf : String -> Option String
-reasonOf text = match indexOf " reason=" text
-  Some at => Some (drop (at + 8) text)
-  None => None
-
 -- The result of [entry] run against the package in the `medaka` binary under
 -- `require`: the linked path is the only one that passes, so a program that ran
 -- as the closed object, or was refused, is an error. The counts are the
@@ -1184,7 +1138,7 @@ linkedRun scratch entry arguments = do
   run <- runCaptured [] "require" "\{scratch}.report" entry arguments
   report <- toResult
     "run wrote no report: exit \{run.runCode} stderr \{debug (trim run.runErr)}"
-    (flatMap parseRunReport run.runReport)
+    (flatMap parseLinkReport run.runReport)
   if report.reportPath == "linked" then
     Ok
       (PackageResult
