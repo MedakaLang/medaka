@@ -351,10 +351,20 @@ collectDocLines tbl line acc = match lookupLineLast tbl line
 -- content — a wrapped `data` declaration or a table row (S2-3) — and must not
 -- start a doc; that is also why a `-- |` run cannot follow a note without a
 -- blank line between them.
+--
+-- A `lint-disable…` row is a suppression directive for the linter, not prose:
+-- it sits between the doc and its declaration and is dropped from the doc.
 markedDoc : List CommentRow -> String
 markedDoc rows = match dropToMarker True rows
   [] => ""
-  (_, t, b) :: rest => trimAscii (joinWith "\n" (t :: sameBlockTexts b rest))
+  (_, t, b) :: rest =>
+    trimAscii
+      (joinWith
+        "\n"
+        (t :: filterDoc (x => not (isLintDirective x)) (sameBlockTexts b rest)))
+
+isLintDirective : String -> Bool
+isLintDirective t = dlen t >= 12 && dsub 0 12 t == "lint-disable"
 
 dropToMarker : Bool -> List CommentRow -> List CommentRow
 dropToMarker _ [] = []
@@ -1177,10 +1187,11 @@ collectHeaderLines tbl line = match lookupLineLast tbl line
 
 -- A page: title, the header's lead paragraph, the entries, then a closing
 -- "Instances" section.  A `KSection` renders as a `##` section heading (and
--- demotes every entry heading on the page to `###`).  An `impl` on a type
--- (`Eq Int`, `Debug (List a)`) never gets a heading in the main run of the
--- page: it is named on the "Instances" line under its type's entry when the
--- page declares that type, and otherwise in the closing section's list,
+-- demotes every entry heading after it to `###`; an entry above the page's
+-- first section stays at `##`).  An `impl` on a type (`Eq Int`,
+-- `Debug (List a)`) never gets a heading in the main run of the page: it is
+-- named on the "Instances" line under its type's entry when the page declares
+-- that type, and otherwise in the closing section's list,
 -- grouped by type.  An impl WITH prose of its own is also rendered as an
 -- entry inside the closing section, and the listings link to it.
 renderMarkdown : String -> String -> List DocEntry -> String
@@ -1188,15 +1199,23 @@ renderMarkdown moduleName header entries =
   let titleBlock = "# " ++ moduleName ++ "\n\n"
   let headerProse = renderDocProse header
   let headerBlock = if headerProse == "" then "" else headerProse ++ "\n\n"
-  let sectioned = anyDoc isSection entries
   let main = mainRun entries
   let tbl = pageAnchors moduleName entries
   stringConcat
     (titleBlock
       :: primitiveLayerBanner moduleName
       :: headerBlock
-      :: map (renderEntry sectioned tbl entries) main
-        ++ [renderInstancesSection tbl entries])
+      :: renderRun tbl entries main ++ [renderInstancesSection tbl entries])
+
+-- Renders the main run in order; the flag is whether a section heading has
+-- been rendered ahead of the entry, which sets the entry's heading level.
+renderRun : AnchorTable -> List DocEntry -> List DocEntry -> List String
+renderRun tbl entries run = go False run
+  where
+    go _ [] = []
+    go underSection (e :: rest) =
+      renderEntry underSection tbl entries e
+        :: go (underSection || isSection e) rest
 
 -- The prelude-only page publishes host externs whose `<type><Op>` names sit
 -- beside the library layer's (`stringToUpper` / `string.toUpper`); the page
@@ -1269,8 +1288,8 @@ instanceKey (DocEntry name _ _ _ _ _) = instanceHead name
 
 renderEntry : Bool -> AnchorTable -> List DocEntry -> DocEntry -> String
 renderEntry _ _ _ (DocEntry title _ _ _ KSection _) = "## " ++ title ++ "\n\n"
-renderEntry sectioned tbl entries (DocEntry name sig head doc kind _) =
-  let level = if sectioned then "### " else "## "
+renderEntry underSection tbl entries (DocEntry name sig head doc kind _) =
+  let level = if underSection then "### " else "## "
   let header = "\{level}`\{name}`\n\n"
   let headLine = if head == "" then "" else "\n" ++ head
   let sigBlock = "```\n\{sig}\{headLine}\n```\n"

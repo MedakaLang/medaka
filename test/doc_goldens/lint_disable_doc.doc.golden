@@ -1,0 +1,22 @@
+# lint_disable_doc
+
+A module whose declarations carry lint suppressions.
+
+## `double`
+
+```
+double : Int -> Int
+double x
+```
+
+Doubles a number. The suppression below is not part of this doc.
+
+## `triple`
+
+```
+triple : Int -> Int
+triple x
+```
+
+Triples a number.
+

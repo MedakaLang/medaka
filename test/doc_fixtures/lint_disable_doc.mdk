@@ -1,0 +1,13 @@
+{- | A module whose declarations carry lint suppressions. -}
+
+-- | Doubles a number. The suppression below is not part of this doc.
+-- lint-disable-next-line rule-clone-type
+export
+double : Int -> Int
+double x = x + x
+
+{- | Triples a number.
+   lint-disable-next-line rule-clone-type -}
+export
+triple : Int -> Int
+triple x = x + x + x
