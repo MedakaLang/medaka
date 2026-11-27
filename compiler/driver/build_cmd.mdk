@@ -24,6 +24,7 @@
 -- unemittable construct → `panic: … gap …`) or empty IR aborts the build with
 -- the emitter's own diagnostic surfaced.
 
+import support.cli_targets.{hostText}
 import support.diag_codes.{DiagCode(..)}
 import list.{take}
 import support.util.{joinWith, joinNl, lookupAssoc}
@@ -272,7 +273,7 @@ readPreludeText : String -> <IO> Result String String
 readPreludeText path = match readFile path
   Err e =>
     Err
-      "error: cannot read the stdlib prelude at `\{path}`: \{e}; set MEDAKA_ROOT to your medaka checkout"
+      "error: cannot read the stdlib prelude at `\{path}`: \{hostText e}; set MEDAKA_ROOT to your medaka checkout"
   Ok src => Ok src
 
 validatedPrelude : String -> String -> Result String String
@@ -1251,7 +1252,7 @@ keepIrOutcome path contents = match writeFile path contents
       mkDiag
         SevWarning
         keepIrFailedCode
-        "could not keep IR at \{path}: \{e}"
+        "could not keep IR at \{path}: \{hostText e}"
         None,
     ],
   )
@@ -1555,7 +1556,7 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
         else if isNone (probeClang cc) then
           buildErr (clangMissingError cc)
         else match writeFile llPath (programModuleName ++ ir)
-          Err e => buildErr ("error: could not write IR: " ++ e)
+          Err e => buildErr ("error: could not write IR: " ++ hostText e)
           Ok _ =>
             -- --keep-ir / MEDAKA_KEEP_IR: copy the IR to a predictable path next
             -- to the output binary AFTER clangLink returns (success or failure —
@@ -1708,7 +1709,7 @@ runBuildWasmIn paths tmpDir options frontGate =
               buildErr
                 "error: wasm emitter produced empty WAT for \{inputAbs}\n\{emitErr}"
             else match writeFile watPath wat
-              Err e => buildErr ("error: could not write WAT: " ++ e)
+              Err e => buildErr ("error: could not write WAT: " ++ hostText e)
               Ok _ =>
                 -- Same --keep-ir handling as the native path (.wat instead of
                 -- .ll), including the AFTER-assemble ordering — see the comment
@@ -1823,7 +1824,7 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
   match readFile hostSrc
     Err e =>
       Some
-        "error: cannot read the wasm host module at `\{hostSrc}`: \{e}; set MEDAKA_ROOT to your medaka checkout"
+        "error: cannot read the wasm host module at `\{hostSrc}`: \{hostText e}; set MEDAKA_ROOT to your medaka checkout"
     Ok host =>
       let base = chopExt outPath
       firstWriteError [
@@ -1835,7 +1836,7 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
 firstWriteError : List (String, String) -> <IO> Option String
 firstWriteError [] = None
 firstWriteError ((path, text) :: rest) = match writeFile path text
-  Err e => Some "error: could not write \{path}: \{e}"
+  Err e => Some "error: could not write \{path}: \{hostText e}"
   Ok _ => firstWriteError rest
 
 -- EMIT STEP.  Two paths, selected by the MEDAKA_EMITTER env var:
@@ -1956,7 +1957,8 @@ foreignLibErr _ _ _ [] = ""
 foreignLibErr cc tmpDir projRoot libs =
   let probeC = joinPath tmpDir "ffi_lib_probe.c"
   match writeFile probeC "int main(void) { return 0; }\n"
-    Err e => "error: could not write the foreign-library probe source: \{e}"
+    Err e =>
+      "error: could not write the foreign-library probe source: \{hostText e}"
     Ok _ => foreignLibErrGo cc tmpDir projRoot probeC libs
 
 foreignLibErrGo : String ->
@@ -2031,7 +2033,8 @@ provenanceObject True cc tmpDir projRoot =
   let provC = joinPath tmpDir "provenance.c"
   let provO = joinPath tmpDir "provenance.o"
   match writeFile provC (provenanceSource projRoot)
-    Err e => Err "error: could not write the build-provenance source: \{e}"
+    Err e =>
+      Err "error: could not write the build-provenance source: \{hostText e}"
     Ok _ =>
       -- Compiled with clangLink's own opt level and section flags, so the
       -- object cannot be built under flags the link does not expect — the same
@@ -2698,7 +2701,8 @@ emitPreludeObjIn cc root medaka outObjPath tmpDir = match detectGC cc tmpDir
     let llPath = joinPath tmpDir "prelude.ll"
     match writeFile stubPath "main = ()\n"
       Err e =>
-        buildErr "error: could not write the prelude-object entry stub: \{e}"
+        buildErr
+          "error: could not write the prelude-object entry stub: \{hostText e}"
       Ok _ =>
         let emitter =
           joinPath root "compiler/entries/llvm_emit_modules_main.mdk"
@@ -2732,7 +2736,8 @@ emitPreludeObjIn cc root medaka outObjPath tmpDir = match detectGC cc tmpDir
               else if not (nativeIrMatchesAbi root ir) then
                 buildErr nativeAbiError
               else match writeFile llPath ir
-                Err e => buildErr ("error: could not write prelude IR: " ++ e)
+                Err e =>
+                  buildErr ("error: could not write prelude IR: " ++ hostText e)
                 Ok _ =>
                   -- A native object even under detectLto: the link accepts a
                   -- native input beside bitcode, and this opt-in object is

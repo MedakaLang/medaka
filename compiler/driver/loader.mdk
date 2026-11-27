@@ -11,6 +11,7 @@
 --   * Cycles ARE detected (an in-progress stack) and reported as an Err.
 
 import support.stage_count.{stageBump}
+import support.cli_targets.{hostText}
 import support.path.{dirOf, baseOf, relativeBetween, stripMdk}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omFromPairs}
 import frontend.ast.{
@@ -133,8 +134,8 @@ moduleIdOfPath roots path =
   slashToDot (optionOr rel (Str.stripSuffix ".mdk" rel))
 
 -- The text of a Medaka source file, or why it could not be read: `Err None`
--- for a file that is not valid UTF-8, `Err (Some msg)` with `readFile`'s own
--- message for any other failure.  `readFile` words the encoding refusal for a
+-- for a file that is not valid UTF-8, `Err (Some msg)` with the host's text of
+-- `readFile`'s message (`hostText`: no error token) for any other failure.  `readFile` words the encoding refusal for a
 -- library caller (use `readFileBytes`); a source file wants the compiler's own
 -- wording, and `--json` its own code.
 export
@@ -143,7 +144,11 @@ readSourceE path =
   stageBump "read.source"
   match readFile path
     Ok src => Ok src
-    Err e => if endsWith readFileNotUtf8Suffix e then Err None else Err (Some e)
+    Err e =>
+      if endsWith readFileNotUtf8Suffix e then
+        Err None
+      else
+        Err (Some (hostText e))
 
 -- What `readFile` puts after the path when it refuses a file that is not
 -- valid UTF-8: `mdk_read_file` in runtime/medaka_rt.c, and `$mdk_str_not_utf8`

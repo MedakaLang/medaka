@@ -17,7 +17,7 @@ algorithm, the late-bound hooks seam (A6) and the process-wide counters (A7).
 | `ordmap.mdk` | `OrdMap a`, a transparent alias for `Map String a`, with String-keyed helpers | `omEmpty`, `omInsert`, `omLookup` |
 | `scc.mdk` | Tarjan's strongly connected components, used to order top-level groups and effect equalities | `tarjanSCCs` |
 | `manifest.mdk` | Typed accessors for `medaka.toml`'s own schema; not in `stdlib/toml.mdk` on purpose | `packageName`, `packageVersion` |
-| `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot) | `expandLintTarget` |
+| `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot), and `hostText`, the host's error text without its token for a message the CLI prints | `expandLintTarget`, `hostText` |
 | `pinned_paths.mdk` | The one reader of `test/pinned_paths.txt`: whether a target is byte-pinned, and the shared refusal message | `pinnedRefusal`, `parsePinnedList` |
 | `sexp_value.mdk` | S-expression values, one rendering, a fail-closed reader | `renderSExp`, `parseSExp` |
 | `symbol_origin.mdk` | Where an emitter wrote or used a physical symbol, shared by both backends' symbol registries and the emit driver | `SymbolOrigin`, `placeOf` |

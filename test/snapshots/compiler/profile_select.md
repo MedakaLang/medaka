@@ -1,5 +1,5 @@
 # META
-source_lines=64
+source_lines=65
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/profile_select.mdk — which target profile a verb typechecks
@@ -7,6 +7,7 @@ stages=DESUGAR,MARK
 -- the entry, then none.  Every verb that typechecks selects through here, and
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
+import support.cli_targets.{hostText}
 import toml.{parse as parseToml}
 import support.manifest.{targetProfile, statesTargetSection}
 import support.path.{dirOf}
@@ -31,7 +32,7 @@ manifestProfileOf entry = match manifestPathOf entry
   None => Ok None
   Some path =>
     let read = do
-      text <- readFile path
+      text <- mapErr hostText (readFile path)
       match parseToml text
         Err e =>
           if statesTargetSection text then
@@ -68,6 +69,7 @@ carryProjectProfile flagValue entry = match selectProjectProfile flagValue entry
     Err m
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("toml") ((mem "parse" false "parseToml"))))
 (DUse false (UseGroup ("support" "manifest") ((mem "targetProfile" false) (mem "statesTargetSection" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
@@ -76,13 +78,14 @@ carryProjectProfile flagValue entry = match selectProjectProfile flagValue entry
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "manifestPathOf" ((PVar "entry")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (ELit (LString "/medaka.toml"))))) (EApp (EVar "findProjectRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "dirOf") (EVar "entry"))))))
 (DTypeSig true "manifestProfileOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "manifestProfileOf" ((PVar "entry")) (EMatch (EApp (EVar "manifestPathOf") (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "path"))) (ELam ((PVar "text")) (EMatch (EApp (EVar "parseToml") (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EIf (EApp (EVar "statesTargetSection") (EVar "text")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "not valid TOML: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EVar "targetProfile") (EVar "doc"))))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[target]` in ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "read")))))))
+(DFunDef false "manifestProfileOf" ((PVar "entry")) (EMatch (EApp (EVar "manifestPathOf") (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EVar "path")))) (ELam ((PVar "text")) (EMatch (EApp (EVar "parseToml") (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EIf (EApp (EVar "statesTargetSection") (EVar "text")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "not valid TOML: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EVar "targetProfile") (EVar "doc"))))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[target]` in ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "read")))))))
 (DTypeSig true "selectProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
 (DFunDef false "selectProjectProfile" ((PVar "flagValue") (PVar "entry")) (EBlock (DoLet false false (PVar "fromManifest") (EMatch (EVar "flagValue") (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "None") () (EApp (EVar "manifestProfileOf") (EVar "entry"))))) (DoExpr (EApp (EApp (EVar "andThen") (EVar "fromManifest")) (EApp (EVar "selectProfile") (EVar "flagValue"))))))
 (DTypeSig true "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "carryProjectProfile" ((PVar "flagValue") (PVar "entry")) (EMatch (EApp (EApp (EVar "selectProjectProfile") (EVar "flagValue")) (EVar "entry")) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "p"))) (DoExpr (EApp (EVar "Ok") (ELit LUnit))))) (arm (PCon "Err" (PVar "m")) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EApp (EVar "Err") (EVar "m")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("toml") ((mem "parse" false "parseToml"))))
 (DUse false (UseGroup ("support" "manifest") ((mem "targetProfile" false) (mem "statesTargetSection" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
@@ -91,7 +94,7 @@ carryProjectProfile flagValue entry = match selectProjectProfile flagValue entry
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "manifestPathOf" ((PVar "entry")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (ELit (LString "/medaka.toml"))))) (EApp (EVar "findProjectRoot") (EApp (EVar "canonicalizePath") (EApp (EVar "dirOf") (EVar "entry"))))))
 (DTypeSig true "manifestProfileOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "manifestProfileOf" ((PVar "entry")) (EMatch (EApp (EVar "manifestPathOf") (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "path"))) (ELam ((PVar "text")) (EMatch (EApp (EVar "parseToml") (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EIf (EApp (EVar "statesTargetSection") (EVar "text")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "not valid TOML: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EVar "targetProfile") (EVar "doc"))))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[target]` in ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "read")))))))
+(DFunDef false "manifestProfileOf" ((PVar "entry")) (EMatch (EApp (EVar "manifestPathOf") (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EVar "path")))) (ELam ((PVar "text")) (EMatch (EApp (EVar "parseToml") (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EIf (EApp (EVar "statesTargetSection") (EVar "text")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "not valid TOML: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EVar "targetProfile") (EVar "doc"))))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[target]` in ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "read")))))))
 (DTypeSig true "selectProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
 (DFunDef false "selectProjectProfile" ((PVar "flagValue") (PVar "entry")) (EBlock (DoLet false false (PVar "fromManifest") (EMatch (EVar "flagValue") (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "None") () (EApp (EVar "manifestProfileOf") (EVar "entry"))))) (DoExpr (EApp (EApp (EMethodRef "andThen") (EVar "fromManifest")) (EApp (EVar "selectProfile") (EVar "flagValue"))))))
 (DTypeSig true "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))

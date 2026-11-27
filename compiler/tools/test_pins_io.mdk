@@ -2,6 +2,7 @@
 -- tools.test_pins; this module chooses one project, canonicalizes both sides
 -- of every path comparison, and refuses rows whose file no longer exists.
 
+import support.cli_targets.{hostText}
 import driver.loader.{findProjectRoot}
 import fs.{isFile}
 import support.path.{dirOf, joinPath}
@@ -42,7 +43,8 @@ loadAtRoot root target = do
     Ok True => do
       _ <- relativeToRoot root (canonicalizePath ledger)
       match readFile ledger
-        Err err => Err "\{ledger}: cannot read known-red ledger: \{err}"
+        Err err =>
+          Err "\{ledger}: cannot read known-red ledger: \{hostText err}"
         Ok src => do
           pins <- parsePins src
           _ <- validatePinFiles root pins
@@ -60,7 +62,7 @@ ledgerPresent root ledger =
   if fileExists ledger then
     Ok True
   else match listDir root
-    Err err => Err "\{root}: cannot inspect known-red ledger: \{err}"
+    Err err => Err "\{root}: cannot inspect known-red ledger: \{hostText err}"
     Ok names =>
       if contains ledgerName names then
         Err "\{ledger}: cannot read known-red ledger"

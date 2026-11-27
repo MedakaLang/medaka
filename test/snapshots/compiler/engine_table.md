@@ -1,5 +1,5 @@
 # META
-source_lines=325
+source_lines=327
 stages=DESUGAR,MARK
 # SOURCE
 -- The per-extern engine matrix: for every `stdlib/runtime.mdk` extern, what the
@@ -22,6 +22,7 @@ stages=DESUGAR,MARK
 -- native and follows the native column.  An extern with an empty effect row
 -- is `real` wherever it is bound.
 
+import support.cli_targets.{hostText}
 import backend.extern_catalog.{
   Disposition(..),
   catalogRows,
@@ -262,7 +263,8 @@ loadRuntime _ = match readFile runtimePath
   Ok src => Ok (parse src)
   Err e =>
     let cwd = getEnv "PWD" |> optionOr "(unknown)"
-    Err "cannot read \{runtimePath} from working directory \{cwd}: \{e}"
+    Err
+      "cannot read \{runtimePath} from working directory \{cwd}: \{hostText e}"
 
 export
 engineRows : Unit -> <FileRead, Env> Result String (List EngineRow)
@@ -329,6 +331,7 @@ renderEngineTable rows =
       ++ map rowLine shown)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "Disposition" true) (mem "catalogRows" false) (mem "rowLlvm" false) (mem "rowName" false) (mem "rowWasm" false))))
 (DUse false (UseGroup ("backend" "bc_isa") ((mem "opcodeImplemented" false))))
 (DUse false (UseGroup ("backend" "bc_extern") ((mem "VmLowering" true) (mem "vmExtern" false))))
@@ -396,7 +399,7 @@ renderEngineTable rows =
 (DTypeSig false "driftOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "driftOf" ((PVar "decls")) (EBlock (DoLet false false (PVar "run") (EApp (EVar "nameSet") (EApp (EVar "ioExternBindings") (ELit LUnit)))) (DoLet false false (PVar "excused") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "oracleIntendedOnRun")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "refusedOnRun")))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "snd") (EVar "p")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EApp (EVar "fst") (EVar "p"))) (EVar "run")))) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EApp (EVar "fst") (EVar "p"))) (EVar "excused")))) (EApp (EVar "Some") (EApp (EVar "fst") (EVar "p"))) (EVar "None")))) (EApp (EVar "declaredExterns") (EVar "decls"))))))
 (DTypeSig false "loadRuntime" (TyFun (TyCon "Unit") (TyEffect ("FileRead" "Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "loadRuntime" (PWild) (EMatch (EApp (EVar "readFile") (EVar "runtimePath")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Ok") (EApp (EVar "parse") (EVar "src")))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PVar "cwd") (EBinOp "|>" (EApp (EVar "getEnv") (ELit (LString "PWD"))) (EApp (EVar "optionOr") (ELit (LString "(unknown)"))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read ")) (EApp (EVar "$core.display") (EVar "runtimePath"))) (ELit (LString " from working directory "))) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))))))
+(DFunDef false "loadRuntime" (PWild) (EMatch (EApp (EVar "readFile") (EVar "runtimePath")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Ok") (EApp (EVar "parse") (EVar "src")))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PVar "cwd") (EBinOp "|>" (EApp (EVar "getEnv") (ELit (LString "PWD"))) (EApp (EVar "optionOr") (ELit (LString "(unknown)"))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read ")) (EApp (EVar "$core.display") (EVar "runtimePath"))) (ELit (LString " from working directory "))) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))))))
 (DTypeSig true "engineRows" (TyFun (TyCon "Unit") (TyEffect ("FileRead" "Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EngineRow"))))))
 (DFunDef false "engineRows" (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadRuntime") (ELit LUnit))) (ELam ((PVar "decls")) (EApp (EApp (EVar "$core.andThen") (EVar "vmCells")) (ELam ((PVar "vm")) (EApp (EVar "Ok") (EApp (EApp (EVar "rowsOf") (EVar "vm")) (EVar "decls"))))))))
 (DTypeSig true "runDrift" (TyFun (TyCon "Unit") (TyEffect ("FileRead" "Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -413,6 +416,7 @@ renderEngineTable rows =
 (DFunDef false "renderEngineTable" ((PVar "rows")) (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EVar "allReal") (EVar "r"))))) (EVar "rows"))) (DoExpr (EApp (EVar "unlines") (EBinOp "++" (EListLit (ELit (LString "# Engines")) (ELit (LString "")) (ELit (LString "<!-- GENERATED by compiler/tools/engine_table.mdk; regenerate with `make engines-doc`. -->")) (ELit (LString "")) (ELit (LString "What each way of running Medaka does with each `stdlib/runtime.mdk` extern, the")) (ELit (LString "primitives the standard library is built on. An extern that is `real` everywhere")) (ELit (LString "is left out; so is any extern the compiler's backend table does not list.")) (ELit (LString "")) (ELit (LString "## Columns")) (ELit (LString "")) (ELit (LString "- **oracle**: the compiler's internal reference interpreter, which its own")) (ELit (LString "  differential tests use; you never run it directly.")) (ELit (LString "- **run**: `medaka run --engine eval` (the current default).")) (ELit (LString "- **test --engines eval, repl**: `medaka test --engines eval` and `medaka repl`.")) (ELit (LString "  Plain `medaka test` runs natively, so read the **native** column for it.")) (ELit (LString "- **native**: a program built with `medaka build`, and the default `medaka test`.")) (ELit (LString "- **wasm**: a program built for the wasm target (the browser playground).")) (ELit (LString "- **vm**: `medaka run --engine vm`, the bytecode engine, which is opt-in. An")) (ELit (LString "  extern is `real` there only when the engine has a binding for it. File grants")) (ELit (LString "  and capability checks apply to those as they do under the other engines.")) (ELit (LString "")) (ELit (LString "## Cells")) (ELit (LString "")) (ELit (LString "`real` is the extern's actual effect; `canned` is bound but does not")) (ELit (LString "perform the effect (a fixed value, a no-op or a captured buffer); `refused` is")) (ELit (LString "not bound, so the call is rejected or aborts.")) (ELit (LString "")) (ELit (LString "## Externs that differ")) (ELit (LString "")) (ELit (LString "| extern | oracle | run | test --engines eval, repl | native | wasm | vm |")) (ELit (LString "|---|---|---|---|---|---|---|"))) (EApp (EApp (EVar "map") (EVar "rowLine")) (EVar "shown")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "Disposition" true) (mem "catalogRows" false) (mem "rowLlvm" false) (mem "rowName" false) (mem "rowWasm" false))))
 (DUse false (UseGroup ("backend" "bc_isa") ((mem "opcodeImplemented" false))))
 (DUse false (UseGroup ("backend" "bc_extern") ((mem "VmLowering" true) (mem "vmExtern" false))))
@@ -480,7 +484,7 @@ renderEngineTable rows =
 (DTypeSig false "driftOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "driftOf" ((PVar "decls")) (EBlock (DoLet false false (PVar "run") (EApp (EVar "nameSet") (EApp (EVar "ioExternBindings") (ELit LUnit)))) (DoLet false false (PVar "excused") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "oracleIntendedOnRun")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "refusedOnRun")))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "snd") (EVar "p")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EApp (EVar "fst") (EVar "p"))) (EVar "run")))) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EApp (EVar "fst") (EVar "p"))) (EVar "excused")))) (EApp (EVar "Some") (EApp (EVar "fst") (EVar "p"))) (EVar "None")))) (EApp (EVar "declaredExterns") (EVar "decls"))))))
 (DTypeSig false "loadRuntime" (TyFun (TyCon "Unit") (TyEffect ("FileRead" "Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "loadRuntime" (PWild) (EMatch (EApp (EVar "readFile") (EVar "runtimePath")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Ok") (EApp (EVar "parse") (EVar "src")))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PVar "cwd") (EBinOp "|>" (EApp (EVar "getEnv") (ELit (LString "PWD"))) (EApp (EVar "optionOr") (ELit (LString "(unknown)"))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read ")) (EApp (EVar "$core.display") (EVar "runtimePath"))) (ELit (LString " from working directory "))) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))))))
+(DFunDef false "loadRuntime" (PWild) (EMatch (EApp (EVar "readFile") (EVar "runtimePath")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Ok") (EApp (EVar "parse") (EVar "src")))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PVar "cwd") (EBinOp "|>" (EApp (EVar "getEnv") (ELit (LString "PWD"))) (EApp (EVar "optionOr") (ELit (LString "(unknown)"))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read ")) (EApp (EVar "$core.display") (EVar "runtimePath"))) (ELit (LString " from working directory "))) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))))))
 (DTypeSig true "engineRows" (TyFun (TyCon "Unit") (TyEffect ("FileRead" "Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EngineRow"))))))
 (DFunDef false "engineRows" (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadRuntime") (ELit LUnit))) (ELam ((PVar "decls")) (EApp (EApp (EVar "$core.andThen") (EVar "vmCells")) (ELam ((PVar "vm")) (EApp (EVar "Ok") (EApp (EApp (EVar "rowsOf") (EVar "vm")) (EVar "decls"))))))))
 (DTypeSig true "runDrift" (TyFun (TyCon "Unit") (TyEffect ("FileRead" "Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))

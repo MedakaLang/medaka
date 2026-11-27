@@ -18,6 +18,7 @@
 -- native and follows the native column.  An extern with an empty effect row
 -- is `real` wherever it is bound.
 
+import support.cli_targets.{hostText}
 import backend.extern_catalog.{
   Disposition(..),
   catalogRows,
@@ -258,7 +259,8 @@ loadRuntime _ = match readFile runtimePath
   Ok src => Ok (parse src)
   Err e =>
     let cwd = getEnv "PWD" |> optionOr "(unknown)"
-    Err "cannot read \{runtimePath} from working directory \{cwd}: \{e}"
+    Err
+      "cannot read \{runtimePath} from working directory \{cwd}: \{hostText e}"
 
 export
 engineRows : Unit -> <FileRead, Env> Result String (List EngineRow)

@@ -1,3 +1,4 @@
+import support.cli_targets.{hostText}
 import io.{runCommandOk}
 import crypto.sha256_fast.{sha256Fast}
 import bytes.{encodeUtf8}
@@ -9,21 +10,21 @@ import support.path.{joinPath, chopExt}
 
 sourceFiles : String -> <IO> Result String (List String)
 sourceFiles directory = do
-  files <- listDir directory
+  files <- mapErr hostText (listDir directory)
   let sources = sort (filter (endsWith ".c") files)
   if isEmpty sources then Err "VM runtime has no C sources" else Ok sources
 
 inputText : String -> List String -> <IO> Result String String
 inputText _ [] = Ok ""
 inputText directory (name :: rest) = do
-  content <- readFile (joinPath directory name)
+  content <- mapErr hostText (readFile (joinPath directory name))
   tail <- inputText directory rest
   Ok "\{name}:\{display (stringLength content)}:\{content}\{tail}"
 
 cacheKey : String -> String -> List String -> <IO> Result String String
 cacheKey cc runtime flags = do
   let directory = joinPath runtime "vm"
-  files <- listDir directory
+  files <- mapErr hostText (listDir directory)
   sources <- inputText
     directory
     (sort (filter (name => endsWith ".c" name || endsWith ".h" name) files))

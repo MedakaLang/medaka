@@ -1,0 +1,19 @@
+import support.cli_targets.{hostText}
+import test.{expectAll, expectEqual}
+
+test "hostText drops a leading error token" = expectAll [
+  expectEqual
+    "No such file or directory"
+    (hostText "ENOENT: No such file or directory"),
+  expectEqual "p: x" (hostText "ENOENT: p: x"),
+  expectEqual "a: b: c" (hostText "EILSEQ: a: b: c"),
+]
+
+test "hostText leaves a string without a token as it was" = expectAll [
+  expectEqual
+    "No such file or directory"
+    (hostText "No such file or directory"),
+  expectEqual "E: x" (hostText "E: x"),
+  expectEqual "" (hostText ""),
+  expectEqual "path: ENOENT: x" (hostText "path: ENOENT: x"),
+]

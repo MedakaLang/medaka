@@ -1,5 +1,5 @@
 # META
-source_lines=114
+source_lines=115
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/support/pinned_paths.mdk — the one reader of `test/pinned_paths.txt`.
@@ -25,6 +25,7 @@ stages=DESUGAR,MARK
 --
 -- No argv and no verb names live here; flag vocabulary stays with each verb.
 
+import support.cli_targets.{hostText}
 import string.{lines, stripPrefix, trim}
 import support.path.{dirOf}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
@@ -82,7 +83,7 @@ refusalAt target canon dir =
 listVerdict : String -> String -> String -> <IO> Option String
 listVerdict target canon dir =
   match readFile "\{rootPrefix dir}\{pinnedListPath}"
-    Err e => Some (unreadableMessage target e)
+    Err e => Some (unreadableMessage target (hostText e))
     Ok text =>
       if omHasKey (relativeTo dir canon) (pinnedSet (parsePinnedList text)) then
         Some (pinnedMessage target)
@@ -118,6 +119,7 @@ unresolvedMessage target =
   "cannot resolve \{target}, so whether it is listed in \{pinnedListPath} is unknown and it was not rewritten."
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
@@ -134,7 +136,7 @@ unresolvedMessage target =
 (DTypeSig false "refusalAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "refusalAt" ((PVar "target") (PVar "canon") (PVar "dir")) (EBlock (DoLet false false (PVar "testDir") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rootPrefix") (EVar "dir")))) (ELit (LString "test")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "testDir"))) (EVar "None") (EMatch (EApp (EVar "statFile") (EVar "testDir")) (arm (PCon "Err" PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "unlistableMessage") (EVar "target")) (EVar "testDir")))) (arm (PCon "Ok" (PTuple PWild (PVar "isDir") PWild PWild)) () (EIf (EApp (EVar "not") (EVar "isDir")) (EVar "None") (EMatch (EApp (EVar "listDir") (EVar "testDir")) (arm (PCon "Err" PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "unlistableMessage") (EVar "target")) (EVar "testDir")))) (arm (PCon "Ok" (PVar "names")) () (EIf (EApp (EApp (EVar "elem") (ELit (LString "pinned_paths.txt"))) (EVar "names")) (EApp (EApp (EApp (EVar "listVerdict") (EVar "target")) (EVar "canon")) (EVar "dir")) (EVar "None")))))))))))
 (DTypeSig false "listVerdict" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "listVerdict" ((PVar "target") (PVar "canon") (PVar "dir")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rootPrefix") (EVar "dir")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString "")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "unreadableMessage") (EVar "target")) (EVar "e")))) (arm (PCon "Ok" (PVar "text")) () (EIf (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "relativeTo") (EVar "dir")) (EVar "canon"))) (EApp (EVar "pinnedSet") (EApp (EVar "parsePinnedList") (EVar "text")))) (EApp (EVar "Some") (EApp (EVar "pinnedMessage") (EVar "target"))) (EVar "None")))))
+(DFunDef false "listVerdict" ((PVar "target") (PVar "canon") (PVar "dir")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rootPrefix") (EVar "dir")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString "")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "unreadableMessage") (EVar "target")) (EApp (EVar "hostText") (EVar "e"))))) (arm (PCon "Ok" (PVar "text")) () (EIf (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "relativeTo") (EVar "dir")) (EVar "canon"))) (EApp (EVar "pinnedSet") (EApp (EVar "parsePinnedList") (EVar "text")))) (EApp (EVar "Some") (EApp (EVar "pinnedMessage") (EVar "target"))) (EVar "None")))))
 (DTypeSig false "parentDir" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "parentDir" ((PVar "p")) (EMatch (EApp (EVar "dirOf") (EVar "p")) (arm (PLit (LString "")) () (ELit (LString "/"))) (arm (PVar "d") () (EVar "d"))))
 (DTypeSig false "rootPrefix" (TyFun (TyCon "String") (TyCon "String")))
@@ -151,6 +153,7 @@ unresolvedMessage target =
 (DFunDef false "unresolvedMessage" ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot resolve ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ", so whether it is listed in "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString " is unknown and it was not rewritten."))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
@@ -167,7 +170,7 @@ unresolvedMessage target =
 (DTypeSig false "refusalAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "refusalAt" ((PVar "target") (PVar "canon") (PVar "dir")) (EBlock (DoLet false false (PVar "testDir") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rootPrefix") (EVar "dir")))) (ELit (LString "test")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "testDir"))) (EVar "None") (EMatch (EApp (EVar "statFile") (EVar "testDir")) (arm (PCon "Err" PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "unlistableMessage") (EVar "target")) (EVar "testDir")))) (arm (PCon "Ok" (PTuple PWild (PVar "isDir") PWild PWild)) () (EIf (EApp (EVar "not") (EVar "isDir")) (EVar "None") (EMatch (EApp (EVar "listDir") (EVar "testDir")) (arm (PCon "Err" PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "unlistableMessage") (EVar "target")) (EVar "testDir")))) (arm (PCon "Ok" (PVar "names")) () (EIf (EApp (EApp (EDictApp "elem") (ELit (LString "pinned_paths.txt"))) (EVar "names")) (EApp (EApp (EApp (EVar "listVerdict") (EVar "target")) (EVar "canon")) (EVar "dir")) (EVar "None")))))))))))
 (DTypeSig false "listVerdict" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "listVerdict" ((PVar "target") (PVar "canon") (PVar "dir")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rootPrefix") (EVar "dir")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString "")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "unreadableMessage") (EVar "target")) (EVar "e")))) (arm (PCon "Ok" (PVar "text")) () (EIf (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "relativeTo") (EVar "dir")) (EVar "canon"))) (EApp (EVar "pinnedSet") (EApp (EVar "parsePinnedList") (EVar "text")))) (EApp (EVar "Some") (EApp (EVar "pinnedMessage") (EVar "target"))) (EVar "None")))))
+(DFunDef false "listVerdict" ((PVar "target") (PVar "canon") (PVar "dir")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rootPrefix") (EVar "dir")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString "")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "unreadableMessage") (EVar "target")) (EApp (EVar "hostText") (EVar "e"))))) (arm (PCon "Ok" (PVar "text")) () (EIf (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "relativeTo") (EVar "dir")) (EVar "canon"))) (EApp (EVar "pinnedSet") (EApp (EVar "parsePinnedList") (EVar "text")))) (EApp (EVar "Some") (EApp (EVar "pinnedMessage") (EVar "target"))) (EVar "None")))))
 (DTypeSig false "parentDir" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "parentDir" ((PVar "p")) (EMatch (EApp (EVar "dirOf") (EVar "p")) (arm (PLit (LString "")) () (ELit (LString "/"))) (arm (PVar "d") () (EVar "d"))))
 (DTypeSig false "rootPrefix" (TyFun (TyCon "String") (TyCon "String")))

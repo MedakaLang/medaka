@@ -40,6 +40,7 @@
 -- never dropped, never counted as passing.  "This didn't run" must never look
 -- like "this passed".
 
+import support.cli_targets.{hostText}
 import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
 import driver.build_cmd.{
   ppBuildReport,
@@ -179,10 +180,12 @@ runInTmp target tsrc tests tmpDir nonce =
       Err "native test runner: could not create the scratch manifest: \{e}"
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err e =>
-        Err "native test runner: could not write the scratch manifest: \{e}"
+        Err
+          "native test runner: could not write the scratch manifest: \{hostText e}"
       Ok _ => match writeFile entryPath (probeSource nonce tsrc tests)
         Err e =>
-          Err "native test runner: could not write the probe source: \{e}"
+          Err
+            "native test runner: could not write the probe source: \{hostText e}"
         Ok _ => buildAndRun target entryPath outPath tmpDir tests nonce
 
 buildAndRun : String ->

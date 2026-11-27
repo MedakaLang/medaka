@@ -43,6 +43,7 @@
 -- dropped, never counted as passing.  "This didn't run" must never look like
 -- "this passed"; that is the failure mode the whole suite exists to prevent.
 --
+import support.cli_targets.{hostText}
 import frontend.ast.{Decl(..)}
 import driver.build_cmd.{
   ppBuildReport,
@@ -256,11 +257,13 @@ runInTmp target tsrc examples synthResults tmpDir nonce =
       Err "native doctest runner: could not create the scratch manifest: \{e}"
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err e =>
-        Err "native doctest runner: could not write the scratch manifest: \{e}"
+        Err
+          "native doctest runner: could not write the scratch manifest: \{hostText e}"
       Ok _ =>
         match writeFile entryPath (probeSource nonce tsrc examples synthResults)
           Err e =>
-            Err "native doctest runner: could not write the probe source: \{e}"
+            Err
+              "native doctest runner: could not write the probe source: \{hostText e}"
           Ok _ =>
             buildAndRun
               target

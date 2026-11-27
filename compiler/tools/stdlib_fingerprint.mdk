@@ -2,6 +2,7 @@
 -- fingerprint a package carries. A leaf, so the verb that links a program
 -- against a package can check it without importing the package's emitter.
 
+import support.cli_targets.{hostText}
 import backend.package_identity_sexp.{hash}
 import bytes as B
 import fs.{walkFiles}
@@ -51,7 +52,7 @@ stdlibFingerprint root rsrc csrc = do
   ids <- packageModules root
   let others = filter (/= "core") ids
   sources <- traverse
-    (mid => readFile "\{root}/\{replaceAll "." "/" mid}.mdk")
+    (mid => mapErr hostText (readFile "\{root}/\{replaceAll "." "/" mid}.mdk"))
     others
   Ok
     (hash

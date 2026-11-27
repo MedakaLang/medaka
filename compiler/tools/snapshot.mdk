@@ -1,3 +1,4 @@
+import support.cli_targets.{hostText}
 import types.program_facts.{withSymbolOrigins}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -770,9 +771,9 @@ runSnapshotWorker root sel files = match loadPrelude root
 
 loadPrelude : String -> <IO> Result String (List Decl, List Decl)
 loadPrelude root = match readFile "\{root}/stdlib/runtime.mdk"
-  Err e => Err "snapshot: cannot read stdlib/runtime.mdk: \{e}"
+  Err e => Err "snapshot: cannot read stdlib/runtime.mdk: \{hostText e}"
   Ok rsrc => match readFile "\{root}/stdlib/core.mdk"
-    Err e => Err "snapshot: cannot read stdlib/core.mdk: \{e}"
+    Err e => Err "snapshot: cannot read stdlib/core.mdk: \{hostText e}"
     Ok csrc => match parseResult rsrc
       Err _ => Err "snapshot: stdlib/runtime.mdk does not parse"
       Ok rd => match parseResult csrc
@@ -813,7 +814,8 @@ workerRender : String ->
   String ->
   <IO> Unit
 workerRender root sel runtimeDecls coreDecls path = match readFile path
-  Err msg => emitDiagSection root "CRASH" "cannot read fixture: \{msg}\n"
+  Err msg =>
+    emitDiagSection root "CRASH" "cannot read fixture: \{hostText msg}\n"
   Ok src =>
     -- SOURCE is emitted RAW — never normalized, never reflowed.
     emitRaw "SOURCE" src
@@ -1382,7 +1384,7 @@ verdictMissing SnapCheck snapPath _ _ =
 verdictMissing SnapBless snapPath _ _ =
   "FAIL no snapshot (\{snapPath}); --bless never creates one — run `medaka snapshot --new` first"
 verdictMissing SnapNew snapPath sel secs = match writeSnap snapPath sel secs
-  Err e => "ERROR cannot write \{snapPath}: \{e}"
+  Err e => "ERROR cannot write \{snapPath}: \{hostText e}"
   Ok _ => "NEW \{snapPath}"
 
 verdictExisting : SnapMode ->
@@ -1404,7 +1406,7 @@ verdictExisting SnapBless snapPath sel secs prev =
     ds => match blockedDiags prevSecs secs ds
       b :: bs => diagRefusal snapPath (b :: bs)
       [] => match writeSnap snapPath sel secs
-        Err e => "ERROR cannot write \{snapPath}: \{e}"
+        Err e => "ERROR cannot write \{snapPath}: \{hostText e}"
         Ok _ => "BLESS \{snapPath} (\{joinWith ", " ds})"
 
 -- The DIFFERING sections that carry diagnostic prose — either in the FRESH render (the

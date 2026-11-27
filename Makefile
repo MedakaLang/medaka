@@ -206,6 +206,7 @@ inlang-support-scc-test:
 
 inlang-support-util-test:
 	./medaka test compiler/support/util_test.mdk
+	./medaka test compiler/support/cli_targets_test.mdk
 
 inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk

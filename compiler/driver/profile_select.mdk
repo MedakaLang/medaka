@@ -3,6 +3,7 @@
 -- the entry, then none.  Every verb that typechecks selects through here, and
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
+import support.cli_targets.{hostText}
 import toml.{parse as parseToml}
 import support.manifest.{targetProfile, statesTargetSection}
 import support.path.{dirOf}
@@ -27,7 +28,7 @@ manifestProfileOf entry = match manifestPathOf entry
   None => Ok None
   Some path =>
     let read = do
-      text <- readFile path
+      text <- mapErr hostText (readFile path)
       match parseToml text
         Err e =>
           if statesTargetSection text then
