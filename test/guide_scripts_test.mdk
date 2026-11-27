@@ -395,8 +395,8 @@ jsonWideOut kind = match kind
   "longline" => "line: [\"ok\"]\n"
   _ => "objects: ok\n"
 
--- (kind, size): each is past the size at which the interpreter's call-depth
--- limit stopped `json` when it recursed per element.
+-- (kind, size): each size is far past 25,000, the interpreter's call depth, so
+-- a json loop that took one frame per element would overflow here.
 jsonWide : List (String, Int)
 jsonWide = [
   ("objects", 100000),
