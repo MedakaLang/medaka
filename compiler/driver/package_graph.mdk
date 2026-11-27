@@ -663,15 +663,17 @@ quoteOf k =
 
 -- What the dependency line of [key] holding [value] names.  A value holding a
 -- control character names nothing: the system reads a path up to its first
--- NUL, and a newline would print as a line of its own.
+-- NUL, and a newline would print as a line of its own.  That fault comes
+-- before the key's, since the key's wording (`QuotedName`) prints the value.
 sourceOf : String -> TomlValue -> DepSource
-sourceOf key value = match (keyFault key, value)
-  (Some fault, _) => BadSource fault
-  (None, TString s) => match (controlIn s, Str.stripPrefix "git+" s)
-    (Some code, _) => BadSource (ControlChar code)
-    (None, None) => PathSource
-    (None, Some rest) => gitSourceOf rest
-  (None, _) => BadSource (NotAString None)
+sourceOf key value = match (value, keyFault key)
+  (TString s, fault) => match (controlIn s, fault, Str.stripPrefix "git+" s)
+    (Some code, _, _) => BadSource (ControlChar code)
+    (None, Some f, _) => BadSource f
+    (None, None, None) => PathSource
+    (None, None, Some rest) => gitSourceOf rest
+  (_, Some f) => BadSource f
+  (_, None) => BadSource (NotAString None)
 
 -- Why [key], as the reader returns it, is no dependency name, if it is not:
 -- it is quoted, has a dot, or is otherwise not a name (`isName`).

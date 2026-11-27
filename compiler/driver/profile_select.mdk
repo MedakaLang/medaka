@@ -4,9 +4,9 @@
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
 import support.path.{hostText, dirOf, canonicalOrSelf}
-import support.manifest.{targetProfile, readManifestText}
+import support.manifest.{controlIn, targetProfile, readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
-import driver.loader.{findProjectRoot}
+import driver.loader.{findProjectRoot, codePointText}
 
 -- The `medaka.toml` of the project holding `entry`.  The walk-up starts from
 -- the entry's absolute directory: a relative entry's directory is `.`, whose
@@ -27,8 +27,19 @@ manifestProfileOf entry = match manifestPathOf entry
   Some path =>
     let read = do
       text <- mapErr hostText (readFile path)
-      targetProfile (readManifestText text)
+      profile <- targetProfile (readManifestText text)
+      nameWithoutControl profile
     mapErr (why => "cannot read `[target]` in \{path}: \{why}") read
+
+-- A profile is a name, and `unknown target` would print one holding a newline
+-- as a line of its own.
+nameWithoutControl : Option String -> Result String (Option String)
+nameWithoutControl None = Ok None
+nameWithoutControl (Some name) = match controlIn name
+  Some code =>
+    Err
+      "`profile` holds a control character (\{codePointText code}), which a name cannot hold; write the profile name without the escape"
+  None => Ok (Some name)
 
 -- The profile for `entry`: `flagValue` (`--target`) over the manifest.  A name
 -- the profile table does not know is an `Err`.

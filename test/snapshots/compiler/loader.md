@@ -1,5 +1,5 @@
 # META
-source_lines=2610
+source_lines=2611
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -697,6 +697,7 @@ controlCharText key code =
   "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
 
 -- A code point below U+0100 as `U+` and four uppercase hex digits.
+export
 codePointText : Int -> String
 codePointText code = "U+00\{Str.toUpper (escOneHex2 code)}"
 
@@ -2754,7 +2755,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "renamedValue" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "BadSource" (PCon "TableHeader")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "OtherSpelling")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "ControlChar" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))
 (DTypeSig false "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "controlCharText" ((PVar "key") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold; write the path without the escape"))))
-(DTypeSig false "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
+(DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "Str.toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig false "sourceText" (TyFun (TyCon "DepLine") (TyCon "String")))
 (DFunDef false "sourceText" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "PathSource") () (EFieldAccess (EVar "l") "dlRoot")) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))
@@ -3253,7 +3254,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "renamedValue" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "BadSource" (PCon "TableHeader")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "OtherSpelling")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "ControlChar" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))
 (DTypeSig false "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "controlCharText" ((PVar "key") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold; write the path without the escape"))))
-(DTypeSig false "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
+(DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "Str.toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig false "sourceText" (TyFun (TyCon "DepLine") (TyCon "String")))
 (DFunDef false "sourceText" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "PathSource") () (EFieldAccess (EVar "l") "dlRoot")) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))

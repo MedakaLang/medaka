@@ -1,5 +1,5 @@
 # META
-source_lines=1725
+source_lines=1727
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -667,15 +667,17 @@ quoteOf k =
 
 -- What the dependency line of [key] holding [value] names.  A value holding a
 -- control character names nothing: the system reads a path up to its first
--- NUL, and a newline would print as a line of its own.
+-- NUL, and a newline would print as a line of its own.  That fault comes
+-- before the key's, since the key's wording (`QuotedName`) prints the value.
 sourceOf : String -> TomlValue -> DepSource
-sourceOf key value = match (keyFault key, value)
-  (Some fault, _) => BadSource fault
-  (None, TString s) => match (controlIn s, Str.stripPrefix "git+" s)
-    (Some code, _) => BadSource (ControlChar code)
-    (None, None) => PathSource
-    (None, Some rest) => gitSourceOf rest
-  (None, _) => BadSource (NotAString None)
+sourceOf key value = match (value, keyFault key)
+  (TString s, fault) => match (controlIn s, fault, Str.stripPrefix "git+" s)
+    (Some code, _, _) => BadSource (ControlChar code)
+    (None, Some f, _) => BadSource f
+    (None, None, None) => PathSource
+    (None, None, Some rest) => gitSourceOf rest
+  (_, Some f) => BadSource f
+  (_, None) => BadSource (NotAString None)
 
 -- Why [key], as the reader returns it, is no dependency name, if it is not:
 -- it is quoted, has a dot, or is otherwise not a name (`isName`).
@@ -1867,7 +1869,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "quoteOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "quoteOf" ((PVar "k")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "k"))) (DoLet false false (PVar "first") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "k"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "||" (EBinOp "==" (EVar "first") (ELit (LString "\""))) (EBinOp "==" (EVar "first") (ELit (LString "'"))))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "k")) (EVar "first"))) (EApp (EVar "Some") (EVar "first")) (EVar "None")))))
 (DTypeSig false "sourceOf" (TyFun (TyCon "String") (TyFun (TyCon "TomlValue") (TyCon "DepSource"))))
-(DFunDef false "sourceOf" ((PVar "key") (PVar "value")) (EMatch (ETuple (EApp (EVar "keyFault") (EVar "key")) (EVar "value")) (arm (PTuple (PCon "Some" (PVar "fault")) PWild) () (EApp (EVar "BadSource") (EVar "fault"))) (arm (PTuple (PCon "None") (PCon "TString" (PVar "s"))) () (EMatch (ETuple (EApp (EVar "controlIn") (EVar "s")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "git+"))) (EVar "s"))) (arm (PTuple (PCon "Some" (PVar "code")) PWild) () (EApp (EVar "BadSource") (EApp (EVar "ControlChar") (EVar "code")))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "PathSource")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "rest"))) () (EApp (EVar "gitSourceOf") (EVar "rest"))))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "BadSource") (EApp (EVar "NotAString") (EVar "None"))))))
+(DFunDef false "sourceOf" ((PVar "key") (PVar "value")) (EMatch (ETuple (EVar "value") (EApp (EVar "keyFault") (EVar "key"))) (arm (PTuple (PCon "TString" (PVar "s")) (PVar "fault")) () (EMatch (ETuple (EApp (EVar "controlIn") (EVar "s")) (EVar "fault") (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "git+"))) (EVar "s"))) (arm (PTuple (PCon "Some" (PVar "code")) PWild PWild) () (EApp (EVar "BadSource") (EApp (EVar "ControlChar") (EVar "code")))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "f")) PWild) () (EApp (EVar "BadSource") (EVar "f"))) (arm (PTuple (PCon "None") (PCon "None") (PCon "None")) () (EVar "PathSource")) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" (PVar "rest"))) () (EApp (EVar "gitSourceOf") (EVar "rest"))))) (arm (PTuple PWild (PCon "Some" (PVar "f"))) () (EApp (EVar "BadSource") (EVar "f"))) (arm (PTuple PWild (PCon "None")) () (EApp (EVar "BadSource") (EApp (EVar "NotAString") (EVar "None"))))))
 (DTypeSig false "keyFault" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "FormFault"))))
 (DFunDef false "keyFault" ((PVar "key")) (EIf (EApp (EVar "isSome") (EApp (EVar "quoteOf") (EVar "key"))) (EApp (EVar "Some") (EApp (EVar "QuotedName") (EVar "key"))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "key")) (EApp (EVar "Some") (EVar "DottedName")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EApp (EVar "Some") (EVar "NotAName")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "isName" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2222,7 +2224,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "quoteOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "quoteOf" ((PVar "k")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "k"))) (DoLet false false (PVar "first") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "k"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "||" (EBinOp "==" (EVar "first") (ELit (LString "\""))) (EBinOp "==" (EVar "first") (ELit (LString "'"))))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "k")) (EVar "first"))) (EApp (EVar "Some") (EVar "first")) (EVar "None")))))
 (DTypeSig false "sourceOf" (TyFun (TyCon "String") (TyFun (TyCon "TomlValue") (TyCon "DepSource"))))
-(DFunDef false "sourceOf" ((PVar "key") (PVar "value")) (EMatch (ETuple (EApp (EVar "keyFault") (EVar "key")) (EVar "value")) (arm (PTuple (PCon "Some" (PVar "fault")) PWild) () (EApp (EVar "BadSource") (EVar "fault"))) (arm (PTuple (PCon "None") (PCon "TString" (PVar "s"))) () (EMatch (ETuple (EApp (EVar "controlIn") (EVar "s")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "git+"))) (EVar "s"))) (arm (PTuple (PCon "Some" (PVar "code")) PWild) () (EApp (EVar "BadSource") (EApp (EVar "ControlChar") (EVar "code")))) (arm (PTuple (PCon "None") (PCon "None")) () (EVar "PathSource")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "rest"))) () (EApp (EVar "gitSourceOf") (EVar "rest"))))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "BadSource") (EApp (EVar "NotAString") (EVar "None"))))))
+(DFunDef false "sourceOf" ((PVar "key") (PVar "value")) (EMatch (ETuple (EVar "value") (EApp (EVar "keyFault") (EVar "key"))) (arm (PTuple (PCon "TString" (PVar "s")) (PVar "fault")) () (EMatch (ETuple (EApp (EVar "controlIn") (EVar "s")) (EVar "fault") (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "git+"))) (EVar "s"))) (arm (PTuple (PCon "Some" (PVar "code")) PWild PWild) () (EApp (EVar "BadSource") (EApp (EVar "ControlChar") (EVar "code")))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "f")) PWild) () (EApp (EVar "BadSource") (EVar "f"))) (arm (PTuple (PCon "None") (PCon "None") (PCon "None")) () (EVar "PathSource")) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" (PVar "rest"))) () (EApp (EVar "gitSourceOf") (EVar "rest"))))) (arm (PTuple PWild (PCon "Some" (PVar "f"))) () (EApp (EVar "BadSource") (EVar "f"))) (arm (PTuple PWild (PCon "None")) () (EApp (EVar "BadSource") (EApp (EVar "NotAString") (EVar "None"))))))
 (DTypeSig false "keyFault" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "FormFault"))))
 (DFunDef false "keyFault" ((PVar "key")) (EIf (EApp (EVar "isSome") (EApp (EVar "quoteOf") (EVar "key"))) (EApp (EVar "Some") (EApp (EVar "QuotedName") (EVar "key"))) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "key")) (EApp (EVar "Some") (EVar "DottedName")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EApp (EVar "Some") (EVar "NotAName")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "isName" (TyFun (TyCon "String") (TyCon "Bool")))

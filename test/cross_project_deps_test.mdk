@@ -2389,6 +2389,36 @@ test "forms: a control character in a path nothing imports is a fault at its lin
       (json5ControlChar "U+0000"),
   ]
 
+-- The key's own fault, `QuotedName`, prints the value, so a value holding a
+-- control character is the fault of its line whatever the key is.
+test "forms: a control character in the value of a quoted dependency name is the fault" = expectAll
+  [
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\n\"json5\" = \"../x\\u000A./medaka.toml:1: fake\"\n"
+      4
+      (json5ControlChar "U+000A"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\n'json5' = \"../x\\u000A./medaka.toml:1: fake\"\n"
+      4
+      (json5ControlChar "U+000A"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\n\"json5\" = \"../x\\u0000y\"\n"
+      4
+      (json5ControlChar "U+0000"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\n'json5' = \"../x\\u0000y\"\n"
+      4
+      (json5ControlChar "U+0000"),
+    formRejected
+      "[dependencies]\n\"json5\" = \"../x\\u000Ay\"\n"
+      5
+      (json5ControlChar "U+000A"),
+    formRejected
+      "[dependencies]\n'json5' = \"../x\\u0000y\"\n"
+      5
+      (json5ControlChar "U+0000"),
+  ]
+
 -- An opener in the section is worded as the section's other values are, and
 -- says that the reading stops there.
 test "forms: a dependency value that opens a multi-line string ends the reading" =
@@ -2595,6 +2625,10 @@ docForms = [
       """,
   ),
   ("target-no-profile", docForm "[target]\nprofil = \"wasmgc/node\"\n"),
+  (
+    "target-control-char",
+    docForm "[target]\nprofile = \"nope\\u000Aforged: line\"\n",
+  ),
 ]
 
 -- The lines of [ls] after the heading [heading], up to the next heading of
