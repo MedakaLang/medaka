@@ -1,5 +1,5 @@
 # META
-source_lines=2612
+source_lines=2615
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -533,7 +533,6 @@ export impl Semigroup (Option a) requires Semigroup a where
   append x None = x
   append (Some x) (Some y) = Some (append x y)
 
--- | The empty option is `None`.
 export impl Monoid (Option a) requires Semigroup a where
   empty = None
 
@@ -1755,8 +1754,9 @@ export impl Traversable (Result e) where
     Err e => pure (Err e)
     Ok x => map Ok (f x)
 
--- | Runs the action on each element in index order; the first failure is the result.
 -- Single clause, as for `Traversable List` above.
+-- | Runs the action on each element in index order; the first failure is the
+-- result.
 export impl Traversable Array where
   traverse f arr = map arrayFromList (traverse f (toList arr))
 
@@ -2268,14 +2268,15 @@ export impl Arbitrary (Option a) requires Arbitrary a where
   shrink (Some _) = [None]
   shrink None = []
 
--- | Half the draws are `Err`. Each side shrinks through its own instance.
+-- | Half the draws are `Err`.
 export impl Arbitrary (Result e a) requires Arbitrary e, Arbitrary a where
   arbitrary () =
     if randomInt 0 1 == 0 then Err (arbitrary ()) else Ok (arbitrary ())
   shrink (Ok x) = map Ok (shrink x)
   shrink (Err e) = map Err (shrink e)
 
--- | Components are drawn left to right. Shrinks one component at a time, leftmost first.
+-- | Components are drawn left to right. Shrinks one component at a time,
+-- leftmost first.
 export impl Arbitrary (a, b) requires Arbitrary a, Arbitrary b where
   arbitrary () =
     let x1 = arbitrary ()
@@ -2324,7 +2325,9 @@ export impl Arbitrary (a, b, c, d, e) requires Arbitrary a, Arbitrary b, Arbitra
 
 -- | A random array of up to ten elements drawn from the element's instance.
 export impl Arbitrary (Array a) requires Arbitrary a where
-  arbitrary () = arrayFromList (arbitraryList arbitrary 10)
+  arbitrary () =
+    let xs = arbitraryList arbitrary 10
+    arrayFromList xs
 
 -- # Generic representation
 

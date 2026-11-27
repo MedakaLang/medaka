@@ -313,11 +313,17 @@ countedAll limit xs =
   let r = all (x => (calls := !calls + 1) |> (u => x < limit)) xs
   (r, !calls)
 
-countedFind : Foldable t => Int -> t Int -> (Option Int, Int)
-countedFind target xs =
+countedFindWith : ((Int -> Bool) -> t Int -> Option Int) ->
+  Int ->
+  t Int ->
+  (Option Int, Int)
+countedFindWith searcher target xs =
   let calls = Ref 0
-  let r = find (x => (calls := !calls + 1) |> (u => x == target)) xs
+  let r = searcher (x => (calls := !calls + 1) |> (u => x == target)) xs
   (r, !calls)
+
+countedFind : Foldable t => Int -> t Int -> (Option Int, Int)
+countedFind target xs = countedFindWith find target xs
 
 tenList : List Int
 tenList = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
@@ -356,10 +362,7 @@ test "find returns the first of several matches" =
   expectEqual (Some 4) (find (> 3) [1, 4, 9])
 
 countedArrayFind : Int -> Array Int -> (Option Int, Int)
-countedArrayFind target xs =
-  let calls = Ref 0
-  let r = A.find (x => (calls := !calls + 1) |> (u => x == target)) xs
-  (r, !calls)
+countedArrayFind target xs = countedFindWith A.find target xs
 
 test "array find returns the first hit and stops there" =
   expectEqual
