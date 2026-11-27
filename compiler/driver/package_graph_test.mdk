@@ -34,12 +34,14 @@ import driver.package_graph.{
   gitCacheEntry,
   guessesName,
   lastDepsHeader,
+  packageAbove,
   packageGraphOf,
   packageNameOf,
   parentSpelling,
   resolveImport,
   rootName,
   rootOverrides,
+  rootPackageDir,
   setDependencyLine,
   shadowedBy,
 }
@@ -564,6 +566,31 @@ test "a context records the canonical directory of each root it names" = withScr
             (resolveImport ctx "d.m"),
         ),
       ])
+
+-- The walk up from a canonical directory stops at the top of the filesystem
+-- and at a relative spelling, where `dirOf` goes no higher.
+test "the walk up to a package root ends at a relative spelling" =
+  expectEqual
+    [None, None, None]
+    [
+      packageAbove (declaredContext [] ["stdlib"]) "",
+      packageAbove (declaredContext [] ["stdlib"]) "/",
+      packageAbove (declaredContext [] ["stdlib"]) ".",
+    ]
+
+-- The root package's directory is the entry's package root, canonically,
+-- whichever root the entry file is spelled under.
+test "the graph names the root package's canonical directory" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [("real/medaka.toml", ""), ("real/main.mdk", "")],
+      linkAt dir "lnk" "real",
+    ]
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => match packageGraphOf "\{dir}/lnk/main.mdk" ["\{dir}/lnk", "stdlib"]
+        Err _ => Fail "a rejected tree" "a graph" "none"
+        Ok g => expectEqual (canonicalOrSelf "\{dir}/real") (rootPackageDir g))
 
 -- ── names that shadow a top-level entry ──────────────────────────────────────
 

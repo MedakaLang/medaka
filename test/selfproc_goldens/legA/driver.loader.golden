@@ -54,7 +54,7 @@ isImportSegment : String -> Bool
 isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
 joinSlash : List String -> String
-keyAccepted : Option String -> String -> String -> String -> <IO> Bool
+keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool
 lastOr : a -> List a -> a
 lineRef : DepLine -> String
 lineValueIsTrue : String -> Bool

@@ -1156,6 +1156,217 @@ test "extent: a nested package with the importer's own name is a different packa
         "inner-x",
     ]))
 
+-- `app` declares `d = "../d"` and has a directory `foo`, which an import of
+-- `foo` in `d` could mean; `d` holds the package `foo`, imported as `foo.y`
+-- by `d/api.mdk`.  The key `foo` is no key a manifest accepts there (the root
+-- package's directory shadows it), so the importer chooses the key.
+test "extent: a package nested in a dependency, named like a directory of the root package, is declared under a key of the importer's choice" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import d.api as A
+
+            main = println A.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/app/foo" [("z.mdk", "export\nzv : Int\nzv = 1\n")]
+        _ <- putFiles "\{dir}/d" [
+          ("medaka.toml", "[package]\nname = \"d\"\n"),
+          (
+            "api.mdk",
+            """
+            import foo.y as Y
+
+            export
+            val : String
+            val = Y.val
+            """,
+          ),
+        ]
+        putFiles "\{dir}/d/foo" [
+          ("medaka.toml", "[package]\nname = \"foo\"\n"),
+          (
+            "y.mdk",
+            """
+            export
+            val : String
+            val = "FOO-y"
+            """,
+          ),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let importer = "\{dir}/app/../d/api.mdk"
+        expectAll [
+          rejectedWith
+            []
+            importer
+            entry
+            "import `foo.y` in \{importer}: \{dir}/app/../d/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/foo), not to `d`. Declare it under a key of your choice: `<key> = \"./foo\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
+          appliedRuns
+            dir
+            [
+              (
+                "d/medaka.toml",
+                "[package]\nname = \"d\"\n\n[dependencies]\nfooPkg = \"./foo\"\n",
+              ),
+              (
+                "d/api.mdk",
+                """
+                import fooPkg.y as Y
+
+                export
+                val : String
+                val = Y.val
+                """,
+              ),
+            ]
+            "app/main.mdk"
+            "FOO-y",
+        ]))
+
+-- The importer's manifest declares `foo` for another directory, `other`; the
+-- nested package `sub/foo` is named `foo`.  A second line for `foo` would be
+-- declared twice, so the importer chooses the key.  Here the importer is
+-- `app/main.mdk`, in the root package.
+test "extent: a nested package named like a key the root's manifest declares is declared under a key of the importer's choice" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nfoo = \"../other\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import sub.foo.y as Y
+
+            main = println Y.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/other" [
+          ("medaka.toml", "[package]\nname = \"other\"\n"),
+          ("y.mdk", "export\nval : String\nval = \"OTHER-y\"\n"),
+        ]
+        putFiles "\{dir}/app/sub/foo" [
+          ("medaka.toml", "[package]\nname = \"foo\"\n"),
+          ("y.mdk", "export\nval : String\nval = \"FOO-y\"\n"),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        expectAll [
+          rejectedWith
+            []
+            entry
+            entry
+            "import `sub.foo.y` in \{entry}: \{dir}/app/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/sub/foo), not to `app`. Declare it under a key of your choice: `<key> = \"./sub/foo\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.y`.",
+          appliedRuns
+            dir
+            [
+              (
+                "app/medaka.toml",
+                "[package]\nname = \"app\"\n\n[dependencies]\nfoo = \"../other\"\nfooPkg = \"./sub/foo\"\n",
+              ),
+              (
+                "app/main.mdk",
+                """
+                import fooPkg.y as Y
+
+                main = println Y.val
+                """,
+              ),
+            ]
+            "app/main.mdk"
+            "FOO-y",
+        ]))
+
+-- The same, with the importer `d/api.mdk` in a dependency `d` that declares
+-- `foo = "./other"`.
+test "extent: a nested package named like a key a dependency's manifest declares is declared under a key of the importer's choice" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import d.api as A
+
+            main = println A.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/d" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"d\"\n\n[dependencies]\nfoo = \"./other\"\n",
+          ),
+          (
+            "api.mdk",
+            """
+            import sub.foo.y as Y
+
+            export
+            val : String
+            val = Y.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/d/other" [
+          ("medaka.toml", "[package]\nname = \"other\"\n"),
+          ("y.mdk", "export\nval : String\nval = \"OTHER-y\"\n"),
+        ]
+        putFiles "\{dir}/d/sub/foo" [
+          ("medaka.toml", "[package]\nname = \"foo\"\n"),
+          ("y.mdk", "export\nval : String\nval = \"FOO-y\"\n"),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let importer = "\{dir}/app/../d/api.mdk"
+        expectAll [
+          rejectedWith
+            []
+            importer
+            entry
+            "import `sub.foo.y` in \{importer}: \{dir}/app/../d/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/sub/foo), not to `d`. Declare it under a key of your choice: `<key> = \"./sub/foo\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
+          appliedRuns
+            dir
+            [
+              (
+                "d/medaka.toml",
+                "[package]\nname = \"d\"\n\n[dependencies]\nfoo = \"./other\"\nfooPkg = \"./sub/foo\"\n",
+              ),
+              (
+                "d/api.mdk",
+                """
+                import fooPkg.y as Y
+
+                export
+                val : String
+                val = Y.val
+                """,
+              ),
+            ]
+            "app/main.mdk"
+            "FOO-y",
+        ]))
+
 -- `app` declares its parent `outer`, which holds `app`; `outer.app.helper` is
 -- a file of `app` itself.
 test "extent: the importer's own package reached through a dependency on its parent is its own" = withScratchDir

@@ -1049,9 +1049,11 @@ packageRootAt roots dir c = omHasKey c roots || fileExists (manifestPath dir)
 -- canonical roots; `pgPackages` maps each other package's canonical directory to
 -- its declared names; `pgCanon` the canonical spelling of every root the graph
 -- hands out; `pgPackageRoots` the canonical roots of every package of the load
--- but the entry's: each dependency's and the stdlib's.
+-- but the entry's: each dependency's and the stdlib's; `pgRootCanon` the
+-- canonical directory of the root package.
 export data PackageGraph = PackageGraph {
   pgRoots : List String,
+  pgRootCanon : String,
   pgStdlib : Option String,
   pgStdlibCanon : Option String,
   pgEntryCanon : OrdMap Unit,
@@ -1277,6 +1279,7 @@ graphOf facts choice order =
     map (s => optionOr s (omLookup s facts.fCanon)) facts.fStdlib
   PackageGraph {
     pgRoots = facts.fRoots,
+    pgRootCanon = facts.fRootCanon,
     pgStdlib = facts.fStdlib,
     pgStdlibCanon = stdlibCanon,
     pgPackageRoots = omFromNames (others ++ toList stdlibCanon) omEmpty,
@@ -1346,6 +1349,12 @@ overrideOf facts choice c lf = match omLookup lf.lfLine.dlName choice
 export
 rootName : PackageGraph -> String -> Option String
 rootName g root = omLookup (canonOf g root) g.pgRootNames
+
+-- The canonical directory of the root package, whose top-level names an import
+-- of any package of the load may mean (`shadowedBy`).
+export
+rootPackageDir : PackageGraph -> String
+rootPackageDir g = g.pgRootCanon
 
 -- The requirements the entry manifest replaced: each package's line, then the
 -- entry manifest's line that holds instead.
@@ -1542,7 +1551,7 @@ linkedPackage ctx root segs path =
 -- of the entry's package, or a package root (`packageRootAt`).
 packageAbove : PackageCtx -> String -> <IO> Option String
 packageAbove ctx dir =
-  if dir == "" || dir == "/" then
+  if dir == "" || dir == "/" || dir == "." then
     None
   else if omHasKey dir ctx.pcEntry || packageRootAt ctx.pcBounds dir dir then
     Some dir
