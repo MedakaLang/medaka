@@ -2192,7 +2192,15 @@ test "forms: a byte order mark before the section header is skipped" =
 -- Keys of the package section that are called `dependencies` declare nothing.
 test "forms: a package key named dependencies is not a spelling of the dependencies" =
   formRuns
-    "[package]\nname = \"app\"\ndependencies = \"x\"\n\"dependencies\" = \"y\"\n\n[dependencies]\njson5 = \"../json5\"\n"
+    """
+    [package]
+    name = "app"
+    dependencies = "x"
+    "dependencies" = "y"
+
+    [dependencies]
+    json5 = "../json5"
+    """
 
 -- A line with no key, or with no `=`, names nothing, so only its form is
 -- faulted: the directory `<dir>/` that an empty name would "shadow" is not said.
@@ -2303,7 +2311,13 @@ formRuns manifest = withScratchDir (dir => needs (formProjectOf
 
 test "forms: a comment after a dependency value is not part of it" =
   formRuns
-    "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"../json5\" # c\n"
+    """
+    [package]
+    name = "app"
+
+    [dependencies]
+    json5 = "../json5" # c
+    """
 
 test "forms: an escape in a dependency path is decoded, and resolves" =
   formRuns
@@ -2385,15 +2399,34 @@ test "forms: a dependency value that opens a multi-line string ends the reading"
 
 test "forms: a dependencies header with a trailing comment is the section" =
   formRuns
-    "[package]\nname = \"app\"\n\n[dependencies] # note\njson5 = \"../json5\"\n"
+    """
+    [package]
+    name = "app"
+
+    [dependencies] # note
+    json5 = "../json5"
+    """
 
 test "forms: a package header with spaces inside its brackets is the section" =
   formRuns
-    "[ package ]\nname = \"app\"\n\n[dependencies]\njson5 = \"../json5\"\n"
+    """
+    [ package ]
+    name = "app"
+
+    [dependencies]
+    json5 = "../json5"
+    """
 
 test "forms: a comment after a package value is not part of it" =
   formRuns
-    "[package]\nname = \"app\"\ndescription = \"x\" # c\n\n[dependencies]\njson5 = \"../json5\"\n"
+    """
+    [package]
+    name = "app"
+    description = "x" # c
+
+    [dependencies]
+    json5 = "../json5"
+    """
 
 -- # reader: one probe tree per manifest form (`test/cross_project_fixtures/reader/`)
 --
@@ -2481,6 +2514,38 @@ test "reader: a header with a trailing comment is read" =
 test "reader: a spaced [ lint ] header is read and accepts the file" =
   acceptedAt (readerEntry "spaced-lint") "ok"
 
+-- `check` and `run` do not read `site-root` or `[foreign-libraries]`: `build`
+-- alone reads them, so a value it cannot read is refused there and accepted
+-- on the other two verbs. `build` says `cannot read `[what]` in <the probe's
+-- manifest>: [said]`, and each of [also] besides.
+buildOnlyRefused : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+buildOnlyRefused probe what said also =
+  let entry = readerEntry probe
+  let manifest = "\{readerDir ()}/\{probe}/app/medaka.toml"
+  let wrapped = "cannot read `\{what}` in \{manifest}: \{said}"
+  expectAll [
+    labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
+    labelFail "run" (runPrints [] entry "ok"),
+    rejectsOn [] (wrapped :: also) entry "build",
+  ]
+
+test "reader: an integer site-root is refused by build and not read by check or run" = buildOnlyRefused
+  "site-root-int"
+  "site-root"
+  "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
+  ["error: emitter failed compiling"]
+
+test "reader: an integer foreign-library value is refused by build and not read by check or run" =
+  buildOnlyRefused
+    "ffi-int"
+    "[foreign-libraries]"
+    "`m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none"
+    []
+
 -- # docs: the messages `docs/spec/MANIFEST.md` quotes
 --
 -- Each bare fenced block under "Unknown content" and "What the reader
@@ -2494,7 +2559,11 @@ test "reader: a spaced [ lint ] header is read and accepts the file" =
 
 -- The text of the manifest of a `forms/` tree: [section] below a `[package]`.
 docForm : String -> String
-docForm section = "[package]\nname = \"app\"\n\n" ++ section
+docForm section = """
+  [package]
+  name = "app"
+
+  """ ++ section
 
 -- The manifests the page's `forms/<name>` comments name, by name.
 docForms : List (String, String)
@@ -2509,9 +2578,22 @@ docForms = [
   ),
   (
     "top-level",
-    "dependencies.json5 = \"../json5\"\n\n[package]\nname = \"app\"\n",
+    """
+    dependencies.json5 = "../json5"
+
+    [package]
+    name = "app"
+    """,
   ),
-  ("array-opener", docForm "[package]\nmembers = [\n  \"a\",\n]\n"),
+  (
+    "array-opener",
+    docForm """
+      [package]
+      members = [
+        "a",
+      ]
+      """,
+  ),
   ("target-no-profile", docForm "[target]\nprofil = \"wasmgc/node\"\n"),
 ]
 

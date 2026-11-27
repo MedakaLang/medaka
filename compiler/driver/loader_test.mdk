@@ -228,7 +228,10 @@ test "allow-internal is granted by the boolean true and by nothing else" = expec
       False,
     allowRow
       "the first occurrence decides: a string first"
-      "allow-internal = \"yes\"\n[package]\nallow-internal = true"
+      """
+      allow-internal = "yes"
+      [package]
+      allow-internal = true"""
       False,
     allowRow
       "a dependency named allow-internal is no opt-in"
@@ -328,7 +331,10 @@ test "lint internal is read in [lint] only, from the boolean true" = expectEach
     lintRow "a line the reader refuses" "[lint]\ninternal = yes" False,
     lintRow
       "the first occurrence decides"
-      "[lint]\ninternal = false\ninternal = true"
+      """
+      [lint]
+      internal = false
+      internal = true"""
       False,
     lintRow
       "a key after a multi-line string is not read"
@@ -336,7 +342,10 @@ test "lint internal is read in [lint] only, from the boolean true" = expectEach
       False,
     lintRow
       "the first occurrence decides: a refused line first"
-      "[lint]\ninternal = True\ninternal = true"
+      """
+      [lint]
+      internal = True
+      internal = true"""
       False,
   ]
 
@@ -360,7 +369,12 @@ test "foreign libraries are the string keys of [foreign-libraries]" = expectEach
       "a directory is joined to the root",
       expectEqual
         (Ok [("m", ""), ("mylib", "r/vendor/lib")])
-        (libsOf "[foreign-libraries]\nm = \"\" # libm\nmylib = \"vendor/lib\""),
+        (libsOf
+          """
+          [foreign-libraries]
+          m = "" # libm
+          mylib = "vendor/lib"
+          """),
     ),
     (
       "an absolute directory is kept",
@@ -372,13 +386,23 @@ test "foreign libraries are the string keys of [foreign-libraries]" = expectEach
       "a line the reader refuses is no library, the rest are read",
       expectEqual
         (Ok [("k", "r/x")])
-        (libsOf "[foreign-libraries]\nbare = # none\nm = vendor\nk = \"x\""),
+        (libsOf """
+          [foreign-libraries]
+          bare = # none
+          m = vendor
+          k = "x"
+          """),
     ),
     (
       "the section ends at the next header",
       expectEqual
         (Ok [("m", "")])
-        (libsOf "[foreign-libraries]\nm = \"\"\n[package]\nn = \"x\""),
+        (libsOf """
+          [foreign-libraries]
+          m = ""
+          [package]
+          n = "x"
+          """),
     ),
     (
       "a table below it is another section",
