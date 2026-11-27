@@ -79,7 +79,22 @@ partitionNativeBindings moduleName facts binds names = start ()
 -- program's own has that name.
 export
 linkedNativeSelections : LinkedRows -> CProgram -> List NativeSelection
-linkedNativeSelections rows (CProgram binds _ _ impls _ _) =
+linkedNativeSelections rows program =
+  let named = Elems.fromList (foreignNames program)
+  flatMap
+    ((row : LinkedBinding) =>
+      if Elems.has row.lbName named then
+        [NativeSelection row.lbName row.lbOwner row.lbArity]
+      else
+        [])
+    rows.linkedBindings
+
+-- Each name the program's bindings or impl entries mention that none of its
+-- own bindings has, once: the functions, values, constructors and instance
+-- keys it takes from outside, and its locals.
+export
+foreignNames : CProgram -> List String
+foreignNames (CProgram binds _ _ impls _ _) =
   let own = Elems.fromList (map ((CBind name _ _ _) => name) binds)
   let named =
     Elems.fromList
@@ -89,13 +104,7 @@ linkedNativeSelections rows (CProgram binds _ _ impls _ _) =
             let (pats, body) = entryParts entry
             clausesRefs [CClause pats body])
           impls)
-  flatMap
-    ((row : LinkedBinding) =>
-      if Elems.has row.lbName named && not (Elems.has row.lbName own) then
-        [NativeSelection row.lbName row.lbOwner row.lbArity]
-      else
-        [])
-    rows.linkedBindings
+  filter (name => not (Elems.has name own)) (toList named)
 
 -- What the object keeps of [program] once the library bodies that never run in
 -- bytecode are dropped: each binding of [linked] (called through the package's
@@ -305,6 +314,9 @@ libraryCopy libs facts name = match originOf facts name
       None
   _ => None
 
+-- Whether [name] begins with a digit, as only a binding the compiler made
+-- (a driver pin, a synthesized wrapper) can.
+export
 startsWithDigit : String -> Bool
 startsWithDigit name =
   let chars = S.toChars name
