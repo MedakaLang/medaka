@@ -21,9 +21,10 @@ import list.{filter, drop, take, sort, indexed, zip}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omKeys, omLookup}
 import types.module_interface.{
   ModuleInterface(..), FrozenExport(..), ModuleKey(..), FileKey(..),
-  fileKeyText, fileKeyDigest, fileKeysOf, applyModuleInterface,
-  applyModuleTrees, currentModuleInterfaces, retainModuleInterfaces
+  fileKeyText, fileKeysOf, applyModuleInterface, applyModuleTrees,
+  currentModuleInterfaces, retainModuleInterfaces
 }
+import types.interface_frame.{sha256Hex}
 import types.module_interface_test_support.{
   bareDrive, chainDrive, entrySrc, keyedDrive, leafSrc, midSrc, render,
   renderRow, stepKeys
@@ -1313,7 +1314,10 @@ fkDigestsWith : Int ->
   List (String, String, List String) ->
   List String
 fkDigestsWith format prelude compiler mods =
-  map fileKeyDigest (fileKeysOf format prelude compiler mods)
+  map keyDigest (fileKeysOf sha256Hex format prelude compiler mods)
+
+keyDigest : FileKey -> String
+keyDigest k = sha256Hex (fileKeyText k)
 
 fkDigests : List (String, String, List String) -> List String
 fkDigests = fkDigestsWith 7 ["p-core", "p-runtime"] "cc-1"
@@ -1387,9 +1391,16 @@ test "a prelude digest, the compiler identity or the format version changes ever
 
 -- `fileKeysOf` takes ids and texts and no path, so none can reach a key.
 test "two modules with equal id, source and import digests have equal file keys" =
-  let one = fileKeysOf 7 ["p"] "cc" [("fk_a", "a", []), ("fk_b", "b", ["fk_a"])]
+  let one =
+    fileKeysOf
+      sha256Hex
+      7
+      ["p"]
+      "cc"
+      [("fk_a", "a", []), ("fk_b", "b", ["fk_a"])]
   let two =
     fileKeysOf
+      sha256Hex
       7
       ["p"]
       "cc"
@@ -1401,7 +1412,7 @@ test "two modules with equal id, source and import digests have equal file keys"
     ),
     (
       "the digests",
-      expectEqual (map fileKeyDigest one) (map fileKeyDigest (drop 1 two)),
+      expectEqual (map keyDigest one) (map keyDigest (drop 1 two)),
     ),
   ]
 
@@ -1427,5 +1438,33 @@ test "a file key's text tells apart two keys whose fields differ only where a bo
       expectNotEqual
         (fileKeyText (key ("1:a", "")))
         (fileKeyText (key ("1", "a:"))),
+    ),
+  ]
+
+-- `fileKeysOf` leaves the digest to its caller, and a weak one lets an edit hide: with
+-- the length of the text as the digest, two import sources of equal length give `b`
+-- equal keys, which the real digest tells apart.
+test "a weak digest lets two different imports give equal file keys and sha256 does not" =
+  let weak = s => intToString (S.length s)
+  let bKey =
+    digest =>
+      src =>
+        map
+          fileKeyText
+          (take
+            1
+            (drop
+              1
+              (fileKeysOf
+                digest
+                7
+                ["p"]
+                "cc"
+                [("fk_a", src, []), ("fk_b", "b", ["fk_a"])])))
+  expectEach [
+    ("weak digest: equal keys", expectEqual (bKey weak "aa") (bKey weak "bb")),
+    (
+      "sha256: different keys",
+      expectNotEqual (bKey sha256Hex "aa") (bKey sha256Hex "bb"),
     ),
   ]

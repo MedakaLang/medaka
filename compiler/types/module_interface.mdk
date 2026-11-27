@@ -56,7 +56,6 @@ import support.ordmap.{
   omFromPairs
 }
 import support.util.{joinNl, lenKey, listLen, isNonEmptyL, dedup, lookupAssoc}
-import types.interface_frame.{sha256Hex}
 import types.invocation_basis.{publishInvocationView}
 import types.prelude_interface.{
   freezeScheme, thawScheme, zonkSlot, zonkMethodSlot, zonkRecord, mapSlots
@@ -136,40 +135,40 @@ fileKeyText k =
       ]
       ++ map (imp => "\{lenKey (fst imp)}\{lenKey (snd imp)}") k.fkImports)
 
+-- The file key of each module, given the digest function, the format version, the
+-- two prelude digests and the compiler identity once, and the loaded modules in load
+-- order as `(module id, source text, direct import ids)`.  An import is read from the
+-- keys already made, so a module reaching another that loads after it, or none, takes
+-- no digest for it, as the prelude takes none.  The digest must be a cryptographic
+-- hash of its text (R1: a weak one would let an edited import hide); callers pass
+-- `types.interface_frame.sha256Hex`.
 export
-fileKeyDigest : FileKey -> String
-fileKeyDigest k = sha256Hex (fileKeyText k)
-
--- The file key of each module, given the format version, the two prelude digests
--- and the compiler identity once, and the loaded modules in load order as
--- `(module id, source text, direct import ids)`.  An import is read from the keys
--- already made, so a module reaching another that loads after it, or none, takes no
--- digest for it, as the prelude takes none.
-export
-fileKeysOf : Int ->
+fileKeysOf : (String -> String) ->
+  Int ->
   List String ->
   String ->
   List (String, String, List String) ->
   List FileKey
-fileKeysOf format prelude compiler modules =
-  snd (mapAccumL (keyOne format prelude compiler) omEmpty modules)
+fileKeysOf digest format prelude compiler modules =
+  snd (mapAccumL (keyOne digest format prelude compiler) omEmpty modules)
 
-keyOne : Int ->
+keyOne : (String -> String) ->
+  Int ->
   List String ->
   String ->
   OrdMap String ->
   (String, String, List String) ->
   (OrdMap String, FileKey)
-keyOne format prelude compiler seen (modId, source, imports) =
+keyOne digest format prelude compiler seen (modId, source, imports) =
   let key = FileKey {
     fkModule = modId,
-    fkSource = sha256Hex source,
+    fkSource = digest source,
     fkImports = importDigests seen imports,
     fkPrelude = prelude,
     fkCompiler = compiler,
     fkFormat = format,
   }
-  (omInsert modId (fileKeyDigest key) seen, key)
+  (omInsert modId (digest (fileKeyText key)) seen, key)
 
 importDigests : OrdMap String -> List String -> List (String, String)
 importDigests _ [] = []
