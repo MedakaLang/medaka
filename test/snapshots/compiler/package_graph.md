@@ -1,5 +1,5 @@
 # META
-source_lines=1701
+source_lines=1691
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -779,7 +779,6 @@ beforeComment t = match stringIndexOf "#" t
 -- A dependency value: the text of a quoted string up to its closing quote, or
 -- an unquoted value up to a comment.  Any `key = value` line of a manifest is
 -- read this way, so a `#` after the closing quote is a comment, not part of it.
-export
 depValue : String -> String
 depValue t =
   let raw = rawValAfterEq t
@@ -791,7 +790,6 @@ depValue t =
     Str.trimAscii (beforeComment raw)
 
 -- Surrounding ASCII double quotes stripped from a trimmed value, if present.
-export
 unquote : String -> String
 unquote s =
   let n = stringLength s
@@ -801,20 +799,12 @@ unquote s =
     s
 
 -- The trimmed text before the first `=`; "" if there is no `=`.
-export
 keyBeforeEq : String -> String
 keyBeforeEq line = match stringIndexOf "=" line
   Some i => Str.trimAscii (stringSlice 0 i line)
   None => ""
 
--- The trimmed and unquoted text after the first `=`; "" if there is no `=`.
-export
-valAfterEq : String -> String
-valAfterEq line = unquote (rawValAfterEq line)
-
--- The trimmed but still quoted text after the first `=`.  A scanner that reads
--- a boolean needs this form, so that a quoted string cannot pass for one.
-export
+-- The trimmed but still quoted text after the first `=`; "" if there is no `=`.
 rawValAfterEq : String -> String
 rawValAfterEq line = match stringIndexOf "=" line
   Some i => Str.trimAscii (stringSlice (i + 1) (stringLength line) line)
@@ -1877,15 +1867,13 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "codeOf" ((PVar "line")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "line") (EVar "Str.trimAscii")) (EVar "beforeComment")) (EVar "Str.trimAscii")))
 (DTypeSig false "beforeComment" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "beforeComment" ((PVar "t")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "#"))) (EVar "t")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "t"))) (arm (PCon "None") () (EVar "t"))))
-(DTypeSig true "depValue" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "depValue" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "depValue" ((PVar "t")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "rawValAfterEq") (EVar "t"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "raw"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\""))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EVar "n")) (EVar "raw"))) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "raw"))) (arm (PCon "None") () (EApp (EVar "unquote") (EVar "raw")))) (EApp (EVar "Str.trimAscii") (EApp (EVar "beforeComment") (EVar "raw")))))))
-(DTypeSig true "unquote" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "\"")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
-(DTypeSig true "keyBeforeEq" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "keyBeforeEq" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "keyBeforeEq" ((PVar "line")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "="))) (EVar "line")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Str.trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "line")))) (arm (PCon "None") () (ELit (LString "")))))
-(DTypeSig true "valAfterEq" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "valAfterEq" ((PVar "line")) (EApp (EVar "unquote") (EApp (EVar "rawValAfterEq") (EVar "line"))))
-(DTypeSig true "rawValAfterEq" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "rawValAfterEq" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "rawValAfterEq" ((PVar "line")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "="))) (EVar "line")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Str.trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "joinPathL" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "joinPathL" ((PVar "root") (PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (EVar "p") (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EVar "p") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/")) (EVar "p"))))))
@@ -2226,15 +2214,13 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "codeOf" ((PVar "line")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "line") (EVar "Str.trimAscii")) (EVar "beforeComment")) (EVar "Str.trimAscii")))
 (DTypeSig false "beforeComment" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "beforeComment" ((PVar "t")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "#"))) (EVar "t")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "t"))) (arm (PCon "None") () (EVar "t"))))
-(DTypeSig true "depValue" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "depValue" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "depValue" ((PVar "t")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "rawValAfterEq") (EVar "t"))) (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "raw"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "raw")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\""))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EVar "n")) (EVar "raw"))) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "raw"))) (arm (PCon "None") () (EApp (EVar "unquote") (EVar "raw")))) (EApp (EVar "Str.trimAscii") (EApp (EVar "beforeComment") (EVar "raw")))))))
-(DTypeSig true "unquote" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "\"")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
-(DTypeSig true "keyBeforeEq" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "keyBeforeEq" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "keyBeforeEq" ((PVar "line")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "="))) (EVar "line")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Str.trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "line")))) (arm (PCon "None") () (ELit (LString "")))))
-(DTypeSig true "valAfterEq" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "valAfterEq" ((PVar "line")) (EApp (EVar "unquote") (EApp (EVar "rawValAfterEq") (EVar "line"))))
-(DTypeSig true "rawValAfterEq" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "rawValAfterEq" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "rawValAfterEq" ((PVar "line")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "="))) (EVar "line")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Str.trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "joinPathL" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "joinPathL" ((PVar "root") (PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (EVar "p") (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EVar "p") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/")) (EVar "p"))))))

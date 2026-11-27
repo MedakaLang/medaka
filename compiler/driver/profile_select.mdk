@@ -4,8 +4,7 @@
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
 import support.path.{hostText, dirOf, canonicalOrSelf}
-import toml.{parse as parseToml}
-import support.manifest.{targetProfile, statesTargetSection}
+import support.manifest.{targetProfile, readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.loader.{findProjectRoot}
 
@@ -18,9 +17,9 @@ manifestPathOf entry =
   map (++ "/medaka.toml") (findProjectRoot (canonicalOrSelf (dirOf entry)))
 
 -- The manifest's `[target] profile` for the project holding `entry`; `Err`
--- when a manifest exists but its `[target]` cannot be read.  A manifest the
--- TOML reader rejects with no `[target]` header reads as no target: its other
--- readers judge it.
+-- when a manifest exists but its `[target]` cannot be read.  A line the
+-- manifest reader refuses is no key of `[target]`: the package graph faults it
+-- at its line on every verb that loads.
 export
 manifestProfileOf : String -> <IO> Result String (Option String)
 manifestProfileOf entry = match manifestPathOf entry
@@ -28,13 +27,7 @@ manifestProfileOf entry = match manifestPathOf entry
   Some path =>
     let read = do
       text <- mapErr hostText (readFile path)
-      match parseToml text
-        Err e =>
-          if statesTargetSection text then
-            Err "not valid TOML: \{e}"
-          else
-            Ok None
-        Ok doc => targetProfile doc
+      targetProfile (readManifestText text)
     mapErr (why => "cannot read `[target]` in \{path}: \{why}") read
 
 -- The profile for `entry`: `flagValue` (`--target`) over the manifest.  A name

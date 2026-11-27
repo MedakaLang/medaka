@@ -6,7 +6,9 @@
 -- `toml.parse`'s, and the first refused line is where `toml.parse` fails.
 
 import test.{Expectation(..), expectEach, expectEqual}
-import support.manifest.{ManifestLine(..), Opener(..), readManifestText}
+import support.manifest.{
+  ManifestLine(..), Opener(..), readManifestText, targetProfile
+}
 import toml.{Toml(..), TomlValue(..), parse}
 import list.{get, take}
 import string.{lines, stripPrefix}
@@ -205,5 +207,57 @@ test "one byte order mark before the text is dropped" = expectEach [
   (
     "second",
     expectEqual [1] (refusedAt (readManifestText "﻿﻿[target]")),
+  ),
+]
+
+-- The profile of a manifest text, or the reason it cannot be read.
+profileOf : String -> Result String (Option String)
+profileOf text = targetProfile (readManifestText text)
+
+test "the target profile is read from the lines of [target]" = expectEach [
+  (
+    "a byte order mark before the header",
+    expectEqual
+      (Ok (Some "wasmgc/node"))
+      (profileOf "﻿[target]\nprofile = \"wasmgc/node\""),
+  ),
+  (
+    "a spaced and commented header and a comment",
+    expectEqual
+      (Ok (Some "wasmgc/node"))
+      (profileOf "[ target ] # t\nprofile = \"wasmgc/node\" # p"),
+  ),
+  (
+    "the first occurrence decides",
+    expectEqual
+      (Ok (Some "a"))
+      (profileOf "[target]\nprofile = \"a\"\nprofile = \"b\""),
+  ),
+  (
+    "a value that is not a string is loud",
+    expectEqual
+      (Err
+        "`profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`")
+      (profileOf "[target]\nprofile = true"),
+  ),
+  (
+    "a profile in another section is no profile",
+    expectEqual (Ok None) (profileOf "[package]\nprofile = \"wasmgc/node\""),
+  ),
+  (
+    "a line the reader refuses is no key and adds no message",
+    expectEqual
+      (Ok (Some "wasmgc/node"))
+      (profileOf "[target]\nprofile = \"wasmgc/node\"\n[dependencies"),
+  ),
+  (
+    "a target with only a refused line states no key",
+    expectEqual (Ok None) (profileOf "[target]\nprofile = wasmgc/node"),
+  ),
+  (
+    "a key after a multi-line string is not read",
+    expectEqual
+      (Ok None)
+      (profileOf "[target]\nd = \"\"\"\nprofile = \"wasmgc/node\"\n\"\"\""),
   ),
 ]
