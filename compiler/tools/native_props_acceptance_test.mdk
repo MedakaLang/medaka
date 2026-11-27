@@ -1622,3 +1622,102 @@ test "native constructor import aliases preserve user import aliases" =
           ("native", "user import aliases", "pass"),
         ]
         (runReport ["--engines", "eval,native"] target))
+
+-- `runSeededReport` at the 100-case budget the carrier fixtures need to reach
+-- their witnesses.
+runWideReport : Int -> String -> <Exec, IO> Result String (Int, Json)
+runWideReport seed target = do
+  (code, out, err) <- boundedVerbSeconds 120 (medakaBin ()) [
+    "test",
+    "--json",
+    "--engines",
+    "eval,native",
+    "--cases",
+    "100",
+    "--seed",
+    intToString seed,
+    target,
+  ]
+  if err /= "" then
+    Err "unexpected runner stderr: \{err}"
+  else
+    map (report => (code, report)) (parse out)
+
+carrierPayloadSource : String
+carrierPayloadSource =
+  "data Box a = Box a\nimpl Debug (Box a) requires Debug a where\n  debug (Box x) = \"Box \" ++ debug x\nimpl Arbitrary (Box a) requires Arbitrary a where\n  arbitrary () = Box (arbitrary ())\nprop \"box of an option\" (b : Box (Option Int)) = match b\n  Box (Some n) => n < 990\n  Box None => True\nprop \"box of a list\" (b : Box (List Int)) = match b\n  Box xs => length xs < 4\nprop \"box of an int\" (b : Box Int) = match b\n  Box n => n < 990\n"
+
+detailOf : String -> Json -> Option String
+detailOf name report =
+  let rows =
+    filter
+      (row =>
+        field "name" row == Some name && field "engine" row == Some "native")
+      (propertyReports report)
+  match rows
+    [row] => field "detail" row
+    _ => None
+
+test "a custom carrier over a prelude Option builds natively and agrees with eval" =
+  withFixtures
+    [("main.mdk", carrierPayloadSource)]
+    (target => match runWideReport 42 target
+      Err message => fail message
+      Ok (code, report) => expectAll [
+        gradeReport
+          1
+          [
+            ("eval", "box of an option", "pass"),
+            ("eval", "box of a list", "fail"),
+            ("eval", "box of an int", "fail"),
+            ("native", "box of an option", "pass"),
+            ("native", "box of a list", "fail"),
+            ("native", "box of an int", "fail"),
+          ]
+          (Ok (code, report)),
+        expectTextContainsAll
+          ["b = Box (995)"]
+          (optionOr "" (detailOf "box of an int" report)),
+      ])
+
+test "a custom carrier over a prelude Result builds natively and agrees with eval" =
+  withFixtures
+    [
+      (
+        "main.mdk",
+        "data Box a = Box a\nimpl Debug (Box a) requires Debug a where\n  debug (Box x) = \"Box \" ++ debug x\nimpl Arbitrary (Box a) requires Arbitrary a where\n  arbitrary () = Box (arbitrary ())\nprop \"box of a result\" (b : Box (Result Int Int)) = match b\n  Box (Ok n) => n < 990\n  Box (Err n) => n < 990\nprop \"box of an error-only law\" (b : Box (Result Int Int)) = match b\n  Box (Ok _) => True\n  Box (Err _) => True\n",
+      ),
+    ]
+    (target =>
+      gradeReport
+        1
+        [
+          ("eval", "box of a result", "fail"),
+          ("eval", "box of an error-only law", "pass"),
+          ("native", "box of a result", "fail"),
+          ("native", "box of an error-only law", "pass"),
+        ]
+        (runWideReport 42 target))
+
+test "a custom carrier keeps the module alias for a payload type an imported module owns" =
+  withFixtures
+    [
+      (
+        "pts.mdk",
+        "public export data Pt = Pt Int\nexport impl Arbitrary Pt where\n  arbitrary () = Pt 7\n  shrink _ = []\nexport impl Debug Pt where\n  debug (Pt n) = \"Pt \" ++ debug n\n",
+      ),
+      (
+        "main.mdk",
+        "import pts.{Pt(..)}\ndata Box a = Box a\nimpl Debug (Box a) requires Debug a where\n  debug (Box x) = \"Box \" ++ debug x\nimpl Arbitrary (Box a) requires Arbitrary a where\n  arbitrary () = Box (arbitrary ())\nprop \"box of an imported point\" (b : Box Pt) = match b\n  Box (Pt n) => n == 7\nprop \"box of an optional imported point\" (b : Box (Option Pt)) = match b\n  Box (Some (Pt n)) => n == 7\n  Box None => True\n",
+      ),
+    ]
+    (target =>
+      gradeReport
+        0
+        [
+          ("eval", "box of an imported point", "pass"),
+          ("eval", "box of an optional imported point", "pass"),
+          ("native", "box of an imported point", "pass"),
+          ("native", "box of an optional imported point", "pass"),
+        ]
+        (runWideReport 42 target))
