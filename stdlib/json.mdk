@@ -69,6 +69,14 @@ jObject xs = JObject (arrayFromList xs)
 -- > stringify (jObject [])
 -- "{}"
 
+-- A codepoint to a `Char`, for the backspace and form-feed escapes, whose codes
+-- (8, 12) are valid scalar values, so the `None` arm is unreachable here; a
+-- character literal would hold the raw control byte once `medaka fmt` runs.
+-- NOT used for `\uXXXX` (see `parseUnicodeScalar`), which must reject an
+-- invalid codepoint with an `Err` rather than substitute.
+charOfCode : Int -> Char
+charOfCode k = optionOr ' ' (charFromCode k)
+
 -- # Width loops
 
 -- A call chain past 25000 frames is a runtime error under `medaka run`, and a
@@ -180,10 +188,10 @@ escapeChar : Char -> String
 escapeChar c
   | c == '"' = "\\\""
   | c == '\\' = "\\\\"
-  | c == '' = "\\b"
+  | charCode c == 8 = "\\b"
   | c == '\t' = "\\t"
   | c == '\n' = "\\n"
-  | c == '' = "\\f"
+  | charCode c == 12 = "\\f"
   | c == '\r' = "\\r"
   | c < ' ' = unicodeEscape (charCode c)
   | otherwise = charToStr c
@@ -361,8 +369,8 @@ parseEscChar arr i c
   | c == 'n' = Ok ('\n', i + 1)
   | c == 't' = Ok ('\t', i + 1)
   | c == 'r' = Ok ('\r', i + 1)
-  | c == 'b' = Ok ('', i + 1)
-  | c == 'f' = Ok ('', i + 1)
+  | c == 'b' = Ok (charOfCode 8, i + 1)
+  | c == 'f' = Ok (charOfCode 12, i + 1)
   | c == 'u' = parseUnicode arr (i + 1)
   | otherwise = Err "invalid escape sequence"
 

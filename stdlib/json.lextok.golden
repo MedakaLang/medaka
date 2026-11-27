@@ -122,6 +122,22 @@ IDENT "arrayFromList"
 IDENT "xs"
 RPAREN
 NEWLINE
+IDENT "charOfCode"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Char"
+NEWLINE
+IDENT "charOfCode"
+IDENT "k"
+EQUAL
+IDENT "optionOr"
+CHAR " "
+LPAREN
+IDENT "charFromCode"
+IDENT "k"
+RPAREN
+NEWLINE
 DATA
 UPPER "WideStep"
 IDENT "s"
@@ -785,9 +801,10 @@ EQUAL
 STRING "\\\\"
 NEWLINE
 PIPE
+IDENT "charCode"
 IDENT "c"
 EQ_EQ
-CHAR ""
+INT 8
 EQUAL
 STRING "\\b"
 NEWLINE
@@ -806,9 +823,10 @@ EQUAL
 STRING "\\n"
 NEWLINE
 PIPE
+IDENT "charCode"
 IDENT "c"
 EQ_EQ
-CHAR ""
+INT 12
 EQUAL
 STRING "\\f"
 NEWLINE
@@ -2007,7 +2025,8 @@ CHAR "b"
 EQUAL
 UPPER "Ok"
 LPAREN
-CHAR ""
+IDENT "charOfCode"
+INT 8
 COMMA
 IDENT "i"
 PLUS
@@ -2021,7 +2040,8 @@ CHAR "f"
 EQUAL
 UPPER "Ok"
 LPAREN
-CHAR ""
+IDENT "charOfCode"
+INT 12
 COMMA
 IDENT "i"
 PLUS
