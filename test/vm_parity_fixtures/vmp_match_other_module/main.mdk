@@ -1,0 +1,3 @@
+import lib.helper.{pick}
+
+main = println (pick 3)

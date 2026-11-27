@@ -11,13 +11,15 @@ import types.capability_manifest.{EntryKey(..)}
 import backend.bc_emit.{emitProgramObject, emitProgramObjectWithNatives}
 import backend.bc_emit_impls.{libraryImplFrames}
 import backend.bc_native_exports.{
-  classifyLibraryBindings, LibraryLinks(..), HeldInBytecode, libraryTypeNames
+  classifyLibraryBindings, LibraryLinks(..), HeldInBytecode, libraryTypeNames,
+  retainedProgram
 }
 import backend.bc_object.{
   BytecodeObject, FunctionCode, Reference(..), SiteFile(..), encodeObject
 }
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
+import backend.extern_requirements.{planExterns}
 import backend.package_identity.{
   PackageIdentity(..), IdentityPlan(..), renderIdentityDefect, packageFileMark
 }
@@ -44,8 +46,8 @@ import ir.core_ir.{
 import support.ordmap.{omKeys, omFromNames, omEmpty, omHasKey}
 import ir.dce.{dceFilter, valueRoots}
 import bytes as B
-import string.{join, startsWith, replaceAll, stripPrefix}
-import list.{lookup, partitionResults, nub}
+import string.{join, replaceAll, stripPrefix}
+import list.{partitionResults, nub}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -139,6 +141,18 @@ runtimeObjectBytes object = do
   _ <- checkRuntimeExterns names object.references
   mapErr display (encodeObject object)
 
+-- The checked program a verb hands the VM: the files the loader read each module
+-- from, the drive's outputs, the desugared prelude, the program's facts and its
+-- executed trees (the core declarations and the user modules).
+public export data RunProgram = RunProgram {
+  paths : List (String, String),
+  outputs : DriveOutputs,
+  runtime : List Decl,
+  facts : ProgramFacts,
+  core : List Decl,
+  modules : List (String, List Decl),
+}
+
 public export data PreparedVm = PreparedVm {
   object : BytecodeObject,
   entry : Int,
@@ -146,21 +160,21 @@ public export data PreparedVm = PreparedVm {
 }
 
 export
-prepareExecutedVm : List (String, String) ->
-  DriveOutputs ->
-  List Decl ->
-  ProgramFacts ->
-  (List Decl, List (String, List Decl)) ->
-  Result String PreparedVm
-prepareExecutedVm paths outputs runtime facts (core, unstamped) = do
+prepareExecutedVm : RunProgram -> Result String PreparedVm
+prepareExecutedVm checked = do
   let (modules, executedFacts, owner) =
-    executedUnits paths outputs facts core unstamped
+    executedUnits
+      checked.paths
+      checked.outputs
+      checked.facts
+      checked.core
+      checked.modules
   (object, entry) <- compilePreparedVm
     (executedMainRequirement modules)
     owner
-    runtime
+    checked.runtime
     executedFacts
-    core
+    checked.core
     modules
   bytes <- runtimeObjectBytes object
   Ok (PreparedVm object entry bytes)
@@ -208,94 +222,99 @@ export
 prepareLinkedVm : PackageInterface ->
   String ->
   String ->
-  List (String, String) ->
-  DriveOutputs ->
-  List Decl ->
-  ProgramFacts ->
-  (List Decl, List (String, List Decl)) ->
+  RunProgram ->
   Result String (PreparedVm, LinkCounts)
-prepareLinkedVm pkg fingerprint stdlibRoot paths outputs runtime facts (core, unstamped) =
-  do
-    _ <- refuseOtherSources pkg fingerprint
-    let (modules, executedFacts, owner) =
-      executedUnits paths outputs facts core unstamped
-    _ <- refuseShadowingModules pkg stdlibRoot paths (map fst modules)
-    let program =
-      lowerPreparedVm
-        { defaultPassConfig | noInline = indexTwinNames }
-        owner
-        executedFacts
-        core
-        modules
-    let domain = runtimeDomain (externDecls runtime)
-    let libs = pkg.modules
-    let links =
-      classifyLibraryBindings libs (row => missingExports pkg [row]) program
-    planned <- mapErr
-      (join "; ")
-      (planPackage (buildEmitPlan LlvmBackend domain program) program)
-    let importedKeys = linkInstances pkg planned program
-    let plan = buildEmitPlanWithIdentity VmBackend domain pkg.identity program
-    let identityDefects = match plan.identity
-      Ok _ => []
-      Err defects => map renderIdentityDefect defects
-    let refusals =
-      links.refused
-        ++ (match importedKeys
-          Err messages => messages
-          Ok _ => [])
-        ++ identityDefects
-        ++ map
-          (ty => "library type \{ty} has no identity in the package")
-          (filter
-            (ty => not (omHasKey ty pkg.identity.types))
-            (libraryTypeNames libs program))
-    _ <- if isEmpty refusals then
-      Ok ()
-    else
-      Err
-        "the program does not link against the package:\n  \{join "\n  " refusals}"
-    imported <- mapErr (join "; ") importedKeys
-    emitted <- mapErr
-      display
-      (emitProgramObjectWithNatives
-        links.natives
-        imported
-        (executedMainRequirement modules)
-        owner
-        program
-        plan)
-    let (CProgram _ _ _ _ _ declared) = program
-    let frames = libraryImplFrames libs program emitted
-    _ <- if frames == 0 then
-      Ok ()
-    else
-      Err "the object holds \{frames} library impl frames"
-    identity <- mapErr
-      (_ => "internal: the refusals gate passed an invalid planned identity")
-      plan.identity
-    let siteFiles = linkedSiteFiles stdlibRoot pkg.identity identity
-    let object = { emitted |
-      package = Some (interfaceDigest pkg),
-      needs =
-        needsInProgramOrder
-          libs
-          (map (row => row.module) plan.globalInit.moduleOrder)
-          ("core" :: map fst modules),
-      siteFiles = siteFiles,
-    }
-    _ <- mapErr display (validateObject object)
-    entry <- entryIndex owner declared object.functions
-    bytes <- runtimeObjectBytes object
-    Ok (
-      PreparedVm object entry bytes,
-      LinkCounts {
-        linked = length links.natives,
-        instances = length imported,
-        libraryFrames = frames,
-        held = links.held,
-      },
-    )
+prepareLinkedVm pkg fingerprint stdlibRoot checked = do
+  _ <- refuseOtherSources pkg fingerprint
+  let (modules, executedFacts, owner) =
+    executedUnits
+      checked.paths
+      checked.outputs
+      checked.facts
+      checked.core
+      checked.modules
+  let program =
+    lowerPreparedVm
+      { defaultPassConfig | noInline = indexTwinNames }
+      owner
+      executedFacts
+      checked.core
+      modules
+  let domain = runtimeDomain (externDecls checked.runtime)
+  let libs = pkg.modules
+  let links =
+    classifyLibraryBindings libs (row => missingExports pkg [row]) program
+  planned <- mapErr
+    (join "; ")
+    (planPackage (buildEmitPlan LlvmBackend domain program) program)
+  let importedKeys = linkInstances pkg planned program
+  let wholePlan =
+    buildEmitPlanWithIdentity VmBackend domain pkg.identity program
+  let retained = retainedProgram links.natives links.deadNames program
+  let plan = { wholePlan |
+    externRequirements = planExterns VmBackend domain retained,
+  }
+  let plannedIdentity = plan.identity
+  let identityDefects = match plannedIdentity
+    Ok _ => []
+    Err defects => map renderIdentityDefect defects
+  let refusals =
+    links.refused
+      ++ (match importedKeys
+        Err messages => messages
+        Ok _ => [])
+      ++ identityDefects
+      ++ map
+        (ty => "library type \{ty} has no identity in the package")
+        (filter
+          (ty => not (omHasKey ty pkg.identity.types))
+          (libraryTypeNames libs program))
+  _ <- if isEmpty refusals then
+    Ok ()
+  else
+    Err
+      "the program does not link against the package:\n  \{join "\n  " refusals}"
+  imported <- mapErr (join "; ") importedKeys
+  emitted <- mapErr
+    display
+    (emitProgramObjectWithNatives
+      links.natives
+      imported
+      (executedMainRequirement modules)
+      owner
+      retained
+      plan)
+  let (CProgram _ _ _ _ _ declared) = program
+  let frames = libraryImplFrames libs program emitted
+  _ <- if frames == 0 then
+    Ok ()
+  else
+    Err "the object holds \{frames} library impl frames"
+  identity <- mapErr
+    (_ => "internal: the refusals gate passed an invalid planned identity")
+    plannedIdentity
+  let siteFiles = linkedSiteFiles stdlibRoot pkg.identity identity
+  let object = { emitted |
+    package = Some (interfaceDigest pkg),
+    needs =
+      needsInProgramOrder
+        libs
+        (map (row => row.module) plan.globalInit.moduleOrder)
+        ("core" :: map fst modules),
+    siteFiles = siteFiles,
+  }
+  _ <- mapErr display (validateObject object)
+  entry <- entryIndex owner declared object.functions
+  bytes <- runtimeObjectBytes object
+  Ok (
+    PreparedVm object entry bytes,
+    LinkCounts {
+      linked = length links.natives,
+      instances = length imported,
+      libraryFrames = frames,
+      held = links.held,
+    },
+  )
 
 -- The file table a loader joins to its binary's own: each file of the package
 -- under the root the program was lowered against (the path `medaka build`
@@ -325,30 +344,6 @@ refuseOtherSources pkg fingerprint =
   else
     Err
       "the package was built from other stdlib sources than the program is lowered against: package fingerprint \{pkg.identity.fingerprint}, sources fingerprint \{fingerprint}"
-
--- A program module with the id of a package module would bind to the
--- package's code of that name, so it is refused unless it was read from the
--- library root the package was built from.
-refuseShadowingModules : PackageInterface ->
-  String ->
-  List (String, String) ->
-  List String ->
-  Result String Unit
-refuseShadowingModules pkg stdlibRoot paths ids =
-  let shadows =
-    filter
-      (mid =>
-        elem mid pkg.modules
-          && not
-            (optionOr
-              False
-              (map (startsWith "\{stdlibRoot}/") (lookup mid paths))))
-      ids
-  match shadows
-    [] => Ok ()
-    mid :: _ =>
-      Err
-        "module \{mid} is also a module of the package; a program module cannot take a package module's name"
 
 -- The library instances the program's impls need, each with the package's row
 -- for it, or the library impl keys the package lacks.
@@ -396,16 +391,12 @@ runPreparedVm arguments prepared = do
   Ok ()
 
 export
-runExecutedVm : List (String, String) ->
+runExecutedVm : RunProgram ->
   Option VmReportSpec ->
   List String ->
-  DriveOutputs ->
-  List Decl ->
-  ProgramFacts ->
-  (List Decl, List (String, List Decl)) ->
   <IO> Result String Unit
-runExecutedVm paths reporting arguments outputs runtime facts trees = do
-  prepared <- prepareExecutedVm paths outputs runtime facts trees
+runExecutedVm checked reporting arguments = do
+  prepared <- prepareExecutedVm checked
   runPreparedReporting reporting arguments prepared
 
 runPreparedReporting : Option VmReportSpec ->
@@ -461,20 +452,12 @@ vmLinkPolicy : Unit -> <IO> Result String VmLinkPolicy
 vmLinkPolicy _ = parseVmLinkPolicy (optionOr "" (getEnv "MEDAKA_VM_LINK"))
 
 -- Whether the package in this binary applies to the program: it was built from
--- the stdlib sources the program is lowered from ([fingerprint], read under
--- [stdlibRoot]), and no program module takes a package module's id unless it
--- was read from that root. `Err` names the reason it does not apply.
+-- the stdlib sources the program is lowered from ([fingerprint]). `Err` names
+-- the reason it does not apply.
 export
-packageApplies : Option PackageInterface ->
-  String ->
-  String ->
-  List (String, String) ->
-  List String ->
-  Result String Unit
-packageApplies None _ _ _ _ = Err "this binary carries no package"
-packageApplies (Some pkg) fingerprint stdlibRoot paths ids = do
-  _ <- refuseOtherSources pkg fingerprint
-  refuseShadowingModules pkg stdlibRoot paths ids
+packageApplies : Option PackageInterface -> String -> Result String Unit
+packageApplies None _ = Err "this binary carries no package"
+packageApplies (Some pkg) fingerprint = refuseOtherSources pkg fingerprint
 
 -- The path a program takes: against the package, as the closed object (with
 -- the reason the package was not used) or not at all.
@@ -575,50 +558,34 @@ sourcesFingerprint stdlibRoot = do
 -- from.
 export
 runVmProgram : String ->
-  List (String, String) ->
+  RunProgram ->
   Option VmReportSpec ->
   List String ->
-  DriveOutputs ->
-  List Decl ->
-  ProgramFacts ->
-  (List Decl, List (String, List Decl)) ->
   <IO, FileRead> Result String Unit
-runVmProgram stdlibRoot paths reporting arguments outputs runtime facts trees =
-  do
-    policy <- vmLinkPolicy ()
-    package <- if policy == LinkClosed then Ok None else binaryPackage ()
-    let fingerprint = match package
-      Some _ => sourcesFingerprint stdlibRoot
-      None => Err "no package"
-    let applicable = match (package, fingerprint)
-      (Some _, Err reason) =>
-        Err "cannot fingerprint the stdlib under \{stdlibRoot}: \{reason}"
-      (_, Ok sources) =>
-        packageApplies package sources stdlibRoot paths (map fst (snd trees))
-      (None, _) => packageApplies None "" stdlibRoot paths []
-    match (vmPathFor policy (isSome reporting) applicable, package, fingerprint)
-      (Refused reason, _, _) => refuseWith reason
-      (ViaClosed reason, _, _) => do
-        _ <- writeLinkReport (ReportClosed reason)
-        runExecutedVm paths reporting arguments outputs runtime facts trees
-      (ViaPackage, Some pkg, Ok sources) => do
-        let linked =
-          prepareLinkedVm
-            pkg
-            sources
-            stdlibRoot
-            paths
-            outputs
-            runtime
-            facts
-            trees
-        match linked
-          Err reason => refuseWith reason
-          Ok (prepared, counts) => do
-            _ <- writeLinkReport (ReportLinked counts)
-            runPreparedReporting reporting arguments prepared
-      (ViaPackage, _, _) =>
-        Err "internal: the package applies but this binary has none"
+runVmProgram stdlibRoot checked reporting arguments = do
+  policy <- vmLinkPolicy ()
+  package <- if policy == LinkClosed then Ok None else binaryPackage ()
+  let fingerprint = match package
+    Some _ => sourcesFingerprint stdlibRoot
+    None => Err "no package"
+  let applicable = match (package, fingerprint)
+    (Some _, Err reason) =>
+      Err "cannot fingerprint the stdlib under \{stdlibRoot}: \{reason}"
+    (_, Ok sources) => packageApplies package sources
+    (None, _) => packageApplies None ""
+  match (vmPathFor policy (isSome reporting) applicable, package, fingerprint)
+    (Refused reason, _, _) => refuseWith reason
+    (ViaClosed reason, _, _) => do
+      _ <- writeLinkReport (ReportClosed reason)
+      runExecutedVm checked reporting arguments
+    (ViaPackage, Some pkg, Ok sources) =>
+      match prepareLinkedVm pkg sources stdlibRoot checked
+        Err reason => refuseWith reason
+        Ok (prepared, counts) => do
+          _ <- writeLinkReport (ReportLinked counts)
+          runPreparedReporting reporting arguments prepared
+    (ViaPackage, _, _) =>
+      Err "internal: the package applies but this binary has none"
 
 checkRuntimeExterns : M.Map String Unit -> List Reference -> Result String Unit
 checkRuntimeExterns _ [] = Ok ()

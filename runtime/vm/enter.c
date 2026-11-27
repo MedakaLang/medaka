@@ -148,7 +148,9 @@ static long long scalar_text(unsigned kind, mdk_vm_word value) {
   extern long long mdk_float_to_string(double);
   extern long long mdk_char_to_str(long long);
   if (kind == MDK_BC_KIND_STRING) return mdk_vm_string(value) ? value : 0;
-  if (kind == MDK_BC_KIND_UNIT) return value == 1 ? mdk_runtime_string("()") : 0;
+  /* The checked entry type is Unit, so the result carries no value: a read of
+     `main` is a closure over it and is a legal Unit-position result. */
+  if (kind == MDK_BC_KIND_UNIT) return mdk_runtime_string("()");
   if (kind == MDK_BC_KIND_BOOL)
     return value == 1 ? mdk_runtime_string("false") : value == 3 ? mdk_runtime_string("true") : 0;
   if (kind == MDK_BC_KIND_CHAR) {

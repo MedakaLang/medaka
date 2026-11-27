@@ -2,7 +2,7 @@ import backend.bc_emit_state.{
   EmitState, EmitFault(..), reference, instruction, newFunction,
   FunctionUnit(..), literal
 }
-import backend.bc_frames.{FunctionFrame(..)}
+import backend.bc_frames.{emptyFrame}
 import backend.bc_object.{Reference(..), FunctionCode(..)}
 import backend.bc_asm.{assemble}
 import backend.global_plan.{GlobalInitPlan, ModuleInit, initialisedModules}
@@ -11,6 +11,11 @@ import ir.core_ir.{DeclFacts, isModuleMain}
 import map as M
 import list.{reverse}
 
+-- `main` is the program body, never a value: it has no cell and no init order
+-- (spec rule I4). A read of it is a closure over its function, which nothing
+-- applies, as eval's read of `main` is a deferred thunk nothing forces. As the
+-- entry's own result it stands in a Unit position, which carries no value, so
+-- the entry check (`mdk_vm_run_scalar`) takes it for `()` as eval does.
 export
 reserveGlobalValues : EmitState -> DeclFacts -> Unit
 reserveGlobalValues state facts = walk (M.entries !state.globals)
@@ -87,8 +92,7 @@ emitValues : EmitState -> String -> List String -> Result EmitFault (Option Int)
 emitValues state moduleName names =
   let index = !state.nextFunction
   let name = "<initializer:" ++ moduleName ++ ">"
-  let output =
-    newFunction (FunctionUnit moduleName name index (FunctionFrame 0 0 0 [] []))
+  let output = newFunction (FunctionUnit moduleName name index emptyFrame)
   let emitOne value = match (
     M.get value !state.globals,
     M.get value !state.globalValues,

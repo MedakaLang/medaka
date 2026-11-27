@@ -1,0 +1,5 @@
+f : Int -> String
+f 1 = "one"
+f 2 = "two"
+
+main = println (f 3)
