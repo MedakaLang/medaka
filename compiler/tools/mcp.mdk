@@ -1,3 +1,4 @@
+import support.cli_targets.{hostText}
 import tools.source_snapshot.{
   SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
 }
@@ -258,7 +259,7 @@ logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
     ]
     match appendFile path line
       Ok _ => unit
-      Err e => logMcp (stringConcat ["log write failed: ", e])
+      Err e => logMcp (stringConcat ["log write failed: ", hostText e])
 
 -- ── staleness signal (#846) ──────────────────────────────────────────────────
 --
@@ -564,7 +565,12 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
   (Some path, None) => match readFile path
     Err e =>
       toolArgError
-        (stringConcat ["medaka_check: cannot read file '", path, "': ", e])
+        (stringConcat [
+          "medaka_check: cannot read file '",
+          path,
+          "': ",
+          hostText e,
+        ])
     Ok _ => match carryProjectProfile None path
       Err m => toolArgError ("medaka_check: error: " ++ m)
       Ok _ =>
@@ -757,7 +763,12 @@ runTypeAtTool runtimeSrc coreSrc _stdlibDir args = match (
   (Some path, Some line) => match readFile path
     Err e =>
       toolArgError
-        (stringConcat ["medaka_type_at: cannot read file '", path, "': ", e])
+        (stringConcat [
+          "medaka_type_at: cannot read file '",
+          path,
+          "': ",
+          hostText e,
+        ])
     Ok src => match (fieldInt "col" args, fieldSymbol args)
       (Some _, Some _) =>
         toolArgError
@@ -969,7 +980,12 @@ runSymbolsCached state args = match fieldStr "file" args
   Some path => match readFile path
     Err e =>
       toolArgError
-        (stringConcat ["medaka_symbols: cannot read file '", path, "': ", e])
+        (stringConcat [
+          "medaka_symbols: cannot read file '",
+          path,
+          "': ",
+          hostText e,
+        ])
     Ok src =>
       let (revision, prepared) = mcpPrepared state path src
       symbolsResult path src revision prepared
@@ -1091,7 +1107,12 @@ runDefinitionCached state args = match (
   (Some path, Some line) => match readFile path
     Err e =>
       toolArgError
-        (stringConcat ["medaka_definition: cannot read file '", path, "': ", e])
+        (stringConcat [
+          "medaka_definition: cannot read file '",
+          path,
+          "': ",
+          hostText e,
+        ])
     Ok src =>
       let (_, prepared) = mcpPrepared state path src
       let parsed = match snapshotSyntaxSource prepared
@@ -1250,7 +1271,12 @@ runReferencesTool runtimeSrc coreSrc _stdlibDir args = match (
   (Some path, Some line, Some col) => match readFile path
     Err e =>
       toolArgError
-        (stringConcat ["medaka_references: cannot read file '", path, "': ", e])
+        (stringConcat [
+          "medaka_references: cannot read file '",
+          path,
+          "': ",
+          hostText e,
+        ])
     Ok src =>
       let includeDecl = fieldBoolOr "includeDeclaration" True args
       let uri = uriOfPath path
@@ -1389,7 +1415,12 @@ runFmtTool _runtimeSrc _coreSrc _stdlibDir args =
     (Some path, None) => match readFile path
       Err e =>
         toolArgError
-          (stringConcat ["medaka_fmt: cannot read file '", path, "': ", e])
+          (stringConcat [
+            "medaka_fmt: cannot read file '",
+            path,
+            "': ",
+            hostText e,
+          ])
       Ok src => fmtFileResult check path src
     (None, Some src) => fmtResult check src
 
@@ -1897,7 +1928,12 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
     Ok engines => match readFile path
       Err e =>
         toolArgError
-          (stringConcat ["medaka_test: cannot read file '", path, "': ", e])
+          (stringConcat [
+            "medaka_test: cannot read file '",
+            path,
+            "': ",
+            hostText e,
+          ])
       Ok tsrc => match parseResult tsrc
         -- #2295 (d): `runTestReport` also returns the `test "…"` phase's
         -- structured results (a 4th tuple element, for `medaka test --json`'s

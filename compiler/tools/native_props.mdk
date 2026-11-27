@@ -2,6 +2,7 @@
 -- lets the driver (below) judge the printed Bool transcript.  A probe never
 -- prints a pass/fail label of its own.
 
+import support.cli_targets.{hostText}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
   Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
@@ -508,7 +509,7 @@ runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
       Err e =>
         Err
           (NativeBuildFailure
-            "native property runner: could not write the scratch manifest: \{e}")
+            "native property runner: could not write the scratch manifest: \{hostText e}")
       Ok _ =>
         match (writeFile
           entry
@@ -516,7 +517,7 @@ runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
           Err e =>
             Err
               (NativeBuildFailure
-                "native property runner: could not write the probe source: \{e}")
+                "native property runner: could not write the probe source: \{hostText e}")
           Ok _ => buildAndRunPlanned target entry out tmp jobs nonce
 
 buildAndRunPlanned : String ->

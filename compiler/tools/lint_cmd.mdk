@@ -49,7 +49,7 @@ import driver.diagnostics.{
   srcLinesArr,
   parseErrDiag,
 }
-import support.cli_targets.{collectMdkFiles, expandLintTarget}
+import support.cli_targets.{collectMdkFiles, expandLintTarget, hostText}
 import support.stage_count.{stageExit}
 import tools.lint.{
   Applicability(..),
@@ -1262,7 +1262,7 @@ writeFixedSource target src newSrc n =
       True
     None => match writeFile target newSrc
       Err msg =>
-        ePutStrLn "\{target}: \{msg}"
+        ePutStrLn "\{target}: \{hostText msg}"
         stageExit 1
         True
       Ok _ =>

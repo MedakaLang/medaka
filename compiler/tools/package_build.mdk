@@ -2,6 +2,7 @@
 -- reach filter, no source DCE, the whole-program passes off, no program `main`.
 -- `vm_run.mdk` owns the same lowering for one program.
 
+import support.cli_targets.{hostText}
 import frontend.ast.{Decl, externDecls}
 import frontend.desugar.{desugarIn}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -102,8 +103,8 @@ buildPackageAt : String ->
   String ->
   <IO, FileRead> Result String PackageArtifact
 buildPackageAt runtimeP coreP stdlibRoot = do
-  rsrc <- readFile runtimeP
-  csrc <- readFile coreP
+  rsrc <- mapErr hostText (readFile runtimeP)
+  csrc <- mapErr hostText (readFile coreP)
   let root = canonicalizePath stdlibRoot
   ids <- packageModules root
   let roots = [".", root]

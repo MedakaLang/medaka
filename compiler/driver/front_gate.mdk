@@ -1,3 +1,4 @@
+import support.cli_targets.{hostText}
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- compiler/driver/front_gate.mdk — the front-end error renderers the CLI verbs
@@ -328,7 +329,7 @@ writeGateAck _ = match getEnv gateAckEnv
     Ok _ => ()
     Err e =>
       ePutStrLn
-        "error: could not write the gate acknowledgement to \{path}: \{e}"
+        "error: could not write the gate acknowledgement to \{path}: \{hostText e}"
       stageExit 1
 
 export
@@ -463,7 +464,7 @@ writeDiagJson path cj =
     Ok _ => ()
     Err e =>
       ePutStrLn
-        "error: could not write the diagnostics envelope to \{path}: \{e}"
+        "error: could not write the diagnostics envelope to \{path}: \{hostText e}"
       stageExit 1
 
 -- The parent's read: (entry key, envelope), or `None` when the child wrote

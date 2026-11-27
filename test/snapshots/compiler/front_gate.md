@@ -1,7 +1,8 @@
 # META
-source_lines=528
+source_lines=529
 stages=DESUGAR,MARK
 # SOURCE
+import support.cli_targets.{hostText}
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- compiler/driver/front_gate.mdk — the front-end error renderers the CLI verbs
@@ -332,7 +333,7 @@ writeGateAck _ = match getEnv gateAckEnv
     Ok _ => ()
     Err e =>
       ePutStrLn
-        "error: could not write the gate acknowledgement to \{path}: \{e}"
+        "error: could not write the gate acknowledgement to \{path}: \{hostText e}"
       stageExit 1
 
 export
@@ -467,7 +468,7 @@ writeDiagJson path cj =
     Ok _ => ()
     Err e =>
       ePutStrLn
-        "error: could not write the diagnostics envelope to \{path}: \{e}"
+        "error: could not write the diagnostics envelope to \{path}: \{hostText e}"
       stageExit 1
 
 -- The parent's read: (entry key, envelope), or `None` when the child wrote
@@ -532,6 +533,7 @@ fileWithNotes key notes (JObject members) = match toList members
 fileWithNotes _ _ _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "parseDiagnosticToDiag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
@@ -584,7 +586,7 @@ fileWithNotes _ _ _ = None
 (DTypeSig true "noGateAssignments" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "noGateAssignments" () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "frontGateEnv"))) (ELit (LString "="))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "diagJsonEnv"))) (ELit (LString "="))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gateAckEnv"))) (ELit (LString "=")))))
 (DTypeSig true "writeGateAck" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "writeGateAck" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "gateAckEnv")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PLit (LString ""))) () (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "ran\n"))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write the gate acknowledgement to ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
+(DFunDef false "writeGateAck" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "gateAckEnv")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PLit (LString ""))) () (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "ran\n"))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write the gate acknowledgement to ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
 (DTypeSig true "diagJsonPathOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "diagJsonPathOfEnv" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "diagJsonEnv")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PLit (LString ""))) () (EVar "None")) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "Some") (EVar "p")))))
 (DData Public "JsonFront" () ((variant "JsonFront" (ConNamed (field "jfEntry" (TyCon "String")) (field "jfStdlibDir" (TyCon "String")) (field "jfRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "jfAllowInternal" (TyCon "Bool")) (field "jfTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "jfNotes" (TyApp (TyCon "List") (TyCon "OverrideNote")))))) ())
@@ -601,7 +603,7 @@ fileWithNotes _ _ _ = None
 (DTypeSig false "mainRefusalJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CheckJson"))))))
 (DFunDef false "mainRefusalJson" ((PVar "entry") (PVar "mods")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "splitLast") (EVar "mods"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PTuple PWild PWild (PVar "decls"))) () (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EApp (EVar "CjParts") (EVar "entry")) (EListLit (ETuple (EVar "entry") (EApp (EVar "readFileSafe") (EVar "entry")) (EListLit (EVar "d"))))))) (EApp (EVar "mainEntryError") (EVar "decls"))))))))
 (DTypeSig true "writeDiagJson" (TyFun (TyCon "String") (TyFun (TyCon "CheckJson") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "writeDiagJson" ((PVar "path") (PVar "cj")) (EBlock (DoLet false false (PVar "key") (EMatch (EVar "cj") (arm (PCon "CjParts" (PVar "k") PWild) () (EVar "k")) (arm (PCon "CjRendered" PWild) () (ELit (LString ""))))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "key"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppCheckJson") (EVar "cj")))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write the diagnostics envelope to ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
+(DFunDef false "writeDiagJson" ((PVar "path") (PVar "cj")) (EBlock (DoLet false false (PVar "key") (EMatch (EVar "cj") (arm (PCon "CjParts" (PVar "k") PWild) () (EVar "k")) (arm (PCon "CjRendered" PWild) () (ELit (LString ""))))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "key"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppCheckJson") (EVar "cj")))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write the diagnostics envelope to ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
 (DTypeSig true "readDiagJson" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "readDiagJson" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "text")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "i")) (EMatch (EApp (EVar "parse") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "text"))) (arm (PCon "Ok" (PCon "JString" (PVar "key"))) () (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text"))))) (arm PWild () (EVar "None"))))))))
 (DTypeSig true "envelopeWithNotes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyCon "String") (TyCon "String")))))
@@ -618,6 +620,7 @@ fileWithNotes _ _ _ = None
 (DFunDef false "fileWithNotes" (PWild PWild PWild) (EVar "None"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "parseDiagnosticToDiag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
@@ -670,7 +673,7 @@ fileWithNotes _ _ _ = None
 (DTypeSig true "noGateAssignments" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "noGateAssignments" () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "frontGateEnv"))) (ELit (LString "="))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "diagJsonEnv"))) (ELit (LString "="))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gateAckEnv"))) (ELit (LString "=")))))
 (DTypeSig true "writeGateAck" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "writeGateAck" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "gateAckEnv")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PLit (LString ""))) () (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "ran\n"))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write the gate acknowledgement to ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
+(DFunDef false "writeGateAck" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "gateAckEnv")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PLit (LString ""))) () (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "ran\n"))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write the gate acknowledgement to ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
 (DTypeSig true "diagJsonPathOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "diagJsonPathOfEnv" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "diagJsonEnv")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PLit (LString ""))) () (EVar "None")) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "Some") (EVar "p")))))
 (DData Public "JsonFront" () ((variant "JsonFront" (ConNamed (field "jfEntry" (TyCon "String")) (field "jfStdlibDir" (TyCon "String")) (field "jfRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "jfAllowInternal" (TyCon "Bool")) (field "jfTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "jfNotes" (TyApp (TyCon "List") (TyCon "OverrideNote")))))) ())
@@ -687,7 +690,7 @@ fileWithNotes _ _ _ = None
 (DTypeSig false "mainRefusalJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "CheckJson"))))))
 (DFunDef false "mainRefusalJson" ((PVar "entry") (PVar "mods")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "splitLast") (EVar "mods"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PTuple PWild PWild (PVar "decls"))) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EApp (EVar "CjParts") (EVar "entry")) (EListLit (ETuple (EVar "entry") (EApp (EVar "readFileSafe") (EVar "entry")) (EListLit (EVar "d"))))))) (EApp (EVar "mainEntryError") (EVar "decls"))))))))
 (DTypeSig true "writeDiagJson" (TyFun (TyCon "String") (TyFun (TyCon "CheckJson") (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "writeDiagJson" ((PVar "path") (PVar "cj")) (EBlock (DoLet false false (PVar "key") (EMatch (EVar "cj") (arm (PCon "CjParts" (PVar "k") PWild) () (EVar "k")) (arm (PCon "CjRendered" PWild) () (ELit (LString ""))))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "key"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppCheckJson") (EVar "cj")))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write the diagnostics envelope to ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
+(DFunDef false "writeDiagJson" ((PVar "path") (PVar "cj")) (EBlock (DoLet false false (PVar "key") (EMatch (EVar "cj") (arm (PCon "CjParts" (PVar "k") PWild) () (EVar "k")) (arm (PCon "CjRendered" PWild) () (ELit (LString ""))))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "stringify") (EApp (EVar "JString") (EVar "key"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppCheckJson") (EVar "cj")))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write the diagnostics envelope to ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))))))
 (DTypeSig true "readDiagJson" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "readDiagJson" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "text")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "text"))) (ELam ((PVar "i")) (EMatch (EApp (EVar "parse") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "text"))) (arm (PCon "Ok" (PCon "JString" (PVar "key"))) () (EApp (EVar "Some") (ETuple (EVar "key") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text"))))) (arm PWild () (EVar "None"))))))))
 (DTypeSig true "envelopeWithNotes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyCon "String") (TyCon "String")))))

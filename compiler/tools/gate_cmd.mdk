@@ -26,6 +26,7 @@
    timing report — provided once, natively, instead of re-hand-rolled per gate.
    See the `gate run` section below. -}
 
+import support.cli_targets.{hostText}
 import json.{
   Json(..),
   jArray,
@@ -306,7 +307,7 @@ listOutput argv = do
     Ok sels =>
       let path = registryPath a.registry
       match readFile path
-        Err m => Err "medaka gate list: cannot read registry: \{m}"
+        Err m => Err "medaka gate list: cannot read registry: \{hostText m}"
         Ok src =>
           if a.shards then
             shardsOutput a.json a.selectors src
@@ -459,8 +460,8 @@ stripSlash s =
 
 makeGateScratch : String -> <IO> Result String String
 makeGateScratch root = do
-  () <- mkdirAll root
-  createDirIn root
+  () <- mapErr hostText (mkdirAll root)
+  mapErr hostText (createDirIn root)
 
 -- Best-effort recursive removal.  A gate writes an arbitrary TREE under its
 -- scratch dir (fixtures, oracle output, its own nested mktemp dirs), so the
@@ -1062,7 +1063,7 @@ writeReport : Option String -> String -> <IO> Bool
 writeReport None _ = True
 writeReport (Some p) body = match writeFile p body
   Err m =>
-    ePutStrLn "medaka gate run: could not write --report \{p}: \{m}"
+    ePutStrLn "medaka gate run: could not write --report \{p}: \{hostText m}"
     False
   Ok _ => True
 
@@ -1106,7 +1107,8 @@ runRunCmdBody argv = match parseRunArgs argv
     Ok sels =>
       let path = registryPath a.registry
       match readFile path
-        Err m => emit (Err "medaka gate run: cannot read registry: \{m}")
+        Err m =>
+          emit (Err "medaka gate run: cannot read registry: \{hostText m}")
         Ok src => match selectFor path a.selectors sels src
           Err m => emit (Err m)
           Ok gs => runSelected a gs
@@ -1761,7 +1763,7 @@ pairedHeaderErrors p root g =
     []
   else match readFile (joinPath root g.run)
     Err m => [
-      "\{g.name}: migration '\{g.migration}' but its run script cannot be read to confirm the reason: \{g.run}: \{m}",
+      "\{g.name}: migration '\{g.migration}' but its run script cannot be read to confirm the reason: \{g.run}: \{hostText m}",
     ]
     Ok src => match becauseClasses p.tag (splitNl src)
       [] => [
@@ -2498,7 +2500,7 @@ nativeGradeErrors root g
     let path = joinPath root g.run
     match readFile path
       Err m => [
-        "\{g.name}: kind 'native' but its module cannot be read to check process grading: \{g.run}: \{m}",
+        "\{g.name}: kind 'native' but its module cannot be read to check process grading: \{g.run}: \{hostText m}",
       ]
       Ok src =>
         let dir = dirOf path
@@ -2634,7 +2636,8 @@ verifyCmdBody argv = match parseVerifyArgs argv
   Ok a =>
     let path = registryPath a.registry
     match readFile path
-      Err m => emit (Err "medaka gate verify: cannot read registry: \{m}")
+      Err m =>
+        emit (Err "medaka gate verify: cannot read registry: \{hostText m}")
       Ok src => match parseRegistry src
         Err m => emit (Err "medaka gate verify: \{m}")
         Ok gates => match parseShards src
@@ -3001,7 +3004,8 @@ explainCmdBody argv = match parseExplainArgs argv
           let path = registryPath a.registry
           match readFile path
             Err m =>
-              emit (Err "medaka gate explain: cannot read registry: \{m}")
+              emit
+                (Err "medaka gate explain: cannot read registry: \{hostText m}")
             Ok src => match parseRegistry src
               Err m => emit (Err "medaka gate explain: \{m}")
               Ok gates => putStr (explainOutput tok gates)
@@ -3333,7 +3337,7 @@ reachPaths a = match a.pathsFrom
   Some f => match readFile f
     Err m =>
       ePutStrLn
-        "medaka gate reach: cannot read \{f} (\{m}) — failing open to every project"
+        "medaka gate reach: cannot read \{f} (\{hostText m}) — failing open to every project"
       []
     Ok src => a.paths ++ nonBlankPaths (splitNl src)
 
@@ -3347,7 +3351,8 @@ reachCmdBody argv = match parseReachArgs argv
   Ok a =>
     let rpath = registryPath a.registry
     match readFile rpath
-      Err m => emit (Err "medaka gate reach: cannot read registry: \{m}")
+      Err m =>
+        emit (Err "medaka gate reach: cannot read registry: \{hostText m}")
       Ok src => match parseRegistry src
         Err m => emit (Err "medaka gate reach: \{m}")
         Ok gates =>
@@ -3482,7 +3487,7 @@ ciOneRow root gates sh = match ciShardGates sh.name gates
   rowGates => match readFile (joinPath root sh.rationale)
     Err m =>
       Err
-        "medaka gate ci: shard '\{sh.name}': cannot read rationale \{sh.rationale}: \{m}"
+        "medaka gate ci: shard '\{sh.name}': cannot read rationale \{sh.rationale}: \{hostText m}"
     Ok src => Ok (ciRowLines rowGates (dropTrailBlank (splitNl src)) sh)
 
 ciRowsLoop : String ->
@@ -3602,7 +3607,7 @@ ciWrite : String -> String -> String -> <IO> Unit
 ciWrite wfPath wfSrc out
   | out == wfSrc = putStr "medaka gate ci: \{wfPath} already up to date\n"
   | otherwise = match writeFile wfPath out
-    Err m => emit (Err "medaka gate ci: cannot write \{wfPath}: \{m}")
+    Err m => emit (Err "medaka gate ci: cannot write \{wfPath}: \{hostText m}")
     Ok _ => putStr "medaka gate ci: regenerated the gates matrix in \{wfPath}\n"
 
 -- The first line at which the on-disk file and the regenerated text part
@@ -3652,9 +3657,10 @@ ciCmdBody argv = match parseCiArgs argv CiArgs {
     let regPath = registryPath a.registry
     let wfPath = ciWorkflowPath a.workflow root
     match readFile regPath
-      Err m => emit (Err "medaka gate ci: cannot read registry: \{m}")
+      Err m => emit (Err "medaka gate ci: cannot read registry: \{hostText m}")
       Ok regSrc => match readFile wfPath
-        Err m => emit (Err "medaka gate ci: cannot read \{wfPath}: \{m}")
+        Err m =>
+          emit (Err "medaka gate ci: cannot read \{wfPath}: \{hostText m}")
         Ok wfSrc => match ciNewText root regPath regSrc wfSrc
           Err m => emit (Err m)
           Ok out =>
@@ -3702,7 +3708,9 @@ balWrite regPath regSrc out head
       "\{head}medaka gate balance: \{regPath} already balanced — no shard assignment changed\n"
   | otherwise = match writeFile regPath out
     Err m =>
-      emit (Err "\{head}medaka gate balance: cannot write \{regPath}: \{m}")
+      emit
+        (Err
+          "\{head}medaka gate balance: cannot write \{regPath}: \{hostText m}")
     Ok _ =>
       putStr
         "\{head}medaka gate balance: rewrote the shard assignments in \{regPath}\n"
@@ -3741,12 +3749,13 @@ balCmdBody argv = match parseBalArgs argv BalArgs {
     let regPath = registryPath a.registry
     let basePath = balBaselinePath a.baseline root
     match readFile regPath
-      Err m => emit (Err "medaka gate balance: cannot read registry: \{m}")
+      Err m =>
+        emit (Err "medaka gate balance: cannot read registry: \{hostText m}")
       Ok regSrc => match readFile basePath
         Err m =>
           emit
             (Err
-              "medaka gate balance: cannot read cost baseline \{basePath}: \{m}")
+              "medaka gate balance: cannot read cost baseline \{basePath}: \{hostText m}")
         Ok baseSrc =>
           let orcs = balGateOracles root regSrc
           let known = knownOracles root
@@ -3809,12 +3818,13 @@ budgetCmdBody argv = match parseBudgetArgs argv
     let regPath = registryPath a.registry
     let basePath = balBaselinePath a.baseline root
     match readFile regPath
-      Err m => emit (Err "medaka gate budget: cannot read registry: \{m}")
+      Err m =>
+        emit (Err "medaka gate budget: cannot read registry: \{hostText m}")
       Ok regSrc => match readFile basePath
         Err m =>
           emit
             (Err
-              "medaka gate budget: cannot read cost baseline \{basePath}: \{m}")
+              "medaka gate budget: cannot read cost baseline \{basePath}: \{hostText m}")
         Ok baseSrc =>
           emit
             (budgetOutput

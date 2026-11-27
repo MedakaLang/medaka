@@ -4,6 +4,8 @@
 --   newProject name  ->  exit code Int
 
 -- True if the name contains character c.
+import support.cli_targets.{hostText}
+
 nameContainsChar : Char -> String -> Bool
 nameContainsChar c name = isSome (stringIndexOf (charToStr c) name)
 
@@ -42,7 +44,7 @@ readmeTemplate name = stringConcat ["# ", name, "\n\nA new Medaka project.\n"]
 writeProjectFile : String -> String -> <IO> Unit
 writeProjectFile path contents = match writeFile path contents
   Ok _ => ()
-  Err msg => panic ("medaka new: writeFile failed: " ++ msg)
+  Err msg => panic ("medaka new: writeFile failed: " ++ hostText msg)
 
 -- Scaffold the project.  Returns the exit code.
 export
@@ -56,7 +58,7 @@ newProject name =
     1
   else match makeDir name
     Err msg =>
-      ePutStrLn ("medaka new: mkdir failed: " ++ msg)
+      ePutStrLn ("medaka new: mkdir failed: " ++ hostText msg)
       1
     Ok _ =>
       writeProjectFile (name ++ "/medaka.toml") (tomlTemplate name)

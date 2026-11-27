@@ -13,10 +13,27 @@
 -- `test/diff_compiler_cli_reject_floor.sh`'s unrouted-arm scan reads all of
 -- `compiler/` except `entries/`, so it would see a flag literal here too.
 --
+-- `hostText` sits here too: the first thing this walk prints is a host error
+-- (`collectMdkFiles`), and every verb that renders one asks it for the text.
+--
 -- The diagnostics still say "medaka lint:" because that is the wording every
 -- caller shipped before the walk was shared; changing it would change bytes.
 
+import fs.{errCode}
+import string.{stripPrefix}
 import support.util.{endsWith, sortUniqS, startsWith}
+
+-- The host's own text of an fs or net `Err`, without its leading error token,
+-- for a message the CLI prints as its own (`medaka check x.mdk` on a missing
+-- file says `No such file or directory`).  `fs.errCode` is the one parser of
+-- the token (`TOKEN: text`); a string without a token comes back unchanged.
+-- A string a PROGRAM receives as an `Err` keeps its token, so this is for CLI
+-- rendering only.
+export
+hostText : String -> String
+hostText e = match errCode e
+  "" => e
+  code => optionOr e (stripPrefix "\{code}: " e)
 
 -- #1173: a lint target that is neither a listable directory nor a readable
 -- file would otherwise fall through `expandLintTarget`'s `Err _ => [target]` arm as a
@@ -51,7 +68,7 @@ export
 collectMdkFiles : String -> <IO> List String
 collectMdkFiles dir = match listDir dir
   Err msg =>
-    ePutStrLn "medaka lint: cannot list directory \{dir}: \{msg}"
+    ePutStrLn "medaka lint: cannot list directory \{dir}: \{hostText msg}"
     []
   Ok _ => sortUniqS (collectMdkFilesRec dir)
 

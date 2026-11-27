@@ -13,6 +13,7 @@
    the source follows `--`, no submodule is updated, no hook runs and nothing
    prompts. -}
 
+import support.cli_targets.{hostText}
 import driver.loader.{
   LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
 }
@@ -255,7 +256,7 @@ placeAt scratch entry = go 2
 renameInto : String -> String -> <IO> Result String Unit
 renameInto scratch entry = do
   run "mkdir" ["-p", "--", dirOf entry]
-  rename scratch entry
+  mapErr hostText (rename scratch entry)
 
 -- The tree of [commit] of [url] in [dir], and no `.git`.  The commit may be one
 -- that no branch points at, which a server may refuse to send by itself; then

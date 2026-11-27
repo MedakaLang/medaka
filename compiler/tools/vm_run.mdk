@@ -1,3 +1,4 @@
+import support.cli_targets.{hostText}
 import frontend.source_sites.{stampModulePaths}
 import backend.native_call_plan.{nativeCalls, NativeCall}
 import map as M
@@ -548,7 +549,7 @@ writeLinkReportFile : String -> String -> <IO> Result String Unit
 writeLinkReportFile file line =
   mapErr
     (reason =>
-      "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{reason}")
+      "MEDAKA_VM_LINK_REPORT=\{file}: cannot write the link report: \{hostText reason}")
     (writeFile file line)
 
 -- The package interface linked into this binary, or None when it links none.
@@ -564,8 +565,8 @@ binaryPackage _ = match vmPackageInterface ()
 -- The fingerprint of the stdlib under [stdlibRoot], read as the CLI read it.
 sourcesFingerprint : String -> <FileRead> Result String String
 sourcesFingerprint stdlibRoot = do
-  rsrc <- readFile "\{stdlibRoot}/runtime.mdk"
-  csrc <- readFile "\{stdlibRoot}/core.mdk"
+  rsrc <- mapErr hostText (readFile "\{stdlibRoot}/runtime.mdk")
+  csrc <- mapErr hostText (readFile "\{stdlibRoot}/core.mdk")
   stdlibFingerprint stdlibRoot rsrc csrc
 
 -- Runs the checked program on the VM against the package in this binary when it

@@ -11,6 +11,7 @@
    holds.  `verify` compares the key each file was written under with the key
    its module has now. -}
 
+import support.cli_targets.{hostText}
 import args.{
   ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parseArgs, flag,
   flagValues, unknownFlagMessage
@@ -274,13 +275,14 @@ data Staged = Staged { stStaging : String, stTarget : String, stText : String }
 
 stageFile : Staged -> <IO> Result String Unit
 stageFile st = match writeFile st.stStaging st.stText
-  Err e => Err "cannot write `\{st.stStaging}`: \{e}"
+  Err e => Err "cannot write `\{st.stStaging}`: \{hostText e}"
   Ok _ => Ok ()
 
 moveFile : Staged -> <IO> Result String Unit
 moveFile st = match rename st.stStaging st.stTarget
   Ok _ => Ok ()
-  Err e => Err "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{e}"
+  Err e =>
+    Err "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{hostText e}"
 
 failWith : String -> <IO> Unit
 -- The same two lines as `entries/entry_support.mdk`'s `failWith`; a tool cannot import an entry.
@@ -367,7 +369,8 @@ showDeclsLines digest key pd =
 
 showDeclsFile : String -> <IO> Unit
 showDeclsFile path = match readFile path
-  Err e => failWith "medaka interface show: cannot read `\{path}`: \{e}"
+  Err e =>
+    failWith "medaka interface show: cannot read `\{path}`: \{hostText e}"
   Ok text => match readDeclsFile text
     Err fault =>
       failWith "medaka interface show: `\{path}`: \{renderDeclsFault fault}"
@@ -393,7 +396,8 @@ showElabLines digest key pe =
 
 showElabFile : String -> <IO> Unit
 showElabFile path = match readFile path
-  Err e => failWith "medaka interface show: cannot read `\{path}`: \{e}"
+  Err e =>
+    failWith "medaka interface show: cannot read `\{path}`: \{hostText e}"
   Ok text => match readElabFile text
     Err fault =>
       failWith "medaka interface show: `\{path}`: \{renderElabFault fault}"
@@ -402,7 +406,8 @@ showElabFile path = match readFile path
 
 showFile : String -> <IO> Unit
 showFile path = match readFile path
-  Err e => failWith "medaka interface show: cannot read `\{path}`: \{e}"
+  Err e =>
+    failWith "medaka interface show: cannot read `\{path}`: \{hostText e}"
   Ok text => match readInterface text
     Err fault =>
       failWith "medaka interface show: `\{path}`: \{renderFault fault}"
