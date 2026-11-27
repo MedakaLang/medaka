@@ -689,7 +689,7 @@ test "medaka test announces the skip only when it skips: cells j, m, f, g" = inT
   ])
 
 -- The gate judges a resolve-rejected graph by its resolve errors on both arms,
--- and never hands it to the tree drive, which panics on the unbound method.
+-- and never hands it to the tree drive.
 test "medaka test reports a resolve-rejected graph's resolve error: cells w, x" = inTree
   rejectedFixtures
   (dir => expectAll [
@@ -920,6 +920,69 @@ test "a doctest example is resolved under a binder no module can declare: collid
           "name error: unbound variable `nosuchName`", "0/1 passed"
         ]
         (docScopeUnwanted ++ ["E-NOT-A-FUNCTION"]),
+    ),
+  ])
+
+-- Modules whose only fault is an example resolve accepts and the typechecker
+-- rejects, beside a sound example: `typo` takes the single-file arm and
+-- `typo_imp`, which imports `d`, the graph arm.  The interpreter's drive of the
+-- doctest-injected tree is handed the program the examples' resolve made of
+-- that tree, so it reports the example's type error at its doctest line, the
+-- sound example runs, and the gate, which reads the module as written, refuses
+-- nothing.
+docTypeFixtures : List (String, String)
+docTypeFixtures = [
+  ("doctype/d.mdk", dText),
+  (
+    "doctype/typo.mdk",
+    "-- | Doubled.\n--\n-- > double \"x\"\n-- 4\n-- > double 2\n-- 4\nexport double : Int -> Int\ndouble x = x * 2\n",
+  ),
+  (
+    "doctype/typo_imp.mdk",
+    "import d.{pick}\n\n-- | Doubled.\n--\n-- > double \"x\"\n-- 4\n-- > double 2\n-- 4\nexport double : Int -> Int\ndouble x = pick x * 0 + x * 2\n",
+  ),
+]
+
+-- What an example's type error must not become: a refusal of the module, a
+-- name error, or a panic.
+docTypeUnwanted : List String
+docTypeUnwanted = [
+  "E-PANIC",
+  "requires it to `medaka check` first",
+  "type error in",
+  "name error",
+]
+
+test "the interpreter's drive of the doctest-injected tree reports an example's type error as that example's: typo, typo_imp" = inTree
+  docTypeFixtures
+  (dir => expectEach [
+    (
+      "typo: the single-file arm",
+      gateCase
+        "\{dir}/doctype/typo.mdk"
+        ["--engines", "eval"]
+        1
+        [
+          "doctype/typo.mdk:3: double \"x\"",
+          "could not evaluate: double \"x\": type mismatch",
+          "ok   \{dir}/doctype/typo.mdk:5: double 2",
+          "1/2 passed (0 failed, 1 errors)",
+        ]
+        docTypeUnwanted,
+    ),
+    (
+      "typo_imp: the graph arm",
+      gateCase
+        "\{dir}/doctype/typo_imp.mdk"
+        ["--engines", "eval"]
+        1
+        [
+          "doctype/typo_imp.mdk:5: double \"x\"",
+          "could not evaluate: double \"x\": type mismatch",
+          "ok   \{dir}/doctype/typo_imp.mdk:7: double 2",
+          "1/2 passed (0 failed, 1 errors)",
+        ]
+        docTypeUnwanted,
     ),
   ])
 
