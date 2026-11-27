@@ -23,7 +23,7 @@ public export data PackageInterface = PackageInterface {
 }
 
 formatVersion : String
-formatVersion = "1"
+formatVersion = "2"
 
 atoms : List String -> SExp
 atoms xs = SList (map SAtom xs)
@@ -32,8 +32,13 @@ int : Int -> SExp
 int n = SAtom (intToString n)
 
 bindingRow : PackageBinding -> SExp
-bindingRow b =
-  SList [SAtom b.owner, SAtom b.name, SAtom b.coreName, kindNode b.kind]
+bindingRow b = SList [
+  SAtom b.owner,
+  SAtom b.name,
+  SAtom b.coreName,
+  kindNode b.kind,
+  int b.dicts,
+]
 
 kindNode : PackageBindingKind -> SExp
 kindNode (PackageFunction n) = SList [SAtom "fn", int n]
@@ -94,9 +99,10 @@ readKind (SList [SAtom "fn", n]) =
 readKind _ = shapeErr "invalid binding kind"
 
 readBinding : SExp -> Result String PackageBinding
-readBinding (SList [SAtom owner, SAtom name, SAtom coreName, kind]) = do
+readBinding (SList [SAtom owner, SAtom name, SAtom coreName, kind, dicts]) = do
   k <- readKind kind
-  Ok (PackageBinding owner name coreName k)
+  d <- sexpErr (atomInt "dicts" dicts)
+  Ok (PackageBinding owner name coreName k d)
 readBinding _ = shapeErr "invalid binding row"
 
 readMethod : SExp -> Result String (String, String)

@@ -1,5 +1,5 @@
 # META
-source_lines=183
+source_lines=189
 stages=DESUGAR,MARK
 # SOURCE
 -- A package's facts as one value with one digest that survives the process
@@ -27,7 +27,7 @@ public export data PackageInterface = PackageInterface {
 }
 
 formatVersion : String
-formatVersion = "1"
+formatVersion = "2"
 
 atoms : List String -> SExp
 atoms xs = SList (map SAtom xs)
@@ -36,8 +36,13 @@ int : Int -> SExp
 int n = SAtom (intToString n)
 
 bindingRow : PackageBinding -> SExp
-bindingRow b =
-  SList [SAtom b.owner, SAtom b.name, SAtom b.coreName, kindNode b.kind]
+bindingRow b = SList [
+  SAtom b.owner,
+  SAtom b.name,
+  SAtom b.coreName,
+  kindNode b.kind,
+  int b.dicts,
+]
 
 kindNode : PackageBindingKind -> SExp
 kindNode (PackageFunction n) = SList [SAtom "fn", int n]
@@ -98,9 +103,10 @@ readKind (SList [SAtom "fn", n]) =
 readKind _ = shapeErr "invalid binding kind"
 
 readBinding : SExp -> Result String PackageBinding
-readBinding (SList [SAtom owner, SAtom name, SAtom coreName, kind]) = do
+readBinding (SList [SAtom owner, SAtom name, SAtom coreName, kind, dicts]) = do
   k <- readKind kind
-  Ok (PackageBinding owner name coreName k)
+  d <- sexpErr (atomInt "dicts" dicts)
+  Ok (PackageBinding owner name coreName k d)
 readBinding _ = shapeErr "invalid binding row"
 
 readMethod : SExp -> Result String (String, String)
@@ -194,13 +200,13 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DUse false (UseAlias ("map") "M"))
 (DData Public "PackageInterface" () ((variant "PackageInterface" (ConNamed (field "identity" (TyCon "PackageIdentity")) (field "modules" (TyApp (TyCon "List") (TyCon "String"))) (field "plan" (TyCon "PackagePlan"))))) ())
 (DTypeSig false "formatVersion" (TyCon "String"))
-(DFunDef false "formatVersion" () (ELit (LString "1")))
+(DFunDef false "formatVersion" () (ELit (LString "2")))
 (DTypeSig false "atoms" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SExp")))
 (DFunDef false "atoms" ((PVar "xs")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "SAtom")) (EVar "xs"))))
 (DTypeSig false "int" (TyFun (TyCon "Int") (TyCon "SExp")))
 (DFunDef false "int" ((PVar "n")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "bindingRow" (TyFun (TyCon "PackageBinding") (TyCon "SExp")))
-(DFunDef false "bindingRow" ((PVar "b")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "coreName")) (EApp (EVar "kindNode") (EFieldAccess (EVar "b") "kind")))))
+(DFunDef false "bindingRow" ((PVar "b")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "coreName")) (EApp (EVar "kindNode") (EFieldAccess (EVar "b") "kind")) (EApp (EVar "int") (EFieldAccess (EVar "b") "dicts")))))
 (DTypeSig false "kindNode" (TyFun (TyCon "PackageBindingKind") (TyCon "SExp")))
 (DFunDef false "kindNode" ((PCon "PackageFunction" (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fn"))) (EApp (EVar "int") (EVar "n")))))
 (DFunDef false "kindNode" ((PCon "PackageGlobal")) (EApp (EVar "SAtom") (ELit (LString "global"))))
@@ -224,7 +230,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DFunDef false "readKind" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "fn"))) (PVar "n")))) (EApp (EApp (EVar "map") (EVar "PackageFunction")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "n")))))
 (DFunDef false "readKind" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid binding kind"))))
 (DTypeSig false "readBinding" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageBinding"))))
-(DFunDef false "readBinding" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "coreName")) (PVar "kind")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readKind") (EVar "kind"))) (ELam ((PVar "k")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "k"))))))
+(DFunDef false "readBinding" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "coreName")) (PVar "kind") (PVar "dicts")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readKind") (EVar "kind"))) (ELam ((PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "dicts"))) (EVar "dicts")))) (ELam ((PVar "d")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "k")) (EVar "d"))))))))
 (DFunDef false "readBinding" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid binding row"))))
 (DTypeSig false "readMethod" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "readMethod" ((PCon "SList" (PList (PCon "SAtom" (PVar "method")) (PCon "SAtom" (PVar "key"))))) (EApp (EVar "Ok") (ETuple (EVar "method") (EVar "key"))))
@@ -258,13 +264,13 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DUse false (UseAlias ("map") "M"))
 (DData Public "PackageInterface" () ((variant "PackageInterface" (ConNamed (field "identity" (TyCon "PackageIdentity")) (field "modules" (TyApp (TyCon "List") (TyCon "String"))) (field "plan" (TyCon "PackagePlan"))))) ())
 (DTypeSig false "formatVersion" (TyCon "String"))
-(DFunDef false "formatVersion" () (ELit (LString "1")))
+(DFunDef false "formatVersion" () (ELit (LString "2")))
 (DTypeSig false "atoms" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SExp")))
 (DFunDef false "atoms" ((PVar "xs")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "SAtom")) (EVar "xs"))))
 (DTypeSig false "int" (TyFun (TyCon "Int") (TyCon "SExp")))
 (DFunDef false "int" ((PVar "n")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "bindingRow" (TyFun (TyCon "PackageBinding") (TyCon "SExp")))
-(DFunDef false "bindingRow" ((PVar "b")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "coreName")) (EApp (EVar "kindNode") (EFieldAccess (EVar "b") "kind")))))
+(DFunDef false "bindingRow" ((PVar "b")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "coreName")) (EApp (EVar "kindNode") (EFieldAccess (EVar "b") "kind")) (EApp (EVar "int") (EFieldAccess (EVar "b") "dicts")))))
 (DTypeSig false "kindNode" (TyFun (TyCon "PackageBindingKind") (TyCon "SExp")))
 (DFunDef false "kindNode" ((PCon "PackageFunction" (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fn"))) (EApp (EVar "int") (EVar "n")))))
 (DFunDef false "kindNode" ((PCon "PackageGlobal")) (EApp (EVar "SAtom") (ELit (LString "global"))))
@@ -288,7 +294,7 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DFunDef false "readKind" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "fn"))) (PVar "n")))) (EApp (EApp (EMethodRef "map") (EVar "PackageFunction")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "n")))))
 (DFunDef false "readKind" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid binding kind"))))
 (DTypeSig false "readBinding" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageBinding"))))
-(DFunDef false "readBinding" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "coreName")) (PVar "kind")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readKind") (EVar "kind"))) (ELam ((PVar "k")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "k"))))))
+(DFunDef false "readBinding" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "coreName")) (PVar "kind") (PVar "dicts")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readKind") (EVar "kind"))) (ELam ((PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "dicts"))) (EVar "dicts")))) (ELam ((PVar "d")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "k")) (EVar "d"))))))))
 (DFunDef false "readBinding" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid binding row"))))
 (DTypeSig false "readMethod" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "readMethod" ((PCon "SList" (PList (PCon "SAtom" (PVar "method")) (PCon "SAtom" (PVar "key"))))) (EApp (EVar "Ok") (ETuple (EVar "method") (EVar "key"))))

@@ -3,7 +3,8 @@ import backend.package_interface.{
   missingExports
 }
 import backend.package_identity.{PackageIdentity(..)}
-import backend.package_identity_sexp.{encodePackageIdentity}
+import backend.package_identity_sexp.{encodePackageIdentity, hash}
+import support.sexp_value.{SExp(..), parseSExp, renderSExp}
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
   PackageInstance(..)
@@ -73,7 +74,27 @@ test "an interface round trips through its text with every field intact" =
     ])
     (decodeInterface (encodeInterface fixture))
 
+-- The text of [p] with its version atom replaced by [version] and a digest
+-- that matches the edited body, so only the version can refuse it.
+withVersion : String -> PackageInterface -> Result String String
+withVersion version p = match parseSExp (encodeInterface p)
+  Ok (SList [tag, _, SList (head :: _ :: rest)]) =>
+    let edited = SList (head :: SAtom version :: rest)
+    Ok (renderSExp (SList [tag, SAtom (hash (renderSExp edited)), edited]))
+  _ => Err "the encoded interface has an unexpected shape"
+
+test "a text of the format before binding rows carried dictionaries is refused" = expectAll
+  [
+    refused "incompatible format" (withVersion "1" fixture),
+    expectOkThen
+      (back => expectEqual fixture.plan back.plan)
+      (flatMap decodeInterface (withVersion "2" fixture)),
+  ]
+
 test "the fixture exercises every row kind of the plan" = expectAll [
+  expectTrue (any (b => b.dicts > 0) fixture.plan.bindings),
+  expectTrue
+    (any (b => b.dicts == 0 && b.kind /= PackageGlobal) fixture.plan.bindings),
   expectTrue (any (b => b.kind == PackageGlobal) fixture.plan.bindings),
   expectTrue (any (b => b.kind == PackageFunction 2) fixture.plan.bindings),
   expectFalse (isEmpty fixture.plan.methods),
@@ -127,6 +148,13 @@ test "the digest moves with every part of the interface" =
             "binding arity",
             withPlan { fixturePlan |
               bindings = map widened fixturePlan.bindings,
+            },
+          ),
+          (
+            "binding dictionaries",
+            withPlan { fixturePlan |
+              bindings =
+                map (b => { b | dicts = b.dicts + 1 }) fixturePlan.bindings,
             },
           ),
           (
