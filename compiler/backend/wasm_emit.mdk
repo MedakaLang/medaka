@@ -517,9 +517,9 @@ data WasmEmit = WasmEmit {
   useStrJoin : Ref Bool,
   tupleArities : Ref (List Int),
   wDispGroups : Ref (List DispGroup),
-  -- the W7 scratch locals (`__rli2`, ...) the function being emitted references;
-  -- see w7ScopeOpen.
-  w7Used : Ref (OrdMap Unit),
+  -- the W7 scratch locals (`__rli2`, ...) the function being emitted references, each
+  -- name mapped to its depth suffix; see w7ScopeOpen.
+  w7Used : Ref (OrdMap Int),
 }
 
 freshWasmEmit : WGapMode -> WasmEmit
@@ -10376,33 +10376,45 @@ collectStmtLocals (CSAssign _ ex) = collectExprLocals ex
 w7Local : WasmEmit -> WN.WasmGeneratedFamily -> Int -> String
 w7Local emit family depth =
   let name = WN.wasmName (WN.WSyntheticLocal family depth)
-  setRef emit.w7Used (omInsert name () !emit.w7Used)
+  setRef emit.w7Used (omInsert name depth !emit.w7Used)
   "$" ++ name
 
 -- start recording a new function's W7 locals; returns the enclosing function's set,
 -- which `w7ScopeClose` restores.
-w7ScopeOpen : WasmEmit -> OrdMap Unit
+w7ScopeOpen : WasmEmit -> OrdMap Int
 w7ScopeOpen emit =
   let outer = !emit.w7Used
   setRef emit.w7Used omEmpty
   outer
 
 -- the W7 locals recorded since the matching `w7ScopeOpen`; restores `outer`.
-w7ScopeClose : WasmEmit -> OrdMap Unit -> OrdMap Unit
+w7ScopeClose : WasmEmit -> OrdMap Int -> OrdMap Int
 w7ScopeClose emit outer =
   let used = !emit.w7Used
   setRef emit.w7Used outer
   used
 
 -- The `(local …)` lines for the W7 locals in `used`, over depths 0..maxDepth (the
--- bound `maxRefDepth` already computes for $__rf<d>, which covers every W7 site),
--- in depth-major then `w7LocalKinds` order.
-w7LocalDecls : OrdMap Unit -> Int -> List String
+-- bound `maxRefDepth` already computes for $__rf<d>) and through the deepest depth a
+-- recorded local names, in depth-major then `w7LocalKinds` order.  A site's emit depth
+-- can pass `maxRefDepth` (a leaf operand of an array extern under nested matches
+-- reports no depth of its own), so the recorded depths bound the declarations too.
+w7LocalDecls : OrdMap Int -> Int -> List String
 w7LocalDecls used maxDepth = match omKeys used
   [] => []
-  _ => flatMap (d => w7LocalsAtDepth used d) (range 0 (maxI maxDepth 1))
+  names =>
+    let usedBound = 1 + foldMaxI (flatMap (w7UsedDepth used) names)
+    flatMap
+      (d => w7LocalsAtDepth used d)
+      (range 0 (maxI (maxI maxDepth 1) usedBound))
 
-w7LocalsAtDepth : OrdMap Unit -> Int -> List String
+-- the depth suffix recorded for the W7 local `name` (none if it was not recorded).
+w7UsedDepth : OrdMap Int -> String -> List Int
+w7UsedDepth used name = match omLookup name used
+  Some d => [d]
+  None => []
+
+w7LocalsAtDepth : OrdMap Int -> Int -> List String
 w7LocalsAtDepth used d =
   flatMap
     ((family, ty) =>

@@ -21,3 +21,7 @@
 ("rangeArray nested", [|0, 1, 2|])
 ("rangeList order", [1, 2, 3], ["hi", "lo"])
 ("rangeArray order", [|1, 2, 3|], ["hi", "lo"])
+("match arm", "ok")
+("arrayGetUnsafe eta", 4)
+("byteBlockBlit eta", [|0, 1, 2|])
+("arraySetUnsafe eta", [|0, 9|])
