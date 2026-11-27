@@ -1,0 +1,72 @@
+running doctests in stdlib/json.mdk
+  ok   stdlib/json.mdk:51: stringify (jArray [JInt 1, JInt 2, JInt 3])
+  ok   stdlib/json.mdk:57: stringify (jArray [])
+  ok   stdlib/json.mdk:63: stringify (jObject [("a", JInt 1), ("b", JBool True)])
+  ok   stdlib/json.mdk:69: stringify (jObject [])
+  ok   stdlib/json.mdk:282: stringify (jObject [("a", JInt 1), ("b", JString "hi")])
+  ok   stdlib/json.mdk:284: stringify (JFloat 1000.0)
+  ok   stdlib/json.mdk:286: stringify (jArray [JFloat (1.0 / 0.0), JFloat (0.0 / 0.0)])
+  ok   stdlib/json.mdk:288: stringify (jObject [("a", jArray [JInt 1, jObject []]), ("b", JNull)])
+  ok   stdlib/json.mdk:294: stringify JNull
+  ok   stdlib/json.mdk:296: stringify (JArray (arrayFromList [JInt 1, JBool True]))
+  ok   stdlib/json.mdk:708: parse "[1, 2, 3]"
+  ok   stdlib/json.mdk:710: parse "nope"
+  ok   stdlib/json.mdk:716: parse "null"
+  ok   stdlib/json.mdk:718: parse "  {\"k\": true}  "
+  ok   stdlib/json.mdk:720: parse "\"a\\u0041b\""
+  ok   stdlib/json.mdk:722: parse "\"\\uD834\\uDD1E\""
+  ok   stdlib/json.mdk:724: parse "\"\\uD834\""
+  ok   stdlib/json.mdk:726: parse "\"\\uDC00\""
+  ok   stdlib/json.mdk:728: parse "1e+5"
+  ok   stdlib/json.mdk:730: parse "6.022e+23"
+  ok   stdlib/json.mdk:732: parse (stringify (JFloat 1000000000000.0))
+  ok   stdlib/json.mdk:734: parse "1e+"
+  ok   stdlib/json.mdk:736: parse "1e"
+  ok   stdlib/json.mdk:756: get "b" (jObject [("a", JInt 1), ("b", JInt 2)])
+  ok   stdlib/json.mdk:758: get "z" (jObject [("a", JInt 1)])
+  ok   stdlib/json.mdk:779: at 1 (jArray [JInt 10, JInt 20, JInt 30])
+  ok   stdlib/json.mdk:781: at 5 (jArray [JInt 10])
+  ok   stdlib/json.mdk:790: at 0 (JInt 1)
+  ok   stdlib/json.mdk:795: asString (JString "hi")
+  ok   stdlib/json.mdk:797: asString (JInt 1)
+  ok   stdlib/json.mdk:806: asInt (JInt 7)
+  ok   stdlib/json.mdk:808: asInt JNull
+  ok   stdlib/json.mdk:817: asFloat (JFloat 1.5)
+  ok   stdlib/json.mdk:819: asFloat (JInt 1)
+  ok   stdlib/json.mdk:828: asBool (JBool True)
+  ok   stdlib/json.mdk:830: asBool JNull
+  ok   stdlib/json.mdk:839: map arrayLength (asArray (jArray [JInt 1, JInt 2]))
+  ok   stdlib/json.mdk:841: asArray (JInt 1)
+  ok   stdlib/json.mdk:848: map JArray (asArray (jArray [JInt 1, JInt 2])) == Some (jArray [JInt 1, JInt 2])
+  ok   stdlib/json.mdk:854: map arrayLength (asObject (jObject [("a", JInt 1)]))
+  ok   stdlib/json.mdk:856: asObject (JInt 1)
+  ok   stdlib/json.mdk:863: map JObject (asObject (jObject [("a", JInt 1)])) == Some (jObject [("a", JInt 1)])
+  ok   stdlib/json.mdk:872: asNumber (JInt 3)
+  ok   stdlib/json.mdk:874: asNumber (JFloat 1.5)
+  ok   stdlib/json.mdk:876: asNumber (JString "3")
+  ok   stdlib/json.mdk:967: atPath ["a", "items", "1"] (jObject [("a", jObject [("items", jArray [JInt 7, JInt 8])])])
+  ok   stdlib/json.mdk:969: atPath ["a", "items", "5"] (jObject [("a", jObject [("items", jArray [JInt 7])])])
+  ok   stdlib/json.mdk:971: atPath ["a", "b"] (jObject [("a", jObject [])])
+  ok   stdlib/json.mdk:973: atPath ["a", "b"] (jObject [("a", JString "x")])
+  ok   stdlib/json.mdk:975: atPath ["a.b", "c"] (jObject [("a.b", jObject [])])
+  ok   stdlib/json.mdk:977: atPath ["", "c"] (jObject [("", jObject [])])
+  ok   stdlib/json.mdk:1080: pretty 2 (jObject [("a", jArray [JInt 1, JInt 2]), ("b", jObject [])])
+  ok   stdlib/json.mdk:1141: parseLines "{\"a\": 1}\n\n[2,\n"
+  ok   stdlib/json.mdk:1153: stringifyLines [JInt 1, jArray [JNull]]
+  ok   stdlib/json.mdk:1209: eq (parse "[1, 2]") (Ok (jArray [JInt 1, JInt 2]))
+
+stdlib/json.mdk: 55/55 passed
+Testing "parse-then-stringify round-trips a JInt" [eval] ... OK (100 tests passed)
+Testing "parse-then-stringify round-trips a JString (exercises escaping)" [eval] ... OK (100 tests passed)
+Testing "parse-then-stringify round-trips a JBool" [eval] ... OK (100 tests passed)
+Testing "parse-then-stringify round-trips an int JArray" [eval] ... OK (100 tests passed)
+Testing "parse-then-stringify round-trips a JObject" [eval] ... OK (100 tests passed)
+Testing "asInt (JInt n) == Some n" [eval] ... OK (100 tests passed)
+Testing "asString (JString s) == Some s" [eval] ... OK (100 tests passed)
+Testing "asBool (JBool b) == Some b" [eval] ... OK (100 tests passed)
+Testing "asFloat (JFloat f) == Some f" [eval] ... OK (100 tests passed)
+Testing "asArray recovers a built JArray" [eval] ... OK (100 tests passed)
+Testing "asObject recovers a built JObject" [eval] ... OK (100 tests passed)
+Testing "asObject rejects every non-object variant" [eval] ... OK (100 tests passed)
+Testing "at k recovers the k-th element of a JArray" [eval] ... OK (100 tests passed)
+Testing "get finds an inserted key" [eval] ... OK (100 tests passed)
