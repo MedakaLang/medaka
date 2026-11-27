@@ -100,6 +100,39 @@ test "a key followed by a no-break space keeps it in the key" =
 test "a table header with a no-break space inside the brackets keeps it" =
   expectEqual (Ok (Toml [("a .k", TString "v")])) (parse "[a ]\nk = \"v\"\n")
 
+-- Each header spelling reads as the regex-based reader read it, including the
+-- brackets-inside-brackets and the empty-name cases.
+test "each header spelling reads as before" = expectEach [
+  ("[a]", expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse "[a]\nk = 1")),
+  ("[ a ]", expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse "[ a ]\nk = 1")),
+  (
+    "[a] # c",
+    expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse "[a] # c\nk = 1"),
+  ),
+  ("[[a]]", expectEqual (Ok (Toml [("a.0.k", TInt 1)])) (parse "[[a]]\nk = 1")),
+  (
+    "[[ a ]]",
+    expectEqual (Ok (Toml [("a.0.k", TInt 1)])) (parse "[[ a ]]\nk = 1"),
+  ),
+  ("[]", expectEqual (Err "expected '=' in: []") (parse "[]\nk = 1")),
+  ("[[]]", expectEqual (Ok (Toml [("[].k", TInt 1)])) (parse "[[]]\nk = 1")),
+  ("[[]]]", expectEqual (Ok (Toml [("].0.k", TInt 1)])) (parse "[[]]]\nk = 1")),
+  ("[a]]", expectEqual (Ok (Toml [("a].k", TInt 1)])) (parse "[a]]\nk = 1")),
+  ("[[a]", expectEqual (Ok (Toml [("[a.k", TInt 1)])) (parse "[[a]\nk = 1")),
+  ("[a] b", expectEqual (Err "expected '=' in: [a] b") (parse "[a] b\nk = 1")),
+  (
+    "[\"a\"]",
+    expectEqual (Ok (Toml [("\"a\".k", TInt 1)])) (parse "[\"a\"]\nk = 1"),
+  ),
+  ("[a.b]", expectEqual (Ok (Toml [("a.b.k", TInt 1)])) (parse "[a.b]\nk = 1")),
+  (
+    "[[a]] # c",
+    expectEqual (Ok (Toml [("a.0.k", TInt 1)])) (parse "[[a]] # c\nk = 1"),
+  ),
+  (" [a] ", expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse " [a] \nk = 1")),
+  ("[ ]", expectEqual (Ok (Toml [("k", TInt 1)])) (parse "[ ]\nk = 1")),
+]
+
 -- ── Basic-string escapes ─────────────────────────────────────────────────────
 
 -- The one-character string for a code point.

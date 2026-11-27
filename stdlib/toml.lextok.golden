@@ -27,6 +27,10 @@ IDENT "toInt"
 COMMA
 IDENT "startsWith"
 COMMA
+IDENT "endsWith"
+COMMA
+IDENT "take"
+COMMA
 IDENT "drop"
 COMMA
 IDENT "indexOf"
@@ -46,18 +50,6 @@ IMPORT
 IDENT "core"
 DOT_LBRACE
 UPPER "Display"
-RBRACE
-NEWLINE
-IMPORT
-IDENT "regex"
-DOT_LBRACE
-UPPER "Regex"
-COMMA
-IDENT "mustCompile"
-COMMA
-IDENT "find"
-AS
-IDENT "reFind"
 RBRACE
 NEWLINE
 PUBLIC
@@ -2235,71 +2227,73 @@ PIPE
 UPPER "HArrayTable"
 UPPER "String"
 NEWLINE
-IDENT "arrayTableRe"
+IDENT "bracketed"
 COLON
-UPPER "Regex"
-NEWLINE
-IDENT "arrayTableRe"
-EQUAL
-IDENT "mustCompile"
-STRING "^\\[\\[(.+)\\]\\]$"
-NEWLINE
-IDENT "tableRe"
-COLON
-UPPER "Regex"
-NEWLINE
-IDENT "tableRe"
-EQUAL
-IDENT "mustCompile"
-STRING "^\\[(.+)\\]$"
-NEWLINE
-IDENT "headerName"
-COLON
-UPPER "Regex"
+UPPER "String"
+ARROW
+UPPER "String"
 ARROW
 UPPER "String"
 ARROW
 UPPER "Option"
 UPPER "String"
 NEWLINE
-IDENT "headerName"
-IDENT "re"
+IDENT "bracketed"
+IDENT "open"
+IDENT "close"
+IDENT "s"
+INDENT
+PIPE
+IDENT "stringLength"
+IDENT "s"
+LEQ
+IDENT "stringLength"
+IDENT "open"
+PLUS
+IDENT "stringLength"
+IDENT "close"
+EQUAL
+UPPER "None"
+NEWLINE
+PIPE
+IDENT "startsWith"
+IDENT "open"
+IDENT "s"
+AND
+IDENT "endsWith"
+IDENT "close"
 IDENT "s"
 EQUAL
-DO
 INDENT
-IDENT "m"
-LARROW
-IDENT "reFind"
-IDENT "re"
-IDENT "s"
-NEWLINE
-MATCH
-IDENT "m"
-DOT
-IDENT "groups"
-INDENT
-LPAREN
-UPPER "Some"
-IDENT "g"
-RPAREN
-CONS
-LBRACKET
-RBRACKET
-FAT_ARROW
 UPPER "Some"
 LPAREN
 IDENT "trimAscii"
-IDENT "g"
-DOT
-IDENT "text"
+LPAREN
+IDENT "drop"
+LPAREN
+IDENT "stringLength"
+IDENT "open"
+RPAREN
+LPAREN
+IDENT "take"
+LPAREN
+IDENT "stringLength"
+IDENT "s"
+MINUS
+IDENT "stringLength"
+IDENT "close"
+RPAREN
+IDENT "s"
+RPAREN
+RPAREN
 RPAREN
 NEWLINE
-UNDERSCORE
-FAT_ARROW
-UPPER "None"
-NEWLINE
 DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+UPPER "None"
 NEWLINE
 DEDENT
 NEWLINE
@@ -2314,8 +2308,9 @@ IDENT "parseHeader"
 IDENT "s"
 EQUAL
 MATCH
-IDENT "headerName"
-IDENT "arrayTableRe"
+IDENT "bracketed"
+STRING "[["
+STRING "]]"
 IDENT "s"
 INDENT
 UPPER "Some"
@@ -2332,8 +2327,9 @@ FAT_ARROW
 IDENT "map"
 UPPER "HTable"
 LPAREN
-IDENT "headerName"
-IDENT "tableRe"
+IDENT "bracketed"
+STRING "["
+STRING "]"
 IDENT "s"
 RPAREN
 NEWLINE
