@@ -7,7 +7,7 @@ thread.
 `connect`, `accept`, `recv`, `send`, and `sendAll` do what their `net`
 namesakes do, as `Async` tasks that park until the socket is ready.
 `connectWithin`, `recvWithin` and `sendAllWithin` give up after a
-`Duration` with `Err "timed out"`. `serve` accepts connections in a
+`Duration` with `Err "EAGAIN: timed out"`. `serve` accepts connections in a
 loop, runs each one's handler as a task of its own, and closes the
 connection when the handler finishes.
 
@@ -40,7 +40,7 @@ connectWithin : Duration -> (host : String) -> Int -> Async <Clock, Net host | e
 connectWithin d host port
 ```
 
-`connect` that gives up after `d` with `Err "timed out"`.
+`connect` that gives up after `d` with `Err "EAGAIN: timed out"`.
 
 ## `accept`
 
@@ -73,7 +73,7 @@ recvWithin : Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result
 recvWithin d conn n
 ```
 
-`recv` that gives up after `d` with `Err "timed out"`.
+`recv` that gives up after `d` with `Err "EAGAIN: timed out"`.
 
 ## `send`
 
@@ -102,7 +102,7 @@ sendAllWithin : Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (R
 sendAllWithin d conn bytes
 ```
 
-`sendAll` that gives up after `d` with `Err "timed out"`.
+`sendAll` that gives up after `d` with `Err "EAGAIN: timed out"`.
 
 ## `sendString`
 
