@@ -2,7 +2,8 @@
 -- section and read back, framed by `types.interface_frame`.
 --
 -- The header carries the module's `FileKey`, field by field, and the writer's
--- variable high-water, so a reader knows what the file was written for before it
+-- high-water (the largest existential or pattern-authority id its sections hold),
+-- so a reader knows what the file was written for before it
 -- looks at a section:
 --   (medaka-module <version> (module <id>) (source <digest>)
 --     (imports ((<module> <digest>) ...)) (prelude (<digest> ...))
@@ -29,7 +30,9 @@
 -- served from a file) and `miTrees` (no file holds trees).
 -- Every number in an interface is a plain integer: binder and evidence ordinals
 -- are process-global values this codec neither relocates nor interprets, and the
--- header's high-water is returned for the caller to raise its counters with.
+-- header's high-water is returned for the caller to raise its counters with.  A
+-- quantified id is not counted: it is replaced by a fresh variable when a scheme is
+-- instantiated (`tc_unify.mdk:instantiate`).
 -- The scheme-level nodes are `types.interface_sexp`'s; the others are written here:
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
@@ -217,8 +220,8 @@ indexLine sections texts =
             texts))
     ++ "\n"
 
--- The file for [sections] under [key], written by a process whose variable
--- high-water was [high].
+-- The file for [sections] under [key], whose existential and pattern-authority ids
+-- are all at most [high].
 export
 encodeModuleFile : FileKey -> Int -> List ModuleSection -> String
 encodeModuleFile key high sections =
@@ -446,7 +449,9 @@ readHeaderFields _ = Err SexpError {
     "expected the module, source, imports, prelude, compiler, format, high and sections fields",
 }
 
--- The component a key differs from [expected] in, if it does.
+-- The component a key differs from [expected] in, if it does.  A compiler
+-- identity missing on either side is never fresh: two unstamped compilers would
+-- otherwise read each other's files as their own.
 export
 keyDifference : FileKey -> FileKey -> Option String
 keyDifference expected k
@@ -454,6 +459,7 @@ keyDifference expected k
   | k.fkSource /= expected.fkSource = Some "source"
   | k.fkImports /= expected.fkImports = Some "imports"
   | k.fkPrelude /= expected.fkPrelude = Some "prelude"
+  | k.fkCompiler == "" || expected.fkCompiler == "" = Some "compiler"
   | k.fkCompiler /= expected.fkCompiler = Some "compiler"
   | k.fkFormat /= expected.fkFormat = Some "format"
   | otherwise = None

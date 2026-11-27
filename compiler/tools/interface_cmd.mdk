@@ -99,8 +99,9 @@ interfaceHelpText = stringConcat [
   "          module's import closure.  A module that does not check under a\n",
   "          profile leaves no section for it; a module that checks under none,\n",
   "          or whose import does not, leaves no file, its diagnostics are\n",
-  "          printed and the command exits 1.  The other modules named are\n",
-  "          still written.\n",
+  "          printed and the command exits 1; the other modules named are\n",
+  "          still written.  A module that does not load (an import that\n",
+  "          names no module) fails the whole command: nothing is written.\n",
   "  show    prints the header and every published row of a prelude .mdki, the\n",
   "          header and counts of a module's .mdki, or of a .mdke or .mdkd.\n",
   "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n",
@@ -329,12 +330,19 @@ cannotReadInterface : String -> String -> <IO> Unit
 cannotReadInterface path e =
   failWith "medaka interface show: cannot read `\{path}`: \{hostText e}"
 
+-- The refusal of a write by a compiler whose build fingerprint is [fingerprint],
+-- if it has none: its files could not be told from another unstamped
+-- compiler's.
+unstampedRefusal : String -> Option String
+unstampedRefusal "" =
+  Some
+    "medaka interface write: this binary carries no build fingerprint (an unstamped build), so a file it wrote could not be told from another unstamped compiler's; build with `make medaka`"
+unstampedRefusal _ = None
+
 writeCmd : String -> List String -> <IO> Unit
-writeCmd modulePath targets
-  | buildFingerprint () == "" =
-    failWith
-      "medaka interface write: this binary carries no build fingerprint (an unstamped build), so a file it wrote could not be told from another unstamped compiler's; build with `make medaka`"
-  | otherwise = match buildBoth modulePath targets
+writeCmd modulePath targets = match unstampedRefusal (buildFingerprint ())
+  Some refusal => failWith refusal
+  None => match buildBoth modulePath targets
     Err e => failWith e
     Ok (file, elab, decls) => match writeAllAtomically [
       (declsPath modulePath, encodeDeclsFile (declsKeyOf file.ifKey) decls),
@@ -485,8 +493,10 @@ placeSection key (joins, mi) acc =
         acc
     None => acc ++ [(body, ModuleSection { msJoins = joins, msInterface = mi })]
 
--- The highest type or effect variable id the sections hold, which a reader
--- raises its counters to.
+-- The highest existential or pattern-authority id the sections hold, which a reader
+-- raises its counters to.  Those ids come from the effect-variable counter; a
+-- quantified id is replaced by a fresh variable when a scheme is instantiated, and a
+-- module holding a weak top-level variable is never recorded, so neither is counted.
 highWaterOf : List ModuleSection -> Int
 highWaterOf sections =
   fold
@@ -532,9 +542,11 @@ writtenModules paths targets = do
 
 -- `writtenModules` for the verb: it exits 1 unless every module was written.
 writeModules : List String -> List String -> <IO> Unit
-writeModules paths targets = match writtenModules paths targets
-  Err e => failWith e
-  Ok done => if all (ok => ok) done then () else stageExit 1
+writeModules paths targets = match unstampedRefusal (buildFingerprint ())
+  Some refusal => failWith refusal
+  None => match writtenModules paths targets
+    Err e => failWith "medaka interface write: \{e}"
+    Ok done => if all (ok => ok) done then () else stageExit 1
 
 -- The prelude texts, the loaded modules, each profile's drive and the ids asked
 -- for, over one load and one drive per profile.
@@ -551,7 +563,9 @@ buildRuns paths targets = do
   else
     targets)
   let inputs = inputsOf (joinPath root "core.mdk") runtimeSrc coreSrc
-  mods <- loadModuleClosure root ids
+  mods <- mapErr
+    (e => "cannot load \{joinWith ", " paths}: \{e}")
+    (loadModuleClosure root ids)
   runs <- withProbe root ids (probe => map (driveModules inputs probe) profiles)
   Ok (inputs, mods, runs, ids)
 
@@ -826,8 +840,8 @@ verdictsOf paths =
     [] => Ok (map (p => (p, verdictOf p)) paths)
     _ => do
       root <- rootOfAll others
-      runtimeSrc <- readFile (joinPath root "runtime.mdk")
-      coreSrc <- readFile (joinPath root "core.mdk")
+      runtimeSrc <- mapErr hostText (readFile (joinPath root "runtime.mdk"))
+      coreSrc <- mapErr hostText (readFile (joinPath root "core.mdk"))
       let inputs = inputsOf (joinPath root "core.mdk") runtimeSrc coreSrc
       let moduleVerdicts = moduleFileVerdicts inputs root others
       Ok

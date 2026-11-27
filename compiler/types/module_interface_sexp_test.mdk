@@ -653,6 +653,30 @@ test "a stale key names the component that differs" = match recorded ()
       ),
     ]
 
+-- A compiler identity that is empty on either side is never fresh, so two
+-- unstamped compilers do not read each other's files.
+test "an empty compiler identity is stale on either side" =
+  let expected = fileKeyOf "mf_mid"
+  let unstamped = { expected | fkCompiler = "" }
+  expectEach [
+    (
+      "the stored identity is empty",
+      expectEqual (Some "compiler") (keyDifference expected unstamped),
+    ),
+    (
+      "the expected identity is empty",
+      expectEqual (Some "compiler") (keyDifference unstamped expected),
+    ),
+    (
+      "both are empty",
+      expectEqual (Some "compiler") (keyDifference unstamped unstamped),
+    ),
+    (
+      "both are stamped alike",
+      expectEqual None (keyDifference expected expected),
+    ),
+  ]
+
 -- The header's key is read before the digest and before any section: a file
 -- whose key is stale and whose body is garbage names the key, and so does one
 -- whose digest also lies.

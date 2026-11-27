@@ -1,12 +1,13 @@
 # META
-source_lines=618
+source_lines=624
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
 -- section and read back, framed by `types.interface_frame`.
 --
 -- The header carries the module's `FileKey`, field by field, and the writer's
--- variable high-water, so a reader knows what the file was written for before it
+-- high-water (the largest existential or pattern-authority id its sections hold),
+-- so a reader knows what the file was written for before it
 -- looks at a section:
 --   (medaka-module <version> (module <id>) (source <digest>)
 --     (imports ((<module> <digest>) ...)) (prelude (<digest> ...))
@@ -33,7 +34,9 @@ stages=DESUGAR,MARK
 -- served from a file) and `miTrees` (no file holds trees).
 -- Every number in an interface is a plain integer: binder and evidence ordinals
 -- are process-global values this codec neither relocates nor interprets, and the
--- header's high-water is returned for the caller to raise its counters with.
+-- header's high-water is returned for the caller to raise its counters with.  A
+-- quantified id is not counted: it is replaced by a fresh variable when a scheme is
+-- instantiated (`tc_unify.mdk:instantiate`).
 -- The scheme-level nodes are `types.interface_sexp`'s; the others are written here:
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
@@ -221,8 +224,8 @@ indexLine sections texts =
             texts))
     ++ "\n"
 
--- The file for [sections] under [key], written by a process whose variable
--- high-water was [high].
+-- The file for [sections] under [key], whose existential and pattern-authority ids
+-- are all at most [high].
 export
 encodeModuleFile : FileKey -> Int -> List ModuleSection -> String
 encodeModuleFile key high sections =
@@ -450,7 +453,9 @@ readHeaderFields _ = Err SexpError {
     "expected the module, source, imports, prelude, compiler, format, high and sections fields",
 }
 
--- The component a key differs from [expected] in, if it does.
+-- The component a key differs from [expected] in, if it does.  A compiler
+-- identity missing on either side is never fresh: two unstamped compilers would
+-- otherwise read each other's files as their own.
 export
 keyDifference : FileKey -> FileKey -> Option String
 keyDifference expected k
@@ -458,6 +463,7 @@ keyDifference expected k
   | k.fkSource /= expected.fkSource = Some "source"
   | k.fkImports /= expected.fkImports = Some "imports"
   | k.fkPrelude /= expected.fkPrelude = Some "prelude"
+  | k.fkCompiler == "" || expected.fkCompiler == "" = Some "compiler"
   | k.fkCompiler /= expected.fkCompiler = Some "compiler"
   | k.fkFormat /= expected.fkFormat = Some "format"
   | otherwise = None
@@ -700,7 +706,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "readHeaderFields" ((PList (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "m"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "source"))) (PVar "s"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "imports"))) (PVar "imps"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "prelude"))) (PVar "pre"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "compiler"))) (PVar "c"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "format"))) (PVar "f"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "high"))) (PVar "h"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sections"))) (PVar "n"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/module"))) (EVar "m"))) (ELam ((PVar "modId")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/source"))) (EVar "s"))) (ELam ((PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decPairAtoms")) (ELit (LString "header/imports"))) (EVar "imps"))) (ELam ((PVar "imports")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (ELit (LString "header/prelude"))) (EVar "pre"))) (ELam ((PVar "prelude")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/compiler"))) (EVar "c"))) (ELam ((PVar "compiler")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/format"))) (EVar "f"))) (ELam ((PVar "format")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/high"))) (EVar "h"))) (ELam ((PVar "high")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/sections"))) (EVar "n"))) (ELam ((PVar "count")) (EApp (EVar "Ok") (ETuple (ERecordCreate "FileKey" ((fa "fkModule" (EVar "modId")) (fa "fkSource" (EVar "source")) (fa "fkImports" (EVar "imports")) (fa "fkPrelude" (EVar "prelude")) (fa "fkCompiler" (EVar "compiler")) (fa "fkFormat" (EVar "format")))) (EVar "high") (EVar "count"))))))))))))))))))))
 (DFunDef false "readHeaderFields" (PWild) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header"))) (fa "seWhat" (ELit (LString "expected the module, source, imports, prelude, compiler, format, high and sections fields")))))))
 (DTypeSig true "keyDifference" (TyFun (TyCon "FileKey") (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "keyDifference" ((PVar "expected") (PVar "k")) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkModule") (EFieldAccess (EVar "expected") "fkModule")) (EApp (EVar "Some") (ELit (LString "module"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkSource") (EFieldAccess (EVar "expected") "fkSource")) (EApp (EVar "Some") (ELit (LString "source"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkImports") (EFieldAccess (EVar "expected") "fkImports")) (EApp (EVar "Some") (ELit (LString "imports"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkPrelude") (EFieldAccess (EVar "expected") "fkPrelude")) (EApp (EVar "Some") (ELit (LString "prelude"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkCompiler") (EFieldAccess (EVar "expected") "fkCompiler")) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkFormat") (EFieldAccess (EVar "expected") "fkFormat")) (EApp (EVar "Some") (ELit (LString "format"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DFunDef false "keyDifference" ((PVar "expected") (PVar "k")) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkModule") (EFieldAccess (EVar "expected") "fkModule")) (EApp (EVar "Some") (ELit (LString "module"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkSource") (EFieldAccess (EVar "expected") "fkSource")) (EApp (EVar "Some") (ELit (LString "source"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkImports") (EFieldAccess (EVar "expected") "fkImports")) (EApp (EVar "Some") (ELit (LString "imports"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkPrelude") (EFieldAccess (EVar "expected") "fkPrelude")) (EApp (EVar "Some") (ELit (LString "prelude"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "k") "fkCompiler") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "expected") "fkCompiler") (ELit (LString "")))) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkCompiler") (EFieldAccess (EVar "expected") "fkCompiler")) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkFormat") (EFieldAccess (EVar "expected") "fkFormat")) (EApp (EVar "Some") (ELit (LString "format"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "headerFieldCount" (TyCon "Int"))
 (DFunDef false "headerFieldCount" () (ELit (LInt 8)))
 (DTypeSig true "readModuleFileKey" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey"))))
@@ -806,7 +812,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "readHeaderFields" ((PList (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "m"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "source"))) (PVar "s"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "imports"))) (PVar "imps"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "prelude"))) (PVar "pre"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "compiler"))) (PVar "c"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "format"))) (PVar "f"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "high"))) (PVar "h"))) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sections"))) (PVar "n"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/module"))) (EVar "m"))) (ELam ((PVar "modId")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/source"))) (EVar "s"))) (ELam ((PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decPairAtoms")) (ELit (LString "header/imports"))) (EVar "imps"))) (ELam ((PVar "imports")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (ELit (LString "header/prelude"))) (EVar "pre"))) (ELam ((PVar "prelude")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (ELit (LString "header/compiler"))) (EVar "c"))) (ELam ((PVar "compiler")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/format"))) (EVar "f"))) (ELam ((PVar "format")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/high"))) (EVar "h"))) (ELam ((PVar "high")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "header/sections"))) (EVar "n"))) (ELam ((PVar "count")) (EApp (EVar "Ok") (ETuple (ERecordCreate "FileKey" ((fa "fkModule" (EVar "modId")) (fa "fkSource" (EVar "source")) (fa "fkImports" (EVar "imports")) (fa "fkPrelude" (EVar "prelude")) (fa "fkCompiler" (EVar "compiler")) (fa "fkFormat" (EVar "format")))) (EVar "high") (EDictApp "count"))))))))))))))))))))
 (DFunDef false "readHeaderFields" (PWild) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header"))) (fa "seWhat" (ELit (LString "expected the module, source, imports, prelude, compiler, format, high and sections fields")))))))
 (DTypeSig true "keyDifference" (TyFun (TyCon "FileKey") (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "keyDifference" ((PVar "expected") (PVar "k")) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkModule") (EFieldAccess (EVar "expected") "fkModule")) (EApp (EVar "Some") (ELit (LString "module"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkSource") (EFieldAccess (EVar "expected") "fkSource")) (EApp (EVar "Some") (ELit (LString "source"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkImports") (EFieldAccess (EVar "expected") "fkImports")) (EApp (EVar "Some") (ELit (LString "imports"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkPrelude") (EFieldAccess (EVar "expected") "fkPrelude")) (EApp (EVar "Some") (ELit (LString "prelude"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkCompiler") (EFieldAccess (EVar "expected") "fkCompiler")) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkFormat") (EFieldAccess (EVar "expected") "fkFormat")) (EApp (EVar "Some") (ELit (LString "format"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DFunDef false "keyDifference" ((PVar "expected") (PVar "k")) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkModule") (EFieldAccess (EVar "expected") "fkModule")) (EApp (EVar "Some") (ELit (LString "module"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkSource") (EFieldAccess (EVar "expected") "fkSource")) (EApp (EVar "Some") (ELit (LString "source"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkImports") (EFieldAccess (EVar "expected") "fkImports")) (EApp (EVar "Some") (ELit (LString "imports"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkPrelude") (EFieldAccess (EVar "expected") "fkPrelude")) (EApp (EVar "Some") (ELit (LString "prelude"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "k") "fkCompiler") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "expected") "fkCompiler") (ELit (LString "")))) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkCompiler") (EFieldAccess (EVar "expected") "fkCompiler")) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkFormat") (EFieldAccess (EVar "expected") "fkFormat")) (EApp (EVar "Some") (ELit (LString "format"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "headerFieldCount" (TyCon "Int"))
 (DFunDef false "headerFieldCount" () (ELit (LInt 8)))
 (DTypeSig true "readModuleFileKey" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey"))))

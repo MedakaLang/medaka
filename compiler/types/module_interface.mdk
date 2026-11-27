@@ -23,9 +23,15 @@
 -- Nothing else a module writes is read by a later module on the diagnostics arm: a
 -- module records only after its goals are drained, and its given environment,
 -- scopes and evidence cells are read only inside it.  No id is relocated: binder
--- and evidence ordinals are process-global, and a drive that serves starts its type
--- and effect variables above every id a served interface was recorded with
--- (`Lineage`).  The evidence cells a served module minted are not carried, so the
+-- and evidence ordinals are process-global.  The variable ids an interface holds
+-- that a drive could meet are its existential and pattern-authority ids, which come
+-- from the effect-variable counter (`tc_unify.mdk:freshAuthvarRanged` calls
+-- `tc_mono.mdk:newEffvarId`); a drive that serves starts both counters above the
+-- largest of them (`Lineage`, `tc_state.mdk:raiseToHighWater`).  A quantified id
+-- needs no such start: `tc_unify.mdk:instantiate` replaces each by a fresh
+-- variable.  A module whose own roots keep a variable no quantifier binds (a weak
+-- top-level variable) is never recorded (`serve_policy.mdk:ownRootsOpen`).  The
+-- evidence cells a served module minted are not carried, so the
 -- served drive's evidence table lacks their entries; no diagnostics-arm reader reads
 -- that table.
 --

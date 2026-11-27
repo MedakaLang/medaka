@@ -591,7 +591,7 @@ mcheck() {
     cmp -s "$o/a.$k" "$o/b.$k" || fail "module row $ROWNAME: $k differs from the disabled arm"
   done
   want "$(cat "$o/a.code")" 0 "disabled arm exit code (the probe program must check clean)"
-  want "$(cat "$o/a.cnt")" 5 "disabled arm typecheck.module (core, list, string, path, program)"
+  want "$(cat "$o/a.cnt")" "${OFFN:-5}" "disabled arm typecheck.module (the prelude, the program's modules and the program)"
   want "$(cat "$o/b.cnt")" "$2" "enabled arm typecheck.module"
   for k in a.err a.jerr; do
     [ ! -s "$o/$k" ] || fail "module row $ROWNAME: $k is not empty: $(head -c 200 "$o/$k")"
@@ -695,5 +695,28 @@ mwant edge
 mcheck edge 5
 
 echo "fallback rows: header, truncated, version, missing, interface compiler/newline/missing, decls header/truncated/version/missing/undecodable, parse error, disabled ok"
-echo "module file rows: fresh, chosen section, truncated, version, removed, disabled, stale import, prelude text, target edge ok"
+# (i) another module's file under u8's name: its header names list, so u8's file
+# is stale in `module`, u8 is checked and core stays served.  The program imports
+# u8 alone, so the disabled arm checks core, u8 and the program.
+mkmroot module
+cp "$ROOT/stdlib/list.mdki" "$FB/root.mmodule/stdlib/u8.mdki"
+mdiffers module u8.mdki
+printf 'import u8.{toInt, truncate}\n\nmain = println (debug (toInt (truncate 300)))\n' > "$FB/u8prog.mdk"
+MP="$FB/u8prog.mdk"; OFFN=3
+mrow module MEDAKA_ON=1
+mwant module "stdlib module interfaces stale: checking stdlib/u8.mdk (module)"
+mcheck module 2
+MP="$FB/modprog.mdk"; unset OFFN
+
+# (j) a module file written by another compiler: list's header names a compiler
+# identity other than this binary's, so it is stale in `compiler`; path follows its
+# import.
+mkmroot compiler
+sed -i '1s/(compiler [0-9a-f]*)/(compiler 0000)/' "$FB/root.mcompiler/stdlib/list.mdki"
+mdiffers compiler list.mdki
+mrow compiler MEDAKA_ON=1
+mwant compiler "stdlib module interfaces stale: checking stdlib/list.mdk (compiler)"
+mcheck compiler 3
+
+echo "module file rows: fresh, chosen section, truncated, version, removed, disabled, stale import, prelude text, target edge, module, compiler ok"
 echo PASS

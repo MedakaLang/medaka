@@ -1,5 +1,5 @@
 # META
-source_lines=1067
+source_lines=1069
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -393,9 +393,11 @@ raiseToHighWater gctx =
   r.tyvarCounter := max r.tyvarCounter.value lineage.lnTyvarHigh.value
   r.effvarCounter := max r.effvarCounter.value lineage.lnEffvarHigh.value
 
--- Interfaces read from files hold variable ids no drive of this process minted:
--- raising the high-water to [high], the largest of them, starts every later
--- serving drive above them.  One bound covers both counters.
+-- Interfaces read from files hold existential and pattern-authority ids no drive of
+-- this process minted; those ids come from the effect-variable counter, and a file's
+-- [high] is the largest of them.  Raising the high-water to [high] starts every later
+-- serving drive above them.  One bound covers both counters.  A quantified id is not
+-- counted: `tc_unify.mdk:instantiate` replaces it by a fresh variable.
 export
 raiseHighWaterTo : Int -> Unit
 raiseHighWaterTo high =
