@@ -157,13 +157,6 @@ for one gate was still omitted in later sprints. The end-of-sprint unnarrowed CI
 and does not depend on a packet author remembering. §6 names the checks that
 prove THIS slice's own claim; everything else is that run's job.
 
-**"LEG A diff must be additive-only" allows one exception, stated up front if
-it applies: a verified pure signature change** (row count unchanged, the
-content diff is exactly the signature/comment move and nothing else) is a
-legitimate modified-row diff, not a violation. If a slice's transform is known ahead of time to
-rename/re-sign rather than purely add, say so in §6 rather than leaving the
-implementer or reviewer to argue it after the fact.
-
 ## The refusal license — implied verbatim in every packet
 
 > The moment contact with the source contradicts this packet — a false
