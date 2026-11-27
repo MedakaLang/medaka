@@ -1,5 +1,5 @@
 # META
-source_lines=65
+source_lines=64
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/profile_select.mdk — which target profile a verb typechecks
@@ -7,10 +7,9 @@ stages=DESUGAR,MARK
 -- the entry, then none.  Every verb that typechecks selects through here, and
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
-import support.cli_targets.{hostText}
+import support.path.{hostText, dirOf, canonicalOrSelf}
 import toml.{parse as parseToml}
 import support.manifest.{targetProfile, statesTargetSection}
-import support.path.{dirOf, canonicalOrSelf}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.loader.{findProjectRoot}
 
@@ -69,10 +68,9 @@ carryProjectProfile flagValue entry = match selectProjectProfile flagValue entry
     Err m
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("toml") ((mem "parse" false "parseToml"))))
 (DUse false (UseGroup ("support" "manifest") ((mem "targetProfile" false) (mem "statesTargetSection" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
@@ -85,10 +83,9 @@ carryProjectProfile flagValue entry = match selectProjectProfile flagValue entry
 (DFunDef false "carryProjectProfile" ((PVar "flagValue") (PVar "entry")) (EMatch (EApp (EApp (EVar "selectProjectProfile") (EVar "flagValue")) (EVar "entry")) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "p"))) (DoExpr (EApp (EVar "Ok") (ELit LUnit))))) (arm (PCon "Err" (PVar "m")) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EApp (EVar "Err") (EVar "m")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("toml") ((mem "parse" false "parseToml"))))
 (DUse false (UseGroup ("support" "manifest") ((mem "targetProfile" false) (mem "statesTargetSection" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))

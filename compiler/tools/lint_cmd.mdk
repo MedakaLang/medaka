@@ -26,7 +26,7 @@ import support.util.{
   joinWith,
   lookupAssoc,
 }
-import support.path.{dirOf, canonicalOrSelf}
+import support.path.{dirOf, canonicalOrSelf, hostText}
 import support.pinned_paths.{pinnedRefusal}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import string as Str
@@ -49,7 +49,7 @@ import driver.diagnostics.{
   srcLinesArr,
   parseErrDiag,
 }
-import support.cli_targets.{collectMdkFiles, expandLintTarget, hostText}
+import support.cli_targets.{collectMdkFiles, expandLintTarget}
 import support.stage_count.{stageExit}
 import tools.lint.{
   Applicability(..),

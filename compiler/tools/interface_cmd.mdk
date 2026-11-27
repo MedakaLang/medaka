@@ -11,7 +11,7 @@
    holds.  `verify` compares the key each file was written under with the key
    its module has now. -}
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, dirOf, baseName, joinPath}
 import args.{
   ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parseArgs, flag,
   flagValues, unknownFlagMessage
@@ -27,7 +27,6 @@ import driver.diagnostics.{analyzeFrom, ppDiagCliSrc, diagIsError}
 import driver.front_gate.{cliStdlibExports}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parser.{parseLocated}
-import support.path.{dirOf, baseName, joinPath}
 import support.stage_count.{stageExit}
 import support.util.{joinNl, joinWith}
 import types.effect_rows.{Atom, renderAtom}

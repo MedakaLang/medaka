@@ -2,7 +2,7 @@
 source_lines=598
 stages=DESUGAR,MARK
 # SOURCE
-import support.cli_targets.{hostText}
+import support.path.{hostText}
 import frontend.source_sites.{stampModulePaths}
 import backend.native_call_plan.{nativeCalls, NativeCall}
 import map as M
@@ -602,7 +602,7 @@ checkRuntimeExterns names ((RuntimeExtern name) :: rest) =
 checkRuntimeExterns names (_ :: rest) = checkRuntimeExterns names rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "nativeCalls" false) (mem "NativeCall" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -730,7 +730,7 @@ checkRuntimeExterns names (_ :: rest) = checkRuntimeExterns names rest
 (DFunDef false "checkRuntimeExterns" ((PVar "names") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "checkRuntimeExterns") (EVar "names")) (EVar "rest")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "nativeCalls" false) (mem "NativeCall" false))))
 (DUse false (UseAlias ("map") "M"))

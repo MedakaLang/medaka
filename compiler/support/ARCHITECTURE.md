@@ -13,11 +13,11 @@ algorithm, the late-bound hooks seam (A6) and the process-wide counters (A7).
 |---|---|---|
 | `util.mdk` | Shared list, string and option helpers; a generic helper goes here, not hand-rolled locally | `reverseL`, `minI`, `startsWith` |
 | `char.mdk` | ASCII `Char -> Bool` predicates for the lexer, parser and lsp | `isSp`, `isTab` |
-| `path.mdk` | POSIX path string operations | `dirOf`, `joinPath` |
+| `path.mdk` | POSIX path string operations, and `hostText`, the host's error text without its token for a message the CLI prints | `dirOf`, `joinPath`, `hostText` |
 | `ordmap.mdk` | `OrdMap a`, a transparent alias for `Map String a`, with String-keyed helpers | `omEmpty`, `omInsert`, `omLookup` |
 | `scc.mdk` | Tarjan's strongly connected components, used to order top-level groups and effect equalities | `tarjanSCCs` |
 | `manifest.mdk` | Typed accessors for `medaka.toml`'s own schema; not in `stdlib/toml.mdk` on purpose | `packageName`, `packageVersion` |
-| `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot), and `hostText`, the host's error text without its token for a message the CLI prints | `expandLintTarget`, `hostText` |
+| `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot) | `expandLintTarget` |
 | `pinned_paths.mdk` | The one reader of `test/pinned_paths.txt`: whether a target is byte-pinned, and the shared refusal message | `pinnedRefusal`, `parsePinnedList` |
 | `sexp_value.mdk` | S-expression values, one rendering, a fail-closed reader | `renderSExp`, `parseSExp` |
 | `symbol_origin.mdk` | Where an emitter wrote or used a physical symbol, shared by both backends' symbol registries and the emit driver | `SymbolOrigin`, `placeOf` |
@@ -51,7 +51,7 @@ counting on or off. Counting is on when `MEDAKA_STAGE_COUNTS` is non-empty; the 
 - `test/arch_boundaries_test.mdk`: layering, cells and the hooks reader allowlist.
 - `test/arch_goldens/hooks.golden` (`hooks.fields`), raised only with a `Hooks-Field:` commit trailer via `test/arch_ratchet.sh`.
 - `test/stage_counts_test.mdk` with `test/arch_goldens/stage_counts.golden`.
-- Module tests: `util_test.mdk`, `ordmap_test.mdk`, `scc_test.mdk`, `sexp_value_test.mdk`, `symbol_origin_test.mdk`, `diag_codes_test.mdk`, `pinned_paths_test.mdk`.
+- Module tests: `util_test.mdk`, `ordmap_test.mdk`, `scc_test.mdk`, `sexp_value_test.mdk`, `symbol_origin_test.mdk`, `diag_codes_test.mdk`, `pinned_paths_test.mdk`, `path_test.mdk`.
 
 ## Where the design lives
 - `ARCHITECTURE.md` A6 and A7; `ARCHITECTURE-PLAYBOOK.md` decision D2 and the G2b row.

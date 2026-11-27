@@ -3,10 +3,9 @@
 -- the entry, then none.  Every verb that typechecks selects through here, and
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
-import support.cli_targets.{hostText}
+import support.path.{hostText, dirOf, canonicalOrSelf}
 import toml.{parse as parseToml}
 import support.manifest.{targetProfile, statesTargetSection}
-import support.path.{dirOf, canonicalOrSelf}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.loader.{findProjectRoot}
 

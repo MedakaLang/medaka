@@ -1,4 +1,4 @@
-import support.cli_targets.{hostText}
+import support.path.{hostText, joinPath, chopExt}
 import io.{runCommandOk}
 import crypto.sha256_fast.{sha256Fast}
 import bytes.{encodeUtf8}
@@ -6,7 +6,6 @@ import hex as Hex
 import list.{sort}
 import string.{endsWith, lines, trimAscii}
 import temp.{createFileIn}
-import support.path.{joinPath, chopExt}
 
 sourceFiles : String -> <IO> Result String (List String)
 sourceFiles directory = do

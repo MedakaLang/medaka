@@ -1,4 +1,4 @@
-import support.cli_targets.{hostText}
+import support.path.{hostText}
 import test.{expectAll, expectEqual}
 
 test "hostText drops a leading error token" = expectAll [

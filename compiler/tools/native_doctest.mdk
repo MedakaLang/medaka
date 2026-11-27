@@ -43,7 +43,7 @@
 -- dropped, never counted as passing.  "This didn't run" must never look like
 -- "this passed"; that is the failure mode the whole suite exists to prevent.
 --
-import support.cli_targets.{hostText}
+import support.path.{hostText, joinPath, baseOf, dirOf}
 import frontend.ast.{Decl(..)}
 import driver.build_cmd.{
   ppBuildReport,
@@ -58,7 +58,6 @@ import driver.build_cmd.{
   envOr,
 }
 import driver.loader.{entrySearchRoots}
-import support.path.{joinPath, baseOf, dirOf}
 import support.util.{joinNl, splitNl}
 import tools.probe_transcript.{
   runUnderSeed,

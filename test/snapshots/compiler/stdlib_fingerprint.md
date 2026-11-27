@@ -6,7 +6,7 @@ stages=DESUGAR,MARK
 -- fingerprint a package carries. A leaf, so the verb that links a program
 -- against a package can check it without importing the package's emitter.
 
-import support.cli_targets.{hostText}
+import support.path.{hostText}
 import backend.package_identity_sexp.{hash}
 import bytes as B
 import fs.{walkFiles}
@@ -67,7 +67,7 @@ stdlibFingerprint root rsrc csrc = do
           :: zipWith moduleRow others sources)))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
 (DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "hash" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("fs") ((mem "walkFiles" false))))
@@ -83,7 +83,7 @@ stdlibFingerprint root rsrc csrc = do
 (DFunDef false "stdlibFingerprint" ((PVar "root") (PVar "rsrc") (PVar "csrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "packageModules") (EVar "root"))) (ELam ((PVar "ids")) (ELet false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (ELam ((PVar "mid")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))))) (EVar "others"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "hash") (EApp (EApp (EVar "join") (ELit (LString ""))) (EBinOp "::" (EApp (EApp (EVar "moduleRow") (ELit (LString "runtime"))) (EVar "rsrc")) (EBinOp "::" (EApp (EApp (EVar "moduleRow") (ELit (LString "core"))) (EVar "csrc")) (EApp (EApp (EApp (EVar "zipWith") (EVar "moduleRow")) (EVar "others")) (EVar "sources")))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
 (DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "hash" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("fs") ((mem "walkFiles" false))))

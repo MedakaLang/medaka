@@ -1,5 +1,5 @@
 # META
-source_lines=328
+source_lines=327
 stages=DESUGAR,MARK
 # SOURCE
 {- fetch_cmd.mdk: `medaka fetch [<path>]`, the one verb that fills the package
@@ -17,7 +17,7 @@ stages=DESUGAR,MARK
    the source follows `--`, no submodule is updated, no hook runs and nothing
    prompts. -}
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, baseOf, dirOf, canonicalOrSelf}
 import driver.loader.{
   LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
 }
@@ -26,7 +26,6 @@ import driver.package_graph.{
 }
 import list.{partition, zip}
 import string.{trimAscii}
-import support.path.{baseOf, dirOf, canonicalOrSelf}
 
 -- Fetch every git entry the project of [target] needs, [stdlibDir] being the
 -- stdlib root the project is judged against.  [target] is a file or directory
@@ -332,12 +331,11 @@ gitConfig = [
 ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "packageCacheRoot" false))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))
-(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DTypeSig true "runFetch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Int")))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList)) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (ELit (LString "."))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList (PVar "t"))) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (EVar "t")))
@@ -410,12 +408,11 @@ gitConfig = [
 (DFunDef false "gitConfig" () (EListLit (ELit (LString "-c")) (ELit (LString "protocol.allow=never")) (ELit (LString "-c")) (ELit (LString "protocol.https.allow=always")) (ELit (LString "-c")) (ELit (LString "protocol.ssh.allow=always")) (ELit (LString "-c")) (ELit (LString "protocol.file.allow=always")) (ELit (LString "-c")) (ELit (LString "core.hooksPath=/dev/null")) (ELit (LString "-c")) (ELit (LString "submodule.recurse=false")) (ELit (LString "-c")) (ELit (LString "core.symlinks=false"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "packageCacheRoot" false))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false))))
-(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DTypeSig true "runFetch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Int")))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList)) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (ELit (LString "."))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList (PVar "t"))) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (EVar "t")))

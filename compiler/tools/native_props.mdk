@@ -2,7 +2,7 @@
 -- lets the driver (below) judge the printed Bool transcript.  A probe never
 -- prints a pass/fail label of its own.
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, joinPath, baseOf, dirOf, canonicalOrSelf}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
   Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
@@ -19,7 +19,6 @@ import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
   targetSearchRoots
 }
-import support.path.{joinPath, baseOf, dirOf, canonicalOrSelf}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}

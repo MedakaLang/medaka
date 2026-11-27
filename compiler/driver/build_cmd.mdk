@@ -24,7 +24,7 @@
 -- unemittable construct → `panic: … gap …`) or empty IR aborts the build with
 -- the emitter's own diagnostic surfaced.
 
-import support.cli_targets.{hostText}
+import support.path.{hostText}
 import support.diag_codes.{DiagCode(..)}
 import list.{take}
 import support.util.{joinWith, joinNl, lookupAssoc}

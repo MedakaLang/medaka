@@ -4,7 +4,7 @@
 --   newProject name  ->  exit code Int
 
 -- True if the name contains character c.
-import support.cli_targets.{hostText}
+import support.path.{hostText}
 
 nameContainsChar : Char -> String -> Bool
 nameContainsChar c name = isSome (stringIndexOf (charToStr c) name)
