@@ -1,5 +1,5 @@
 # META
-source_lines=1063
+source_lines=1060
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable string of bytes.
@@ -923,10 +923,7 @@ utf8Scan bb i stop end =
 export
 decodeUtf8 : Bytes -> Option String
 decodeUtf8 (Bytes bb) =
-  if utf8Valid bb then
-    Some (byteBlockToString bb)
-  else
-    None
+  if utf8Valid bb then Some (byteBlockToString bb) else None
 
 {- | The string `b` encodes, read as UTF-8, with one U+FFFD replacement
    character substituted for each ill-formed sequence.
