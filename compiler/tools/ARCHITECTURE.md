@@ -69,7 +69,7 @@ set of entries (#4141).
 | `gate_registry.mdk` | The `test/gates.toml` schema, reader, selector language and renderers | registry reader |
 | `gate_cost.mdk` | The reader for `test/gate_cost_baseline.json` | cost baseline |
 | `gate_pack.mdk` | The gate scheduler: bin packing and the budget governor | `balance`, `budget` |
-| `interface_cmd.mdk` | `medaka interface`: write, show and verify the prelude interface file and every other stdlib module's | interface verbs |
+| `interface_cmd.mdk` | `medaka interface`: write, show and verify the prelude interface file and every other stdlib module's, named or by `--stdlib` (the module list is `driver.interface_files.stdlibModulePaths`) | interface verbs |
 
 `lint_fix.mdk` applies the span edits of `Fix` values in passes of at most eight, keeping the
 non-overlapping subset that the applicability limit allows, and writes nothing when a pass's output

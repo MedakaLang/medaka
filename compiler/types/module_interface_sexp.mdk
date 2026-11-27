@@ -17,8 +17,10 @@
 --   (module-interface <field> x20)               `ModuleInterface`, field
 --                                                order, less what is below
 -- The header's digest covers the line after it, the index, and nothing else:
---   (index <n> (entry <joins> <length> <sha256>) ...)   one entry per section
--- followed by the `n` section lines.  An entry's joins are the section's, its
+--   (index <n> <high> (entry <joins> <length> <sha256>) ...)   one entry per section
+-- followed by the `n` section lines.  The index repeats the header's high-water
+-- so that the digest covers it: a reader refuses a header whose `(high n)` is not
+-- the index's.  An entry's joins are the section's, its
 -- length is the section line's byte length and its digest that line's SHA-256.
 -- A reader that wants one section checks the header, the index and that section,
 -- and hashes nothing else.
@@ -95,7 +97,7 @@ public export data ModuleSection = ModuleSection {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 9
+moduleFormatVersion = 10
 
 fileTag : String
 fileTag = "medaka-module"
@@ -209,13 +211,15 @@ sectionLine s =
       ])
     ++ "\n"
 
--- The index line of [sections], whose texts are [texts].
-indexLine : List ModuleSection -> List String -> String
-indexLine sections texts =
+-- The index line of [sections], whose texts are [texts], under the writer's
+-- high-water [high].
+indexLine : Int -> List ModuleSection -> List String -> String
+indexLine high sections texts =
   renderSExp
       (tagged
         "index"
         (intNode (length sections)
+          :: intNode high
           :: zipWith
             (s t => tagged "entry" [
               tagged "joins" [listSExp (listSExp atomSExp) s.msJoins],
@@ -237,7 +241,7 @@ encodeModuleFile key high sections =
     moduleFormatVersion
     (moduleHeaderFields key high
       ++ [tagged "sections" [intNode (length sections)]])
-    (indexLine sections texts)
+    (indexLine high sections texts)
     (stringJoin "" texts)
 
 -- ── reading ─────────────────────────────────────────────────────────────────
@@ -511,13 +515,15 @@ decEntry path (SList [SAtom "entry", js, n, d]) = do
     }
 decEntry path node = misfit path [("entry", 3)] node
 
--- The entries of the index line [prefix], whose count the header says is [count].
-readIndex : Int -> String -> Result SexpError (List IndexEntry)
-readIndex count prefix = do
+-- The entries of the index line [prefix], whose count and high-water the header
+-- says are [count] and [high].
+readIndex : Int -> Int -> String -> Result SexpError (List IndexEntry)
+readIndex high count prefix = do
   node <- parseSExp prefix
   match node
-    SList ((SAtom "index") :: n :: entries) => do
+    SList ((SAtom "index") :: n :: h :: entries) => do
       declared <- atomInt "index/index.1" n
+      indexHigh <- atomInt "index/index.2" h
       rows <- listOfSExp decEntry "index" (SList entries)
       if declared /= count || length rows /= count then
         Err SexpError {
@@ -526,9 +532,16 @@ readIndex count prefix = do
           seWhat =
             "header counts \{count} section(s), the index lists \{length rows}",
         }
+      else if indexHigh /= high then
+        Err SexpError {
+          seOffset = 0,
+          sePath = "header/high.1",
+          seWhat =
+            "header high-water \{high}, the index (which the digest covers) says \{indexHigh}",
+        }
       else
         Ok (snd (mapAccumL placeEntry (0, 0) rows))
-    _ => misfit "index" [("index", 1)] node
+    _ => misfit "index" [("index", 2)] node
 
 -- [e] placed after the sections before it: [state] is their count and length.
 placeEntry : (Int, Int) -> IndexEntry -> ((Int, Int), IndexEntry)
@@ -581,7 +594,7 @@ openGated gate text = do
   (key, high, count) <- mapErr Malformed (readHeaderFields fields)
   _ <- stale (gate key)
   _ <- verifyDigest digest prefix
-  entries <- mapErr Malformed (readIndex count prefix)
+  entries <- mapErr Malformed (readIndex high count prefix)
   Ok (high, entries, rest)
 
 -- The writer's high-water and the file's sections, read over the receiver's
