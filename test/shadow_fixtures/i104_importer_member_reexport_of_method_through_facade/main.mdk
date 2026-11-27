@@ -1,0 +1,4 @@
+-- L3, L9: a facade that re-exports the method `size` and the type `Box` of an interface it never names; `import lib.reexp.{size}` binds the method, so `size 5` is the Int impl's 50
+import lib.reexp.{size}
+
+main = println (size 5)
