@@ -23,12 +23,14 @@ import driver.diagnostics.{
   passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts, ppCheckJson,
   stdlibExportsReader, desugaredModPairs, checkedGuardLines, ChainSteps(..),
   ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
-  internalFrontWalk
+  internalFrontWalk, guardedFrontWalk
 }
 import frontend.resolve.{
-  ResolvedModule, ResolveWalk, assembleResolved, ppResError,
-  resolvedModuleErrors, resolveModuleIn, resolvedExports, resolvedModules
+  ResolvedModule, ResolveWalk(..), assembleResolved, ppResError,
+  resolvedModuleErrors, resolveModuleIn, resolvedExports, resolvedModules,
+  resolveGraph, resolveLastAgain, resolvedErrorsByModule
 }
+import frontend.desugar.{desugar}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..)}
@@ -43,7 +45,7 @@ import frontend.ast.{SiblingPair(..)}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
 import frontend.parser.{parse, parseLocated}
 import fs.{fixtureFiles}
-import list.{drop, head, sort}
+import list.{drop, head, last, sort}
 import path.{dirname, stem}
 import json.{Json(..), stringify, get as jsonGet}
 import string.{contains, endsWith, indexOf, lines, split, trim, unlines}
@@ -1680,3 +1682,125 @@ test "a let-bound otherwise anywhere in the module turns off the guard reading" 
         | x > 100 = 1
         | otherwise = 2
       """)
+
+-- ── the injected entry against a warm pass cache ───────────────────────────
+
+-- A library and an entry that imports it.
+writeWarmPair : String -> <FileWrite> Result String Unit
+writeWarmPair dir = do
+  _ <- writeFile "\{dir}/wclib.mdk" "export\nlv : Int\nlv = 1\n"
+  writeFile "\{dir}/wcmain.mdk" "import wclib.{lv}\n\nmain = println lv\n"
+
+-- Each file's diagnostics, by file stem, from a front end over [mods] read as
+-- [pairs] under [policy].
+gateTexts : String ->
+  String ->
+  FrontPolicy ->
+  List (String, String, List Decl) ->
+  List (String, List Decl) ->
+  List (String, List String)
+gateTexts rsrc csrc policy mods pairs =
+  let front = frontEnd noStdlibExports (checkFrontDrive "k" []) FrontInput {
+    fiInputs = defaultDriveInputs,
+    fiAllowInternal = True,
+    fiTrusted = [],
+    fiRuntimeSrc = rsrc,
+    fiCoreSrc = csrc,
+    fiPolicy = policy,
+    fiProgram = FrontGraph mods pairs,
+  }
+  map (b => (stem (fst b), map diagText (snd b))) front.foDiags
+
+-- [pairs] with [extra] appended to the entry, its last module.
+withEntryAppended : List Decl ->
+  List (String, List Decl) ->
+  List (String, List Decl)
+withEntryAppended _ [] = []
+withEntryAppended extra [(mid, decls)] = [(mid, decls ++ extra)]
+withEntryAppended extra (p :: rest) = p :: withEntryAppended extra rest
+
+warmEntryCheck : String -> String -> String -> <IO, FileWrite> Expectation
+warmEntryCheck rsrc csrc dir = match writeWarmPair dir
+  Ok _ =>
+    let loaded =
+      loadProgramFilesLocatedCachedSourcesE
+        (Ref omEmpty)
+        (_ => None)
+        "\{dir}/wcmain.mdk"
+        [dir, "stdlib"]
+    match loaded
+      (Ok mods, _) => warmEntryExpect rsrc csrc mods
+      _ => fail "could not load the warm-cache pair"
+  Err _ => fail "could not write the warm-cache pair"
+
+-- The loaded pair [mods] goes through the pass cache as written first, as the
+-- gate's per-module resolve once took it; then an example binding is appended
+-- to its entry.
+warmEntryExpect : String ->
+  String ->
+  List (String, String, List Decl) ->
+  <IO> Expectation
+warmEntryExpect rsrc csrc mods =
+  let pairs = desugaredModPairs mods
+  let injectedPairs =
+    withEntryAppended (desugar (parse "dt0 = nowhere\n")) pairs
+  let cached = DriveUnblocked "k" NoSteps
+  let _ = gateTexts rsrc csrc cached mods pairs
+  let servedRoute = gateTexts rsrc csrc cached mods injectedPairs
+  let walk = internalFrontWalk [] rsrc csrc
+  let injected =
+    resolveLastAgain
+      walk
+      (resolveGraph walk pairs)
+      (option [] snd (last injectedPairs))
+  expectEach [
+    (
+      "control: the cache serves the written entry for the injected one",
+      expectEqual [("wclib", []), ("wcmain", [])] servedRoute,
+    ),
+    (
+      "the entry resolved again is the injected one",
+      expectEqual
+        [("wclib", []), ("wcmain", ["unbound variable `nowhere`"])]
+        (map
+          ((mid, es) => (mid, map ppResError es))
+          (resolvedErrorsByModule injected)),
+    ),
+    (
+      "and the gate over it reports the appended binding's error",
+      expectEqual
+        [
+          ("wclib", []),
+          ("wcmain", ["R-UNBOUND: unbound variable `nowhere`"]),
+        ]
+        (gateTexts
+          rsrc
+          csrc
+          (DriveUnblockedOf "k" NoSteps injected)
+          mods
+          injectedPairs),
+    ),
+  ]
+
+test "an entry resolved again after its graph warmed the pass cache is the injected one" =
+  withPreludeInScratch warmEntryCheck
+
+-- A walk as the comparison reads it (`ResolveWalk` has no `Eq`): its guard, its
+-- sibling pairs, its prelude key and its two prelude trees (rendered).
+walkView : ResolveWalk ->
+  ((Bool, List String, List (String, String)), (Option (Int, Int), String, String))
+walkView w = (
+  (
+    w.rwAllowInternal,
+    w.rwTrusted,
+    map (p => (p.spSibling, p.spSubject)) w.rwSibling,
+  ),
+  (w.rwPreludeKey, programToSexp w.rwRuntime, programToSexp w.rwPrelude),
+)
+
+test "the unguarded front walk is the internal front walk" = withPrelude
+  (rsrc csrc =>
+    let pairs = [SiblingPair { spSibling = "bit_test", spSubject = "bit" }]
+    expectEqual
+      (walkView (internalFrontWalk pairs rsrc csrc))
+      (walkView (guardedFrontWalk True [] pairs rsrc csrc)))

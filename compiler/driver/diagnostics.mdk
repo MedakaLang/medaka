@@ -991,12 +991,16 @@ frontNamedFile (mid, path, raw) =
 -- `chainKey` (`passCacheRef`), and a rejected graph's modules the rejection does not
 -- block (`resolveBlockedMods`) get a check drive of their own, whose report the
 -- LSP's hover reads (the LSP, `check --json`, `build --json`).
+-- `DriveUnblockedOf chainKey steps resolved`: `DriveUnblocked`'s verdict and
+-- drives over `resolved`, the graph as its caller already resolved it once for
+-- every reader of the tree (`medaka test`); no resolve here and no pass cache.
 -- `ResolvedByGate resolved`: no resolve here; the graph was resolved before it
 -- was handed over, by `build`'s gate (`driver/front_gate.frontGate`) or by an
 -- ungated emitter run, which refuses nothing, and `resolved` is driven as it is.
 public export data FrontPolicy =
   | NeverDriveRejected
   | DriveUnblocked String ChainSteps
+  | DriveUnblockedOf String ChainSteps ResolvedProgram
   | ResolvedByGate ResolvedProgram
 
 -- Whether a check drive of a graph passes its modules' source keys, so it serves
@@ -1087,6 +1091,23 @@ frontEnd exportsFor drive fi = match fi.fiProgram
           None
           (driveIn resolved)
           (seedAll (map midPath mods) [])
+    let unblocked =
+      chainKey steps (buckets, resolved) => match bucketsResolveRejected buckets
+        True =>
+          let (r, outputs, results) =
+            typecheckPassReport steps fi.fiInputs chainKey mods resolved buckets
+          FrontOutput {
+            foDiags = results,
+            foReport = r,
+            foOutputs = outputs,
+            foDriven = None,
+          }
+        False =>
+          drivenGraph
+            drive
+            (foldServeKey steps (resolvedPreludeKey resolved) chainKey)
+            (driveIn resolved)
+            buckets
     match fi.fiPolicy
       NeverDriveRejected =>
         let resolved = resolveGraph walk pairs
@@ -1098,30 +1119,14 @@ frontEnd exportsFor drive fi = match fi.fiProgram
           True => undrivenOutput (map resolveBucket byFile)
           False => drivenUnserved resolved
       DriveUnblocked chainKey steps =>
-        let (buckets, resolved) =
-          resolvedBuckets exportsFor walk chainKey mods pairs
-        match bucketsResolveRejected buckets
-          True =>
-            let (r, outputs, results) =
-              typecheckPassReport
-                steps
-                fi.fiInputs
-                chainKey
-                mods
-                resolved
-                buckets
-            FrontOutput {
-              foDiags = results,
-              foReport = r,
-              foOutputs = outputs,
-              foDriven = None,
-            }
-          False =>
-            drivenGraph
-              drive
-              (foldServeKey steps walk.rwPreludeKey chainKey)
-              (driveIn resolved)
-              buckets
+        unblocked
+          chainKey
+          steps
+          (resolvedBuckets exportsFor walk chainKey mods pairs)
+      DriveUnblockedOf chainKey steps resolved => unblocked chainKey steps (
+        resolvedBucketsOf exportsFor mods resolved,
+        resolved,
+      )
       ResolvedByGate resolved => drivenUnserved resolved
 
 -- A single file's front end: the raw-tree passes, resolve, then [drive] over the
@@ -1845,7 +1850,7 @@ resolvePass exportsFor walk subjectOf served known ids ((m@(mid, path, desugared
       served
   let (diags, resolved, ident) = servedPass resolveSlot graph ids m (_ =>
     let r = resolveModuleIn walk subject known mid desugared
-    (map diagOfResError (hintResErrors exportsFor (resolvedModuleErrors r)), r))
+    (resolveErrorDiags exportsFor (resolvedModuleErrors r), r))
   resolvePass
     exportsFor
     walk
@@ -1859,6 +1864,27 @@ resolvePass exportsFor walk subjectOf served known ids ((m@(mid, path, desugared
     rest
     (pushDiags path diags buckets)
     (resolved :: done)
+
+-- One module's resolve errors as its bucket's diagnostics, an unbound name with
+-- the import remedy [exportsFor] offers.
+resolveErrorDiags : (List String -> <e> List (String, List String)) ->
+  List ResError ->
+  <e> List Diag
+resolveErrorDiags exportsFor errs =
+  map diagOfResError (hintResErrors exportsFor errs)
+
+-- The buckets `resolvePass` gives a graph whose modules [resolved] already
+-- holds, each module's diagnostics against its own file.
+resolvedBucketsOf : (List String -> <e> List (String, List String)) ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  <e> List (String, List Diag)
+resolvedBucketsOf exportsFor mods resolved =
+  fold
+    (buckets (path, errs) =>
+      pushDiags path (resolveErrorDiags exportsFor errs) buckets)
+    (seedAll (map midPath mods) [])
+    (resolvedErrorsByFile (map modIdToPath mods) resolved)
 
 -- [ids] with [mid]'s identity, when its pass handed one out.
 withIdentity : String -> Option Int -> OrdMap Int -> OrdMap Int
