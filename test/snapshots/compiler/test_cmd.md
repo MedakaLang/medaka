@@ -1,5 +1,5 @@
 # META
-source_lines=5362
+source_lines=5364
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -98,7 +98,9 @@ import types.typecheck.{
   elaborateModulesChainReport,
   elaborateModulesWithReport,
 }
-import types.tc_types.{DriveInputs(..), DriveOutputs, ElabResult(..)}
+import types.tc_types.{
+  DriveInputs(..), DriveOutputs, ElabResult(..), StepKeys(..)
+}
 import types.publish.{TcReport}
 import types.module_interface.{retainModuleInterfaces}
 import types.target_profile.{selectedProfile}
@@ -1184,7 +1186,7 @@ keyedElab sibling rsrc csrc chainKey mods valueMain pairs =
     valueMain
     (preludeGeneration rsrc csrc)
     chainKey
-    (graphIdOf mods).giSteps
+    (Recording (graphIdOf mods).giSteps)
     (desugaredPrelude rsrc)
     coreDecls
     pairs
@@ -5375,7 +5377,7 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" false) (mem "ElabResult" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -5501,7 +5503,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "unelaboratedTrees" (TyCon "TestPair"))
 (DFunDef false "unelaboratedTrees" () (EApp (EVar "TestPairErr") (ELit (LString "medaka test: internal error: a graph resolve rejected has no elaborated trees"))))
 (DTypeSig false "keyedElab" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))))
-(DFunDef false "keyedElab" ((PVar "sibling") (PVar "rsrc") (PVar "csrc") (PVar "chainKey") (PVar "mods") (PVar "valueMain") (PVar "pairs")) (EBlock (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesChainReport") (EApp (EApp (EVar "testDriveInputs") (EVar "sibling")) (EVar "coreDecls"))) (EVar "valueMain")) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EVar "chainKey")) (EFieldAccess (EApp (EVar "graphIdOf") (EVar "mods")) "giSteps")) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "coreDecls")) (EVar "pairs")))))
+(DFunDef false "keyedElab" ((PVar "sibling") (PVar "rsrc") (PVar "csrc") (PVar "chainKey") (PVar "mods") (PVar "valueMain") (PVar "pairs")) (EBlock (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesChainReport") (EApp (EApp (EVar "testDriveInputs") (EVar "sibling")) (EVar "coreDecls"))) (EVar "valueMain")) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EVar "chainKey")) (EApp (EVar "Recording") (EFieldAccess (EApp (EVar "graphIdOf") (EVar "mods")) "giSteps"))) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "coreDecls")) (EVar "pairs")))))
 (DTypeSig false "forcePrepared" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Prepared") (TyEffect ("IO") None (TyCon "TestPair"))))))
 (DFunDef false "forcePrepared" (PWild PWild (PCon "PreparedPair" (PVar "pair"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "injectedExampleDiags")) (EVar "omEmpty"))) (DoExpr (EVar "pair"))))
 (DFunDef false "forcePrepared" ((PVar "rsrc") (PVar "csrc") (PCon "PreparedInject" (PVar "sibling") (PVar "chainKey") (PVar "mods") (PVar "synthDecls"))) (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-elab"))) (ELit (LString "injected"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "forceInjected") (EVar "sibling")) (EVar "rsrc")) (EVar "csrc")) (EVar "chainKey")) (EVar "mods")) (EVar "synthDecls")))))
@@ -6092,7 +6094,7 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" false) (mem "ElabResult" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -6218,7 +6220,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "unelaboratedTrees" (TyCon "TestPair"))
 (DFunDef false "unelaboratedTrees" () (EApp (EVar "TestPairErr") (ELit (LString "medaka test: internal error: a graph resolve rejected has no elaborated trees"))))
 (DTypeSig false "keyedElab" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))))
-(DFunDef false "keyedElab" ((PVar "sibling") (PVar "rsrc") (PVar "csrc") (PVar "chainKey") (PVar "mods") (PVar "valueMain") (PVar "pairs")) (EBlock (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesChainReport") (EApp (EApp (EVar "testDriveInputs") (EVar "sibling")) (EVar "coreDecls"))) (EVar "valueMain")) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EVar "chainKey")) (EFieldAccess (EApp (EVar "graphIdOf") (EVar "mods")) "giSteps")) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "coreDecls")) (EVar "pairs")))))
+(DFunDef false "keyedElab" ((PVar "sibling") (PVar "rsrc") (PVar "csrc") (PVar "chainKey") (PVar "mods") (PVar "valueMain") (PVar "pairs")) (EBlock (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesChainReport") (EApp (EApp (EVar "testDriveInputs") (EVar "sibling")) (EVar "coreDecls"))) (EVar "valueMain")) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EVar "chainKey")) (EApp (EVar "Recording") (EFieldAccess (EApp (EVar "graphIdOf") (EVar "mods")) "giSteps"))) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "coreDecls")) (EVar "pairs")))))
 (DTypeSig false "forcePrepared" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Prepared") (TyEffect ("IO") None (TyCon "TestPair"))))))
 (DFunDef false "forcePrepared" (PWild PWild (PCon "PreparedPair" (PVar "pair"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "injectedExampleDiags")) (EVar "omEmpty"))) (DoExpr (EVar "pair"))))
 (DFunDef false "forcePrepared" ((PVar "rsrc") (PVar "csrc") (PCon "PreparedInject" (PVar "sibling") (PVar "chainKey") (PVar "mods") (PVar "synthDecls"))) (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-elab"))) (ELit (LString "injected"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "forceInjected") (EVar "sibling")) (EVar "rsrc")) (EVar "csrc")) (EVar "chainKey")) (EVar "mods")) (EVar "synthDecls")))))

@@ -107,9 +107,11 @@ import types.typecheck.{
   schemeLines,
   tcMsg,
 }
-import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
+import types.tc_types.{
+  DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
+}
 import types.target_profile.{TargetProfile, selectedProfile}
-import types.module_interface.{retainModuleInterfaces}
+import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
 import driver.loader.{
   LoadError(..),
   OverrideNote(..),
@@ -1914,7 +1916,7 @@ checkChainReport steps inputs valueMain preludeKey chainKey runtimeP coreP mods 
     valueMain
     preludeKey
     chainKey
-    (stepKeysFor steps mods)
+    (stepKeysFor steps inputs.diStdlibOwned mods)
     runtimeP
     coreP
     pairs
@@ -1927,12 +1929,19 @@ narrowInterfaces NoSteps _ = ()
 modIdOf : (String, String, List Decl) -> String
 modIdOf (mid, _, _) = mid
 
--- With no step keys the drive's fold records nothing.
+-- The drive's step keys.  A drive that records keys every module; one that does
+-- not keys only the stdlib-owned modules of [owned], which a `check` may have
+-- seeded from their interface files, and records nothing.
 stepKeysFor : ChainSteps ->
+  OrdMap Unit ->
   List (String, String, List Decl) ->
-  List (Option String)
-stepKeysFor RecordSteps mods = map moduleStepKey mods
-stepKeysFor NoSteps _ = []
+  StepKeys
+stepKeysFor RecordSteps _ mods = Recording (map moduleStepKey mods)
+stepKeysFor NoSteps owned mods =
+  ReadOnly
+    (map
+      (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
+      mods)
 
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a
 -- driver already produced: fold in each module's guard-exhaustiveness, `deriving`
@@ -2077,7 +2086,7 @@ chainKeyOf entry roots = joinNl (entry :: roots)
 -- simply keeps that module (and those after it) out of the memo.
 moduleStepKey : (String, String, List Decl) -> Option String
 moduleStepKey (mid, path, _) =
-  map (src => joinNl [mid, path, src]) (loadedSourceOf path)
+  map (src => moduleSourceKey mid path src) (loadedSourceOf path)
 
 -- `desugar prog`, memoized by the module's PATH and loaded source: the desugared
 -- tree is what the typechecker stamps and checks (and what the resolve half reads),
@@ -3244,21 +3253,24 @@ checkJsonFile : Bool ->
   <IO> (String, Bool)
 checkJsonFile allowInternal rsrc csrc target stdlibDir =
   let (cj, hasErr, _) =
-    checkJsonFileParts allowInternal rsrc csrc target stdlibDir
+    checkJsonFileParts (_ _ => ()) allowInternal rsrc csrc target stdlibDir
   (ppCheckJson cj, hasErr)
 
 -- The same check, one step before serialization — see `CheckJson`.  `medaka
 -- check --json` runs this rather than `checkJsonFile` so it can fold the
 -- target refusal into the SAME `{"files":[…]}` envelope, judged from the drive
--- it hands back.
+-- it hands back.  [seed] is handed the stdlib-owned module ids and the loaded
+-- modules once the load succeeds, before the drive: `check --json` seeds the
+-- module cache from interface files there, every other caller nothing.
 export
-checkJsonFileParts : Bool ->
+checkJsonFileParts : (List String -> List (String, String, List Decl) -> <IO> Unit) ->
+  Bool ->
   String ->
   String ->
   String ->
   String ->
   <IO> (CheckJson, Bool, Option CheckDrive)
-checkJsonFileParts allowInternal rsrc csrc target stdlibDir =
+checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir =
   let src = readFileSafe target
   let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
   match loadProgramFilesLocatedNotesE (_ => None) target roots
@@ -3272,6 +3284,7 @@ checkJsonFileParts allowInternal rsrc csrc target stdlibDir =
       -- why it is not `trusted` above.
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
+      seed ownedStdlib modsWithPath
       let program = match modsWithPath
         [m] => FrontFile m
         _ => FrontGraph modsWithPath (desugaredModPairs modsWithPath)

@@ -1,4 +1,5 @@
 import support.diag_codes.{codeText}
+import types.tc_types.{StepKeys(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import types.typecheck.{
@@ -27,7 +28,8 @@ flatCodes source =
 
 moduleCodes : String -> List String
 moduleCodes source =
-  let results = checkModulesDiagsChain defaultDriveInputs None "" [] [] [] [
+  let results = checkModulesDiagsChain defaultDriveInputs None "" (Recording
+    []) [] [] [
     (
       "dependency",
       desugar (parseLocated "export identity : Bool -> Bool\nidentity b = b\n"),

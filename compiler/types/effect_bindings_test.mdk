@@ -1,5 +1,6 @@
 -- Binding effects are observed through production group inference, not a
 -- synthetic row helper. No standard library is needed by these tiny programs.
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{expectAll, expectEach, expectEqual, expectNotEqual, expectTrue}
 import frontend.ast.{Loc(..)}
@@ -501,7 +502,7 @@ moduleErrorsChain sources =
       defaultDriveInputs
       None
       ""
-      []
+      (Recording [])
       []
       (desugar (parseLocated effectPrelude))
       (map (entry => (fst entry, desugar (parseLocated (snd entry)))) sources)
@@ -514,7 +515,7 @@ keyedModuleErrors key sources =
       defaultDriveInputs
       (Some (1812, 1813))
       "effect-bindings-supplier-tag:\{key}"
-      [Some "provider-v1", Some "relay-v1", None]
+      (Recording [Some "provider-v1", Some "relay-v1", None])
       []
       (desugar (parseLocated effectPrelude))
       (map (entry => (fst entry, desugar (parseLocated (snd entry)))) sources)
@@ -533,8 +534,8 @@ moduleDiagCodes (_, (_, errors, _)) = diagCodeTexts errors
 
 moduleErrorDiags : String -> String -> List TcDiag
 moduleErrorDiags provider entry =
-  let results = checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-    (parseLocated effectPrelude)) [
+  let results = checkModulesDiagsChain defaultDriveInputs None "" (Recording
+    []) [] (desugar (parseLocated effectPrelude)) [
     ("provider", desugar (parseLocated provider)),
     ("entry", desugar (parseLocated entry)),
   ]

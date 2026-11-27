@@ -40,7 +40,9 @@ import frontend.ast.{BinderId(..), Loc(..)}
 import frontend.ast_codec.{sexpBinderId}
 import support.diag_codes.{codeOfText, codeText}
 import support.sexp_value.{
-  SExp(..), SexpError(..), atomBool, atomInt, expectAtom, parseSExp, renderSExp
+  SExp(..), SexpCursor, SexpError(..), atomBool, atomInt, cursorAtEnd,
+  cursorAtom, cursorClose, cursorFailed, cursorOf, cursorOffset, cursorOpen,
+  cursorSkip, cursorSkipText, expectAtom, parseSExp, renderSExp
 }
 import types.effect_rows.{Atom}
 import types.interface_frame.{
@@ -468,6 +470,83 @@ decodeModuleFileGated gate receiver text = do
       })
   else
     Ok (high, sections)
+
+-- The writer's high-water and the one interface of the file valid under a join
+-- [holds] accepts, read over the receiver's in-process [receiver] key once [gate]
+-- has found the header's key fresh; `None` when no section lists such a join.  The
+-- order is `decodeModuleFileGated`'s.  The digest covers every section, and only
+-- the joins of each and the chosen interface are decoded.
+export
+decodeModuleSectionGated : (FileKey -> Option String) ->
+  (List (List Atom) -> Bool) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, Option ModuleInterface)
+decodeModuleSectionGated gate holds receiver text = do
+  (fields, digest, covered) <- openFramed
+    fileTag
+    moduleFormatVersion
+    headerFieldCount
+    text
+  (key, high, count) <- mapErr Malformed (readHeaderFields fields)
+  _ <- stale (gate key)
+  _ <- verifyDigest digest covered
+  (found, picked) <- mapErr Malformed (scanSections holds (cursorOf covered))
+  if found /= count then
+    Err
+      (Malformed SexpError {
+        seOffset = 0,
+        sePath = "header/sections.1",
+        seWhat = "header counts \{count} section(s), the file holds \{found}",
+      })
+  else match picked
+    None => Ok (high, None)
+    Some body => do
+      node <- mapErr Malformed (parseSExp body)
+      value <- mapErr Malformed (decInterface receiver "file/section.2" node)
+      Ok (high, Some value)
+
+-- The number of section nodes from the cursor on, with the text of the interface
+-- of the first one whose joins [holds] accepts.  Every other interface is stepped
+-- over by bracket balance alone.
+scanSections : (List (List Atom) -> Bool) ->
+  SexpCursor ->
+  Result SexpError (Int, Option String)
+scanSections holds cur = go 0 None
+  where
+    go n picked
+      | cursorFailed cur = Err (cursorError cur "a section")
+      | cursorAtEnd cur = Ok (n, picked)
+      | otherwise =
+        cursorOpen cur
+        if cursorAtom cur /= "section" then
+          Err (cursorError cur "a section")
+        else match decodedJoins (cursorSkipText cur)
+          Err e => Err e
+          Ok joins =>
+            let chosen = sectionBody cur (isNone picked && holds joins)
+            cursorClose cur
+            go (n + 1) (if isSome chosen then chosen else picked)
+
+decodedJoins : String -> Result SexpError (List (List Atom))
+decodedJoins text = do
+  node <- parseSExp text
+  decJoins "file/section.1" node
+
+-- The interface node's text when [keep], the cursor stepped over it either way.
+sectionBody : SexpCursor -> Bool -> Option String
+sectionBody cur keep
+  | keep = Some (cursorSkipText cur)
+  | otherwise =
+    cursorSkip cur
+    None
+
+cursorError : SexpCursor -> String -> SexpError
+cursorError cur what = SexpError {
+  seOffset = cursorOffset cur,
+  sePath = "file",
+  seWhat = "expected \{what}",
+}
 
 -- `interface_frame.gated` over a `FileKey`: that gate is typed on `InterfaceKey`,
 -- and this one has already run, so it takes the component it found.

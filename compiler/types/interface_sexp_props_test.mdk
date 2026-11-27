@@ -1,4 +1,5 @@
 import types.invocation_basis.{readInvocationView}
+import types.tc_types.{StepKeys(..)}
 import types.tc_types.{InvocationView(..)}
 -- Property rows for the interface file codec: a truncated file is refused
 -- rather than half-read, no flipped byte decodes to a different file (the
@@ -81,7 +82,7 @@ driveUnder n grants (runtimeDecls, coreDecls) userSrc =
   let _ = checkModulesChainReportFor inputs False (Some (
     6401,
     n,
-  )) "" [] runtimeDecls coreDecls [
+  )) "" (Recording []) runtimeDecls coreDecls [
     ("m", desugarIn "m" (parseLocated userSrc)),
   ]
   flatMap (s => map (j => (j, snd s)) (fst s)) (currentPreludeInterface ())

@@ -94,6 +94,14 @@ public export data ModuleKey = ModuleKey {
   mkGraph : String,
 }
 
+-- The source key of a loaded module: its id, its path and the exact source the
+-- loader parsed.  A keyed drive's step keys and the key an interface read from a
+-- file is seeded under are both this text, so a seeded interface hits only the
+-- source it was keyed by.
+export
+moduleSourceKey : String -> String -> String -> String
+moduleSourceKey mid path src = joinNl [mid, path, src]
+
 -- The one rendering of a key, which the cache compares.  Every field is
 -- length-prefixed, so two keys render alike only when they are equal.
 export

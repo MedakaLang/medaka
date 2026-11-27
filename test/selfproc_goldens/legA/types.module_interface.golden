@@ -23,6 +23,7 @@ moduleCacheHit : ModuleKey -> Option ModuleInterface
 moduleCacheRef : Ref ModuleCache
 moduleInterfaceIdentity : ModuleInterface -> String
 moduleKeyText : ModuleKey -> String
+moduleSourceKey : String -> String -> String -> String
 newPrefix : List a -> List a -> List a
 privateBindingsOf : ModuleInterface -> List (String, ExportBinding)
 recordModuleInterface : ModuleInterface -> Unit

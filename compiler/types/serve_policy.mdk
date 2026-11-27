@@ -33,6 +33,8 @@ import types.tc_types.{
   ExportBinding, GraphCtx(..), InvocationView, ModuleCtx(..), ModuleServe(..),
   ServeStep(..)
 }
+export import types.tc_types.{StepKeys(..)}
+import types.prelude_interface.{joinKey}
 import frontend.ast.{Decl}
 
 -- What the policy needs from the typechecker: the drain of the queues a module's
@@ -46,13 +48,14 @@ public export data ServeOps = ServeOps {
 -- A diagnostics drive's per-module payload (`graphModuleWorker`).
 export type DiagsPayload = (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView)
 
--- The serve policy's state: whether the drive serves trees, the source keys of the
--- modules still to come, the graph key, the interface rows of the modules so far,
--- the identity of each module so far, the modules checked and not recorded, and the
--- counts `ModuleServe` reports.
+-- The serve policy's state: whether the drive serves trees, whether it records,
+-- the source keys of the modules still to come, the graph key, the interface rows
+-- of the modules so far, the identity of each module so far, the modules checked
+-- and not recorded, and the counts `ModuleServe` reports.
 export data ServeState = ServeState {
   ssOps : ServeOps,
   ssTrees : Bool,
+  ssRecords : Bool,
   ssCapture : OrdMap Unit,
   ssKeys : List (Option String),
   ssGraph : String,
@@ -65,35 +68,42 @@ export data ServeState = ServeState {
 }
 
 -- The policy's start for a drive over [modules] whose chain key and source keys are
--- [keyed]: the graph key is the drive's configuration, the chain key's prelude
--- generation (not its entry or roots), and every module's instance heads and
--- constrained signature names, which a module reads whether or not it imports
--- their definer (`chainGraphKey`).  A module's key adds the interface declarations
--- of the modules before it (`graphPart`).
+-- [keyed]: the graph key of a recording drive is the drive's configuration, the
+-- chain key's prelude generation (not its entry or roots), and every module's
+-- instance heads and constrained signature names, which a module reads whether or
+-- not it imports their definer (`chainGraphKey`).  A module's key adds the
+-- interface declarations of the modules before it (`graphPart`).  A read-only
+-- drive builds no graph key: what it serves was read from interface files, whose
+-- content is a function of the module's import closure.
 export
 serveStateOf : ServeOps ->
   OrdMap Unit ->
   GraphCtx ->
   List (String, List Decl) ->
-  (String, List (Option String)) ->
+  (String, StepKeys) ->
   ServeState
-serveStateOf ops capture gctx modules (chain, steps) = ServeState {
-  ssOps = ops,
-  ssTrees = False,
-  ssCapture = capture,
-  ssKeys = steps,
-  ssGraph =
-    if anyList isSome steps then
-      "\{gctx.config.value.tcKey}\n\{generationLine chain}\n\{chainGraphKey modules}"
-    else
-      "",
-  ssIfaces = [],
-  ssIdents = omEmpty,
-  ssUnrecorded = omEmpty,
-  ssRows = 0,
-  ssFrozen = 0,
-  ssServed = 0,
-}
+serveStateOf ops capture gctx modules (chain, keys) =
+  let (records, steps) = match keys
+    Recording ks => (True, ks)
+    ReadOnly ks => (False, ks)
+  ServeState {
+    ssOps = ops,
+    ssTrees = False,
+    ssRecords = records,
+    ssCapture = capture,
+    ssKeys = steps,
+    ssGraph =
+      if records && anyList isSome steps then
+        "\{gctx.config.value.tcKey}\n\{generationLine chain}\n\{chainGraphKey modules}"
+      else
+        "",
+    ssIfaces = [],
+    ssIdents = omEmpty,
+    ssUnrecorded = omEmpty,
+    ssRows = 0,
+    ssFrozen = 0,
+    ssServed = 0,
+  }
 
 -- The chain key's first line, the prelude generation.  The entry is read only once the
 -- whole graph is checked, and the roots only choose the file an import resolves to,
@@ -113,7 +123,8 @@ generationLine chain = match lines chain
 -- so an interface brings no queued goal; the drain is scoped to what the module's
 -- own check queued (`recordScoped`).  The key carries each direct import's identity,
 -- and an import checked and not recorded has a fresh serial no interface carries, so
--- a change anywhere in a module's import closure re-checks it.
+-- a change anywhere in a module's import closure re-checks it.  A read-only drive
+-- serves the same way and leaves every miss unrecorded.
 export
 diagsServe : ServeState -> ModuleServe DiagsPayload
 diagsServe st = ModuleServe {
@@ -138,19 +149,17 @@ serveStep : ServeState ->
 serveStep st mid prog prev =
   let next = { st |
     ssKeys = drop 1 st.ssKeys,
-    ssIfaces = st.ssIfaces ++ interfaceRows mid prog,
+    ssIfaces =
+      if st.ssRecords then st.ssIfaces ++ interfaceRows mid prog else [],
     ssRows = st.ssRows + 1,
   }
   let unrecorded done = (done, diagsServe (unrecordedState next mid))
-  match st.ssKeys
-    (Some source) :: _ =>
+  match stepSource st prev mid
+    Some source =>
       let key = ModuleKey {
         mkModule = mid,
         mkSource = source,
-        mkImports =
-          map
-            (m => (m, optionOr "" (omLookup m st.ssIdents)))
-            (dedup (useModuleIds prog)),
+        mkImports = importIdentities st (dedup (useModuleIds prog)),
         mkGraph = graphPart st prev,
       }
       match servable st (moduleCacheHit key)
@@ -175,12 +184,40 @@ serveStep st mid prog prev =
           let before = captureModuleRows prev.mcGraph
           let mark = queueMarkOf prev.mcGraph
           ServeCheck (mctx own private done =>
-            if anyList (m => omHasKey m st.ssUnrecorded) (map fst key.mkImports)
+            if not st.ssRecords
+              || anyList
+                (m => omHasKey m st.ssUnrecorded)
+                (map fst key.mkImports)
               || ownRootsOpen st.ssOps mctx.mcGraph mark then
               unrecorded done
             else
               recordScoped next key before mctx own private done mark)
-    _ => ServeCheck (_ _ _ done => unrecorded done)
+    None => ServeCheck (_ _ _ done => unrecorded done)
+
+-- Each of [imports] with the identity the drive gave it.  A recording drive
+-- names every import, the prelude with no identity; a read-only drive names only
+-- the modules it stepped before, as an interface file's reader does
+-- (`interface_files.seedModuleFiles`): the prelude an interface file was checked
+-- against is in the file's key, and whether desugaring names it here is not.
+importIdentities : ServeState -> List String -> List (String, String)
+importIdentities st imports
+  | st.ssRecords = map (m => (m, optionOr "" (omLookup m st.ssIdents))) imports
+  | otherwise =
+    filterMap (m => map (ident => (m, ident)) (omLookup m st.ssIdents)) imports
+
+-- The source key the next module is looked up under, if any.  A read-only drive
+-- serves what interface files hold, which is neither a module's private bindings
+-- nor its invocation view: the subject of a test sibling and a module in the
+-- capture set are checked.
+stepSource : ServeState -> ModuleCtx -> String -> Option String
+stepSource st prev mid = match st.ssKeys
+  (Some source) :: _ =>
+    if st.ssRecords
+      || not (isSubject prev mid || omHasKey mid st.ssCapture) then
+      Some source
+    else
+      None
+  _ => None
 
 -- Whether [mid] is a test subject of the graph [prev] belongs to: a module its
 -- sibling sees in the full view, so one whose private bindings the drive keeps.
@@ -190,14 +227,19 @@ isSubject prev mid = isSubjectIn prev.mcGraph.config.value.tcSibling mid
 
 -- The key's graph part for the module [prev] precedes: the graph key and the
 -- interface declarations of the modules before it, whose method names it reads by
--- bare name whether or not it imports their declarer.
+-- bare name whether or not it imports their declarer.  A read-only drive's is the
+-- drive's IO join alone, rendered as the interface file's section it was read
+-- from was stamped (`interface_files.seedModuleFiles`): a module's file content is
+-- a function of its import closure and the join it was checked under.
 graphPart : ServeState -> ModuleCtx -> String
-graphPart st prev =
-  let graph = joinNl (st.ssGraph :: st.ssIfaces)
-  if st.ssTrees then
-    joinNl ("\{graph}\ntrees" :: sort prev.mcGraph.promotionHarvestRef.value)
-  else
-    graph
+graphPart st prev
+  | not st.ssRecords = joinKey prev.mcGraph.config.value.tcIoJoin
+  | otherwise =
+    let graph = joinNl (st.ssGraph :: st.ssIfaces)
+    if st.ssTrees then
+      joinNl ("\{graph}\ntrees" :: sort prev.mcGraph.promotionHarvestRef.value)
+    else
+      graph
 
 -- A tree drive serves only an interface that carries trees.
 servable : ServeState -> Option ModuleInterface -> Option ModuleInterface

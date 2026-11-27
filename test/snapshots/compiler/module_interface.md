@@ -1,5 +1,5 @@
 # META
-source_lines=755
+source_lines=763
 stages=DESUGAR,MARK
 # SOURCE
 -- One module's checked diagnostics-arm contribution as a value, the key it is
@@ -97,6 +97,14 @@ public export data ModuleKey = ModuleKey {
   mkImports : List (String, String),
   mkGraph : String,
 }
+
+-- The source key of a loaded module: its id, its path and the exact source the
+-- loader parsed.  A keyed drive's step keys and the key an interface read from a
+-- file is seeded under are both this text, so a seeded interface hits only the
+-- source it was keyed by.
+export
+moduleSourceKey : String -> String -> String -> String
+moduleSourceKey mid path src = joinNl [mid, path, src]
 
 -- The one rendering of a key, which the cache compares.  Every field is
 -- length-prefixed, so two keys render alike only when they are equal.
@@ -775,6 +783,8 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "BinderTypeTable" false) (mem "addBinderRow" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true) (mem "GrantState" true) (mem "ModuleCtx" true) (mem "ModuleCells" true) (mem "ExportBinding" true) (mem "PredicateSlot" false) (mem "MethodPredicateSlot" false) (mem "CDeclaredPrefix" false) (mem "RecordInfo" false) (mem "MethodGrant" false) (mem "PublishedInvocationView" false) (mem "EvCell" true) (mem "SiteCell" true) (mem "LocalAbs" true) (mem "LocalAbsState" true) (mem "GrantBinder" false) (mem "grantTopKey" false) (mem "methodGrantKey" false) (mem "setGrantIds" false) (mem "funSlotRows" false) (mem "funSlotTablePrepend" false))))
 (DData Public "ModuleKey" () ((variant "ModuleKey" (ConNamed (field "mkModule" (TyCon "String")) (field "mkSource" (TyCon "String")) (field "mkImports" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "mkGraph" (TyCon "String"))))) ())
+(DTypeSig true "moduleSourceKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "moduleSourceKey" ((PVar "mid") (PVar "path") (PVar "src")) (EApp (EVar "joinNl") (EListLit (EVar "mid") (EVar "path") (EVar "src"))))
 (DTypeSig true "moduleKeyText" (TyFun (TyCon "ModuleKey") (TyCon "String")))
 (DFunDef false "moduleKeyText" ((PVar "k")) (EApp (EVar "joinNl") (EBinOp "++" (EListLit (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "mkModule")) (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "mkSource")) (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "mkGraph"))) (EApp (EApp (EVar "map") (ELam ((PVar "imp")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "fst") (EVar "imp"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "snd") (EVar "imp"))))) (ELit (LString ""))))) (EFieldAccess (EVar "k") "mkImports")))))
 (DData Public "FileKey" () ((variant "FileKey" (ConNamed (field "fkModule" (TyCon "String")) (field "fkSource" (TyCon "String")) (field "fkImports" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "fkPrelude" (TyApp (TyCon "List") (TyCon "String"))) (field "fkCompiler" (TyCon "String")) (field "fkFormat" (TyCon "Int"))))) ())
@@ -884,6 +894,8 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "BinderTypeTable" false) (mem "addBinderRow" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true) (mem "GrantState" true) (mem "ModuleCtx" true) (mem "ModuleCells" true) (mem "ExportBinding" true) (mem "PredicateSlot" false) (mem "MethodPredicateSlot" false) (mem "CDeclaredPrefix" false) (mem "RecordInfo" false) (mem "MethodGrant" false) (mem "PublishedInvocationView" false) (mem "EvCell" true) (mem "SiteCell" true) (mem "LocalAbs" true) (mem "LocalAbsState" true) (mem "GrantBinder" false) (mem "grantTopKey" false) (mem "methodGrantKey" false) (mem "setGrantIds" false) (mem "funSlotRows" false) (mem "funSlotTablePrepend" false))))
 (DData Public "ModuleKey" () ((variant "ModuleKey" (ConNamed (field "mkModule" (TyCon "String")) (field "mkSource" (TyCon "String")) (field "mkImports" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "mkGraph" (TyCon "String"))))) ())
+(DTypeSig true "moduleSourceKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "moduleSourceKey" ((PVar "mid") (PVar "path") (PVar "src")) (EApp (EVar "joinNl") (EListLit (EVar "mid") (EVar "path") (EVar "src"))))
 (DTypeSig true "moduleKeyText" (TyFun (TyCon "ModuleKey") (TyCon "String")))
 (DFunDef false "moduleKeyText" ((PVar "k")) (EApp (EVar "joinNl") (EBinOp "++" (EListLit (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "mkModule")) (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "mkSource")) (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "mkGraph"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "imp")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "fst") (EVar "imp"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "snd") (EVar "imp"))))) (ELit (LString ""))))) (EFieldAccess (EVar "k") "mkImports")))))
 (DData Public "FileKey" () ((variant "FileKey" (ConNamed (field "fkModule" (TyCon "String")) (field "fkSource" (TyCon "String")) (field "fkImports" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "fkPrelude" (TyApp (TyCon "List") (TyCon "String"))) (field "fkCompiler" (TyCon "String")) (field "fkFormat" (TyCon "Int"))))) ())

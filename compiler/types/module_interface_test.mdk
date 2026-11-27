@@ -3,6 +3,7 @@
 -- through `keyedDrive` with source keys, as the keyed callers do;
 -- each test uses module ids and chain keys of its own, because the cache is keyed
 -- by module id and lives for the process.
+import types.tc_types.{StepKeys(..)}
 import test.{
   expectAtMost, expectEach, expectEqual, expectGreaterThan, expectNotEqual,
   expectSatisfies, expectTrue, fail
@@ -456,7 +457,7 @@ ownerDrive selectors =
     False
     (Some (4681, 4682))
     "basis-owner"
-    [Some "basis-dep-source", None]
+    (Recording [Some "basis-dep-source", None])
     []
     []
     ownerModules
@@ -591,7 +592,7 @@ treeDrive seed chainKey runtime core mods =
       False
       (seed, seed + 1)
       chainKey
-      (stepKeys mods)
+      (Recording (stepKeys mods))
       runtime
       core
       (map (m => (fst m, desugar (parseLocated (snd m)))) mods)
@@ -918,7 +919,7 @@ servedIndex seed chainKey runtime core mods =
       False
       (seed, seed + 1)
       chainKey
-      (stepKeys mods)
+      (Recording (stepKeys mods))
       runtime
       core
       (map (m => (fst m, desugar (parseLocated (snd m)))) mods)
@@ -979,7 +980,7 @@ treeServedCount seed chainKey =
       False
       (seed, seed + 1)
       chainKey
-      (stepKeys diagsChain)
+      (Recording (stepKeys diagsChain))
       []
       (desugar (parse ""))
       (map (m => (fst m, desugar (parseLocated (snd m)))) diagsChain)
@@ -1040,7 +1041,7 @@ orderDrive seed chainKey =
       False
       (seed, seed + 1)
       chainKey
-      (stepKeys orderChain)
+      (Recording (stepKeys orderChain))
       []
       (desugar (parse ""))
       (map (m => (fst m, desugar (parseLocated (snd m)))) orderChain)
@@ -1230,7 +1231,7 @@ graphViewDrive chainKey siblings mods =
         False
         (Some (4801, 4802))
         chainKey
-        (stepKeys mods)
+        (Recording (stepKeys mods))
         []
         (desugar (parse ""))
         (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
