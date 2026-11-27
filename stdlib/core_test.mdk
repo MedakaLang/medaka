@@ -8,6 +8,7 @@
 import test.{expectEqual, expectTrue, expectFalse, expectAll, Expectation}
 import array as A
 import map.{Map}
+import string.{repeat}
 
 -- # Debug and Display of lists
 
@@ -559,3 +560,188 @@ withinResult (Err e) = withinBounds e
 prop "Arbitrary at a pair, a Result and an Array draws within the Int bounds" (p : P) =
   match p
     P (n, _) r a => withinBounds n && withinResult r && arrayLength a <= 10
+
+-- # Parenthesizing a rendering around a long field
+
+data Wide = Wide Int
+
+impl Debug Wide where
+  debug (Wide n) = stringConcat ["W[", repeat n "x", "]"]
+
+impl Display Wide where
+  display (Wide n) = stringConcat ["W[", repeat n "x", "]"]
+
+data Spaced = Spaced Int
+
+impl Debug Spaced where
+  debug (Spaced n) = stringConcat ["[", repeat n "x", "] "]
+
+test "debug of Some around a rendering of 30000 characters leaves it bare" =
+  expectEqual 30008 (stringLength (debug (Some (Wide 30000))))
+
+test "debug of Ok around a rendering of 30000 characters leaves it bare" =
+  expectEqual 30006 (stringLength (debug (Ok (Wide 30000) : Result Int Wide)))
+
+test "debug of Err around a rendering of 30000 characters leaves it bare" =
+  expectEqual 30007 (stringLength (debug (Err (Wide 30000) : Result Wide Int)))
+
+test "display of Some around a rendering of 30000 characters leaves it bare" =
+  expectEqual 30008 (stringLength (display (Some (Wide 30000))))
+
+test "display of Ok around a rendering of 30000 characters leaves it bare" =
+  expectEqual 30006 (stringLength (display (Ok (Wide 30000) : Result Int Wide)))
+
+test "debug of Some around 100000 characters with a space only at the end parenthesizes" =
+  let text = debug (Some (Spaced 99997))
+  expectAll [
+    expectEqual 100007 (stringLength text),
+    expectEqual "Some ([x" (stringSlice 0 8 text),
+  ]
+
+-- # The top-level-space scan against the recursion it replaced
+
+-- Copy of the one-frame-per-character scan, kept to compare against.
+baseHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Bool
+-- Bound: the copy keeps the replaced function's exact shape, so a where-local `go` would compare a different program.
+-- lint-disable-next-line rule-threaded-invariant
+baseHasTopLevelSpace chars i n depth =
+  if i >= n then
+    False
+  else
+    let c = arrayGetUnsafe i chars
+    if c == ' ' && depth == 0 then
+      True
+    else if c == '(' || c == '[' || c == '{' then
+      baseHasTopLevelSpace chars (i + 1) n (depth + 1)
+    else if c == ')' || c == ']' || c == '}' then
+      baseHasTopLevelSpace chars (i + 1) n (depth - 1)
+    else
+      baseHasTopLevelSpace chars (i + 1) n depth
+
+newScan : String -> Bool
+newScan s = derivedHasTopLevelSpace (stringToChars s) 0 (stringLength s) 0
+
+baseScan : String -> Bool
+baseScan s = baseHasTopLevelSpace (stringToChars s) 0 (stringLength s) 0
+
+scanPieces : Array String
+scanPieces = arrayFromList [
+  "a",
+  "b",
+  "c",
+  "d",
+  "e",
+  "f",
+  "(",
+  "(",
+  "[",
+  "{",
+  ")",
+  "]",
+  "}",
+  " ",
+  "\"",
+  "'",
+  "g",
+  "h",
+  "i",
+  "j",
+]
+
+pieceAt : Int -> String
+pieceAt x = arrayGetUnsafe ((x % 20 + 20) % 20) scanPieces
+
+lcgNext : Int -> Int
+lcgNext x = (x * 75 + 74) % 65537
+
+lcgPieces : Int -> Int -> List String
+lcgPieces seed n =
+  if n <= 0 then
+    []
+  else
+    let next = lcgNext seed
+    pieceAt next :: lcgPieces next (n - 1)
+
+scanLengths : List Int
+scanLengths = [1, 2, 3, 255, 256, 257, 511, 512, 513, 600]
+
+randomScanStrings : List String
+randomScanStrings =
+  flatMap
+    (seed => map (len => stringConcat (lcgPieces seed len)) scanLengths)
+    [1..=40]
+
+prop "the chunked scan agrees with the one-frame-per-character scan" (xs : List Int) =
+  let s = stringConcat (map pieceAt xs)
+  newScan s == baseScan s
+
+test "the chunked scan agrees with the base scan on 400 pseudo-random strings" =
+  let disagreeing = filter (s => newScan s /= baseScan s) randomScanStrings
+  let hits = filter newScan randomScanStrings
+  expectAll [
+    expectEqual 0 (length disagreeing),
+    expectTrue (length hits > 20),
+    expectTrue (length hits < 380),
+  ]
+
+markAt : Int -> List (Int, String) -> String
+markAt i marks = match find (m => fst m == i) marks
+  Some (_, piece) => piece
+  None => "a"
+
+placed : Int -> List (Int, String) -> String
+placed len marks = stringConcat (map (i => markAt i marks) [0..=len - 1])
+
+boundaryLengths : List Int
+boundaryLengths = [255, 256, 257, 511, 512, 513]
+
+boundaryPositions : List Int
+boundaryPositions = [1, 2, 254, 255, 256, 257, 510, 511, 512]
+
+-- A top-level space at p, with no bracket.
+bareCases : List (String, Bool)
+bareCases =
+  flatMap
+    (len =>
+      flatMap
+        (p => if p < len then [(placed len [(p, " ")], True)] else [])
+        boundaryPositions)
+    boundaryLengths
+
+-- A space at p under an opening bracket at 0 that closes at q.
+bracketedCases : List (String, Bool)
+bracketedCases =
+  flatMap
+    (len =>
+      flatMap
+        (q =>
+          flatMap
+            (p =>
+              if p < len && q < len && p /= q then
+                [(placed len [(0, "("), (q, ")"), (p, " ")], p > q)]
+              else
+                [])
+            [253, 255, 256, 258, 511, 512])
+        [254, 255, 256, 257, 510, 511, 512])
+    boundaryLengths
+
+test "a top-level space at a chunk boundary is found by both scans" =
+  let wrong =
+    filter
+      (c => newScan (fst c) /= snd c || baseScan (fst c) /= snd c)
+      bareCases
+  expectAll [expectEqual 0 (length wrong), expectTrue (length bareCases > 30)]
+
+test "a bracket closing at a chunk boundary decides the scan like the base" =
+  let wrong =
+    filter
+      (c => newScan (fst c) /= snd c || baseScan (fst c) /= snd c)
+      bracketedCases
+  expectAll [
+    expectEqual 0 (length wrong),
+    expectTrue (length bracketedCases > 50),
+  ]
+
+test "strings of 255 to 513 characters with no space and no bracket scan to False" =
+  let plain = map (len => repeat len "a") boundaryLengths
+  expectEqual (map (_ => False) boundaryLengths) (map newScan plain)
