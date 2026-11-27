@@ -551,6 +551,7 @@ stripResolved : Value a -> <a> Value a
 subClampZero : Int -> Int -> Int
 takeN : Int -> List a -> List a
 testCapableExterns : Unit -> List (String, Value <IO>)
+tokenErr : String -> String -> Value a
 topClausesValue : EvalEnv (Value a) -> String -> List (List Pat, Expr, Loc) -> Value a
 topGroupValue : EvalEnv (Value a) -> String -> List (List Pat, Expr, Loc) -> Value a
 twoDistinctKeys : List (Value a) -> List (String, String) -> Bool

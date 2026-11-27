@@ -1116,9 +1116,10 @@ UPPER "Err"
 IDENT "e2"
 FAT_ARROW
 IF
-IDENT "contains"
-STRING "exists"
+IDENT "errCode"
 IDENT "e2"
+EQ_EQ
+STRING "EEXIST"
 THEN
 UPPER "Ok"
 LPAREN

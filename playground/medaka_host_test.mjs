@@ -755,7 +755,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     const st = env.mdk_rename(bytes(src).length);
     return st === 1 ? 'Ok' : new TextDecoder().decode(host.resultBuf);
   };
-  const out = (p, g) => `${p} is outside the granted authority [${g.map((x) => `"${x}"`).join(', ')}]`;
+  const out = (p, g) => `ENOTCAPABLE: ${p} is outside the granted authority [${g.map((x) => `"${x}"`).join(', ')}]`;
   const got = [
     move('a/x.txt', 'b/z.txt', ['a/*'], ['b/*']),
     move('b/z.txt', 'a/w.txt', ['a/*'], ['b/*']),
@@ -768,7 +768,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     out('b/z.txt', ['a/*']),
     'Ok',
     out('a/w2.txt', ['b/*']),
-    'a/w.txt is outside the granted authority: no grant was given',
+    'ENOTCAPABLE: a/w.txt is outside the granted authority: no grant was given',
   ];
   const bad = got.map((g, i) => (g === want[i] ? null : `${i}: ${g} != ${want[i]}`)).filter(Boolean);
   check('(n) host: rename confines each path under its own grant, source first', bad.length === 0, bad.join('; '));
@@ -823,7 +823,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   env.mdk_grant_reset(); path('a.txt');
   const after = env.mdk_read_file();
   check('(q) host: a bound with no grant refuses its mode until exit',
-    entered === 1 && read === 0 && readText === 'a.txt is outside the granted authority: no grant was given'
+    entered === 1 && read === 0 && readText === 'ENOTCAPABLE: a.txt is outside the granted authority: no grant was given'
       && write === 1 && after === 1,
     JSON.stringify({ entered, read, readText, write, after }));
 }
@@ -1000,7 +1000,7 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), kind: r.kind, out: host.sink
   const jspi = runChild(['--experimental-wasm-jspi']);
   check('(u1) JSPI: fetchText answers Ok body for a 200, Err "404 Not Found" for a 404 and Err message for a rejection',
     jspi.jspi === true && jspi.kind === 'done'
-      && jspi.out === 'ok: hello\nerr: 404 Not Found\nerr: fetch failed\n',
+      && jspi.out === 'ok: hello\nerr: 404 Not Found\nerr: EUNKNOWN: fetch failed\n',
     JSON.stringify(jspi));
   const plain = runChild(NO_JSPI);
   check('(u2) no JSPI: fetchText is a CapabilityError naming JSPI',
@@ -1032,7 +1032,7 @@ console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls 
   });
   let got;
   try { got = JSON.parse(r.stdout); } catch (e) { got = { raw: r.stdout + r.stderr }; }
-  const refused = (u, why) => `${u} -> err: fetchText: unsupported URL ${why}\n`;
+  const refused = (u, why) => `${u} -> err: EINVAL: fetchText: unsupported URL ${why}\n`;
   const want = refused('file:///etc/hostname', 'scheme "file:" (only http and https)')
     + refused('data:text/plain,hi', 'scheme "data:" (only http and https)')
     + refused('ftp://stub.test/x', 'scheme "ftp:" (only http and https)')

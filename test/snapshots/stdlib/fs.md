@@ -1,5 +1,5 @@
 # META
-source_lines=720
+source_lines=721
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -18,7 +18,8 @@ stages=DESUGAR,MARK
    Every operation returns `Result String a`, with the host's error message
    in `Err`. A message may open with an error token, `E` and then upper-case
    letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
-   reads it.
+   reads it. A message that names a path (`editFile`, `copyTree`, `walkDir`,
+   `walkFiles`) keeps the token first: `"ENOENT: <path>: …"`.
 
    `medaka run`, `medaka test` and a built program touch the real filesystem.
    Only `medaka test --engines eval` and `medaka repl` do not bind the file
@@ -123,7 +124,7 @@ editFile path f = match readFile path
    `fileMode`.
 
    > copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"
-   Err "stdlib/no-such-copytree-doctest-dir: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-copytree-doctest-dir: No such file or directory" -}
 export
 copyTree : String -> String -> <FileRead, FileWrite> Result String Unit
 copyTree src dst =
@@ -249,7 +250,7 @@ namePath0 path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
    directory in its own parent; `mkdirAllDurably` covers that.
 
    > replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
-   Err "No such file or directory" -}
+   Err "ENOENT: No such file or directory" -}
 export
 replaceDurably : String -> String -> String -> <FileWrite> Result String Unit
 replaceDurably staged target content = do
@@ -270,8 +271,8 @@ mkdirAll path =
     _ <- mkdirAll (dirname path)
     match makeDir path
       Ok _ => Ok ()
-      -- EEXIST (strerror "File exists") is success; other errors propagate.
-      Err e2 => if contains "exists" e2 then Ok () else Err e2
+      -- EEXIST is success; other errors propagate.
+      Err e2 => if errCode e2 == "EEXIST" then Ok () else Err e2
 
 -- The examples use absolute paths: a relative one resolves against the directory the doctests run from, and would create directories there.
 {- | Creates a directory and every missing parent, like `mkdirAll`, and
@@ -290,7 +291,7 @@ mkdirAll path =
    > mkdirAllDurably "/dev/null"
    Ok ()
    > mkdirAllDurably "/dev/null/sub"
-   Err "Not a directory" -}
+   Err "ENOTDIR: Not a directory" -}
 export
 mkdirAllDurably : String -> <FileRead, FileWrite> Result String Unit
 mkdirAllDurably path =
@@ -352,7 +353,7 @@ walkEntries root (name :: rest) =
    the path that failed, as `"<path>: <e>"`.
 
    > walkFiles "stdlib/no-such-walk-doctest-dir"
-   Err "stdlib/no-such-walk-doctest-dir: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory" -}
 export
 walkFiles : String -> <FileRead> Result String (List String)
 walkFiles root = walkFilesSkipping (_ => False) root
@@ -364,7 +365,7 @@ walkFiles root = walkFilesSkipping (_ => False) root
    predicate that holds for it still walks it.
 
    > walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
-   Err "stdlib/no-such-walk-doctest-dir: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory" -}
 export
 walkFilesSkipping : (String -> Bool) ->
   String ->
@@ -500,7 +501,7 @@ belowLevel levels = if levels < 0 then levels else levels - 1
    among all the files (or directories) under the prefix.
 
    > glob "stdlib/no-such-glob-doctest-dir/*.mdk"
-   Err "stdlib/no-such-glob-doctest-dir: No such file or directory"
+   Err "ENOENT: stdlib/no-such-glob-doctest-dir: No such file or directory"
    > glob "no-such-glob-doctest-file"
    Ok [] -}
 export
@@ -603,7 +604,7 @@ filesOnly (p :: rest) = match isFile p
    iterating over nothing. Every result is a path under `root`.
 
    > fixtureFiles "stdlib/no-such-fixture-doctest-dir"
-   Err "No such file or directory"
+   Err "ENOENT: No such file or directory"
    > map (all (contains "/effect_set_fixtures/")) (fixtureFiles "test/effect_set_fixtures")
    Ok True -}
 export
@@ -628,7 +629,7 @@ nonEmptyFiles root paths = match filesOnly paths
    joined with a file's name.
 
    > fixtureFilesIn "stdlib/no-such-fixture-doctest-dir"
-   Err "No such file or directory" -}
+   Err "ENOENT: No such file or directory" -}
 export
 fixtureFilesIn : String -> <FileRead> Result String (List String)
 fixtureFilesIn root = do
@@ -650,7 +651,7 @@ dirsOnly (p :: rest) = match isDir p
    Every result is a path under `root`.
 
    > fixtureDirs "stdlib/no-such-fixture-doctest-dir"
-   Err "No such file or directory"
+   Err "ENOENT: No such file or directory"
    > map (all (contains "/import_order_fixtures/")) (fixtureDirs "test/import_order_fixtures")
    Ok True -}
 export
@@ -769,7 +770,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig true "replaceDurably" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "replaceDurably" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EVar "ownerOnlyMode")) (EVar "content"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "target"))))))))))))))))
 (DTypeSig true "mkdirAll" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "mkdirAll" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EVar "dirname") (EVar "path")))) (ELam (PWild) (EMatch (EApp (EVar "makeDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e2")) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "exists"))) (EVar "e2")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e2")))))))))
+(DFunDef false "mkdirAll" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EVar "dirname") (EVar "path")))) (ELam (PWild) (EMatch (EApp (EVar "makeDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e2")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e2")) (ELit (LString "EEXIST"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e2")))))))))
 (DTypeSig true "mkdirAllDurably" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "mkdirAllDurably" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAllDurably") (EApp (EVar "dirname") (EVar "path")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "path")))))))))))))
 (DTypeSig true "walkDir" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -883,7 +884,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig true "replaceDurably" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "replaceDurably" ((PVar "staged") (PVar "target") (PVar "content")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EVar "ownerOnlyMode")) (EVar "content"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "target"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "target"))))))))))))))))
 (DTypeSig true "mkdirAll" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "mkdirAll" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EVar "dirname") (EVar "path")))) (ELam (PWild) (EMatch (EApp (EVar "makeDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e2")) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "exists"))) (EVar "e2")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e2")))))))))
+(DFunDef false "mkdirAll" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EVar "dirname") (EVar "path")))) (ELam (PWild) (EMatch (EApp (EVar "makeDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e2")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e2")) (ELit (LString "EEXIST"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e2")))))))))
 (DTypeSig true "mkdirAllDurably" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "mkdirAllDurably" ((PVar "path")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EBinOp "==" (EVar "path") (ELit (LString ".")))) (EBinOp "==" (EVar "path") (ELit (LString "/")))) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAllDurably") (EApp (EVar "dirname") (EVar "path")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "fsync") (EApp (EVar "dirname") (EVar "path")))))))))))))
 (DTypeSig true "walkDir" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
