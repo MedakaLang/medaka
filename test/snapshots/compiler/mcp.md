@@ -125,7 +125,7 @@ import tools.lint.{
   StdlibIndex,
 }
 import tools.test_cmd.{runTestGradedReportParts, TestReportError(..)}
-import driver.build_cmd.{lastPreludeStaleLine}
+import driver.interface_files.{lastPreludeStaleLine}
 import driver.profile_select.{carryProjectProfile}
 import types.target_profile.{selectedProfile}
 import tools.doctest.{
@@ -2222,7 +2222,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" false) (mem "allProjectRules" false) (mem "lintFileDiagTripleParsed" false) (mem "mergeProjectIntoTriples" false) (mem "runProjectRules" false) (mem "applySuppressionsMulti" false) (mem "applyFindingDeny" false) (mem "splitLintNames" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "StdlibIndex" false))))
 (DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReportParts" false) (mem "TestReportError" true))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "lastPreludeStaleLine" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "lastPreludeStaleLine" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "exResultJsonFields" false) (mem "RunResult" false) (mem "Engine" true) (mem "engineName" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "runDetails" false))))
@@ -2520,7 +2520,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" false) (mem "allProjectRules" false) (mem "lintFileDiagTripleParsed" false) (mem "mergeProjectIntoTriples" false) (mem "runProjectRules" false) (mem "applySuppressionsMulti" false) (mem "applyFindingDeny" false) (mem "splitLintNames" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "StdlibIndex" false))))
 (DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReportParts" false) (mem "TestReportError" true))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "lastPreludeStaleLine" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "lastPreludeStaleLine" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "exResultJsonFields" false) (mem "RunResult" false) (mem "Engine" true) (mem "engineName" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "runDetails" false))))

@@ -12,7 +12,7 @@ import tools.target_parse.{targetDesugared}
 import driver.build_cmd.{
   ppBuildReport, makeTempDir, ScratchManifestError(..), scratchProbeManifest,
   cleanupTempDir, runBuildNativeRoots, probeBuildPaths, BuildOptions(..),
-  probeBuildOptions, envOr, defaultMedakaRoot
+  probeBuildOptions, defaultMedakaRoot
 }
 import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
@@ -20,7 +20,7 @@ import driver.loader.{
 }
 import support.path.{joinPath, baseOf, dirOf}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
-import support.util.{joinNl, joinWith, splitNl, listLen, reverseL}
+import support.util.{envOr, joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}
 import tools.probe_transcript.{
   runUnderSeed, Chunk(..), Section(..), chunksOf, decodeValue, endTag,

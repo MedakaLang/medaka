@@ -19,9 +19,8 @@ import driver.build_cmd.{
   defaultBuildOptions,
   runBuild,
   ppBuildReport,
-  envOr,
 }
-import support.util.{reverseL}
+import support.util.{envOr, reverseL}
 import support.path.{baseOf, chopExt}
 
 main : <IO> Unit

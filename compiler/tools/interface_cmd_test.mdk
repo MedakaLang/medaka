@@ -23,8 +23,9 @@ import types.prelude_elab.{
   PreludeElab(..), encodeElabFile, elabKeyOf, readElabFile, readElabKey,
   renderElabFault
 }
-import driver.build_cmd.{
-  readPreludeInterface, PreludeInputs(..), FileVerdict(..), readPreludeFile
+import driver.build_cmd.{readPreludeFile}
+import driver.interface_files.{
+  readPreludeInterface, PreludeInputs(..), FileVerdict(..)
 }
 import types.interface_frame.{sha256Hex}
 import types.interface_sexp.{

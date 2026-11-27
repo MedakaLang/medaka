@@ -1805,7 +1805,7 @@ outsideProject projectDir file =
 -- the file's dir when there's no medaka.toml.
 
 -- MEDAKA_ROOT (where stdlib/ lives), or `dflt` when unset/empty.  Mirrors
--- build_cmd.envOr but kept local so the LSP graph doesn't pull in build_cmd.
+-- support.util.envOr but kept local so the LSP graph doesn't pull in build_cmd.
 lspMedakaRoot : String -> <IO> String
 lspMedakaRoot dflt = match getEnv "MEDAKA_ROOT"
   Some v => if v == "" then dflt else v

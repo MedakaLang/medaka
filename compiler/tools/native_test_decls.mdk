@@ -51,11 +51,10 @@ import driver.build_cmd.{
   probeBuildPaths,
   BuildOptions(..),
   probeBuildOptions,
-  envOr,
 }
 import driver.loader.{entrySearchRoots}
 import support.path.{joinPath, baseOf, dirOf}
-import support.util.{joinNl, splitNl}
+import support.util.{envOr, joinNl, splitNl}
 import tools.doctest.{ExResult(..)}
 import tools.probe_transcript.{
   runUnderSeed,

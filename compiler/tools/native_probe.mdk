@@ -32,12 +32,11 @@ import driver.build_cmd.{
   probeBuildPaths,
   BuildOptions(..),
   probeBuildOptions,
-  envOr,
   defaultMedakaRoot,
 }
 import driver.loader.{entrySearchRoots}
 import support.path.{joinPath, baseOf, dirOf}
-import support.util.{anyList, joinNl, splitNl, startsWith, listLen}
+import support.util.{envOr, anyList, joinNl, splitNl, startsWith, listLen}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import tools.probe_transcript.{
   runUnderSeed,
