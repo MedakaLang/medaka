@@ -1,5 +1,5 @@
 # META
-source_lines=2334
+source_lines=2339
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -899,7 +899,12 @@ carrierSourceTy : String -> List PlanModule -> Ty -> String
 carrierSourceTy nonce modules carrier =
   ppTy (fst (mapTyFull (qualifyCarrierTy nonce modules) carrier))
 
+-- A prelude-owned type (`Option`, `Result`) stays bare, as `planSourceTy`
+-- writes it: the probe's typechecker does not unify the aliased spelling of a
+-- prelude type with the bare one.
 qualifyCarrierTy : String -> List PlanModule -> Ty -> (Ty, Bool)
+qualifyCarrierTy _ _ (ty@(TyCon { tyConOrigin = (OriginModule "core") })) =
+  (ty, False)
 qualifyCarrierTy nonce modules (ty@(TyCon { tyConName, tyConOrigin = (OriginModule owner) })) =
   match moduleAlias nonce modules owner
     Some alias => (TyCon { ty | tyConName = "\{alias}.\{tyConName}" }, True)
@@ -2544,6 +2549,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "carrierSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "Ty") (TyCon "String")))))
 (DFunDef false "carrierSourceTy" ((PVar "nonce") (PVar "modules") (PVar "carrier")) (EApp (EVar "ppTy") (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EApp (EApp (EVar "qualifyCarrierTy") (EVar "nonce")) (EVar "modules"))) (EVar "carrier")))))
 (DTypeSig false "qualifyCarrierTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
+(DFunDef false "qualifyCarrierTy" (PWild PWild (PAs "ty" (PRec "TyCon" ((rf "tyConOrigin" (PCon "OriginModule" (PLit (LString "core"))))) false))) (ETuple (EVar "ty") (EVar "False")))
 (DFunDef false "qualifyCarrierTy" ((PVar "nonce") (PVar "modules") (PAs "ty" (PRec "TyCon" ((rf "tyConName" None) (rf "tyConOrigin" (PCon "OriginModule" (PVar "owner")))) false))) (EMatch (EApp (EApp (EApp (EVar "moduleAlias") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (arm (PCon "Some" (PVar "alias")) () (ETuple (EVariantUpdate "TyCon" (EVar "ty") ((fa "tyConName" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "tyConName"))) (ELit (LString "")))))) (EVar "True"))) (arm (PCon "None") () (ETuple (EVar "ty") (EVar "False")))))
 (DFunDef false "qualifyCarrierTy" (PWild PWild (PVar "ty")) (ETuple (EVar "ty") (EVar "False")))
 (DTypeSig false "nominalSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "String"))))))
@@ -3126,6 +3132,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "carrierSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "Ty") (TyCon "String")))))
 (DFunDef false "carrierSourceTy" ((PVar "nonce") (PVar "modules") (PVar "carrier")) (EApp (EVar "ppTy") (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EApp (EApp (EVar "qualifyCarrierTy") (EVar "nonce")) (EVar "modules"))) (EVar "carrier")))))
 (DTypeSig false "qualifyCarrierTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
+(DFunDef false "qualifyCarrierTy" (PWild PWild (PAs "ty" (PRec "TyCon" ((rf "tyConOrigin" (PCon "OriginModule" (PLit (LString "core"))))) false))) (ETuple (EVar "ty") (EVar "False")))
 (DFunDef false "qualifyCarrierTy" ((PVar "nonce") (PVar "modules") (PAs "ty" (PRec "TyCon" ((rf "tyConName" None) (rf "tyConOrigin" (PCon "OriginModule" (PVar "owner")))) false))) (EMatch (EApp (EApp (EApp (EVar "moduleAlias") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (arm (PCon "Some" (PVar "alias")) () (ETuple (EVariantUpdate "TyCon" (EVar "ty") ((fa "tyConName" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "tyConName"))) (ELit (LString "")))))) (EVar "True"))) (arm (PCon "None") () (ETuple (EVar "ty") (EVar "False")))))
 (DFunDef false "qualifyCarrierTy" (PWild PWild (PVar "ty")) (ETuple (EVar "ty") (EVar "False")))
 (DTypeSig false "nominalSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "String"))))))
