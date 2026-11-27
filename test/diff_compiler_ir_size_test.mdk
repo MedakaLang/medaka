@@ -16,11 +16,13 @@ import string.{lines, unlines}
 import test.{Expectation, fail, pass}
 import test_process.{medakaBin, withScratchDir}
 
--- Arm A: the tiny program's IR is 11,480 lines; 15,000 is about 30% headroom.
+-- Arm A: the tiny program's IR is 15,768 lines; 20,000 is about 27% headroom.
+-- Every prelude instance is emitted into every native program whether it is
+-- used or not, so each new prelude instance lifts this count.
 -- A legitimate prelude change that lifts it should re-measure and raise this
 -- with a comment; a ceiling that tracks the value it bounds guards nothing.
 ceiling : Int
-ceiling = 15000
+ceiling = 20000
 
 -- Arm B: base live size N, sampled at N / 2N / 4N.
 baseN : Int
