@@ -10,7 +10,7 @@
 --   parse      parse + desugar runtime.mdk + core.mdk (fixed setup cost)
 --   load       loadProgram: read + lex + parse all transitive imports
 --   desugar    desugar every loaded module
---   resolve    resolveModulesToLines over all modules — the multi-module name
+--   resolve    resolveGraph over all modules — the multi-module name
 --              binder (import/export threading via findExports; issue #881)
 --   typecheck  checkModules over the desugared modules (HM inference)
 --
@@ -109,11 +109,10 @@ runStaged on rsrc csrc entry roots =
       -- `exp :: known`) and resolves each import via a LINEAR `findExports` scan —
       -- an O(modules^2) shape on a star/re-export fan-out. This driver never ran it,
       -- so a whole production pass was off the CI map. We measure it via the exported
-      -- `resolveModulesToLines` (known=[] baked in), forced with `stringLength`; on a
-      -- 0-DIAGNOSTIC fixture the rendered error list is EMPTY, so the op-count is
-      -- resolve's alone (the sexp render adds none). ADDITIVE: the `List ResError`
-      -- result is discarded and does NOT transform `mods`, so the typecheck
-      -- measurement below is byte-unchanged.
+      -- `resolveGraph` over the open walk, forcing the errors with `listLen`; on a
+      -- 0-DIAGNOSTIC fixture the error list is EMPTY, so the op-count is resolve's
+      -- alone. ADDITIVE: the value is discarded and does NOT transform `mods`, so the
+      -- typecheck measurement below is byte-unchanged.
       let tR0 = now ()
       let aR0 = allocSnap ()
       let oR0 = opSnap ()

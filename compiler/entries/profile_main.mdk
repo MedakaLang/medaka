@@ -14,7 +14,7 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 --   parse-prelude   parse + desugar runtime.mdk + core.mdk (fixed setup cost)
 --   parse           lex + parse the target file  (internal: tokenize then parse)
 --   desugar         lower surface sugar in the target AST
---   resolve         name resolution (resolveToLines; raw prelude, desugared target)
+--   resolve         name resolution (resolveFile; raw prelude, desugared target)
 --   mark            method-reference marking (markWithPrelude; desugared core)
 --   typecheck       HM type inference (checkOneToLinesWithRuntime; desugared runtime+core)
 --   elaborate       elaborateModules + mangleUnitsEv + the install* dict-route
