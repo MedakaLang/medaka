@@ -144,6 +144,15 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
   error: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
   ```
 
+  A profile that holds a control character once decoded (`profile = "nope\u000Aforged: line"`)
+  is refused before the name is printed, as a path is (a newline would print as a line
+  of its own in `unknown target`):
+
+  <!-- fixture: forms/target-control-char -->
+  ```
+  error: cannot read `[target]` in <dir>/medaka.toml: `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape
+  ```
+
 - An unknown key in `[package]`, an unknown section, and a key beside `[lint]`'s
   `internal` are accepted and ignored.
 - An unknown line in `[dependencies]` is a dependency when it has a `=`
@@ -227,8 +236,10 @@ mean is a manifest fault at that line, on every verb, and never a guess:
   decoded, whether it is a path or a git source: the system reads a path up to its first
   NUL, so `"../json5\u0000/x"` would name `../json5`, and a newline would print as a line
   of its own in every message that quotes the path. Such a value is a fault at its line,
-  whether or not anything imports the dependency. The same holds for `site-root` and a
-  `[foreign-libraries]` directory, which `build` refuses.
+  whether or not anything imports the dependency, and whatever its key is: a value
+  holding one is refused before its quoted or dotted key is, and the key is mended after
+  the path. The same holds for `site-root` and a `[foreign-libraries]` directory, which
+  `build` refuses, and for a `[target]` `profile`, a name, on every verb that reads it.
 - A line that opens a multi-line string (`"""` or `'''`), or an array without its `]`
   on that line, ends the reading of the manifest. The fault is at that line, and no line
   after it is read or reported, because a line inside the value would be read as what it

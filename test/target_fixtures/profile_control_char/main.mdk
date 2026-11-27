@@ -1,0 +1,4 @@
+-- The manifest's profile holds a newline once decoded, which is refused before
+-- the name is printed.
+main : <Stdout> Unit
+main = println "hi"

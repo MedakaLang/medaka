@@ -693,6 +693,7 @@ controlCharText key code =
   "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
 
 -- A code point below U+0100 as `U+` and four uppercase hex digits.
+export
 codePointText : Int -> String
 codePointText code = "U+00\{Str.toUpper (escOneHex2 code)}"
 

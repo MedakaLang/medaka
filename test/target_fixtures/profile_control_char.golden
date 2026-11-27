@@ -1,0 +1,4 @@
+exit=1
+--- stdout
+--- stderr
+error: cannot read `[target]` in <fixtures>/profile_control_char/medaka.toml: `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape

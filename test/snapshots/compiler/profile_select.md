@@ -1,5 +1,5 @@
 # META
-source_lines=57
+source_lines=68
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/profile_select.mdk — which target profile a verb typechecks
@@ -8,9 +8,9 @@ stages=DESUGAR,MARK
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
 import support.path.{hostText, dirOf, canonicalOrSelf}
-import support.manifest.{targetProfile, readManifestText}
+import support.manifest.{controlIn, targetProfile, readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
-import driver.loader.{findProjectRoot}
+import driver.loader.{findProjectRoot, codePointText}
 
 -- The `medaka.toml` of the project holding `entry`.  The walk-up starts from
 -- the entry's absolute directory: a relative entry's directory is `.`, whose
@@ -31,8 +31,19 @@ manifestProfileOf entry = match manifestPathOf entry
   Some path =>
     let read = do
       text <- mapErr hostText (readFile path)
-      targetProfile (readManifestText text)
+      profile <- targetProfile (readManifestText text)
+      nameWithoutControl profile
     mapErr (why => "cannot read `[target]` in \{path}: \{why}") read
+
+-- A profile is a name, and `unknown target` would print one holding a newline
+-- as a line of its own.
+nameWithoutControl : Option String -> Result String (Option String)
+nameWithoutControl None = Ok None
+nameWithoutControl (Some name) = match controlIn name
+  Some code =>
+    Err
+      "`profile` holds a control character (\{codePointText code}), which a name cannot hold; write the profile name without the escape"
+  None => Ok (Some name)
 
 -- The profile for `entry`: `flagValue` (`--target`) over the manifest.  A name
 -- the profile table does not know is an `Err`.
@@ -62,13 +73,16 @@ carryProjectProfile flagValue entry = match selectProjectProfile flagValue entry
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "targetProfile" false) (mem "readManifestText" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "controlIn" false) (mem "targetProfile" false) (mem "readManifestText" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "codePointText" false))))
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "manifestPathOf" ((PVar "entry")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (ELit (LString "/medaka.toml"))))) (EApp (EVar "findProjectRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "entry"))))))
 (DTypeSig true "manifestProfileOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "manifestProfileOf" ((PVar "entry")) (EMatch (EApp (EVar "manifestPathOf") (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EVar "path")))) (ELam ((PVar "text")) (EApp (EVar "targetProfile") (EApp (EVar "readManifestText") (EVar "text")))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[target]` in ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "read")))))))
+(DFunDef false "manifestProfileOf" ((PVar "entry")) (EMatch (EApp (EVar "manifestPathOf") (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EVar "path")))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "targetProfile") (EApp (EVar "readManifestText") (EVar "text")))) (ELam ((PVar "profile")) (EApp (EVar "nameWithoutControl") (EVar "profile"))))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[target]` in ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "read")))))))
+(DTypeSig false "nameWithoutControl" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "nameWithoutControl" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "nameWithoutControl" ((PCon "Some" (PVar "name"))) (EMatch (EApp (EVar "controlIn") (EVar "name")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`profile` holds a control character (")) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a name cannot hold; write the profile name without the escape"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "name"))))))
 (DTypeSig true "selectProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
 (DFunDef false "selectProjectProfile" ((PVar "flagValue") (PVar "entry")) (EBlock (DoLet false false (PVar "fromManifest") (EMatch (EVar "flagValue") (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "None") () (EApp (EVar "manifestProfileOf") (EVar "entry"))))) (DoExpr (EApp (EApp (EVar "andThen") (EVar "fromManifest")) (EApp (EVar "selectProfile") (EVar "flagValue"))))))
 (DTypeSig true "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
@@ -76,13 +90,16 @@ carryProjectProfile flagValue entry = match selectProjectProfile flagValue entry
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "targetProfile" false) (mem "readManifestText" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "controlIn" false) (mem "targetProfile" false) (mem "readManifestText" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "codePointText" false))))
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "manifestPathOf" ((PVar "entry")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (ELit (LString "/medaka.toml"))))) (EApp (EVar "findProjectRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "entry"))))))
 (DTypeSig true "manifestProfileOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "manifestProfileOf" ((PVar "entry")) (EMatch (EApp (EVar "manifestPathOf") (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EVar "path")))) (ELam ((PVar "text")) (EApp (EVar "targetProfile") (EApp (EVar "readManifestText") (EVar "text")))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[target]` in ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "read")))))))
+(DFunDef false "manifestProfileOf" ((PVar "entry")) (EMatch (EApp (EVar "manifestPathOf") (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EVar "path")))) (ELam ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "targetProfile") (EApp (EVar "readManifestText") (EVar "text")))) (ELam ((PVar "profile")) (EApp (EVar "nameWithoutControl") (EVar "profile"))))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[target]` in ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "read")))))))
+(DTypeSig false "nameWithoutControl" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "nameWithoutControl" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "nameWithoutControl" ((PCon "Some" (PVar "name"))) (EMatch (EApp (EVar "controlIn") (EVar "name")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`profile` holds a control character (")) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a name cannot hold; write the profile name without the escape"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "name"))))))
 (DTypeSig true "selectProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
 (DFunDef false "selectProjectProfile" ((PVar "flagValue") (PVar "entry")) (EBlock (DoLet false false (PVar "fromManifest") (EMatch (EVar "flagValue") (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "None") () (EApp (EVar "manifestProfileOf") (EVar "entry"))))) (DoExpr (EApp (EApp (EMethodRef "andThen") (EVar "fromManifest")) (EApp (EVar "selectProfile") (EVar "flagValue"))))))
 (DTypeSig true "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
