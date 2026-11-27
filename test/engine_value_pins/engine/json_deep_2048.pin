@@ -1,0 +1,3 @@
+array stringify=4097 pretty2=8396801 pretty0=8193 eq=True ne=False get=None atPath=Some () lines=2 out=8196
+object stringify=12289 pretty2=8407041 pretty0=18433 eq=True ne=False get=Some () atPath=Some () lines=2 out=24580
+mixed stringify=8193 pretty2=8401921 pretty0=13313 eq=True ne=False get=None atPath=Some () lines=2 out=16388

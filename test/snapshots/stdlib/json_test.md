@@ -1,5 +1,5 @@
 # META
-source_lines=541
+source_lines=542
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the path, pretty-printing and line readers in `stdlib/json.mdk`,
@@ -361,7 +361,8 @@ test "parseLines refuses only the line nested over 2048 deep" =
 
 -- Width. `medaka run` stops a call chain at 25000 frames, so these inputs are
 -- wide and shallow: one level deep, thousands of steps across. Each is built
--- with `repeat` or `join`, which are not recursive in the width.
+-- with `repeat`, `join`, `replicate` or `arrayMakeWith`, none of which is
+-- recursive in the width.
 
 flatArray : Int -> String
 flatArray n = stringConcat ["[", join "," (replicate n "1"), "]"]
