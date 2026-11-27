@@ -687,8 +687,6 @@ IDENT "arr"
 GT
 INT 0
 AND
-IDENT "charCode"
-LPAREN
 IDENT "arrayGetUnsafe"
 LPAREN
 IDENT "arrayLength"
@@ -697,9 +695,8 @@ MINUS
 INT 1
 RPAREN
 IDENT "arr"
-RPAREN
 EQ_EQ
-INT 46
+CHAR "."
 EQUAL
 IDENT "stringConcat"
 LBRACKET
@@ -774,66 +771,58 @@ IDENT "escapeChar"
 IDENT "c"
 INDENT
 PIPE
-IDENT "charCode"
 IDENT "c"
 EQ_EQ
-INT 34
+CHAR "\""
 EQUAL
 STRING "\\\""
 NEWLINE
 PIPE
-IDENT "charCode"
 IDENT "c"
 EQ_EQ
-INT 92
+CHAR "\\"
 EQUAL
 STRING "\\\\"
 NEWLINE
 PIPE
-IDENT "charCode"
 IDENT "c"
 EQ_EQ
-INT 8
+CHAR ""
 EQUAL
 STRING "\\b"
 NEWLINE
 PIPE
-IDENT "charCode"
 IDENT "c"
 EQ_EQ
-INT 9
+CHAR "\t"
 EQUAL
 STRING "\\t"
 NEWLINE
 PIPE
-IDENT "charCode"
 IDENT "c"
 EQ_EQ
-INT 10
+CHAR "\n"
 EQUAL
 STRING "\\n"
 NEWLINE
 PIPE
-IDENT "charCode"
 IDENT "c"
 EQ_EQ
-INT 12
+CHAR ""
 EQUAL
 STRING "\\f"
 NEWLINE
 PIPE
-IDENT "charCode"
 IDENT "c"
 EQ_EQ
-INT 13
+CHAR "\r"
 EQUAL
 STRING "\\r"
 NEWLINE
 PIPE
-IDENT "charCode"
 IDENT "c"
 LT
-INT 32
+CHAR " "
 EQUAL
 IDENT "unicodeEscape"
 LPAREN
@@ -2071,15 +2060,13 @@ IDENT "hexVal"
 IDENT "c"
 INDENT
 PIPE
-IDENT "charCode"
 IDENT "c"
 GEQ
-INT 48
+CHAR "0"
 AND
-IDENT "charCode"
 IDENT "c"
 LEQ
-INT 57
+CHAR "9"
 EQUAL
 UPPER "Some"
 LPAREN
@@ -2090,15 +2077,13 @@ INT 48
 RPAREN
 NEWLINE
 PIPE
-IDENT "charCode"
 IDENT "c"
 GEQ
-INT 97
+CHAR "a"
 AND
-IDENT "charCode"
 IDENT "c"
 LEQ
-INT 102
+CHAR "f"
 EQUAL
 UPPER "Some"
 LPAREN
@@ -2109,15 +2094,13 @@ INT 87
 RPAREN
 NEWLINE
 PIPE
-IDENT "charCode"
 IDENT "c"
 GEQ
-INT 65
+CHAR "A"
 AND
-IDENT "charCode"
 IDENT "c"
 LEQ
-INT 70
+CHAR "F"
 EQUAL
 UPPER "Some"
 LPAREN
