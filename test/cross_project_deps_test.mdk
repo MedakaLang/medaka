@@ -54,8 +54,10 @@
 import compiler_cli_test_support.{
   chompNewlines, emitterBin, fixtureIn, runMedaka
 }
+import list.{break, drop, dropWhile, lookup, takeWhile}
 import string.{
-  contains, lines, replaceAll, startsWith, trim, unlines, unwords, words
+  contains, lines, replaceAll, startsWith, stripPrefix, stripSuffix, trim,
+  unlines, unwords, words
 }
 import test.{
   Expectation(..), expectAll, expectEqual, expectEqualText,
@@ -2411,6 +2413,129 @@ test "reader: a header with a trailing comment is read" =
 
 test "reader: a spaced [ lint ] header is read and accepts the file" =
   acceptedAt (readerEntry "spaced-lint") "ok"
+
+-- # docs: the messages `docs/spec/MANIFEST.md` quotes
+--
+-- Each bare fenced block under "Unknown content" and "What the reader
+-- accepts" is a message `medaka check` prints, and the comment line above it
+-- (`<!-- fixture: reader/<name> -->` or `<!-- fixture: forms/<name> -->`) names the tree that
+-- prints it: a tree of `reader/`, or a manifest of `docForms` below.  The
+-- page writes a path as `./medaka.toml`, or `<dir>` for the project's
+-- directory; the row spells both as the tree's own absolute path before it
+-- looks for the block in the output.  A word edited in the page, a block with no
+-- fixture, or a fixture that stops printing its block, turns the row red.
+
+-- The text of the manifest of a `forms/` tree: [section] below a `[package]`.
+docForm : String -> String
+docForm section = "[package]\nname = \"app\"\n\n" ++ section
+
+-- The manifests the page's `forms/<name>` comments name, by name.
+docForms : List (String, String)
+docForms = [
+  ("quoted-key", docForm "[dependencies]\n\"json5\" = \"../json5\"\n"),
+  ("table", docForm "[dependencies.json5]\npath = \"../json5\"\n"),
+  ("no-equals", docForm "[dependencies]\njson5 \"../json5\"\n"),
+  ("not-a-name", docForm "[dependencies]\njson-5 = \"../json5\"\n"),
+  (
+    "top-level",
+    "dependencies.json5 = \"../json5\"\n\n[package]\nname = \"app\"\n",
+  ),
+  ("array-opener", docForm "[package]\nmembers = [\n  \"a\",\n]\n"),
+  ("target-no-profile", docForm "[target]\nprofil = \"wasmgc/node\"\n"),
+]
+
+-- The lines of [ls] after the heading [heading], up to the next heading of
+-- level two or three.
+docSection : String -> List String -> List String
+docSection heading ls =
+  takeWhile
+    (l => not (startsWith "## " l || startsWith "### " l))
+    (drop 1 (dropWhile (/= heading) ls))
+
+-- The name in a comment line `<!-- fixture: [name] -->`.
+docFixtureOf : String -> String
+docFixtureOf t =
+  let inner = optionOr t (stripPrefix "<!-- fixture: " t)
+  trim (optionOr inner (stripSuffix "-->" inner))
+
+-- The bare fenced blocks of [ls], each with the fixture the comment line above
+-- it names, `""` when it has none.  A fence with a language, or a prose line
+-- between the comment and the fence, does not count.
+docBlocks : String -> List String -> List (String, String)
+docBlocks _ [] = []
+docBlocks named (l :: rest) =
+  let t = trim l
+  if startsWith "<!-- fixture: " t then
+    docBlocks (docFixtureOf t) rest
+  else if startsWith "```" t then
+    let (body, after) = break (x => trim x == "```") rest
+    let here = if t == "```" then [(named, trim (unlines body))] else []
+    here ++ docBlocks "" (drop 1 after)
+  else if t == "" then
+    docBlocks named rest
+  else
+    docBlocks "" rest
+
+-- `medaka check` of [entry], in the project at [app], exits 1 and prints the
+-- block [text] as the page writes it.
+docChecked : List String -> String -> String -> String -> <Exec, IO> Expectation
+docChecked env app entry text =
+  let expected =
+    replaceAll
+      "<dir>"
+      app
+      (replaceAll "./medaka.toml" "\{app}/medaka.toml" text)
+  exitsOne
+    env
+    "check \{entry}"
+    ["check", entry]
+    (out => expectTextContainsAll [expected] out)
+
+-- The block [text] checked against the tree [fixture] names.
+docBlockRow : String -> String -> <Exec, IO> Expectation
+docBlockRow fixture text = match stripPrefix "reader/" fixture
+  Some probe =>
+    docChecked [] "\{readerDir ()}/\{probe}/app" (readerEntry probe) text
+  None => match stripPrefix "forms/" fixture
+    Some name => match lookup name docForms
+      Some manifest => withScratchDir (dir => needs (formProjectOf
+        dir
+        manifest
+        False) (entry =>
+        docChecked (fetchEnv "\{dir}/cache") "\{dir}/app" entry text))
+      None => fail "no manifest named `\{fixture}` in docForms"
+    None =>
+      fail
+        "the fixture comment `\{fixture}` is not `reader/<name>` or `forms/<name>`"
+
+-- Every bare block of [section] has a fixture and is printed by it, and the
+-- section holds at least one.
+docSectionRows : List String -> <Exec, IO> Expectation
+docSectionRows section = match docBlocks "" section
+  [] => fail "the section holds no fenced message"
+  blocks =>
+    expectAll
+      (map
+        ((fixture, text) =>
+          if fixture == "" then
+            fail "a fenced message has no fixture comment above it: \{text}"
+          else
+            labelFail fixture (docBlockRow fixture text))
+        blocks)
+
+test "docs: the messages MANIFEST.md quotes are what their fixtures print" =
+  match readFile "\{medakaRoot ()}/docs/spec/MANIFEST.md"
+    Err e => fail "could not read docs/spec/MANIFEST.md: \{e}"
+    Ok page =>
+      let ls = lines page
+      expectAll [
+        labelFail
+          "Unknown content"
+          (docSectionRows (docSection "## Unknown content" ls)),
+        labelFail
+          "What the reader accepts"
+          (docSectionRows (docSection "### What the reader accepts" ls)),
+      ]
 
 -- Neither commit is in the cache: the two-roots fault is found without them,
 -- and neither line is reported as not fetched.
