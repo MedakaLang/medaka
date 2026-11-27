@@ -1,5 +1,5 @@
 # META
-source_lines=1787
+source_lines=1789
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted property-test runner.
@@ -26,7 +26,7 @@ import frontend.ast.{
 }
 import eval.eval.{
   Value(..), EvalEnv(..), EnvFrame(..), apply, eval, extendEnv, envFrameCells,
-  force, lookupEnv, lookupRuntimeBinding, ppValue
+  force, lookupEnv, lookupRuntimeBinding, ppValue, recordCreateValue
 }
 import types.program_facts.{ProgramFacts}
 import support.util.{listLen, lookupAssoc, isEmptyL}
@@ -609,7 +609,7 @@ genPlannedFields ge env depth ((name, plan) :: rest) =
 plannedCtorValue : String -> List (Option String, Value e) -> Value e
 plannedCtorValue runtime [] = VCon runtime []
 plannedCtorValue runtime ((Some name, value) :: rest) =
-  VRecord runtime ((name, value) :: namedPlanFields rest)
+  recordCreateValue runtime ((name, value) :: namedPlanFields rest)
 plannedCtorValue runtime ((None, value) :: rest) =
   VCon runtime (value :: positionalPlanFields rest)
 
@@ -1706,6 +1706,8 @@ renderVisibleNominal : PlanEnv ->
 renderVisibleNominal env nominal key ctors (VCon runtime values) =
   match runtimeCtor runtime ctors
     Some ctor => match instantiateCtor env nominal ctor
+      Ok (fields@((Some _, _) :: _)) =>
+        renderNamedCtor env ctor fields (zipNames (filterMap fst fields) values)
       Ok fields => renderPositionalCtor env ctor fields values
       Err _ => hiddenType key
     None => hiddenType key
@@ -1792,7 +1794,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "PropParam" false) (mem "Ty" true))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false) (mem "recordCreateValue" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
@@ -1951,7 +1953,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "genPlannedFields" ((PVar "ge") (PVar "env") (PVar "depth") (PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))) (EApp (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "rest"))))
 (DTypeSig false "plannedCtorValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PList)) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EListLit)))
-(DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "Some" (PVar "name")) (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "VRecord") (EVar "runtime")) (EBinOp "::" (ETuple (EVar "name") (EVar "value")) (EApp (EVar "namedPlanFields") (EVar "rest")))))
+(DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "Some" (PVar "name")) (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "recordCreateValue") (EVar "runtime")) (EBinOp "::" (ETuple (EVar "name") (EVar "value")) (EApp (EVar "namedPlanFields") (EVar "rest")))))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "None") (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EBinOp "::" (EVar "value") (EApp (EVar "positionalPlanFields") (EVar "rest")))))
 (DTypeSig false "namedPlanFields" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "namedPlanFields" ((PList)) (EListLit))
@@ -2211,7 +2213,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "hiddenType" (TyFun (TyCon "TypeKey") (TyCon "String")))
 (DFunDef false "hiddenType" ((PCon "TypeKey" (PVar "name") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EVar "name")) (ELit (LString ">"))))
 (DTypeSig false "renderVisibleNominal" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "String")))))))
-(DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderPositionalCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
+(DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PAs "fields" (PCons (PTuple (PCon "Some" PWild) PWild) PWild))) () (EApp (EApp (EApp (EApp (EVar "renderNamedCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EApp (EApp (EVar "zipNames") (EApp (EApp (EVar "filterMap") (EVar "fst")) (EVar "fields"))) (EVar "values")))) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderPositionalCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
 (DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VRecord" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderNamedCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
 (DFunDef false "renderVisibleNominal" (PWild PWild (PVar "key") PWild PWild) (EApp (EVar "hiddenType") (EVar "key")))
 (DTypeSig false "runtimeCtor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyApp (TyCon "Option") (TyCon "PlanCtor")))))
@@ -2243,7 +2245,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "PropParam" false) (mem "Ty" true))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false) (mem "recordCreateValue" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
@@ -2402,7 +2404,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "genPlannedFields" ((PVar "ge") (PVar "env") (PVar "depth") (PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))) (EApp (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "rest"))))
 (DTypeSig false "plannedCtorValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PList)) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EListLit)))
-(DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "Some" (PVar "name")) (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "VRecord") (EVar "runtime")) (EBinOp "::" (ETuple (EVar "name") (EVar "value")) (EApp (EVar "namedPlanFields") (EVar "rest")))))
+(DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "Some" (PVar "name")) (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "recordCreateValue") (EVar "runtime")) (EBinOp "::" (ETuple (EVar "name") (EVar "value")) (EApp (EVar "namedPlanFields") (EVar "rest")))))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "None") (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EBinOp "::" (EVar "value") (EApp (EVar "positionalPlanFields") (EVar "rest")))))
 (DTypeSig false "namedPlanFields" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "namedPlanFields" ((PList)) (EListLit))
@@ -2662,7 +2664,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "hiddenType" (TyFun (TyCon "TypeKey") (TyCon "String")))
 (DFunDef false "hiddenType" ((PCon "TypeKey" (PVar "name") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EVar "name")) (ELit (LString ">"))))
 (DTypeSig false "renderVisibleNominal" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "String")))))))
-(DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderPositionalCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
+(DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PAs "fields" (PCons (PTuple (PCon "Some" PWild) PWild) PWild))) () (EApp (EApp (EApp (EApp (EVar "renderNamedCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EApp (EApp (EVar "zipNames") (EApp (EApp (EMethodRef "filterMap") (EVar "fst")) (EVar "fields"))) (EVar "values")))) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderPositionalCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
 (DFunDef false "renderVisibleNominal" ((PVar "env") (PVar "nominal") (PVar "key") (PVar "ctors") (PCon "VRecord" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "runtimeCtor") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EApp (EApp (EVar "renderNamedCtor") (EVar "env")) (EVar "ctor")) (EVar "fields")) (EVar "values"))) (arm (PCon "Err" PWild) () (EApp (EVar "hiddenType") (EVar "key"))))) (arm (PCon "None") () (EApp (EVar "hiddenType") (EVar "key")))))
 (DFunDef false "renderVisibleNominal" (PWild PWild (PVar "key") PWild PWild) (EApp (EVar "hiddenType") (EVar "key")))
 (DTypeSig false "runtimeCtor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyApp (TyCon "Option") (TyCon "PlanCtor")))))
