@@ -169,7 +169,7 @@ guess:
   (`"dependencies".json5 = "../json5"`, `['dependencies' . 'json5']`).
   A fault is at the header or the line, and the line under such a header is not read.
 - The key is the text before the first `=`, trimmed. It is one import segment: an
-  identifier, a letter or `_` followed by letters, digits, `_` and `'`. So
+  identifier, a letter or `_`, then letters, digits and `_`; not `_` alone. So
   `a.b = "../x"` and `json-5 = "../x"` are faults. A quoted key such as
   `"json5" = "../x"`, though TOML reads it as `json5`, is a fault too: a name has one
   spelling, the bare one. A line with no key (` = "../x"`) or with no `=` names
@@ -214,7 +214,7 @@ text, line 5):
 A name that is not one import segment (`json-5 = "../json5"`, line 5):
 
 ```
-./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name.
+./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name.
 ```
 
 Another spelling of the section: `dependencies.json5 = "../json5"` on line 1, before
@@ -594,30 +594,29 @@ medaka add: the package at file://<dir>/unnamed cannot be named: it has no medak
 medaka add: the package at file://<dir>/noname cannot be named: its medaka.toml has no `[package] name`. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/noname#e81c0809bace4923306ad7d10020bcf00a27ce3e"
 ```
 
-A name that is not one import segment (a dependency name is a letter or `_` followed by
-letters, digits, `_` and `'`) cannot be a key either, and the refusal shows the name as
-the package's manifest wrote it (the packages here have `name = 'json5'`, `name = ""`,
-`name = "a.b"`, `name = "a-b"` and `name = "x\ny"`; the manifest is read as the reader
-reads a dependency line, so an escape is not read and `x\ny` is shown with its backslash):
+A name that is not one import segment (a dependency name is a letter or `_`, then
+letters, digits and `_`; not `_` alone) cannot be a key either, and the refusal shows the
+name as the reader reads it (the packages here have `name = ""`, `name = "a.b"`,
+`name = "a-b"`, `name = "x\ny"` and `name = "foo'"`; an escape is decoded, so `x\ny` is
+shown with a newline in place of the `\n`):
 
 ```
-medaka add: the package's name `'json5'` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
-medaka add: the package's name `` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
-medaka add: the package's name `a.b` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
-medaka add: the package's name `a-b` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
-medaka add: the package's name `x\ny` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
+medaka add: the package's name `` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)
+medaka add: the package's name `a.b` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)
+medaka add: the package's name `a-b` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)
+medaka add: the package's name `foo'` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)
 ```
 
-Two names that the graph accepts are refused as well, and nothing is written, because the
-line `add` would write could not be used outside the compiler: a name that holds a `'`
-(`foo'` is accepted by the dependency name rule but is not a TOML bare key, which allows
-only `A-Za-z0-9_-`), and a reserved word of the language, which no `import <name>.x` can
-spell (`let`, `match`, `mut` and the other keywords; `test`, `data` and `type` are legal in
-an import path and are not refused). Each message shows the name and the line to write by
-hand under a name of one's own choosing, as the unnamed package's does:
+A `name` line the reader does not read, such as `name = 'json5'` (a single-quoted
+string), names no package: the refusal is the unnamed package's, above.
+
+A reserved word of the language is refused as well, and nothing is written, because no
+`import <name>.x` can spell it (`let`, `match`, `mut` and the other keywords; `test`,
+`data` and `type` are legal in an import path and are not refused). The message shows
+the name and the line to write by hand under a name of one's own choosing, as the
+unnamed package's does:
 
 ```
-medaka add: the package's name `foo'` is not a TOML bare key (it holds a `'`). Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = "git+file://<dir>/pkg1#0ce86ecb3a0705cd5233ae39b4d15ad2df08d1a5"
 medaka add: the package's name `let` is a reserved word of the language, so `import let.x` cannot be written. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = "git+file://<dir>/pkg8#179539dd66a880503c0176c10c45dcb6677977eb"
 ```
 

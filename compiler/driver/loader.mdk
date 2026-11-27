@@ -53,6 +53,7 @@ import driver.package_graph.{
   ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
+  Unread(..),
   contextOf,
   declaredContext,
   declaredNamesOf,
@@ -75,6 +76,7 @@ import driver.package_graph.{
 }
 import string as Str
 import list.{head, last, take}
+import support.manifest.{Opener(..)}
 import support.util.{
   contains,
   reverseL,
@@ -628,6 +630,21 @@ packageErrorText _ (NoCacheDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."
 packageErrorText _ (LeavesEntry l entry) =
   "\{lineRef l}: dependency `\{l.dlName}` names `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved), outside the fetched repository `\{entry}` that declares it. A path dependency of a fetched package stays inside its repository."
+packageErrorText _ (UnreadLine u) =
+  let at = "\{u.urManifest}:\{intToString u.urLine}"
+  match u.urOpens
+    None =>
+      "\{at}: the line `\{Str.trimAscii u.urText}` is not read: \{u.urReason}."
+    Some opens =>
+      "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
+
+openedKey : Opener -> String
+openedKey (OpensString key) = key
+openedKey (OpensArray key) = key
+
+openedWhat : Opener -> String
+openedWhat (OpensString _) = "string"
+openedWhat (OpensArray _) = "array"
 
 -- Why a line names nothing, and the line to write instead.
 formFaultText : DepLine -> FormFault -> String
@@ -636,7 +653,7 @@ formFaultText l NotAString =
 formFaultText l DottedName =
   "dependency name `\{l.dlName}` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
 formFaultText l NotAName =
-  "dependency name `\{l.dlName}` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."
+  "dependency name `\{l.dlName}` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
 formFaultText l (QuotedName written) =
   "dependency name `\{written}` is quoted, and a dependency name is written bare, as imports write it. Write `\{l.dlName} = \"\{l.dlPath}\"`."
 formFaultText l TableHeader =
@@ -861,7 +878,7 @@ loadErrorSite target (LoadImport written path target2 site notes) = Some (
 loadErrorSite target (LoadPackages errs notes) = Some (
   RPackageManifest,
   loadErrorMessage (LoadPackages errs notes),
-  optionOr target (map (l => l.dlManifest) (faultLine errs)),
+  optionOr target (faultManifest errs),
   None,
   None,
 )
@@ -870,16 +887,17 @@ loadErrorSite _ _ = None
 -- The manifest a list of package faults belongs to: the first fault's.  Its line is
 -- in the message, and no span is given because the source of the manifest is not
 -- the one the diagnostic would be rendered against.
-faultLine : List PackageError -> Option DepLine
-faultLine [] = None
-faultLine ((TwoRoots a _) :: _) = Some a
-faultLine ((ShadowingName l _) :: _) = Some l
-faultLine ((MissingDirectory l) :: _) = Some l
-faultLine ((NotADirectory l) :: _) = Some l
-faultLine ((BadForm l _) :: _) = Some l
-faultLine ((NotFetched l) :: _) = Some l
-faultLine ((NoCacheDirectory l) :: _) = Some l
-faultLine ((LeavesEntry l _) :: _) = Some l
+faultManifest : List PackageError -> Option String
+faultManifest [] = None
+faultManifest ((TwoRoots a _) :: _) = Some a.dlManifest
+faultManifest ((ShadowingName l _) :: _) = Some l.dlManifest
+faultManifest ((MissingDirectory l) :: _) = Some l.dlManifest
+faultManifest ((NotADirectory l) :: _) = Some l.dlManifest
+faultManifest ((BadForm l _) :: _) = Some l.dlManifest
+faultManifest ((NotFetched l) :: _) = Some l.dlManifest
+faultManifest ((NoCacheDirectory l) :: _) = Some l.dlManifest
+faultManifest ((LeavesEntry l _) :: _) = Some l.dlManifest
+faultManifest ((UnreadLine u) :: _) = Some u.urManifest
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -2223,6 +2241,7 @@ citedManifests (BadForm l _) = [l.dlManifest]
 citedManifests (NotFetched l) = [l.dlManifest]
 citedManifests (NoCacheDirectory l) = [l.dlManifest]
 citedManifests (LeavesEntry l _) = [l.dlManifest]
+citedManifests (UnreadLine u) = [u.urManifest]
 
 -- A requirement of a package that the root manifest replaced, worded for every
 -- surface that prints it: the manifest that holds the requirement and its

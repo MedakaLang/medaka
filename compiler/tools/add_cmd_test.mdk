@@ -151,8 +151,8 @@ test "the refusal of a URL that cannot be written says why" =
     Err why => expectTrue (contains "quote, a backslash or a control" why)
     Ok _ => expectEqual "refused" "accepted"
 
-test "a name add will not write is a quote or a reserved word" = expectEach [
-  ("an apostrophe", expectTrue (isSome (unusable "foo'"))),
+test "a name add will not write is a reserved word" = expectEach [
+  ("an apostrophe, left to the editor", expectEqual None (unusable "foo'")),
   ("let", expectTrue (isSome (unusable "let"))),
   ("import", expectTrue (isSome (unusable "import"))),
   ("mut", expectTrue (isSome (unusable "mut"))),

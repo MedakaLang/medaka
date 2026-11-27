@@ -2074,7 +2074,7 @@ test "forms: a dependency name that is not an identifier is a fault" =
   formRejected
     "[dependencies]\njson-5 = \"../json5\"\n"
     5
-    "dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."
+    "dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
 
 -- The fault of a TOML spelling of the dependencies that is not read, for the
 -- text [written] of the line or header and the name [name] its example uses.
@@ -4256,13 +4256,14 @@ test "add: a URL holding a quote, a backslash or a newline is refused before git
       labelFail "no cache entry" (expectEqual [] (namesIn "\{dir}/cache/pkg")),
     ])))))
 
--- A package that gives itself a name that is no import segment is refused, and
--- the refusal shows the name as its manifest wrote it.
-test "add: the refusal of a package's name shows the name as its manifest wrote it" = withScratchDir
+-- A package that gives itself a name that is no dependency name is refused,
+-- and the refusal shows the name as the reader reads it, an escape decoded.  A
+-- name the reader does not read at all names no package.
+test "add: the refusal of a package's name shows the name as the reader reads it" = withScratchDir
   (dir =>
     let env = fetchEnv "\{dir}/cache"
-    let named =
-      i line shown =>
+    let refused =
+      i line needle =>
         let repo = "\{dir}/n\{intToString i}"
         needs (commitFiles repo [
           ("medaka.toml", """
@@ -4277,19 +4278,28 @@ test "add: the refusal of a package's name shows the name as its manifest wrote 
             env
             ["file://\{repo}"]
             1
-            ["the package's name `\{shown}` is not a dependency name"]
+            [needle]
             appManifest)
+    let named =
+      i line shown =>
+        refused i line "the package's name `\{shown}` is not a dependency name"
     needs (writeApp dir []) (_ => expectAll [
-      labelFail "single quotes" (named 1 "name = 'json5'" "'json5'"),
+      labelFail
+        "single quotes"
+        (refused
+          1
+          "name = 'json5'"
+          "cannot be named: its medaka.toml has no `[package] name`"),
       labelFail "empty" (named 2 "name = \"\"" ""),
       labelFail "dotted" (named 3 "name = \"a.b\"" "a.b"),
       labelFail "dashed" (named 4 "name = \"a-b\"" "a-b"),
-      labelFail "escape" (named 5 "name = \"x\\ny\"" "x\\ny"),
+      labelFail "escape" (named 5 "name = \"x\\ny\"" "x\ny"),
+      labelFail "an apostrophe" (named 6 "name = \"foo'\"" "foo'"),
     ]))
 
 -- A name the graph accepts but `add` will not write: nothing is written, the
 -- name is shown, and the line is left for the user to write under another.
-test "add: a name with a `'`, or a reserved word, is refused with the line to write by hand" = withScratchDir
+test "add: a reserved word is refused with the line to write by hand" = withScratchDir
   (dir =>
     let env = fetchEnv "\{dir}/cache"
     let named =
@@ -4309,9 +4319,6 @@ test "add: a name with a `'`, or a reserved word, is refused with the line to wr
             ]
             appManifest)
     needs (writeApp dir []) (_ => expectAll [
-      labelFail
-        "an apostrophe"
-        (named 1 "foo'" "is not a TOML bare key (it holds a `'`)"),
       labelFail
         "let"
         (named 2 "let" "is a reserved word of the language, so `import let.x`"),

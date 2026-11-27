@@ -1,5 +1,5 @@
 # META
-source_lines=2624
+source_lines=2643
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -57,6 +57,7 @@ import driver.package_graph.{
   ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
+  Unread(..),
   contextOf,
   declaredContext,
   declaredNamesOf,
@@ -79,6 +80,7 @@ import driver.package_graph.{
 }
 import string as Str
 import list.{head, last, take}
+import support.manifest.{Opener(..)}
 import support.util.{
   contains,
   reverseL,
@@ -632,6 +634,21 @@ packageErrorText _ (NoCacheDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."
 packageErrorText _ (LeavesEntry l entry) =
   "\{lineRef l}: dependency `\{l.dlName}` names `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved), outside the fetched repository `\{entry}` that declares it. A path dependency of a fetched package stays inside its repository."
+packageErrorText _ (UnreadLine u) =
+  let at = "\{u.urManifest}:\{intToString u.urLine}"
+  match u.urOpens
+    None =>
+      "\{at}: the line `\{Str.trimAscii u.urText}` is not read: \{u.urReason}."
+    Some opens =>
+      "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
+
+openedKey : Opener -> String
+openedKey (OpensString key) = key
+openedKey (OpensArray key) = key
+
+openedWhat : Opener -> String
+openedWhat (OpensString _) = "string"
+openedWhat (OpensArray _) = "array"
 
 -- Why a line names nothing, and the line to write instead.
 formFaultText : DepLine -> FormFault -> String
@@ -640,7 +657,7 @@ formFaultText l NotAString =
 formFaultText l DottedName =
   "dependency name `\{l.dlName}` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
 formFaultText l NotAName =
-  "dependency name `\{l.dlName}` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."
+  "dependency name `\{l.dlName}` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
 formFaultText l (QuotedName written) =
   "dependency name `\{written}` is quoted, and a dependency name is written bare, as imports write it. Write `\{l.dlName} = \"\{l.dlPath}\"`."
 formFaultText l TableHeader =
@@ -865,7 +882,7 @@ loadErrorSite target (LoadImport written path target2 site notes) = Some (
 loadErrorSite target (LoadPackages errs notes) = Some (
   RPackageManifest,
   loadErrorMessage (LoadPackages errs notes),
-  optionOr target (map (l => l.dlManifest) (faultLine errs)),
+  optionOr target (faultManifest errs),
   None,
   None,
 )
@@ -874,16 +891,17 @@ loadErrorSite _ _ = None
 -- The manifest a list of package faults belongs to: the first fault's.  Its line is
 -- in the message, and no span is given because the source of the manifest is not
 -- the one the diagnostic would be rendered against.
-faultLine : List PackageError -> Option DepLine
-faultLine [] = None
-faultLine ((TwoRoots a _) :: _) = Some a
-faultLine ((ShadowingName l _) :: _) = Some l
-faultLine ((MissingDirectory l) :: _) = Some l
-faultLine ((NotADirectory l) :: _) = Some l
-faultLine ((BadForm l _) :: _) = Some l
-faultLine ((NotFetched l) :: _) = Some l
-faultLine ((NoCacheDirectory l) :: _) = Some l
-faultLine ((LeavesEntry l _) :: _) = Some l
+faultManifest : List PackageError -> Option String
+faultManifest [] = None
+faultManifest ((TwoRoots a _) :: _) = Some a.dlManifest
+faultManifest ((ShadowingName l _) :: _) = Some l.dlManifest
+faultManifest ((MissingDirectory l) :: _) = Some l.dlManifest
+faultManifest ((NotADirectory l) :: _) = Some l.dlManifest
+faultManifest ((BadForm l _) :: _) = Some l.dlManifest
+faultManifest ((NotFetched l) :: _) = Some l.dlManifest
+faultManifest ((NoCacheDirectory l) :: _) = Some l.dlManifest
+faultManifest ((LeavesEntry l _) :: _) = Some l.dlManifest
+faultManifest ((UnreadLine u) :: _) = Some u.urManifest
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -2227,6 +2245,7 @@ citedManifests (BadForm l _) = [l.dlManifest]
 citedManifests (NotFetched l) = [l.dlManifest]
 citedManifests (NoCacheDirectory l) = [l.dlManifest]
 citedManifests (LeavesEntry l _) = [l.dlManifest]
+citedManifests (UnreadLine u) = [u.urManifest]
 
 -- A requirement of a package that the root manifest replaced, worded for every
 -- surface that prints it: the manifest that holds the requirement and its
@@ -2636,9 +2655,10 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "depValue" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "joinPathL" false) (mem "keyBeforeEq" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "rawValAfterEq" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false) (mem "unquote" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "depValue" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "joinPathL" false) (mem "keyBeforeEq" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "rawValAfterEq" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false) (mem "unquote" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "take" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "Opener" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "splitNl" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
 (DTypeSig false "lastOr" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "lastOr" ((PVar "d") (PList)) (EVar "d"))
@@ -2744,10 +2764,17 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "packageErrorText" ((PVar "notes") (PCon "NotFetched" (PVar "l"))) (EBlock (DoLet false false (PVar "fetchPlace") (EMatch (EApp (EVar "dirOf") (EFieldAccess (EVar "notes") "pnRootManifest")) (arm (PLit (LString ".")) () (ELit (LString "here"))) (arm (PVar "dir") () (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is not fetched: its cache entry `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` does not exist or is empty. Run `medaka fetch` "))) (EApp (EVar "$core.display") (EVar "fetchPlace"))) (ELit (LString " to fetch it."))))))
 (DFunDef false "packageErrorText" (PWild (PCon "NoCacheDirectory" (PVar "l"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."))))
 (DFunDef false "packageErrorText" (PWild (PCon "LeavesEntry" (PVar "l") (PVar "entry"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` names `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` (as written), `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` (resolved), outside the fetched repository `"))) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "` that declares it. A path dependency of a fetched package stays inside its repository."))))
+(DFunDef false "packageErrorText" (PWild (PCon "UnreadLine" (PVar "u"))) (EBlock (DoLet false false (PVar "at") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "u") "urLine")))) (ELit (LString "")))) (DoExpr (EMatch (EFieldAccess (EVar "u") "urOpens") (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": the line `"))) (EApp (EVar "$core.display") (EApp (EVar "Str.trimAscii") (EFieldAccess (EVar "u") "urText")))) (ELit (LString "` is not read: "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urReason"))) (ELit (LString ".")))) (arm (PCon "Some" (PVar "opens")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EApp (EVar "openedKey") (EVar "opens")))) (ELit (LString "` opens a multi-line "))) (EApp (EVar "$core.display") (EApp (EVar "openedWhat") (EVar "opens")))) (ELit (LString ", which medaka.toml does not read; write it on one line. The lines after it are not read."))))))))
+(DTypeSig false "openedKey" (TyFun (TyCon "Opener") (TyCon "String")))
+(DFunDef false "openedKey" ((PCon "OpensString" (PVar "key"))) (EVar "key"))
+(DFunDef false "openedKey" ((PCon "OpensArray" (PVar "key"))) (EVar "key"))
+(DTypeSig false "openedWhat" (TyFun (TyCon "Opener") (TyCon "String")))
+(DFunDef false "openedWhat" ((PCon "OpensString" PWild)) (ELit (LString "string")))
+(DFunDef false "openedWhat" ((PCon "OpensArray" PWild)) (ELit (LString "array")))
 (DTypeSig false "formFaultText" (TyFun (TyCon "DepLine") (TyFun (TyCon "FormFault") (TyCon "String"))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NotAString")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the value of dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not a double-quoted string: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`. A dependency is a path, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or a git source, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "DottedName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."))))
-(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."))))
+(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "QuotedName" (PVar "written"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` is quoted, and a dependency name is written bare, as imports write it. Write `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "\"`."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "TableHeader")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` declares dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NoEquals")) (EBinOp "++" (EBinOp "++" (ELit (LString "the line `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`."))))
@@ -2819,18 +2846,19 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadTestImport" (PVar "m") (PVar "path") (PVar "site"))) (EApp (EVar "Some") (ETuple (EVar "RTestModuleImport") (EVar "m") (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "site")))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadNotImportable" (PVar "m") (PVar "path") (PVar "site"))) (EApp (EVar "Some") (ETuple (EVar "RModuleLoad") (EVar "m") (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "site")))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadImport" (PVar "written") (PVar "path") (PVar "target2") (PVar "site") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RModuleLoad") (EApp (EApp (EApp (EApp (EVar "importErrorText") (EVar "written")) (EVar "path")) (EVar "target2")) (EVar "notes")) (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "site")))))
-(DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlManifest"))) (EApp (EVar "faultLine") (EVar "errs")))) (EVar "None") (EVar "None"))))
+(DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EVar "faultManifest") (EVar "errs"))) (EVar "None") (EVar "None"))))
 (DFunDef false "loadErrorSite" (PWild PWild) (EVar "None"))
-(DTypeSig false "faultLine" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "DepLine"))))
-(DFunDef false "faultLine" ((PList)) (EVar "None"))
-(DFunDef false "faultLine" ((PCons (PCon "TwoRoots" (PVar "a") PWild) PWild)) (EApp (EVar "Some") (EVar "a")))
-(DFunDef false "faultLine" ((PCons (PCon "ShadowingName" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "MissingDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NotADirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "BadForm" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NotFetched" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NoCacheDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "LeavesEntry" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
+(DTypeSig false "faultManifest" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "faultManifest" ((PList)) (EVar "None"))
+(DFunDef false "faultManifest" ((PCons (PCon "TwoRoots" (PVar "a") PWild) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "a") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "ShadowingName" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "MissingDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "NotADirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "BadForm" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "NotFetched" (PVar "l")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "NoCacheDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "LeavesEntry" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "UnreadLine" (PVar "u")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "u") "urManifest")))
 (DTypeSig false "siteFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyCon "String")))))
 (DFunDef false "siteFile" (PWild (PVar "path") (PCon "Some" PWild)) (EVar "path"))
 (DFunDef false "siteFile" ((PVar "target") PWild (PCon "None")) (EVar "target"))
@@ -3070,6 +3098,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "citedManifests" ((PCon "NotFetched" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
 (DFunDef false "citedManifests" ((PCon "NoCacheDirectory" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
 (DFunDef false "citedManifests" ((PCon "LeavesEntry" (PVar "l") PWild)) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "citedManifests" ((PCon "UnreadLine" (PVar "u"))) (EListLit (EFieldAccess (EVar "u") "urManifest")))
 (DData Public "OverrideNote" () ((variant "OverrideNote" (ConNamed (field "onFile" (TyCon "String")) (field "onLine" (TyCon "Int")) (field "onText" (TyCon "String"))))) ())
 (DTypeSig false "overrideNotesOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "OverrideNote")))))
 (DFunDef false "overrideNotesOf" ((PVar "graph")) (EApp (EApp (EVar "map") (EVar "overrideNote")) (EApp (EVar "rootOverrides") (EVar "graph"))))
@@ -3135,9 +3164,10 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "depValue" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "joinPathL" false) (mem "keyBeforeEq" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "rawValAfterEq" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false) (mem "unquote" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "depValue" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "joinPathL" false) (mem "keyBeforeEq" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "rawValAfterEq" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false) (mem "unquote" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "take" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "Opener" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "splitNl" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
 (DTypeSig false "lastOr" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "lastOr" ((PVar "d") (PList)) (EVar "d"))
@@ -3243,10 +3273,17 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "packageErrorText" ((PVar "notes") (PCon "NotFetched" (PVar "l"))) (EBlock (DoLet false false (PVar "fetchPlace") (EMatch (EApp (EVar "dirOf") (EFieldAccess (EVar "notes") "pnRootManifest")) (arm (PLit (LString ".")) () (ELit (LString "here"))) (arm (PVar "dir") () (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is not fetched: its cache entry `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` does not exist or is empty. Run `medaka fetch` "))) (EApp (EVar "$core.display") (EVar "fetchPlace"))) (ELit (LString " to fetch it."))))))
 (DFunDef false "packageErrorText" (PWild (PCon "NoCacheDirectory" (PVar "l"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."))))
 (DFunDef false "packageErrorText" (PWild (PCon "LeavesEntry" (PVar "l") (PVar "entry"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` names `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` (as written), `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` (resolved), outside the fetched repository `"))) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "` that declares it. A path dependency of a fetched package stays inside its repository."))))
+(DFunDef false "packageErrorText" (PWild (PCon "UnreadLine" (PVar "u"))) (EBlock (DoLet false false (PVar "at") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "u") "urLine")))) (ELit (LString "")))) (DoExpr (EMatch (EFieldAccess (EVar "u") "urOpens") (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": the line `"))) (EApp (EVar "$core.display") (EApp (EVar "Str.trimAscii") (EFieldAccess (EVar "u") "urText")))) (ELit (LString "` is not read: "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urReason"))) (ELit (LString ".")))) (arm (PCon "Some" (PVar "opens")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EApp (EVar "openedKey") (EVar "opens")))) (ELit (LString "` opens a multi-line "))) (EApp (EVar "$core.display") (EApp (EVar "openedWhat") (EVar "opens")))) (ELit (LString ", which medaka.toml does not read; write it on one line. The lines after it are not read."))))))))
+(DTypeSig false "openedKey" (TyFun (TyCon "Opener") (TyCon "String")))
+(DFunDef false "openedKey" ((PCon "OpensString" (PVar "key"))) (EVar "key"))
+(DFunDef false "openedKey" ((PCon "OpensArray" (PVar "key"))) (EVar "key"))
+(DTypeSig false "openedWhat" (TyFun (TyCon "Opener") (TyCon "String")))
+(DFunDef false "openedWhat" ((PCon "OpensString" PWild)) (ELit (LString "string")))
+(DFunDef false "openedWhat" ((PCon "OpensArray" PWild)) (ELit (LString "array")))
 (DTypeSig false "formFaultText" (TyFun (TyCon "DepLine") (TyFun (TyCon "FormFault") (TyCon "String"))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NotAString")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the value of dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not a double-quoted string: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`. A dependency is a path, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or a git source, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "DottedName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."))))
-(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."))))
+(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "QuotedName" (PVar "written"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` is quoted, and a dependency name is written bare, as imports write it. Write `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "\"`."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "TableHeader")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` declares dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NoEquals")) (EBinOp "++" (EBinOp "++" (ELit (LString "the line `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`."))))
@@ -3318,18 +3355,19 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadTestImport" (PVar "m") (PVar "path") (PVar "site"))) (EApp (EVar "Some") (ETuple (EVar "RTestModuleImport") (EVar "m") (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "site")))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadNotImportable" (PVar "m") (PVar "path") (PVar "site"))) (EApp (EVar "Some") (ETuple (EVar "RModuleLoad") (EVar "m") (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "site")))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadImport" (PVar "written") (PVar "path") (PVar "target2") (PVar "site") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RModuleLoad") (EApp (EApp (EApp (EApp (EVar "importErrorText") (EVar "written")) (EVar "path")) (EVar "target2")) (EVar "notes")) (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "site")))))
-(DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlManifest"))) (EApp (EVar "faultLine") (EVar "errs")))) (EVar "None") (EVar "None"))))
+(DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EVar "faultManifest") (EVar "errs"))) (EVar "None") (EVar "None"))))
 (DFunDef false "loadErrorSite" (PWild PWild) (EVar "None"))
-(DTypeSig false "faultLine" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "DepLine"))))
-(DFunDef false "faultLine" ((PList)) (EVar "None"))
-(DFunDef false "faultLine" ((PCons (PCon "TwoRoots" (PVar "a") PWild) PWild)) (EApp (EVar "Some") (EVar "a")))
-(DFunDef false "faultLine" ((PCons (PCon "ShadowingName" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "MissingDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NotADirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "BadForm" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NotFetched" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NoCacheDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "LeavesEntry" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
+(DTypeSig false "faultManifest" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "faultManifest" ((PList)) (EVar "None"))
+(DFunDef false "faultManifest" ((PCons (PCon "TwoRoots" (PVar "a") PWild) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "a") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "ShadowingName" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "MissingDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "NotADirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "BadForm" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "NotFetched" (PVar "l")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "NoCacheDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "LeavesEntry" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "faultManifest" ((PCons (PCon "UnreadLine" (PVar "u")) PWild)) (EApp (EVar "Some") (EFieldAccess (EVar "u") "urManifest")))
 (DTypeSig false "siteFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyCon "String")))))
 (DFunDef false "siteFile" (PWild (PVar "path") (PCon "Some" PWild)) (EVar "path"))
 (DFunDef false "siteFile" ((PVar "target") PWild (PCon "None")) (EVar "target"))
@@ -3569,6 +3607,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "citedManifests" ((PCon "NotFetched" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
 (DFunDef false "citedManifests" ((PCon "NoCacheDirectory" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
 (DFunDef false "citedManifests" ((PCon "LeavesEntry" (PVar "l") PWild)) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "citedManifests" ((PCon "UnreadLine" (PVar "u"))) (EListLit (EFieldAccess (EVar "u") "urManifest")))
 (DData Public "OverrideNote" () ((variant "OverrideNote" (ConNamed (field "onFile" (TyCon "String")) (field "onLine" (TyCon "Int")) (field "onText" (TyCon "String"))))) ())
 (DTypeSig false "overrideNotesOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "OverrideNote")))))
 (DFunDef false "overrideNotesOf" ((PVar "graph")) (EApp (EApp (EMethodRef "map") (EVar "overrideNote")) (EApp (EVar "rootOverrides") (EVar "graph"))))

@@ -83,6 +83,7 @@ ir.sexp
 support.char
 support.diag_codes
 support.graph
+support.manifest
 support.opcount
 support.ordmap
 support.path

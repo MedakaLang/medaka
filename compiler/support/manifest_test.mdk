@@ -1,0 +1,209 @@
+-- Sibling test module for `compiler/support/manifest.mdk` ([P-TEST-SIBLING]).
+--
+-- The reader against `toml.parse` itself: over texts drawn from the manifest
+-- forms the dependency scanner met and every header spelling, a text reads
+-- with no refused line exactly when `toml.parse` reads it, the keys are
+-- `toml.parse`'s, and the first refused line is where `toml.parse` fails.
+
+import test.{Expectation(..), expectEach, expectEqual}
+import support.manifest.{ManifestLine(..), Opener(..), readManifestText}
+import toml.{Toml(..), TomlValue(..), parse}
+import list.{get, take}
+import string.{lines, stripPrefix}
+import support.util.{joinWith}
+
+-- The lines a generated text is drawn from: the forms of
+-- `probes/toml_forms.mdk`, one line each, the header spellings of
+-- `probes/toml_headers.mdk`, and blank, comment and multi-line lines.
+pool : List String
+pool = [
+  "[dependencies]",
+  "json5 = \"git+https://h/r#3f2a9c1e5b7d00112233445566778899aabbccdd\" # c",
+  "[ dependencies ]",
+  "json5 = \"../j\"",
+  "[dependencies] # note",
+  "[\"dependencies\"]",
+  "[dependencies.json5]",
+  "path = \"../j\"",
+  "[[dependencies]]",
+  "dependencies.json5 = \"../j\"",
+  "dependencies = { json5 = \"../j\" }",
+  "\"json5\" = \"../j\"",
+  "json5' = \"../j\"",
+  "json5 = '../j'",
+  "json5 = bare",
+  "json5 \"../j\"",
+  "json5 = \"../j\" junk",
+  "json5 = \"a\\\"b\"",
+  "json5 = \"..\\u002Fj\"",
+  "[package]",
+  "description = \"\"\"",
+  "x",
+  "\"\"\"",
+  "name = \"a\"",
+  "name = \"b\"",
+  "[foreign-libraries] # libm",
+  "m = \"\"",
+  "m = vendor",
+  "allow-internal = true # c",
+  "allow-internal = True",
+  "[ lint ]",
+  "internal = true",
+  "﻿[target]",
+  "[target]",
+  "profile = \"x\"",
+  "[workspace]",
+  "members = [",
+  "  \"a\",",
+  "]",
+  "members = [\"a\", \"b\"]",
+  "notes = '''",
+  "notes = \"\"\"one line\"\"\"",
+  "n = 42",
+  "[a]",
+  "[ a ]",
+  "[a] # c",
+  "[[a]]",
+  "[[ a ]]",
+  "[]",
+  "[[]]",
+  "[[]]]",
+  "[a]]",
+  "[[a]",
+  "[a] b",
+  "[\"a\"]",
+  "[a.b]",
+  "[[a]] # c",
+  " [a] ",
+  "[ ]",
+  "k = 1",
+  "",
+  "# a comment",
+]
+
+pick : Int -> String
+pick n =
+  let k = length pool
+  optionOr "" (get ((n % k + k) % k) pool)
+
+textOf : List Int -> String
+textOf raw = joinWith "\n" (map pick raw)
+
+-- What `toml.parse` reads of [text], with the one byte order mark the reader
+-- drops dropped.
+tomlOf : String -> Result String Toml
+tomlOf text = parse (optionOr text (stripPrefix "﻿" text))
+
+refusedAt : List ManifestLine -> List Int
+refusedAt read =
+  flatMap
+    (l => match l
+      RefusedLine n _ _ _ => [n]
+      _ => [])
+    read
+
+-- The reader's keys, each qualified by its section as `toml.parse` qualifies
+-- it.
+qualifiedKeys : List ManifestLine -> List (String, TomlValue)
+qualifiedKeys read =
+  flatMap
+    (l => match l
+      KeyLine _ "" key value _ => [(key, value)]
+      KeyLine _ section key value _ => [("\{section}.\{key}", value)]
+      _ => [])
+    read
+
+-- Whether `toml.parse` reads the first [n] lines of [text].
+readsUpTo : String -> Int -> Bool
+readsUpTo text n = isOk (tomlOf (joinWith "\n" (take n (lines text))))
+
+prop "the reader refuses no line exactly when toml.parse reads the text" (raw : List Int) =
+  let text = textOf raw
+  isOk (tomlOf text) == isEmpty (refusedAt (readManifestText text))
+
+-- The lines of the pool that `toml.parse` reads on their own.  Its grammar is
+-- line-local, so it reads every text drawn from them, and the property below
+-- holds over texts it reads, not vacuously over texts it refuses.
+readable : List String
+readable = filter (l => isOk (parse l)) pool
+
+prop "the reader's keys are toml.parse's" (raw : List Int) =
+  let k = length readable
+  let text =
+    joinWith "\n" (map (n => optionOr "" (get ((n % k + k) % k) readable)) raw)
+  match tomlOf text
+    Ok (Toml kvs) => qualifiedKeys (readManifestText text) == kvs
+    Err _ => False
+
+prop "the first refused line is the first line toml.parse cannot read up to" (raw : List Int) =
+  let text = textOf raw
+  match refusedAt (readManifestText text)
+    [] => True
+    n :: _ => readsUpTo text (n - 1) && not (readsUpTo text n)
+
+-- (line, opener) of each refused line of [text].
+openers : String -> List (Int, Option Opener)
+openers text =
+  flatMap
+    (l => match l
+      RefusedLine n _ _ opens => [(n, opens)]
+      _ => [])
+    (readManifestText text)
+
+test "a line that opens a multi-line value ends the reading" = expectEach [
+  (
+    "an opener on the last line",
+    expectEqual [(2, Some (OpensString "d"))] (openers "[package]\nd = \"\"\""),
+  ),
+  (
+    "an opener in the dependencies",
+    expectEqual
+      [(2, Some (OpensString "json5"))]
+      (openers "[dependencies]\njson5 = \"\"\"\nx = 1\"\"\"\nm = vendor"),
+  ),
+  (
+    "a string closed on its line opens nothing",
+    expectEqual
+      [(1, None), (2, None)]
+      (openers "d = \"\"\"one\"\"\"\nm = vendor"),
+  ),
+  (
+    "an escaped quote does not close it",
+    expectEqual
+      [(1, Some (OpensString "d"))]
+      (openers "d = \"\"\"a\\\"\"\"\nallow-internal = true"),
+  ),
+  (
+    "a literal string",
+    expectEqual
+      [(1, Some (OpensString "d"))]
+      (openers "d = '''\nallow-internal = true\n'''"),
+  ),
+  (
+    "an array closed on a later line",
+    expectEqual
+      [(2, Some (OpensArray "members"))]
+      (openers "[workspace]\nmembers = [ # list\n  \"a\",\n]\nm = vendor"),
+  ),
+  (
+    "an array closed on its line opens nothing",
+    expectEqual [(1, None)] (openers "m = [1, \"]\", [2]]\nk = 1"),
+  ),
+  (
+    "a bracket in a string does not close it",
+    expectEqual [(1, Some (OpensArray "m"))] (openers "m = [\"]\",\n\"b\"]"),
+  ),
+]
+
+test "one byte order mark before the text is dropped" = expectEach [
+  (
+    "first",
+    expectEqual
+      [HeaderLine 1 "target" False "[target]"]
+      (readManifestText "﻿[target]"),
+  ),
+  (
+    "second",
+    expectEqual [1] (refusedAt (readManifestText "﻿﻿[target]")),
+  ),
+]
