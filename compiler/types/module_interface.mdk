@@ -103,6 +103,79 @@ moduleKeyText k =
     ([lenKey k.mkModule, lenKey k.mkSource, lenKey k.mkGraph]
       ++ map (imp => "\{lenKey (fst imp)}\{lenKey (snd imp)}") k.mkImports)
 
+-- What an interface FILE is valid under: a function of the module's import
+-- closure and nothing else.  `fkSource` is the digest of the module's source text,
+-- never its path, so a copied or installed tree keys alike.  `fkImports` pairs each
+-- direct import with the digest of that import's own key text, so an edit anywhere
+-- in the closure reaches every module above it; an import outside the loaded modules
+-- (the prelude) is covered by `fkPrelude`, the digests of the two prelude texts.
+-- No instance head, signature name or IO join is a field: a module's file must hold
+-- the same content wherever in a load order it is checked.
+public export data FileKey = FileKey {
+  fkModule : String,
+  fkSource : String,
+  fkImports : List (String, String),
+  fkPrelude : List String,
+  fkCompiler : String,
+  fkFormat : Int,
+}
+
+-- The one rendering of a file key.  Every field is length-prefixed, so two keys
+-- render alike only when they are equal.
+export
+fileKeyText : FileKey -> String
+fileKeyText k =
+  joinNl
+    ([
+        lenKey k.fkModule,
+        lenKey k.fkSource,
+        lenKey k.fkCompiler,
+        lenKey (intToString k.fkFormat),
+        lenKey (joinNl (map lenKey k.fkPrelude)),
+      ]
+      ++ map (imp => "\{lenKey (fst imp)}\{lenKey (snd imp)}") k.fkImports)
+
+-- The file key of each module, given the digest function, the format version, the
+-- two prelude digests and the compiler identity once, and the loaded modules in load
+-- order as `(module id, source text, direct import ids)`.  An import is read from the
+-- keys already made, so a module reaching another that loads after it, or none, takes
+-- no digest for it, as the prelude takes none.  The digest must be a cryptographic
+-- hash of its text (R1: a weak one would let an edited import hide); callers pass
+-- `types.interface_frame.sha256Hex`.
+export
+fileKeysOf : (String -> String) ->
+  Int ->
+  List String ->
+  String ->
+  List (String, String, List String) ->
+  List FileKey
+fileKeysOf digest format prelude compiler modules =
+  snd (mapAccumL (keyOne digest format prelude compiler) omEmpty modules)
+
+keyOne : (String -> String) ->
+  Int ->
+  List String ->
+  String ->
+  OrdMap String ->
+  (String, String, List String) ->
+  (OrdMap String, FileKey)
+keyOne digest format prelude compiler seen (modId, source, imports) =
+  let key = FileKey {
+    fkModule = modId,
+    fkSource = digest source,
+    fkImports = importDigests seen imports,
+    fkPrelude = prelude,
+    fkCompiler = compiler,
+    fkFormat = format,
+  }
+  (omInsert modId (digest (fileKeyText key)) seen, key)
+
+importDigests : OrdMap String -> List String -> List (String, String)
+importDigests _ [] = []
+importDigests seen (i :: rest) = match omLookup i seen
+  None => importDigests seen rest
+  Some d => (i, d) :: importDigests seen rest
+
 -- ── the interface value ─────────────────────────────────────────────────────
 
 -- An export binding over fresh cells.  Its scheme and its standalone alternative are
