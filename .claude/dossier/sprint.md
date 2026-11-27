@@ -88,7 +88,9 @@ omitted in five later sprints apiece.
 
 **The LEG A pure-signature-change exception.** `selector-identity-2` hit this literally: slice
 2's 3-row signature-change diff had no way to satisfy the literal "additive-only" wording,
-forcing the reviewer to waive it by judgment call instead of by rule.
+forcing the reviewer to waive it by judgment call instead of by rule. The rule that answers it: a
+verified pure signature change (row count unchanged, the content diff exactly the signature or
+comment move) is a legitimate modified-row diff; a slice that expects one says so in its §6.
 
 **A refusal that generalizes must carry a probe you ran.** One sprint refused all twelve sites on
 a false premise about the language, and four minutes with an eight-line probe refuted it. The

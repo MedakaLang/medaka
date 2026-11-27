@@ -1,11 +1,12 @@
 # META
-source_lines=172
+source_lines=173
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/csv.mdk`: the reading rules, the writing rules, and the
 -- round trip between them.
 
 import csv.{parse, parseWith, render, renderWith}
+import math.{floorMod}
 import string.{concat, repeat, take}
 import test.{
   Expectation,
@@ -139,7 +140,7 @@ test "a row of one empty field is written quoted, the empty row is not" = expect
 -- # Round trips
 
 fragment : Int -> String
-fragment i = match (i % 8 + 8) % 8
+fragment i = match floorMod i 8
   0 => "a"
   1 => ","
   2 => "\""
@@ -177,6 +178,7 @@ test "every prefix of a 200-character mixed input reads or is unterminated" =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("csv") ((mem "parse" false) (mem "parseWith" false) (mem "render" false) (mem "renderWith" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "concat" false) (mem "repeat" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectTextContainsAll" false) (mem "pass" false))))
 (DTest false "plain rows" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "b"))) (EListLit (ELit (LString "1")) (ELit (LString "2")))))) (EApp (EVar "parse") (ELit (LString "a,b\n1,2\n")))))
@@ -194,7 +196,7 @@ test "every prefix of a 200-character mixed input reads or is unterminated" =
 (DTest false "every row ends in LF, never CRLF" (EApp (EApp (EVar "expectEqual") (ELit (LString "a\nb\n"))) (EApp (EVar "render") (EListLit (EListLit (ELit (LString "a"))) (EListLit (ELit (LString "b")))))))
 (DTest false "a row of one empty field is written quoted, the empty row is not" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "single empty field")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\"\"\n"))) (EApp (EVar "render") (EListLit (EListLit (ELit (LString ""))))))) (ETuple (ELit (LString "empty row")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\n"))) (EApp (EVar "render") (EListLit (EListLit))))) (ETuple (ELit (LString "single empty field reads back")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "")))))) (EApp (EVar "parse") (ELit (LString "\"\"\n"))))) (ETuple (ELit (LString "empty row reads back")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit)))) (EApp (EVar "parse") (ELit (LString "\n"))))) (ETuple (ELit (LString "two empty fields")) (EApp (EApp (EVar "expectEqual") (ELit (LString ",\n"))) (EApp (EVar "render") (EListLit (EListLit (ELit (LString "")) (ELit (LString ""))))))))))
 (DTypeSig false "fragment" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "fragment" ((PVar "i")) (EMatch (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "i") (ELit (LInt 8))) (ELit (LInt 8))) (ELit (LInt 8))) (arm (PLit (LInt 0)) () (ELit (LString "a"))) (arm (PLit (LInt 1)) () (ELit (LString ","))) (arm (PLit (LInt 2)) () (ELit (LString "\""))) (arm (PLit (LInt 3)) () (ELit (LString "\r"))) (arm (PLit (LInt 4)) () (ELit (LString "\n"))) (arm (PLit (LInt 5)) () (ELit (LString ""))) (arm (PLit (LInt 6)) () (ELit (LString " "))) (arm PWild () (ELit (LString "\t")))))
+(DFunDef false "fragment" ((PVar "i")) (EMatch (EApp (EApp (EVar "floorMod") (EVar "i")) (ELit (LInt 8))) (arm (PLit (LInt 0)) () (ELit (LString "a"))) (arm (PLit (LInt 1)) () (ELit (LString ","))) (arm (PLit (LInt 2)) () (ELit (LString "\""))) (arm (PLit (LInt 3)) () (ELit (LString "\r"))) (arm (PLit (LInt 4)) () (ELit (LString "\n"))) (arm (PLit (LInt 5)) () (ELit (LString ""))) (arm (PLit (LInt 6)) () (ELit (LString " "))) (arm PWild () (ELit (LString "\t")))))
 (DTypeSig false "tableOf" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "tableOf" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EApp (EVar "concat") (EApp (EApp (EVar "map") (EVar "fragment")) (EVar "f"))))) (EVar "row")))) (EVar "rows")))
 (DProp false "parse undoes render, for fields holding delimiters, quotes, CR and LF" ((pp "rows" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (EBinOp "==" (EApp (EVar "parse") (EApp (EVar "render") (EApp (EVar "tableOf") (EVar "rows")))) (EApp (EVar "Ok") (EApp (EVar "tableOf") (EVar "rows")))))
@@ -208,6 +210,7 @@ test "every prefix of a 200-character mixed input reads or is unterminated" =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("csv") ((mem "parse" false) (mem "parseWith" false) (mem "render" false) (mem "renderWith" false))))
+(DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "concat" false) (mem "repeat" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectTextContainsAll" false) (mem "pass" false))))
 (DTest false "plain rows" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "b"))) (EListLit (ELit (LString "1")) (ELit (LString "2")))))) (EApp (EVar "parse") (ELit (LString "a,b\n1,2\n")))))
@@ -225,7 +228,7 @@ test "every prefix of a 200-character mixed input reads or is unterminated" =
 (DTest false "every row ends in LF, never CRLF" (EApp (EApp (EVar "expectEqual") (ELit (LString "a\nb\n"))) (EApp (EVar "render") (EListLit (EListLit (ELit (LString "a"))) (EListLit (ELit (LString "b")))))))
 (DTest false "a row of one empty field is written quoted, the empty row is not" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "single empty field")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\"\"\n"))) (EApp (EVar "render") (EListLit (EListLit (ELit (LString ""))))))) (ETuple (ELit (LString "empty row")) (EApp (EApp (EVar "expectEqual") (ELit (LString "\n"))) (EApp (EVar "render") (EListLit (EListLit))))) (ETuple (ELit (LString "single empty field reads back")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit (ELit (LString "")))))) (EApp (EVar "parse") (ELit (LString "\"\"\n"))))) (ETuple (ELit (LString "empty row reads back")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EListLit)))) (EApp (EVar "parse") (ELit (LString "\n"))))) (ETuple (ELit (LString "two empty fields")) (EApp (EApp (EVar "expectEqual") (ELit (LString ",\n"))) (EApp (EVar "render") (EListLit (EListLit (ELit (LString "")) (ELit (LString ""))))))))))
 (DTypeSig false "fragment" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "fragment" ((PVar "i")) (EMatch (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "i") (ELit (LInt 8))) (ELit (LInt 8))) (ELit (LInt 8))) (arm (PLit (LInt 0)) () (ELit (LString "a"))) (arm (PLit (LInt 1)) () (ELit (LString ","))) (arm (PLit (LInt 2)) () (ELit (LString "\""))) (arm (PLit (LInt 3)) () (ELit (LString "\r"))) (arm (PLit (LInt 4)) () (ELit (LString "\n"))) (arm (PLit (LInt 5)) () (ELit (LString ""))) (arm (PLit (LInt 6)) () (ELit (LString " "))) (arm PWild () (ELit (LString "\t")))))
+(DFunDef false "fragment" ((PVar "i")) (EMatch (EApp (EApp (EVar "floorMod") (EVar "i")) (ELit (LInt 8))) (arm (PLit (LInt 0)) () (ELit (LString "a"))) (arm (PLit (LInt 1)) () (ELit (LString ","))) (arm (PLit (LInt 2)) () (ELit (LString "\""))) (arm (PLit (LInt 3)) () (ELit (LString "\r"))) (arm (PLit (LInt 4)) () (ELit (LString "\n"))) (arm (PLit (LInt 5)) () (ELit (LString ""))) (arm (PLit (LInt 6)) () (ELit (LString " "))) (arm PWild () (ELit (LString "\t")))))
 (DTypeSig false "tableOf" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "tableOf" ((PVar "rows")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EApp (EVar "concat") (EApp (EApp (EMethodRef "map") (EVar "fragment")) (EVar "f"))))) (EVar "row")))) (EVar "rows")))
 (DProp false "parse undoes render, for fields holding delimiters, quotes, CR and LF" ((pp "rows" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))) (EBinOp "==" (EApp (EVar "parse") (EApp (EVar "render") (EApp (EVar "tableOf") (EVar "rows")))) (EApp (EVar "Ok") (EApp (EVar "tableOf") (EVar "rows")))))

@@ -1,0 +1,5 @@
+[package]
+name = "app"
+
+[dependencies]
+g = "../g2"

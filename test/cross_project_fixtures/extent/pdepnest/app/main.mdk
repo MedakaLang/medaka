@@ -1,0 +1,4 @@
+import d.api as A
+
+main : <IO> Unit
+main = println A.val

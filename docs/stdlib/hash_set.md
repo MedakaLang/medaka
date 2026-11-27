@@ -13,7 +13,7 @@ must hash equally. `deriving (Hashable)` gives an element type an
 instance that agrees with its derived `Eq`. The `Foldable` instance
 makes `toList`, `elem`, `length`, and `any` work on a set.
 
-### `HashSet`
+## `HashSet`
 
 ```
 data HashSet a

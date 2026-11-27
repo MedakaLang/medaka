@@ -1,5 +1,5 @@
 # META
-source_lines=173
+source_lines=211
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/bytes.mdk`'s UTF-8 decoding, and for `string.fromUtf8`,
@@ -13,12 +13,12 @@ stages=DESUGAR,MARK
 
 import bytes.{
   decodeUtf8, decodeUtf8Lossy, elemIndexWithin, encodeUtf8,
-  fromArrayAssumeByteDomain
+  equalsIgnoreCaseAscii, fromArrayAssumeByteDomain
 }
 import list.{replicate}
 import math.{floorMod}
 import string.{fromUtf8, repeat, split, toChars}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 -- # The reference reading
 
@@ -175,13 +175,51 @@ test "an overlong encoding is U+FFFD, never the ASCII it spells" =
 test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
   let raw = arrayMakeWith 128 (i => if isEven i then 255 else 44)
   expectEqual (replicate 64 "�" ++ [""]) (split "," (fromUtf8 raw))
+
+-- # Case-insensitive ASCII comparison
+
+test "equalsIgnoreCaseAscii ignores the case of ASCII letters" = expectAll [
+  expectTrue
+    (equalsIgnoreCaseAscii
+      (encodeUtf8 "Content-Length")
+      (encodeUtf8 "content-length")),
+  expectTrue (equalsIgnoreCaseAscii (encodeUtf8 "aBc-1") (encodeUtf8 "AbC-1")),
+  expectTrue (equalsIgnoreCaseAscii (encodeUtf8 "") (encodeUtf8 "")),
+]
+
+test "equalsIgnoreCaseAscii is False for different lengths and letters" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "a") (encodeUtf8 "ab")),
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "") (encodeUtf8 "a")),
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "abc") (encodeUtf8 "abd")),
+  ]
+
+test "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "@") (encodeUtf8 "`")),
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "[") (encodeUtf8 "{")),
+  ]
+
+test "equalsIgnoreCaseAscii gives a byte of 0x80 or above only itself" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii (encodeUtf8 "É") (encodeUtf8 "é")),
+    expectTrue (equalsIgnoreCaseAscii (encodeUtf8 "aÉ") (encodeUtf8 "AÉ")),
+    expectFalse
+      (equalsIgnoreCaseAscii
+        (fromArrayAssumeByteDomain [|0x61, 0xc3, 0x89|])
+        (fromArrayAssumeByteDomain [|0x41, 0xc3, 0xa9|])),
+    expectFalse
+      (equalsIgnoreCaseAscii
+        (fromArrayAssumeByteDomain [|0xff|])
+        (fromArrayAssumeByteDomain [|0x7f|])),
+  ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false))))
+(DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EApp (EApp (EVar "floorMod") (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i"))) (ELit (LInt 256))))
 (DTypeSig false "refCont" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -215,13 +253,17 @@ test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
 (DTest false "fromUtf8 of stray continuation bytes gives one U+FFFD each" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "arrayMake") (ELit (LInt 4000))) (ELit (LChar "�")))) (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EApp (EApp (EVar "arrayMake") (ELit (LInt 4000))) (ELit (LInt 128)))))))
 (DTest false "an overlong encoding is U+FFFD, never the ASCII it spells" (EApp (EApp (EVar "expectEqual") (EArrayLit (ELit (LChar "�")) (ELit (LChar "�")))) (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EArrayLit (ELit (LInt 192)) (ELit (LInt 174)))))))
 (DTest false "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" (EBlock (DoLet false false (PVar "raw") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 128))) (ELam ((PVar "i")) (EIf (EApp (EVar "isEven") (EVar "i")) (ELit (LInt 255)) (ELit (LInt 44)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "replicate") (ELit (LInt 64))) (ELit (LString "�"))) (EListLit (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EApp (EVar "fromUtf8") (EVar "raw")))))))
+(DTest false "equalsIgnoreCaseAscii ignores the case of ASCII letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "Content-Length")))) (EApp (EVar "encodeUtf8") (ELit (LString "content-length"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "aBc-1")))) (EApp (EVar "encodeUtf8") (ELit (LString "AbC-1"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (EApp (EVar "encodeUtf8") (ELit (LString ""))))))))
+(DTest false "equalsIgnoreCaseAscii is False for different lengths and letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "a")))) (EApp (EVar "encodeUtf8") (ELit (LString "ab"))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (EApp (EVar "encodeUtf8") (ELit (LString "a"))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "abc")))) (EApp (EVar "encodeUtf8") (ELit (LString "abd"))))))))
+(DTest false "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "@")))) (EApp (EVar "encodeUtf8") (ELit (LString "`"))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "[")))) (EApp (EVar "encodeUtf8") (ELit (LString "{"))))))))
+(DTest false "equalsIgnoreCaseAscii gives a byte of 0x80 or above only itself" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "É")))) (EApp (EVar "encodeUtf8") (ELit (LString "é"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "aÉ")))) (EApp (EVar "encodeUtf8") (ELit (LString "AÉ"))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 97)) (ELit (LInt 195)) (ELit (LInt 137))))) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 65)) (ELit (LInt 195)) (ELit (LInt 169)))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255))))) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 127)))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false))))
+(DUse false (UseGroup ("bytes") ((mem "decodeUtf8" false) (mem "decodeUtf8Lossy" false) (mem "elemIndexWithin" false) (mem "encodeUtf8" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "repeat" false) (mem "split" false) (mem "toChars" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
 (DTypeSig false "refByte" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "refByte" ((PVar "raw") (PVar "i")) (EApp (EApp (EVar "floorMod") (EApp (EApp (EVar "$core.index") (EVar "raw")) (EVar "i"))) (ELit (LInt 256))))
 (DTypeSig false "refCont" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -255,3 +297,7 @@ test "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" =
 (DTest false "fromUtf8 of stray continuation bytes gives one U+FFFD each" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "arrayMake") (ELit (LInt 4000))) (ELit (LChar "�")))) (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EApp (EApp (EVar "arrayMake") (ELit (LInt 4000))) (ELit (LInt 128)))))))
 (DTest false "an overlong encoding is U+FFFD, never the ASCII it spells" (EApp (EApp (EVar "expectEqual") (EArrayLit (ELit (LChar "�")) (ELit (LChar "�")))) (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EArrayLit (ELit (LInt 192)) (ELit (LInt 174)))))))
 (DTest false "split sees U+FFFD, not a 0xFF lead swallowing the comma after it" (EBlock (DoLet false false (PVar "raw") (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 128))) (ELam ((PVar "i")) (EIf (EApp (EVar "isEven") (EVar "i")) (ELit (LInt 255)) (ELit (LInt 44)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "replicate") (ELit (LInt 64))) (ELit (LString "�"))) (EListLit (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EApp (EVar "fromUtf8") (EVar "raw")))))))
+(DTest false "equalsIgnoreCaseAscii ignores the case of ASCII letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "Content-Length")))) (EApp (EVar "encodeUtf8") (ELit (LString "content-length"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "aBc-1")))) (EApp (EVar "encodeUtf8") (ELit (LString "AbC-1"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (EApp (EVar "encodeUtf8") (ELit (LString ""))))))))
+(DTest false "equalsIgnoreCaseAscii is False for different lengths and letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "a")))) (EApp (EVar "encodeUtf8") (ELit (LString "ab"))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (EApp (EVar "encodeUtf8") (ELit (LString "a"))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "abc")))) (EApp (EVar "encodeUtf8") (ELit (LString "abd"))))))))
+(DTest false "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "@")))) (EApp (EVar "encodeUtf8") (ELit (LString "`"))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "[")))) (EApp (EVar "encodeUtf8") (ELit (LString "{"))))))))
+(DTest false "equalsIgnoreCaseAscii gives a byte of 0x80 or above only itself" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "É")))) (EApp (EVar "encodeUtf8") (ELit (LString "é"))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "encodeUtf8") (ELit (LString "aÉ")))) (EApp (EVar "encodeUtf8") (ELit (LString "AÉ"))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 97)) (ELit (LInt 195)) (ELit (LInt 137))))) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 65)) (ELit (LInt 195)) (ELit (LInt 169)))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255))))) (EApp (EVar "fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 127)))))))))

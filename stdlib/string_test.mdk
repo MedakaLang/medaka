@@ -10,8 +10,9 @@ import string.{
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
   startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower, toUpper,
   toFixed, trim, trimAscii, trimLeft, trimRight, unlines, unwords,
-  utf8ByteLength, words
+  utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix, toIntRadix
 }
+import math.{floorMod}
 import test.{
   expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
@@ -1247,3 +1248,145 @@ test "indent prefixes a line that starts with a tab" =
 
 test "indent with an empty prefix leaves the text alone" =
   expectEqual "a\n b" (indent "" "a\n b")
+
+-- # Radix conversion
+
+test "fromIntRadix writes the digits of a value in the radix" = expectAll [
+  expectEqual (Some "ff") (fromIntRadix 16 255),
+  expectEqual (Some "-101") (fromIntRadix 2 (-5)),
+  expectEqual (Some "z") (fromIntRadix 36 35),
+  expectEqual (Some "0") (fromIntRadix 10 0),
+  expectEqual (Some "0") (fromIntRadix 2 0),
+  expectEqual (Some "-1") (fromIntRadix 36 (-1)),
+]
+
+test "fromIntRadix refuses a radix outside 2 to 36" = expectAll [
+  expectEqual None (fromIntRadix 1 5),
+  expectEqual None (fromIntRadix 37 5),
+  expectEqual None (fromIntRadix 0 5),
+  expectEqual None (fromIntRadix (-2) 5),
+]
+
+test "toIntRadix reads either case of a letter digit" = expectAll [
+  expectEqual (Some 255) (toIntRadix 16 "FF"),
+  expectEqual (Some 255) (toIntRadix 16 "ff"),
+  expectEqual (Some 255) (toIntRadix 16 "fF"),
+  expectEqual (Some (-255)) (toIntRadix 16 "-Ff"),
+]
+
+test "toIntRadix allows a negative zero and leading zeros" = expectAll [
+  expectEqual (Some 0) (toIntRadix 10 "-0"),
+  expectEqual (Some 7) (toIntRadix 10 "007"),
+  expectEqual (Some (-7)) (toIntRadix 10 "-007"),
+]
+
+test "toIntRadix refuses text that is not a plain signed number" = expectAll [
+  expectEqual None (toIntRadix 10 ""),
+  expectEqual None (toIntRadix 10 "-"),
+  expectEqual None (toIntRadix 10 "+1"),
+  expectEqual None (toIntRadix 16 "0x1f"),
+  expectEqual None (toIntRadix 10 "1_000"),
+  expectEqual None (toIntRadix 10 " 1"),
+  expectEqual None (toIntRadix 10 "1 "),
+  expectEqual None (toIntRadix 10 "--1"),
+  expectEqual None (toIntRadix 36 "é"),
+]
+
+test "toIntRadix refuses a digit outside the radix" = expectAll [
+  expectEqual None (toIntRadix 2 "12"),
+  expectEqual None (toIntRadix 16 "g"),
+  expectEqual None (toIntRadix 10 "1a"),
+  expectEqual (Some 35) (toIntRadix 36 "Z"),
+]
+
+test "toIntRadix refuses a radix outside 2 to 36" = expectAll [
+  expectEqual None (toIntRadix 1 "0"),
+  expectEqual None (toIntRadix 37 "0"),
+  expectEqual None (toIntRadix 0 "0"),
+  expectEqual None (toIntRadix (-10) "0"),
+]
+
+-- The text one past the largest `Int` is a one with zeros after it in
+-- radix 2 and a 4 with zeros after it in radix 16; one past the smallest has
+-- a final digit one higher.
+test "the largest and smallest Int round-trip, and one past either is refused" = expectAll
+  [
+    expectEqual (Some intMaxBound) (toIntRadix 10 "4611686018427387903"),
+    expectEqual (Some intMinBound) (toIntRadix 10 "-4611686018427387904"),
+    expectEqual None (toIntRadix 10 "4611686018427387904"),
+    expectEqual None (toIntRadix 10 "-4611686018427387905"),
+    expectEqual (Some intMaxBound) (toIntRadix 2 (repeat 62 "1")),
+    expectEqual (Some intMinBound) (toIntRadix 2 ("-1" ++ repeat 62 "0")),
+    expectEqual None (toIntRadix 2 ("1" ++ repeat 62 "0")),
+    expectEqual None (toIntRadix 2 ("-1" ++ repeat 61 "0" ++ "1")),
+    expectEqual (Some intMaxBound) (toIntRadix 16 "3fffffffffffffff"),
+    expectEqual (Some intMinBound) (toIntRadix 16 "-4000000000000000"),
+    expectEqual None (toIntRadix 16 "4000000000000000"),
+    expectEqual None (toIntRadix 16 "-4000000000000001"),
+    expectEqual (Some intMaxBound) (toIntRadix 36 "z1ci99jj7473"),
+    expectEqual (Some intMinBound) (toIntRadix 36 "-z1ci99jj7474"),
+    expectEqual None (toIntRadix 36 "z1ci99jj7474"),
+    expectEqual None (toIntRadix 36 "-z1ci99jj7475"),
+    expectEqual None (toIntRadix 10 "99999999999999999999"),
+    expectEqual None (toIntRadix 36 "zzzzzzzzzzzzzzzzzzzz"),
+  ]
+
+test "fromIntRadix writes the largest and smallest Int" = expectAll [
+  expectEqual (Some "4611686018427387903") (fromIntRadix 10 intMaxBound),
+  expectEqual (Some "-4611686018427387904") (fromIntRadix 10 intMinBound),
+  expectEqual (Some ("-1" ++ repeat 62 "0")) (fromIntRadix 2 intMinBound),
+  expectEqual (Some "-4000000000000000") (fromIntRadix 16 intMinBound),
+  expectEqual (Some "-z1ci99jj7474") (fromIntRadix 36 intMinBound),
+  expectEqual (Some "z1ci99jj7473") (fromIntRadix 36 intMaxBound),
+]
+
+roundTrips : Int -> Int -> Bool
+roundTrips radix n = match fromIntRadix radix n
+  None => False
+  Some text => eq (toIntRadix radix text) (Some n)
+
+prop "toIntRadix reads back fromIntRadix in a radix drawn from 2 to 36" (r : Int) (n : Int) =
+  roundTrips (floorMod r 35 + 2) n
+
+test "every radix round-trips the extremes and zero" = expectEach [
+  ("max", expectTrue (all (r => roundTrips r intMaxBound) [2..=36])),
+  ("min", expectTrue (all (r => roundTrips r intMinBound) [2..=36])),
+  ("zero", expectTrue (all (r => roundTrips r 0) [2..=36])),
+]
+
+-- # Case-insensitive ASCII comparison
+
+test "equalsIgnoreCaseAscii ignores the case of ASCII letters" = expectAll [
+  expectTrue (equalsIgnoreCaseAscii "Content-Length" "content-length"),
+  expectTrue (equalsIgnoreCaseAscii "ABC" "abc"),
+  expectTrue (equalsIgnoreCaseAscii "aBc-1" "AbC-1"),
+  expectTrue (equalsIgnoreCaseAscii "" ""),
+]
+
+test "equalsIgnoreCaseAscii is False for different lengths and letters" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii "a" "ab"),
+    expectFalse (equalsIgnoreCaseAscii "ab" "a"),
+    expectFalse (equalsIgnoreCaseAscii "" "a"),
+    expectFalse (equalsIgnoreCaseAscii "abc" "abd"),
+  ]
+
+test "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii "@" "`"),
+    expectFalse (equalsIgnoreCaseAscii "[" "{"),
+    expectFalse (equalsIgnoreCaseAscii "A" "`"),
+    expectFalse (equalsIgnoreCaseAscii "Z" "{"),
+  ]
+
+test "equalsIgnoreCaseAscii gives a non-ASCII character only itself" = expectAll
+  [
+    expectFalse (equalsIgnoreCaseAscii "É" "é"),
+    expectTrue (equalsIgnoreCaseAscii "É" "É"),
+    expectTrue (equalsIgnoreCaseAscii "aÉ→😀B" "AÉ→😀b"),
+    expectFalse (equalsIgnoreCaseAscii "aÉ→😀B" "AÉ→😀é"),
+    expectFalse (equalsIgnoreCaseAscii "é" "e"),
+  ]
+
+prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : String) (b : String) =
+  eq (equalsIgnoreCaseAscii a b) (eq (toLower a) (toLower b))

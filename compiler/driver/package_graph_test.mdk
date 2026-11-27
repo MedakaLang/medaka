@@ -34,19 +34,24 @@ import driver.package_graph.{
   gitCacheEntry,
   guessesName,
   lastDepsHeader,
+  packageAbove,
+  packageGraphOf,
   packageNameOf,
   parentSpelling,
   resolveImport,
   rootName,
   rootOverrides,
+  rootPackageDir,
   setDependencyLine,
   shadowedBy,
 }
 import fs.{mkdirAll}
+import io.{runVerb}
 import list.{drop, get, take}
 import string as Str
 import string.{lines}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
+import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, reverseL, splitNl, sortUniqS}
 import test_process.{withScratchDir}
 
@@ -472,6 +477,121 @@ test "an import under a declared name resolves inside that package or not at all
     ("nowhere", expectEqual NotFound (resolved "no_such_module")),
   ]
 
+-- An entry in `stdlib/crypto` has that directory as its own root, and it holds
+-- no manifest, so it is no package root of the stdlib's: `crypto.sha256` is
+-- the stdlib's module, read under the stdlib root.
+test "a root of the entry's package that is no package root does not bound the stdlib" =
+  expectEqual
+    (Found "stdlib/crypto/sha256.mdk" "stdlib")
+    (resolveImport
+      (declaredContext [] ["stdlib/crypto", "stdlib"])
+      "crypto.sha256")
+
+-- The link `ln` below [dir]/[at], to [target].
+linkAt : String -> String -> String -> <Exec> Result String Unit
+linkAt dir at target = match runVerb "ln" ["-s", target, "\{dir}/\{at}"]
+  Ok (0, _, _) => Ok ()
+  Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
+  Err e => Err e
+
+-- `app/lnk` links to `sub/inner`, and `app/sub` holds a manifest; `app/fy.mdk`
+-- links to a file there; `app/plain` links to `../ext`, under no manifest.
+test "a file reached through a link is judged by its real path" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [
+        ("app/medaka.toml", ""),
+        ("app/sub/medaka.toml", ""),
+        ("app/sub/inner/y.mdk", ""),
+        ("ext/z.mdk", ""),
+      ],
+      linkAt dir "app/lnk" "sub/inner",
+      linkAt dir "app/fy.mdk" "sub/inner/y.mdk",
+      linkAt dir "app/plain" "../ext",
+    ]
+    let resolvedIn m =
+      resolveImport (declaredContext [] ["\{dir}/app", "stdlib"]) m
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "a directory link into a package",
+          expectEqual
+            (OtherPackage "\{dir}/app/sub/inner/y.mdk" "\{dir}/app/sub")
+            (resolvedIn "lnk.y"),
+        ),
+        (
+          "a file link into a package",
+          expectEqual
+            (OtherPackage "\{dir}/app/sub/inner/y.mdk" "\{dir}/app/sub")
+            (resolvedIn "fy"),
+        ),
+        (
+          "a link to a directory under no package",
+          expectEqual
+            (Found "\{dir}/app/plain/z.mdk" "\{dir}/app")
+            (resolvedIn "plain.z"),
+        ),
+      ])
+
+-- The context records the real path of each root it names, as the load spells
+-- it, and a dependency reached through a link still resolves under the
+-- spelling of its root.
+test "a context records the canonical directory of each root it names" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [("real/m.mdk", ""), ("app/main.mdk", "")],
+      linkAt dir "lnk" "real",
+    ]
+    let ctx = declaredContext [("d", "\{dir}/lnk")] ["\{dir}/app", "stdlib"]
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "the link's root",
+          expectEqual
+            (Some (canonicalOrSelf "\{dir}/real"))
+            (omLookup "\{dir}/lnk" ctx.pcCanon),
+        ),
+        (
+          "a root of the entry's package",
+          expectEqual
+            (Some (canonicalOrSelf "\{dir}/app"))
+            (omLookup "\{dir}/app" ctx.pcCanon),
+        ),
+        (
+          "an import under the dependency",
+          expectEqual
+            (Found "\{dir}/lnk/m.mdk" "\{dir}/lnk")
+            (resolveImport ctx "d.m"),
+        ),
+      ])
+
+-- The walk up from a canonical directory stops at the top of the filesystem
+-- and at a relative spelling, where `dirOf` goes no higher.
+test "the walk up to a package root ends at a relative spelling" =
+  expectEqual
+    [None, None, None]
+    [
+      packageAbove (declaredContext [] ["stdlib"]) "",
+      packageAbove (declaredContext [] ["stdlib"]) "/",
+      packageAbove (declaredContext [] ["stdlib"]) ".",
+    ]
+
+-- The root package's directory is the entry's package root, canonically,
+-- whichever root the entry file is spelled under.
+test "the graph names the root package's canonical directory" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [("real/medaka.toml", ""), ("real/main.mdk", "")],
+      linkAt dir "lnk" "real",
+    ]
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => match packageGraphOf "\{dir}/lnk/main.mdk" ["\{dir}/lnk", "stdlib"]
+        Err _ => Fail "a rejected tree" "a graph" "none"
+        Ok g => expectEqual (canonicalOrSelf "\{dir}/real") (rootPackageDir g))
+
 -- ── names that shadow a top-level entry ──────────────────────────────────────
 
 -- `alpha` declares `util`, a directory of the root package `app`.
@@ -489,6 +609,7 @@ test "a declared name is checked against the root package's top-level entries" =
           shPath = "\{rootname}/app/util",
         })
         (shadowedBy
+          omEmpty
           "\{rootname}/alpha"
           "\{rootname}/app"
           (Some "stdlib")
@@ -502,19 +623,92 @@ test "a declared name is checked against the root package's top-level entries" =
           shKind = ShadowDirectory,
           shPath = "\{rootname}/app/util",
         })
-        (shadowedBy "\{rootname}/app" "\{rootname}/app" (Some "stdlib") "util"),
+        (shadowedBy
+          omEmpty
+          "\{rootname}/app"
+          "\{rootname}/app"
+          (Some "stdlib")
+          "util"),
     ),
     (
       "elsewhere",
       expectEqual
         None
         (shadowedBy
+          omEmpty
           "\{rootname}/alpha"
           "\{rootname}/utilpkg"
           (Some "stdlib")
           "util"),
     ),
   ]
+
+-- (name, owner, kind) of each shadowing fault of the load of `app/main.mdk`
+-- under [dir]; any other fault is left out.
+shadowsIn : String -> <IO> List (String, ShadowOwner, ShadowKind)
+shadowsIn dir =
+  match packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
+    Ok _ => []
+    Err errs => flatMap shadowFact errs
+
+shadowFact : PackageError -> List (String, ShadowOwner, ShadowKind)
+shadowFact (ShadowingName l what) = [(l.dlName, what.shOwner, what.shKind)]
+shadowFact _ = []
+
+-- Writes each (path, text) of [files] below [dir], making its directory.
+writeTree : String -> List (String, String) -> <IO> Result String Unit
+writeTree dir files =
+  forEach
+    ((path, text) => do
+      _ <- mkdirAll (dirOf "\{dir}/\{path}")
+      writeFile "\{dir}/\{path}" text)
+    files
+
+-- `app` declares `lib`; `app/lib` is a directory, holding [libFiles].
+libTree : String -> List (String, String) -> <IO> Result String Unit
+libTree dir libFiles =
+  writeTree
+    dir
+    ([
+        ("app/medaka.toml", "[dependencies]\nlib = \"../libdep\"\n"),
+        ("libdep/x.mdk", ""),
+      ]
+      ++ map ((path, text) => ("app/lib/\{path}", text)) libFiles)
+
+test "a top-level directory that is a package root shadows no dependency name" = withScratchDir
+  (dir =>
+    let written = [
+      writeTree "\{dir}/declared" [
+        ("app/medaka.toml", "[dependencies]\nsub = \"./sub\"\n"),
+        ("app/sub/x.mdk", ""),
+      ],
+      libTree "\{dir}/manifest" [("medaka.toml", ""), ("x.mdk", "")],
+      libTree "\{dir}/plain" [("x.mdk", "")],
+    ]
+    match find isErr written
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "the declared directory",
+          expectEqual [] (shadowsIn "\{dir}/declared"),
+        ),
+        (
+          "a directory holding another manifest",
+          expectEqual [] (shadowsIn "\{dir}/manifest"),
+        ),
+        (
+          "a plain directory",
+          expectEqual
+            [("lib", DeclaringPackage, ShadowDirectory)]
+            (shadowsIn "\{dir}/plain"),
+        ),
+        (
+          "the plain directory of p5341b",
+          expectEqual
+            [("lib", DeclaringPackage, ShadowDirectory)]
+            (shadowsIn "test/cross_project_fixtures/graph/p5341b"),
+        ),
+      ])
 
 -- ── the decision, on generated trees ─────────────────────────────────────────
 

@@ -313,37 +313,50 @@ rejectsOn env needles entry verb = match verbArgs verb entry
   Ok args => exitsOne env "\{verb} \{entry}" args (out =>
     labelFail verb (expectTextContainsAll needles out))
 
--- `medaka check`, `run` and `build` each reject [rel] with exit 1, naming
+-- `medaka check`, `run` and `build` each reject [entry] with exit 1, naming
 -- each of [needles].
-rejectedEverywhere : String -> List String -> <Exec, IO> Expectation
-rejectedEverywhere rel needles =
-  let entry = graphEntry rel
+rejectedAt : String -> List String -> <Exec, IO> Expectation
+rejectedAt entry needles =
   expectAll (map (rejectsOn [] needles entry) ["check", "run", "build"])
 
--- `medaka check` accepts [rel], and both `run` and the built binary print
--- [expected].
-acceptedEverywhere : String -> String -> <Exec, FileRead, IO> Expectation
-acceptedEverywhere rel expected =
-  let entry = graphEntry rel
-  expectAll [
-    labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
-    labelFail "run" (runPrints [] entry expected),
-    labelFail "build" (builtPrints [] entry expected),
-  ]
+-- `rejectedAt` the entry [rel] of the `graph/` corpus.
+rejectedEverywhere : String -> List String -> <Exec, IO> Expectation
+rejectedEverywhere rel needles = rejectedAt (graphEntry rel) needles
 
+-- `medaka check` accepts [entry], and both `run` and the built binary print
+-- [expected].
+acceptedAt : String -> String -> <Exec, FileRead, IO> Expectation
+acceptedAt entry expected = expectAll [
+  labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
+  labelFail "run" (runPrints [] entry expected),
+  labelFail "build" (builtPrints [] entry expected),
+]
+
+-- `acceptedAt` the entry [rel] of the `graph/` corpus.
+acceptedEverywhere : String -> String -> <Exec, FileRead, IO> Expectation
+acceptedEverywhere rel expected = acceptedAt (graphEntry rel) expected
+
+-- `medaka run [entry]` exits 0 and prints [expected]; the exit code is graded
+-- here, and a wrong one shows the output.
 runPrints : List String -> String -> String -> <Exec, IO> Expectation
 runPrints env entry expected = match runMedakaWith env ["run", entry]
   Err e => fail "could not run `medaka run \{entry}`: \{e}"
   Ok (code, out) =>
-    expectAll [expectEqual 0 code, expectEqualText expected (chompNewlines out)]
+    if code /= 0 then
+      exitFailure 0 "run \{entry}" code out
+    else
+      expectEqualText expected (chompNewlines out)
 
+-- The binary built from [entry] exits 0 and prints [expected]; the exit code
+-- is graded here, and a wrong one shows the output.
 builtPrints : List String -> String -> String -> <Exec, IO> Expectation
 builtPrints env entry expected = match builtRun env "graph.bin" entry
   Err msg => fail msg
-  Ok (binCode, binOut, binErr) => expectAll [
-    expectEqual 0 binCode,
-    expectEqualText expected (chompNewlines (binOut ++ binErr)),
-  ]
+  Ok (code, out, err) =>
+    if code /= 0 then
+      exitFailure 0 "the built \{entry}" code (out ++ err)
+    else
+      expectEqualText expected (chompNewlines (out ++ err))
 
 test "graph: one name required at two directories is rejected, whichever is imported first" = expectAll
   [
@@ -422,10 +435,12 @@ test "graph: which spelling reaches a module first does not decide its verdict" 
       "root-helper\nroot-helper",
   ]
 
--- `hm.mdk` is a link to the stdlib's `hash_map.mdk`, and a `list.mdk` beside
--- the entry answers every lookup with `None`.
-test "graph: a link to a stdlib module keeps the stdlib's own imports" =
-  acceptedEverywhere "pstdlink/app/main.mdk" "Some 20"
+-- `hm.mdk` is a link to the stdlib's `hash_map.mdk`, a file of the stdlib:
+-- the import is refused, so the `list.mdk` beside the entry, which answers
+-- every lookup with `None`, is never read for the stdlib module's own import.
+test "graph: a link to a stdlib module is the stdlib's, not the project's" = rejectedEverywhere
+  "pstdlink/app/main.mdk"
+  ["belongs to the stdlib, not to `app`. Write `import hash_map`."]
 
 test "graph: a dependency named after a directory of the root package is rejected, in either import order" = expectAll
   [
@@ -641,6 +656,1100 @@ test "graph message: two lines for one name in one manifest say so and ask for o
     "R-PACKAGE-MANIFEST"
     "\{fix}/app/medaka.toml"
     "dependency `gamma` is declared twice in \{fix}/app/medaka.toml (lines 7 and 8): keep one."
+
+-- # extent: a file belongs to the package whose root is nearest above it
+--
+-- Each row writes its tree into a scratch directory.  An import whose spelling
+-- passes another package's root on the way to the file is a fault at that
+-- import, naming the package and how to import it; a directory of a package
+-- that is a dependency's root is that dependency, not a name it shadows.
+
+-- `medaka check`, `run`, `build` and `test` reject [entry] (`test` its
+-- sibling [testEntry]) saying [text], `test` at least [testNeedle], and
+-- `check --json` reports [text] as `R-MODULE-LOAD` in [entry].
+extentRejected : String -> String -> String -> String -> <Exec, IO> Expectation
+extentRejected entry testEntry text testNeedle = expectAll [
+  jsonSays [] entry "R-MODULE-LOAD" entry text,
+  exitsOne
+    []
+    "test \{testEntry}"
+    ["test", testEntry]
+    (out => labelFail "test" (expectTextContainsAll [testNeedle] out)),
+  rejectedAt entry [text],
+]
+
+-- `app` imports `sub.m`, and `app/sub` holds a manifest of its own.
+test "extent: a module of a package nested in the project is not the project's" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          ("medaka.toml", "[package]\nname = \"app\"\n"),
+          (
+            "helper.mdk",
+            """
+            export
+            tag : String
+            tag = "APP-helper"
+            """,
+          ),
+          (
+            "main.mdk",
+            """
+            import sub.m as M
+
+            main = println M.val
+            """,
+          ),
+          (
+            "main_test.mdk",
+            """
+            import test.{expectEqual}
+            import sub.m as M
+
+            test "m" = expectEqual "SUB-helper" M.val
+            """,
+          ),
+        ]
+        putFiles "\{dir}/app/sub" [
+          ("medaka.toml", "[package]\nname = \"sub\"\n"),
+          (
+            "helper.mdk",
+            """
+            export
+            tag : String
+            tag = "SUB-helper"
+            """,
+          ),
+          (
+            "m.mdk",
+            """
+            import helper as H
+
+            export
+            val : String
+            val = H.tag
+            """,
+          ),
+        ])
+      (_ =>
+        extentRejected
+          "\{dir}/app/main.mdk"
+          "\{dir}/app/main_test.mdk"
+          "import `sub.m` in \{dir}/app/main.mdk: \{dir}/app/sub/m.mdk belongs to package `sub` (\{dir}/app/sub), not to `app`. Add `sub = \"./sub\"` under `[dependencies]` in \{dir}/app/medaka.toml."
+          "belongs to package `sub`"))
+
+-- `app` declares `gamma = "./vendor/gamma"` and imports it by its directory.
+test "extent: a dependency inside the project is imported by its name only" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngamma = \"./vendor/gamma\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import gamma.core as G
+            import vendor.gamma.core as V
+
+            main = println G.hello
+            """,
+          ),
+          (
+            "main_test.mdk",
+            """
+            import test.{expectEqual}
+            import vendor.gamma.core as V
+
+            test "v" = expectEqual "gamma" V.hello
+            """,
+          ),
+        ]
+        putFiles "\{dir}/app/vendor/gamma" [("core.mdk", helloCore "gamma")])
+      (_ =>
+        extentRejected
+          "\{dir}/app/main.mdk"
+          "\{dir}/app/main_test.mdk"
+          "import `vendor.gamma.core` in \{dir}/app/main.mdk: \{dir}/app/vendor/gamma/core.mdk belongs to package `gamma` (\{dir}/app/vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`."
+          "write `import gamma.core`"))
+
+-- `app` declares `sub = "./sub"`, its own directory, which holds a manifest.
+test "extent: a dependency in a directory of its declaring package is accepted" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nsub = \"./sub\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import sub.core as X
+
+            main = println X.hello
+            """,
+          ),
+        ]
+        putFiles "\{dir}/app/sub" (packageFiles "sub" (helloCore "sub-x") []))
+      (_ => acceptedAt "\{dir}/app/main.mdk" "sub-x"))
+
+-- # extent, one row per probe shape of the rule. The trees are committed under
+-- `extent/` (the three shapes above are written in scratch directories instead).
+-- Each expected text is the wording of the rule with the tree's own path.
+
+-- The root of the committed tree [rel] under `extent/`.
+extentTree : String -> <IO> String
+extentTree rel = fixtureIn corpus "extent/\{rel}"
+
+-- `app` declares `outer = ".."` and imports `outer.api`; `outer` imports
+-- `app.apponly`, a module of its dependent, through its own root.
+test "extent: a package nested in a dependency is not the dependency's, through the dependency's root" =
+  let fix = extentTree "pnested"
+  rejectedAt "\{fix}/outer/app/main.mdk" [
+    "import `app.apponly` in \{fix}/outer/app/../api.mdk: \{fix}/outer/app/../app/apponly.mdk belongs to package `app` (\{fix}/outer/app/../app), not to `outer`. Add `app = \"./app\"` under `[dependencies]` in \{fix}/outer/app/../medaka.toml.",
+  ]
+
+-- The entry `outer/main.mdk` imports `app.apponly` through the directory of a
+-- package nested in its own package.
+test "extent: a package nested in the project is not the project's, through the project's root" =
+  let fix = extentTree "pnestdirect"
+  rejectedAt "\{fix}/outer/main.mdk" [
+    "import `app.apponly` in \{fix}/outer/main.mdk: \{fix}/outer/app/apponly.mdk belongs to package `app` (\{fix}/outer/app), not to `outer`. Add `app = \"./app\"` under `[dependencies]` in \{fix}/outer/medaka.toml.",
+  ]
+
+-- `app` declares `gamma = "./vendor/gamma"`; the import by directory comes first.
+test "extent: a dependency inside the project is imported by its name only, the directory import first" =
+  let fix = extentTree "pvendorrev"
+  rejectedAt "\{fix}/app/main.mdk" [
+    "import `vendor.gamma.core` in \{fix}/app/main.mdk: \{fix}/app/vendor/gamma/core.mdk belongs to package `gamma` (\{fix}/app/vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`.",
+  ]
+
+-- The name import comes first here; the directory import, which builds the
+-- value the name import consumes, comes second.
+test "extent: a dependency inside the project is imported by its name first and its directory second" =
+  let fix = extentTree "pvendortype"
+  rejectedAt "\{fix}/app/main.mdk" [
+    "import `vendor.gamma.core` in \{fix}/app/main.mdk: \{fix}/app/vendor/gamma/core.mdk belongs to package `gamma` (\{fix}/app/vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`.",
+  ]
+
+-- `app` declares `g`, not `sub`, and imports `sub.m`, a package nested in it.
+test "extent: a package nested in the project that the importer does not declare is a fault at the import" =
+  let fix = extentTree "pnestdeps"
+  rejectedAt "\{fix}/app/main.mdk" [
+    "import `sub.m` in \{fix}/app/main.mdk: \{fix}/app/sub/m.mdk belongs to package `sub` (\{fix}/app/sub), not to `app`. Add `sub = \"./sub\"` under `[dependencies]` in \{fix}/app/medaka.toml.",
+  ]
+
+-- `app` declares `d`; `d/api.mdk` imports `inner.y`, a package nested in `d`.
+test "extent: a package nested in a dependency is not the dependency's, reached by its directory" =
+  let fix = extentTree "pdepnest"
+  rejectedAt "\{fix}/app/main.mdk" [
+    "import `inner.y` in \{fix}/app/../d/api.mdk: \{fix}/app/../d/inner/y.mdk belongs to package `inner` (\{fix}/app/../d/inner), not to `d`. Add `inner = \"./inner\"` under `[dependencies]` in \{fix}/app/../d/medaka.toml.",
+  ]
+
+-- `app` declares `d`, and imports `d.inner.y` through the name of `d`.
+test "extent: a package nested in a dependency is not the dependency's, reached through the dependency's name" =
+  let fix = extentTree "pdepnestname"
+  rejectedAt "\{fix}/app/main.mdk" [
+    "import `d.inner.y` in \{fix}/app/main.mdk: \{fix}/app/../d/inner/y.mdk belongs to package `inner` (\{fix}/app/../d/inner), not to `app`. Add `inner = \"../d/inner\"` under `[dependencies]` in \{fix}/app/medaka.toml.",
+  ]
+
+-- `app` declares `sub = "./sub"`, which holds no manifest: the directory of
+-- its own dependency, accepted.
+test "extent: a dependency in a directory of its declaring package is accepted without a manifest there" =
+  let fix = extentTree "pworkbare"
+  acceptedAt "\{fix}/app/main.mdk" "sub-x"
+
+-- `app` declares `lib = "../libdep"` beside a directory `lib/` holding another
+-- package's manifest.
+test "extent: a dependency whose name is a directory of its declaring package holding a manifest is accepted" =
+  let fix = extentTree "pworklib"
+  acceptedAt "\{fix}/app/main.mdk" "libdep/x (the dependency)"
+
+-- Control: the entry inside the nested package loads its own package.
+test "extent: the entry inside a package nested in the project loads that package" =
+  let fix = extentTree "pnestentry"
+  acceptedAt "\{fix}/app/sub/x.mdk" "SUB-helper"
+
+-- `app/std` is a symlink to the stdlib, written under the scratch directory and
+-- never into the tree; `import std.list` is the stdlib's `list`, reached through
+-- a directory of the project.
+test "extent: a link to the stdlib is the stdlib, not the project's" = withScratchDir
+  (dir =>
+    let tree = extentTree "pstdcross"
+    needs
+      (do
+        _ <- spawnOut "cp" ["-R", "\{tree}/.", dir]
+        spawnOut "ln" ["-s", "\{medakaRoot ()}/stdlib", "\{dir}/app/std"])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let text =
+          "import `std.list` in \{entry}: \{dir}/app/std/list.mdk belongs to the stdlib, not to `app`. Write `import list`."
+        expectAll [
+          jsonSays [] entry "R-MODULE-LOAD" entry text,
+          rejectedAt entry [text],
+        ]))
+
+-- # extent through a link: a file is judged by its real path too
+--
+-- Each tree under `extent/` is copied into a scratch directory and its links
+-- are made there.  A link into the directory of a package other than the
+-- importer's reaches a file of that package, and the import is a fault at its
+-- line naming that package.  A link to a directory outside every package is
+-- judged by its spelling (`ctxsym` and `ctxcount` in
+-- `diff_compiler_run_entry_subdir_test.mdk`).
+
+-- [body] over a scratch copy of the tree [rel] under `extent/` in which each
+-- (link, target) of [links] is made.
+onLinkedTree : String ->
+  List (String, String) ->
+  (String -> <Exec, IO> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+onLinkedTree rel links body = withScratchDir (dir =>
+  needs
+    (do
+      _ <- spawnOut "cp" ["-R", "\{extentTree rel}/.", dir]
+      forEach
+        ((link, target) =>
+          discard (spawnOut "ln" ["-s", target, "\{dir}/\{link}"]))
+        links)
+    (_ => body dir))
+
+-- `medaka check`, `run` and `build` of each of [entries] below [dir] reject
+-- it, each saying every one of the needles [needlesOf] gives for its path.
+linkRejectedAt : String ->
+  List String ->
+  (String -> List String) ->
+  <Exec, IO> Expectation
+linkRejectedAt dir entries needlesOf =
+  expectAll
+    (flatMap
+      (e =>
+        let entry = "\{dir}/\{e}"
+        map (rejectsOn [] (needlesOf entry) entry) ["check", "run", "build"])
+      entries)
+
+-- `app/lnk` links to `sub/inner`, and `app/sub` holds a manifest.
+test "extent: a directory link into a package nested in the project is that package's" =
+  onLinkedTree
+    "plinknested"
+    [("app/lnk", "sub/inner")]
+    (dir =>
+      let entry = "\{dir}/app/main.mdk"
+      let text =
+        "import `lnk.y` in \{entry}: \{dir}/app/sub/inner/y.mdk belongs to package `sub` (\{dir}/app/sub), not to `app`. Add `sub = \"./sub\"` under `[dependencies]` in \{dir}/app/medaka.toml."
+      expectAll [
+        jsonSays [] entry "R-MODULE-LOAD" entry text,
+        rejectedAt entry [text],
+      ])
+
+-- `app/fy.mdk` links to `sub/inner/y.mdk`.
+test "extent: a file link into a package nested in the project is that package's" =
+  onLinkedTree
+    "plinknested"
+    [("app/fy.mdk", "sub/inner/y.mdk")]
+    (dir =>
+      let entry = "\{dir}/app/file.mdk"
+      rejectedAt entry [
+        "import `fy` in \{entry}: \{dir}/app/sub/inner/y.mdk belongs to package `sub` (\{dir}/app/sub), not to `app`. Add `sub = \"./sub\"` under `[dependencies]` in \{dir}/app/medaka.toml.",
+      ])
+
+-- `dapp` declares `sub = "./sub"` and imports its file through `dapp/lnk`
+-- and by its name, the link first and second.
+test "extent: a link into a declared package nested in the project is refused beside its name, in either order" =
+  onLinkedTree
+    "plinknested"
+    [("dapp/lnk", "sub/inner")]
+    (dir =>
+      linkRejectedAt
+        dir
+        ["dapp/linkfirst.mdk", "dapp/namefirst.mdk"]
+        (entry => [
+          "import `lnk.y` in \{entry}: \{dir}/dapp/sub/inner/y.mdk belongs to package `sub` (\{dir}/dapp/sub), not to `app`. `app` declares it as `sub`: write `import sub.inner.y`.",
+        ]))
+
+-- `app/link` links to `../pkg/inner`; `pkg` holds a manifest, and `app` does
+-- not declare it.
+test "extent: a link into an undeclared package outside the project is that package's" =
+  onLinkedTree
+    "plinkpkg"
+    [("app/link", "../pkg/inner")]
+    (dir =>
+      let entry = "\{dir}/app/main.mdk"
+      rejectedAt entry [
+        "import `link.y` in \{entry}: \{dir}/app/../pkg/inner/y.mdk belongs to package `pkg` (\{dir}/app/../pkg), not to `app`. Add `pkg = \"../pkg\"` under `[dependencies]` in \{dir}/app/medaka.toml.",
+      ])
+
+-- `dapp` declares `pkg = "../pkg"` and imports its file through `dapp/link`
+-- and by its name, the link first and second.
+test "extent: a link into a declared package's interior is refused beside its name, in either order" =
+  onLinkedTree
+    "plinkpkg"
+    [("dapp/link", "../pkg/inner")]
+    (dir =>
+      linkRejectedAt
+        dir
+        ["dapp/linkfirst.mdk", "dapp/namefirst.mdk"]
+        (entry => [
+          "import `link.y` in \{entry}: \{dir}/dapp/../pkg/inner/y.mdk belongs to package `pkg` (\{dir}/dapp/../pkg), not to `app`. `app` declares it as `pkg`: write `import pkg.inner.y`.",
+        ]))
+
+-- `app/cr` links to the stdlib's `crypto` directory; the file is named as
+-- the load spells the stdlib's root.
+test "extent: a link into the stdlib's interior is the stdlib's, in either order" =
+  onLinkedTree
+    "plinkstd"
+    [("app/cr", "\{medakaRoot ()}/stdlib/crypto")]
+    (dir =>
+      linkRejectedAt
+        dir
+        ["app/linkfirst.mdk", "app/namefirst.mdk"]
+        (entry => [
+          "import `cr.sha256` in \{entry}: ",
+          "/crypto/sha256.mdk belongs to the stdlib, not to `app`. Write `import crypto.sha256`.",
+        ]))
+
+-- `app/sub/out` links to `../shared`, a directory of `app`, from inside the
+-- package `app/sub`.
+test "extent: a link out of a nested package into the outer package's directory is the outer package's" =
+  onLinkedTree
+    "plinkout"
+    [("app/sub/out", "../shared")]
+    (dir =>
+      let entry = "\{dir}/app/sub/x.mdk"
+      rejectedAt entry [
+        "import `out.y` in \{entry}: \{dir}/app/sub/../shared/y.mdk belongs to package `app` (\{dir}/app/sub/..), not to `sub`. Add `app = \"..\"` under `[dependencies]` in \{dir}/app/sub/medaka.toml.",
+      ])
+
+-- # extent wording: the step a message names makes the program load
+--
+-- A message that names a step is followed in its row: the step is applied to
+-- the tree and the entry runs.  A message that names none says what the reader
+-- decides.
+
+-- Writes [files], pairs of a name and its text, below [dir]; then `medaka run`
+-- of [entryRel] below [dir] exits 0 and prints [expected].
+appliedRuns : String ->
+  List (String, String) ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+appliedRuns dir files entryRel expected = needs (forEach
+  ((name, text) => writeFile "\{dir}/\{name}" text)
+  files) (_ =>
+  let entry = "\{dir}/\{entryRel}"
+  match runMedakaWith [] ["run", entry]
+    Err e => fail "could not run `medaka run \{entry}`: \{e}"
+    Ok (code, out) =>
+      if code /= 0 then
+        exitFailure 0 "run \{entry}" code out
+      else
+        expectTextContainsAll [expected] out)
+
+-- `medaka check`, `run` and `build` of [entry], and `check --json` in
+-- [importer], reject it with [text], under the variables [env].
+rejectedWith : List String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+rejectedWith env importer entry text =
+  expectAll
+    (jsonSays env entry "R-MODULE-LOAD" importer text
+      :: map (rejectsOn env [text] entry) ["check", "run", "build"])
+
+-- `app` imports `inner.x`, a package nested in it whose manifest names it [name].
+nestedByName : String -> String -> <Exec, IO> Result String Unit
+nestedByName dir name = do
+  _ <- putFiles "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    (
+      "main.mdk",
+      """
+      import inner.x as X
+
+      main = println X.v
+      """,
+    ),
+  ]
+  putFiles "\{dir}/app/inner" [
+    ("medaka.toml", "[package]\nname = \"\{name}\"\n"),
+    (
+      "x.mdk",
+      """
+      export
+      v : String
+      v = "inner-x"
+      """,
+    ),
+  ]
+
+-- A name that is no key a manifest takes (not one import segment, or the name
+-- of a stdlib module) is not offered as one: the importer chooses the key,
+-- `myapp` here, and the program loads.
+test "extent: a package whose name is no dependency key is declared under a key of the importer's choice" =
+  expectAll
+    (map
+      (name =>
+        labelFail
+          name
+          (withScratchDir (dir => needs (nestedByName dir name) (_ =>
+            let entry = "\{dir}/app/main.mdk"
+            expectAll [
+              rejectedWith
+                []
+                entry
+                entry
+                "import `inner.x` in \{entry}: \{dir}/app/inner/x.mdk belongs to package `\{name}` (\{dir}/app/inner), not to `app`. Declare it under a key of your choice: `<key> = \"./inner\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.x`.",
+              appliedRuns
+                dir
+                [
+                  (
+                    "app/medaka.toml",
+                    "[package]\nname = \"app\"\n\n[dependencies]\nmyapp = \"./inner\"\n",
+                  ),
+                  (
+                    "app/bykey.mdk",
+                    """
+                    import myapp.x as X
+
+                    main = println X.v
+                    """,
+                  ),
+                ]
+                "app/bykey.mdk"
+                "inner-x",
+            ]))))
+      ["my-app", "let", "2d", "list", "map", "core"])
+
+-- The nested package has the importer's own name: a different package.
+test "extent: a nested package with the importer's own name is a different package" = withScratchDir
+  (dir => needs (nestedByName dir "app") (_ =>
+    let entry = "\{dir}/app/main.mdk"
+    expectAll [
+      rejectedWith
+        []
+        entry
+        entry
+        "import `inner.x` in \{entry}: \{dir}/app/inner/x.mdk belongs to a different package that is also named `app` (\{dir}/app/inner), not to the one that imports it. Declare it under a key of your choice: `<key> = \"./inner\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.x`.",
+      appliedRuns
+        dir
+        [
+          (
+            "app/medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nmyapp = \"./inner\"\n",
+          ),
+          (
+            "app/bykey.mdk",
+            """
+            import myapp.x as X
+
+            main = println X.v
+            """,
+          ),
+        ]
+        "app/bykey.mdk"
+        "inner-x",
+    ]))
+
+-- `app` declares `d = "../d"` and has a directory `foo`, which an import of
+-- `foo` in `d` could mean; `d` holds the package `foo`, imported as `foo.y`
+-- by `d/api.mdk`.  The key `foo` is no key a manifest accepts there (the root
+-- package's directory shadows it), so the importer chooses the key.
+test "extent: a package nested in a dependency, named like a directory of the root package, is declared under a key of the importer's choice" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import d.api as A
+
+            main = println A.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/app/foo" [("z.mdk", "export\nzv : Int\nzv = 1\n")]
+        _ <- putFiles "\{dir}/d" [
+          ("medaka.toml", "[package]\nname = \"d\"\n"),
+          (
+            "api.mdk",
+            """
+            import foo.y as Y
+
+            export
+            val : String
+            val = Y.val
+            """,
+          ),
+        ]
+        putFiles "\{dir}/d/foo" [
+          ("medaka.toml", "[package]\nname = \"foo\"\n"),
+          (
+            "y.mdk",
+            """
+            export
+            val : String
+            val = "FOO-y"
+            """,
+          ),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let importer = "\{dir}/app/../d/api.mdk"
+        expectAll [
+          rejectedWith
+            []
+            importer
+            entry
+            "import `foo.y` in \{importer}: \{dir}/app/../d/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/foo), not to `d`. Declare it under a key of your choice: `<key> = \"./foo\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
+          appliedRuns
+            dir
+            [
+              (
+                "d/medaka.toml",
+                "[package]\nname = \"d\"\n\n[dependencies]\nfooPkg = \"./foo\"\n",
+              ),
+              (
+                "d/api.mdk",
+                """
+                import fooPkg.y as Y
+
+                export
+                val : String
+                val = Y.val
+                """,
+              ),
+            ]
+            "app/main.mdk"
+            "FOO-y",
+        ]))
+
+-- The importer's manifest declares `foo` for another directory, `other`; the
+-- nested package `sub/foo` is named `foo`.  A second line for `foo` would be
+-- declared twice, so the importer chooses the key.  Here the importer is
+-- `app/main.mdk`, in the root package.
+test "extent: a nested package named like a key the root's manifest declares is declared under a key of the importer's choice" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nfoo = \"../other\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import sub.foo.y as Y
+
+            main = println Y.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/other" [
+          ("medaka.toml", "[package]\nname = \"other\"\n"),
+          ("y.mdk", "export\nval : String\nval = \"OTHER-y\"\n"),
+        ]
+        putFiles "\{dir}/app/sub/foo" [
+          ("medaka.toml", "[package]\nname = \"foo\"\n"),
+          ("y.mdk", "export\nval : String\nval = \"FOO-y\"\n"),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        expectAll [
+          rejectedWith
+            []
+            entry
+            entry
+            "import `sub.foo.y` in \{entry}: \{dir}/app/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/sub/foo), not to `app`. Declare it under a key of your choice: `<key> = \"./sub/foo\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.y`.",
+          appliedRuns
+            dir
+            [
+              (
+                "app/medaka.toml",
+                "[package]\nname = \"app\"\n\n[dependencies]\nfoo = \"../other\"\nfooPkg = \"./sub/foo\"\n",
+              ),
+              (
+                "app/main.mdk",
+                """
+                import fooPkg.y as Y
+
+                main = println Y.val
+                """,
+              ),
+            ]
+            "app/main.mdk"
+            "FOO-y",
+        ]))
+
+-- The same, with the importer `d/api.mdk` in a dependency `d` that declares
+-- `foo = "./other"`.
+test "extent: a nested package named like a key a dependency's manifest declares is declared under a key of the importer's choice" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import d.api as A
+
+            main = println A.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/d" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"d\"\n\n[dependencies]\nfoo = \"./other\"\n",
+          ),
+          (
+            "api.mdk",
+            """
+            import sub.foo.y as Y
+
+            export
+            val : String
+            val = Y.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/d/other" [
+          ("medaka.toml", "[package]\nname = \"other\"\n"),
+          ("y.mdk", "export\nval : String\nval = \"OTHER-y\"\n"),
+        ]
+        putFiles "\{dir}/d/sub/foo" [
+          ("medaka.toml", "[package]\nname = \"foo\"\n"),
+          ("y.mdk", "export\nval : String\nval = \"FOO-y\"\n"),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let importer = "\{dir}/app/../d/api.mdk"
+        expectAll [
+          rejectedWith
+            []
+            importer
+            entry
+            "import `sub.foo.y` in \{importer}: \{dir}/app/../d/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/sub/foo), not to `d`. Declare it under a key of your choice: `<key> = \"./sub/foo\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
+          appliedRuns
+            dir
+            [
+              (
+                "d/medaka.toml",
+                "[package]\nname = \"d\"\n\n[dependencies]\nfoo = \"./other\"\nfooPkg = \"./sub/foo\"\n",
+              ),
+              (
+                "d/api.mdk",
+                """
+                import fooPkg.y as Y
+
+                export
+                val : String
+                val = Y.val
+                """,
+              ),
+            ]
+            "app/main.mdk"
+            "FOO-y",
+        ]))
+
+-- `app` declares its parent `outer`, which holds `app`; `outer.app.helper` is
+-- a file of `app` itself.
+test "extent: the importer's own package reached through a dependency on its parent is its own" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/outer" [
+          ("medaka.toml", "[package]\nname = \"outer\"\n"),
+        ]
+        putFiles "\{dir}/outer/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nouter = \"..\"\n",
+          ),
+          (
+            "helper.mdk",
+            """
+            export
+            tag : String
+            tag = "APP-helper"
+            """,
+          ),
+          (
+            "main.mdk",
+            """
+            import outer.app.helper as Y
+
+            main = println Y.tag
+            """,
+          ),
+        ])
+      (_ =>
+        let entry = "\{dir}/outer/app/main.mdk"
+        expectAll [
+          rejectedWith
+            []
+            entry
+            entry
+            "import `outer.app.helper` in \{entry}: \{dir}/outer/app/../app/helper.mdk belongs to this package, `app` (\{dir}/outer/app/../app), which a dependency on its parent reaches. Write `import helper`.",
+          appliedRuns
+            dir
+            [
+              (
+                "outer/app/main.mdk",
+                """
+                import helper as Y
+
+                main = println Y.tag
+                """,
+              ),
+            ]
+            "outer/app/main.mdk"
+            "APP-helper",
+        ]))
+
+-- `app` declares `d = "./vendor/d"`, which holds no manifest; `d/api.mdk`
+-- imports `inner.y`, a package nested in `d`.  The importer is `d`, named by
+-- its directory, and its manifest does not exist yet.
+test "extent: an importer in a dependency without a manifest is named by its directory and the manifest is created" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nd = \"./vendor/d\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import d.api as A
+
+            main = println A.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/app/vendor/d" [
+          (
+            "api.mdk",
+            """
+            import inner.y as Y
+
+            export
+            val : String
+            val = Y.val
+            """,
+          ),
+        ]
+        putFiles "\{dir}/app/vendor/d/inner" [
+          ("medaka.toml", "[package]\nname = \"inner\"\n"),
+          (
+            "y.mdk",
+            """
+            export
+            val : String
+            val = "INNER-y"
+            """,
+          ),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let importer = "\{dir}/app/./vendor/d/api.mdk"
+        expectAll [
+          rejectedWith
+            []
+            importer
+            entry
+            "import `inner.y` in \{importer}: \{dir}/app/./vendor/d/inner/y.mdk belongs to package `inner` (\{dir}/app/./vendor/d/inner), not to `d` (\{dir}/app/./vendor/d). Create \{dir}/app/./vendor/d/medaka.toml with `inner = \"./inner\"` under `[dependencies]`.",
+          appliedRuns
+            dir
+            [
+              (
+                "app/vendor/d/medaka.toml",
+                "[dependencies]\ninner = \"./inner\"\n",
+              ),
+            ]
+            "app/main.mdk"
+            "INNER-y",
+        ]))
+
+-- The same importer imports `b.y`, a dependency of `app` that `d` does not
+-- declare: `d`, not `app`, is the package that lacks the line, and its
+-- manifest is created.  The control, an importer with a manifest, is
+-- "graph message: the line to add is written from the importer's own
+-- directory".
+test "extent: a dependency of the root that an importer without a manifest does not declare is added to a new manifest of the importer" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nd = \"./vendor/d\"\nb = \"./vendor/b\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import d.api as A
+
+            main = println A.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/app/vendor/d" [
+          (
+            "api.mdk",
+            """
+            import b.y as Y
+
+            export
+            val : String
+            val = Y.val
+            """,
+          ),
+        ]
+        putFiles "\{dir}/app/vendor/b" [
+          (
+            "y.mdk",
+            """
+            export
+            val : String
+            val = "B-y"
+            """,
+          ),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let importer = "\{dir}/app/./vendor/d/api.mdk"
+        expectAll [
+          rejectedWith
+            []
+            importer
+            entry
+            "import `b.y` in \{importer}: `b` is a dependency of `app` (declared at \{dir}/app/medaka.toml:6); `d` (\{dir}/app/./vendor/d) does not declare it. Create \{dir}/app/./vendor/d/medaka.toml with `b = \"../b\"` under `[dependencies]`.",
+          appliedRuns
+            dir
+            [("app/vendor/d/medaka.toml", "[dependencies]\nb = \"../b\"\n")]
+            "app/main.mdk"
+            "B-y",
+        ]))
+
+-- A fetched copy `j5` of the package cache holds a package `inner`; `j5/api.mdk`
+-- imports `inner.y`, and `app/viaj5.mdk` imports `j5.inner.y`.
+fetchedTree : String -> <Exec, IO> Result String (List String)
+fetchedTree dir = do
+  let entry = "\{dir}/cache/pkg/j5/\{commit}"
+  _ <- putFiles "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nj5 = \"git+https://example.invalid/someone/j5#\{commit}\"\n",
+    ),
+    (
+      "main.mdk",
+      """
+      import j5.api as A
+
+      main = println A.val
+      """,
+    ),
+    (
+      "viaj5.mdk",
+      """
+      import j5.inner.y as Y
+
+      main = println Y.val
+      """,
+    ),
+  ]
+  _ <- putFiles entry [
+    ("medaka.toml", "[package]\nname = \"j5\"\n"),
+    (
+      "api.mdk",
+      """
+      import inner.y as Y
+
+      export
+      val : String
+      val = Y.val
+      """,
+    ),
+  ]
+  _ <- putFiles "\{entry}/inner" [
+    ("medaka.toml", "[package]\nname = \"inner\"\n"),
+    (
+      "y.mdk",
+      """
+      export
+      val : String
+      val = "INNER-y"
+      """,
+    ),
+  ]
+  Ok ["MEDAKA_CACHE_DIR=\{dir}/cache", "MEDAKA_NO_OBJ_CACHE=1"]
+
+-- No step names a path into the package cache, and none names a file in it as
+-- the one to edit.
+test "extent: a package inside a fetched copy is not offered as a path into the cache" = withScratchDir
+  (dir => needs (fetchedTree dir) (env =>
+    let entry = "\{dir}/app/viaj5.mdk"
+    let cached = "\{dir}/cache/pkg/j5/\{commit}"
+    rejectedWith
+      env
+      entry
+      entry
+      "import `j5.inner.y` in \{entry}: \{cached}/inner/y.mdk belongs to package `inner` (\{cached}/inner), not to `app`. `inner` is inside the fetched copy of `j5` and is reached through `j5`; a path into the cache is not a line to commit. Depend on `inner` from its own source, or use what `j5` offers."))
+
+test "extent: an importer inside a fetched copy is an immutable copy whose manifest is not edited" = withScratchDir
+  (dir => needs (fetchedTree dir) (env =>
+    let entry = "\{dir}/app/main.mdk"
+    let cached = "\{dir}/cache/pkg/j5/\{commit}"
+    rejectedWith
+      env
+      "\{cached}/api.mdk"
+      entry
+      "import `inner.y` in \{cached}/api.mdk: \{cached}/inner/y.mdk belongs to package `inner` (\{cached}/inner), not to `j5`. `j5` is a fetched, immutable copy, so its manifest is not edited here: use a commit of it whose `[dependencies]` hold `inner = \"./inner\"`."))
+
+-- `d` declares `g = "./inner"`; the root `app` declares `g = "../g2"`, which
+-- replaces the line for every package.
+test "extent: a root override of the importer's line is said, and a key of the importer's choice is offered" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\ng = \"../g2\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import d.api as A
+
+            main = println A.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/g2" [
+          ("medaka.toml", "[package]\nname = \"g\"\n"),
+          (
+            "y.mdk",
+            """
+            export
+            val : String
+            val = "g2-y"
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/d" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"d\"\n\n[dependencies]\ng = \"./inner\"\n",
+          ),
+          (
+            "api.mdk",
+            """
+            import inner.y as Y
+
+            export
+            val : String
+            val = Y.val
+            """,
+          ),
+        ]
+        putFiles "\{dir}/d/inner" [
+          ("medaka.toml", "[package]\nname = \"g\"\n"),
+          (
+            "y.mdk",
+            """
+            export
+            val : String
+            val = "d/inner/y"
+            """,
+          ),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let importer = "\{dir}/app/../d/api.mdk"
+        expectAll [
+          rejectedWith
+            []
+            importer
+            entry
+            "import `inner.y` in \{importer}: \{dir}/app/../d/inner/y.mdk belongs to package `g` (\{dir}/app/../d/inner), not to `d`. `d` declares it as `g`, but `app` overrides `g` to `../g2`. Declare it under a key of your choice: `<key> = \"./inner\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
+          appliedRuns
+            dir
+            [
+              (
+                "d/medaka.toml",
+                "[package]\nname = \"d\"\n\n[dependencies]\ng = \"./inner\"\nmine = \"./inner\"\n",
+              ),
+              (
+                "d/api.mdk",
+                """
+                import mine.y as Y
+
+                export
+                val : String
+                val = Y.val
+                """,
+              ),
+            ]
+            "app/main.mdk"
+            "d/inner/y",
+        ]))
+
+-- # an entry inside a dependency directory that has no manifest
+--
+-- `app` declares `sub = "./sub"`, and `sub/` holds no manifest: the directory
+-- is the package `sub`, and an entry in it loads that package's own `helper`,
+-- not `app`'s.
+
+test "extent: an entry inside a dependency directory without a manifest loads that directory's own modules" =
+  let fix = extentTree "pentryindep"
+  expectAll [
+    acceptedAt "\{fix}/app/sub/x.mdk" "SUB-helper SUB-helper",
+    acceptedAt "\{fix}/app/main.mdk" "SUB-helper",
+  ]
+
+test "extent: a test file inside a dependency directory without a manifest runs against that directory's own modules" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- spawnOut "cp" ["-R", "\{extentTree "pentryindep"}/.", dir]
+        putFiles "\{dir}/app/sub" [
+          (
+            "y_test.mdk",
+            """
+            import y as Y
+            import test.{expectEqual}
+
+            test "own helper" = expectEqual "SUB-helper" Y.val
+            """,
+          ),
+        ])
+      (_ =>
+        let testEntry = "\{dir}/app/sub/y_test.mdk"
+        match runMedakaWith [] ["test", testEntry]
+          Err e => fail "could not run `medaka test \{testEntry}`: \{e}"
+          Ok (code, out) =>
+            if code /= 0 then
+              exitFailure 0 "test \{testEntry}" code out
+            else
+              expectTextContainsAll ["y_test.mdk: 1/1 passed"] out))
 
 -- # override: a requirement the root manifest replaced is said
 --
