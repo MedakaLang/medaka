@@ -1,0 +1,539 @@
+{- add_cmd.mdk: `medaka add <url>[@<ref>]`, the one verb that writes a git
+   dependency into a project's `medaka.toml`.
+
+   The ref is turned into a full commit from the remote's own refs, read by an
+   `ls-remote` that runs in a scratch repository of its own, so that no
+   configuration of the working directory's repository rewrites the URL.  That
+   one entry is fetched from the URL even when the cache holds it, and it is
+   named by its package's `[package] name`, which `add` refuses when it is not
+   a dependency name, holds a `'` or is a reserved word.  A lock held over the
+   manifest (a directory `medaka.toml.lock` that only one `add` can make) is
+   refused before any of that.  Then, holding the lock, the line is written by
+   the graph's editor and judged by the graph, the project's cache is filled
+   as `medaka fetch` fills it, and the graph is judged again: the manifest is
+   put back, byte for byte, when the graph finds a fault at the line, or when
+   the project had no fault before the write and has one after it (an entry
+   not fetched yet is no fault), whether the judge sees it before the fill or
+   only once the fill has read what it fetched.  A project that had a fault
+   before keeps a line its faults are not at.  The lock is given back on every
+   path.  An `add` killed by a signal can leave the lock and a `.fetch@…`
+   directory under the cache's `pkg/`; both are safe to remove.
+
+   Every networked `git` is `tools/fetch_cmd.mdk`'s; nothing a package contains
+   runs. -}
+
+import driver.loader.{
+  LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
+}
+import driver.package_graph.{
+  DepChange(..),
+  DepEdit(..),
+  DepEditFault(..),
+  DepLine(..),
+  NewDep(..),
+  PackageError(..),
+  allowedTransport,
+  badValue,
+  findManifestDir,
+  isCommitId,
+  isName,
+  readPackageName,
+  setDependencyLine,
+}
+import frontend.parser.{parseResult}
+import tools.fetch_cmd.{fetchEntry, isNotFetched, remoteRefs, runFetch}
+import args.{ArgSpec, spec, withStrictDash}
+import list.{lookup}
+import string.{
+  contains,
+  indexOf,
+  lastIndexOf,
+  replaceAll,
+  startsWith,
+  stripPrefix,
+  toChars,
+  unwords,
+}
+import support.char.{isHexDigit}
+import support.path.{canonicalOrSelf, dirOf, hostText}
+import temp.{createFileIn}
+
+export
+addHelpText : String
+addHelpText = stringConcat [
+  "medaka add — Pin a git dependency in the project's medaka.toml and fetch it\n\n",
+  "Usage:\n  medaka add <url>[@<ref>]\n\n",
+  "  <url>  an https://, ssh:// or file:// repository (a leading `git+` is accepted)\n",
+  "  <ref>  HEAD (the default), a branch, a tag, refs/heads/<name>, refs/tags/<name>,\n",
+  "         or a full 40-digit commit\n\n",
+  "Writes `<name> = \"git+<url>#<commit>\"` under `[dependencies]` of the\n",
+  "medaka.toml at or above the working directory, <name> being the package's own\n",
+  "`[package] name`, and fetches the commit and what it needs, as `medaka fetch`\n",
+  "does. A branch or tag is looked up in the repository and written as the commit\n",
+  "it names; an annotated tag names the commit it tags. A ref written in full,\n",
+  "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n",
+  "fetched from <url> even when the cache holds it, so a URL that does not serve\n",
+  "it is refused. A dependency already on that name is moved to the new commit.\n",
+  "A package whose name is not a dependency name, holds a `'` or is a reserved\n",
+  "word is refused, and the line is left for you to write under a name you choose.\n\n",
+  "While it writes and fills the cache, `add` holds the directory\n",
+  "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n",
+  "touches the network, until it is given back. An `add` killed by a signal can\n",
+  "leave that directory (remove it with rmdir) and a .fetch@... directory under\n",
+  "the cache's pkg/ (both are safe to remove). The manifest is put back as it\n",
+  "was when the project's graph finds a fault at the line, or when the project\n",
+  "had no fault before and has one after, as the graph reads it once the cache\n",
+  "is filled (a dependency not fetched yet is no fault).\n",
+  "Exit 0 when the project has no fault left, else 1.\n\n",
+  "Nothing a package contains runs: only https://, ssh:// and file:// sources\n",
+  "reach git, no hook or submodule is used, and git never prompts.\n",
+]
+
+-- `add` takes no flags, so its roster renders "none".
+export
+addArgSpec : ArgSpec
+addArgSpec = withStrictDash (spec "add" [])
+
+usageLine : String
+usageLine = "Usage: medaka add <url>[@<ref>]"
+
+-- Add the git dependency [arg] (`<url>[@<ref>]`) to the project of the working
+-- directory, [stdlibDir] being the stdlib root the project is judged against.
+-- The exit code: 0 when the project's graph has no fault left, 1 otherwise.
+export
+runAdd : String -> List String -> <IO> Int
+runAdd stdlibDir [arg] = match splitArg arg
+  Err why => refuse why
+  Ok (url, ref) => match findManifestDir "."
+    None =>
+      refuse
+        "no medaka.toml in \{canonicalOrSelf "."} or any directory above it; `medaka new <name>` makes a project, and `add` makes no manifest"
+    Some dir => match heldLock dir
+      Some why => refuse why
+      None => match resolve url ref
+        Ok commit => addCommit stdlibDir dir url commit
+        Err why => refuse why
+runAdd _ _ =
+  ePutStrLn usageLine
+  1
+
+refuse : String -> <IO> Int
+refuse why =
+  complain why
+  1
+
+complain : String -> <IO> Unit
+complain why = ePutStrLn "medaka add: \{why}"
+
+-- ── the argument ─────────────────────────────────────────────────────────────
+
+-- The URL and the ref of `<url>[@<ref>]`.  The ref is what follows the last
+-- `@` after the URL's authority, so `ssh://git@host/x.git` has none.  An
+-- argument that `git` could read as an option, or that is not a transport the
+-- graph reads, is refused here, before any `git` runs.
+splitArg : String -> Result String (String, Option String)
+splitArg arg
+  | startsWith "-" arg =
+    Err "`\{arg}` starts with `-`: a repository URL is never an option"
+  | contains "#" arg =
+    Err
+      "a `#` in the argument: write the ref after `@`, as `<url>@<ref>`; the commit is looked up, never typed after `#`"
+  | otherwise = withoutGit (optionOr arg (stripPrefix "git+" arg))
+
+withoutGit : String -> Result String (String, Option String)
+withoutGit bare
+  | not (allowedTransport bare) =
+    Err "`\{bare}` is not an https://, ssh:// or file:// URL"
+  | otherwise = refOf (cutRef bare)
+
+refOf : (String, Option String) -> Result String (String, Option String)
+refOf (url, _)
+  | badValue url = Err (unwritable "the URL")
+refOf (url, Some "") = Err "an empty ref after `@` in `\{url}@`"
+refOf (_, Some ref)
+  | startsWith "-" ref =
+    Err "the ref `\{ref}` starts with `-`: a ref is never an option"
+  | badValue ref = Err (unwritable "the ref")
+refOf pair = Ok pair
+
+-- What is said of a URL or ref [what] that the editor's own value rule
+-- refuses, as `setDependencyLine` would after the fetch.
+unwritable : String -> String
+unwritable what =
+  "\{what} cannot be written in a manifest line: it holds a quote, a backslash or a control character"
+
+-- [s] cut at the last `@` that follows its authority.
+cutRef : String -> (String, Option String)
+cutRef s = match lastIndexOf "@" s
+  Some i =>
+    if i > authorityEnd s then
+      (stringSlice 0 i s, Some (stringSlice (i + 1) (stringLength s) s))
+    else
+      (s, None)
+  None => (s, None)
+
+-- The index of the `/` that ends the authority of [s], or its length when
+-- there is none.
+authorityEnd : String -> Int
+authorityEnd s = match indexOf "://" s
+  None => stringLength s
+  Some i =>
+    let from = i + 3
+    match indexOf "/" (stringSlice from (stringLength s) s)
+      Some j => from + j
+      None => stringLength s
+
+-- ── the ref ──────────────────────────────────────────────────────────────────
+
+-- The commit [ref] of [url] names, asking the remote unless it is one already.
+resolve : String -> Option String -> <IO> Result String String
+resolve _ (Some ref)
+  | isCommitId ref = Ok ref
+resolve url ref = match remoteRefs url
+  Err why => Err "could not list the refs of \{url}: \{why}"
+  Ok refs => resolveRef url (optionOr "HEAD" ref) refs
+
+-- The commit [ref] names among [refs], the remote's `(ref name, commit)` pairs:
+-- `HEAD`, a full `refs/heads/<name>` or `refs/tags/<name>`, or a short name that
+-- is exactly `refs/heads/<ref>` or exactly `refs/tags/<ref>`, never a tail
+-- match.  A short name that is a branch and a tag at two commits is refused.
+resolveRef : String -> String -> List (String, String) -> Result String String
+resolveRef url "HEAD" refs = match lookup "HEAD" refs
+  Some commit => commitOf url commit
+  None => Err "\{url} advertises no HEAD; name a branch, a tag or a commit"
+resolveRef url ref refs
+  | isQualified ref = match lookup ref refs
+    Some commit => commitOf url commit
+    None => Err "`\{ref}` names no ref of \{url}"
+resolveRef url ref refs = match (
+  lookup "refs/heads/\{ref}" refs,
+  lookup "refs/tags/\{ref}" refs,
+)
+  (Some branch, Some tag) =>
+    if branch == tag then
+      commitOf url branch
+    else
+      Err
+        "`\{ref}` is both a branch (\{branch}) and a tag (\{tag}) of \{url}; write the commit you mean in full"
+  (Some branch, None) => commitOf url branch
+  (None, Some tag) => commitOf url tag
+  (None, None) => Err (unknownRef url ref)
+
+-- Whether [ref] spells a branch or a tag in full.  It then names that ref and
+-- no other, even where a branch is called `refs/tags/<name>`.
+isQualified : String -> Bool
+isQualified ref = startsWith "refs/heads/" ref || startsWith "refs/tags/" ref
+
+unknownRef : String -> String -> String
+unknownRef url ref =
+  if isHexName ref then
+    "`\{ref}` names no branch or tag of \{url}; a commit is written in full, as 40 lowercase hex digits"
+  else
+    "`\{ref}` is not HEAD, a branch (refs/heads/\{ref}) or a tag (refs/tags/\{ref}) of \{url}"
+
+isHexName : String -> Bool
+isHexName s = stringLength s > 0 && all isHexDigit (toChars s)
+
+-- A commit the remote names, if it is one the graph can pin.
+commitOf : String -> String -> Result String String
+commitOf url commit =
+  if isCommitId commit then
+    Ok commit
+  else
+    Err "\{url} names `\{commit}`, which is not a 40-digit lowercase hex commit"
+
+-- ── the line ─────────────────────────────────────────────────────────────────
+
+-- Fetch [commit] of [url], name it, write the line and fill the cache.
+addCommit : String -> String -> String -> String -> <IO> Int
+addCommit stdlibDir dir url commit = match fetchEntry url commit
+  Err why => refuse "could not fetch object \{commit} of \{url}: \{why}"
+  Ok entry =>
+    putStrLn "medaka add: \{url} at \{commit}"
+    match readPackageName entry
+      Some key => match unusable key
+        Some why =>
+          refuse (byHand "the package's name `\{key}` \{why}" url commit)
+        None => write stdlibDir dir key "git+\{url}#\{commit}"
+      None => refuse (unnamed entry url commit)
+
+-- Why a name the graph accepts is one `add` will not write, if it is: a `'`,
+-- which TOML does not allow in a bare key, or a reserved word, which no
+-- `import <name>.x` can spell.  A name the graph refuses is the editor's.
+unusable : String -> Option String
+unusable key
+  | not (isName key) = None
+  | contains "'" key = Some "is not a TOML bare key (it holds a `'`)"
+  | isErr (parseResult "import \{key}.x") =
+    Some
+      "is a reserved word of the language, so `import \{key}.x` cannot be written"
+  | otherwise = None
+
+-- [why] the package at [url] is not added under the name it gives itself, and
+-- the line to write by hand under a name of one's own choosing.
+byHand : String -> String -> String -> String
+byHand why url commit =
+  "\{why}. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+\{url}#\{commit}\""
+
+-- What `add` says of a package it cannot name.
+unnamed : String -> String -> String -> <IO> String
+unnamed entry url commit =
+  let why =
+    if fileExists "\{entry}/medaka.toml" then
+      "its medaka.toml has no `[package] name`"
+    else
+      "it has no medaka.toml"
+  "the package at \{url} cannot be named: \{why}. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+\{url}#\{commit}\""
+
+-- Write `[key] = "[value]"` into the project's manifest and fill the cache.
+-- The manifest is read, edited, written, judged, the cache filled and the graph
+-- judged again holding its lock, a directory beside it that only one `add` can
+-- make; the lock is given back on every path.
+write : String -> String -> String -> String -> <IO> Int
+write stdlibDir dir key value =
+  let file = manifestOf dir
+  let lock = lockOf file
+  match makeDir lock
+    Err why => refuse (lockHeld file lock why)
+    Ok _ =>
+      let code = edited stdlibDir dir file key value
+      unlock lock
+      code
+
+-- The manifest of the project at [dir], as the lock and the editor name it.
+manifestOf : String -> <IO> String
+manifestOf dir = canonicalOrSelf "\{dir}/medaka.toml"
+
+lockOf : String -> String
+lockOf file = "\{file}.lock"
+
+-- Why `add` stops at the lock of the project at [dir], when another holds it.
+heldLock : String -> <IO> Option String
+heldLock dir =
+  let file = manifestOf dir
+  let lock = lockOf file
+  if fileExists lock then Some (staleLock file lock) else None
+
+-- Why `add` could not take the lock [lock] of [file].  A lock left by an `add`
+-- that was killed stays until it is removed, as git's `index.lock` does.
+lockHeld : String -> String -> String -> <IO> String
+lockHeld file lock why =
+  if fileExists lock then
+    staleLock file lock
+  else
+    "could not make the lock \{lock}: \{hostText why}"
+
+-- The lock is a directory, so `rm` without `-r` does not remove it.
+staleLock : String -> String -> String
+staleLock file lock =
+  "another medaka add is writing \{file}; if none is running, remove \{lock} with rmdir \{shellWord lock}"
+
+-- [s] as one word of a shell command line.
+shellWord : String -> String
+shellWord s =
+  if contains " " s || contains "'" s then
+    "'\{replaceAll "'" "'\\''" s}'"
+  else
+    s
+
+unlock : String -> <IO> Unit
+unlock lock = match removeDir lock
+  Ok _ => ()
+  Err why =>
+    ePutStrLn
+      "medaka add: could not delete the lock \{lock}: \{hostText why}; delete it before the next medaka add"
+
+-- Edit [file] to hold `[key] = "[value]"`, judge it, fill the cache and judge
+-- again: the exit code, `add` having said why when it stopped.
+edited : String -> String -> String -> String -> String -> <IO> Int
+edited stdlibDir dir file key value = match readFile file
+  Err why => refuse "could not read \{file}: \{hostText why}"
+  Ok text =>
+    match setDependencyLine text NewDep { ndName = key, ndValue = value }
+      Err fault =>
+        faulted stdlibDir dir file key fault
+        1
+      Ok edit => match edit.deChange
+        Unchanged =>
+          putStrLn "medaka add: `\{key}` already is \{value}; nothing written"
+          runFetch stdlibDir [dir]
+        change =>
+          let wasClean = clean stdlibDir dir
+          match replaceText file text edit.deText
+            Err why => refuse why
+            Ok _ => match judged stdlibDir dir file text edit wasClean
+              False => 1
+              True =>
+                putStrLn (said key value file edit.deLine change)
+                filled stdlibDir dir file text edit wasClean
+
+said : String -> String -> String -> Int -> DepChange -> String
+said key value file line (Replaced old) =
+  "medaka add: replaced \{old} with \{value} for `\{key}` at \{file}:\{intToString line}"
+said key value file line _ =
+  "medaka add: added `\{key}` = \{value} at \{file}:\{intToString line}"
+
+-- Why the editor wrote nothing.
+faulted : String -> String -> String -> String -> DepEditFault -> <IO> Unit
+faulted _ _ file _ (DuplicateKey ls) =
+  complain
+    "a dependency is declared twice in \{file} (lines \{unwords (map intToString ls)}): keep one"
+faulted _ _ _ _ BadValue = complain (unwritable "the URL")
+faulted _ _ _ key BadKey =
+  complain
+    "the package's name `\{key}` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)"
+faulted _ _ file key (TailAfterValue n t) =
+  complain
+    "the line of `\{key}` in \{file}:\{intToString n} has text after its value (`\{t}`); delete it or correct the line, then run medaka add again"
+faulted stdlibDir dir file _ ReaderFault =
+  match faultsOf stdlibDir dir
+    Some e => ePutStrLn (loadErrorMessage e)
+    None =>
+      ePutStrLn
+        "medaka add: \{file} has a dependency line the reader refuses; `medaka check` names it"
+  ePutStrLn "medaka add: nothing was written"
+
+-- The entry the graph is judged from: the project's manifest, as `fetch`
+-- names it.
+judgeEntry : String -> <IO> String
+judgeEntry dir = "\{canonicalOrSelf dir}/medaka.toml"
+
+-- The faults of the graph of the project at [dir], as `check` finds them.
+faultsOf : String -> String -> <IO> Option LoadError
+faultsOf stdlibDir dir =
+  let entry = judgeEntry dir
+  packageFaultsOf entry (targetSearchRoots stdlibDir entry)
+
+-- Whether the project at [dir] has no fault but entries not fetched yet.
+clean : String -> String -> <IO> Bool
+clean stdlibDir dir = match faultsOf stdlibDir dir
+  None => True
+  Some (LoadPackages errs _) => all isNotFetched errs
+  Some _ => False
+
+-- Judge the written line: it is taken back for a fault at it, and, when the
+-- project [wasClean] before the write, for any fault but an entry not fetched
+-- yet.  Whether the line stays.
+judged : String -> String -> String -> String -> DepEdit -> Bool -> <IO> Bool
+judged stdlibDir dir file before edit wasClean = match faultsOf stdlibDir dir
+  Some (LoadPackages errs notes) =>
+    if any (rejects wasClean (judgeEntry dir) edit.deLine) errs then
+      takenBack file before edit (LoadPackages errs notes)
+      False
+    else
+      True
+  _ => True
+
+-- Fill the cache as `medaka fetch` does, and judge the graph again: the fill
+-- reads the manifests of the entries it fetches, which the first judge could
+-- not.  The fill has printed the faults it found; the line is put back when one
+-- of them is the line's or, in a project that [wasClean], any is.  The exit
+-- code.
+filled : String -> String -> String -> String -> DepEdit -> Bool -> <IO> Int
+filled stdlibDir dir file before edit wasClean =
+  let code = runFetch stdlibDir [dir]
+  if code == 0 then
+    0
+  else match faultsOf stdlibDir dir
+    Some (LoadPackages errs _) =>
+      if any (rejects wasClean (judgeEntry dir) edit.deLine) errs then
+        restored file before edit
+        1
+      else
+        code
+    _ => code
+
+-- Whether [err] takes back the line written at line [n] of [manifest].
+rejects : Bool -> String -> Int -> PackageError -> Bool
+rejects wasClean manifest n err =
+  atLine manifest n err || wasClean && not (isNotFetched err)
+
+-- Whether [err] is at line [n] of [manifest].
+atLine : String -> Int -> PackageError -> Bool
+atLine manifest n err =
+  any (l => l.dlManifest == manifest && l.dlLine == n) (linesOf err)
+
+linesOf : PackageError -> List DepLine
+linesOf (TwoRoots a b) = [a, b]
+linesOf (ShadowingName l _) = [l]
+linesOf (MissingDirectory l) = [l]
+linesOf (NotADirectory l) = [l]
+linesOf (BadForm l _) = [l]
+linesOf (NotFetched l) = [l]
+linesOf (NoCacheDirectory l) = [l]
+linesOf (LeavesEntry l _) = [l]
+
+-- Put [before], the manifest as it was read, back over [edit]'s text, and say
+-- what the graph found.
+takenBack : String -> String -> DepEdit -> LoadError -> <IO> Unit
+takenBack file before edit e =
+  ePutStrLn (loadErrorMessage (withoutNotFetched e))
+  restored file before edit
+
+-- Put [before] back over [edit]'s text, and say so.
+restored : String -> String -> DepEdit -> <IO> Unit
+restored file before edit = match replaceText file edit.deText before
+  Ok _ => ePutStrLn "medaka add: the line was rejected and has been taken back"
+  Err why =>
+    ePutStrLn
+      "medaka add: the line was rejected, and could not be taken back: \{why}"
+
+-- [e] without its entries not fetched, unless nothing else is left.  The
+-- `medaka fetch` they advise is for a dependency of the line just taken back.
+withoutNotFetched : LoadError -> LoadError
+withoutNotFetched (LoadPackages errs notes) =
+  match filter (err => not (isNotFetched err)) errs
+    [] => LoadPackages errs notes
+    shown => LoadPackages shown notes
+withoutNotFetched e = e
+
+-- ── the write ────────────────────────────────────────────────────────────────
+
+-- Replace the manifest [file], which must still hold [seen], with [text]: the
+-- text goes to a file of its own beside it, at the manifest's mode, and is
+-- renamed over it, so the manifest is the old text or the new and never part
+-- of either.  A manifest that changed since it was read is left as it is.
+replaceText : String -> String -> String -> <IO> Result String Unit
+replaceText file seen text = mapErr hostText (stageReplace file seen text)
+
+stageReplace : String -> String -> String -> <IO> Result String Unit
+stageReplace file seen text = do
+  mode <- fileMode file
+  staged <- createFileIn (dirOf file)
+  tidy staged (staging file seen text mode staged)
+
+-- [result] of staging in [staged], and when it failed that file removed.
+tidy : String -> Result String Unit -> <IO> Result String Unit
+tidy staged (Err why) =
+  dropFile staged
+  Err why
+tidy _ done = done
+
+staging : String -> String -> String -> Int -> String -> <IO> Result String Unit
+staging file seen text mode staged = do
+  () <- writeFileMode staged mode text
+  () <- fsync staged
+  () <- unchanged file seen
+  () <- rename staged file
+  Ok (syncDir (dirOf file))
+
+-- Whether [file] still holds [seen].
+unchanged : String -> String -> <IO> Result String Unit
+unchanged file seen = match readFile file
+  Ok now =>
+    if now == seen then
+      Ok ()
+    else
+      Err "\{file} changed while medaka add ran; nothing was written"
+  Err why => Err "could not read \{file} again: \{why}"
+
+-- Cleanup is best effort: the write's own result stands.
+dropFile : String -> <IO> Unit
+dropFile path = match removeFile path
+  Ok _ => ()
+  Err _ => ()
+
+syncDir : String -> <IO> Unit
+syncDir dir = match fsync dir
+  Ok _ => ()
+  Err _ => ()

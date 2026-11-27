@@ -16,6 +16,7 @@
 -- The diagnostics still say "medaka lint:" because that is the wording every
 -- caller shipped before the walk was shared; changing it would change bytes.
 
+import support.path.{hostText}
 import support.util.{endsWith, sortUniqS, startsWith}
 
 -- #1173: a lint target that is neither a listable directory nor a readable
@@ -51,7 +52,7 @@ export
 collectMdkFiles : String -> <IO> List String
 collectMdkFiles dir = match listDir dir
   Err msg =>
-    ePutStrLn "medaka lint: cannot list directory \{dir}: \{msg}"
+    ePutStrLn "medaka lint: cannot list directory \{dir}: \{hostText msg}"
     []
   Ok _ => sortUniqS (collectMdkFilesRec dir)
 

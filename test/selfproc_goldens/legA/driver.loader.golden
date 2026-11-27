@@ -34,6 +34,7 @@ finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl), 
 firstNamePerRoot : List (String, String) -> List (String, String)
 firstNaming : String -> List String -> <IO> String
 formFaultText : DepLine -> FormFault -> String
+holdsOtherFile : String -> String -> String -> <IO> Bool
 homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
 importEdges : MintScope -> PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List ImportEdge
 importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
@@ -111,7 +112,6 @@ parsedModule : (String -> String -> Result ParseError (List Decl)) -> String -> 
 pathFromManifest : String -> DepLine -> <IO> String
 projectTrustedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 readDeps : String -> <IO> List (String, String)
-readFileNotUtf8Suffix : String
 readForeignLibs : String -> <IO> List (String, String)
 readModuleAt : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> String -> <IO> Result LoadError (List Decl)
 readSource : String -> <FileRead> Result String String
@@ -153,6 +153,7 @@ stdinReadOverride : String -> String -> Option String
 stdlibHas : Option String -> String -> <IO> Bool
 stdlibOwnedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 stdlibOwnership : String -> List String -> String -> List (String, List Decl) -> <IO> (Bool, List String)
+stdlibTrustedMods : List (String, String) -> List String -> String -> List (String, List Decl) -> <IO> List String
 takeTo : String -> List String -> List String
 targetSearchRoots : String -> String -> <IO> List String
 testImportViolation : String -> ImportEdge -> <IO> Option LoadError

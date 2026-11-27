@@ -1,0 +1,22 @@
+-- `canonicalizePath` answers `Ok` with the absolute path, or an `Err` whose
+-- token names the failure: `ENOENT` for a missing path, and `ENOTCAPABLE` for a
+-- path outside its grant, which is answered as every `Result` file extern
+-- answers a refusal.  The last line is the refusal's whole text.
+import fs.{errCode}
+
+canonCfg : String -> <FileRead "cfg/*"> Result String String
+canonCfg name = canonicalizePath ("cfg/" ++ name)
+
+code : Result String String -> String
+code (Ok path) = "Ok \{path}"
+code (Err e) = errCode e
+
+whole : Result String String -> String
+whole (Ok path) = "Ok \{path}"
+whole (Err e) = e
+
+main =
+  println (code (canonicalizePath "cfg/a.txt"))
+  println (code (canonicalizePath "nope/x"))
+  println (code (canonCfg "../secret.txt"))
+  println (whole (canonCfg "../secret.txt"))

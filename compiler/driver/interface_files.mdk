@@ -3,7 +3,7 @@
 
 import list.{take, zip, reverse}
 import string as S
-import support.path.{joinPath, dirOf, stripMdk}
+import support.path.{joinPath, dirOf, stripMdk, hostText}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames
 }
@@ -514,7 +514,7 @@ withProbe root ids body = match runCommandOk "mktemp" ["-d"]
     match writeFile entry (probeText ids)
       Err e =>
         bestEffort "the scratch directory is empty" (removeDir dir)
-        Err "cannot write `\{entry}`: \{e}"
+        Err "cannot write `\{entry}`: \{hostText e}"
       Ok _ =>
         let result = body Probe { pbEntry = entry, pbRoots = [dir, root] }
         bestEffort

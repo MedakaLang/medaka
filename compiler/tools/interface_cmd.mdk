@@ -17,6 +17,7 @@
    one drive per profile; its file is the interface the drive recorded for it,
    under the key of its import closure.  It leaves no `.mdke` or `.mdkd`. -}
 
+import support.path.{hostText, dirOf, baseName, joinPath}
 import args.{
   ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parseArgs, flag,
   flagValues, unknownFlagMessage
@@ -40,7 +41,6 @@ import driver.front_gate.{cliStdlibExports}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parser.{parseLocated}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
-import support.path.{dirOf, baseName, joinPath}
 import support.stage_count.{stageExit}
 import support.util.{joinNl, joinWith, lookupAssoc}
 import types.effect_rows.{Atom, renderAtom}
@@ -308,13 +308,14 @@ data Staged = Staged { stStaging : String, stTarget : String, stText : String }
 
 stageFile : Staged -> <IO> Result String Unit
 stageFile st = match writeFile st.stStaging st.stText
-  Err e => Err "cannot write `\{st.stStaging}`: \{e}"
+  Err e => Err "cannot write `\{st.stStaging}`: \{hostText e}"
   Ok _ => Ok ()
 
 moveFile : Staged -> <IO> Result String Unit
 moveFile st = match rename st.stStaging st.stTarget
   Ok _ => Ok ()
-  Err e => Err "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{e}"
+  Err e =>
+    Err "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{hostText e}"
 
 failWith : String -> <IO> Unit
 -- The same two lines as `entries/entry_support.mdk`'s `failWith`; a tool cannot import an entry.
@@ -322,6 +323,11 @@ failWith : String -> <IO> Unit
 failWith msg =
   ePutStrLn msg
   stageExit 1
+
+-- The `show` failure for a file that could not be read.
+cannotReadInterface : String -> String -> <IO> Unit
+cannotReadInterface path e =
+  failWith "medaka interface show: cannot read `\{path}`: \{hostText e}"
 
 writeCmd : String -> List String -> <IO> Unit
 writeCmd modulePath targets
@@ -640,7 +646,7 @@ showDeclsLines digest key pd =
 
 showDeclsFile : String -> <IO> Unit
 showDeclsFile path = match readFile path
-  Err e => failWith "medaka interface show: cannot read `\{path}`: \{e}"
+  Err e => cannotReadInterface path e
   Ok text => match readDeclsFile text
     Err fault =>
       failWith "medaka interface show: `\{path}`: \{renderDeclsFault fault}"
@@ -666,7 +672,7 @@ showElabLines digest key pe =
 
 showElabFile : String -> <IO> Unit
 showElabFile path = match readFile path
-  Err e => failWith "medaka interface show: cannot read `\{path}`: \{e}"
+  Err e => cannotReadInterface path e
   Ok text => match readElabFile text
     Err fault =>
       failWith "medaka interface show: `\{path}`: \{renderElabFault fault}"
@@ -675,7 +681,7 @@ showElabFile path = match readFile path
 
 showFile : String -> <IO> Unit
 showFile path = match readFile path
-  Err e => failWith "medaka interface show: cannot read `\{path}`: \{e}"
+  Err e => cannotReadInterface path e
   Ok text =>
     if S.startsWith "(medaka-module " text then
       showModuleFile path text

@@ -43,6 +43,7 @@
 -- dropped, never counted as passing.  "This didn't run" must never look like
 -- "this passed"; that is the failure mode the whole suite exists to prevent.
 --
+import support.path.{hostText, joinPath, baseOf, dirOf}
 import frontend.ast.{Decl(..)}
 import driver.build_cmd.{
   ppBuildReport,
@@ -56,7 +57,6 @@ import driver.build_cmd.{
   probeBuildOptions,
 }
 import driver.loader.{entrySearchRoots}
-import support.path.{joinPath, baseOf, dirOf}
 import support.util.{envOr, joinNl, splitNl}
 import tools.probe_transcript.{
   runUnderSeed,
@@ -100,7 +100,8 @@ sentinelBase : String
 sentinelBase = "@@__mdk_native_doctest__@@"
 
 -- Every tag this engine's probe prints, in the order it prints them — one per
--- example whose synth PARSED (mirroring `mainLines`), then the terminator.
+-- example whose synth result is `Ok` (mirroring `mainLines`), then the
+-- terminator.
 expectedTags : Int ->
   List Example ->
   List (Result String (List Decl)) ->
@@ -255,11 +256,13 @@ runInTmp target tsrc examples synthResults tmpDir nonce =
       Err "native doctest runner: could not create the scratch manifest: \{e}"
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err e =>
-        Err "native doctest runner: could not write the scratch manifest: \{e}"
+        Err
+          "native doctest runner: could not write the scratch manifest: \{hostText e}"
       Ok _ =>
         match writeFile entryPath (probeSource nonce tsrc examples synthResults)
           Err e =>
-            Err "native doctest runner: could not write the probe source: \{e}"
+            Err
+              "native doctest runner: could not write the probe source: \{hostText e}"
           Ok _ =>
             buildAndRun
               target
@@ -392,10 +395,10 @@ doctestProbePrefixes = ["__ndt_", "NpRuntime_", runtimeDependencyPrefix]
 probeBindingName : String -> Int -> String
 probeBindingName nonce i = "__ndt_\{probeNameNonce nonce}_\{intToString i}__"
 
--- One synth binding per example whose synth PARSED.  An example whose synth
--- failed to parse contributes no binding (mirroring `buildSynthDecls`) — its
--- outcome is reported from `synthResults` by `buildDetailsFrom` and never
--- consults the rendered value.
+-- One synth binding per example whose synth result is `Ok`.  An example whose
+-- synth result is `Err` (it failed to parse, or resolve rejected it) contributes
+-- no binding (mirroring `buildSynthDecls`) — its outcome is reported from
+-- `synthResults` by `buildDetailsFrom` and never consults the rendered value.
 synthLines : String ->
   Int ->
   List Example ->
@@ -469,8 +472,9 @@ renderAll chunks note i (_ :: rest) (sr :: srRest) =
   renderOne chunks note i sr :: renderAll chunks note (i + 1) rest srRest
 
 -- The `Err _` synth arm's payload is never read: `buildDetailsFrom`'s
--- `oneResultOk` reports that example's own parse error and ignores the rendered
--- entry.  It exists to keep the list positionally aligned with `examples`.
+-- `oneResultOk` reports that example's own synth error (a parse or name error)
+-- and ignores the rendered entry.  It exists to keep the list positionally
+-- aligned with `examples`.
 renderOne : List Chunk ->
   String ->
   Int ->

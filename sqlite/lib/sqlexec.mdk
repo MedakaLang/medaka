@@ -41,7 +41,9 @@ import lib.sqlstmt.{
   parseStmt,
   runSelect,
 }
-import lib.select.{SqlExpr(..), Literal(..), Expr, mkE, compileValue}
+import lib.select.{
+  SqlExpr(..), Literal(..), ArithOp(..), Expr, mkE, compileValue
+}
 import lib.mutate.{Assign, insert, update, delete, createTableIn}
 import list.{reverse}
 

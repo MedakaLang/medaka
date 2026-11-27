@@ -7,7 +7,7 @@
 -- files.  Consolidated here so the demos `import demo_support` instead of
 -- each carrying its own copy.
 
-import lib.recordfmt.{Cell, cellToString}
+import lib.recordfmt.{Cell(..), cellToString}
 import string.{toInt, join}
 
 -- | Render a raw row the way `sqlite3`'s default `-list` mode does: the columns

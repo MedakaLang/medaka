@@ -206,6 +206,7 @@ inlang-support-scc-test:
 
 inlang-support-util-test:
 	./medaka test compiler/support/util_test.mdk
+	./medaka test compiler/support/path_test.mdk
 
 inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk
@@ -478,6 +479,10 @@ inlang-tools-gate-cmd-test:
 ## ([W-MODULE-BLIND]), and no gate script runs `medaka test` on compiler/tools/*.
 inlang-tools-interface-cmd-test:
 	./medaka test compiler/tools/interface_cmd_test.mdk
+
+## `medaka add`'s sibling: outside every entry's import closure ([W-MODULE-BLIND]).
+inlang-tools-add-cmd-test:
+	./medaka test compiler/tools/add_cmd_test.mdk
 
 inlang-tools-doc-test:
 	./medaka test compiler/tools/doc_test.mdk

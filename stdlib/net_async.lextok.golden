@@ -54,6 +54,14 @@ DOT_LBRACE
 UPPER "Duration"
 RBRACE
 NEWLINE
+IDENT "timedOutError"
+COLON
+UPPER "String"
+NEWLINE
+IDENT "timedOutError"
+EQUAL
+STRING "EAGAIN: timed out"
+NEWLINE
 EXPORT
 NEWLINE
 IDENT "connect"
@@ -661,7 +669,7 @@ THEN
 INDENT
 IDENT "abandonConnect"
 IDENT "conn"
-STRING "timed out"
+IDENT "timedOutError"
 NEWLINE
 DEDENT
 ELSE
@@ -1494,7 +1502,7 @@ EQUAL
 IDENT "deferPure"
 LPAREN
 UPPER "Err"
-STRING "timed out"
+IDENT "timedOutError"
 RPAREN
 NEWLINE
 IDENT "recvWake"
@@ -2204,7 +2212,7 @@ INDENT
 IDENT "deferPure"
 LPAREN
 UPPER "Err"
-STRING "timed out"
+IDENT "timedOutError"
 RPAREN
 NEWLINE
 DEDENT

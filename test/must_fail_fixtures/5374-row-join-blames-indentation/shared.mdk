@@ -1,0 +1,6 @@
+both : (Unit -> <e> Unit) -> (Unit -> <e> Unit) -> <e> Unit
+both f g =
+  let _ = f ()
+  g ()
+
+main = println "ok"
