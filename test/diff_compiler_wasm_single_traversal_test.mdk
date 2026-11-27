@@ -791,6 +791,23 @@ main =
 test "#4683 partial primitive applications currently panic in both emitters" =
   withScratchDir primitiveWitness
 
+-- Interpreting a typed emitter entry emits byte-for-byte what the compiled
+-- entry emits on the default-method fixture (MedakaLang/medaka#4689).
+interpretedEmit : String -> String -> String -> <IO, Exec> Result String String
+interpretedEmit runtime fixture backend = match (boundedVerbSeconds
+  180
+  "env"
+  (strictArgs (medakaBin ()) [
+    "run",
+    underRoot ("compiler/entries/" ++ backend ++ "_emit_typed_main.mdk"),
+    runtime,
+    fixture,
+  ]))
+  Err e => Err e
+  Ok (0, out, "") => Ok out
+  Ok (code, _, err) =>
+    Err "interpreted \{backend} emitter exited \{intToString code}: \{err}"
+
 interpretedEmitterWitness : String -> <IO, Exec, FileWrite> Expectation
 interpretedEmitterWitness dir =
   let runtime = underRoot "stdlib/runtime.mdk"
@@ -798,58 +815,47 @@ interpretedEmitterWitness dir =
   let built = buildEntry dir "llvm_emit_typed_main"
   if expectationTag built == "Fail" then
     built
-  else
-    let failures =
-      expectEach
-        (map
-          (backend => (
-            backend,
-            expectSpawnFailsAll "env" (strictArgs (medakaBin ()) [
-              "run",
-              underRoot
-                ("compiler/entries/" ++ backend ++ "_emit_typed_main.mdk"),
-              runtime,
-              fixture,
-            ]) [
-              "E-PANIC", "field access on non-record"
-            ],
-          ))
-          ["llvm", "wasm"])
-    match (boundedVerbSeconds
-      180
-      "env"
-      (strictArgs (dir ++ "/llvm_emit_typed_main") [runtime, fixture]))
-      Err e => fail e
-      Ok (code, ir, err) =>
-        let emitted = expectAll [
-          expectEqual (0, "") (code, err),
-          expectTextContainsAll ["define"] ir,
-        ]
-        if expectationTag emitted == "Fail" then
-          emitted
-        else match writeFile (dir ++ "/issue-4689.ll") ir
-          Err e => fail e
-          Ok _ =>
-            let linked = expectSpawnOk "sh" [
-              "-c",
-              "if pkg-config --exists bdw-gc 2>/dev/null; then clang \"$1\" \"$2\" $(pkg-config --cflags --libs bdw-gc) -lm -o \"$3\"; elif p=$(brew --prefix bdw-gc 2>/dev/null); then clang \"$1\" \"$2\" -I\"$p/include\" -L\"$p/lib\" -lgc -lm -o \"$3\"; else clang \"$1\" \"$2\" -lgc -lm -o \"$3\"; fi",
-              "sh",
-              dir ++ "/issue-4689.ll",
-              underRoot "runtime/medaka_rt.c",
-              dir ++ "/issue-4689",
-            ]
-            if expectationTag linked == "Fail" then
-              linked
-            else
-              expectAll [
-                failures,
+  else match (
+    interpretedEmit runtime fixture "llvm",
+    interpretedEmit runtime fixture "wasm",
+  )
+    (Err e, _) => fail e
+    (_, Err e) => fail e
+    (Ok interpIr, Ok interpWat) =>
+      match (boundedVerbSeconds
+        180
+        "env"
+        (strictArgs (dir ++ "/llvm_emit_typed_main") [runtime, fixture]))
+        Err e => fail e
+        Ok (code, ir, err) =>
+          let emitted = expectAll [
+            expectEqual (0, "") (code, err),
+            expectTextContainsAll ["define"] ir,
+            expectEqual ir interpIr,
+            expectTextContainsAll ["(module"] interpWat,
+          ]
+          if expectationTag emitted == "Fail" then
+            emitted
+          else match writeFile (dir ++ "/issue-4689.ll") ir
+            Err e => fail e
+            Ok _ =>
+              let linked = expectSpawnOk "sh" [
+                "-c",
+                "if pkg-config --exists bdw-gc 2>/dev/null; then clang \"$1\" \"$2\" $(pkg-config --cflags --libs bdw-gc) -lm -o \"$3\"; elif p=$(brew --prefix bdw-gc 2>/dev/null); then clang \"$1\" \"$2\" -I\"$p/include\" -L\"$p/lib\" -lgc -lm -o \"$3\"; else clang \"$1\" \"$2\" -lgc -lm -o \"$3\"; fi",
+                "sh",
+                dir ++ "/issue-4689.ll",
+                underRoot "runtime/medaka_rt.c",
+                dir ++ "/issue-4689",
+              ]
+              if expectationTag linked == "Fail" then
+                linked
+              else
                 expectSpawnOkLine
                   "env"
                   (strictArgs (dir ++ "/issue-4689") [])
-                  "1",
-              ]
+                  "1"
 
-test "#4689 interpreted typed emitters currently panic on default method fixture" =
+test "#4689 interpreted typed emitters emit the default method fixture as the compiled one does" =
   withScratchDir interpretedEmitterWitness
 
 option4687 : String
