@@ -17,7 +17,7 @@ it does not know. Guides to writing a project are
 
 A project is a directory that holds a file named `medaka.toml`. The project root
 of a file is the nearest directory at or above the file's own directory that
-holds one (`findManifestDir`, `compiler/driver/package_graph.mdk:103`; exported to
+holds one (`findManifestDir`, `compiler/driver/package_graph.mdk:104`; exported to
 the other verbs as `findProjectRoot`, `compiler/driver/loader.mdk:192`). With no
 manifest above it, a file's root is its own directory.
 
@@ -59,23 +59,23 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 
 | Section | Key | Value | Read by | Effect |
 |---|---|---|---|---|
-| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:171` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
+| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:172` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
 | `[package]` | `version` | string | none | Not consulted. `compiler/support/manifest.mdk:43` has an accessor with no caller |
 | `[package]` | `entry` | string | none | Not consulted by any verb. `compiler/support/manifest.mdk:54` has an accessor with no caller |
 | `[workspace]` | `members` | array of strings | none | Not consulted. `compiler/support/manifest.mdk:66` has an accessor with no caller |
-| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:188` | Declares a dependency; see the next section |
+| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:189` | Declares a dependency; see the next section |
 | `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/loader.mdk:282` | Libraries `medaka build` links; see below |
 | `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:86` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
-| `[lint]` | `internal` | the bare token `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1741` | Turns on the linter's internal-scope rules for every file of the project |
-| any section but `[dependencies]` | `allow-internal` | the bare token `true` | `scanAllowInternal`, `compiler/driver/loader.mdk:1673` | Lets the entry project's own modules use internal-only externs |
-| any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `scanSiteRoot`, `compiler/driver/loader.mdk:1708` | The directory a native build names trap sites relative to |
+| `[lint]` | `internal` | the bare token `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1771` | Turns on the linter's internal-scope rules for every file of the project |
+| any section but `[dependencies]` | `allow-internal` | the bare token `true` | `scanAllowInternal`, `compiler/driver/loader.mdk:1701` | Lets the entry project's own modules use internal-only externs |
+| any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `scanSiteRoot`, `compiler/driver/loader.mdk:1736` | The directory a native build names trap sites relative to |
 
 `allow-internal` and `site-root` are accepted before any section header, in
 `[package]`, in `[project]` or in `[lint]`; only the `[dependencies]` section is
 skipped, because a dependency line is `name = "path"` and a package may be named
 `allow-internal`. Each is read from the project root of the entry, never from a
 dependency's manifest: a dependency is not trusted for internal externs whatever
-its manifest says (`projectTrustedMods`, `compiler/driver/loader.mdk:1562`).
+its manifest says (`projectTrustedMods`, `compiler/driver/loader.mdk:1590`).
 `internal` is honoured only inside `[lint]`.
 
 A boolean key is true only when its value is the bare token `true`, with at most a
@@ -147,11 +147,13 @@ A package is the directory of a manifest. The entry's package is the directory o
 the nearest manifest above the entry file; its dependencies are the lines of its
 `[dependencies]`; a dependency's own dependencies are the lines of its manifest in
 turn. The set of packages of one load is every package reachable through those
-lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:986`).
+lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:1067`). A directory below a
+package's root that holds a manifest of its own is another package and not part of this
+one; I5 says which files belong to which.
 
 ### What the reader accepts
 
-The scanner of this section is `scanDeps` (`compiler/driver/package_graph.mdk:188`).
+The scanner of this section is `scanDeps` (`compiler/driver/package_graph.mdk:189`).
 A line it cannot mean is a manifest fault at that line, on every verb, and never a
 guess:
 
@@ -273,12 +275,12 @@ as it reads a path dependency:
 in. It is the first that applies of `$MEDAKA_CACHE_DIR` (used as given; a relative path
 is read from the working directory), `$XDG_CACHE_HOME/medaka` and `$HOME/.cache/medaka`
 (`cacheRootOf`, `compiler/support/path.mdk`; `packageCacheRoot`,
-`compiler/driver/package_graph.mdk:650`, adds `pkg`). `<repo>` is the last segment of the
+`compiler/driver/package_graph.mdk:690`, adds `pkg`). `<repo>` is the last segment of the
 URL's path, or the segment before it when the last is `.git` (a working copy's
 repository, `file:///src/json5/.git` gives `json5`), with a trailing `.git` dropped, each
 character outside `A-Z a-z 0-9 . _ -`
 replaced by `_`, and a `_` put in front of a name that would be empty or all dots
-(`gitCacheEntry`, `compiler/driver/package_graph.mdk:625`). It is never the key the
+(`gitCacheEntry`, `compiler/driver/package_graph.mdk:665`). It is never the key the
 manifest uses for the dependency, and an entry never leaves `<cache>/pkg`. The entry
 holds the repository's files at that commit and nothing else: it has no `.git`, and a
 symlink of the repository is a plain file holding the link's target text, so that an
@@ -481,7 +483,7 @@ The other refusals are one line each: `medaka fetch: unrecognized flag '--zzz' (
 fetches it. It is how a branch or a tag becomes the commit a line pins, and how a
 dependency is moved to a newer one: run it again with the new ref. It is the second
 verb that runs `git` against a remote, under the discipline of `medaka fetch` above, and
-it never creates a manifest (`runAdd`, `compiler/tools/add_cmd.mdk:68`).
+it never creates a manifest (`runAdd`, `compiler/tools/add_cmd.mdk:104`).
 
 **The project.** The manifest is the nearest `medaka.toml` at or above the working
 directory, by the walk of "The file", so `add` works from any subdirectory of the
@@ -800,7 +802,7 @@ up in the list `git` returns, and `ls-remote`'s own patterns are not used.
 ### What a module may import
 
 A module's imports resolve against its own package alone (`contextOf` and
-`resolveImport`, `compiler/driver/package_graph.mdk:1301` and `:1353`):
+`resolveImport`, `compiler/driver/package_graph.mdk:1388` and `:1450`):
 
 - a module of the entry's package sees its own root first, then the load's search
   roots (the directory of the entry file, the project root, the stdlib last), and
@@ -809,12 +811,15 @@ A module's imports resolve against its own package alone (`contextOf` and
   the names that dependency's own manifest declares;
 - a module of the stdlib sees the stdlib alone, and no declared name.
 
-Nothing is inherited along the import chain. The rules below hold on `check`,
-`run`, `build` and `medaka test` alike (`medaka test` judges the project's packages,
-not the scratch project its native probe runs in); each message is the text the compiler prints for the
-case, taken from a run of the probe named beside it. Paths are printed as the
-loader spells them, so a dependency reached as `../alpha` and then `../gamma1`
-prints as `app/../alpha/../gamma1`.
+Nothing is inherited along the import chain, and a file under another package's root
+is not the package's to import (I5). The rules below hold on `check`,
+`run`, `build` and `medaka test` alike: the verdict, the exit code and the diagnostic
+code are the same on every verb. Each message is the text `medaka check` prints for the
+case, taken from a run of the probe named beside it, with one exception: the native
+probe of `medaka test` runs the file in a scratch project, so a fault there that names
+the importer's package or its manifest names the scratch project's, which the probe
+deletes. Paths are printed as the loader spells them, so a dependency reached as
+`../alpha` and then `../gamma1` prints as `app/../alpha/../gamma1`.
 
 **I1. A package imports only what it declares.** `gamma` being a dependency of
 `alpha` gives `app` nothing, and `app` giving `alpha` a `gamma` does not either.
@@ -886,7 +891,7 @@ holds for every package, and the load is accepted (probe `proottie`: `alpha`'s o
 `gamma` line is replaced by `app`'s). The choice is said. Every requirement the entry
 manifest replaced is printed as one note, at the manifest line of the package that
 required it, naming the line that replaced it (`rootOverrides`,
-`compiler/driver/package_graph.mdk:1267`):
+`compiler/driver/package_graph.mdk:1350`):
 
 ```
 proottie/app/../alpha/medaka.toml:6: note: dependency `gamma` of `alpha` (`proottie/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = "../gamma2"` (proottie/app/medaka.toml:7).
@@ -934,6 +939,24 @@ directory of the package (probe `p5341b`):
 app/medaka.toml:6: dependency `lib` has the name of the directory `app/lib` of this package, so `import lib.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../libdep"`).
 ```
 
+A top-level directory of the declaring package that is itself a package root (I5) is
+not that package's directory, so it does not shadow the key. Two directories qualify:
+one that the package's own line declares, so `sub = "./sub"` is accepted although `sub`
+is a directory of the package (the layout of a workspace; probe `pworkbare`, which
+prints `sub-x`), and one that holds a `medaka.toml` of its own, so `lib = "../libdep"`
+is accepted beside a `lib/` that is another package (probe `pworklib`, which prints
+`libdep/x (the dependency)`: `import lib.x` reads the dependency, as the key says). A
+plain directory is still refused, as in the `p5341b` message above. A top-level `.mdk`
+file is a module of the package, not a package root, and still shadows the key.
+
+Only the declaring package's own lines and the manifests on disk decide which
+directories qualify. The check runs before the graph of the load is decided, so a
+directory that is a package root only because another package's line names it does not
+qualify: with `beta` declaring `w = "../app/util"`, `alpha` may not declare
+`util = "../utilpkg"` beside the plain directory `app/util` of the root package, and the
+fault is the one above for the root package's directory (the same on `check`, `run` and
+`build`; `app/util` holding a `medaka.toml` makes the same program load).
+
 A name that a dependency declares and the root package also holds is refused the
 same way, at the dependency's line, and the message names the root package (`test/cross_project_fixtures/graph/prootname`,
 where `alpha` declares `util` and `app` has a `util/` directory):
@@ -979,6 +1002,179 @@ before the walk asks whether its target was already loaded by another route, so 
 verdict does not depend on which module was imported first. Probe `p5352` is
 rejected in both import orders.
 
+**I5. A file belongs to one package.** A package root is a directory that holds a
+`medaka.toml`, the root of a dependency the load follows (a declared directory, or a
+git source's cache entry), or the stdlib root. A file belongs to the package whose
+root is nearest above it: the file lies under a root R, and no package root lies
+between R and the file, on the way down or in the file's own directory. Directories are
+compared by their real paths, so a symlink to the stdlib is the stdlib. The entry's
+package has several search roots (the directory of the entry file and the project
+root, when they differ); they are one package, and none of them bounds another.
+
+The package of an imported file is judged by its real path as well as by its spelling.
+A link on the way to the file, or the file itself, can lead into another package's
+directory; when the real path of the file lies in a package other than the one the
+import was searched under, the import is the same fault as the spelling that passes
+that package's root, in the same words, with the package's root written as the load
+spells it. Probe `plinknested` (its row writes the link): `app/lnk` links to `sub/inner`
+and `app/sub/` holds a manifest, so `import lnk.y` in `app` prints
+
+```
+error: main.mdk:1:0: import `lnk.y` in main.mdk: ./sub/inner/y.mdk belongs to package `sub` (./sub), not to `app`. Add `sub = "./sub"` under `[dependencies]` in ./medaka.toml.
+```
+
+A link into the interior of a package that the importer declares is refused beside its
+name, whichever spelling comes first (probe `plinkpkg`, where `app` declares `pkg` and
+`dapp/link` links to `../pkg/inner`):
+
+```
+error: linkfirst.mdk:1:0: import `link.y` in linkfirst.mdk: ./../pkg/inner/y.mdk belongs to package `pkg` (./../pkg), not to `app`. `app` declares it as `pkg`: write `import pkg.inner.y`.
+```
+
+A link into the stdlib's interior is the stdlib's (probe `plinkstd`, `app/cr` linked to
+the stdlib's `crypto`: the fault ends "belongs to the stdlib, not to `app`. Write
+`import crypto.sha256`."). A link to a directory that lies in no package of the load
+keeps its spelling: the file is read, and its imports resolve, as the spelling says. The
+entry file itself is not judged: an entry that is a link, or that lies behind one into
+another package, loads as its spelling says (untested).
+
+An import reaches a file only inside the package whose root it was searched under. The
+search finds the first root under which the spelled file exists; when the file lies
+past another package root, the import is a fault there, and later roots are not tried.
+A declared name is searched the same way: `d.inner.y`, where `d` is declared and
+`d/inner/` holds a manifest, is a fault at the import, and the fault is in the file
+that wrote the import, a dependency's file included. Nothing is read in the wrong
+package's context, so the file `import helper` finds beside a nested package's module
+is that package's `helper` and no other's.
+
+The fault carries `R-MODULE-LOAD` and is located at the import. It names the file, the
+package it belongs to with that package's root, and the importer's own package, and it
+ends with a remedy of one of three kinds. Each text below is what `medaka check
+main.mdk` prints, run in the directory beside the entry file, for the probe named beside it
+(the fixtures are in `test/cross_project_fixtures/extent`). Paths are as the loader
+spells them.
+
+When the importer's package declares that root under a key, the directory spelling of
+the same package is the fault, and the remedy names the declared one (probe `pvendorrev`:
+`app` declares `gamma = "./vendor/gamma"`, and imports `vendor.gamma.core` and then
+`gamma.core`):
+
+```
+error: main.mdk:1:0: import `vendor.gamma.core` in main.mdk: ./vendor/gamma/core.mdk belongs to package `gamma` (./vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`.
+```
+
+The import is a fault whichever of the two spellings comes first (probe `pvendortype`
+puts the declared spelling first and prints the same text at line 2).
+
+When the importer's package does not declare it, the remedy is the line to add (probe `pnestdirect`: `outer` imports `app.apponly`, and `outer/app/` holds a
+`medaka.toml`):
+
+```
+error: main.mdk:1:0: import `app.apponly` in main.mdk: ./app/apponly.mdk belongs to package `app` (./app), not to `outer`. Add `app = "./app"` under `[dependencies]` in ./medaka.toml.
+```
+
+The path is written from the importer's manifest, as I1's is, and the key is the
+package's own `[package] name` (its directory's name when it has none). The line is
+offered only when that name is a key I3 accepts: one import segment that is the name of
+no module or directory of the importer's package or of the stdlib. `medaka add` writes
+the same key, so the line the remedy suggests is the line `add` would write. The fault
+is the same from every importer: from a dependency's file
+(probe `pdepnest`: `d` declares nothing, and `d/api.mdk` imports `inner.y` where
+`d/inner/` is a package; the text is printed in `d`'s file, and the line to add is for
+`d`'s manifest):
+
+```
+error: ../d/api.mdk:1:0: import `inner.y` in ./../d/api.mdk: ./../d/inner/y.mdk belongs to package `inner` (./../d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ./../d/medaka.toml.
+```
+
+and through a declared name (probe `pdepnestname`: `app` declares `d` and imports
+`d.inner.y`; the line is for `app`'s manifest):
+
+```
+error: main.mdk:1:0: import `d.inner.y` in main.mdk: ./../d/inner/y.mdk belongs to package `inner` (./../d/inner), not to `app`. Add `inner = "../d/inner"` under `[dependencies]` in ./medaka.toml.
+```
+
+When the package's name is no key (`my-app` is not one import segment, `let` is a
+reserved word, `2d` starts with a digit, and `list`, `map` and `core` are modules of the
+stdlib), the remedy leaves the key to the importer: the line with the name as its key
+would be refused by I3, and by `add`. The extent row `extent: a package whose name is no
+dependency key ...` runs each name; `my-app`, beside the entry:
+
+```
+error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. Declare it under a key of your choice: `<key> = "./inner"` under `[dependencies]` in ./medaka.toml, then write `import <key>.x`.
+```
+
+Declaring `myapp = "./inner"` and writing `import myapp.x` loads the program. A nested
+package that has the importer's own name is a different package, and says so, with the
+same remedy:
+
+```
+error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to a different package that is also named `app` (./inner), not to the one that imports it. Declare it under a key of your choice: `<key> = "./inner"` under `[dependencies]` in ./medaka.toml, then write `import <key>.x`.
+```
+
+The importer's own package, reached through a dependency on its parent (`outer/app/`
+declares `outer = ".."` and imports `outer.app.helper`), is the importer's own, and the
+remedy is the import that reaches it from there:
+
+```
+error: v2.mdk:1:0: import `outer.app.helper` in v2.mdk: ./../app/helper.mdk belongs to this package, `app` (./../app), which a dependency on its parent reaches. Write `import helper`.
+```
+
+A dependency directory without a `medaka.toml` is a package, named by its directory, and
+the fault names it so; its manifest does not exist yet, and the remedy creates it. With
+`app` declaring `d = "./vendor/d"`, `d/api.mdk` importing `inner.y`, and `vendor/d/inner/`
+a package (the extent row `extent: an importer in a dependency without a manifest ...`,
+run in `app/`):
+
+```
+error: ./vendor/d/api.mdk:1:0: import `inner.y` in ././vendor/d/api.mdk: ././vendor/d/inner/y.mdk belongs to package `inner` (././vendor/d/inner), not to `d` (././vendor/d). Create ././vendor/d/medaka.toml with `inner = "./inner"` under `[dependencies]`.
+```
+
+A `vendor/d/medaka.toml` holding `[dependencies]` and that line is enough: the manifest
+needs no `[package]` section, and the program loads.
+
+The remedy says "`d` declares it as `g`" only when the line in force for `g` is the
+importer's own. When the entry manifest replaces it (I2), the remedy says so and leaves
+the key to the importer: with `d` declaring `g = "./inner"` and `app` declaring
+`g = "../g2"` (the extent row `extent: a root override ...`, run in `app/`):
+
+```
+error: ../d/api.mdk:1:0: import `inner.y` in ./../d/api.mdk: ./../d/inner/y.mdk belongs to package `g` (./../d/inner), not to `d`. `d` declares it as `g`, but `app` overrides `g` to `../g2`. Declare it under a key of your choice: `<key> = "./inner"` under `[dependencies]` in ./../d/medaka.toml, then write `import <key>.y`.
+```
+
+A package in the package cache is a fetched, immutable copy, and no remedy names a path
+into the cache or a file in it as the one to edit. A package inside the fetched copy of
+a dependency `j5`, imported through `j5` (`import j5.inner.y`), is said to be "inside
+the fetched copy of `j5` and ... reached through `j5`", and the decision is left to the
+reader: depend on it from its own source, or use what `j5` offers. A fault in a fetched
+package's own file says that the package "is a fetched, immutable copy, so its manifest
+is not edited here", and names the line a commit of it would hold (``use a commit of it
+whose `[dependencies]` hold `inner = "./inner"` ``).
+
+Probe `pnestdeps` is the same fault, for `import sub.m` where `app/sub/` is a package
+that declares a dependency of its own. Probe `pnested` is the reverse direction:
+`outer/app/` declares `outer = ".."` and `outer/api.mdk` imports `app.apponly`, a file of
+the package that depends on `outer`; the fault is at `outer`'s import and the line to
+add goes in `outer`'s manifest.
+
+The root is the stdlib. A directory of the project that is a link to the stdlib is the
+stdlib, and `import std.list` through it would read the stdlib's `list` under a second
+spelling; it is refused, and the remedy is the stdlib's name (probe `pstdcross`, with
+`app/std` a link to the stdlib directory; the fixture holds no link, and its row writes one):
+
+```
+error: main.mdk:1:0: import `std.list` in main.mdk: ./std/list.mdk belongs to the stdlib, not to `app`. Write `import list`.
+```
+
+A nested package that nothing imports across is untouched. A file that is the entry of
+its own package loads that package's modules as that package's: probe `pnestentry`,
+`medaka run x.mdk` in `app/sub/` where `app/sub/` holds a manifest and `app/` does too,
+prints `SUB-helper`, the `helper` of `app/sub/`, and not `APP-helper`. The same holds
+for an entry inside a dependency directory that has no manifest (probe `pentryindep`:
+`app` declares `sub = "./sub"`, and `x.mdk` in `app/sub/` imports `helper` and `y`):
+`check`, `run` and `build` print `SUB-helper SUB-helper`, the directory's own `helper`,
+and `medaka test` of a `y_test.mdk` there passes.
+
 Every manifest fault of a load is reported, not the first; a fault at an import is
 reported where the import is written.
 
@@ -987,7 +1183,8 @@ reported where the import is written.
 A manifest fault (two roots, a shadowing name, a missing directory, and each fault
 of "Faults of a source") carries the diagnostic code `R-PACKAGE-MANIFEST` and is
 located at the manifest line in the message, with no source span in `check --json`. A fault at an import (a package
-without the module, an undeclared package, a bare package import) carries
+without the module, an undeclared package, a bare package import, a file of another
+package: I5) carries
 `R-MODULE-LOAD`, located at the import, which for an import in a dependency is
 that dependency's file. The note of a replaced requirement (I2) carries the warning
 code `W-PACKAGE-OVERRIDE`. All three are in `compiler/support/diag_codes.mdk`. The
@@ -1010,7 +1207,12 @@ of its first line, on the document whose load it failed.
   directory without one is accepted and its modules import normally (probe
   `pnomanifest`); it contributes no dependencies of its own. A manifest that has no
   `[package]` section is accepted too, and the package is then named by its
-  directory in messages.
+  directory in messages. A dependency directory that holds no manifest bounds a
+  package (I5) only in a load whose graph follows it: with `sub = "./sub"` declared,
+  `sub/` is a package root and an import cannot cross it; in a load that does not declare
+  it, `sub/` is a plain directory of the package above it. The extent of a file then
+  depends on the load, and requiring a manifest in every dependency (P1) would close
+  this. That requirement is open together with the key rule above.
 - **`[package] version` is not read** when a dependency is resolved. A dependency is
   a path or one commit; there are no version ranges, no solver and no lockfile.
 
@@ -1051,14 +1253,14 @@ reads through `stdlib/toml.mdk` and is imported by `profile_select.mdk` alone.
 
 | Reader | Reads |
 |---|---|
-| `compiler/driver/package_graph.mdk:103` `findManifestDir` | the existence of the file: the project root |
-| `compiler/driver/package_graph.mdk:148` `readDepLines`, `:188` `scanDeps` | `[dependencies]` |
-| `compiler/driver/package_graph.mdk:258` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`) |
-| `compiler/driver/package_graph.mdk:163` `readPackageName`, `:171` `packageNameOf` | `[package] name` |
+| `compiler/driver/package_graph.mdk:104` `findManifestDir` | the existence of the file: the project root |
+| `compiler/driver/package_graph.mdk:149` `readDepLines`, `:189` `scanDeps` | `[dependencies]` |
+| `compiler/driver/package_graph.mdk:270` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`) |
+| `compiler/driver/package_graph.mdk:164` `readPackageName`, `:172` `packageNameOf` | `[package] name` |
 | `compiler/driver/loader.mdk:311` `readForeignLibs`, `:282` `collectLibs` | `[foreign-libraries]` |
-| `compiler/driver/loader.mdk:1653` `manifestAllowsInternal`, `:1673` `scanAllowInternal` | `allow-internal` |
-| `compiler/driver/loader.mdk:1699` `manifestSiteRoot`, `:1708` `scanSiteRoot` | `site-root` |
-| `compiler/driver/loader.mdk:1732` `manifestLintInternal`, `:1741` `scanLintInternal` | `[lint] internal` |
+| `compiler/driver/loader.mdk:1681` `manifestAllowsInternal`, `:1701` `scanAllowInternal` | `allow-internal` |
+| `compiler/driver/loader.mdk:1727` `manifestSiteRoot`, `:1736` `scanSiteRoot` | `site-root` |
+| `compiler/driver/loader.mdk:1760` `manifestLintInternal`, `:1771` `scanLintInternal` | `[lint] internal` |
 | `compiler/driver/profile_select.mdk:25` `manifestProfileOf`, `compiler/support/manifest.mdk:86` `targetProfile`, `:113` `statesTargetSection` | `[target] profile` |
 | `compiler/support/manifest.mdk:32`, `:43`, `:54`, `:66` | accessors for `[package] name`, `version`, `entry` and `[workspace] members`; no caller outside their doctests |
 | `compiler/tools/test_cmd.mdk:613` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
@@ -1071,8 +1273,8 @@ walk (`compiler/tools/lint_walk.mdk:921`, `compiler/tools/gate_cmd.mdk:2506` and
 `compiler/driver/build_cmd.mdk:816` and `:836`, and the loader's `projectTrustedMods` and `stdlibOwnedMods`).
 
 Writers: `medaka add` edits one line of a manifest (`runAdd`,
-`compiler/tools/add_cmd.mdk:68`; the edit is `setDependencyLine`,
-`compiler/driver/package_graph.mdk:258`, which sits beside the scanner so that the
+`compiler/tools/add_cmd.mdk:104`; the edit is `setDependencyLine`,
+`compiler/driver/package_graph.mdk:270`, which sits beside the scanner so that the
 section it writes into is the one the scanner reads, and `readPackageName` reads the
 fetched package's name). The other writers produce a manifest and read none:
 `medaka new` (`compiler/tools/new_cmd.mdk:53`) and the scratch manifests of the native test

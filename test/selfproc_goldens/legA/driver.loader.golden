@@ -1,3 +1,4 @@
+addLineText : String -> ImportNotes -> String
 availableModuleIds : String -> <IO> List String
 availableModulesHint : String -> <IO> String
 availableModulesText : String -> <IO> String
@@ -5,6 +6,7 @@ canonRootFor : List String -> String -> <IO> Option String
 canonRootGo : List String -> String -> Option String -> <IO> Option String
 canonRoundTrips : PackageCtx -> String -> String -> <IO> Bool
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
+chooseKeyText : String -> ImportNotes -> String
 citedManifests : PackageError -> List String
 clearLoadedSourceRecords : Unit -> Unit
 collectLibs : String -> List String -> List (String, String)
@@ -24,6 +26,7 @@ entrySearchRoots : String -> <IO> List String
 entryUnder : String -> String -> Bool
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
 faultLine : List PackageError -> Option DepLine
+fetchedKey : Option String -> List (String, String) -> String -> <IO> Option String
 fileHome : MintScope -> String -> Option (ModuleHome, String)
 fileOfModuleId : String -> String -> String
 findImportLoc : String -> List Decl -> Option Loc
@@ -38,9 +41,12 @@ holdsOtherFile : String -> String -> String -> <IO> Bool
 homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
 importEdges : MintScope -> PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List ImportEdge
 importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
-importNotes : String -> String -> ImportTarget -> <IO> ImportNotes
+importNotes : Option String -> PackageGraph -> String -> String -> ImportTarget -> <IO> ImportNotes
 importSiteOf : String -> String -> Option (String, Loc)
 importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
+importerNotes : String -> <IO> ImportNotes
+importingPackageDir : PackageGraph -> String -> String -> <IO> String
+inFetchedCache : Option String -> String -> Bool
 inImporter : String -> String
 innerPackageOf : String -> Option (String, String) -> (String, String) -> Option (String, String)
 isGitLine : DepLine -> Bool
@@ -48,6 +54,7 @@ isImportSegment : String -> Bool
 isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
 joinSlash : List String -> String
+keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool
 lastOr : a -> List a -> a
 lineRef : DepLine -> String
 lineValueIsTrue : String -> Bool
@@ -94,14 +101,18 @@ noteLoadedHome : String -> String -> String -> Unit
 noteLoadedSource : String -> String -> Unit
 noteText : Option String -> String
 otherPackageHas : String -> String -> String -> String -> (String, String) -> <IO> Bool
+otherRemedy : Option String -> PackageGraph -> String -> String -> String -> String -> <IO> OtherRemedy
+otherRemedyText : String -> String -> ImportNotes -> OtherRemedy -> String
 otherRootHas : String -> String -> String -> String -> <IO> Bool
 outerOf : String -> Option String -> String -> Option String
+overriddenLine : PackageGraph -> String -> String -> <IO> Option (String, String, String)
 overrideNote : (DepLine, DepLine) -> <IO> OverrideNote
 overrideNotesOf : PackageGraph -> <IO> List OverrideNote
+ownText : ImportNotes -> String
 packageDirOf : String -> <IO> String
 packageErrorText : PackageNotes -> PackageError -> String
 packageFaultsOf : String -> List String -> <IO> Option LoadError
-packageImportFault : String -> String -> String -> ImportTarget -> <IO> LoadError
+packageImportFault : Option String -> PackageGraph -> String -> String -> String -> ImportTarget -> <IO> LoadError
 packageNameIn : String -> <IO> String
 packageNotes : String -> List PackageError -> <IO> PackageNotes
 packageOf : PackageNotes -> DepLine -> String

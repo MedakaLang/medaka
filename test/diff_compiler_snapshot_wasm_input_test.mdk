@@ -54,7 +54,7 @@ apiWitnessSource = join "\n" [
 typedApiCheck : Unit -> <IO, Exec, FileWrite> Expectation
 typedApiCheck () = withScratchDir (dir => match runVerb "sh" [
   "-c",
-  "root=$(cd \"$1\" && pwd -P) || exit 1; for d in backend frontend types ir support driver eval tools; do ln -s \"$root/compiler/$d\" \"$2/$d\" || exit 1; done; cp \"$root/compiler/medaka.toml\" \"$2/medaka.toml\"",
+  "root=$(cd \"$1\" && pwd -P) || exit 1; for d in backend frontend types ir support driver eval tools; do cp -R \"$root/compiler/$d\" \"$2/$d\" || exit 1; done; cp \"$root/compiler/medaka.toml\" \"$2/medaka.toml\"",
   "sh",
   medakaRoot (),
   dir,

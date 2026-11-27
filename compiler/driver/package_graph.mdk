@@ -33,9 +33,11 @@
 -- the decision is a function of what was read and not of the order it was read
 -- in.  Faults are returned as data; the loader words them.
 
-import list.{insertAt, last}
+import list.{insertAt, last, take}
 import support.char.{isControlChar, isHexDigit, isSpace}
-import support.path.{baseOf, cacheRootOf, canonicalOrSelf, dirOf}
+import support.path.{
+  baseOf, cacheRootOf, canonicalOrSelf, dirOf, relativeBetween
+}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -887,19 +889,27 @@ readPackages cachePkg rootDir stdlib pending0 seen0 = go pending0 seen0
       if omHasKey c seen then
         go rest seen
       else
-        let lines =
-          map (lineFact cachePkg dir rootDir stdlib) (readDepLines dir)
+        let deps = readDepLines dir
+        let roots = canonicalSet (map (l => l.dlRoot) deps ++ toList stdlib)
+        let lines = map (lineFact cachePkg dir rootDir stdlib roots) deps
         go (lineTargets lines ++ rest) (omInsert c lines seen)
 
+-- The canonical spellings of [dirs], as a set.
+canonicalSet : List String -> <IO> OrdMap Unit
+canonicalSet dirs = omFromNames (map canonicalOrSelf dirs) omEmpty
+
+-- [roots] are the canonical package roots a top-level directory of the
+-- declaring package may be (`shadowedBy`).
 lineFact : Option String ->
   String ->
   String ->
   Option String ->
+  OrdMap Unit ->
   DepLine ->
   <IO> LineFact
-lineFact cachePkg dir rootDir stdlib l =
+lineFact cachePkg dir rootDir stdlib roots l =
   let shadows =
-    if guessesName l then None else shadowedBy dir rootDir stdlib l.dlName
+    if guessesName l then None else shadowedBy roots dir rootDir stdlib l.dlName
   match (l.dlSource, cachePkg)
     (BadSource _, _) => unplaced l shadows
     (GitSource _ _, None) => unplaced l shadows
@@ -970,10 +980,19 @@ lineTargets (lf :: rest) =
 
 -- The top-level module or directory named [name] in the declaring package's
 -- directory [dir], else in the root package's directory [rootDir], else in the
--- stdlib.
-shadowedBy : String -> String -> Option String -> String -> <IO> Option Shadowed
-shadowedBy dir rootDir stdlib name =
+-- stdlib.  A directory of the declaring or the root package that is a package
+-- root (`packageRootAt` over [roots]) is another package, not one of theirs,
+-- so an import cannot reach it by its name and it shadows nothing.
+export
+shadowedBy : OrdMap Unit ->
+  String ->
+  String ->
+  Option String ->
+  String ->
+  <IO> Option Shadowed
+shadowedBy roots dir rootDir stdlib name =
   firstEntry
+    roots
     name
     ([(DeclaringPackage, dir), (RootPackage, rootDir)]
       ++ map (s => (StdlibPackage, s)) (toList stdlib))
@@ -982,36 +1001,63 @@ shadowedBy dir rootDir stdlib name =
 -- entry [name]; a directory of "" has none.  A `match` and not `orElse`: each
 -- later directory is read from the disk only when the earlier ones have no
 -- such entry, and `orElse` would read them all.
-firstEntry : String -> List (ShadowOwner, String) -> <IO> Option Shadowed
-firstEntry _ [] = None
-firstEntry name ((owner, dir) :: rest) =
-  let found = if dir == "" then None else topLevelEntry owner dir name
-  match found
-    Some p => Some p
-    None => firstEntry name rest
+firstEntry : OrdMap Unit ->
+  String ->
+  List (ShadowOwner, String) ->
+  <IO> Option Shadowed
+firstEntry roots name owners = go owners
+  where
+    go [] = None
+    go ((owner, dir) :: rest) =
+      let found = if dir == "" then None else topLevelEntry roots owner dir name
+      match found
+        Some p => Some p
+        None => go rest
 
-topLevelEntry : ShadowOwner -> String -> String -> <IO> Option Shadowed
-topLevelEntry owner dir name =
+topLevelEntry : OrdMap Unit ->
+  ShadowOwner ->
+  String ->
+  String ->
+  <IO> Option Shadowed
+topLevelEntry roots owner dir name =
   let file = "\{dir}/\{name}.mdk"
   let sub = "\{dir}/\{name}"
   if fileExists file then
     Some Shadowed { shOwner = owner, shKind = ShadowModule, shPath = file }
   else match listDir sub
     Ok _ =>
-      Some Shadowed { shOwner = owner, shKind = ShadowDirectory, shPath = sub }
+      if owner /= StdlibPackage
+        && packageRootAt roots sub (canonicalOrSelf sub) then
+        None
+      else
+        Some Shadowed {
+          shOwner = owner,
+          shKind = ShadowDirectory,
+          shPath = sub,
+        }
     Err _ => None
+
+-- Whether the directory [dir], canonically [c], is a package root: one of the
+-- canonical [roots] a load names (a dependency's root, the stdlib's), or a
+-- directory holding a `medaka.toml`.
+packageRootAt : OrdMap Unit -> String -> String -> <IO> Bool
+packageRootAt roots dir c = omHasKey c roots || fileExists (manifestPath dir)
 
 -- ── the graph ────────────────────────────────────────────────────────────────
 
 -- The packages of one load.  `pgEntryCanon` is the set of the entry package's
 -- canonical roots; `pgPackages` maps each other package's canonical directory to
 -- its declared names; `pgCanon` the canonical spelling of every root the graph
--- hands out.
+-- hands out; `pgPackageRoots` the canonical roots of every package of the load
+-- but the entry's: each dependency's and the stdlib's; `pgRootCanon` the
+-- canonical directory of the root package.
 export data PackageGraph = PackageGraph {
   pgRoots : List String,
+  pgRootCanon : String,
   pgStdlib : Option String,
   pgStdlibCanon : Option String,
   pgEntryCanon : OrdMap Unit,
+  pgPackageRoots : OrdMap Unit,
   pgEntryNames : OrdMap String,
   pgPackages : OrdMap (OrdMap String),
   pgCanon : OrdMap String,
@@ -1229,11 +1275,14 @@ graphOf facts choice order =
   let others = filter (/= facts.fRootCanon) order
   let effective =
     flatMap (c => map (effectiveLine facts choice c) (linesOf facts c)) order
+  let stdlibCanon =
+    map (s => optionOr s (omLookup s facts.fCanon)) facts.fStdlib
   PackageGraph {
     pgRoots = facts.fRoots,
+    pgRootCanon = facts.fRootCanon,
     pgStdlib = facts.fStdlib,
-    pgStdlibCanon =
-      map (s => optionOr s (omLookup s facts.fCanon)) facts.fStdlib,
+    pgStdlibCanon = stdlibCanon,
+    pgPackageRoots = omFromNames (others ++ toList stdlibCanon) omEmpty,
     pgEntryCanon =
       omFromNames
         (map
@@ -1301,6 +1350,12 @@ export
 rootName : PackageGraph -> String -> Option String
 rootName g root = omLookup (canonOf g root) g.pgRootNames
 
+-- The canonical directory of the root package, whose top-level names an import
+-- of any package of the load may mean (`shadowedBy`).
+export
+rootPackageDir : PackageGraph -> String
+rootPackageDir g = g.pgRootCanon
+
 -- The requirements the entry manifest replaced: each package's line, then the
 -- entry manifest's line that holds instead.
 export
@@ -1323,11 +1378,18 @@ canonOf g root = optionOr root (omLookup root g.pgCanon)
 
 -- What one package's modules may import: its search roots, the stdlib last,
 -- and its declared names, each to its directory.  `pcDeclarers` names, for
--- each dependency name of the load, a line that declares it.
+-- each dependency name of the load, a line that declares it.  `pcEntry` holds
+-- the canonical roots of the entry's package and `pcBounds` those of the
+-- load's other packages, which bound every package's files (`boundaryBelow`).
+-- `pcCanon` maps a root as the load spells it to its canonical directory, so
+-- that judging an import canonicalizes the file and not its root again.
 export data PackageCtx = PackageCtx {
   pcRoots : List String,
   pcNames : OrdMap String,
   pcDeclarers : OrdMap DepLine,
+  pcEntry : OrdMap Unit,
+  pcBounds : OrdMap Unit,
+  pcCanon : OrdMap String,
 }
 
 -- The context of the package that owns [root], the root a module was found
@@ -1345,6 +1407,9 @@ contextOf g root =
     pcRoots = g.pgRoots,
     pcNames = g.pgEntryNames,
     pcDeclarers = g.pgDeclarers,
+    pcEntry = g.pgEntryCanon,
+    pcBounds = g.pgPackageRoots,
+    pcCanon = g.pgCanon,
   }
   if omHasKey c g.pgEntryCanon then
     { entryCtx | pcRoots = ownRootFirst root g.pgRoots }
@@ -1360,6 +1425,15 @@ contextOf g root =
     }
     None => entryCtx
 
+-- The names [ctx]'s package declares, each with the directory its effective
+-- line names.
+export
+declaredNamesOf : PackageCtx -> List (String, String)
+declaredNamesOf ctx =
+  map
+    (name => (name, optionOr "" (omLookup name ctx.pcNames)))
+    (omKeys ctx.pcNames)
+
 -- [root] ahead of [roots], unless it already leads them.  Its later place in
 -- [roots] is kept, because a module id is measured from the last root that
 -- contains the file.
@@ -1367,51 +1441,166 @@ ownRootFirst : String -> List String -> List String
 ownRootFirst root [] = [root]
 ownRootFirst root (r :: rs) = if r == root then r :: rs else root :: r :: rs
 
--- The context of one project's own declared list [deps] over [roots].
+-- The context of one project's own declared list [deps] over [roots]: the
+-- roots but the last are the project's, the last is the stdlib.
 export
-declaredContext : List (String, String) -> List String -> PackageCtx
+declaredContext : List (String, String) -> List String -> <IO> PackageCtx
 declaredContext deps roots = PackageCtx {
   pcRoots = roots,
   pcNames = omFromFirst deps,
   pcDeclarers = omEmpty,
+  pcEntry = canonicalSet (entryRoots roots),
+  pcBounds = canonicalSet (map snd deps ++ toList (lastRoot roots)),
+  pcCanon =
+    omFromPairs
+      (map (r => (r, canonicalOrSelf r)) (map snd deps ++ roots))
+      omEmpty,
 }
 
 -- What an import resolved to: a file and the root it was found under; a
 -- declared package that has no such module (its name and directory); a name
 -- that another package of the load declares and the importing package does
--- not (that package's line); nothing at all.
+-- not (that package's line); a file of another package, whose root lies
+-- between the root the import was spelled under and the file, or above the
+-- file's real path (the file and that package's root, both as that root
+-- spells them); nothing at all.
 public export data ImportTarget =
   | Found String String
   | NotInPackage String String
   | Undeclared DepLine
+  | OtherPackage String String
   | NotFound
   deriving (Eq, Debug)
 
 -- Resolve the import [modId] from [ctx].  A first segment that the package
--- declares resolves inside that package or not at all.
+-- declares resolves inside that package or not at all.  Otherwise the first
+-- root holding the file decides: a file that belongs to another package
+-- there is that package's, and no later root is tried.
 export
 resolveImport : PackageCtx -> String -> <IO> ImportTarget
 resolveImport ctx modId = match Str.split "." modId
   [] => NotFound
-  seg0 :: rest => match omLookup seg0 ctx.pcNames
-    Some root => inPackage seg0 root rest
-    None => match firstUnder ctx.pcRoots modId
+  segs@(seg0 :: rest) => match omLookup seg0 ctx.pcNames
+    Some root => inPackage ctx seg0 root rest
+    None => match firstUnder ctx ctx.pcRoots segs
       Some found => found
       None => match omLookup seg0 ctx.pcDeclarers
         Some l => Undeclared l
         None => NotFound
 
-inPackage : String -> String -> List String -> <IO> ImportTarget
-inPackage name root [] = NotInPackage name root
-inPackage name root segs =
+inPackage : PackageCtx -> String -> String -> List String -> <IO> ImportTarget
+inPackage _ name root [] = NotInPackage name root
+inPackage ctx name root segs =
   let path = modulePath root segs
-  if fileExists path then Found path root else NotInPackage name root
+  if fileExists path then
+    reachedUnder ctx root segs path
+  else
+    NotInPackage name root
 
-firstUnder : List String -> String -> <IO> Option ImportTarget
-firstUnder [] _ = None
-firstUnder (r :: rs) modId =
-  let path = modulePath r (Str.split "." modId)
-  if fileExists path then Some (Found path r) else firstUnder rs modId
+firstUnder : PackageCtx ->
+  List String ->
+  List String ->
+  <IO> Option ImportTarget
+firstUnder ctx roots segs = go roots
+  where
+    go [] = None
+    go (r :: rs) =
+      let path = modulePath r segs
+      if fileExists path then Some (reachedUnder ctx r segs path) else go rs
+
+-- The file [path], which [segs] spell below [root]: found there, unless it
+-- belongs to another package by its spelling or by its real path.
+reachedUnder : PackageCtx ->
+  String ->
+  List String ->
+  String ->
+  <IO> ImportTarget
+reachedUnder ctx root segs path = match boundaryBelow ctx root segs
+  Some boundary => OtherPackage path boundary
+  None => match linkedPackage ctx root segs path
+    Some (file, boundary) => OtherPackage file boundary
+    None => Found path root
+
+-- The file [path] and the root of its package, both as [root] spells them,
+-- when the real path of [path] lies in a package other than [root]'s: a link
+-- on the way, the file itself included, can lead into another package's
+-- directory.  A real path that is the spelling below [root]'s real path has
+-- no link on the way, so the spelling alone decides; that costs one
+-- `canonicalOrSelf` call (the root's is in the context) and no walk.  A real
+-- path under no package root is judged by its spelling too.
+linkedPackage : PackageCtx ->
+  String ->
+  List String ->
+  String ->
+  <IO> Option (String, String)
+linkedPackage ctx root segs path =
+  let cRoot = canonicalRoot ctx root
+  let cPath = canonicalOrSelf path
+  if cPath == modulePath cRoot segs then
+    None
+  else do
+    pkg <- packageAbove ctx (dirOf cPath)
+    if samePackage ctx pkg (packageAbove ctx cRoot) then
+      None
+    else
+      let written = spelledFrom ctx root cRoot pkg
+      let below = optionOr cPath (Str.stripPrefix "\{pkg}/" cPath)
+      Some ("\{written}/\{below}", written)
+
+-- The nearest package root at or above the canonical directory [dir]: a root
+-- of the entry's package, or a package root (`packageRootAt`).
+packageAbove : PackageCtx -> String -> <IO> Option String
+packageAbove ctx dir =
+  if dir == "" || dir == "/" || dir == "." then
+    None
+  else if omHasKey dir ctx.pcEntry || packageRootAt ctx.pcBounds dir dir then
+    Some dir
+  else
+    packageAbove ctx (dirOf dir)
+
+-- Whether the package root [pkg] and [own] are one package; the roots of the
+-- entry's package are one.
+samePackage : PackageCtx -> String -> Option String -> Bool
+samePackage _ _ None = False
+samePackage ctx pkg (Some own) =
+  pkg == own || omHasKey pkg ctx.pcEntry && omHasKey own ctx.pcEntry
+
+-- The canonical directory [c] as a load spells it: a root of [ctx] that
+-- names it, else its way from [root], whose real path is [cRoot].
+spelledFrom : PackageCtx -> String -> String -> String -> <IO> String
+spelledFrom ctx root cRoot c =
+  match find (r => canonicalOrSelf r == c) ctx.pcRoots
+    Some r => r
+    None =>
+      let way = relativeBetween cRoot c
+      "\{root}/\{optionOr way (Str.stripPrefix "./" way)}"
+
+-- The innermost package root strictly between [root] and the file [segs]
+-- spell below it, as [root] spells it: a directory on the way, the file's own
+-- included, that is a package root (`packageRootAt`).  The roots of the
+-- entry's package are one package, so one of them that is a package root
+-- bounds only a search from a root outside it.  A file at a root's top level
+-- stats nothing.
+boundaryBelow : PackageCtx -> String -> List String -> <IO> Option String
+boundaryBelow ctx root segs = go root (take (length segs - 1) segs) None
+  where
+    go _ [] innermost = innermost
+    go dir (seg :: rest) innermost =
+      let sub = "\{dir}/\{seg}"
+      let c = canonicalOrSelf sub
+      let bounds =
+        packageRootAt ctx.pcBounds sub c
+          && not
+            (omHasKey c ctx.pcEntry
+              && omHasKey (canonicalRoot ctx root) ctx.pcEntry)
+      go sub rest (if bounds then Some sub else innermost)
+
+-- The canonical directory of [root]: the context's own record of it, else its
+-- real path.
+canonicalRoot : PackageCtx -> String -> <IO> String
+canonicalRoot ctx root = match omLookup root ctx.pcCanon
+  Some c => c
+  None => canonicalOrSelf root
 
 modulePath : String -> List String -> String
 modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
