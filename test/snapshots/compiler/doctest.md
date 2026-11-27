@@ -1,5 +1,5 @@
 # META
-source_lines=560
+source_lines=561
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -310,7 +310,8 @@ blockWithFences c = (clLine c, "--") :: expandBlock c ++ [(clLine c, "--")]
 -- An example with an expected line is rendered through the user-facing `debug`
 -- (so the comparison is against the language's own Debug contract, matching
 -- ppValue (VString s) = s); a smoke example stays raw.  Either way the binding
--- is a unit function, `__dt_i__ () = rhs`, and every engine calls it.
+-- is a unit function, written `__dt_i__ () = rhs` and renamed to `synthBinderName i`
+-- once parsed, and every engine calls it under the renamed binder.
 
 synthName : Int -> String
 synthName i = "__dt_" ++ intToString i ++ "__"

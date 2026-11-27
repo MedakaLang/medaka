@@ -318,7 +318,7 @@ Every door that reaches the typechecker, with the function that runs resolve for
 |---|---|---|
 | the test engines' emitter child | `runEmitAsked`, `entries/entry_support.mdk` | none in the child (`ResolvedByGate`); the parent resolves: the module source by the gate, the examples by the doctest fold below |
 | `test`, exempt modules | `singleFileGateParts` (`resolveProgramG2`) and `exemptResolveGate` (`resolveModulesErrorsByFile`), `tools/test_cmd.mdk` | resolving (`exemptGateFail` refuses on resolve's errors) |
-| `test`, the doctest phase | `examplesResolved`, `singleExamplesResolved`, `tools/test_cmd.mdk`; synth bindings by `resolveSynthDecls`, `tools/doctest.mdk` | resolving; `runChosen` runs only the examples these resolved |
+| `test`, the doctest phase | `examplesResolved`, `singleExamplesResolved`, `tools/test_cmd.mdk`; synth bindings by `buildSynthDecls`, `tools/doctest.mdk` | resolving; `runChosen` runs only the examples these resolved |
 | LSP hover and completion | `projectEntryAnalysisOr`, `driver/diagnostics.mdk` | none on its drive (`checkModulesPartialK`); a kept analysis it reuses was resolved by the publish that kept it |
 | the playground | `queryResult`, `entries/playground_main.mdk` | none; the analyze before it resolved its own buffer |
 | `interface write` | `elaborateCore`, `tools/interface_cmd.mdk` | none |
