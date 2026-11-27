@@ -382,12 +382,6 @@ keyed n =
 lastIsTwo : Int -> Json
 lastIsTwo n = JArray (arrayMakeWith n (i => JInt (if i == n - 1 then 2 else 1)))
 
--- `expectEqual` renders both sides, and rendering `Ok` around a wide value
--- recurses once per character under `medaka run`, so the value is compared
--- on its own.
-readsAs : Json -> Result String Json -> Expectation
-readsAs want = expectOkThen (j => expectEqual want j)
-
 rowCount : List a -> Int
 rowCount rows = arrayLength (arrayFromList rows)
 
@@ -484,14 +478,14 @@ test "stringify writes an array of 30000 elements and parse reads it back" =
   let text = stringify (ones 30000)
   expectAll [
     expectEqual 60001 (stringLength text),
-    readsAs (ones 30000) (parse text),
+    expectEqual (Ok (ones 30000)) (parse text),
   ]
 
 test "stringify writes an object of 4000 members and parse reads it back" =
   let text = stringify (keyed 4000)
   expectAll [
     expectEqualText "{\"k0\":0,\"k1\":1" (stringSlice 0 14 text),
-    readsAs (keyed 4000) (parse text),
+    expectEqual (Ok (keyed 4000)) (parse text),
   ]
 
 test "stringify writes a string of 30000 characters" = expectAll [
@@ -506,11 +500,11 @@ test "pretty writes an array of 30000 elements and parse reads it back" =
   let text = pretty 2 (ones 30000)
   expectAll [
     expectEqual 150002 (stringLength text),
-    readsAs (ones 30000) (parse text),
+    expectEqual (Ok (ones 30000)) (parse text),
   ]
 
 test "pretty writes an object of 4000 members and parse reads it back" =
-  readsAs (keyed 4000) (parse (pretty 2 (keyed 4000)))
+  expectEqual (Ok (keyed 4000)) (parse (pretty 2 (keyed 4000)))
 
 test "stringifyLines writes 30000 values and parseLines reads them back" =
   let text = stringifyLines (replicate 30000 (JInt 1))

@@ -1,5 +1,5 @@
 # META
-source_lines=2615
+source_lines=2633
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -701,20 +701,38 @@ derivedArgNeedsParens s =
     else
       c == '-' || derivedHasTopLevelSpace chars 0 (stringLength s) 0
 
+-- The scan is quote-blind (a bracket inside a string literal counts). It runs
+-- one direct loop per 256-character chunk under a halving split, so the
+-- interpreter's frame depth is logarithmic in the rendering's length rather
+-- than one frame per character; the split returns the depth at its end so the
+-- right half resumes where the left stopped.
 derivedHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Bool
 derivedHasTopLevelSpace chars i n depth =
+  fst (derivedSpaceSplit chars i n depth)
+
+derivedSpaceSplit : Array Char -> Int -> Int -> Int -> (Bool, Int)
+derivedSpaceSplit chars i n depth =
+  if n - i <= 256 then
+    derivedSpaceRun chars i n depth
+  else
+    let mid = i + (n - i) / 2
+    let left = derivedSpaceSplit chars i mid depth
+    if fst left then left else derivedSpaceSplit chars mid n (snd left)
+
+derivedSpaceRun : Array Char -> Int -> Int -> Int -> (Bool, Int)
+derivedSpaceRun chars i n depth =
   if i >= n then
-    False
+    (False, depth)
   else
     let c = arrayGetUnsafe i chars
     if c == ' ' && depth == 0 then
-      True
+      (True, depth)
     else if c == '(' || c == '[' || c == '{' then
-      derivedHasTopLevelSpace chars (i + 1) n (depth + 1)
+      derivedSpaceRun chars (i + 1) n (depth + 1)
     else if c == ')' || c == ']' || c == '}' then
-      derivedHasTopLevelSpace chars (i + 1) n (depth - 1)
+      derivedSpaceRun chars (i + 1) n (depth - 1)
     else
-      derivedHasTopLevelSpace chars (i + 1) n depth
+      derivedSpaceRun chars (i + 1) n depth
 
 -- # Hashing
 
@@ -2692,6 +2710,10 @@ arrFoldGo : (a -> b -> <c> a) -> Array b -> Int -> Int -> a -> <c> a
 arrFoldRightGo : (a -> b -> <c> b) -> Array a -> Int -> b -> <c> b
 displayListItems : Display a => List a -> List String
 displayArrayItems : Display a => Array a -> Int -> Int -> List String -> List String
+fst : (a, b) -> a
+derivedSpaceRun : Array Char -> Int -> Int -> Int -> (Bool, Int)
+snd : (a, b) -> b
+derivedSpaceSplit : Array Char -> Int -> Int -> Int -> (Bool, Int)
 derivedHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Bool
 derivedArgNeedsParens : String -> Bool
 derivedShowWrap : String -> String
@@ -2766,8 +2788,6 @@ resultOrPanic : Display a => String -> Result a b -> b
 bestEffort : String -> Result a b -> Unit
 result : (a -> <b> c) -> (d -> <b> c) -> Result a d -> <b> c
 mapErr : (a -> b) -> Result a c -> Result b c
-fst : (a, b) -> a
-snd : (a, b) -> b
 const : a -> b -> a
 flip : (a -> b -> <c> d) -> b -> a -> <c> d
 on : (a -> a -> <b> c) -> (d -> a) -> d -> d -> <b> c
