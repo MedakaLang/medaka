@@ -468,16 +468,14 @@ test "Bounded Ordering limits" = expectAll [
 
 -- # Semigroup and Monoid on Option
 
--- The props call `append` rather than `++`: `medaka test` runs a prop untyped,
--- and the interpreter's untyped `++` rejects `Some` and `None`.
 prop "Option append is associative" (a : Option (List Int)) (b : Option (List Int)) (c : Option (List Int)) =
-  eq (append (append a b) c) (append a (append b c))
+  a ++ b ++ c == a ++ (b ++ c)
 
 prop "None is the left identity of Option append" (a : Option (List Int)) =
-  eq (append (empty : Option (List Int)) a) a
+  (empty : Option (List Int)) ++ a == a
 
 prop "None is the right identity of Option append" (a : Option (List Int)) =
-  eq (append a (empty : Option (List Int))) a
+  a ++ (empty : Option (List Int)) == a
 
 test "Option append lifts the payload append and skips None" = expectAll [
   expectEqual (Some [1, 2]) (Some [1] ++ None ++ Some [2]),
