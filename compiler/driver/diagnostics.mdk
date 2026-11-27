@@ -1588,6 +1588,17 @@ analyzeProjectKeyed : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
   <IO | e> (Option ((TcReport, DriveOutputs), GraphId), List (String, List Diag))
 analyzeProjectKeyed exportsFor query =
+  let (keyed, _, diags) = analyzeProjectResolved exportsFor query
+  (keyed, diags)
+
+-- `analyzeProjectKeyed` handing back too the graph as its resolve read it: the
+-- one tree the check drive ran over, `None` when the load failed or resolve
+-- rejected the program.
+export
+analyzeProjectResolved : (List String -> <e> List (String, List String)) ->
+  ProjectQuery ->
+  <IO | e> (Option ((TcReport, DriveOutputs), GraphId), Option ResolvedProgram, List (String, List Diag))
+analyzeProjectResolved exportsFor query =
   let load = query.pqLoad
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
@@ -1615,18 +1626,19 @@ analyzeProjectKeyedSources exportsFor query =
       wread
       load.plEntry
       load.plRoots
-  let (keyed, diags) = projectKeyedFromLoad exportsFor query staleRef loaded
+  let (keyed, _, diags) = projectKeyedFromLoad exportsFor query staleRef loaded
   (keyed, diags, sources)
 
 projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
   Ref (List (String, Diag)) ->
   Result LoadError (List (String, String, List Decl), List OverrideNote) ->
-  <IO | e> (Option ((TcReport, DriveOutputs), GraphId), List (String, List Diag))
+  <IO | e> (Option ((TcReport, DriveOutputs), GraphId), Option ResolvedProgram, List (String, List Diag))
 -- Dependency errors keep the destination file and the exact located parser error.
 projectKeyedFromLoad _exportsFor _query staleRef (Err (LoadParseFailed mpath _ pe)) =
-  (None, appendStale staleRef [(mpath, [parseErrDiag mpath pe])])
+  (None, None, appendStale staleRef [(mpath, [parseErrDiag mpath pe])])
 projectKeyedFromLoad _exportsFor query staleRef (Err (LoadMsg e)) = (
+  None,
   None,
   appendStale staleRef [
     (query.pqLoad.plEntry, [mkDiag SevError RModuleLoad e None]),
@@ -1634,6 +1646,7 @@ projectKeyedFromLoad _exportsFor query staleRef (Err (LoadMsg e)) = (
 )
 -- A located cycle or test-module import belongs to the importing module.
 projectKeyedFromLoad _exportsFor query staleRef (Err le) = (
+  None,
   None,
   appendStale staleRef (match loadErrorSite query.pqLoad.plEntry le
     Some (code, e, file, _, loc) => [(file, [mkDiag SevError code e loc])]
@@ -1646,7 +1659,9 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let front =
     frontEnd
       exportsFor
-      (d => unkept (checkReportOf RecordSteps chainKey d))
+      (d =>
+        let (r, o) = checkReportOf RecordSteps chainKey d
+        (d.fdResolved, r, o))
       FrontInput {
         fiInputs = { driveInputsFor !selectedProfile False [] |
           diSibling = siblingPairsOf roots mods,
@@ -1660,6 +1675,7 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
       }
   (
     Some ((front.foReport, front.foOutputs), graphIdOf mods),
+    front.foDriven,
     appendStale staleRef (withOverrideNotes notes front.foDiags),
   )
 
