@@ -6,14 +6,14 @@
 import support.diag_codes.{DiagCode(..)}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
-  expectNotEqual, expectSatisfies, expectTrue, fail, labelFail
+  expectNone, expectNotEqual, expectSatisfies, expectTrue, fail, labelFail
 }
 import frontend.ast.{Loc(..)}
 import frontend.ast.{BinderId(..)}
-import list.{take, zip}
+import list.{zip}
 import string as S
 import support.sexp_value.{SExp(..), SexpError(..), parseSExp, renderSExp}
-import support.util.{joinNl}
+import support.util.{joinNl, initList}
 import types.framed_test_support.{withDigestOf}
 import types.interface_frame.{InterfaceFault(..), sha256Hex}
 import types.module_interface_test.{
@@ -144,11 +144,6 @@ readFor : ModuleInterface ->
   Result InterfaceFault (Int, ModuleInterface)
 readFor mi = readOne (keyDifference (fileKeyOf mi.miKey.mkModule)) mi.miKey
 
--- Whether a reader refused.
-refused : Result InterfaceFault a -> String
-refused (Ok _) = "accepted"
-refused (Err _) = "refused"
-
 emptyView : PublishedInvocationView
 emptyView = PublishedInvocationView [] [] []
 
@@ -212,7 +207,7 @@ roundTripRows mi seed = match readAny mi.miKey (fileOf mi)
       labelFail
         "the invocation view reads back empty"
         (expectEqual (0, 0, 0) (viewShape back.miInvocationView)),
-      labelFail "no trees" (expectTrue (isNone back.miTrees)),
+      labelFail "no trees" (expectNone (map (_ => ()) back.miTrees)),
     ]
 
 -- Everything a binder row holds, as a comparable tuple.
@@ -554,8 +549,7 @@ test "a reader refuses every file that is not whole and true" =
         "a truncated list",
         expectEqual
           "malformed file/0/section.2: module-interface: expected 20 field(s)"
-          (verdict
-            (readFor mi (withFields (fs => take (length fs - 1) fs) good))),
+          (verdict (readFor mi (withFields initList good))),
       ),
       (
         "a list with a field more than the format holds",
@@ -579,6 +573,20 @@ test "a reader refuses every file that is not whole and true" =
               (S.replace "(high \{intToString writerHigh}) " "" good))),
       ),
     ]
+
+-- Why a reader refuses [good] cut to its first [cut] bytes, or lengthened to
+-- that many: the header line comes first, then the index line, then the sections
+-- the index sizes, whatever count of their bytes the file holds.
+tornFault : String -> Int -> String
+tornFault good cut =
+  let headerEnd = optionOr 0 (S.indexOf "\n" good) + 1
+  let indexEnd = headerEnd + S.length (indexText good)
+  if cut < headerEnd then
+    "malformed file: no header line"
+  else if cut < indexEnd then
+    "malformed file: no index line"
+  else
+    "malformed file: the index lists \{S.length (sectionsText good)} byte(s) of sections, the file holds \{cut - indexEnd}"
 
 -- A file cut at any byte is refused, never read as a shorter file.
 test "a torn file is refused at every cut" = match recorded ()
@@ -604,7 +612,9 @@ test "a torn file is refused at every cut" = match recorded ()
       (map
         (cut => (
           "cut at byte \{intToString cut} of \{intToString n}",
-          expectEqual "refused" (refused (readFor mi (S.take cut good))),
+          expectEqual
+            (tornFault good cut)
+            (verdict (readFor mi (S.take cut good))),
         ))
         cuts)
 
@@ -720,32 +730,37 @@ withCodeText mi text =
   let good = fileOf (withExtras mi)
   withSectionText good (S.replace "T-TYPE-MISMATCH" text (sectionsText good))
 
--- The class of a reader's answer: accepted, or refused as a malformed file.
-verdictClass : Result InterfaceFault a -> String
-verdictClass (Ok _) = "ok"
-verdictClass (Err (Malformed _)) = "malformed"
-verdictClass (Err _) = "other"
+-- What a reader says of a diagnostic whose code text is [code].
+notLive : String -> String
+notLive code =
+  "malformed file/0/section.2/module-interface.20/0/1/tcdiag.1: \{code}: not a live diagnostic code"
 
 test "a reader accepts a live diagnostic code and refuses any other text" =
   match recorded ()
     None => fail "no interface recorded"
     Some (mi, _) =>
-      let classOf text = verdictClass (readAny mi.miKey (withCodeText mi text))
+      let read text = verdict (readAny mi.miKey (withCodeText mi text))
       expectEach [
-        ("a live code", expectEqual "ok" (classOf "T-TYPE-MISMATCH")),
-        ("an unknown code", expectEqual "malformed" (classOf "T-NO-SUCH-CODE")),
-        ("a retired code", expectEqual "malformed" (classOf "T-UNSUPPORTED")),
+        ("a live code", expectEqual "ok" (read "T-TYPE-MISMATCH")),
+        (
+          "an unknown code",
+          expectEqual (notLive "T-NO-SUCH-CODE") (read "T-NO-SUCH-CODE"),
+        ),
+        (
+          "a retired code",
+          expectEqual (notLive "T-UNSUPPORTED") (read "T-UNSUPPORTED"),
+        ),
         (
           "a runtime code",
-          expectEqual "malformed" (classOf "E-DISPATCH-NO-IMPL"),
+          expectEqual (notLive "E-DISPATCH-NO-IMPL") (read "E-DISPATCH-NO-IMPL"),
         ),
         (
           "a lint rule id",
-          expectEqual "malformed" (classOf "rule-unused-import"),
+          expectEqual (notLive "rule-unused-import") (read "rule-unused-import"),
         ),
         (
           "a wrong-case code",
-          expectEqual "malformed" (classOf "t-type-mismatch"),
+          expectEqual (notLive "t-type-mismatch") (read "t-type-mismatch"),
         ),
       ]
 
@@ -900,15 +915,6 @@ test "a chosen section whose digest lies is refused, one that is not chosen is n
         ),
       ]
 
--- The served reader's answer for the first section's join, as refused or not.
-refusedPick : ModuleInterface -> String -> String
-refusedPick mi text =
-  refused
-    (decodeModuleSectionGated noGate (holding (joinOf "Clock")) mi.miKey text)
-
-refusedFull : ModuleInterface -> String -> String
-refusedFull mi text = refused (decodeModuleFileGated noGate mi.miKey text)
-
 -- The length of the sections is under the index's digest, so a file cut short or
 -- longer than the index says is refused before any section is hashed, by the
 -- reader of one section as by the reader of all.
@@ -943,26 +949,32 @@ test "a torn or extended file is refused by its length at every cut" =
               [
                 (
                   "served, cut at \{intToString cut} of \{intToString n}",
-                  expectEqual "refused" (refusedPick mid torn),
+                  expectEqual (tornFault good cut) (servedAs "Clock" mid torn),
                 ),
                 (
                   "full, cut at \{intToString cut} of \{intToString n}",
-                  expectEqual "refused" (refusedFull mid torn),
+                  expectEqual (tornFault good cut) (fullVerdict mid torn),
                 ),
               ])
             cuts
           ++ [
             (
               "served, a byte more",
-              expectEqual "refused" (refusedPick mid (good ++ "x")),
+              expectEqual
+                (tornFault good (S.length good + 1))
+                (servedAs "Clock" mid (good ++ "x")),
             ),
             (
               "served, a line more",
-              expectEqual "refused" (refusedPick mid (good ++ "(section)\n")),
+              expectEqual
+                (tornFault good (S.length good + 10))
+                (servedAs "Clock" mid (good ++ "(section)\n")),
             ),
             (
               "full, a line more",
-              expectEqual "refused" (refusedFull mid (good ++ "(section)\n")),
+              expectEqual
+                (tornFault good (S.length good + 10))
+                (fullVerdict mid (good ++ "(section)\n")),
             ),
           ])
 

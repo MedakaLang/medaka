@@ -3,8 +3,8 @@
 -- was seeded with and records nothing.  Each test uses module ids of its own: the
 -- module cache is keyed by module id and lives for the process.
 import test.{
-  expectAll, expectEach, expectEqual, expectFalse, expectGreaterThan,
-  expectTrue, labelFail
+  Expectation, fail, expectAll, expectEach, expectEqual, expectFalse,
+  expectGreaterThan, expectSome, expectTrue, labelFail
 }
 import frontend.ast.{Decl, SiblingPair(..)}
 import frontend.desugar.{desugar}
@@ -89,8 +89,8 @@ otherJoin = [atomWith (builtinLabel "Clock") PUnit]
 
 -- The chain's leaf and mid interfaces recorded by a recording drive, seeded again
 -- under the keys a read-only drive gives them, the leaf's graph part [graph].
--- Returns the recording drive's summary.
-seedChain : String -> Int -> (GraphCtx -> String) -> (List String, Int)
+-- Returns the recording drive's summary, or None when it left no interface to seed.
+seedChain : String -> Int -> (GraphCtx -> String) -> Option (List String, Int)
 seedChain p seed graph =
   let recorded =
     driveOver seed "\{p}-rec" Recording defaultDriveInputs (chainOf p)
@@ -111,8 +111,20 @@ seedChain p seed graph =
         mkGraph = joinOf (snd recorded),
       }
       seedModuleInterfaces [leafSeed, seededAs midKey mid]
-      summary recorded
-    _ => ([], -1)
+      Some (summary recorded)
+    _ => None
+
+-- [body] on the summary of [seedChain]'s recording drive; a failing row when it
+-- seeded nothing, so a count of served modules is never read off an unseeded cache.
+afterSeeding : String ->
+  Int ->
+  (GraphCtx -> String) ->
+  ((List String, Int) -> Expectation) ->
+  Expectation
+afterSeeding p seed graph body = match seedChain p seed graph
+  None =>
+    fail "the recording drive left no interface for \{p}_leaf and \{p}_mid"
+  Some recorded => body recorded
 
 -- ── recording ───────────────────────────────────────────────────────────────
 
@@ -131,48 +143,76 @@ test "a read-only drive checks what the cache does not hold and records none of 
     ("no interface was recorded", expectFalse recordedAny),
     (
       "the recording drive records",
-      expectTrue (isSome (interfaceOf "sr_leaf")),
+      expectSome (map (_ => ()) (interfaceOf "sr_leaf")),
     ),
     (
       "it prints what a recording drive prints",
       expectEqual (fst recording) (fst first),
     ),
-    ("the report is not empty", expectGreaterThan 3 (length (fst first))),
+    (
+      "the report holds each module's rows",
+      expectEqual
+        [
+          "sr_leaf.wrap : a -> Box a",
+          "sr_leaf.unwrap : Box Int -> Int",
+          "sr_mid.twice : a -> Box (Box a)",
+          "sr_entry.entry : Box (Box Int)",
+        ]
+        (fst first),
+    ),
   ]
 
 -- ── serving ─────────────────────────────────────────────────────────────────
 
-test "a read-only drive serves interfaces seeded under its keys, the importer under its import's seeded identity" =
-  let (recorded, _) = seedChain "ss" 7811 joinOf
-  let (served, count) =
-    summary (driveOver 7811 "ss-b" ReadOnly defaultDriveInputs (chainOf "ss"))
-  expectEach [
-    ("both modules before the entry are served", expectEqual 2 count),
-    ("it prints what the recording drive printed", expectEqual recorded served),
-  ]
+test "a read-only drive serves interfaces seeded under its keys, the importer under its import's seeded identity" = afterSeeding
+  "ss"
+  7811
+  joinOf
+  (seeded =>
+    let (served, count) =
+      summary (driveOver 7811 "ss-b" ReadOnly defaultDriveInputs (chainOf "ss"))
+    expectEach [
+      ("both modules before the entry are served", expectEqual 2 count),
+      (
+        "it prints what the recording drive printed",
+        expectEqual (fst seeded) served,
+      ),
+    ])
 
 test "an interface seeded for another IO join is not served, nor the module importing it" =
-  let _ = seedChain "sj" 7821 (_ => joinKey otherJoin)
-  let (_, count) =
-    summary (driveOver 7821 "sj-b" ReadOnly defaultDriveInputs (chainOf "sj"))
-  expectEqual 0 count
+  afterSeeding
+    "sj"
+    7821
+    (_ => joinKey otherJoin)
+    (_ =>
+      let (_, count) =
+        summary
+          (driveOver 7821 "sj-b" ReadOnly defaultDriveInputs (chainOf "sj"))
+      expectEqual 0 count)
 
-test "a recording drive serves no interface seeded for a read-only one" =
-  let _ = seedChain "sw" 7831 joinOf
-  let (_, count) =
-    summary (driveOver 7831 "sw-b" Recording defaultDriveInputs (chainOf "sw"))
-  expectEqual 0 count
+test "a recording drive serves no interface seeded for a read-only one" = afterSeeding
+  "sw"
+  7831
+  joinOf
+  (_ =>
+    let (_, count) =
+      summary
+        (driveOver 7831 "sw-b" Recording defaultDriveInputs (chainOf "sw"))
+    expectEqual 0 count)
 
 -- The subject of a test sibling needs its private bindings, which no interface file
 -- holds: a read-only drive checks it, and serves the rest.
-test "a read-only drive checks the subject of a test sibling even when the cache holds it" =
-  let _ = seedChain "sb" 7841 joinOf
-  let inputs = { defaultDriveInputs |
-    diSibling = [SiblingPair { spSibling = "sb_mid", spSubject = "sb_leaf" }],
-  }
-  let (_, count) =
-    summary (driveOver 7841 "sb-b" ReadOnly inputs (chainOf "sb"))
-  expectEqual 0 count
+test "a read-only drive checks the subject of a test sibling even when the cache holds it" = afterSeeding
+  "sb"
+  7841
+  joinOf
+  (_ =>
+    let inputs = { defaultDriveInputs |
+      diSibling = [SiblingPair { spSibling = "sb_mid", spSubject = "sb_leaf" }],
+    }
+    let (_, count) =
+      summary (driveOver 7841 "sb-b" ReadOnly inputs (chainOf "sb"))
+    expectEqual 0 count)
 
 -- ── the state ───────────────────────────────────────────────────────────────
 
@@ -192,7 +232,9 @@ modulesOf = [
   (
     "st_a",
     desugar
-      (parseLocated "export same : Eq a => a -> a -> Bool\nsame x y = x == y\n"),
+      (parseLocated """export same : Eq a => a -> a -> Bool
+same x y = x == y
+"""),
   ),
 ]
 
@@ -239,8 +281,9 @@ test "a read-only drive looks up no module in the capture set and no test subjec
     ),
   ]
 
--- The recording drive's key is the whole-graph key it always was; the read-only
--- drive builds none, and its graph part is the rendered join alone.
+-- The recording drive's graph key is the drive's configuration, the chain key's
+-- prelude generation line and the modules' chain graph key, one to a line; the
+-- read-only drive builds none, and its graph part is the rendered join alone.
 test "a recording drive keys by the whole graph, a read-only drive by the IO join" =
   let gctx = graphOfDrive ()
   let prev = initialModuleCtx gctx
