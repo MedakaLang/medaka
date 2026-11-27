@@ -294,6 +294,11 @@ registryPath None =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   joinPath (joinPath root "test") "gates.toml"
 
+-- The message for a registry that could not be read, shared by every verb.
+registryReadError : String -> String -> String
+registryReadError verb m =
+  "medaka gate \{verb}: cannot read registry: \{hostText m}"
+
 -- Every way `list` can end, as one value: the text to print, or the message to
 -- die with.  Keeping this a `Result` rather than sprinkling `exit 1` gives the
 -- command a SINGLE exit site (`emit`), so no error path can grow a
@@ -306,7 +311,7 @@ listOutput argv = do
     Ok sels =>
       let path = registryPath a.registry
       match readFile path
-        Err m => Err "medaka gate list: cannot read registry: \{hostText m}"
+        Err m => Err (registryReadError "list" m)
         Ok src =>
           if a.shards then
             shardsOutput a.json a.selectors src
@@ -1106,8 +1111,7 @@ runRunCmdBody argv = match parseRunArgs argv
     Ok sels =>
       let path = registryPath a.registry
       match readFile path
-        Err m =>
-          emit (Err "medaka gate run: cannot read registry: \{hostText m}")
+        Err m => emit (Err (registryReadError "run" m))
         Ok src => match selectFor path a.selectors sels src
           Err m => emit (Err m)
           Ok gs => runSelected a gs
@@ -2635,8 +2639,7 @@ verifyCmdBody argv = match parseVerifyArgs argv
   Ok a =>
     let path = registryPath a.registry
     match readFile path
-      Err m =>
-        emit (Err "medaka gate verify: cannot read registry: \{hostText m}")
+      Err m => emit (Err (registryReadError "verify" m))
       Ok src => match parseRegistry src
         Err m => emit (Err "medaka gate verify: \{m}")
         Ok gates => match parseShards src
@@ -3002,9 +3005,7 @@ explainCmdBody argv = match parseExplainArgs argv
         else
           let path = registryPath a.registry
           match readFile path
-            Err m =>
-              emit
-                (Err "medaka gate explain: cannot read registry: \{hostText m}")
+            Err m => emit (Err (registryReadError "explain" m))
             Ok src => match parseRegistry src
               Err m => emit (Err "medaka gate explain: \{m}")
               Ok gates => putStr (explainOutput tok gates)
@@ -3198,14 +3199,8 @@ corpusProjectEdges univ (g :: gs) =
 -- realpath-compare one manifest-resolved dep root against each project dir, so
 -- `sqlite/../parsec` and parsec are recognised as the same directory.
 projectForRoot : String -> List String -> String -> <IO> Option String
-projectForRoot root xs0 dr = go xs0
-  where
-    go [] = None
-    go (q :: qs) =
-      if canonicalOrSelf (joinPath root q) == canonicalOrSelf dr then
-        Some q
-      else
-        go qs
+projectForRoot root xs0 dr =
+  find (q => canonicalOrSelf (joinPath root q) == canonicalOrSelf dr) xs0
 
 depRootsOf : List (String, String) -> List String
 depRootsOf [] = []
@@ -3350,8 +3345,7 @@ reachCmdBody argv = match parseReachArgs argv
   Ok a =>
     let rpath = registryPath a.registry
     match readFile rpath
-      Err m =>
-        emit (Err "medaka gate reach: cannot read registry: \{hostText m}")
+      Err m => emit (Err (registryReadError "reach" m))
       Ok src => match parseRegistry src
         Err m => emit (Err "medaka gate reach: \{m}")
         Ok gates =>
@@ -3656,7 +3650,7 @@ ciCmdBody argv = match parseCiArgs argv CiArgs {
     let regPath = registryPath a.registry
     let wfPath = ciWorkflowPath a.workflow root
     match readFile regPath
-      Err m => emit (Err "medaka gate ci: cannot read registry: \{hostText m}")
+      Err m => emit (Err (registryReadError "ci" m))
       Ok regSrc => match readFile wfPath
         Err m =>
           emit (Err "medaka gate ci: cannot read \{wfPath}: \{hostText m}")
@@ -3748,8 +3742,7 @@ balCmdBody argv = match parseBalArgs argv BalArgs {
     let regPath = registryPath a.registry
     let basePath = balBaselinePath a.baseline root
     match readFile regPath
-      Err m =>
-        emit (Err "medaka gate balance: cannot read registry: \{hostText m}")
+      Err m => emit (Err (registryReadError "balance" m))
       Ok regSrc => match readFile basePath
         Err m =>
           emit
@@ -3817,8 +3810,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
     let regPath = registryPath a.registry
     let basePath = balBaselinePath a.baseline root
     match readFile regPath
-      Err m =>
-        emit (Err "medaka gate budget: cannot read registry: \{hostText m}")
+      Err m => emit (Err (registryReadError "budget" m))
       Ok regSrc => match readFile basePath
         Err m =>
           emit

@@ -809,7 +809,8 @@ projectRootsOf : List String -> <IO> List String
 projectRootsOf paths = nub (map projectRootOfPath paths)
 
 projectRootOfPath : String -> <IO> String
-projectRootOfPath path = findProjectRootOrSelf (dirOf (canonicalOrSelf path))
+projectRootOfPath path =
+  path |> canonicalOrSelf |> dirOf |> findProjectRootOrSelf
 
 anyPathWild : List String -> <IO> Bool
 anyPathWild [] = False

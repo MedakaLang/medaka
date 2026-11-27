@@ -137,9 +137,10 @@ moduleIdOfPath roots path =
 
 -- The text of a Medaka source file, or why it could not be read: `Err None`
 -- for a file that is not valid UTF-8, `Err (Some msg)` with the host's text of
--- `readFile`'s message (`hostText`: no error token) for any other failure.  `readFile` words the encoding refusal for a
--- library caller (use `readFileBytes`); a source file wants the compiler's own
--- wording, and `--json` its own code.
+-- `readFile`'s message (`hostText`: no error token) for any other failure.
+-- `readFile` words the encoding refusal for a library caller (use
+-- `readFileBytes`); a source file wants the compiler's own wording, and `--json`
+-- its own code.
 export
 readSourceE : String -> <FileRead> Result (Option String) String
 readSourceE path =
@@ -1178,8 +1179,13 @@ namesDependency _ _ = False
 -- `s` other than `cPath`.
 otherRootHas : String -> String -> String -> String -> <IO> Bool
 otherRootHas own cPath s r =
+  r /= own && not (underDir own r) && holdsOtherFile cPath s r
+
+-- Whether the root `r` holds a file at `s` other than `cPath`.
+holdsOtherFile : String -> String -> String -> <IO> Bool
+holdsOtherFile cPath s r =
   let p = fileOfModuleId r s
-  r /= own && not (underDir own r) && fileExists p && canonicalOrSelf p /= cPath
+  fileExists p && canonicalOrSelf p /= cPath
 
 -- `(n, r)` is a dependency package other than `own` spelled `name`, holding a
 -- file at `s` other than `cPath`.
@@ -1190,8 +1196,7 @@ otherPackageHas : String ->
   (String, String) ->
   <IO> Bool
 otherPackageHas name own cPath s (n, r) =
-  let p = fileOfModuleId r s
-  n == name && r /= own && fileExists p && canonicalOrSelf p /= cPath
+  n == name && r /= own && holdsOtherFile cPath s r
 
 -- The key a load with `deps` and the search `roots` (the stdlib root last)
 -- gives the module in the file at `path` when an import reaches it: the
@@ -1306,9 +1311,7 @@ writtenRoot found roots cr =
   if canonicalOrSelf found == cr then found else firstNaming cr roots
 
 firstNaming : String -> List String -> <IO> String
-firstNaming cr [] = cr
-firstNaming cr (r :: rs) =
-  if canonicalOrSelf r == cr then r else firstNaming cr rs
+firstNaming cr roots = optionOr cr (find (r => canonicalOrSelf r == cr) roots)
 
 -- Whether the dotted spelling [c] of the file [cPath] resolves back, from
 -- [ctx], to that file.  `moduleIdOfPath` is lossy (`slashToDot` cannot tell a
@@ -1566,13 +1569,7 @@ projectTrustedMods entry roots stdlibRoot mods =
         else
           [canonicalOrSelf stdlibRoot]
       trustedModsGo deps roots stdlibRoot trustedRoots (map fst mods)
-    None =>
-      trustedModsGo
-        []
-        roots
-        stdlibRoot
-        [canonicalOrSelf stdlibRoot]
-        (map fst mods)
+    None => stdlibTrustedMods [] roots stdlibRoot mods
 
 -- Which of `mods` does the loader own to `stdlibRoot`?
 --
@@ -1604,19 +1601,22 @@ stdlibOwnedMods : String ->
 stdlibOwnedMods entry roots stdlibRoot mods =
   match findProjectRoot (parentDir entry)
     Some projectRoot =>
-      trustedModsGo
-        (readDeps projectRoot)
-        roots
-        stdlibRoot
-        [canonicalOrSelf stdlibRoot]
-        (map fst mods)
-    None =>
-      trustedModsGo
-        []
-        roots
-        stdlibRoot
-        [canonicalOrSelf stdlibRoot]
-        (map fst mods)
+      stdlibTrustedMods (readDeps projectRoot) roots stdlibRoot mods
+    None => stdlibTrustedMods [] roots stdlibRoot mods
+
+-- The `trustedModsGo` walk trusting `stdlibRoot` alone.
+stdlibTrustedMods : List (String, String) ->
+  List String ->
+  String ->
+  List (String, List Decl) ->
+  <IO> List String
+stdlibTrustedMods deps roots stdlibRoot mods =
+  trustedModsGo
+    deps
+    roots
+    stdlibRoot
+    [canonicalOrSelf stdlibRoot]
+    (map fst mods)
 
 -- The pair every typecheck driver needs from `stdlibOwnedMods`, in one call:
 -- (is the ENTRY module stdlib-owned?, the stdlib-owned modIds).  The first

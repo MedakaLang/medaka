@@ -1,5 +1,5 @@
 # META
-source_lines=1842
+source_lines=1843
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_walk.mdk — the lint runner: `lintProgram*` and the one
@@ -813,7 +813,8 @@ projectRootsOf : List String -> <IO> List String
 projectRootsOf paths = nub (map projectRootOfPath paths)
 
 projectRootOfPath : String -> <IO> String
-projectRootOfPath path = findProjectRootOrSelf (dirOf (canonicalOrSelf path))
+projectRootOfPath path =
+  path |> canonicalOrSelf |> dirOf |> findProjectRootOrSelf
 
 anyPathWild : List String -> <IO> Bool
 anyPathWild [] = False
@@ -2014,7 +2015,7 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "projectRootsOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "projectRootsOf" ((PVar "paths")) (EApp (EVar "nub") (EApp (EApp (EVar "map") (EVar "projectRootOfPath")) (EVar "paths"))))
 (DTypeSig false "projectRootOfPath" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "projectRootOfPath" ((PVar "path")) (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EApp (EVar "canonicalOrSelf") (EVar "path")))))
+(DFunDef false "projectRootOfPath" ((PVar "path")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "path") (EVar "canonicalOrSelf")) (EVar "dirOf")) (EVar "findProjectRootOrSelf")))
 (DTypeSig false "anyPathWild" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "anyPathWild" ((PList)) (EVar "False"))
 (DFunDef false "anyPathWild" ((PCons (PVar "p") (PVar "rest"))) (EBinOp "||" (EApp (EVar "sourceHasWildImport") (EApp (EVar "readFileSafe") (EVar "p"))) (EApp (EVar "anyPathWild") (EVar "rest"))))
@@ -2417,7 +2418,7 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "projectRootsOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "projectRootsOf" ((PVar "paths")) (EApp (EVar "nub") (EApp (EApp (EMethodRef "map") (EVar "projectRootOfPath")) (EVar "paths"))))
 (DTypeSig false "projectRootOfPath" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "projectRootOfPath" ((PVar "path")) (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EApp (EVar "canonicalOrSelf") (EVar "path")))))
+(DFunDef false "projectRootOfPath" ((PVar "path")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "path") (EVar "canonicalOrSelf")) (EVar "dirOf")) (EVar "findProjectRootOrSelf")))
 (DTypeSig false "anyPathWild" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "anyPathWild" ((PList)) (EVar "False"))
 (DFunDef false "anyPathWild" ((PCons (PVar "p") (PVar "rest"))) (EBinOp "||" (EApp (EVar "sourceHasWildImport") (EApp (EVar "readFileSafe") (EVar "p"))) (EApp (EVar "anyPathWild") (EVar "rest"))))
