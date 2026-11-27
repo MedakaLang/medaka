@@ -180,6 +180,7 @@ import tools.prop_runner.{
   runAllPlannedPropRequestsResults,
   preparePlannedPropRequests,
   runPreparedPropRequestsResults,
+  streamPreparedPropRequests,
   PreparedPropRequest(..),
   PropHelper(..),
   PropResult(..),
@@ -199,8 +200,12 @@ import tools.prop_runner.{
 }
 import tools.prop_helpers.{PropHelpers(..), propHelpersForPlans}
 import tools.eval_props.{
+  emitEvalPropPrepared,
+  emitEvalPropRow,
   emitEvalPropRows,
+  emitEvalPropEnd,
   decodeEvalPropRows,
+  decodeEvalPropPrefix,
   propResultJson,
   propFailureKindJson,
   startEvalPropWorker,
@@ -298,7 +303,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split}
-import list.{take}
+import list.{take, drop}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -3573,11 +3578,14 @@ propsReportEngines (EngNative :: rest) stdlibDir runtimeM rawCoreM coreM rawM mo
       file
       index
 
--- The evaluator child is deliberately one process per target, not per property:
--- refs and memoized globals remain shared between every selected law and case.
--- Its executable must be the compiler CLI, not whichever native entry called
--- this shared library. The caller's concrete stdlib path identifies that CLI's
--- install root even when a frozen test entry runs with no MEDAKA_ROOT.
+-- The evaluator child runs every selected law of a batch in one process, so
+-- refs and memoized globals stay shared between them. A panic aborts the
+-- process: the rows it finished stand, the first request without one takes the
+-- abort detail, and the rest run in a fresh child with a fresh root
+-- environment. Its executable must be the compiler CLI, not whichever native
+-- entry called this shared library. The caller's concrete stdlib path
+-- identifies that CLI's install root even when a frozen test entry runs with no
+-- MEDAKA_ROOT.
 propWorkerCli : String -> <IO> String
 propWorkerCli stdlibDir = envOr "MEDAKA" (joinPath (dirOf stdlibDir) "medaka")
 
@@ -3602,17 +3610,34 @@ superviseEvalProps medaka target requests =
           else
             workerRuntimeRows requests (workerAbortDetail code stderr)
         Ok (nonce, transcript) =>
-          match decodeEvalPropRows nonce requests transcript
-            Ok rows =>
-              if code == 0 then
-                rows
-              else
-                workerRuntimeRows requests (workerAbortDetail code stderr)
-            Err message =>
-              if code == 0 then
-                workerProtocolRows requests message
-              else
-                workerRuntimeRows requests (workerAbortDetail code stderr)
+          if code == 0 then match decodeEvalPropRows nonce requests transcript
+            Ok rows => rows
+            Err message => workerProtocolRows requests message
+          else
+            abortedEvalProps
+              medaka
+              target
+              requests
+              (workerAbortDetail code stderr)
+              (decodeEvalPropPrefix nonce requests transcript)
+
+-- [finished] is what the aborted child printed before it died, None when it
+-- never prepared. The first request after the finished rows ran when the child
+-- died; the ones behind it never started and run again.
+abortedEvalProps : String ->
+  String ->
+  List PropRequest ->
+  String ->
+  Option (List PropResult) ->
+  <IO> List PropResult
+abortedEvalProps _ _ requests detail None = workerRuntimeRows requests detail
+abortedEvalProps medaka target requests detail (Some finished) =
+  match drop (length finished) requests
+    [] => workerRuntimeRows requests detail
+    culprit :: later =>
+      finished
+        ++ workerRuntimeRows [culprit] detail
+        ++ superviseEvalProps medaka target later
 
 workerAbortDetail : Int -> String -> String
 workerAbortDetail code stderr =
@@ -3710,39 +3735,42 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
     match prepared
       (Some message, _, _) => evalWorkerDie (gateFail exempt target message)
       (None, work, _) =>
-        let rows =
-          runEvalRequestRows
-            (forcePrepared runtimeSrc coreSrc work)
-            None
-            target
-            tsrc
-            userDecls
-            requests
-        emitEvalPropRows nonce rows
+        runEvalRequestRows
+          nonce
+          (forcePrepared runtimeSrc coreSrc work)
+          None
+          target
+          tsrc
+          userDecls
+          requests
+        emitEvalPropEnd nonce
   else
     -- No gate here: the parent refused an ill-typed target before spawning
     -- this worker (`driveAll`).
-    let rows =
-      let (pair, diags) =
-        prepareSingleDiags runtimeDecls coreDecls target roots userDecls
-      runEvalRequestRows pair (Some diags) target tsrc userDecls requests
-    emitEvalPropRows nonce rows
+    let (pair, diags) =
+      prepareSingleDiags runtimeDecls coreDecls target roots userDecls
+    runEvalRequestRows nonce pair (Some diags) target tsrc userDecls requests
+    emitEvalPropEnd nonce
 
 -- `held` is the diagnostics of the elaboration that built the pair, when that
 -- elaboration had the input a helper baseline needs (`helperElabDiags`); None
--- makes helper validation drive its own baseline.
-runEvalRequestRows : TestPair ->
+-- makes helper validation drive its own baseline. Every row reaches stdout
+-- through [nonce]'s framing, one at a time as it is known.
+runEvalRequestRows : String ->
+  TestPair ->
   Option (List (String, TcDiag)) ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
-  <IO> List PropResult
-runEvalRequestRows (TestPairErr message) _ _ _ _ requests =
-  workerRuntimeRows
-    requests
-    "interpreter property worker could not prepare properties: \{message}"
-runEvalRequestRows (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
+  <IO> Unit
+runEvalRequestRows nonce (TestPairErr message) _ _ _ _ requests =
+  emitEvalPropRows
+    nonce
+    (workerRuntimeRows
+      requests
+      "interpreter property worker could not prepare properties: \{message}")
+runEvalRequestRows nonce (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
   let root = rootPlanModuleId rawM target
   let modules = planModules rawCoreM coreM rawM modsM
   match (planPropRequestsTimed
@@ -3750,15 +3778,19 @@ runEvalRequestRows (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held tar
     modules
     requests
     (elaboratedRootProps modsM userDecls))
-    Err err => preparedResults (map (preparedPlanError "eval" err) requests)
+    Err err =>
+      emitEvalPropRows
+        nonce
+        (preparedResults (map (preparedPlanError "eval" err) requests))
     Ok (planEnv, rows) =>
       match customPlansReachable planEnv (preparedPlans rows)
-        [] => runEvalPreparedRows planEnv [] rows tsrc coreM modsM factsM
+        [] => runEvalPreparedRows nonce planEnv [] rows tsrc coreM modsM factsM
         _ =>
           let baseline = match held
             Some diags => diags
             None => helperElabDiags runtimeM rawCoreM rawM
           runValidatedEvalRequests
+            nonce
             (validateHelperPlans
               planEnv
               baseline
@@ -3771,21 +3803,24 @@ runEvalRequestRows (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held tar
             userDecls
             requests
 
-runValidatedEvalRequests : HelperValidation ->
+runValidatedEvalRequests : String ->
+  HelperValidation ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
-  <IO> List PropResult
-runValidatedEvalRequests (HelperValidation pair helpers rejected protocol) target tsrc userDecls requests =
+  <IO> Unit
+runValidatedEvalRequests nonce (HelperValidation pair helpers rejected protocol) target tsrc userDecls requests =
   match protocol
     Some message =>
-      runEvalProtocolRequests pair message target tsrc userDecls requests
+      runEvalProtocolRequests nonce pair message target tsrc userDecls requests
     None => match pair
       TestPairErr message =>
-        workerRuntimeRows
-          requests
-          "interpreter property helpers could not prepare: \{message}"
+        emitEvalPropRows
+          nonce
+          (workerRuntimeRows
+            requests
+            "interpreter property helpers could not prepare: \{message}")
       TestPair _runtimeM rawCoreM coreM rawM modsM factsM =>
         let root = rootPlanModuleId rawM target
         let modules = planModules rawCoreM coreM rawM modsM
@@ -3795,9 +3830,12 @@ runValidatedEvalRequests (HelperValidation pair helpers rejected protocol) targe
           requests
           (elaboratedRootProps modsM userDecls))
           Err err =>
-            preparedResults (map (preparedPlanError "eval" err) requests)
+            emitEvalPropRows
+              nonce
+              (preparedResults (map (preparedPlanError "eval" err) requests))
           Ok (planEnv, rows) =>
             runEvalPreparedRows
+              nonce
               planEnv
               helpers
               (rejectPreparedHelpers planEnv "eval" rejected rows)
@@ -3806,18 +3844,21 @@ runValidatedEvalRequests (HelperValidation pair helpers rejected protocol) targe
               modsM
               factsM
 
-runEvalProtocolRequests : TestPair ->
+runEvalProtocolRequests : String ->
+  TestPair ->
   String ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
-  <IO> List PropResult
-runEvalProtocolRequests (TestPairErr message) _ _ _ _ requests =
-  workerRuntimeRows
-    requests
-    "interpreter property helpers could not prepare: \{message}"
-runEvalProtocolRequests (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) message target tsrc userDecls requests =
+  <IO> Unit
+runEvalProtocolRequests nonce (TestPairErr message) _ _ _ _ requests =
+  emitEvalPropRows
+    nonce
+    (workerRuntimeRows
+      requests
+      "interpreter property helpers could not prepare: \{message}")
+runEvalProtocolRequests nonce (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) message target tsrc userDecls requests =
   let root = rootPlanModuleId rawM target
   let modules = planModules rawCoreM coreM rawM modsM
   match (planPropRequestsTimed
@@ -3825,9 +3866,13 @@ runEvalProtocolRequests (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) me
     modules
     requests
     (elaboratedRootProps modsM userDecls))
-    Err err => preparedResults (map (preparedPlanError "eval" err) requests)
+    Err err =>
+      emitEvalPropRows
+        nonce
+        (preparedResults (map (preparedPlanError "eval" err) requests))
     Ok (planEnv, rows) =>
       runEvalPreparedRows
+        nonce
         planEnv
         []
         (rejectPreparedProtocolCustom planEnv "eval" message rows)
@@ -3836,26 +3881,31 @@ runEvalProtocolRequests (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) me
         modsM
         factsM
 
-runEvalPreparedRows : PlanEnv ->
+-- The marker goes out once the root environment exists and before the first
+-- law runs; each row follows as its law finishes.
+runEvalPreparedRows : String ->
+  PlanEnv ->
   List PropHelper ->
   List PreparedPropRequest ->
   String ->
   List Decl ->
   List (String, List Decl) ->
   ProgramFacts ->
-  <IO> List PropResult
-runEvalPreparedRows env helpers rows tsrc coreM modsM factsM = withRootEvalEnv
+  <IO> Unit
+runEvalPreparedRows nonce env helpers rows tsrc coreM modsM factsM = withRootEvalEnv
   factsM
   coreM
   modsM
   (evalEnv =>
-    runPreparedPropRequestsResults
+    emitEvalPropPrepared nonce
+    streamPreparedPropRequests
       env
       helpers
       rows
       (propLineTests tsrc)
       evalEnv
-      (coreM ++ flatMap snd modsM))
+      (coreM ++ flatMap snd modsM)
+      (emitEvalPropRow nonce))
 
 -- [consume] over the root environment of [coreM] and [modsM], inside the bracket
 -- of [facts], the facts of the elaboration that produced them.
