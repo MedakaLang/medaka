@@ -2,6 +2,7 @@
 -- round trip between them.
 
 import csv.{parse, parseWith, render, renderWith}
+import math.{floorMod}
 import string.{concat, repeat, take}
 import test.{
   Expectation,
@@ -135,7 +136,7 @@ test "a row of one empty field is written quoted, the empty row is not" = expect
 -- # Round trips
 
 fragment : Int -> String
-fragment i = match (i % 8 + 8) % 8
+fragment i = match floorMod i 8
   0 => "a"
   1 => ","
   2 => "\""

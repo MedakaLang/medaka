@@ -1344,7 +1344,7 @@ tagIfAt : Int -> Tagged -> Option Int
 tagIfAt n (Tagged i t) = if i == n then Some t else None
 
 prop "union and unionWith keep the first map's key on a shared key" (j : Int) =
-  let n = (j % 64 + 64) % 64
+  let n = bitAnd j 63
   let big = fromList (map (i => (Tagged i 0, i)) [0..=63])
   let small = fromList [(Tagged n 1, 7)]
   let sameSize = fromList (map (i => (Tagged i 1, i)) [0..=63])
