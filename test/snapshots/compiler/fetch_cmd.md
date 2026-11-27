@@ -1,9 +1,9 @@
 # META
-source_lines=327
+source_lines=433
 stages=DESUGAR,MARK
 # SOURCE
-{- fetch_cmd.mdk: `medaka fetch [<path>]`, the one verb that fills the package
-   cache.
+{- fetch_cmd.mdk: `medaka fetch [<path>]`, the verb that fills the package cache
+   from a project's manifest; `medaka add` fills it for the one entry it writes.
 
    The work list is the project's package graph: every git line it reports
    not fetched.  An entry is made in a directory of its own under the
@@ -15,17 +15,48 @@ stages=DESUGAR,MARK
    Nothing from a package runs: only `https://`, `ssh://` and `file://`
    sources reach `git` (the reader rejects the rest, and `git` is told the same),
    the source follows `--`, no submodule is updated, no hook runs and nothing
-   prompts. -}
+   prompts.  This module is the one that runs a networked `git`: `medaka add`
+   asks it for a repository's refs (`remoteRefs`) and for one entry
+   (`fetchEntry`). -}
 
 import support.path.{hostText, baseOf, dirOf, canonicalOrSelf}
 import driver.loader.{
   LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
 }
 import driver.package_graph.{
-  DepLine(..), DepSource(..), PackageError(..), entryFetched, packageCacheRoot
+  DepLine(..),
+  DepSource(..),
+  PackageError(..),
+  entryFetched,
+  gitCacheEntry,
+  packageCacheRoot,
 }
-import list.{partition, zip}
-import string.{trimAscii}
+import args.{ArgSpec, spec, withStrictDash}
+import list.{partition, reverse, zip}
+import string.{endsWith, lines, split, stripSuffix, trimAscii}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
+
+export
+fetchHelpText : String
+fetchHelpText = stringConcat [
+  "medaka fetch — Fetch a project's git dependencies into the package cache\n\n",
+  "Usage:\n  medaka fetch [<path>]\n\n",
+  "  <path>  a file or directory in the project (default: the working directory)\n\n",
+  "Makes every `git+<url>#<commit>` dependency of the project, and of the\n",
+  "packages they fetch in turn, present in the package cache: the `pkg/`\n",
+  "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n",
+  "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n",
+  "the repository's tree at the pinned commit and nothing else. A second run\n",
+  "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n",
+  "Nothing a package contains runs: only https://, ssh:// and file:// sources\n",
+  "reach git, no hook or submodule is used, and git never prompts. A project\n",
+  "whose dependencies have any other fault is reported and nothing is fetched.\n",
+]
+
+-- `fetch` takes no flags, so its roster renders "none".
+export
+fetchArgSpec : ArgSpec
+fetchArgSpec = withStrictDash (spec "fetch" [])
 
 -- Fetch every git entry the project of [target] needs, [stdlibDir] being the
 -- stdlib root the project is judged against.  [target] is a file or directory
@@ -96,10 +127,10 @@ rounds entry roots = go 0 []
             each ePutStrLn failures
             reportRemaining entry roots
       else
-        ePutStrLn
-          "medaka fetch: `git` is not installed, or is not on PATH; it is what fetches a git dependency."
+        ePutStrLn "medaka fetch: \{noGit}"
         1
 
+export
 isNotFetched : PackageError -> Bool
 isNotFetched (NotFetched _) = True
 isNotFetched _ = False
@@ -144,6 +175,76 @@ finished n =
 
 -- ── one entry ────────────────────────────────────────────────────────────────
 
+-- The refs of the repository at [url], each with the commit it names, from
+-- `git ls-remote`.  An annotated tag names the commit it tags, not its own
+-- object.  The list is as the remote advertises it: a ref name is matched whole
+-- by the caller, never by `ls-remote`'s patterns.  `git` runs in a repository
+-- of its own made for it, as a fetch does, so no configuration of the working
+-- directory's repository rewrites the URL.
+export
+remoteRefs : String -> <IO> Result String (List (String, String))
+remoteRefs url = match packageCacheRoot ()
+  None => Err "no cache directory applies"
+  Some pkg =>
+    if gitPresent () then
+      map peeled (inScratch pkg (dir => listRefs dir url))
+    else
+      Err noGit
+
+listRefs : String -> String -> <IO> Result String String
+listRefs dir url = do
+  git dir ["init", "-q", "--template="]
+  git dir ["ls-remote", "--", url]
+
+noGit : String
+noGit =
+  "`git` is not installed, or is not on PATH; it is what fetches a git dependency."
+
+-- The refs of `ls-remote`'s output [out], tab-separated `<commit> <ref>` lines:
+-- a line `<ref>^{}` is the commit the annotated tag `<ref>` tags, and replaces
+-- that tag's own line.
+peeled : String -> List (String, String)
+peeled out =
+  let pairs = flatMap refPair (lines out)
+  let tagged = omFromPairs (reverse (flatMap peeledPair pairs)) omEmpty
+  flatMap (keepRef tagged) pairs
+
+refPair : String -> List (String, String)
+refPair line = match split "\t" line
+  [commit, name] => [(name, commit)]
+  _ => []
+
+peeledPair : (String, String) -> List (String, String)
+peeledPair (name, commit) = match stripSuffix "^{}" name
+  Some tag => [(tag, commit)]
+  None => []
+
+keepRef : OrdMap String -> (String, String) -> List (String, String)
+keepRef tagged (name, commit) =
+  if endsWith "^{}" name then
+    []
+  else
+    [(name, optionOr commit (omLookup name tagged))]
+
+-- The cache entry of commit [commit] of the repository at [url]: its
+-- directory, or why it could not be made.  The commit is the one a manifest
+-- line would pin.  It is fetched from [url] even when the cache holds the
+-- entry, which another URL may have made, so that a URL that does not serve
+-- the commit is refused; a tree fetched for an entry already there is
+-- discarded.
+export
+fetchEntry : String -> String -> <IO> Result String String
+fetchEntry url commit = match packageCacheRoot ()
+  None => Err "no cache directory applies"
+  Some pkg =>
+    let entry = gitCacheEntry pkg url commit
+    if gitPresent () then
+      map
+        (_ => entry)
+        (prepare pkg Pin { pinUrl = url, pinCommit = commit, pinEntry = entry })
+    else
+      Err noGit
+
 -- Whether `git` can be started.
 gitPresent : Unit -> <IO> Bool
 gitPresent _ = match runCommand "git" ["--version"]
@@ -154,8 +255,8 @@ gitPresent _ = match runCommand "git" ["--version"]
 -- it is made into.
 data Pin = Pin { pinUrl : String, pinCommit : String, pinEntry : String }
 
--- What a fetch of one entry did: this run made it, or it was there already
--- because another fetch made it first.
+-- What a fetch of one entry did: this run made it, or it was there already,
+-- made before or by another fetch first.
 data Fetched = Made | AlreadyThere
 
 -- The fault of a fetch of [l] that came to nothing, for the reason [why].
@@ -182,14 +283,12 @@ fetchLine l = match (l.dlSource, packageCacheRoot ())
     Err "medaka fetch: `\{l.dlName}` is not a git source with a cache directory"
 
 -- Make the cache entry [pin] names, in a directory of its own under the
--- package cache [pkg].  Only a line the graph reports not fetched comes here,
--- so whether the entry is there is not asked again; an empty directory in its
--- place is replaced.
+-- package cache [pkg].  Whether the entry is there is not asked first: an
+-- empty directory in its place is replaced, and a tree fetched for an entry
+-- that is there is discarded.
 prepare : String -> Pin -> <IO> Result String Fetched
-prepare pkg pin = do
-  run "mkdir" ["-p", "--", pkg]
-  out <- run "mktemp" ["-d", "\{pkg}/.fetch@XXXXXXXX"]
-  tidyRepoDir pin.pinEntry (inScratch (trimAscii out) pin)
+prepare pkg pin =
+  tidyRepoDir pin.pinEntry (inScratch pkg (scratch => madeIn scratch pin))
 
 -- [result] of a fetch of [entry], and when it failed the directory of its
 -- repository removed if it holds nothing, so that a failure leaves no debris in
@@ -205,12 +304,19 @@ removeEmpty dir = match run "rmdir" ["--", dir]
   Ok _ => ()
   Err _ => ()
 
--- Make the entry in [scratch] and put it in place, and leave nothing of
--- [scratch] behind.  Its name holds a character that a cache entry's
--- repository segment never does, so it cannot be mistaken for an entry.
-inScratch : String -> Pin -> <IO> Result String Fetched
-inScratch scratch pin =
-  let result = madeIn scratch pin
+-- [body] run in a new scratch directory under the package cache [pkg], and
+-- nothing of that directory left behind.  Its name holds a character that a
+-- cache entry's repository segment never does, so it cannot be mistaken for an
+-- entry.
+inScratch : String -> (String -> <IO> Result String a) -> <IO> Result String a
+inScratch pkg body = do
+  run "mkdir" ["-p", "--", pkg]
+  out <- run "mktemp" ["-d", "\{pkg}/.fetch@XXXXXXXX"]
+  ranIn (trimAscii out) body
+
+ranIn : String -> (String -> <IO> Result String a) -> <IO> Result String a
+ranIn scratch body =
+  let result = body scratch
   discard scratch
   result
 
@@ -234,7 +340,7 @@ run program argv = do
   if code == 0 then Ok out else Err (trimAscii err)
 
 -- Rename the finished scratch tree to [entry].  A rename that fails because the
--- entry is now fetched means another fetch made it first.
+-- entry is fetched means it was there already, or another fetch made it first.
 place : String -> String -> <IO> Result String Fetched
 place scratch entry = do
   run "chmod" ["755", "--", scratch]
@@ -333,9 +439,15 @@ gitConfig = [
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "packageCacheRoot" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "zip" false))))
-(DUse false (UseGroup ("string") ((mem "trimAscii" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "gitCacheEntry" false) (mem "packageCacheRoot" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("list") ((mem "partition" false) (mem "reverse" false) (mem "zip" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "lines" false) (mem "split" false) (mem "stripSuffix" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
+(DTypeSig true "fetchHelpText" (TyCon "String"))
+(DFunDef false "fetchHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka fetch — Fetch a project's git dependencies into the package cache\n\n")) (ELit (LString "Usage:\n  medaka fetch [<path>]\n\n")) (ELit (LString "  <path>  a file or directory in the project (default: the working directory)\n\n")) (ELit (LString "Makes every `git+<url>#<commit>` dependency of the project, and of the\n")) (ELit (LString "packages they fetch in turn, present in the package cache: the `pkg/`\n")) (ELit (LString "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n")) (ELit (LString "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n")) (ELit (LString "the repository's tree at the pinned commit and nothing else. A second run\n")) (ELit (LString "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts. A project\n")) (ELit (LString "whose dependencies have any other fault is reported and nothing is fetched.\n")))))
+(DTypeSig true "fetchArgSpec" (TyCon "ArgSpec"))
+(DFunDef false "fetchArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "fetch"))) (EListLit))))
 (DTypeSig true "runFetch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Int")))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList)) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (ELit (LString "."))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList (PVar "t"))) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (EVar "t")))
@@ -345,8 +457,8 @@ gitConfig = [
 (DTypeSig false "inRealDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "inRealDir" ((PVar "target")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "canonicalOrSelf") (EIf (EBinOp "==" (EApp (EVar "dirOf") (EVar "target")) (ELit (LString ""))) (ELit (LString "/")) (EApp (EVar "dirOf") (EVar "target"))))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (EBinOp "++" (ELit (LString "/")) (EApp (EVar "$core.display") (EApp (EVar "baseOf") (EVar "target")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "baseOf") (EVar "target")))) (ELit (LString "")))))))
 (DTypeSig false "rounds" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Int")))))
-(DFunDef false "rounds" ((PVar "entry") (PVar "roots")) (ELetGroup ((lgb "go" (clause ((PVar "done") (PVar "made")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "entry")) (EVar "roots")) (arm (PCon "None") () (EApp (EVar "finished") (EVar "done"))) (arm (PCon "Some" (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) () (EMatch (EApp (EApp (EVar "partition") (EVar "isNotFetched")) (EVar "errs")) (arm (PTuple (PAs "missing" (PCons PWild PWild)) (PList)) () (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "l")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "l") "dlRoot")))) (EVar "made")))) (EApp (EApp (EVar "flatMap") (EVar "notFetchedLine")) (EVar "missing"))) (arm (PList) () (EApp (EApp (EApp (EVar "fetchAll") (EVar "missing")) (EVar "done")) (EVar "made"))) (arm (PVar "empty") () (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "l")) (EApp (EVar "ePutStrLn") (EApp (EVar "emptyTreeFault") (EVar "l"))))) (EVar "empty"))) (DoExpr (ELit (LInt 1))))))) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))))) (DoExpr (ELit (LInt 1))))))) (arm (PCon "Some" (PVar "other")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EVar "other")))) (DoExpr (ELit (LInt 1)))))))) (lgb "fetchAll" (clause ((PVar "missing") (PVar "done") (PVar "made")) (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EBlock (DoLet false false (PVar "lines") (EApp (EApp (EVar "flatMap") (EVar "notFetchedLine")) (EVar "missing"))) (DoLet false false (PVar "results") (EApp (EApp (EVar "map") (EVar "fetchLine")) (EVar "lines"))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "flatMap") (EVar "madeRoot")) (EApp (EApp (EVar "zip") (EVar "lines")) (EVar "results")))) (DoExpr (EMatch (EApp (EApp (EVar "flatMap") (EVar "failureOf")) (EVar "results")) (arm (PList) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "done") (EApp (EVar "length") (EVar "fresh")))) (EBinOp "++" (EVar "fresh") (EVar "made")))) (arm (PVar "failures") () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EVar "failures"))) (DoExpr (EApp (EApp (EVar "reportRemaining") (EVar "entry")) (EVar "roots")))))))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "medaka fetch: `git` is not installed, or is not on PATH; it is what fetches a git dependency.")))) (DoExpr (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit))))
-(DTypeSig false "isNotFetched" (TyFun (TyCon "PackageError") (TyCon "Bool")))
+(DFunDef false "rounds" ((PVar "entry") (PVar "roots")) (ELetGroup ((lgb "go" (clause ((PVar "done") (PVar "made")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "entry")) (EVar "roots")) (arm (PCon "None") () (EApp (EVar "finished") (EVar "done"))) (arm (PCon "Some" (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) () (EMatch (EApp (EApp (EVar "partition") (EVar "isNotFetched")) (EVar "errs")) (arm (PTuple (PAs "missing" (PCons PWild PWild)) (PList)) () (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "l")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "l") "dlRoot")))) (EVar "made")))) (EApp (EApp (EVar "flatMap") (EVar "notFetchedLine")) (EVar "missing"))) (arm (PList) () (EApp (EApp (EApp (EVar "fetchAll") (EVar "missing")) (EVar "done")) (EVar "made"))) (arm (PVar "empty") () (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "l")) (EApp (EVar "ePutStrLn") (EApp (EVar "emptyTreeFault") (EVar "l"))))) (EVar "empty"))) (DoExpr (ELit (LInt 1))))))) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))))) (DoExpr (ELit (LInt 1))))))) (arm (PCon "Some" (PVar "other")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EVar "other")))) (DoExpr (ELit (LInt 1)))))))) (lgb "fetchAll" (clause ((PVar "missing") (PVar "done") (PVar "made")) (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EBlock (DoLet false false (PVar "lines") (EApp (EApp (EVar "flatMap") (EVar "notFetchedLine")) (EVar "missing"))) (DoLet false false (PVar "results") (EApp (EApp (EVar "map") (EVar "fetchLine")) (EVar "lines"))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "flatMap") (EVar "madeRoot")) (EApp (EApp (EVar "zip") (EVar "lines")) (EVar "results")))) (DoExpr (EMatch (EApp (EApp (EVar "flatMap") (EVar "failureOf")) (EVar "results")) (arm (PList) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "done") (EApp (EVar "length") (EVar "fresh")))) (EBinOp "++" (EVar "fresh") (EVar "made")))) (arm (PVar "failures") () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EVar "failures"))) (DoExpr (EApp (EApp (EVar "reportRemaining") (EVar "entry")) (EVar "roots")))))))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka fetch: ")) (EApp (EVar "$core.display") (EVar "noGit"))) (ELit (LString ""))))) (DoExpr (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit))))
+(DTypeSig true "isNotFetched" (TyFun (TyCon "PackageError") (TyCon "Bool")))
 (DFunDef false "isNotFetched" ((PCon "NotFetched" PWild)) (EVar "True"))
 (DFunDef false "isNotFetched" (PWild) (EVar "False"))
 (DTypeSig false "notFetchedLine" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "DepLine"))))
@@ -365,6 +477,22 @@ gitConfig = [
 (DTypeSig false "finished" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "finished" ((PLit (LInt 0))) (EBlock (DoExpr (EApp (EVar "putStrLn") (ELit (LString "medaka fetch: nothing to fetch.")))) (DoExpr (ELit (LInt 0)))))
 (DFunDef false "finished" ((PVar "n")) (EBlock (DoLet false false (PVar "cache") (EApp (EApp (EVar "optionOr") (ELit (LString "the package cache"))) (EApp (EVar "packageCacheRoot") (ELit LUnit)))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka fetch: fetched ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " into "))) (EApp (EVar "$core.display") (EVar "cache"))) (ELit (LString "."))))) (DoExpr (ELit (LInt 0)))))
+(DTypeSig true "remoteRefs" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "remoteRefs" ((PVar "url")) (EMatch (EApp (EVar "packageCacheRoot") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "no cache directory applies")))) (arm (PCon "Some" (PVar "pkg")) () (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EApp (EApp (EVar "map") (EVar "peeled")) (EApp (EApp (EVar "inScratch") (EVar "pkg")) (ELam ((PVar "dir")) (EApp (EApp (EVar "listRefs") (EVar "dir")) (EVar "url"))))) (EApp (EVar "Err") (EVar "noGit"))))))
+(DTypeSig false "listRefs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "listRefs" ((PVar "dir") (PVar "url")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "init")) (ELit (LString "-q")) (ELit (LString "--template="))))) (ELam (PWild) (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "ls-remote")) (ELit (LString "--")) (EVar "url"))))))
+(DTypeSig false "noGit" (TyCon "String"))
+(DFunDef false "noGit" () (ELit (LString "`git` is not installed, or is not on PATH; it is what fetches a git dependency.")))
+(DTypeSig false "peeled" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "peeled" ((PVar "out")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EVar "flatMap") (EVar "refPair")) (EApp (EVar "lines") (EVar "out")))) (DoLet false false (PVar "tagged") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverse") (EApp (EApp (EVar "flatMap") (EVar "peeledPair")) (EVar "pairs")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EVar "keepRef") (EVar "tagged"))) (EVar "pairs")))))
+(DTypeSig false "refPair" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "refPair" ((PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "commit") (PVar "name")) () (EListLit (ETuple (EVar "name") (EVar "commit")))) (arm PWild () (EListLit))))
+(DTypeSig false "peeledPair" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "peeledPair" ((PTuple (PVar "name") (PVar "commit"))) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "^{}"))) (EVar "name")) (arm (PCon "Some" (PVar "tag")) () (EListLit (ETuple (EVar "tag") (EVar "commit")))) (arm (PCon "None") () (EListLit))))
+(DTypeSig false "keepRef" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "keepRef" ((PVar "tagged") (PTuple (PVar "name") (PVar "commit"))) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "^{}"))) (EVar "name")) (EListLit) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "optionOr") (EVar "commit")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "tagged")))))))
+(DTypeSig true "fetchEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "fetchEntry" ((PVar "url") (PVar "commit")) (EMatch (EApp (EVar "packageCacheRoot") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "no cache directory applies")))) (arm (PCon "Some" (PVar "pkg")) () (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "pkg")) (EVar "url")) (EVar "commit"))) (DoExpr (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EApp (EApp (EVar "map") (ELam (PWild) (EVar "entry"))) (EApp (EApp (EVar "prepare") (EVar "pkg")) (ERecordCreate "Pin" ((fa "pinUrl" (EVar "url")) (fa "pinCommit" (EVar "commit")) (fa "pinEntry" (EVar "entry")))))) (EApp (EVar "Err") (EVar "noGit"))))))))
 (DTypeSig false "gitPresent" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "gitPresent" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "--version")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DData Private "Pin" () ((variant "Pin" (ConNamed (field "pinUrl" (TyCon "String")) (field "pinCommit" (TyCon "String")) (field "pinEntry" (TyCon "String"))))) ())
@@ -374,14 +502,16 @@ gitConfig = [
 (DTypeSig false "fetchLine" (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched")))))
 (DFunDef false "fetchLine" ((PVar "l")) (EMatch (ETuple (EFieldAccess (EVar "l") "dlSource") (EApp (EVar "packageCacheRoot") (ELit LUnit))) (arm (PTuple (PCon "GitSource" (PVar "url") (PVar "commit")) (PCon "Some" (PVar "pkg"))) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka fetch: fetching `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString ")"))))) (DoExpr (EMatch (EApp (EApp (EVar "prepare") (EVar "pkg")) (ERecordCreate "Pin" ((fa "pinUrl" (EVar "url")) (fa "pinCommit" (EVar "commit")) (fa "pinEntry" (EFieldAccess (EVar "l") "dlRoot"))))) (arm (PCon "Ok" (PVar "made")) () (EApp (EVar "Ok") (EVar "made"))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EApp (EVar "fetchFault") (EVar "l")) (EVar "why")))))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka fetch: `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not a git source with a cache directory")))))))
 (DTypeSig false "prepare" (TyFun (TyCon "String") (TyFun (TyCon "Pin") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
-(DFunDef false "prepare" ((PVar "pkg") (PVar "pin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (ELit (LString "--")) (EVar "pkg")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/.fetch@XXXXXXXX")))))) (ELam ((PVar "out")) (EApp (EApp (EVar "tidyRepoDir") (EFieldAccess (EVar "pin") "pinEntry")) (EApp (EApp (EVar "inScratch") (EApp (EVar "trimAscii") (EVar "out"))) (EVar "pin"))))))))
+(DFunDef false "prepare" ((PVar "pkg") (PVar "pin")) (EApp (EApp (EVar "tidyRepoDir") (EFieldAccess (EVar "pin") "pinEntry")) (EApp (EApp (EVar "inScratch") (EVar "pkg")) (ELam ((PVar "scratch")) (EApp (EApp (EVar "madeIn") (EVar "scratch")) (EVar "pin"))))))
 (DTypeSig false "tidyRepoDir" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
 (DFunDef false "tidyRepoDir" ((PVar "entry") (PCon "Err" (PVar "why"))) (EBlock (DoExpr (EApp (EVar "removeEmpty") (EApp (EVar "dirOf") (EVar "entry")))) (DoExpr (EApp (EVar "Err") (EVar "why")))))
 (DFunDef false "tidyRepoDir" (PWild (PVar "done")) (EVar "done"))
 (DTypeSig false "removeEmpty" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "removeEmpty" ((PVar "dir")) (EMatch (EApp (EApp (EVar "run") (ELit (LString "rmdir"))) (EListLit (ELit (LString "--")) (EVar "dir"))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (ELit LUnit))))
-(DTypeSig false "inScratch" (TyFun (TyCon "String") (TyFun (TyCon "Pin") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
-(DFunDef false "inScratch" ((PVar "scratch") (PVar "pin")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EVar "madeIn") (EVar "scratch")) (EVar "pin"))) (DoExpr (EApp (EVar "discard") (EVar "scratch"))) (DoExpr (EVar "result"))))
+(DTypeSig false "inScratch" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
+(DFunDef false "inScratch" ((PVar "pkg") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (ELit (LString "--")) (EVar "pkg")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/.fetch@XXXXXXXX")))))) (ELam ((PVar "out")) (EApp (EApp (EVar "ranIn") (EApp (EVar "trimAscii") (EVar "out"))) (EVar "body")))))))
+(DTypeSig false "ranIn" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
+(DFunDef false "ranIn" ((PVar "scratch") (PVar "body")) (EBlock (DoLet false false (PVar "result") (EApp (EVar "body") (EVar "scratch"))) (DoExpr (EApp (EVar "discard") (EVar "scratch"))) (DoExpr (EVar "result"))))
 (DTypeSig false "madeIn" (TyFun (TyCon "String") (TyFun (TyCon "Pin") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
 (DFunDef false "madeIn" ((PVar "scratch") (PVar "pin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "fillScratch") (EVar "scratch")) (EVar "pin"))) (ELam (PWild) (EApp (EApp (EVar "place") (EVar "scratch")) (EFieldAccess (EVar "pin") "pinEntry")))))
 (DTypeSig false "discard" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -410,9 +540,15 @@ gitConfig = [
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "packageCacheRoot" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "zip" false))))
-(DUse false (UseGroup ("string") ((mem "trimAscii" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "gitCacheEntry" false) (mem "packageCacheRoot" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("list") ((mem "partition" false) (mem "reverse" false) (mem "zip" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "lines" false) (mem "split" false) (mem "stripSuffix" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
+(DTypeSig true "fetchHelpText" (TyCon "String"))
+(DFunDef false "fetchHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka fetch — Fetch a project's git dependencies into the package cache\n\n")) (ELit (LString "Usage:\n  medaka fetch [<path>]\n\n")) (ELit (LString "  <path>  a file or directory in the project (default: the working directory)\n\n")) (ELit (LString "Makes every `git+<url>#<commit>` dependency of the project, and of the\n")) (ELit (LString "packages they fetch in turn, present in the package cache: the `pkg/`\n")) (ELit (LString "directory of the cache, located as the build cache is (`$MEDAKA_CACHE_DIR`,\n")) (ELit (LString "else `$XDG_CACHE_HOME/medaka`, else `$HOME/.cache/medaka`). An entry holds\n")) (ELit (LString "the repository's tree at the pinned commit and nothing else. A second run\n")) (ELit (LString "fetches nothing. Exit 0 when no dependency is missing, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts. A project\n")) (ELit (LString "whose dependencies have any other fault is reported and nothing is fetched.\n")))))
+(DTypeSig true "fetchArgSpec" (TyCon "ArgSpec"))
+(DFunDef false "fetchArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "fetch"))) (EListLit))))
 (DTypeSig true "runFetch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Int")))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList)) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (ELit (LString "."))))
 (DFunDef false "runFetch" ((PVar "stdlibDir") (PList (PVar "t"))) (EApp (EApp (EVar "fetchProject") (EVar "stdlibDir")) (EVar "t")))
@@ -422,8 +558,8 @@ gitConfig = [
 (DTypeSig false "inRealDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "inRealDir" ((PVar "target")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "canonicalOrSelf") (EIf (EBinOp "==" (EApp (EVar "dirOf") (EVar "target")) (ELit (LString ""))) (ELit (LString "/")) (EApp (EVar "dirOf") (EVar "target"))))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (EBinOp "++" (ELit (LString "/")) (EApp (EVar "$core.display") (EApp (EVar "baseOf") (EVar "target")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "baseOf") (EVar "target")))) (ELit (LString "")))))))
 (DTypeSig false "rounds" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Int")))))
-(DFunDef false "rounds" ((PVar "entry") (PVar "roots")) (ELetGroup ((lgb "go" (clause ((PVar "done") (PVar "made")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "entry")) (EVar "roots")) (arm (PCon "None") () (EApp (EVar "finished") (EVar "done"))) (arm (PCon "Some" (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) () (EMatch (EApp (EApp (EVar "partition") (EVar "isNotFetched")) (EVar "errs")) (arm (PTuple (PAs "missing" (PCons PWild PWild)) (PList)) () (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "l")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "l") "dlRoot")))) (EVar "made")))) (EApp (EApp (EDictApp "flatMap") (EVar "notFetchedLine")) (EVar "missing"))) (arm (PList) () (EApp (EApp (EApp (EVar "fetchAll") (EVar "missing")) (EVar "done")) (EVar "made"))) (arm (PVar "empty") () (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "l")) (EApp (EVar "ePutStrLn") (EApp (EVar "emptyTreeFault") (EVar "l"))))) (EMethodRef "empty"))) (DoExpr (ELit (LInt 1))))))) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))))) (DoExpr (ELit (LInt 1))))))) (arm (PCon "Some" (PVar "other")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EVar "other")))) (DoExpr (ELit (LInt 1)))))))) (lgb "fetchAll" (clause ((PVar "missing") (PVar "done") (PVar "made")) (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EBlock (DoLet false false (PVar "lines") (EApp (EApp (EDictApp "flatMap") (EVar "notFetchedLine")) (EVar "missing"))) (DoLet false false (PVar "results") (EApp (EApp (EMethodRef "map") (EVar "fetchLine")) (EVar "lines"))) (DoLet false false (PVar "fresh") (EApp (EApp (EDictApp "flatMap") (EVar "madeRoot")) (EApp (EApp (EVar "zip") (EVar "lines")) (EVar "results")))) (DoExpr (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "failureOf")) (EVar "results")) (arm (PList) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "done") (EApp (EMethodRef "length") (EVar "fresh")))) (EBinOp "++" (EVar "fresh") (EVar "made")))) (arm (PVar "failures") () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EVar "failures"))) (DoExpr (EApp (EApp (EVar "reportRemaining") (EVar "entry")) (EVar "roots")))))))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "medaka fetch: `git` is not installed, or is not on PATH; it is what fetches a git dependency.")))) (DoExpr (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit))))
-(DTypeSig false "isNotFetched" (TyFun (TyCon "PackageError") (TyCon "Bool")))
+(DFunDef false "rounds" ((PVar "entry") (PVar "roots")) (ELetGroup ((lgb "go" (clause ((PVar "done") (PVar "made")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "entry")) (EVar "roots")) (arm (PCon "None") () (EApp (EVar "finished") (EVar "done"))) (arm (PCon "Some" (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) () (EMatch (EApp (EApp (EVar "partition") (EVar "isNotFetched")) (EVar "errs")) (arm (PTuple (PAs "missing" (PCons PWild PWild)) (PList)) () (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "l")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "l") "dlRoot")))) (EVar "made")))) (EApp (EApp (EDictApp "flatMap") (EVar "notFetchedLine")) (EVar "missing"))) (arm (PList) () (EApp (EApp (EApp (EVar "fetchAll") (EVar "missing")) (EVar "done")) (EVar "made"))) (arm (PVar "empty") () (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "l")) (EApp (EVar "ePutStrLn") (EApp (EVar "emptyTreeFault") (EVar "l"))))) (EMethodRef "empty"))) (DoExpr (ELit (LInt 1))))))) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))))) (DoExpr (ELit (LInt 1))))))) (arm (PCon "Some" (PVar "other")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EVar "other")))) (DoExpr (ELit (LInt 1)))))))) (lgb "fetchAll" (clause ((PVar "missing") (PVar "done") (PVar "made")) (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EBlock (DoLet false false (PVar "lines") (EApp (EApp (EDictApp "flatMap") (EVar "notFetchedLine")) (EVar "missing"))) (DoLet false false (PVar "results") (EApp (EApp (EMethodRef "map") (EVar "fetchLine")) (EVar "lines"))) (DoLet false false (PVar "fresh") (EApp (EApp (EDictApp "flatMap") (EVar "madeRoot")) (EApp (EApp (EVar "zip") (EVar "lines")) (EVar "results")))) (DoExpr (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "failureOf")) (EVar "results")) (arm (PList) () (EApp (EApp (EVar "go") (EBinOp "+" (EVar "done") (EApp (EMethodRef "length") (EVar "fresh")))) (EBinOp "++" (EVar "fresh") (EVar "made")))) (arm (PVar "failures") () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EVar "failures"))) (DoExpr (EApp (EApp (EVar "reportRemaining") (EVar "entry")) (EVar "roots")))))))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka fetch: ")) (EApp (EVar "$core.display") (EVar "noGit"))) (ELit (LString ""))))) (DoExpr (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit))))
+(DTypeSig true "isNotFetched" (TyFun (TyCon "PackageError") (TyCon "Bool")))
 (DFunDef false "isNotFetched" ((PCon "NotFetched" PWild)) (EVar "True"))
 (DFunDef false "isNotFetched" (PWild) (EVar "False"))
 (DTypeSig false "notFetchedLine" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "DepLine"))))
@@ -442,6 +578,22 @@ gitConfig = [
 (DTypeSig false "finished" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "finished" ((PLit (LInt 0))) (EBlock (DoExpr (EApp (EVar "putStrLn") (ELit (LString "medaka fetch: nothing to fetch.")))) (DoExpr (ELit (LInt 0)))))
 (DFunDef false "finished" ((PVar "n")) (EBlock (DoLet false false (PVar "cache") (EApp (EApp (EVar "optionOr") (ELit (LString "the package cache"))) (EApp (EVar "packageCacheRoot") (ELit LUnit)))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka fetch: fetched ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " into "))) (EApp (EVar "$core.display") (EVar "cache"))) (ELit (LString "."))))) (DoExpr (ELit (LInt 0)))))
+(DTypeSig true "remoteRefs" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "remoteRefs" ((PVar "url")) (EMatch (EApp (EVar "packageCacheRoot") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "no cache directory applies")))) (arm (PCon "Some" (PVar "pkg")) () (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EApp (EApp (EMethodRef "map") (EVar "peeled")) (EApp (EApp (EVar "inScratch") (EVar "pkg")) (ELam ((PVar "dir")) (EApp (EApp (EVar "listRefs") (EVar "dir")) (EVar "url"))))) (EApp (EVar "Err") (EVar "noGit"))))))
+(DTypeSig false "listRefs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "listRefs" ((PVar "dir") (PVar "url")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "init")) (ELit (LString "-q")) (ELit (LString "--template="))))) (ELam (PWild) (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "ls-remote")) (ELit (LString "--")) (EVar "url"))))))
+(DTypeSig false "noGit" (TyCon "String"))
+(DFunDef false "noGit" () (ELit (LString "`git` is not installed, or is not on PATH; it is what fetches a git dependency.")))
+(DTypeSig false "peeled" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "peeled" ((PVar "out")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EDictApp "flatMap") (EVar "refPair")) (EApp (EVar "lines") (EVar "out")))) (DoLet false false (PVar "tagged") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverse") (EApp (EApp (EDictApp "flatMap") (EVar "peeledPair")) (EVar "pairs")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EVar "keepRef") (EVar "tagged"))) (EVar "pairs")))))
+(DTypeSig false "refPair" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "refPair" ((PVar "line")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "line")) (arm (PList (PVar "commit") (PVar "name")) () (EListLit (ETuple (EVar "name") (EVar "commit")))) (arm PWild () (EListLit))))
+(DTypeSig false "peeledPair" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "peeledPair" ((PTuple (PVar "name") (PVar "commit"))) (EMatch (EApp (EApp (EVar "stripSuffix") (ELit (LString "^{}"))) (EVar "name")) (arm (PCon "Some" (PVar "tag")) () (EListLit (ETuple (EVar "tag") (EVar "commit")))) (arm (PCon "None") () (EListLit))))
+(DTypeSig false "keepRef" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "keepRef" ((PVar "tagged") (PTuple (PVar "name") (PVar "commit"))) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "^{}"))) (EVar "name")) (EListLit) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "optionOr") (EVar "commit")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "tagged")))))))
+(DTypeSig true "fetchEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "fetchEntry" ((PVar "url") (PVar "commit")) (EMatch (EApp (EVar "packageCacheRoot") (ELit LUnit)) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "no cache directory applies")))) (arm (PCon "Some" (PVar "pkg")) () (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "pkg")) (EVar "url")) (EVar "commit"))) (DoExpr (EIf (EApp (EVar "gitPresent") (ELit LUnit)) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "entry"))) (EApp (EApp (EVar "prepare") (EVar "pkg")) (ERecordCreate "Pin" ((fa "pinUrl" (EVar "url")) (fa "pinCommit" (EVar "commit")) (fa "pinEntry" (EVar "entry")))))) (EApp (EVar "Err") (EVar "noGit"))))))))
 (DTypeSig false "gitPresent" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "gitPresent" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "--version")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DData Private "Pin" () ((variant "Pin" (ConNamed (field "pinUrl" (TyCon "String")) (field "pinCommit" (TyCon "String")) (field "pinEntry" (TyCon "String"))))) ())
@@ -451,14 +603,16 @@ gitConfig = [
 (DTypeSig false "fetchLine" (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched")))))
 (DFunDef false "fetchLine" ((PVar "l")) (EMatch (ETuple (EFieldAccess (EVar "l") "dlSource") (EApp (EVar "packageCacheRoot") (ELit LUnit))) (arm (PTuple (PCon "GitSource" (PVar "url") (PVar "commit")) (PCon "Some" (PVar "pkg"))) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka fetch: fetching `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString ")"))))) (DoExpr (EMatch (EApp (EApp (EVar "prepare") (EVar "pkg")) (ERecordCreate "Pin" ((fa "pinUrl" (EVar "url")) (fa "pinCommit" (EVar "commit")) (fa "pinEntry" (EFieldAccess (EVar "l") "dlRoot"))))) (arm (PCon "Ok" (PVar "made")) () (EApp (EVar "Ok") (EVar "made"))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EApp (EVar "fetchFault") (EVar "l")) (EVar "why")))))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka fetch: `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not a git source with a cache directory")))))))
 (DTypeSig false "prepare" (TyFun (TyCon "String") (TyFun (TyCon "Pin") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
-(DFunDef false "prepare" ((PVar "pkg") (PVar "pin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (ELit (LString "--")) (EVar "pkg")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/.fetch@XXXXXXXX")))))) (ELam ((PVar "out")) (EApp (EApp (EVar "tidyRepoDir") (EFieldAccess (EVar "pin") "pinEntry")) (EApp (EApp (EVar "inScratch") (EApp (EVar "trimAscii") (EVar "out"))) (EVar "pin"))))))))
+(DFunDef false "prepare" ((PVar "pkg") (PVar "pin")) (EApp (EApp (EVar "tidyRepoDir") (EFieldAccess (EVar "pin") "pinEntry")) (EApp (EApp (EVar "inScratch") (EVar "pkg")) (ELam ((PVar "scratch")) (EApp (EApp (EVar "madeIn") (EVar "scratch")) (EVar "pin"))))))
 (DTypeSig false "tidyRepoDir" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
 (DFunDef false "tidyRepoDir" ((PVar "entry") (PCon "Err" (PVar "why"))) (EBlock (DoExpr (EApp (EVar "removeEmpty") (EApp (EVar "dirOf") (EVar "entry")))) (DoExpr (EApp (EVar "Err") (EVar "why")))))
 (DFunDef false "tidyRepoDir" (PWild (PVar "done")) (EVar "done"))
 (DTypeSig false "removeEmpty" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "removeEmpty" ((PVar "dir")) (EMatch (EApp (EApp (EVar "run") (ELit (LString "rmdir"))) (EListLit (ELit (LString "--")) (EVar "dir"))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (ELit LUnit))))
-(DTypeSig false "inScratch" (TyFun (TyCon "String") (TyFun (TyCon "Pin") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
-(DFunDef false "inScratch" ((PVar "scratch") (PVar "pin")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EVar "madeIn") (EVar "scratch")) (EVar "pin"))) (DoExpr (EApp (EDictApp "discard") (EVar "scratch"))) (DoExpr (EVar "result"))))
+(DTypeSig false "inScratch" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
+(DFunDef false "inScratch" ((PVar "pkg") (PVar "body")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (ELit (LString "--")) (EVar "pkg")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/.fetch@XXXXXXXX")))))) (ELam ((PVar "out")) (EApp (EApp (EVar "ranIn") (EApp (EVar "trimAscii") (EVar "out"))) (EVar "body")))))))
+(DTypeSig false "ranIn" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
+(DFunDef false "ranIn" ((PVar "scratch") (PVar "body")) (EBlock (DoLet false false (PVar "result") (EApp (EVar "body") (EVar "scratch"))) (DoExpr (EApp (EDictApp "discard") (EVar "scratch"))) (DoExpr (EVar "result"))))
 (DTypeSig false "madeIn" (TyFun (TyCon "String") (TyFun (TyCon "Pin") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
 (DFunDef false "madeIn" ((PVar "scratch") (PVar "pin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "fillScratch") (EVar "scratch")) (EVar "pin"))) (ELam (PWild) (EApp (EApp (EVar "place") (EVar "scratch")) (EFieldAccess (EVar "pin") "pinEntry")))))
 (DTypeSig false "discard" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))

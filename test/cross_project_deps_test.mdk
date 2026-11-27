@@ -2270,3 +2270,1171 @@ test "fetch: a symlinked source file is looked for in the directory it is writte
               "entry"
               (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
           ])))))
+
+-- # project root: an entry named relative to a directory below its project
+
+-- `proj` has `medaka.toml`, `x.mdk` and `y.mdk` at its root; `proj/sub/x.mdk`
+-- imports the root's `y`, which imports the root's `x`, so the one entry name
+-- `x.mdk` is two files by directory.  [yText] is the root's `y.mdk`.
+subdirTree : String -> String -> <Exec, IO> Result String Unit
+subdirTree dir yText = do
+  _ <- putFiles "\{dir}/proj" [
+    ("medaka.toml", """
+      [package]
+      name = "p"
+      """),
+    ("x.mdk", """
+      export
+      v : Int
+      v = 1
+      """),
+    ("y.mdk", yText),
+  ]
+  _ <- putFiles "\{dir}/proj/sub/deeper" []
+  putFiles "\{dir}/proj/sub" [
+    (
+      "x.mdk",
+      """
+        import y.{w}
+
+        export
+        v : Int
+        v = 2
+
+        main = println "w=\\{w} v=\\{v}"
+        """,
+    ),
+    (
+      "x_test.mdk",
+      """
+        import test.{expectEqual}
+        import y.{w}
+
+        test "w" = expectEqual 1 w
+        """,
+    ),
+  ]
+
+goodY : String
+goodY = """
+  import x.{v}
+
+  export
+  w : Int
+  w = v
+  """
+
+-- The exit code and output of `medaka [args]` started in [cwd]; a code other
+-- than 0 fails the row, saying [shown].
+subdirRun : String ->
+  String ->
+  List String ->
+  (String -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+subdirRun shown cwd args grade = match runFrom cwd [] args
+  Err e => fail "could not run `medaka \{shown}`: \{e}"
+  Ok (code, out) =>
+    if code /= 0 then
+      fail "medaka \{shown}: exit \{intToString code}: \{debug out}"
+    else
+      grade out
+
+-- Each of check, run and the built binary, started in [cwd] on [entry].
+subdirVerbs : String -> (String, String, String) -> <Exec, IO> Expectation
+subdirVerbs dir (label, cwd, entry) =
+  let bin = "\{dir}/bin-\{label}"
+  labelFail
+    label
+    (expectAll [
+      labelFail
+        "check"
+        (subdirRun "check \{entry}" cwd ["check", entry] (_ => pass)),
+      labelFail
+        "run"
+        (subdirRun
+          "run \{entry}"
+          cwd
+          ["run", entry]
+          (out => expectEqualText "w=1 v=2" (chompNewlines out))),
+      labelFail
+        "build"
+        (subdirRun
+          "build \{entry}"
+          cwd
+          ["build", entry, "-o", bin]
+          (_ => match spawnOut bin []
+            Err e => fail "the built binary: \{e}"
+            Ok text => expectEqualText "w=1 v=2" (chompNewlines text))),
+    ])
+
+test "project root: an entry named from a directory below its project finds the project" = withScratchDir
+  (dir => needs (subdirTree dir goodY) (_ =>
+    let sub = "\{dir}/proj/sub"
+    expectAll [
+      subdirVerbs dir ("below", sub, "x.mdk"),
+      subdirVerbs dir ("dot", sub, "./x.mdk"),
+      subdirVerbs dir ("two below", "\{sub}/deeper", "../x.mdk"),
+      subdirVerbs dir ("up and down", "\{sub}/deeper", "../../sub/x.mdk"),
+      subdirVerbs dir ("from the root", "\{dir}/proj", "sub/x.mdk"),
+      subdirVerbs dir ("absolute", "/", "\{sub}/x.mdk"),
+    ]))
+
+test "project root: medaka test of a test file named from a directory below its project" = withScratchDir
+  (dir => needs (subdirTree dir goodY) (_ =>
+    let sub = "\{dir}/proj/sub"
+    expectAll [
+      labelFail
+        "below"
+        (subdirRun
+          "test x_test.mdk"
+          sub
+          ["test", "x_test.mdk"]
+          (out => expectTextContainsAll ["1/1 passed"] out)),
+      labelFail
+        "two below"
+        (subdirRun
+          "test ../x_test.mdk"
+          "\{sub}/deeper"
+          ["test", "../x_test.mdk"]
+          (out => expectTextContainsAll ["1/1 passed"] out)),
+    ]))
+
+-- A fault in the root's `y.mdk` is spelled as the loader reached it: `..` from
+-- the subdirectory, `../..` from the one below.
+test "project root: a fault in a module of the project root keeps the spelling it was reached by" = withScratchDir
+  (dir => needs (subdirTree dir """
+    export
+    w : Int
+    w = "s"
+    """) (_ =>
+    let sub = "\{dir}/proj/sub"
+    expectAll [
+      labelFail "below" (spellsFault sub "x.mdk" "\nerror: ../y.mdk:3:4"),
+      labelFail
+        "two below"
+        (spellsFault "\{sub}/deeper" "../x.mdk" "\nerror: ../../y.mdk:3:4"),
+    ]))
+
+-- `medaka check [entry]` from [cwd] exits 1 and its output holds [needle] on a
+-- line of its own.
+spellsFault : String -> String -> String -> <Exec, IO> Expectation
+spellsFault cwd entry needle = match runFrom cwd [] ["check", entry]
+  Err e => fail "could not run `medaka check \{entry}`: \{e}"
+  Ok (code, out) =>
+    if code /= 1 then
+      exitFailure 1 "check \{entry}" code out
+    else
+      expectTextContainsAll [needle] ("\n" ++ out)
+
+-- Under no manifest the walk ends at the filesystem root and the entry's own
+-- directory is the project.
+test "project root: an entry under no manifest is found without a project" = withScratchDir
+  (dir => needs (putFiles "\{dir}/a/b" [
+    ("z.mdk", """
+      export
+      zed : Int
+      zed = 3
+      """),
+    ("x.mdk", """
+      import z.{zed}
+
+      main = println "\\{zed}"
+      """),
+  ]) (_ =>
+    labelFail
+      "run"
+      (subdirRun
+        "run x.mdk"
+        "\{dir}/a/b"
+        ["run", "x.mdk"]
+        (out => expectEqualText "3" (chompNewlines out)))))
+
+-- # add: `medaka add` pins a git dependency
+--
+-- Each row makes its repositories, its cache and its project in a scratch
+-- directory of its own, as the fetch rows do, and runs `medaka add` through
+-- `sh -c 'cd <cwd> && medaka add …'`.  Every row also reads the manifest back.
+
+appManifest : String
+appManifest = """
+  [package]
+  name = "app"
+  """
+
+-- The text of the manifest of the project at [dir]/app.
+appToml : String -> <IO> String
+appToml dir = match readFile "\{dir}/app/medaka.toml"
+  Ok text => text
+  Err e => "unreadable: \{e}"
+
+-- The manifest of the project at [dir]/app after it pinned `json5` at [at] of
+-- the repository [dir]/json5.
+pinnedApp : String -> String -> String
+pinnedApp dir at =
+  appManifest ++ depsSection [gitLine "json5" "\{dir}/json5" at]
+
+-- `medaka add [args]` run in [cwd] with [env] set exits [wanted], prints each of
+-- [needles] and leaves the manifest of the project at [dir]/app as [manifest].
+addGrades : String ->
+  String ->
+  List String ->
+  List String ->
+  Int ->
+  List String ->
+  String ->
+  <Exec, IO> Expectation
+addGrades dir cwd env args wanted needles manifest =
+  match runFrom cwd env ("add" :: args)
+    Err e => fail "could not run `medaka add`: \{e}"
+    Ok (code, out) =>
+      if code /= wanted then
+        exitFailure wanted "add \{unwords args}" code out
+      else
+        expectAll [
+          labelFail "output" (expectTextContainsAll needles out),
+          labelFail "manifest" (expectEqualText manifest (appToml dir)),
+        ]
+
+-- The project at [dir]/app, and the repository [dir]/json5 with two commits;
+-- [k] of both commits, the repository's directory and the project's entry.
+withTwoCommits : String ->
+  ((String, String) -> String -> String -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+withTwoCommits dir k = needs (twoCommits dir) (commits => needs (writeApp
+  dir
+  []) (entry =>
+  k commits "\{dir}/json5" entry))
+
+test "add: HEAD is pinned at its commit, fetched, and run" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (shimIn dir "head") (shim =>
+      let (pathEnv, log) = shim
+      needs (json5At dir "added-value") (c => needs (writeApp
+        dir
+        []) (entry => thenAll (addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv cache ++ pathEnv)
+        ["git+file://\{dir}/json5"]
+        0
+        ["added `json5`", c]
+        (pinnedApp dir c)) (_ => expectAll [
+        labelFail
+          "entry"
+          (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+        labelFail
+          "the shim logged ls-remote"
+          (expectEqual True (any (contains "ls-remote") (callsIn log))),
+        labelFail "run" (runPrints (fetchEnv cache) entry "added-value"),
+      ])))))
+
+test "add: from a directory below the project, the project's manifest is written" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (json5At dir "v") (c => needs (writeApp dir []) (_ => needs (putFiles
+      "\{dir}/app/sub/deeper"
+      []) (_ =>
+      addGrades
+        dir
+        "\{dir}/app/sub/deeper"
+        (fetchEnv cache)
+        ["file://\{dir}/json5"]
+        0
+        ["added `json5`"]
+        (pinnedApp dir c)))))
+
+test "add: a lightweight tag is its commit" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, _) = commits
+    needs (gitIn repo ["tag", "v1", old]) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{repo}@v1"]
+        0
+        [old]
+        (pinnedApp dir old))))
+
+-- The tag object has an id of its own: the line holds the commit it tags.
+test "add: an annotated tag is peeled to the commit it tags" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, _) = commits
+    needs (gitIn repo [
+      "tag", "-a", "-m", "t", "v1", old
+    ]) (_ => needs (gitIn repo [
+      "rev-parse", "v1"
+    ]) (tagObject => thenAll (labelFail
+      "the tag object is not the commit"
+      (expectEqual False (tagObject == old))) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{repo}@v1"]
+        0
+        [old]
+        (pinnedApp dir old))))))
+
+test "add: a branch is its tip, and HEAD moves the line" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, new) = commits
+    needs (gitIn repo ["branch", "feature/x", old]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{repo}@feature/x"]
+      0
+      [old]
+      (pinnedApp dir old)) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{repo}@HEAD"]
+        0
+        ["replaced"]
+        (pinnedApp dir new)))))
+
+test "add: a full commit that no branch tip points at is taken as it is, without asking the remote" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, _) = commits
+    needs (shimIn dir "full") (shim =>
+      let (pathEnv, log) = shim
+      thenAll (addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache" ++ pathEnv)
+        ["file://\{repo}@\{old}"]
+        0
+        [old]
+        (pinnedApp dir old)) (_ =>
+        labelFail
+          "no ls-remote"
+          (expectEqual [] (filter (contains "ls-remote") (callsIn log)))))))
+
+-- `@v1` is not `feature/v1`: only the whole name `refs/heads/v1` or
+-- `refs/tags/v1` is a ref.
+test "add: a ref is never matched by its tail" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, new) = commits
+    needs (gitIn repo ["branch", "feature/v1", old]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{repo}@v1"]
+      1
+      ["`v1`"]
+      appManifest) (_ => needs (gitIn repo ["tag", "v1", new]) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{repo}@v1"]
+        0
+        [new]
+        (pinnedApp dir new))))))
+
+test "add: a name that is a branch and a tag at two commits is refused, naming both" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, new) = commits
+    needs (gitIn repo ["branch", "both", old]) (_ => needs (gitIn repo [
+      "tag", "both", new
+    ]) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{repo}@both"]
+        1
+        ["branch (\{old})", "tag (\{new})"]
+        appManifest))))
+
+test "add: a short commit is refused, saying to write it in full" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, _) = commits
+    addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{repo}@\{stringSlice 0 7 old}"]
+      1
+      ["written in full"]
+      appManifest))
+
+test "add: a package with no manifest, or no name, is refused with the line to write" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (commitFiles "\{dir}/plain" [
+      ("core.mdk", helloCore "x"),
+    ]) (plain => needs (commitFiles "\{dir}/unnamed" [
+      ("medaka.toml", """
+        [package]
+        version = "1"
+        """),
+      ("core.mdk", "x\n"),
+    ]) (unnamed => needs (writeApp dir []) (_ => expectAll [
+      labelFail
+        "no manifest"
+        (addGrades
+          dir
+          "\{dir}/app"
+          (fetchEnv cache)
+          ["file://\{dir}/plain"]
+          1
+          [
+            "no medaka.toml",
+            "<name> = \"git+file://\{dir}/plain#\{plain}\"",
+          ]
+          appManifest),
+      labelFail
+        "no name"
+        (addGrades
+          dir
+          "\{dir}/app"
+          (fetchEnv cache)
+          ["file://\{dir}/unnamed"]
+          1
+          [
+            "no `[package] name`",
+            "<name> = \"git+file://\{dir}/unnamed#\{unnamed}\"",
+          ]
+          appManifest),
+    ]))))
+
+-- A package named like a stdlib module shadows it: the graph refuses the line
+-- as `check` does, and the manifest is back as it was, byte for byte.
+test "add: a line the graph rejects is taken back" = withScratchDir
+  (dir => needs (commitFiles "\{dir}/listpkg" [
+    ("medaka.toml", """
+      [package]
+      name = "list"
+      """),
+    ("core.mdk", "x\n"),
+  ]) (c => needs (writeApp dir []) (_ =>
+    addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{dir}/listpkg"]
+      1
+      ["list", "taken back"]
+      appManifest)))
+
+test "add: the same commit again is already there and writes nothing" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (json5At dir "v") (c => needs (writeApp
+      dir
+      []) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv cache)
+      ["file://\{dir}/json5"]
+      0
+      ["added"]
+      (pinnedApp dir c)) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv cache)
+        ["file://\{dir}/json5"]
+        0
+        ["already"]
+        (pinnedApp dir c)))))
+
+test "add: a newer tag replaces the line in place and says what it replaced" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, new) = commits
+    needs (gitIn repo ["tag", "v1", old]) (_ => needs (gitIn repo [
+      "tag", "v2", new
+    ]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{repo}@v1"]
+      0
+      [old]
+      (pinnedApp dir old)) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{repo}@v2"]
+        0
+        ["replaced git+file://\{repo}#\{old}", new]
+        (pinnedApp dir new))))))
+
+test "add: a path line of the name is replaced" = withScratchDir
+  (dir => needs (json5At dir "v") (c => needs (writeApp dir [
+    "json5 = \"../json5\"\n",
+  ]) (_ =>
+    addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{dir}/json5"]
+      0
+      ["replaced ../json5"]
+      (pinnedApp dir c))))
+
+test "add: a package's own git dependency is fetched too" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let outer =
+      """import inner.core as I
+
+export
+hello : String
+hello = "json5 over " ++ I.hello
+"""
+    needs (commitFiles
+      "\{dir}/inner"
+      (packageFiles
+        "inner"
+        (helloCore "inner-value")
+        [])) (inner => needs (commitFiles
+      "\{dir}/json5"
+      (packageFiles "json5" outer [
+        gitLine "inner" "\{dir}/inner" inner,
+      ])) (c => needs (writeApp dir []) (entry => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv cache)
+      ["file://\{dir}/json5"]
+      0
+      ["fetched 1 into \{cache}/pkg"]
+      (pinnedApp dir c)) (_ => expectAll [
+      labelFail
+        "inner"
+        (expectEqual True (fileExists "\{cache}/pkg/inner/\{inner}/core.mdk")),
+      labelFail
+        "run"
+        (runPrints (fetchEnv cache) entry "json5 over inner-value"),
+    ])))))
+
+test "add: with no manifest above the working directory it says so and names `medaka new`" = withScratchDir
+  (dir => needs (putFiles "\{dir}/nowhere" []) (_ => addNowhere dir))
+
+-- `medaka add` in [dir]/nowhere, which no manifest is above, exits 1 and names
+-- the directory and `medaka new`.
+addNowhere : String -> <Exec, IO> Expectation
+addNowhere dir =
+  let ran = runFrom "\{dir}/nowhere" (fetchEnv "\{dir}/cache") [
+    "add",
+    "file://\{dir}/json5",
+  ]
+  match ran
+    Err e => fail "could not run `medaka add`: \{e}"
+    Ok (code, out) =>
+      if code /= 1 then
+        exitFailure 1 "add" code out
+      else
+        expectTextContainsAll ["nowhere", "medaka new"] out
+
+-- None of these reaches the transport: the shim, first on `PATH`, logs every
+-- call.
+test "add: an argument git could read as an option, or that is no transport, never reaches git" = withScratchDir
+  (dir => needs (shimIn dir "refused") (shim =>
+    let (pathEnv, log) = shim
+    let env = fetchEnv "\{dir}/cache" ++ pathEnv
+    let refuses =
+      args needle => addGrades dir "\{dir}/app" env args 1 [needle] appManifest
+    needs (writeApp dir []) (_ => thenAll (expectAll [
+      refuses ["ext::sh -c touch /tmp/x"] "not an https://",
+      refuses ["http://h.invalid/x"] "not an https://",
+      refuses ["-x"] "unrecognized flag",
+      refuses ["--upload-pack=touch /tmp/x"] "unrecognized flag",
+      refuses ["--", "-x"] "unrecognized flag",
+      refuses ["file:///x@-y"] "starts with `-`",
+      refuses ["file:///x#abc"] "@<ref>",
+    ]) (_ =>
+      labelFail "no git call" (expectEqual [] (callsIn log))))))
+
+test "add: a manifest line the reader refuses is reported and nothing is written" = withScratchDir
+  (dir => needs (json5At dir "v") (_ => needs (writeApp dir ["bad = 5\n"]) (_ =>
+    addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{dir}/json5"]
+      1
+      ["bad", "nothing was written"]
+      (appManifest ++ depsSection ["bad = 5\n"]))))
+
+test "add: an unknown flag is named, and no argument is a usage error" = expectAll
+  [
+    labelFail "flag" (addHere ["--zzz"] 1 ["unrecognized flag '--zzz'"]),
+    labelFail "none" (addHere [] 1 ["Usage: medaka add <url>[@<ref>]"]),
+    labelFail "two" (addHere ["a", "b"] 1 ["Usage: medaka add"]),
+  ]
+
+-- `medaka add [args]` exits [wanted] and prints each of [needles].
+addHere : List String -> Int -> List String -> <Exec, IO> Expectation
+addHere args wanted needles = match runMedakaWith [] ("add" :: args)
+  Err e => fail "could not run `medaka add`: \{e}"
+  Ok (code, out) =>
+    if code /= wanted then
+      exitFailure wanted "add \{unwords args}" code out
+    else
+      expectTextContainsAll needles out
+
+-- The lock `add` holds over the manifest of the project at [dir]/app while it
+-- reads, writes and judges it.
+appLock : String -> String
+appLock dir = "\{dir}/app/medaka.toml.lock"
+
+lockGone : String -> <IO> Expectation
+lockGone dir =
+  labelFail "lock gone" (expectEqual False (fileExists (appLock dir)))
+
+-- A lock that an `add` killed mid-write left behind: `add` refuses, writes
+-- nothing and keeps the lock; once the lock is deleted, `add` writes the line
+-- and gives the lock back.
+test "add: a lock left in place refuses the add, naming the manifest and the lock" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let add = ["file://\{dir}/json5"]
+    needs (json5At dir "v") (c => needs (writeApp
+      dir
+      []) (_ => needs (spawnOut "mkdir" [appLock dir]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      add
+      1
+      ["another medaka add is writing", "medaka.toml.lock"]
+      appManifest) (_ => thenAll (labelFail
+      "lock kept"
+      (expectEqual
+        True
+        (fileExists (appLock dir)))) (_ => needs (spawnOut "rmdir" [
+      appLock dir,
+    ]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      add
+      0
+      ["added `json5`"]
+      (pinnedApp dir c)) (_ =>
+      lockGone dir))))))))
+
+-- Two writers in a fixed order: the test, as the first, holds the lock, so
+-- `add`, the second, refuses; the first writes its line and gives the lock
+-- back, and the second, run again, keeps that line beside its own.
+test "add: a second writer refuses while the first holds the lock, and no line is lost" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let add = ["file://\{dir}/json5"]
+    let first = "other = \"../other\"\n"
+    needs (json5At dir "v") (c => needs (writeApp
+      dir
+      []) (_ => needs (putFiles "\{dir}/other" [
+      ("medaka.toml", """
+        [package]
+        name = "other"
+        """),
+    ]) (_ => needs (spawnOut "mkdir" [appLock dir]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      add
+      1
+      ["another medaka add is writing"]
+      appManifest) (_ => needs (writeFile
+      "\{dir}/app/medaka.toml"
+      (appManifest ++ depsSection [first])) (_ => needs (spawnOut "rmdir" [
+      appLock dir,
+    ]) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        env
+        add
+        0
+        ["added `json5`"]
+        (appManifest
+          ++ depsSection [first, gitLine "json5" "\{dir}/json5" c])))))))))
+
+-- A refusal after the lock is taken, and a line the graph takes back, both
+-- give the lock back.
+test "add: the lock is given back after a refusal and after a line is taken back" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    needs (json5At dir "v") (_ => needs (commitFiles "\{dir}/listpkg" [
+      ("medaka.toml", """
+        [package]
+        name = "list"
+        """),
+      ("core.mdk", "x\n"),
+    ]) (_ => needs (writeApp dir ["bad = 5\n"]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      ["file://\{dir}/json5"]
+      1
+      ["nothing was written"]
+      (appManifest ++ depsSection ["bad = 5\n"])) (_ => thenAll (lockGone
+      dir) (_ => needs (writeApp dir []) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      ["file://\{dir}/listpkg"]
+      1
+      ["taken back"]
+      appManifest) (_ =>
+      lockGone dir))))))))
+
+-- The working directory's repository rewrites the URL to a mirror whose HEAD
+-- is another commit, which the URL's repository also holds on a branch: the
+-- line holds the commit the URL written names.
+test "add: the git configuration of the working directory's repository does not choose the commit" = withScratchDir
+  (dir =>
+    let orig = "\{dir}/orig/json5"
+    let mirror = "\{dir}/mirror/json5"
+    let app = "\{dir}/app"
+    needs (commitFiles
+      orig
+      (packageFiles "json5" (helloCore "orig") [])) (c => needs (gitIn dir [
+      "clone", "-q", orig, mirror
+    ]) (_ => needs (commitFiles
+      mirror
+      (packageFiles "json5" (helloCore "mirror") [])) (_ => needs (gitIn orig [
+      "fetch", "-q", mirror, "HEAD:other"
+    ]) (_ => needs (writeApp dir []) (_ => needs (gitIn app [
+      "init", "-q"
+    ]) (_ => needs (gitIn app [
+      "config",
+      "url.file://\{dir}/mirror/.insteadOf",
+      "file://\{dir}/orig/",
+    ]) (_ =>
+      addGrades
+        dir
+        app
+        (fetchEnv "\{dir}/cache")
+        ["file://\{orig}"]
+        0
+        [c]
+        (appManifest ++ depsSection [gitLine "json5" orig c])))))))))
+
+-- The entry of the commit is in the cache, made from the real repository; a
+-- URL that serves no repository is still asked, and refused.
+test "add: a full commit is fetched from the URL written even when the cache holds it" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    needs (json5At dir "v") (c => needs (writeApp
+      dir
+      []) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      ["file://\{dir}/json5@\{c}"]
+      0
+      ["added `json5`"]
+      (pinnedApp dir c)) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        env
+        ["file:///nonexistent/elsewhere/json5@\{c}"]
+        1
+        ["could not fetch object \{c}"]
+        (pinnedApp dir c)))))
+
+-- A repository `badpkg` at [dir]/badpkg whose own manifest names a dependency
+-- after the stdlib module `list`: a fault in the package, not at the line
+-- `add` writes.  Its commit.
+badPackage : String -> <Exec, IO> Result String String
+badPackage dir = do
+  _ <- putFiles "\{dir}/badpkg/lst" [
+    ("medaka.toml", """
+      [package]
+      name = "lst"
+      """),
+  ]
+  commitFiles
+    "\{dir}/badpkg"
+    (packageFiles "badpkg" (helloCore "b") ["list = \"./lst\"\n"])
+
+test "add: a package whose own manifest the graph rejects is taken back from a project with no fault" = withScratchDir
+  (dir => needs (badPackage dir) (_ => needs (writeApp dir []) (_ =>
+    addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{dir}/badpkg"]
+      1
+      ["`list`", "taken back"]
+      appManifest)))
+
+-- `pa`, already a dependency, requires `x` at one repository and `pb` requires
+-- it at another: the project had no fault, and the line that makes one is
+-- taken back.
+test "add: a package that requires a name at a second source is taken back" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let pkg name deps =
+      commitFiles "\{dir}/\{name}" (packageFiles name (helloCore name) deps)
+    needs (pkg "x1" []) (x1 => needs (pkg "x2" []) (x2 => needs (pkg "pa" [
+      gitLine "x" "\{dir}/x1" x1,
+    ]) (pa => needs (pkg "pb" [
+      gitLine "x" "\{dir}/x2" x2,
+    ]) (_ => needs (writeApp dir []) (_ =>
+      let withPa = appManifest ++ depsSection [gitLine "pa" "\{dir}/pa" pa]
+      thenAll (addGrades
+        dir
+        "\{dir}/app"
+        env
+        ["file://\{dir}/pa"]
+        0
+        ["added `pa`"]
+        withPa) (_ =>
+        addGrades
+          dir
+          "\{dir}/app"
+          env
+          ["file://\{dir}/pb"]
+          1
+          ["two sources", "taken back"]
+          withPa)))))))
+
+-- The project already has a fault, a directory that does not exist: the line
+-- whose fault is in the package, not at the line, stays, and `add` exits 1.
+test "add: in a project that had a fault, a line whose fault is elsewhere stays" = withScratchDir
+  (dir =>
+    let gone = "gone = \"./missing\"\n"
+    needs (badPackage dir) (c => needs (writeApp dir [gone]) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{dir}/badpkg"]
+        1
+        ["added `badpkg`"]
+        (appManifest
+          ++ depsSection [gone, gitLine "badpkg" "\{dir}/badpkg" c]))))
+
+-- A URL or ref the manifest could not hold is refused before any `git` runs,
+-- and no cache entry is made for it.
+test "add: a URL holding a quote, a backslash or a newline is refused before git runs" = withScratchDir
+  (dir => needs (shimIn dir "unwritable") (shim =>
+    let (pathEnv, log) = shim
+    let env = fetchEnv "\{dir}/cache" ++ pathEnv
+    let refuses =
+      arg =>
+        addGrades
+          dir
+          "\{dir}/app"
+          env
+          [arg]
+          1
+          ["cannot be written in a manifest line"]
+          appManifest
+    needs (commitFiles
+      "\{dir}/q\"uote"
+      (packageFiles "json5" (helloCore "q") [])) (_ => needs (writeApp
+      dir
+      []) (_ => thenAll (expectAll [
+      labelFail "quote" (refuses "file://\{dir}/q\"uote"),
+      labelFail "backslash" (refuses "file://\{dir}/back\\slash"),
+      labelFail "trailing newline" (refuses "file://\{dir}/json5\n"),
+      labelFail "control character" (refuses "file://\{dir}/p\tkg"),
+      labelFail "ref" (refuses "file://\{dir}/json5@v\"1"),
+    ]) (_ => expectAll [
+      labelFail "no git call" (expectEqual [] (callsIn log)),
+      labelFail "no cache entry" (expectEqual [] (namesIn "\{dir}/cache/pkg")),
+    ])))))
+
+-- A package that gives itself a name that is no import segment is refused, and
+-- the refusal shows the name as its manifest wrote it.
+test "add: the refusal of a package's name shows the name as its manifest wrote it" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let named =
+      i line shown =>
+        let repo = "\{dir}/n\{intToString i}"
+        needs (commitFiles repo [
+          ("medaka.toml", """
+            [package]
+            \{line}
+            """),
+          ("core.mdk", helloCore "x"),
+        ]) (_ =>
+          addGrades
+            dir
+            "\{dir}/app"
+            env
+            ["file://\{repo}"]
+            1
+            ["the package's name `\{shown}` is not a dependency name"]
+            appManifest)
+    needs (writeApp dir []) (_ => expectAll [
+      labelFail "single quotes" (named 1 "name = 'json5'" "'json5'"),
+      labelFail "empty" (named 2 "name = \"\"" ""),
+      labelFail "dotted" (named 3 "name = \"a.b\"" "a.b"),
+      labelFail "dashed" (named 4 "name = \"a-b\"" "a-b"),
+      labelFail "escape" (named 5 "name = \"x\\ny\"" "x\\ny"),
+    ]))
+
+-- A name the graph accepts but `add` will not write: nothing is written, the
+-- name is shown, and the line is left for the user to write under another.
+test "add: a name with a `'`, or a reserved word, is refused with the line to write by hand" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let named =
+      i name why =>
+        let repo = "\{dir}/n\{intToString i}"
+        needs (commitFiles repo (packageFiles name (helloCore "x") [])) (c =>
+          addGrades
+            dir
+            "\{dir}/app"
+            env
+            ["file://\{repo}"]
+            1
+            [
+              "the package's name `\{name}` \{why}",
+              "Nothing was written",
+              "<name> = \"git+file://\{repo}#\{c}\"",
+            ]
+            appManifest)
+    needs (writeApp dir []) (_ => expectAll [
+      labelFail
+        "an apostrophe"
+        (named 1 "foo'" "is not a TOML bare key (it holds a `'`)"),
+      labelFail
+        "let"
+        (named 2 "let" "is a reserved word of the language, so `import let.x`"),
+      labelFail
+        "match"
+        (named
+          3
+          "match"
+          "is a reserved word of the language, so `import match.x`"),
+    ]))
+
+-- The line to replace ends at an escaped quote the reader does not read as
+-- one: its tail is not the value's, so nothing is written, and the refusal
+-- names the line and the tail.  A comment after the value is not a tail.
+test "add: a line whose value has a tail that is not a comment is not rewritten" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let tailed = "json5 = \"a\\\"b\" # keep\n"
+    needs (json5At dir "v") (c => needs (writeApp dir [
+      tailed,
+    ]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      env
+      ["file://\{dir}/json5"]
+      1
+      ["has text after its value (`b\" # keep`)", "run medaka add again"]
+      (appManifest ++ depsSection [tailed])) (_ =>
+      let kept = "json5 = \"./ok\" # keep\n"
+      needs (putFiles "\{dir}/app/ok" [("x", "")]) (_ => needs (writeApp dir [
+        kept,
+      ]) (_ =>
+        addGrades
+          dir
+          "\{dir}/app"
+          env
+          ["file://\{dir}/json5"]
+          0
+          ["replaced ./ok with"]
+          (appManifest
+            ++ depsSection [
+              "json5 = \"git+file://\{dir}/json5#\{c}\" # keep\n",
+            ])))))))
+
+-- A full ref names that ref, even where a branch is called like a tag; a full
+-- tag name is never matched by the tail of a branch's.
+test "add: a full refs/heads/ or refs/tags/ name is that ref" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, new) = commits
+    let env = fetchEnv "\{dir}/cache"
+    let pins =
+      ref at => needs (writeApp dir []) (_ =>
+        labelFail
+          ref
+          (addGrades
+            dir
+            "\{dir}/app"
+            env
+            ["file://\{repo}@\{ref}"]
+            0
+            [at]
+            (pinnedApp dir at)))
+    needs (gitIn repo ["tag", "x", new]) (_ => needs (gitIn repo [
+      "update-ref", "refs/heads/refs/tags/x", old
+    ]) (_ => needs (gitIn repo [
+      "branch", "feature", old
+    ]) (_ => needs (gitIn repo [
+      "tag", "-a", "-m", "t", "ann", old
+    ]) (_ => expectAll [
+      pins "refs/tags/x" new,
+      pins "refs/heads/feature" old,
+      pins "refs/tags/ann" old,
+      pins "x" new,
+    ]))))))
+
+test "add: a full tag name is not matched by the tail of a branch's" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ =>
+    let (old, _) = commits
+    needs (gitIn repo ["update-ref", "refs/heads/refs/tags/y", old]) (_ =>
+      addGrades
+        dir
+        "\{dir}/app"
+        (fetchEnv "\{dir}/cache")
+        ["file://\{repo}@refs/tags/y"]
+        1
+        ["`refs/tags/y` names no ref of"]
+        appManifest)))
+
+-- A tag of a blob is no commit: the refusal says object.
+test "add: a ref that names a blob is refused, and the fetch error calls it an object" = withScratchDir
+  (dir => withTwoCommits dir (commits repo _ => needs (gitIn repo [
+    "rev-parse", "HEAD:core.mdk"
+  ]) (blob => needs (gitIn repo ["tag", "blobtag", blob]) (_ =>
+    addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache")
+      ["file://\{repo}@blobtag"]
+      1
+      ["could not fetch object \{blob}"]
+      appManifest))))
+
+-- The line is taken back and the fault of the package is shown; the advice to
+-- fetch an entry of the package's own dependency is for a graph that no longer
+-- holds the package.
+test "add: a rejected line's message does not advise fetching what the restored manifest lacks" = withScratchDir
+  (dir => needs (commitFiles
+    "\{dir}/inner"
+    (packageFiles "inner" (helloCore "i") [])) (inner => needs (commitFiles
+    "\{dir}/listdeep"
+    (packageFiles "list" (helloCore "l") [
+      gitLine "inner" "\{dir}/inner" inner,
+    ])) (_ => needs (writeApp dir []) (_ =>
+    let ran = runFrom "\{dir}/app" (fetchEnv "\{dir}/cache") [
+      "add",
+      "file://\{dir}/listdeep",
+    ]
+    match ran
+      Err e => fail "could not run `medaka add`: \{e}"
+      Ok (code, out) =>
+        if code /= 1 then
+          exitFailure 1 "add" code out
+        else
+          expectAll [
+            labelFail
+              "reason"
+              (expectTextContainsAll ["`list`", "taken back"] out),
+            labelFail
+              "no advice"
+              (expectEqual False (contains "medaka fetch" out)),
+            labelFail "manifest" (expectEqualText appManifest (appToml dir)),
+          ]))))
+
+-- The tail is named as the cause whatever else the project has: an entry not
+-- fetched yet beside it neither hides the cause nor turns it into advice to
+-- fetch.
+test "add: a refused tail names the line and the tail, though an entry is not fetched" = withScratchDir
+  (dir =>
+    let unfetched =
+      "other = \"git+file://\{dir}/nowhere#0123456789012345678901234567890123456789\"\n"
+    let tailed = "json5 = \"./old\" junk\n"
+    needs (json5At dir "v") (_ => needs (writeApp dir [
+      unfetched,
+      tailed,
+    ]) (_ => match runFrom "\{dir}/app" (fetchEnv "\{dir}/cache") [
+      "add",
+      "file://\{dir}/json5",
+    ]
+      Err e => fail "could not run `medaka add`: \{e}"
+      Ok (code, out) =>
+        if code /= 1 then
+          exitFailure 1 "add" code out
+        else
+          expectAll [
+            labelFail
+              "cause"
+              (expectTextContainsAll
+                [
+                  "the line of `json5` in \{dir}/app/medaka.toml:6 has text after its value (`junk`)",
+                  "run medaka add again",
+                ]
+                out),
+            labelFail
+              "no fetch advice"
+              (expectEqual False (contains "medaka fetch" out)),
+            labelFail
+              "manifest"
+              (expectEqualText
+                (appManifest ++ depsSection [unfetched, tailed])
+                (appToml dir)),
+          ])))
+
+-- `json5`'s own dependency `q` is not in the cache when the line is written, so
+-- the first judge cannot see that `q`'s manifest is faulted (it names a stdlib
+-- module): the fill reads it, the fault is printed once, and the line is put
+-- back, with `q`'s entry left in the cache.
+test "add: a fault only the cache fill can see takes the line back" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    needs (commitFiles
+      "\{dir}/q"
+      (packageFiles "q" (helloCore "q") [
+        "list = \"./x\"\n",
+      ])) (q => needs (commitFiles
+      "\{dir}/json5"
+      (packageFiles "json5" (helloCore "p") [
+        gitLine "q" "\{dir}/q" q,
+      ])) (_ => needs (writeApp
+      dir
+      []) (_ => match runFrom "\{dir}/app" (fetchEnv cache) [
+      "add",
+      "file://\{dir}/json5",
+    ]
+      Err e => fail "could not run `medaka add`: \{e}"
+      Ok (code, out) =>
+        if code /= 1 then
+          exitFailure 1 "add" code out
+        else
+          expectAll [
+            labelFail
+              "reason"
+              (expectTextContainsAll ["`list`", "taken back"] out),
+            labelFail
+              "printed once"
+              (expectEqual
+                1
+                (count (contains "has the name of a module") (lines out))),
+            labelFail "manifest" (expectEqualText appManifest (appToml dir)),
+            labelFail
+              "entry stays cached"
+              (expectEqual True (fileExists "\{cache}/pkg/q/\{q}/medaka.toml")),
+            lockGone dir,
+          ]))))
+
+-- A lock left in place is refused before `git` runs, and the refusal says how
+-- to remove a directory.
+test "add: a held lock is refused before any git call, naming rmdir" = withScratchDir
+  (dir => needs (shimIn dir "held") (shim =>
+    let (pathEnv, log) = shim
+    needs (json5At dir "v") (_ => needs (writeApp
+      dir
+      []) (_ => needs (spawnOut "mkdir" [appLock dir]) (_ => thenAll (addGrades
+      dir
+      "\{dir}/app"
+      (fetchEnv "\{dir}/cache" ++ pathEnv)
+      ["file://\{dir}/json5"]
+      1
+      [
+        "another medaka add is writing \{dir}/app/medaka.toml",
+        "remove \{appLock dir} with rmdir \{appLock dir}",
+      ]
+      appManifest) (_ => thenAll (labelFail
+      "no git call"
+      (expectEqual [] (callsIn log))) (_ =>
+      labelFail "lock kept" (expectEqual True (fileExists (appLock dir))))))))))
