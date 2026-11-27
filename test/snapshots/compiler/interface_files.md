@@ -1,5 +1,5 @@
 # META
-source_lines=791
+source_lines=801
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -14,7 +14,7 @@ import support.ordmap.{
 import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith, initList}
 import driver.loader.{
   LoadedDecls, loadProgramFilesLocatedCachedSourcesE, loadErrorMessage,
-  loadedSourceOf
+  loadedSourceOf, availableModuleIds
 }
 import io.{runCommandOk}
 import frontend.visibility.{useModuleIds}
@@ -456,6 +456,16 @@ export
 moduleInterfacePath : String -> String
 moduleInterfacePath modulePath = modulePath ++ "i"
 
+-- The source of every stdlib module below [root], tests apart: the prelude's
+-- `core` and `runtime` first, then the others by module id.  Each has an
+-- interface file `moduleInterfacePath` names, and this is the one list of them.
+export
+stdlibModulePaths : String -> <IO> List String
+stdlibModulePaths root =
+  map
+    (mid => "\{root}/\{S.replace "." "/" mid}.mdk")
+    (["core", "runtime"] ++ availableModuleIds root)
+
 -- The nearest directory at or above the one holding [modulePath] that holds the
 -- prelude texts: the stdlib root that module's id is relative to.
 export
@@ -800,7 +810,7 @@ staleModule _ = None
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostText" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false) (mem "joinWith" false) (mem "initList" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false) (mem "availableModuleIds" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
@@ -897,6 +907,8 @@ staleModule _ = None
 (DFunDef false "checkPreludeElab" ((PVar "inputs")) (EApp (EVar "fst") (EApp (EApp (EVar "readPreludeTrees") (EVar "False")) (EVar "inputs"))))
 (DTypeSig true "moduleInterfacePath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleInterfacePath" ((PVar "modulePath")) (EBinOp "++" (EVar "modulePath") (ELit (LString "i"))))
+(DTypeSig true "stdlibModulePaths" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "stdlibModulePaths" ((PVar "root")) (EApp (EApp (EVar "map") (ELam ((PVar "mid")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))) (EBinOp "++" (EListLit (ELit (LString "core")) (ELit (LString "runtime"))) (EApp (EVar "availableModuleIds") (EVar "root")))))
 (DTypeSig true "stdlibRootOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibRootOf" ((PVar "modulePath")) (EApp (EApp (EVar "climbToRoot") (ELit (LInt 8))) (EApp (EVar "dirOf") (EVar "modulePath"))))
 (DTypeSig false "climbToRoot" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -956,7 +968,7 @@ staleModule _ = None
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostText" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false) (mem "joinWith" false) (mem "initList" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false) (mem "availableModuleIds" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
@@ -1053,6 +1065,8 @@ staleModule _ = None
 (DFunDef false "checkPreludeElab" ((PVar "inputs")) (EApp (EVar "fst") (EApp (EApp (EVar "readPreludeTrees") (EVar "False")) (EVar "inputs"))))
 (DTypeSig true "moduleInterfacePath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleInterfacePath" ((PVar "modulePath")) (EBinOp "++" (EVar "modulePath") (ELit (LString "i"))))
+(DTypeSig true "stdlibModulePaths" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "stdlibModulePaths" ((PVar "root")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "mid")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))) (EBinOp "++" (EListLit (ELit (LString "core")) (ELit (LString "runtime"))) (EApp (EVar "availableModuleIds") (EVar "root")))))
 (DTypeSig true "stdlibRootOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibRootOf" ((PVar "modulePath")) (EApp (EApp (EVar "climbToRoot") (ELit (LInt 8))) (EApp (EVar "dirOf") (EVar "modulePath"))))
 (DTypeSig false "climbToRoot" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))

@@ -10,7 +10,7 @@ import support.ordmap.{
 import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith, initList}
 import driver.loader.{
   LoadedDecls, loadProgramFilesLocatedCachedSourcesE, loadErrorMessage,
-  loadedSourceOf
+  loadedSourceOf, availableModuleIds
 }
 import io.{runCommandOk}
 import frontend.visibility.{useModuleIds}
@@ -451,6 +451,16 @@ checkPreludeElab inputs = fst (readPreludeTrees False inputs)
 export
 moduleInterfacePath : String -> String
 moduleInterfacePath modulePath = modulePath ++ "i"
+
+-- The source of every stdlib module below [root], tests apart: the prelude's
+-- `core` and `runtime` first, then the others by module id.  Each has an
+-- interface file `moduleInterfacePath` names, and this is the one list of them.
+export
+stdlibModulePaths : String -> <IO> List String
+stdlibModulePaths root =
+  map
+    (mid => "\{root}/\{S.replace "." "/" mid}.mdk")
+    (["core", "runtime"] ++ availableModuleIds root)
 
 -- The nearest directory at or above the one holding [modulePath] that holds the
 -- prelude texts: the stdlib root that module's id is relative to.

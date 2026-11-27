@@ -15,7 +15,8 @@ import driver.build_cmd.{readPreludeSourcesAs}
 import driver.interface_files.{
   staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
-  stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict
+  stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
+  stdlibModulePaths
 }
 import types.module_interface.{FileKey(..), fileKeyText}
 import types.module_interface_sexp.{encodeModuleFile}
@@ -288,6 +289,23 @@ test "the stdlib root of a module is the nearest directory holding the prelude, 
         "in no stdlib"
         (expectEqual None (stdlibRootOf "/nonexistent/x/y.mdk")),
     ])
+
+test "the stdlib module list is the prelude, then every other module by id, tests and other files apart" = withScratchDir
+  (dir =>
+    let staged = [("zed", twiceSrc), ("a", twiceSrc), ("a_test", twiceSrc)]
+    match stagedStdlib dir staged
+      Err e => fail e
+      Ok _ => match (
+        writeFile "\{dir}/sub/b.mdk" twiceSrc,
+        writeFile "\{dir}/notes.txt" "",
+      )
+        (Ok _, Ok _) =>
+          expectEqual
+            (map
+              (m => "\{dir}/\{m}.mdk")
+              ["core", "runtime", "a", "sub/b", "zed"])
+            (stdlibModulePaths dir)
+        _ => fail "could not stage the modules")
 
 test "the closure of a module loads in order with its direct imports, and an edit to an import changes the file key of every module above it only" = withScratchDir
   (dir =>
