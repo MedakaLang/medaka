@@ -70,6 +70,7 @@ confineEnclosing : Bool -> Bool -> String -> List (Bool, List String) -> <FileRe
 confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead | a> Option String
 confinePath : Bool -> List String -> String -> <FileRead | a> Option String
 confined : Bool -> Confine -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+confinedBy : Bool -> Confine -> List (Value <IO>) -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 consVal : Value a -> Value a -> Value a
 containsInt : Int -> List Int -> Bool
 coreAliasCells : UsePath -> ModExports (Value a) -> List (String, Ref (Value a))
@@ -184,6 +185,7 @@ groupsOf : List Decl -> List (String, List (List Pat, Expr, Loc))
 hasFunSite : Value a -> Bool
 hasKey : String -> Value a -> Bool
 hasLaterSlot : Value a -> Bool
+holdsNul : Value a -> Bool
 i64Value : (Int, Int) -> Value a
 ifaceMethodNmE : IfaceMethod -> String
 ifaceRivalSeen : (String, String) -> List (String, String) -> Bool
@@ -284,6 +286,7 @@ narrowedWord : EvalEnv (Value a) -> Route -> Value a -> <a> String
 negFloatIEEE : Float -> Float
 noCandidateMatched : List (Value a) -> Option (Value a)
 noMainMsg : String
+nulRefused : Confine -> Value a
 oneModuleFacts : ProgramFacts -> List Decl -> String -> ProgramFacts
 oneOrMulti : List (Value a) -> Value a
 oneOrMultiV : List (Value a) -> List (Value a) -> Value a

@@ -253,7 +253,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes '
+CONFINE_WASM=' alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -526,20 +526,21 @@ element symlink in: Ok
 element symlink out: Err ENOTCAPABLE: link/../secret.txt $outside [\"link/*\"]
 element dotdot in: Ok
 element dotdot out: Err ENOTCAPABLE: cfg/sub/../../secret.txt $outside [\"cfg/sub/../*\"]"
-# A path with an embedded NUL is judged as the prefix the operating system opens:
-# a dangling link named before the NUL is refused, never written through, so
-# newsecret.txt (cfg/dangling's absent target) stays absent.
+# A path with an embedded NUL is refused with an Err before the grant is judged and
+# before any system call, so nothing is created or read through its prefix: newsecret.txt
+# (cfg/dangling's absent target) stays absent, and "dangling" alone, which holds no NUL,
+# is still refused by the grant.
 confine_case nul_names . "dangling: Refused
-dangling nul: Refused
-dangling nul text: Refused
-dangling append: Refused
-link out nul: Refused
-up nul: Refused
-up after nul: Ok
-read link out nul: Refused
-inside nul: Ok
-read inside nul: Ok
-read back: Ok"
+dangling nul: Err (host)
+dangling nul text: Err (host)
+dangling append: Err (host)
+link out nul: Err (host)
+up nul: Err (host)
+up after nul: Err (host)
+read link out nul: Err (host)
+inside nul: Err (host)
+read inside nul: Err (host)
+read back: Err (host)"
 confine_case shapes . "handle: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 wrapper: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 isDir: Err ENOTCAPABLE: cfg/../outdir $outside [\"cfg/*\"]
