@@ -8,7 +8,9 @@
 -- header line.  The header's own fields are not under it, so a reader decides
 -- freshness from the key first (`checkedFramed`'s gate) and only then hashes the
 -- covered bytes and decodes them: a file written for other sources never has
--- its body looked at.
+-- its body looked at.  A kind whose body is several independently read parts
+-- frames it with `framedFilePrefix`: the digest covers the body's first line
+-- only, and that line carries a digest per part.
 import crypto.sha256_fast.{sha256Fast}
 import hex as Hex
 import list.{take, drop}
@@ -136,6 +138,14 @@ framedFile : String -> Int -> List SExp -> String -> String
 framedFile tag version fields covered =
   "\{renderSExp (framedHeader tag version fields (sha256Hex covered))}\n\{covered}"
 
+-- The whole file of a kind whose digest covers only [prefix], the first line of
+-- its body: the header over [prefix], then [prefix] (which ends in its newline),
+-- then [rest], which no digest of the frame covers.
+export
+framedFilePrefix : String -> Int -> List SExp -> String -> String -> String
+framedFilePrefix tag version fields prefix rest =
+  "\{renderSExp (framedHeader tag version fields (sha256Hex prefix))}\n\{prefix}\{rest}"
+
 -- The version the header declares, when it declares one.
 export
 declaredVersion : String -> SExp -> Option Int
@@ -208,6 +218,36 @@ openFramed tag version count text = do
     _ => do
       (fields, digest) <- mapErr Malformed (headerOf tag version count node)
       Ok (fields, digest, covered)
+
+-- The text through the first newline, and the bytes after it: cut by byte
+-- offset, so the cost does not grow with the length of the rest.
+splitAfterLine : String -> Option (String, String)
+splitAfterLine text = do
+  i <- S.indexOf "\n" text
+  let line = S.take (i + 1) text
+  Some (line, stringSliceBytes (S.byteLength line) (S.byteLength text) text)
+
+-- [openFramed] for a file framed by `framedFilePrefix`: the header's [count]
+-- fields and its digest, the prefix the digest covers (the body's first line,
+-- newline included) and the rest after it.  The version and the header's shape
+-- are checked, nothing else.
+export
+openFramedPrefix : String ->
+  Int ->
+  Int ->
+  String ->
+  Result InterfaceFault (List SExp, String, String, String)
+openFramedPrefix tag version count text = match splitAfterLine text
+  None => refuse "file" "no header line"
+  Some (headerText, body) => do
+    node <- mapErr Malformed (parseSExp headerText)
+    match declaredVersion tag node
+      Some v if v /= version => Err (WrongFormat v)
+      _ => do
+        (fields, digest) <- mapErr Malformed (headerOf tag version count node)
+        match splitAfterLine body
+          None => refuse "file" "no index line"
+          Some (prefix, rest) => Ok (fields, digest, prefix, rest)
 
 -- The key a file framed under [tag] at [version] claims and the bytes its
 -- digest covers.  The version is checked first, then the header, then [gate]

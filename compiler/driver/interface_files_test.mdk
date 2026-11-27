@@ -358,7 +358,7 @@ test "a header-only reader calls a file fresh, or stale in the first component t
                 moduleFileVerdict { leaf | fkCompiler = "other" } leafPath
               let otherModule =
                 moduleFileVerdict { leaf | fkModule = "mid" } leafPath
-              match writeFile (moduleInterfacePath leafPath) "(medaka-module 8"
+              match writeFile (moduleInterfacePath leafPath) "(medaka-module 9"
                 Err e => fail e
                 Ok _ => expectAll [
                   labelFail

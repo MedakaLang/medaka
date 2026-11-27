@@ -10,12 +10,12 @@ import test.{
 }
 import frontend.ast.{Loc(..)}
 import frontend.ast.{BinderId(..)}
-import list.{take}
+import list.{take, zip}
 import string as S
 import support.sexp_value.{SExp(..), SexpError(..), parseSExp, renderSExp}
 import support.util.{joinNl}
 import types.framed_test_support.{withDigestOf}
-import types.interface_frame.{InterfaceFault(..)}
+import types.interface_frame.{InterfaceFault(..), sha256Hex}
 import types.module_interface_test.{
   freshGraph, interfaceOf, renderBinding, renderFrozenBinding
 }
@@ -29,7 +29,8 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   ModuleSection(..), decodeModuleFileGated, decodeModuleSectionGated,
-  encodeModuleFile, keyDifference, moduleFormatVersion, readModuleFileKey
+  encodeModuleFile, keyDifference, moduleFormatVersion, readModuleFileKey,
+  sectionLine
 }
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{Atom, atomWith, builtinLabel}
@@ -456,16 +457,43 @@ recorded _ =
   let _ = chainDriveOf "mf" 7751 "mf-k"
   map (mi => (mi, fileOf mi)) (interfaceOf "mf_mid")
 
--- The text a file's digest covers.
+-- The text after a file's header line: the index, then the sections.
 bodyText : String -> String
 bodyText good = S.drop (optionOr 0 (S.indexOf "\n" good) + 1) good
 
--- The sections of [good] with the interface's fields rewritten by [f], the digest
--- recomputed over what remains.
+-- The index line of a file, its newline included.
+indexText : String -> String
+indexText good =
+  let body = bodyText good
+  S.take (optionOr 0 (S.indexOf "\n" body) + 1) body
+
+-- The sections of a file, after the index.
+sectionsText : String -> String
+sectionsText good = S.drop (S.length (indexText good)) (bodyText good)
+
+-- [good] with its index replaced by [index] and the header's digest recomputed
+-- over it: the sections after it are unchanged.
+withIndexText : String -> String -> String
+withIndexText good index = withDigestOf good index ++ sectionsText good
+
+-- [good], a file of one section, with that section's text replaced by [text], the
+-- index entry following it and the header's digest following the index: only
+-- the section is wrong.
+withSectionText : String -> String -> String
+withSectionText good text = match parseSExp (indexText good)
+  Ok (SList [i, n, SList [e, js, _, _]]) =>
+    withDigestOf
+        good
+        "\{renderSExp (SList [i, n, SList [e, js, SAtom (intToString (S.byteLength text)), SAtom (sha256Hex text)]])}\n"
+      ++ text
+  _ => good
+
+-- The sections of [good] with the interface's fields rewritten by [f], the index
+-- and the header's digest recomputed over what remains.
 withFields : (List SExp -> List SExp) -> String -> String
-withFields f good = match parseSExp ("(" ++ bodyText good ++ ")")
+withFields f good = match parseSExp ("(" ++ sectionsText good ++ ")")
   Ok (SList [SList [s, js, SList fields]]) =>
-    withDigestOf good "\{renderSExp (SList [s, js, SList (f fields)])}\n"
+    withSectionText good "\{renderSExp (SList [s, js, SList (f fields)])}\n"
   _ => good
 
 -- The file's text with the digest changed to one that is a lie.
@@ -488,14 +516,14 @@ test "a reader refuses every file that is not whole and true" =
         expectEqual
           "format 7"
           (verdict
-            (readFor mi (S.replace "(medaka-module 8" "(medaka-module 7" good))),
+            (readFor mi (S.replace "(medaka-module 9" "(medaka-module 7" good))),
       ),
       (
         "another foreign format version",
         expectEqual
           "format 2"
           (verdict
-            (readFor mi (S.replace "(medaka-module 8" "(medaka-module 2" good))),
+            (readFor mi (S.replace "(medaka-module 9" "(medaka-module 2" good))),
       ),
       (
         "an unknown section tag",
@@ -504,9 +532,9 @@ test "a reader refuses every file that is not whole and true" =
           (verdict
             (readFor
               mi
-              (withDigestOf
+              (withSectionText
                 good
-                (S.replace "(section " "(sectionx " (bodyText good))))),
+                (S.replace "(section " "(sectionx " (sectionsText good))))),
       ),
       (
         "an unknown interface tag",
@@ -515,12 +543,12 @@ test "a reader refuses every file that is not whole and true" =
           (verdict
             (readFor
               mi
-              (withDigestOf
+              (withSectionText
                 good
                 (S.replace
                   "(module-interface "
                   "(module-interfacx "
-                  (bodyText good))))),
+                  (sectionsText good))))),
       ),
       (
         "a truncated list",
@@ -538,7 +566,7 @@ test "a reader refuses every file that is not whole and true" =
       (
         "a section count that is not the sections present",
         expectEqual
-          "malformed header/sections.1: header counts 2 section(s), the file holds 1"
+          "malformed header/sections.1: header counts 2 section(s), the index lists 1"
           (verdict (readFor mi (S.replace "(sections 1)" "(sections 2)" good))),
       ),
       (
@@ -666,7 +694,7 @@ test "a stale key is named before the digest and the body are read" =
 withCodeText : ModuleInterface -> String -> String
 withCodeText mi text =
   let good = fileOf (withExtras mi)
-  withDigestOf good (S.replace "T-TYPE-MISMATCH" text (bodyText good))
+  withSectionText good (S.replace "T-TYPE-MISMATCH" text (sectionsText good))
 
 -- The class of a reader's answer: accepted, or refused as a malformed file.
 verdictClass : Result InterfaceFault a -> String
@@ -694,5 +722,285 @@ test "a reader accepts a live diagnostic code and refuses any other text" =
         (
           "a wrong-case code",
           expectEqual "malformed" (classOf "t-type-mismatch"),
+        ),
+      ]
+
+-- ── the index and the digests of a file ────────────────────────────────────
+
+-- A file of two sections: the leaf under `Clock`, the mid under `Rand`.
+twoSections : Unit -> Option (ModuleInterface, String)
+twoSections _ =
+  let _ = chainDriveOf "mq" 7771 "mq-k"
+  match (interfaceOf "mq_leaf", interfaceOf "mq_mid")
+    (Some leaf, Some mid) => Some (
+      mid,
+      encodeModuleFile (fileKeyOf "mq_mid") writerHigh [
+        ModuleSection { msJoins = [joinOf "Clock"], msInterface = leaf },
+        ModuleSection { msJoins = [joinOf "Rand"], msInterface = mid },
+      ],
+    )
+    _ => None
+
+-- The served reader on [text], choosing the section valid under the join [label],
+-- as `picked` renders its answer.
+servedAs : String -> ModuleInterface -> String -> String
+servedAs label mi text =
+  picked
+    (decodeModuleSectionGated noGate (holding (joinOf label)) mi.miKey text)
+
+-- The full reader on [text], as the verdict it gives.
+fullVerdict : ModuleInterface -> String -> String
+fullVerdict mi text = verdict (decodeModuleFileGated noGate mi.miKey text)
+
+-- [good] with its index's entries rewritten by [f] and the header's digest
+-- recomputed over the index: only the entries are wrong.
+withEntries : (List SExp -> List SExp) -> String -> String
+withEntries f good = match parseSExp (indexText good)
+  Ok (SList (i :: n :: entries)) =>
+    withIndexText good "\{renderSExp (SList (i :: n :: f entries))}\n"
+  _ => good
+
+-- The entries with the digest of the [k]th one changed to another.
+lyingEntry : Int -> List SExp -> List SExp
+lyingEntry k entries =
+  map
+    (p => if fst p == k then lie (snd p) else snd p)
+    (zip [0..=length entries - 1] entries)
+
+lie : SExp -> SExp
+lie (SList [e, js, len, SAtom d]) =
+  SList [e, js, len, SAtom ("0" ++ S.drop 1 d)]
+lie node = node
+
+-- [good] with one byte of its last section changed to another of the same width,
+-- the index untouched.
+withLastByteChanged : String -> String
+withLastByteChanged good =
+  let n = S.length good
+  "\{S.take (n - 2) good}(\{S.drop (n - 1) good}"
+
+-- The sections of a file are the text a format-8 file's digest covered, section
+-- line by section line; a section's bytes are covered by its entry's digest.
+test "a file's sections are the lines the writer renders, each under its entry's digest" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) => match recorded ()
+      None => fail "no interface recorded"
+      Some (one, oneFile) => expectEach [
+        (
+          "the sections follow the index as sectionLine renders them",
+          expectEqual
+            (sectionLine ModuleSection { msJoins = [], msInterface = one })
+            (sectionsText oneFile),
+        ),
+        (
+          "the index is one line",
+          expectEqual 1 (S.countOccurrences "\n" (indexText good)),
+        ),
+        (
+          "a changed section byte with the entry kept is refused by the entry",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (fullVerdict mid (withLastByteChanged good)),
+        ),
+      ]
+
+test "a lying index is refused by the header's digest before any section is read" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let lying = S.replace "(index 2" "(index 3" good
+      let withGarbage =
+        S.take (S.length good - S.length (sectionsText good)) lying
+          ++ "))) not a section ((\n"
+      expectEach [
+        (
+          "served",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (servedAs "Rand" mid lying),
+        ),
+        (
+          "full",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (fullVerdict mid lying),
+        ),
+        (
+          "garbage sections under a lying index are never reached",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (servedAs "Rand" mid withGarbage),
+        ),
+        ("the untouched file", expectEqual "mq_mid" (servedAs "Rand" mid good)),
+      ]
+
+test "a chosen section whose digest lies is refused, one that is not chosen is not read" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let lyingEntryFile = withEntries (lyingEntry 1) good
+      let lyingBytes = withLastByteChanged good
+      expectEach [
+        (
+          "the chosen section's digest",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (servedAs "Rand" mid lyingEntryFile),
+        ),
+        (
+          "the full reader sees the same lie",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (fullVerdict mid lyingEntryFile),
+        ),
+        (
+          "another section's digest is never looked at",
+          expectEqual "mq_leaf" (servedAs "Clock" mid lyingEntryFile),
+        ),
+        (
+          "nor are another section's bytes",
+          expectEqual "mq_leaf" (servedAs "Clock" mid lyingBytes),
+        ),
+        (
+          "the full reader refuses those bytes",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (fullVerdict mid lyingBytes),
+        ),
+        (
+          "the chosen section whose bytes lie",
+          expectEqual
+            "malformed file/1: the section does not match its digest"
+            (servedAs "Rand" mid lyingBytes),
+        ),
+      ]
+
+-- The served reader's answer for the first section's join, as refused or not.
+refusedPick : ModuleInterface -> String -> String
+refusedPick mi text =
+  refused
+    (decodeModuleSectionGated noGate (holding (joinOf "Clock")) mi.miKey text)
+
+refusedFull : ModuleInterface -> String -> String
+refusedFull mi text = refused (decodeModuleFileGated noGate mi.miKey text)
+
+-- The length of the sections is under the index's digest, so a file cut short or
+-- longer than the index says is refused before any section is hashed, by the
+-- reader of one section as by the reader of all.
+test "a torn or extended file is refused by its length at every cut" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let n = S.length good
+      let headerLen = optionOr 0 (S.indexOf "\n" good)
+      let indexEnd = headerLen + 1 + S.length (indexText good)
+      let firstEnd =
+        indexEnd + optionOr 0 (S.indexOf "\n" (sectionsText good)) + 1
+      let cuts = [
+        0,
+        1,
+        headerLen,
+        headerLen + 1,
+        indexEnd - 1,
+        indexEnd,
+        indexEnd + 1,
+        firstEnd - 1,
+        firstEnd,
+        n / 2,
+        n - 100,
+        n - 2,
+        n - 1,
+      ]
+      expectEach
+        (flatMap
+            (cut =>
+              let torn = S.take cut good
+              [
+                (
+                  "served, cut at \{intToString cut} of \{intToString n}",
+                  expectEqual "refused" (refusedPick mid torn),
+                ),
+                (
+                  "full, cut at \{intToString cut} of \{intToString n}",
+                  expectEqual "refused" (refusedFull mid torn),
+                ),
+              ])
+            cuts
+          ++ [
+            (
+              "served, a byte more",
+              expectEqual "refused" (refusedPick mid (good ++ "x")),
+            ),
+            (
+              "served, a line more",
+              expectEqual "refused" (refusedPick mid (good ++ "(section)\n")),
+            ),
+            (
+              "full, a line more",
+              expectEqual "refused" (refusedFull mid (good ++ "(section)\n")),
+            ),
+          ])
+
+test "a foreign version, an unknown tag and joins the index misstates are refused" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let version8 = S.replace "(medaka-module 9" "(medaka-module 8" good
+      let wrongTag = S.replace "(medaka-module 9" "(medaka-modulx 9" good
+      let wrongJoins =
+        withIndexText good (S.replace "Clock" "Env" (indexText good))
+      expectEach [
+        (
+          "version 8, served",
+          expectEqual "format 8" (servedAs "Rand" mid version8),
+        ),
+        ("version 8, full", expectEqual "format 8" (fullVerdict mid version8)),
+        (
+          "an unknown tag, served",
+          expectEqual
+            "malformed header: expected a medaka-module header of 11 fields"
+            (servedAs "Rand" mid wrongTag),
+        ),
+        (
+          "an unknown tag, full",
+          expectEqual
+            "malformed header: expected a medaka-module header of 11 fields"
+            (fullVerdict mid wrongTag),
+        ),
+        (
+          "joins in the index that the section does not hold",
+          expectEqual
+            "malformed file/0: the section's joins are not the index's"
+            (servedAs "Env" mid wrongJoins),
+        ),
+      ]
+
+test "the served reader names a stale key before it hashes anything" =
+  match twoSections ()
+    None => fail "the chain recorded no interface"
+    Some (mid, good) =>
+      let read text =
+        verdict
+          (decodeModuleSectionGated
+            (_ => Some "source")
+            (holding (joinOf "Rand"))
+            mid.miKey
+            text)
+      expectEach [
+        ("the file", expectEqual "stale source" (read good)),
+        (
+          "a lying frame digest",
+          expectEqual
+            "stale source"
+            (read (S.replace "(digest " "(digest 0" good)),
+        ),
+        (
+          "garbage after the header",
+          expectEqual
+            "stale source"
+            (read
+              (S.take (optionOr 0 (S.indexOf "\n" good)) good
+                ++ "\n))) not an index ((\n")),
         ),
       ]
