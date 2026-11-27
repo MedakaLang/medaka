@@ -66,6 +66,7 @@ import driver.front_gate.{
   frontGate,
   frontGateJson,
   frontGateOfEnv,
+  resolveRefusal,
   writeGateAck,
   frontJsonVerdict,
   jsonEnvelope,
@@ -395,8 +396,8 @@ driveModulesGo runEmit runtimeP coreP entry roots =
               (resolvedCore resolved)
               (resolvedModules resolved)
       -- No gate: the graph is resolved once, under `medaka test`'s walk (internal
-      -- externs allowed), so its drive is handed resolve's value; nothing is
-      -- refused, because the parent already gave the verdict.
+      -- externs allowed), and a program that resolve rejects is refused as the
+      -- gate refuses it before any drive; the drive is handed resolve's value.
       (None, _) => match loadProgramFilesLocatedE (_ => None) entry roots
         Err e => failWith (moduleLoadHint (loadErrorMessage e))
         Ok mods =>
@@ -407,8 +408,10 @@ driveModulesGo runEmit runtimeP coreP entry roots =
             runEmit
             (rsrc, csrc)
             (sibling =>
-              EmitResolved
-                (resolveGraph (internalFrontWalk sibling rsrc csrc) modsD))
+              let resolved =
+                resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
+              refuseResolved (dirOf coreP) entry mods resolved
+              EmitResolved resolved)
             coreP
             entry
             roots
@@ -416,6 +419,20 @@ driveModulesGo runEmit runtimeP coreP entry roots =
             runtimeD
             coreD
             modsD
+
+-- The ungated child's verdict on its one resolve: the refusal `build`'s gate
+-- prints for the same program, under the same exit code.
+refuseResolved : String ->
+  String ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  <IO> Unit
+refuseResolved stdlibDir entry mods resolved =
+  match resolveRefusal stdlibDir entry mods resolved
+    None => ()
+    Some msg =>
+      ePutStrLn msg
+      stageExit emitDiagExitCode
 
 -- A `--json` refusal: the envelope goes to the file, nothing to stderr, under
 -- the code that tells `build` the child's verdict is a diagnostic.
@@ -435,7 +452,7 @@ refuseJson path cj =
 -- [frontOf] gives the route's front end from the graph's test sibling pairs.
 emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   (String, String) ->
-  (List SiblingPair -> EmitFront) ->
+  (List SiblingPair -> <IO> EmitFront) ->
   String ->
   String ->
   List String ->
@@ -465,9 +482,10 @@ emitLoaded runEmit srcs frontOf coreP entry roots mods runtimeD coreD modsD =
   let sibling = match standsFor
     Some real => siblingPairsAt real roots mods
     None => siblingPairsOf roots mods
+  let front = frontOf sibling
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
-    askFront = frontOf sibling,
+    askFront = front,
     askOwnership = ownership,
     askSibling = sibling,
   }
