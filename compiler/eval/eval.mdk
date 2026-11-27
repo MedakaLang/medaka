@@ -2809,28 +2809,28 @@ granted3 f = VPrim
 -- `rename` names two paths, so it takes two grants, and each path is refused
 -- against its own.
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
-grantedPair f = VPrim
-  (a => VPrim
-    (b => VPrim
-      (ga => VPrim
-        (gb => confined True Entry ga a (_ => confined True Entry gb b (_ =>
-          f a b))))))
+grantedPair f = VPrim (a => VPrim (b => VPrim (ga => VPrim (gb =>
+  if holdsNul b then
+    nulRefused Entry
+  else
+    confined True Entry ga a (_ => confined True Entry gb b (_ => f a b))))))
 
 grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedCopy f = VPrim
-  (src => VPrim
-    (dst => VPrim
-      (srcGrant => VPrim
-        (dstGrant => confined False Follow srcGrant src (_ => match dstGrant
-          VList grants =>
-            match (confineFileBounds
-              True
-              False
-              (map unString grants)
-              (unString dst))
-              None => f src dst
-              Some msg => refusedCopy src msg
-          _ => panic "file extern: the granted authority is not a List")))))
+  (src => VPrim (dst => VPrim (srcGrant => VPrim (dstGrant =>
+    if holdsNul dst then
+      nulRefused Follow
+    else
+      confined False Follow srcGrant src (_ => match dstGrant
+        VList grants =>
+          match (confineFileBounds
+            True
+            False
+            (map unString grants)
+            (unString dst))
+            None => f src dst
+            Some msg => refusedCopy src msg
+        _ => panic "file extern: the granted authority is not a List")))))
 
 -- An `Err` whose text begins with its token, as the native runtime builds it.
 tokenErr : String -> String -> Value e
@@ -2867,6 +2867,34 @@ confined : Bool ->
   (Unit -> <IO> Value <IO>) ->
   <IO> Value <IO>
 confined write mode (VList elems) path k =
+  if holdsNul path then nulRefused mode else confinedBy write mode elems path k
+confined _ _ _ _ _ = panic "file extern: the granted authority is not a List"
+
+-- A path holding a NUL names one file to the grant check and another to the
+-- file system call, which stops at the NUL, so every path entry refuses it
+-- before judging the grant, as `MDK_CONFINE` does; `fileExists` answers False.
+holdsNul : Value e -> Bool
+holdsNul (VString s) = isSome (stringIndexOf "\0" s)
+holdsNul _ = False
+
+nulMessage : String
+nulMessage = "Invalid argument"
+
+nulRefused : Confine -> Value e
+nulRefused FollowPanic = VBool False
+nulRefused _ = tokenErr "EINVAL" nulMessage
+
+-- The stream answer to a NUL path: kind 4 is `mdk_file_error_kind(EINVAL)`.
+nulStreamErr : Value e
+nulStreamErr = VCon "Err" [VTuple [VInt 4, VString nulMessage]]
+
+confinedBy : Bool ->
+  Confine ->
+  List (Value <IO>) ->
+  Value <IO> ->
+  (Unit -> <IO> Value <IO>) ->
+  <IO> Value <IO>
+confinedBy write mode elems path k =
   let entry = match mode
     Entry => True
     _ => False
@@ -2875,7 +2903,6 @@ confined write mode (VList elems) path k =
     Some msg => match mode
       FollowPanic => runtimePanic EPanic msg
       _ => tokenErr "ENOTCAPABLE" msg
-confined _ _ _ _ _ = panic "file extern: the granted authority is not a List"
 
 confineFileBounds : Bool ->
   Bool ->
@@ -5192,7 +5219,9 @@ streamConfined : Bool ->
   (Unit -> <IO> Value <IO>) ->
   <IO> Value <IO>
 streamConfined write (VList elems) path k =
-  match confineFileBounds write False (map unString elems) (unString path)
+  if holdsNul path then
+    nulStreamErr
+  else match confineFileBounds write False (map unString elems) (unString path)
     None => k ()
     Some message => VCon "Err" [VTuple [VInt 2, VString message]]
 streamConfined _ _ _ _ =

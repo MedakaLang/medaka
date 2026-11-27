@@ -1,5 +1,5 @@
 # META
-source_lines=719
+source_lines=722
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -20,6 +20,9 @@ stages=DESUGAR,MARK
    letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
    reads it. A message that names a path (`editFile`, `copyTree`, `walkDir`,
    `walkFiles`) keeps the token first: `"ENOENT: <path>: …"`.
+
+   A path that holds a NUL is refused with `Err "EINVAL: …"` before any grant is
+   judged or any file is touched, and `fileExists` answers `False`.
 
    `medaka run`, `medaka test` and a built program touch the real filesystem.
    Only `medaka test --engines eval` and `medaka repl` do not bind the file
