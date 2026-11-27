@@ -1,5 +1,5 @@
 # META
-source_lines=5517
+source_lines=5528
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -85,10 +85,18 @@ import driver.loader.{
   findProjectRootOrSelf,
   readSource,
 }
-import driver.build_cmd.{
-  readPreludeSources, envOr, defaultMedakaRoot, loadPreludeInterface,
-  loadPreludeElab, treesLoaded, withHeldPrelude, FileVerdict, SideFile(..),
-  PreludeInputs(..), staleLine, preludeDeclsVerdict, reportStaleLine
+import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
+import driver.interface_files.{
+  loadPreludeInterface,
+  loadPreludeElab,
+  treesLoaded,
+  withHeldPrelude,
+  FileVerdict,
+  SideFile(..),
+  PreludeInputs(..),
+  staleLine,
+  preludeDeclsVerdict,
+  reportStaleLine,
 }
 import driver.profile_select.{carryProjectProfile}
 import types.typecheck.{
@@ -98,7 +106,9 @@ import types.typecheck.{
   elaborateModulesChainReport,
   elaborateModulesWithReport,
 }
-import types.tc_types.{DriveInputs(..), DriveOutputs, ElabResult(..)}
+import types.tc_types.{
+  DriveInputs(..), DriveOutputs, ElabResult(..), StepKeys(..)
+}
 import types.publish.{TcReport}
 import types.module_interface.{retainModuleInterfaces}
 import types.target_profile.{selectedProfile}
@@ -262,6 +272,7 @@ import driver.diagnostics.{
 }
 export import support.util.{rootsOrDefault}
 import support.util.{
+  envOr,
   listLen,
   testFileSuffix,
   joinNl,
@@ -1363,7 +1374,7 @@ keyedElab sibling rsrc csrc chainKey mods valueMain pairs =
     valueMain
     (preludeGeneration rsrc csrc)
     chainKey
-    (graphIdOf mods).giSteps
+    (Recording (graphIdOf mods).giSteps)
     (desugaredPrelude rsrc)
     coreDecls
     pairs
@@ -5527,10 +5538,11 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" false) (mem "ResolveWalk" true) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resolveModulesErrorsByFile" false) (mem "resolveProgramG2" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "modIdToPath" false) (mem "loadErrorMessage" false) (mem "loadErrorSite" false) (mem "LoadError" true) (mem "entrySearchRoots" false) (mem "canonicalPathId" false) (mem "readDeps" false) (mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "readSource" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "envOr" false) (mem "defaultMedakaRoot" false) (mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" false) (mem "ElabResult" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -5556,7 +5568,7 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "exprLine" false) (mem "runOneTestEnv" false) (mem "hasTests" false) (mem "uncapableExternsEnv" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "frontEnd" false) (mem "FrontInput" true) (mem "FrontDriveIn" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "ChainSteps" true) (mem "noStdlibExports" false) (mem "siblingPairsOf" false) (mem "chainKeyOf" false) (mem "graphIdOf" false) (mem "GraphId" true) (mem "desugaredModPairs" false) (mem "mkDiag" false) (mem "Severity" true) (mem "ppDiagCliSrc" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "parseErrDiag" false) (mem "Diag" false) (mem "diagIsError" false) (mem "diagOfResError" false) (mem "hintResErrors" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false) (mem "cjAllToJsonWith" false) (mem "abortEnvelopeFields" false))))
 (DUse true (UseGroup ("support" "util") ((mem "rootsOrDefault" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "endsWith" false) (mem "splitOnChar" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "reverseL" false) (mem "anyList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "listLen" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "endsWith" false) (mem "splitOnChar" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "reverseL" false) (mem "anyList" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
@@ -5674,7 +5686,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "unelaboratedTrees" (TyCon "TestPair"))
 (DFunDef false "unelaboratedTrees" () (EApp (EVar "TestPairErr") (ELit (LString "medaka test: internal error: a graph resolve rejected has no elaborated trees"))))
 (DTypeSig false "keyedElab" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))))
-(DFunDef false "keyedElab" ((PVar "sibling") (PVar "rsrc") (PVar "csrc") (PVar "chainKey") (PVar "mods") (PVar "valueMain") (PVar "pairs")) (EBlock (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesChainReport") (EApp (EApp (EVar "testDriveInputs") (EVar "sibling")) (EVar "coreDecls"))) (EVar "valueMain")) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EVar "chainKey")) (EFieldAccess (EApp (EVar "graphIdOf") (EVar "mods")) "giSteps")) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "coreDecls")) (EVar "pairs")))))
+(DFunDef false "keyedElab" ((PVar "sibling") (PVar "rsrc") (PVar "csrc") (PVar "chainKey") (PVar "mods") (PVar "valueMain") (PVar "pairs")) (EBlock (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesChainReport") (EApp (EApp (EVar "testDriveInputs") (EVar "sibling")) (EVar "coreDecls"))) (EVar "valueMain")) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EVar "chainKey")) (EApp (EVar "Recording") (EFieldAccess (EApp (EVar "graphIdOf") (EVar "mods")) "giSteps"))) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "coreDecls")) (EVar "pairs")))))
 (DTypeSig false "forcePrepared" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Prepared") (TyEffect ("IO") None (TyCon "TestPair"))))))
 (DFunDef false "forcePrepared" (PWild PWild (PCon "PreparedPair" (PVar "pair"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "injectedExampleDiags")) (EVar "omEmpty"))) (DoExpr (EVar "pair"))))
 (DFunDef false "forcePrepared" ((PVar "rsrc") (PVar "csrc") (PCon "PreparedInject" (PVar "sibling") (PVar "chainKey") (PVar "mods") (PVar "synthDecls"))) (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-elab"))) (ELit (LString "injected"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "forceInjected") (EVar "sibling")) (EVar "rsrc")) (EVar "csrc")) (EVar "chainKey")) (EVar "mods")) (EVar "synthDecls")))))
@@ -6257,10 +6269,11 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" false) (mem "ResolveWalk" true) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resolveModulesErrorsByFile" false) (mem "resolveProgramG2" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "modIdToPath" false) (mem "loadErrorMessage" false) (mem "loadErrorSite" false) (mem "LoadError" true) (mem "entrySearchRoots" false) (mem "canonicalPathId" false) (mem "readDeps" false) (mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "readSource" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "envOr" false) (mem "defaultMedakaRoot" false) (mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" false) (mem "ElabResult" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -6286,7 +6299,7 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "exprLine" false) (mem "runOneTestEnv" false) (mem "hasTests" false) (mem "uncapableExternsEnv" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "frontEnd" false) (mem "FrontInput" true) (mem "FrontDriveIn" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "ChainSteps" true) (mem "noStdlibExports" false) (mem "siblingPairsOf" false) (mem "chainKeyOf" false) (mem "graphIdOf" false) (mem "GraphId" true) (mem "desugaredModPairs" false) (mem "mkDiag" false) (mem "Severity" true) (mem "ppDiagCliSrc" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "parseErrDiag" false) (mem "Diag" false) (mem "diagIsError" false) (mem "diagOfResError" false) (mem "hintResErrors" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false) (mem "cjAllToJsonWith" false) (mem "abortEnvelopeFields" false))))
 (DUse true (UseGroup ("support" "util") ((mem "rootsOrDefault" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "endsWith" false) (mem "splitOnChar" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "reverseL" false) (mem "anyList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "listLen" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "endsWith" false) (mem "splitOnChar" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "reverseL" false) (mem "anyList" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
@@ -6404,7 +6417,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "unelaboratedTrees" (TyCon "TestPair"))
 (DFunDef false "unelaboratedTrees" () (EApp (EVar "TestPairErr") (ELit (LString "medaka test: internal error: a graph resolve rejected has no elaborated trees"))))
 (DTypeSig false "keyedElab" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))))
-(DFunDef false "keyedElab" ((PVar "sibling") (PVar "rsrc") (PVar "csrc") (PVar "chainKey") (PVar "mods") (PVar "valueMain") (PVar "pairs")) (EBlock (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesChainReport") (EApp (EApp (EVar "testDriveInputs") (EVar "sibling")) (EVar "coreDecls"))) (EVar "valueMain")) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EVar "chainKey")) (EFieldAccess (EApp (EVar "graphIdOf") (EVar "mods")) "giSteps")) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "coreDecls")) (EVar "pairs")))))
+(DFunDef false "keyedElab" ((PVar "sibling") (PVar "rsrc") (PVar "csrc") (PVar "chainKey") (PVar "mods") (PVar "valueMain") (PVar "pairs")) (EBlock (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoExpr (EApp (EVar "retainModuleInterfaces") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesChainReport") (EApp (EApp (EVar "testDriveInputs") (EVar "sibling")) (EVar "coreDecls"))) (EVar "valueMain")) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EVar "chainKey")) (EApp (EVar "Recording") (EFieldAccess (EApp (EVar "graphIdOf") (EVar "mods")) "giSteps"))) (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EVar "coreDecls")) (EVar "pairs")))))
 (DTypeSig false "forcePrepared" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Prepared") (TyEffect ("IO") None (TyCon "TestPair"))))))
 (DFunDef false "forcePrepared" (PWild PWild (PCon "PreparedPair" (PVar "pair"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "injectedExampleDiags")) (EVar "omEmpty"))) (DoExpr (EVar "pair"))))
 (DFunDef false "forcePrepared" ((PVar "rsrc") (PVar "csrc") (PCon "PreparedInject" (PVar "sibling") (PVar "chainKey") (PVar "mods") (PVar "synthDecls"))) (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-elab"))) (ELit (LString "injected"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "forceInjected") (EVar "sibling")) (EVar "rsrc")) (EVar "csrc")) (EVar "chainKey")) (EVar "mods")) (EVar "synthDecls")))))

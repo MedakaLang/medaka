@@ -1,6 +1,7 @@
 -- The anti-laundering matrix for named authorities: every negative beside its
 -- honest control, observed through production inference on tiny programs.
 -- The rows come from docs/ops/EFFECTS-REARCHITECTURE-HANDOFF.md.
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation,
@@ -536,8 +537,8 @@ moduleCodesOf : String -> String -> List String
 moduleCodesOf prov body =
   flatMap
     moduleCodes
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
+    (checkModulesDiagsChain defaultDriveInputs None "" (Recording
+      []) [] (desugar (parseLocated prelude)) [
       ("provider", desugar (parseLocated prov)),
       (
         "entry",
@@ -856,8 +857,8 @@ reexportCodes : String -> String -> List String
 reexportCodes facade body =
   flatMap
     moduleCodes
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
+    (checkModulesDiagsChain defaultDriveInputs None "" (Recording
+      []) [] (desugar (parseLocated prelude)) [
       (
         "eff",
         desugar
@@ -1070,8 +1071,8 @@ residualModuleCodes : String -> List String
 residualModuleCodes body =
   flatMap
     moduleCodes
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
+    (checkModulesDiagsChain defaultDriveInputs None "" (Recording
+      []) [] (desugar (parseLocated prelude)) [
       (
         "dirs",
         desugar
@@ -1215,8 +1216,8 @@ libCodes body =
   flatMap
     (m => match m
       (_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
+    (checkModulesDiagsChain defaultDriveInputs None "" (Recording
+      []) [] (desugar (parseLocated prelude)) [
       (
         "lib",
         desugar
@@ -1274,8 +1275,8 @@ aliasResidualLine =
     flatMap
       (m => match m
         (_, (_, errors, _)) => errors)
-      (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-        (parseLocated prelude)) [
+      (checkModulesDiagsChain defaultDriveInputs None "" (Recording
+        []) [] (desugar (parseLocated prelude)) [
         (
           "dirs",
           desugar
@@ -1885,8 +1886,8 @@ patternModuleCodes : String -> List String
 patternModuleCodes body =
   flatMap
     moduleCodes
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
+    (checkModulesDiagsChain defaultDriveInputs None "" (Recording
+      []) [] (desugar (parseLocated prelude)) [
       ("provider", desugar (parseLocated patternProvider)),
       (
         "entry",

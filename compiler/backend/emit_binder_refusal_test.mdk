@@ -3,8 +3,9 @@ import test.{expectEach, expectTextContainsAll, expectFalse, fail}
 import test_process.{withScratchDir, boundedVerbSeconds, medakaRoot}
 import driver.build_cmd.{
   runBuildNativeRoots, BuildPaths(..), BuildOptions(..), probeBuildOptions,
-  ppBuildReport, envOr
+  ppBuildReport
 }
+import support.util.{envOr}
 import types.capability_manifest.{
   ManifestRequirement(..), EntryKey(..), InvocationProtocol(..)
 }

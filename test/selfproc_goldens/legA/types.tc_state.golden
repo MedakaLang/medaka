@@ -44,6 +44,7 @@ noteHighWater : GraphCtx -> Unit
 noteInterners : GraphCtx -> Unit
 plainModuleSeed : List (String, Scheme) -> ModuleSeed
 probeGraphCtx : Unit -> GraphCtx
+raiseHighWaterTo : Int -> Unit
 raiseToHighWater : GraphCtx -> Unit
 refFrom : Bool -> Ref a -> Ref a
 renderEvidenceBinder : GraphCtx -> EvidenceBinderId -> String

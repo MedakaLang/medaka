@@ -1123,6 +1123,7 @@ siblingFixture file =
     (rsrc csrc =>
       let (cj, rejected, _) =
         checkJsonFileParts
+          (_ _ => ())
           False
           rsrc
           csrc
@@ -1373,7 +1374,8 @@ siblingMessages : String -> <IO> String
 siblingMessages target = withPreludeOr
   "the prelude pair could not be read"
   (rsrc csrc =>
-    let (cj, _, _) = checkJsonFileParts False rsrc csrc target "stdlib"
+    let (cj, _, _) =
+      checkJsonFileParts (_ _ => ()) False rsrc csrc target "stdlib"
     ppCheckJson cj)
 
 test "a name private to the subject is not reported as a public ambiguity" =

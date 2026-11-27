@@ -621,3 +621,9 @@ hexDigits k n acc =
 export
 preludeModuleId : String
 preludeModuleId = "core"
+
+export
+envOr : String -> String -> <IO> String
+envOr name dflt = match getEnv name
+  Some v => if v == "" then dflt else v
+  None => dflt

@@ -81,10 +81,18 @@ import driver.loader.{
   findProjectRootOrSelf,
   readSource,
 }
-import driver.build_cmd.{
-  readPreludeSources, envOr, defaultMedakaRoot, loadPreludeInterface,
-  loadPreludeElab, treesLoaded, withHeldPrelude, FileVerdict, SideFile(..),
-  PreludeInputs(..), staleLine, preludeDeclsVerdict, reportStaleLine
+import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
+import driver.interface_files.{
+  loadPreludeInterface,
+  loadPreludeElab,
+  treesLoaded,
+  withHeldPrelude,
+  FileVerdict,
+  SideFile(..),
+  PreludeInputs(..),
+  staleLine,
+  preludeDeclsVerdict,
+  reportStaleLine,
 }
 import driver.profile_select.{carryProjectProfile}
 import types.typecheck.{
@@ -94,7 +102,9 @@ import types.typecheck.{
   elaborateModulesChainReport,
   elaborateModulesWithReport,
 }
-import types.tc_types.{DriveInputs(..), DriveOutputs, ElabResult(..)}
+import types.tc_types.{
+  DriveInputs(..), DriveOutputs, ElabResult(..), StepKeys(..)
+}
 import types.publish.{TcReport}
 import types.module_interface.{retainModuleInterfaces}
 import types.target_profile.{selectedProfile}
@@ -258,6 +268,7 @@ import driver.diagnostics.{
 }
 export import support.util.{rootsOrDefault}
 import support.util.{
+  envOr,
   listLen,
   testFileSuffix,
   joinNl,
@@ -1359,7 +1370,7 @@ keyedElab sibling rsrc csrc chainKey mods valueMain pairs =
     valueMain
     (preludeGeneration rsrc csrc)
     chainKey
-    (graphIdOf mods).giSteps
+    (Recording (graphIdOf mods).giSteps)
     (desugaredPrelude rsrc)
     coreDecls
     pairs

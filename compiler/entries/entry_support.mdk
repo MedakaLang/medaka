@@ -43,7 +43,7 @@ import ir.core_ir_lower.{
 }
 import frontend.desugar.{desugar, desugarIn}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
-import driver.build_cmd.{
+import driver.interface_files.{
   loadPreludeElab,
   loadPreludeInterface,
   preludeCompilerEnv,

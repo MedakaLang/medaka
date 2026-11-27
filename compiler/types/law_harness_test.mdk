@@ -3,6 +3,7 @@
 -- the exported checker entry points only, and compares the verdict with its
 -- own model of the spec clause. Nothing here decides an expected verdict.
 
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
@@ -84,7 +85,7 @@ graphResults modules =
     defaultDriveInputs
     None
     ""
-    []
+    (Recording [])
     []
     (desugar (parseLocated lawPrelude))
     parsed

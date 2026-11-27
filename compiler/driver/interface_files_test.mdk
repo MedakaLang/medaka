@@ -1,0 +1,647 @@
+-- Unit tests for the loader of `interface_files.mdk`: the prelude texts (the
+-- shipped declarations `readPreludeSourcesAs` (build_cmd.mdk) hands the desugar
+-- memo, and the stale line the verb prints for them), a stdlib module's file
+-- (its path and id, the file keys of a closure, the verdict on a file), and
+-- `check` serving its stdlib modules from their files, through the built binary.
+
+import test.{
+  Expectation, expectAll, expectEqual, expectNotEqual, fail, labelFail
+}
+import test_process.{underRoot, withScratchDir}
+import list.{get, indexed, zip, take, drop}
+import string as S
+import support.util.{lookupAssoc}
+import driver.build_cmd.{readPreludeSourcesAs}
+import driver.interface_files.{
+  staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
+  FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
+  stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict
+}
+import types.module_interface.{FileKey(..), fileKeyText}
+import types.module_interface_sexp.{encodeModuleFile}
+import types.module_interface_test_support.{
+  stagePrelude, twiceSrc, quadSrcOver, underCheckRoot
+}
+import frontend.ast.{Decl(..), Ty(..), noDeclLoc}
+import frontend.desugar.{desugar, reserveBinderOrdinals}
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.parse_cache.{parsePrelude}
+import types.framed_test_support.{treeText, withDigestOf}
+import types.prelude_decls.{
+  PreludeDecls(..), PreludeTree(..), encodeDeclsFile, readDeclsFile
+}
+import types.prelude_interface.{InterfaceKey(..)}
+import types.prelude_elab.{binderSpan, relocDecls}
+
+-- ── the prelude texts' loader ───────────────────────────────────────────────
+-- Each case copies the stdlib's prelude files into a directory of its own with
+-- a `core.mdkd` of the case's making, written under the real file's key.  A
+-- tree the file hands over ends in a marker declaration no desugar produces, so
+-- the tree the memo returns came from the file exactly when it ends in it.
+
+-- The prelude texts, the shipped interface, the shipped declarations' key and
+-- value.
+data Shipped = Shipped {
+  shRuntime : String,
+  shCore : String,
+  shInterface : String,
+  shKey : InterfaceKey,
+  shDecls : PreludeDecls,
+}
+
+shipped : Unit -> <Env "MEDAKA_ROOT", FileRead> Option Shipped
+shipped _ = match (
+  readFile (underRoot "stdlib/runtime.mdk"),
+  readFile (underRoot "stdlib/core.mdk"),
+  readFile (underRoot "stdlib/core.mdki"),
+  readFile (underRoot "stdlib/core.mdkd"),
+)
+  (Ok rsrc, Ok csrc, Ok iface, Ok decls) => match readDeclsFile decls
+    Ok (key, pd) => Some Shipped {
+      shRuntime = rsrc,
+      shCore = csrc,
+      shInterface = iface,
+      shKey = key,
+      shDecls = pd,
+    }
+    Err _ => None
+  _ => None
+
+marker : Decl
+marker = DTypeSig False "seededMarker" (TyVar "a") noDeclLoc
+
+-- The shipped file with its core tree ending in the marker.
+marked : Shipped -> String
+marked sh = encodeDeclsFile sh.shKey { sh.shDecls |
+  pdCore =
+    { sh.shDecls.pdCore | ptDecls = sh.shDecls.pdCore.ptDecls ++ [marker] },
+}
+
+-- A marked file whose counters line claims one core binder more than the tree
+-- holds: the digest covers the lie.
+lying : Shipped -> String
+lying sh = encodeDeclsFile sh.shKey { sh.shDecls |
+  pdCore = { sh.shDecls.pdCore |
+    ptDecls = sh.shDecls.pdCore.ptDecls ++ [marker],
+    ptBinders = sh.shDecls.pdCore.ptBinders + 1,
+  },
+}
+
+-- Whether [d] holds a minted binder id.
+mintsBinders : Decl -> Bool
+mintsBinders d = match binderSpan [d]
+  Some run => run.brCount > 0
+  None => False
+
+-- A marked file whose middle binder-carrying declaration has every id moved up by
+-- one: the run's ends, its size and the counters line are as they were, an id is
+-- minted twice and another not at all, and the digest covers the lie.
+shifted : Shipped -> String
+shifted sh =
+  let carrying =
+    map
+      fst
+      (filter (p => mintsBinders (snd p)) (indexed sh.shDecls.pdCore.ptDecls))
+  let mid = optionOr 0 (get (length carrying / 2) carrying)
+  encodeDeclsFile sh.shKey { sh.shDecls |
+    pdCore = { sh.shDecls.pdCore |
+      ptDecls =
+        flatMap
+          (p => if fst p == mid then relocDecls 1 [snd p] else [snd p])
+          (indexed sh.shDecls.pdCore.ptDecls),
+    },
+  }
+
+-- A file whose digest matches a body that is not two declaration lists.
+undecodable : Shipped -> String
+undecodable sh =
+  withDigestOf (marked sh) "(counters 0 0 0 0)\n(not declarations)\n"
+
+-- The memo holds four texts, so four others make it forget the prelude's.
+forgetPrelude : Unit -> Unit
+forgetPrelude _ =
+  let _ = map (n => desugaredPrelude "-- forget \{intToString n}") [1, 2, 3, 4]
+  ()
+
+-- What the loader over [dir], holding [decls] as its `core.mdkd`, hands the memo
+-- for core once [shift] more binder ordinals are taken: core's tree, the counter
+-- before and after the demand, and the stale line the verb would print.
+loadedAt : Shipped ->
+  String ->
+  String ->
+  Int ->
+  <IO> Option (List Decl, Int, Int, Option String)
+loadedAt sh dir decls shift =
+  forgetPrelude ()
+  let written = do
+    _ <- makeDir dir
+    _ <- writeFile "\{dir}/runtime.mdk" sh.shRuntime
+    _ <- writeFile "\{dir}/core.mdk" sh.shCore
+    _ <- writeFile "\{dir}/core.mdki" sh.shInterface
+    writeFile "\{dir}/core.mdkd" decls
+  match written
+    Err _ => None
+    Ok _ => match readPreludeSourcesAs sh.shKey.ikCompiler dir
+      Err _ => None
+      Ok inputs =>
+        let _ = reserveBinderOrdinals shift
+        let before = reserveBinderOrdinals 0
+        let _ = desugaredPrelude inputs.pnRuntimeSrc
+        let core = desugaredPrelude inputs.pnCoreSrc
+        let after = reserveBinderOrdinals 0
+        Some (
+          core,
+          before,
+          after,
+          staleLine DeclsFile (preludeDeclsVerdict inputs),
+        )
+
+-- Core desugared in-process now, moved back onto the run that starts at [first].
+desugaredOnto : Int -> String -> List Decl
+desugaredOnto first csrc =
+  let at = reserveBinderOrdinals 0
+  relocDecls (first - at) (desugar (parsePrelude csrc))
+
+-- A seeded miss after [shift] more ordinals: the file's tree, moved onto the
+-- counter where it stood, is the in-process desugar's there, and the counter
+-- moves past it by the file's count, as the desugar's would.
+seededAt : Shipped -> String -> Int -> <IO> Expectation
+seededAt sh dir shift = match loadedAt sh dir (marked sh) shift
+  None => fail "the loader did not read the copied prelude"
+  Some (core, before, after, line) => expectAll [
+    labelFail
+      "the tree is the file's, moved onto the counter"
+      (expectEqual
+        (treeText (desugaredOnto before sh.shCore ++ [marker]))
+        (treeText core)),
+    labelFail
+      "the counter moves by the file's count"
+      (expectEqual (before + sh.shDecls.pdCore.ptBinders) after),
+    labelFail "no stale line" (expectEqual None line),
+  ]
+
+-- A file the digest passes that cannot be taken: the text is desugared instead,
+-- and the verb's line names the file.
+refusedAt : Shipped -> String -> String -> <IO> Expectation
+refusedAt sh dir decls = match loadedAt sh dir decls 0
+  None => fail "the loader did not read the copied prelude"
+  Some (core, before, _, line) => expectAll [
+    labelFail
+      "the tree is the in-process desugar's"
+      (expectEqual (treeText (desugaredOnto before sh.shCore)) (treeText core)),
+    labelFail
+      "the line"
+      (expectEqual
+        (Some "prelude decls stale: parsing stdlib/core.mdk (file)")
+        line),
+  ]
+
+-- One process, so the cases run in order: shift 0 first, while the counter
+-- still stands where the writer's did.
+test "a seeded miss is the in-process desugar at shifts 0 and 1000, and a refused body is parsed" =
+  match shipped ()
+    None => fail "could not read the shipped prelude files"
+    Some sh => withScratchDir (dir =>
+      let atZero = seededAt sh "\{dir}/a" 0
+      let atThousand = seededAt sh "\{dir}/b" 1000
+      let undecoded = refusedAt sh "\{dir}/c" (undecodable sh)
+      let lied = refusedAt sh "\{dir}/d" (lying sh)
+      let moved = refusedAt sh "\{dir}/e" (shifted sh)
+      expectAll [
+        labelFail "shift 0" atZero,
+        labelFail "shift 1000" atThousand,
+        labelFail "a body that does not decode" undecoded,
+        labelFail "counters that do not describe the tree" lied,
+        labelFail "an id changed in range, the counters unchanged" moved,
+      ])
+
+-- ── a stdlib module's interface file ────────────────────────────────────────
+-- Each case stages a scratch stdlib directory (the real runtime.mdk and core.mdk
+-- and the modules the case names) and loads, keys and judges the modules there.
+-- They follow the prelude case above, which depends on the counter standing where
+-- the writer's did: loading a module desugars it.
+
+test "a module's file is named beside its source, and its id is its path below the stdlib root" = expectAll
+  [
+    labelFail
+      "the file"
+      (expectEqual
+        "/s/crypto/hmac.mdki"
+        (moduleInterfacePath "/s/crypto/hmac.mdk")),
+    labelFail
+      "a top-level module"
+      (expectEqual (Some "map") (moduleIdUnder "/s" "/s/map.mdk")),
+    labelFail
+      "a nested module"
+      (expectEqual
+        (Some "crypto.hmac")
+        (moduleIdUnder "/s" "/s/crypto/hmac.mdk")),
+    labelFail
+      "a module outside the root"
+      (expectEqual None (moduleIdUnder "/s" "/t/map.mdk")),
+  ]
+
+-- [dir] holding the real prelude texts and [mods] as `<name>.mdk`.
+stagedStdlib : String ->
+  List (String, String) ->
+  <IO> Result String PreludeInputs
+stagedStdlib dir mods = do
+  (runtimeSrc, coreSrc) <- stagePrelude dir
+  _ <- makeDir "\{dir}/sub"
+  _ <- traverse (m => writeFile "\{dir}/\{fst m}.mdk" (snd m)) mods
+  Ok PreludeInputs {
+    pnStdlibDir = dir,
+    pnRuntimeSrc = runtimeSrc,
+    pnCoreSrc = coreSrc,
+    pnCompiler = "test-compiler",
+  }
+
+midSrc : String
+midSrc = quadSrcOver "leaf"
+
+otherSrc : String
+otherSrc = """
+  export
+  thrice : Int -> Int
+  thrice n = n + n + n
+  """
+
+-- The file keys of the closures of [ids] below [dir], by module id.
+keysOf : PreludeInputs ->
+  List String ->
+  <IO> Result String (List (String, FileKey))
+keysOf inputs ids = do
+  mods <- loadModuleClosure inputs.pnStdlibDir ids
+  Ok (zip (map (m => m.lmId) mods) (moduleFileKeys inputs mods))
+
+test "the stdlib root of a module is the nearest directory holding the prelude, and none outside one" = withScratchDir
+  (dir => match stagedStdlib dir []
+    Err e => fail e
+    Ok _ => expectAll [
+      labelFail
+        "beside the prelude"
+        (expectEqual (Some dir) (stdlibRootOf "\{dir}/map.mdk")),
+      labelFail
+        "in a subdirectory"
+        (expectEqual (Some dir) (stdlibRootOf "\{dir}/sub/hmac.mdk")),
+      labelFail
+        "in no stdlib"
+        (expectEqual None (stdlibRootOf "/nonexistent/x/y.mdk")),
+    ])
+
+test "the closure of a module loads in order with its direct imports, and an edit to an import changes the file key of every module above it only" = withScratchDir
+  (dir =>
+    let files = [("leaf", twiceSrc), ("mid", midSrc), ("other", otherSrc)]
+    match stagedStdlib dir files
+      Err e => fail e
+      Ok inputs =>
+        let alone = keysOf inputs ["mid"]
+        let beside = keysOf inputs ["other", "mid"]
+        match writeFile "\{dir}/leaf.mdk" (twiceSrc ++ "-- edited\n")
+          Err e => fail e
+          Ok _ =>
+            let edited = keysOf inputs ["other", "mid"]
+            match (alone, beside, edited)
+              (Ok a, Ok b, Ok c) =>
+                let keyOf keys name =
+                  map
+                    (k => fileKeyText (snd k))
+                    (find (k => fst k == name) keys)
+                let imports keys name =
+                  map
+                    (k => map fst (snd k).fkImports)
+                    (find (k => fst k == name) keys)
+                expectAll [
+                  labelFail
+                    "the closure is the import first"
+                    (expectEqual ["leaf", "mid"] (map fst a)),
+                  labelFail
+                    "a module names its direct imports"
+                    (expectEqual (Some ["leaf"]) (imports a "mid")),
+                  labelFail
+                    "a module loaded before it, outside its closure, changes nothing"
+                    (expectAll [
+                      expectEqual (keyOf a "leaf") (keyOf b "leaf"),
+                      expectEqual (keyOf a "mid") (keyOf b "mid"),
+                    ]),
+                  labelFail
+                    "an edited import changes its own key and its dependent's"
+                    (expectAll [
+                      expectNotEqual (keyOf b "leaf") (keyOf c "leaf"),
+                      expectNotEqual (keyOf b "mid") (keyOf c "mid"),
+                    ]),
+                  labelFail
+                    "and leaves the unrelated module's"
+                    (expectEqual (keyOf b "other") (keyOf c "other")),
+                ]
+              _ => fail "a load failed")
+
+verdictLabel : FileVerdict -> String
+verdictLabel FileLoaded = "fresh"
+verdictLabel FileMissing = "missing"
+verdictLabel (FileStale component) = "stale: \{component}"
+verdictLabel FileDisabled = "disabled"
+
+test "a header-only reader calls a file fresh, or stale in the first component that differs, and missing without one" = withScratchDir
+  (dir => match stagedStdlib dir [("leaf", twiceSrc), ("mid", midSrc)]
+    Err e => fail e
+    Ok inputs => match keysOf inputs ["mid"]
+      Err e => fail e
+      Ok keys => match (lookupAssoc "leaf" keys, lookupAssoc "mid" keys)
+        (Some leaf, Some _) =>
+          let leafPath = "\{dir}/leaf.mdk"
+          let missing = moduleFileVerdict leaf leafPath
+          let headerOnly = encodeModuleFile leaf 0 []
+          match writeFile (moduleInterfacePath leafPath) headerOnly
+            Err e => fail e
+            Ok _ =>
+              let fresh = moduleFileVerdict leaf leafPath
+              let other =
+                moduleFileVerdict { leaf | fkCompiler = "other" } leafPath
+              let otherModule =
+                moduleFileVerdict { leaf | fkModule = "mid" } leafPath
+              match writeFile (moduleInterfacePath leafPath) "(medaka-module 9"
+                Err e => fail e
+                Ok _ => expectAll [
+                  labelFail
+                    "no file"
+                    (expectEqual "missing" (verdictLabel missing)),
+                  labelFail
+                    "a file written under the key"
+                    (expectEqual "fresh" (verdictLabel fresh)),
+                  labelFail
+                    "another compiler"
+                    (expectEqual "stale: compiler" (verdictLabel other)),
+                  labelFail
+                    "another module's key"
+                    (expectEqual "stale: module" (verdictLabel otherModule)),
+                  labelFail
+                    "a torn header"
+                    (expectEqual
+                      "stale: file"
+                      (verdictLabel (moduleFileVerdict leaf leafPath))),
+                ]
+        _ => fail "the closure did not hold both modules")
+
+-- ── a check serving its stdlib modules, through the built binary ────────────
+--
+-- Each case stages a scratch root whose `stdlib/` holds the real prelude texts and
+-- two modules, `a` and `b` importing it, writes their files with the spawned
+-- `interface write`, and runs `check` over a program there with the files on and
+-- off.  The scratch root holds no `core.mdki`, so core is checked on both arms and
+-- a served module shows as one module fewer in `typecheck.module`.
+
+checkAppSrc : String
+checkAppSrc =
+  """
+  import b.{quad}
+
+  main : <Stdout> Unit
+  main = println (intToString (quad 1))
+  """
+
+-- A program that declares an effect the builtin table lacks.
+checkEffectSrc : String
+checkEffectSrc =
+  """
+  import b.{quad}
+
+  effect Beep
+
+  main : <Stdout> Unit
+  main = println (intToString (quad 2))
+  """
+
+-- A module of the program's own directory named like the stdlib's `a`.
+checkUserASrc : String
+checkUserASrc = """
+  export
+  twice : Int -> Int
+  twice n = n * 3
+  """
+
+checkUserMainSrc : String
+checkUserMainSrc =
+  """
+  import a.{twice}
+
+  main : <Stdout> Unit
+  main = println (intToString (twice 5))
+  """
+
+stageCheckRoot : String -> <IO> Result String Unit
+stageCheckRoot root = do
+  _ <- makeDir "\{root}/stdlib"
+  _ <- makeDir "\{root}/app"
+  _ <- makeDir "\{root}/user"
+  _ <- stagePrelude "\{root}/stdlib"
+  _ <- writeFile "\{root}/stdlib/a.mdk" twiceSrc
+  _ <- writeFile "\{root}/stdlib/b.mdk" (quadSrcOver "a")
+  _ <- writeFile "\{root}/app/main.mdk" checkAppSrc
+  _ <- writeFile "\{root}/app/eff.mdk" checkEffectSrc
+  _ <- writeFile "\{root}/user/a.mdk" checkUserASrc
+  writeFile "\{root}/user/main.mdk" checkUserMainSrc
+
+writeModules : String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Unit
+writeModules root = match runCommandBatch "env" 1 [
+  underCheckRoot root [] [
+    "interface",
+    "write",
+    "\{root}/stdlib/a.mdk",
+    "\{root}/stdlib/b.mdk",
+  ],
+]
+  [Ok (0, _, _)] => Ok ()
+  other => Err "interface write failed: \{debug other}"
+
+-- One spawned run: exit code (None when it did not start), stdout and stderr.
+data CheckRun = CheckRun {
+  crCode : Option Int,
+  crOut : String,
+  crErr : String,
+} deriving (Eq, Debug)
+
+checkRunOf : Result String (Int, String, String) -> CheckRun
+checkRunOf (Ok (code, out, err)) =
+  CheckRun { crCode = Some code, crOut = out, crErr = err }
+checkRunOf (Err e) = CheckRun { crCode = None, crOut = "", crErr = e }
+
+-- The modules a run typechecked, from its `MEDAKA_STAGE_COUNTS` line.
+typecheckedIn : CheckRun -> Option Int
+typecheckedIn run =
+  match filter (S.contains "typecheck.module") (S.lines run.crErr)
+    [line] => match S.split "\t" line
+      [_, _, n] => S.toInt n
+      _ => None
+    _ => None
+
+-- For [program]: the run with the files on and off, and the module count of each.
+pairOf : String ->
+  String ->
+  <Env "MEDAKA_ROOT", Env "MEDAKA"> List (List String)
+pairOf root program = [
+  underCheckRoot root [] ["check", program],
+  underCheckRoot root ["MEDAKA_NO_INTERFACE=1"] ["check", program],
+  underCheckRoot root ["MEDAKA_STAGE_COUNTS=1"] ["check", program],
+  underCheckRoot
+    root
+    ["MEDAKA_NO_INTERFACE=1", "MEDAKA_STAGE_COUNTS=1"]
+    ["check", program],
+]
+
+-- [label]'s four runs: on and off give the same run, and the counts [want].
+pairVerdict : String -> (Option Int, Option Int) -> List CheckRun -> Expectation
+pairVerdict label want [on, off, onCount, offCount] =
+  labelFail
+    label
+    (expectAll [
+      labelFail "files on and off give the same run" (expectEqual off on),
+      labelFail "the run passes" (expectEqual (Some 0) on.crCode),
+      labelFail
+        "modules typechecked, on and off"
+        (expectEqual want (typecheckedIn onCount, typecheckedIn offCount)),
+    ])
+pairVerdict label _ runs =
+  fail "\{label}: expected four runs, got \{length runs}"
+
+test "check serves each stdlib module from its fresh file, with output equal to the files off" = withScratchDir
+  (root => match stageCheckRoot root
+    Err e => fail e
+    Ok _ => match writeModules root
+      Err e => fail e
+      Ok _ =>
+        let runs =
+          map
+            checkRunOf
+            (runCommandBatch
+              "env"
+              4
+              (pairOf root "\{root}/app/main.mdk"
+                ++ pairOf root "\{root}/app/eff.mdk"
+                ++ pairOf root "\{root}/user/main.mdk"
+                ++ [
+                  underCheckRoot root [] [
+                    "check",
+                    "--json",
+                    "\{root}/app/main.mdk",
+                  ],
+                  underCheckRoot
+                    root
+                    ["MEDAKA_NO_INTERFACE=1"]
+                    ["check", "--json", "\{root}/app/main.mdk"],
+                  underCheckRoot
+                    root
+                    ["MEDAKA_STAGE_COUNTS=1"]
+                    ["check", "--json", "\{root}/app/main.mdk"],
+                ]))
+        expectAll [
+          pairVerdict "a program importing b" (Some 2, Some 4) (take 4 runs),
+          pairVerdict
+            "a program declaring an effect"
+            (Some 2, Some 4)
+            (take 4 (drop 4 runs)),
+          pairVerdict
+            "a user module named like a stdlib one is checked"
+            (Some 3, Some 3)
+            (take 4 (drop 8 runs)),
+          match drop 12 runs
+            [jsonOn, jsonOff, jsonCount] =>
+              labelFail
+                "check --json"
+                (expectAll [
+                  expectEqual jsonOff jsonOn,
+                  expectEqual (Some 2) (typecheckedIn jsonCount),
+                ])
+            other => fail "expected three --json runs, got \{length other}",
+        ])
+
+staleModulesLine : String
+staleModulesLine =
+  "stdlib module interfaces stale: checking stdlib/a.mdk (source), stdlib/b.mdk (imports)\n"
+
+test "a stale module file prints one line naming the stale modules, MEDAKA_STRICT stops on it, and a missing one is silent" = withScratchDir
+  (root => match stageCheckRoot root
+    Err e => fail e
+    Ok _ => match writeModules root
+      Err e => fail e
+      Ok _ => match writeFile "\{root}/stdlib/a.mdk" (twiceSrc ++ "-- edited\n")
+        Err e => fail e
+        Ok _ =>
+          let app = "\{root}/app/main.mdk"
+          let stale =
+            map
+              checkRunOf
+              (runCommandBatch "env" 4 [
+                underCheckRoot root [] ["check", app],
+                underCheckRoot root ["MEDAKA_NO_INTERFACE=1"] ["check", app],
+                underCheckRoot root ["MEDAKA_STRICT=1"] ["check", app],
+                underCheckRoot root [] ["check", "--json", app],
+                underCheckRoot
+                  root
+                  ["MEDAKA_NO_INTERFACE=1"]
+                  ["check", "--json", app],
+                underCheckRoot root ["MEDAKA_STAGE_COUNTS=1"] ["check", app],
+              ])
+          let missing = match writeModules root
+            Err e => [CheckRun { crCode = None, crOut = "", crErr = e }]
+            Ok _ => match removeFile "\{root}/stdlib/a.mdki"
+              Err e => [CheckRun { crCode = None, crOut = "", crErr = e }]
+              Ok _ =>
+                map
+                  checkRunOf
+                  (runCommandBatch "env" 2 [
+                    underCheckRoot root [] ["check", app],
+                    underCheckRoot
+                      root
+                      ["MEDAKA_NO_INTERFACE=1"]
+                      ["check", app],
+                    underCheckRoot root ["MEDAKA_STAGE_COUNTS=1"] ["check", app],
+                  ])
+          staleVerdicts stale missing)
+
+staleVerdicts : List CheckRun -> List CheckRun -> Expectation
+staleVerdicts [on, off, strict, jsonOn, jsonOff, counted] [mOn, mOff, mCounted] = expectAll
+  [
+    labelFail
+      "the stale run prints the one line on stderr"
+      (expectEqual staleModulesLine on.crErr),
+    labelFail
+      "and otherwise the files-off run"
+      (expectEqual { off | crErr = staleModulesLine } on),
+    labelFail
+      "check --json too"
+      (expectEqual { jsonOff | crErr = staleModulesLine } jsonOn),
+    labelFail
+      "MEDAKA_STRICT exits 1 on the line"
+      (expectEqual
+        (Some 1, True)
+        (
+          strict.crCode,
+          S.contains "stdlib module interfaces stale" strict.crErr,
+        )),
+    labelFail
+      "both stale modules are checked"
+      (expectEqual (Some 4) (typecheckedIn counted)),
+    labelFail "a missing file prints nothing" (expectEqual mOff mOn),
+    labelFail
+      "and its importer is checked too"
+      (expectEqual (Some 4) (typecheckedIn mCounted)),
+  ]
+staleVerdicts stale missing =
+  fail "unexpected runs: \{debug stale} \{debug missing}"
+
+test "MEDAKA_NO_INTERFACE disables every module file" = withScratchDir
+  (root => match stageCheckRoot root
+    Err e => fail e
+    Ok _ => match writeModules root
+      Err e => fail e
+      Ok _ =>
+        match (runCommandBatch "env" 1 [
+          underCheckRoot
+            root
+            ["MEDAKA_NO_INTERFACE=1", "MEDAKA_STAGE_COUNTS=1"]
+            ["check", "\{root}/app/main.mdk"],
+        ])
+          [r] => expectEqual (Some 4) (typecheckedIn (checkRunOf r))
+          other => fail "expected one run, got \{length other}")

@@ -1,4 +1,5 @@
 import support.diag_codes.{DiagCode(..)}
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import types.module_interface_test.{ownerAtoms}
 import list.{take, drop}
@@ -150,7 +151,7 @@ test "requested pure and missing differ and missing withholds checked publicatio
       False
       None
       ""
-      []
+      (Recording [])
       []
       []
       [("", desugar (parseLocated "main = ()"))]
@@ -266,7 +267,7 @@ test "changed requests publish after warm prefix replay and profile changes" =
       False
       (Some (9910, 9911))
       "manifest-publication"
-      [Some "dep", None]
+      (Recording [Some "dep", None])
       []
       []
       modules
@@ -462,7 +463,7 @@ main = Done ()
       True
       (Some (9920, 9921))
       "async-manifest"
-      [Some "async-driver", None]
+      (Recording [Some "async-driver", None])
       []
       entryOutcomePrelude
       modules
@@ -472,7 +473,7 @@ main = Done ()
       True
       (Some (9920, 9921))
       "async-manifest"
-      [Some "async-driver", None]
+      (Recording [Some "async-driver", None])
       []
       entryOutcomePrelude
       modules
@@ -843,19 +844,13 @@ weakChainSteps held =
     "entry = use held",
   ]
   let drive =
-    _ =>
-      checkModulesChainReportFor
-        defaultDriveInputs
-        False
-        (Some (4053, 4056))
-        "acc-weak-\{held}"
-        [Some src, None]
-        []
-        []
-        [
-          ("weak_a", desugar (parseLocated src)),
-          ("weak_main", desugar (parseLocated mainSrc)),
-        ]
+    _ => checkModulesChainReportFor defaultDriveInputs False (Some (
+      4053,
+      4056,
+    )) "acc-weak-\{held}" (Recording [Some src, None]) [] [] [
+      ("weak_a", desugar (parseLocated src)),
+      ("weak_main", desugar (parseLocated mainSrc)),
+    ]
   let _ = drive ()
   (snd (drive ())).doServedModules
 
@@ -897,25 +892,20 @@ instErrors = instErrorsSalted ""
 instErrorsSalted : String -> String -> Bool -> List String
 instErrorsSalted salt key withImpl =
   let bSrc = instHolder withImpl
-  let mods =
-    checkModulesDiagsChain
-      defaultDriveInputs
-      (Some (4266, 4267))
-      key
-      [
-        Some (salt ++ instIface),
-        Some (salt ++ instUse),
-        Some (salt ++ bSrc),
-        None,
-      ]
-      []
-      (desugar (parse ""))
-      [
-        ("i", desugar (parseLocated instIface)),
-        ("a", desugar (parseLocated instUse)),
-        ("b", desugar (parseLocated bSrc)),
-        ("e", desugar (parseLocated instEntry)),
-      ]
+  let mods = checkModulesDiagsChain defaultDriveInputs (Some (
+    4266,
+    4267,
+  )) key (Recording [
+    Some (salt ++ instIface),
+    Some (salt ++ instUse),
+    Some (salt ++ bSrc),
+    None,
+  ]) [] (desugar (parse "")) [
+    ("i", desugar (parseLocated instIface)),
+    ("a", desugar (parseLocated instUse)),
+    ("b", desugar (parseLocated bSrc)),
+    ("e", desugar (parseLocated instEntry)),
+  ]
   flatMap
     (m => match m
       (mid, (_, errs, _)) => map (d => "\{mid}: \{tcMsg d}") errs)
@@ -966,26 +956,20 @@ markDrive = markDriveSalted ""
 markDriveSalted : String -> String -> Bool -> List String
 markDriveSalted salt key constrained =
   let bSrc = markB constrained
-  let (report, _) =
-    checkModulesChainReportFor
-      defaultDriveInputs
-      False
-      (Some (4266, 4267))
-      key
-      [
-        Some (salt ++ instIface),
-        Some (salt ++ markA),
-        Some (salt ++ bSrc),
-        None,
-      ]
-      []
-      (desugar (parse ""))
-      [
-        ("i", desugar (parseLocated instIface)),
-        ("a", desugar (parseLocated markA)),
-        ("b", desugar (parseLocated bSrc)),
-        ("e", desugar (parseLocated markEntry)),
-      ]
+  let (report, _) = checkModulesChainReportFor defaultDriveInputs False (Some (
+    4266,
+    4267,
+  )) key (Recording [
+    Some (salt ++ instIface),
+    Some (salt ++ markA),
+    Some (salt ++ bSrc),
+    None,
+  ]) [] (desugar (parse "")) [
+    ("i", desugar (parseLocated instIface)),
+    ("a", desugar (parseLocated markA)),
+    ("b", desugar (parseLocated bSrc)),
+    ("e", desugar (parseLocated markEntry)),
+  ]
   accRenderChecked report.trChecked
 
 test "a later module's constrained signature name: warm evidence equals cold" =
@@ -1006,21 +990,16 @@ test "a later module's constrained signature name: warm evidence equals cold" =
 replayDrive : String -> String -> Int
 replayDrive key entrySrc =
   let bSrc = instHolder True
-  let (_, outputs) =
-    checkModulesChainReportFor
-      defaultDriveInputs
-      False
-      (Some (4266, 4267))
-      key
-      [Some instIface, Some instUse, Some bSrc, None]
-      []
-      (desugar (parse ""))
-      [
-        ("i", desugar (parseLocated instIface)),
-        ("a", desugar (parseLocated instUse)),
-        ("b", desugar (parseLocated bSrc)),
-        ("e", desugar (parseLocated entrySrc)),
-      ]
+  let (_, outputs) = checkModulesChainReportFor defaultDriveInputs False (Some (
+    4266,
+    4267,
+  )) key (Recording [Some instIface, Some instUse, Some bSrc, None]) [] (desugar
+    (parse "")) [
+    ("i", desugar (parseLocated instIface)),
+    ("a", desugar (parseLocated instUse)),
+    ("b", desugar (parseLocated bSrc)),
+    ("e", desugar (parseLocated entrySrc)),
+  ]
   outputs.doServedModules
 
 test "the keyed drive serves the prefix after a body edit and not after an orphan impl" =
@@ -1544,22 +1523,21 @@ ownMod = joinNl [
 
 ownDrive : List String -> List String
 ownDrive owned =
-  let (report, _) =
-    checkModulesChainReportFor
-      (driveInputsFor None False owned)
-      False
-      (Some (4337, 4338))
-      "own-chain"
-      [Some "m-step", None]
-      (desugar (parse ownRuntime))
-      (desugar (parse numericPreludeSource))
-      [
-        ("m", desugar (parseLocated ownMod)),
-        (
-          "e",
-          desugar (parseLocated "import m.{useX}\nentry = useX 1\n"),
-        ),
-      ]
+  let (report, _) = checkModulesChainReportFor (driveInputsFor
+    None
+    False
+    owned) False (Some (4337, 4338)) "own-chain" (Recording [
+    Some "m-step",
+    None,
+  ]) (desugar (parse ownRuntime)) (desugar (parse numericPreludeSource)) [
+    ("m", desugar (parseLocated ownMod)),
+    (
+      "e",
+      desugar (parseLocated """import m.{useX}
+entry = useX 1
+"""),
+    ),
+  ]
   flatMap
     (md => map (d => codeText (tcCode d)) (ownErrs md))
     report.trDiagnostics
@@ -1615,7 +1593,15 @@ test "exact owner retains private callback fields across both graph selections" 
       (isSome report.trChecked, ownerAtoms outputs)
     else
       let (report, outputs) =
-        checkModulesChainReportFor inputs False None "" [] [] [] mods
+        checkModulesChainReportFor
+          inputs
+          False
+          None
+          ""
+          (Recording [])
+          []
+          []
+          mods
       (isSome report.trChecked, ownerAtoms outputs)
   let abstract = [("dep", boxOwner "export" "Clock"), ("entry", boxImporter)]
   let publicMods =
@@ -1687,7 +1673,7 @@ test "request-independent prefix views replay A B A and invalidate by source and
         False
         (Some (9950, 9951))
         "owner-cache"
-        [Some key, None]
+        (Recording [Some key, None])
         []
         []
         [("dep", boxOwner visibility "Clock"), ("entry", suffix)]
@@ -1747,16 +1733,12 @@ test "core declaration basis preserves its abstract constructor ownership on col
   }
   let (_, treeReport, trees) =
     elaborateModulesWithReport inputs False None [] core [("entry", importer)]
-  let run _ =
-    checkModulesChainReportFor
-      inputs
-      False
-      (Some (9952, 9953))
-      "core-owner"
-      [None]
-      []
-      core
-      [("entry", importer)]
+  let run _ = checkModulesChainReportFor inputs False (Some (
+    9952,
+    9953,
+  )) "core-owner" (Recording [None]) [] core [
+    ("entry", importer),
+  ]
   let (coldReport, cold) = run ()
   let (warmReport, warm) = run ()
   expectEach [

@@ -4,6 +4,7 @@ import types.interface_sexp.{invocationViewSExp, invocationViewOfSExp}
 -- every field of the prelude's interface value, survives encode, render, parse
 -- and decode with its text, its rendering and its ids intact; malformed text
 -- is refused with its path.
+import types.tc_types.{StepKeys(..)}
 import test.{
   Expectation, expectEqual, expectEach, expectAll, expectAtLeast,
   expectTextContainsAll, labelFail, fail
@@ -200,7 +201,7 @@ stdlibRows dir = do
       False
       None
       ""
-      []
+      (Recording [])
       runtimeDecls
       coreDecls
       (map (p => (fst p, desugarIn (fst p) (snd p))) pairs)
@@ -642,7 +643,7 @@ preludeInterface () = match !preludeInterfaceCell
       let _ = checkModulesChainReportFor defaultDriveInputs False (Some (
         4364,
         3,
-      )) "" [] runtimeDecls coreDecls [
+      )) "" (Recording []) runtimeDecls coreDecls [
         ("m", desugarIn "m" (parseLocated "x = 1")),
       ]
       match currentPreludeInterface ()
