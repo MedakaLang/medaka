@@ -1,5 +1,5 @@
 # META
-source_lines=1849
+source_lines=1875
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -74,11 +74,37 @@ import driver.diagnostics.{projectEntrySchemes, freshLoad}
 import driver.loader.{canonicalPathId}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray}
+import args.{ArgSpec, spec, value, withStrictDash}
 import set as S
 import string.{toLower, trimAscii}
 import regex.{
   Regex, Match, mustCompile, isMatch, replaceAll, escape, find, findAll
 }
+
+-- ── cli surface ──────────────────────────────────────────────────────────
+export
+docHelpText : String
+docHelpText = stringConcat [
+  "medaka doc — Generate Markdown documentation for a file or module library\n",
+  "\n", "Usage:\n", "  medaka doc <file.mdk>\n",
+  "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n", "\n",
+  "Single-file mode prints Markdown for every PUBLIC declaration (with\n",
+  "inferred type schemes) in <file.mdk> to stdout.\n", "\n",
+  "Library mode (--out DIR) writes one Markdown page per module, an\n",
+  "index.md linking them, and an inventory.json (name -> module ->\n",
+  "signature) into DIR.\n", "\n",
+  "  --out DIR   output directory; enables library mode\n"
+]
+
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
+-- file; it is rejected as an unknown flag.
+export
+docArgSpec : ArgSpec
+docArgSpec =
+  withStrictDash
+    (spec "doc" [
+      value ["--out"] "DIR" "output directory; enables library mode",
+    ])
 
 -- ── doc_entry ──────────────────────────────────────────────────────────────
 -- de_name / de_sig (never empty) / de_head (the call shape `name a b _` of a
@@ -1866,9 +1892,14 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
 (DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("string") ((mem "toLower" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
+(DTypeSig true "docHelpText" (TyCon "String"))
+(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
+(DTypeSig true "docArgSpec" (TyCon "ArgSpec"))
+(DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
 (DData Abstract "DocEntry" () ((variant "DocEntry" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "DocKind") (TyCon "Int")))) ())
 (DData Public "DocKind" () ((variant "KPlain" (ConPos)) (variant "KTypeDecl" (ConPos)) (variant "KImplOn" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "KSection" (ConPos))) ())
 (DTypeAlias false "CommentRow" () (TyTuple (TyCon "Int") (TyCon "String") (TyCon "Int")))
@@ -2327,9 +2358,14 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
 (DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("string") ((mem "toLower" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
+(DTypeSig true "docHelpText" (TyCon "String"))
+(DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
+(DTypeSig true "docArgSpec" (TyCon "ArgSpec"))
+(DFunDef false "docArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "doc"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--out")))) (ELit (LString "DIR"))) (ELit (LString "output directory; enables library mode")))))))
 (DData Abstract "DocEntry" () ((variant "DocEntry" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "DocKind") (TyCon "Int")))) ())
 (DData Public "DocKind" () ((variant "KPlain" (ConPos)) (variant "KTypeDecl" (ConPos)) (variant "KImplOn" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "KSection" (ConPos))) ())
 (DTypeAlias false "CommentRow" () (TyTuple (TyCon "Int") (TyCon "String") (TyCon "Int")))

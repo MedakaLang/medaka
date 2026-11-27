@@ -2,9 +2,9 @@
 
 **Status:** CURRENT. Derived from the readers listed under "Readers" below; when a
 reader changes, re-derive the page from it. The design this schema moves toward
-is `docs/design/PACKAGES-DESIGN.md`. Git sources and `medaka fetch` are implemented;
-a required manifest in every dependency and the dependency key equal to the
-package's own name are not (see "Not enforced"). Where this page and that note
+is `docs/design/PACKAGES-DESIGN.md`. Git sources, `medaka fetch` and `medaka add` are
+implemented; a required manifest in every dependency and the dependency key equal to
+the package's own name are not (see "Not enforced"). Where this page and that note
 differ, this page says what the compiler does today.
 
 **Scope:** every section and key of `medaka.toml` that a reader in `compiler/`
@@ -17,12 +17,30 @@ it does not know. Guides to writing a project are
 
 A project is a directory that holds a file named `medaka.toml`. The project root
 of a file is the nearest directory at or above the file's own directory that
-holds one (`findManifestDir`, `compiler/driver/package_graph.mdk:99`; exported to
+holds one (`findManifestDir`, `compiler/driver/package_graph.mdk:103`; exported to
 the other verbs as `findProjectRoot`, `compiler/driver/loader.mdk:192`). With no
 manifest above it, a file's root is its own directory.
 
+The walk does not stop at the working directory. A file named relative to a
+directory inside its project, `x.mdk` from `sub/` or `../x.mdk` from `sub/deeper/`,
+finds the manifest above it, through `..`, on `check`, `run`, `build`, `test`,
+`fetch` and `add`; the walk ends at the filesystem root. A path keeps the spelling it
+was reached by, so a fault in the project root's `y.mdk` is printed as `../y.mdk` from
+`sub/` and `../../y.mdk` from `sub/deeper/`. For a project of `medaka.toml` and
+`y.mdk` (with a type error at line 3) beside `sub/x.mdk`, `medaka check x.mdk` in
+`sub/` prints
+
+```
+error: ../y.mdk:3:4: type mismatch: Int vs String
+  |
+3 | y = "s"
+  |     ^
+```
+
+and `medaka check ../x.mdk` in `sub/deeper/` prints the same text with `../../y.mdk:3:4`.
+
 The canonical manifest is `medaka new`'s template
-(`tomlTemplate`, `compiler/tools/new_cmd.mdk:20`):
+(`tomlTemplate`, `compiler/tools/new_cmd.mdk:24`):
 
 ```toml
 [package]
@@ -41,11 +59,11 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 
 | Section | Key | Value | Read by | Effect |
 |---|---|---|---|---|
-| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:146` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
+| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:171` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
 | `[package]` | `version` | string | none | Not consulted. `compiler/support/manifest.mdk:43` has an accessor with no caller |
 | `[package]` | `entry` | string | none | Not consulted by any verb. `compiler/support/manifest.mdk:54` has an accessor with no caller |
 | `[workspace]` | `members` | array of strings | none | Not consulted. `compiler/support/manifest.mdk:66` has an accessor with no caller |
-| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:163` | Declares a dependency; see the next section |
+| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:188` | Declares a dependency; see the next section |
 | `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/loader.mdk:282` | Libraries `medaka build` links; see below |
 | `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:86` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
 | `[lint]` | `internal` | the bare token `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1741` | Turns on the linter's internal-scope rules for every file of the project |
@@ -129,11 +147,11 @@ A package is the directory of a manifest. The entry's package is the directory o
 the nearest manifest above the entry file; its dependencies are the lines of its
 `[dependencies]`; a dependency's own dependencies are the lines of its manifest in
 turn. The set of packages of one load is every package reachable through those
-lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:721`).
+lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:986`).
 
 ### What the reader accepts
 
-The scanner of this section is `scanDeps` (`compiler/driver/package_graph.mdk:163`).
+The scanner of this section is `scanDeps` (`compiler/driver/package_graph.mdk:188`).
 A line it cannot mean is a manifest fault at that line, on every verb, and never a
 guess:
 
@@ -229,7 +247,8 @@ The spelling is `git+<url>#<commit>`.
   names.
 - **`<commit>`** is the full 40-digit commit id in lowercase hex, after the last `#`. A
   branch, a tag, a shortened id and an id in upper case are faults, so that one commit
-  has one spelling. `git rev-parse <ref>` prints the id of a ref.
+  has one spelling. `git rev-parse <ref>` prints the id of a ref, and `medaka add` looks
+  one up and writes the line.
 
 A git source names a commit and not a branch, so it cannot move: the same line builds
 the same source tomorrow. The compiler does not check that the repository exists, or
@@ -237,8 +256,9 @@ that the commit is in it, until `medaka fetch` runs.
 
 Not supported: a package in a subdirectory of a repository, git submodules (a fetch does
 not recurse into them), repositories that use SHA-256 object names (their commits have
-64 digits), and a branch or a tag in place of a commit. `medaka add` does not exist; the
-line is written by hand.
+64 digits), and a branch or a tag in place of a commit. The line may be written by hand,
+or by `medaka add`, which turns a branch or a tag into the commit it names (see
+"`medaka add`" below).
 
 #### The cache entry
 
@@ -253,12 +273,12 @@ as it reads a path dependency:
 in. It is the first that applies of `$MEDAKA_CACHE_DIR` (used as given; a relative path
 is read from the working directory), `$XDG_CACHE_HOME/medaka` and `$HOME/.cache/medaka`
 (`cacheRootOf`, `compiler/support/path.mdk`; `packageCacheRoot`,
-`compiler/driver/package_graph.mdk:385`, adds `pkg`). `<repo>` is the last segment of the
+`compiler/driver/package_graph.mdk:650`, adds `pkg`). `<repo>` is the last segment of the
 URL's path, or the segment before it when the last is `.git` (a working copy's
 repository, `file:///src/json5/.git` gives `json5`), with a trailing `.git` dropped, each
 character outside `A-Z a-z 0-9 . _ -`
 replaced by `_`, and a `_` put in front of a name that would be empty or all dots
-(`gitCacheEntry`, `compiler/driver/package_graph.mdk:360`). It is never the key the
+(`gitCacheEntry`, `compiler/driver/package_graph.mdk:625`). It is never the key the
 manifest uses for the dependency, and an entry never leaves `<cache>/pkg`. The entry
 holds the repository's files at that commit and nothing else: it has no `.git`, and a
 symlink of the repository is a plain file holding the link's target text, so that an
@@ -269,8 +289,8 @@ The identity of a git source is its cache entry, and it is the same whether or n
 entry exists. So I2 below is judged on git lines before anything is fetched, and two
 URLs that make the same `<repo>` at one commit are one source.
 
-An entry is created only by `medaka fetch` and is never changed afterwards. Delete one
-and the next `medaka fetch` makes it again.
+An entry is created only by `medaka fetch` and `medaka add`, and is never changed
+afterwards. Delete one and the next `medaka fetch` makes it again.
 
 #### Faults of a source
 
@@ -366,8 +386,9 @@ below, whether or not it would have left the repository.
 
 #### `medaka fetch`
 
-`medaka fetch [<path>]` is the only writer of the cache and the only verb that runs
-`git` against a remote. `check`, `run`, `build`, `test`, the language server and the MCP
+`medaka fetch [<path>]` and `medaka add` (below) are the only writers of the cache and
+the only verbs that run `git` against a remote, and `add` fills the cache by the same
+code. `check`, `run`, `build`, `test`, the language server and the MCP
 server read the cache and start no networked `git` (`clone`, `fetch`, `ls-remote`,
 `pull`); a missing entry is the "not fetched" fault above. Two of them do run a local
 `git`: `medaka test <dir>` lists the directory's files with `git ls-files`, and
@@ -385,8 +406,8 @@ graph again, because a fetched package may declare git lines of its own, until n
 lacking. Each entry is made in a scratch directory under `<cache>/pkg`, checked out at
 the commit, verified (the checked-out `HEAD` must equal the pin), stripped of `.git` and
 renamed into place, so a half-fetched entry is never visible. A fetch that is killed
-may leave its scratch directory, `<cache>/pkg/.fetch@XXXXXXXX`, which is safe to delete
-and is never read as an entry. A fetch that fails leaves no `<cache>/pkg/<repo>`
+may leave its scratch directory, `<cache>/pkg/.fetch@XXXXXXXX` (so may a `medaka add`
+killed the same way), which is safe to delete and is never read as an entry. A fetch that fails leaves no `<cache>/pkg/<repo>`
 directory that holds no entry. A repository's symlinks are checked out as plain files
 (`core.symlinks=false`). An entry that another
 `medaka fetch` made in the meantime counts as fetched. A commit that is not the tip of
@@ -421,8 +442,8 @@ Dependencies](../advanced/projects-with-dependencies.md), whose `billing` packag
 declares `money` in turn, `<dir>` being the directory that holds the repositories:
 
 ```
-medaka fetch: fetching `billing` (git+file://<dir>/billing#bbd8d179a29c53d88bce59b467b205874d437beb)
-medaka fetch: fetching `money` (git+file://<dir>/money#efe8fc3f483dfee6fa2b330da7c128a545666f3b)
+medaka fetch: fetching `billing` (git+file://<dir>/billing#e57955dd754fd7194583ddd849a9e3c39a37247b)
+medaka fetch: fetching `money` (git+file://<dir>/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70)
 medaka fetch: fetched 2 into <cache>/pkg.
 ```
 
@@ -445,7 +466,7 @@ A graph with another fault, here a fetchable line beside a path that does not ex
 prints both and fetches nothing:
 
 ```
-./medaka.toml:5: dependency `money` (`git+file://<dir>/money#efe8fc3f483dfee6fa2b330da7c128a545666f3b`) is not fetched: its cache entry `<cache>/pkg/money/efe8fc3f483dfee6fa2b330da7c128a545666f3b` does not exist or is empty. Run `medaka fetch` here to fetch it.
+./medaka.toml:5: dependency `money` (`git+file://<dir>/money#64bb2dfdb407d514ac70a85f601c7fb5feb5de70`) is not fetched: its cache entry `<cache>/pkg/money/64bb2dfdb407d514ac70a85f601c7fb5feb5de70` does not exist or is empty. Run `medaka fetch` here to fetch it.
 ./medaka.toml:6: dependency `nowhere` names a directory that does not exist: `../nowhere` (as written), `./../nowhere` (resolved).
 ```
 
@@ -454,10 +475,332 @@ The other refusals are one line each: `medaka fetch: unrecognized flag '--zzz' (
 `medaka fetch: nonesuch: no such file or directory`, and
 ``medaka fetch: `git` is not installed, or is not on PATH; it is what fetches a git dependency.``
 
+#### `medaka add`
+
+`medaka add <url>[@<ref>]` writes one git dependency into the project's manifest and
+fetches it. It is how a branch or a tag becomes the commit a line pins, and how a
+dependency is moved to a newer one: run it again with the new ref. It is the second
+verb that runs `git` against a remote, under the discipline of `medaka fetch` above, and
+it never creates a manifest (`runAdd`, `compiler/tools/add_cmd.mdk:68`).
+
+**The project.** The manifest is the nearest `medaka.toml` at or above the working
+directory, by the walk of "The file", so `add` works from any subdirectory of the
+project. With none, it says so and writes nothing (text from a directory with no manifest
+above it; `medaka new <name>` makes a project):
+
+```
+medaka add: no medaka.toml in <dir>/empty or any directory above it; `medaka new <name>` makes a project, and `add` makes no manifest
+```
+
+**The argument.** `<url>` is a `https://`, `ssh://` or `file://` URL, with a leading
+`git+` accepted and dropped so that the text of a manifest line can be pasted. `<ref>` is
+what follows the last `@` that comes after the URL's authority, so `ssh://git@host/x.git`
+has no ref and `ssh://git@host/x.git@v1` has `v1`. A `#` in the argument, an empty ref, a
+ref that starts with `-` and a URL of another transport are refused before any `git`
+runs:
+
+```
+medaka add: a `#` in the argument: write the ref after `@`, as `<url>@<ref>`; the commit is looked up, never typed after `#`
+medaka add: an empty ref after `@` in `file://<dir>/json5@`
+medaka add: the ref `-y` starts with `-`: a ref is never an option
+medaka add: `http://example.invalid/x.git` is not an https://, ssh:// or file:// URL
+```
+
+(`add file://<dir>/json5#abc`, `add file://<dir>/json5@`, `add file://<dir>/json5@-y`,
+`add http://example.invalid/x.git`; `add 'ext::sh -c touch% /tmp/pwned'` reads the same
+with its own text.) An argument that starts with `-` is taken for a flag, and `--` is not
+a separator, so a URL that starts with `-` cannot be given at all: `add -x` and
+`add -- -x` print `medaka add: unrecognized flag '-x' (known: none)` and
+`medaka add: unrecognized flag '--' (known: none)`. With no argument, or more than one,
+`add` prints `Usage: medaka add <url>[@<ref>]` and exits 1.
+
+A URL or a ref that holds a `"`, a `\` or a control character (a trailing newline
+included) is refused too, before any `git` runs and before any cache entry is made, by
+the rule the editor applies to the value it writes (`badValue`,
+`compiler/driver/package_graph.mdk`):
+
+```
+medaka add: the URL cannot be written in a manifest line: it holds a quote, a backslash or a control character
+medaka add: the ref cannot be written in a manifest line: it holds a quote, a backslash or a control character
+```
+
+**The ref.** `<ref>` is one of five things, and nothing else:
+
+- omitted, or `HEAD`: the commit the remote's `HEAD` names;
+- a branch: exactly `refs/heads/<ref>`;
+- a tag: exactly `refs/tags/<ref>`, and an annotated tag names the commit it tags, not
+  its own object;
+- a ref written in full, `refs/heads/<name>` or `refs/tags/<name>`: exactly that ref,
+  peeled if it is an annotated tag. It is never read as the short name of another ref, so
+  with a tag `x` and a branch called `refs/tags/x`, `add file://<dir>/json5@refs/tags/x`
+  writes the tag's commit, and `@x` does too; any other `refs/...` text is a short name
+  as above;
+- a full commit, 40 lowercase hex digits, which is taken as it is, without asking the
+  remote for its refs. `add` then fetches it from `<url>`, even when the cache already
+  holds that commit (an entry made from another URL, say), so a URL that does not serve
+  the commit is refused.
+
+A ref is never matched by its tail, as `git ls-remote` would: `refs/heads/feature/v1` is
+not `v1` (probe: a repository `tail` with that one branch):
+
+```
+medaka add: `v1` is not HEAD, a branch (refs/heads/v1) or a tag (refs/tags/v1) of file://<dir>/tail
+```
+
+A full name that no ref has is refused, and `refs/tags/y` is not found by the tail of a
+branch called `refs/heads/refs/tags/y` (probe: a repository with only that branch):
+
+```
+medaka add: `refs/tags/y` names no ref of file://<dir>/json5
+```
+
+A name that is a branch and a tag at two commits is refused, with both named, and so is a
+short hex, which names a ref or nothing:
+
+```
+medaka add: `rel` is both a branch (83e1b1ab916b5322c46c28175b646ae61e45f74c) and a tag (1785886ba596c9c841742e50fcc4af14430f46df) of file://<dir>/clash; write the commit you mean in full
+medaka add: `83e1b1a` names no branch or tag of file://<dir>/json5; a commit is written in full, as 40 lowercase hex digits
+```
+
+A repository that cannot be listed, and an object it does not have, are named with what
+`git` said and leave the manifest as it was:
+
+```
+medaka add: could not list the refs of file:///nonexistent/repo.git: fatal: '/nonexistent/repo.git' does not appear to be a git repository
+```
+
+```
+medaka add: could not fetch object 0000000000000000000000000000000000000000 of file://<dir>/json5: fatal: unable to read tree (0000000000000000000000000000000000000000)
+```
+
+(`git` may print more lines after the first, and `add` prints them.) The failed fetch says
+`object` because the id may be a tag of a blob or a tree, which `ls-remote` lists like a
+commit and no checkout can use. A commit that the cache already holds is fetched from the
+URL written all the same:
+
+```
+medaka add: could not fetch object <commit> of file:///nonexistent/elsewhere/json5: fatal: '/nonexistent/elsewhere/json5' does not appear to be a git repository
+```
+
+**The key.** The key written is the package's own `[package] name`, read from the
+manifest of the commit that was fetched. There is no flag to choose another. A package
+with no `medaka.toml`, or with none naming it, is refused and nothing is written; the
+message shows the line to write by hand:
+
+```
+medaka add: the package at file://<dir>/unnamed cannot be named: it has no medaka.toml. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/unnamed#85b238208a06a6823a3e89fae035350420ed76b9"
+medaka add: the package at file://<dir>/noname cannot be named: its medaka.toml has no `[package] name`. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/noname#e81c0809bace4923306ad7d10020bcf00a27ce3e"
+```
+
+A name that is not one import segment (a dependency name is a letter or `_` followed by
+letters, digits, `_` and `'`) cannot be a key either, and the refusal shows the name as
+the package's manifest wrote it (the packages here have `name = 'json5'`, `name = ""`,
+`name = "a.b"`, `name = "a-b"` and `name = "x\ny"`; the manifest is read as the reader
+reads a dependency line, so an escape is not read and `x\ny` is shown with its backslash):
+
+```
+medaka add: the package's name `'json5'` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
+medaka add: the package's name `` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
+medaka add: the package's name `a.b` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
+medaka add: the package's name `a-b` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
+medaka add: the package's name `x\ny` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
+```
+
+Two names that the graph accepts are refused as well, and nothing is written, because the
+line `add` would write could not be used outside the compiler: a name that holds a `'`
+(`foo'` is accepted by the dependency name rule but is not a TOML bare key, which allows
+only `A-Za-z0-9_-`), and a reserved word of the language, which no `import <name>.x` can
+spell (`let`, `match`, `mut` and the other keywords; `test`, `data` and `type` are legal in
+an import path and are not refused). Each message shows the name and the line to write by
+hand under a name of one's own choosing, as the unnamed package's does:
+
+```
+medaka add: the package's name `foo'` is not a TOML bare key (it holds a `'`). Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = "git+file://<dir>/pkg1#0ce86ecb3a0705cd5233ae39b4d15ad2df08d1a5"
+medaka add: the package's name `let` is a reserved word of the language, so `import let.x` cannot be written. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = "git+file://<dir>/pkg8#179539dd66a880503c0176c10c45dcb6677977eb"
+```
+
+**The line.** `add` writes `<key> = "git+<url>#<commit>"` under `[dependencies]` and
+keeps every other byte of the manifest. The section is the one the reader reads, with
+the header spelled as "Header spelling" above allows. If the key has a line in the
+section, the value is replaced in place: the indentation, the spacing round `=` and a
+trailing comment stay. If it has none, the line goes after the section's last key line,
+or after the header of an empty section. If the manifest has no section, `add` appends a
+blank line, `[dependencies]` and the line, adding the final newline if the file had none.
+A manifest whose line endings are `\r\n` gets `\r\n` on the lines `add` writes. From a
+`[package]` section and `  json5   =   "../json5old"   # mine` (a path line, indented,
+with its comment), the result is
+
+```
+[dependencies]
+  json5   =   "git+file://<dir>/json5#83e1b1ab916b5322c46c28175b646ae61e45f74c"   # mine
+```
+
+A line for the key that already holds that value is left alone. Two lines for the key are
+refused (`add` does not choose which to change), and so is a manifest with a
+`[dependencies]` line the reader refuses, and so is a line to replace that has anything
+after its value that is neither blank nor a `#` comment. The reader takes the value of
+`json5 = "a\"b" # keep` to be `a\` and does not read escapes, so the rest, `b" # keep`, is
+not a comment, and replacing the value would leave it behind; `add` leaves such a line to
+the user. The second prints the fault `check` prints for it:
+
+```
+medaka add: a dependency is declared twice in <dir>/app/medaka.toml (lines 7 8): keep one
+```
+
+```
+<dir>/app/medaka.toml:7: the line `json5 "../x"` of the `[dependencies]` section has no `=`. A dependency is `name = "source"`: the name, `=`, then a double-quoted path or git source, such as `json5 = "../json5"`.
+medaka add: nothing was written
+```
+
+The refusal of a line with a tail names that line and the tail, whatever else the project
+has (an entry not fetched yet, or a fault elsewhere, is not said). `json5 = "./ok" junk`:
+
+```
+medaka add: the line of `json5` in <dir>/app/medaka.toml:5 has text after its value (`junk`); delete it or correct the line, then run medaka add again
+```
+
+and `json5 = "a\"b" # keep`:
+
+```
+medaka add: the line of `json5` in <dir>/app/medaka.toml:5 has text after its value (`b" # keep`); delete it or correct the line, then run medaka add again
+```
+
+**What it says.** Once the line is in the manifest and stays there, `add` says which of
+three things it did, with the manifest's absolute path and the line (it says so even when
+the project has a fault at another line, which it then prints and exits 1; see "The graph
+judges the line"):
+
+```
+medaka add: file://<dir>/json5 at 83e1b1ab916b5322c46c28175b646ae61e45f74c
+medaka add: added `json5` = git+file://<dir>/json5#83e1b1ab916b5322c46c28175b646ae61e45f74c at <dir>/app/medaka.toml:7
+```
+
+Moving the dependency with `add file://<dir>/json5@v1.0.0`, where `v1.0.0` is a tag,
+prints the old value as it was written (a path line is replaced the same way and prints
+`replaced ../json5local with git+file://…`):
+
+```
+medaka add: file://<dir>/json5 at 1785886ba596c9c841742e50fcc4af14430f46df
+medaka add: replaced git+file://<dir>/json5#83e1b1ab916b5322c46c28175b646ae61e45f74c with git+file://<dir>/json5#1785886ba596c9c841742e50fcc4af14430f46df for `json5` at <dir>/app/medaka.toml:7
+```
+
+and the same ref again writes nothing:
+
+```
+medaka add: file://<dir>/json5 at 1785886ba596c9c841742e50fcc4af14430f46df
+medaka add: `json5` already is git+file://<dir>/json5#1785886ba596c9c841742e50fcc4af14430f46df; nothing written
+```
+
+The resolved commit is printed before the line is written, and it is the commit the ref
+named at the remote when `add` ran; an annotated tag `v1.1.0` is written as the commit it
+tags, not as the tag's own object.
+
+**The graph judges the line.** After the write, and again once the cache is filled, the
+project's package graph is read as `check` reads it, and the manifest is put back to the
+bytes it had, with the fault printed as `check` prints it and exit code 1, in two cases:
+
+- a fault is at the line `add` wrote, such as a key the stdlib or the project owns (I3)
+  (text for a package named `list`);
+- the project had no fault before the write, and has one now, wherever it is. A package
+  whose own manifest the graph rejects, and a package that requires a name at a second
+  source (`dependency `x` names two sources`), are faults of the second kind: the line
+  makes them, and the project was clean without it.
+
+```
+<dir>/app/medaka.toml:7: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = "git+file://<dir>/listpkg#88ad8264bce7ae9f4d30798308970681b010c5ba"`).
+medaka add: the line was rejected and has been taken back
+```
+
+An entry not fetched yet is not a fault for this, before or after the write, so adding a
+package that has git dependencies of its own is not refused for the entries still to be
+fetched; and when the line is taken back the message leaves out the `medaka fetch` advice
+for those entries, which belongs to a graph the manifest no longer describes (a package
+named `list` with an unfetched dependency `inner`, in a project that had none, prints the
+fault of `list` and the line above and nothing about `inner`).
+
+A project that had a fault before keeps the line when the faults are not at it: the line
+stays, the fault is printed and `add` exits 1 (a project whose `[dependencies]` also
+holds `nowhere = "../nowhere"`):
+
+```
+<dir>/app/medaka.toml:7: dependency `nowhere` names a directory that does not exist: `../nowhere` (as written), `<dir>/app/../nowhere` (resolved).
+```
+
+Some faults are only seen after the cache is filled: a package whose dependencies are not
+fetched yet may declare a fault that appears when they are. The line is written, judged
+and kept for the moment, and the fill, which still runs under the lock, fetches the
+entries and prints the fault it then finds; the graph is judged a second time, and the
+manifest is put back by the same two rules, a fault at the line, or a project that had
+none before and has one now. The entries the fill fetched stay in the cache. A project
+that already had a fault keeps the line, the fill's fault is printed and the exit code is
+1 (`p` declares the git dependency `q`, whose own manifest declares `list = "./x"`, in a
+project that had no fault; the manifest is byte for byte as it was, the fault is
+printed once, and `q` is in the cache):
+
+```
+<cache>/pkg/q/628642c1d84be24b1e357186956d6120fe4f0241/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = "./x"`).
+<cache>/pkg/q/628642c1d84be24b1e357186956d6120fe4f0241/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/628642c1d84be24b1e357186956d6120fe4f0241/./x` (resolved).
+medaka add: the line was rejected and has been taken back
+```
+
+**Then the cache is filled.** `add` fetches the one entry it names, then fetches what the
+project's graph still lacks, in the loop of `medaka fetch`, because the package may
+declare git dependencies of its own. The summary is the one `fetch` prints for what the
+loop fetched, so an entry `add` made itself is not counted in it (`outer` declares
+`json5`, which the cache lacks):
+
+```
+medaka add: file://<dir>/outer at e0e324d9f299a39c6a716eb490835d47713371f5
+medaka add: added `outer` = git+file://<dir>/outer#e0e324d9f299a39c6a716eb490835d47713371f5 at <dir>/app/medaka.toml:7
+medaka fetch: fetching `json5` (git+file://<dir>/json5#1785886ba596c9c841742e50fcc4af14430f46df)
+medaka fetch: fetched 1 into <cache>/pkg.
+```
+
+and with nothing more to fetch it ends `medaka fetch: nothing to fetch.`. The exit code is 0
+when the project's graph has no fault left and 1 otherwise. Progress and the line `add`
+wrote are on stdout; refusals and faults are on stderr.
+
+**The write.** `add` makes the directory `<manifest>.lock` (`medaka.toml.lock` beside the
+manifest) before it reads the manifest, with the runtime's `makeDir`, which fails when the
+path exists, and removes it when the cache is filled and the graph judged the second time,
+or on any path that stops earlier. The directory is the lock: of two `add`s in one
+project, one makes it and the other is refused at once and writes nothing, so two `add`s
+never lose a line. The refusal is made as soon as the project's manifest is found, before
+the refs are listed or anything is fetched, so a lock left in place costs no network work.
+An `add` that was killed leaves the lock, as `git` leaves `index.lock`; the message names
+it as a directory and the command that removes it (the path is quoted when it has a
+space), and the user removes it (text from a project whose lock was left):
+
+```
+medaka add: another medaka add is writing <dir>/app/medaka.toml; if none is running, remove <dir>/app/medaka.toml.lock with rmdir <dir>/app/medaka.toml.lock
+```
+
+Nothing was written and no `git` ran. An `add` killed by a signal can leave the lock, and
+a `.fetch@XXXXXXXX` directory under `<cache>/pkg` (the scratch repository of `ls-remote` or
+of a fetch); both are safe to remove, and `add` installs no signal handler to remove them.
+A symlinked manifest has its lock beside the file it points to. The new text goes to a file made beside the manifest, at the
+manifest's own mode, and is renamed over it, so the manifest is the old text or the new
+and never part of either. A symlinked manifest is written through. The manifest is read
+again just before the rename, and one that changed since `add` read it, which only a
+writer that does not take the lock can have done, is left as it is, with a message that
+names the file and says nothing was written.
+
+**What runs.** The same as for `medaka fetch`: only `https://`, `ssh://` and `file://`
+reach `git`, the URL follows `--`, no hook, submodule or prompt runs, and nothing a
+package contains runs. `git ls-remote`, which lists the refs, runs in a scratch
+repository that `add` makes for it under `<cache>/pkg` (`git init`, then
+`git -C <scratch> ls-remote -- <url>`), with the environment and the configuration the
+fetch uses, and removes it afterwards. The configuration of a repository in the working
+directory is therefore not read: with `url.<x>.insteadOf` set there, the URL that is
+listed, fetched and written is the URL of the argument, and the commit written is the one
+that URL names. This needs a cache directory, as the fetch does; without one `add <url>`
+stops at `could not list the refs of <url>: no cache directory applies`. The ref is looked
+up in the list `git` returns, and `ls-remote`'s own patterns are not used.
+
 ### What a module may import
 
 A module's imports resolve against its own package alone (`contextOf` and
-`resolveImport`, `compiler/driver/package_graph.mdk:1036` and `:1087`):
+`resolveImport`, `compiler/driver/package_graph.mdk:1301` and `:1353`):
 
 - a module of the entry's package sees its own root first, then the load's search
   roots (the directory of the entry file, the project root, the stdlib last), and
@@ -543,7 +886,7 @@ holds for every package, and the load is accepted (probe `proottie`: `alpha`'s o
 `gamma` line is replaced by `app`'s). The choice is said. Every requirement the entry
 manifest replaced is printed as one note, at the manifest line of the package that
 required it, naming the line that replaced it (`rootOverrides`,
-`compiler/driver/package_graph.mdk:1002`):
+`compiler/driver/package_graph.mdk:1267`):
 
 ```
 proottie/app/../alpha/medaka.toml:6: note: dependency `gamma` of `alpha` (`proottie/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = "../gamma2"` (proottie/app/medaka.toml:7).
@@ -660,7 +1003,9 @@ of its first line, on the document whose load it failed.
   and stays one package (`test/cross_project_fixtures/twonames`, where `app` and
   `mid` declare one directory as `sh` and `core2`). The native test probes depend on this: they declare the
   stdlib under a generated name (`scratchProbeManifest`,
-  `compiler/driver/build_cmd.mdk:830`).
+  `compiler/driver/build_cmd.mdk:830`). `medaka add` writes the package's own name,
+  so the lines it writes satisfy the rule either way it is decided; a line written
+  by hand with another key is still accepted.
 - **A dependency directory need not hold a `medaka.toml`** (design P1). A
   directory without one is accepted and its modules import normally (probe
   `pnomanifest`); it contributes no dependencies of its own. A manifest that has no
@@ -706,9 +1051,10 @@ reads through `stdlib/toml.mdk` and is imported by `profile_select.mdk` alone.
 
 | Reader | Reads |
 |---|---|
-| `compiler/driver/package_graph.mdk:99` `findManifestDir` | the existence of the file: the project root |
-| `compiler/driver/package_graph.mdk:123` `readDepLines`, `:163` `scanDeps` | `[dependencies]` |
-| `compiler/driver/package_graph.mdk:138` `readPackageName`, `:146` `packageNameOf` | `[package] name` |
+| `compiler/driver/package_graph.mdk:103` `findManifestDir` | the existence of the file: the project root |
+| `compiler/driver/package_graph.mdk:148` `readDepLines`, `:188` `scanDeps` | `[dependencies]` |
+| `compiler/driver/package_graph.mdk:258` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`) |
+| `compiler/driver/package_graph.mdk:163` `readPackageName`, `:171` `packageNameOf` | `[package] name` |
 | `compiler/driver/loader.mdk:311` `readForeignLibs`, `:282` `collectLibs` | `[foreign-libraries]` |
 | `compiler/driver/loader.mdk:1653` `manifestAllowsInternal`, `:1673` `scanAllowInternal` | `allow-internal` |
 | `compiler/driver/loader.mdk:1699` `manifestSiteRoot`, `:1708` `scanSiteRoot` | `site-root` |
@@ -724,8 +1070,12 @@ walk (`compiler/tools/lint_walk.mdk:921`, `compiler/tools/gate_cmd.mdk:2506` and
 `:3224`, `compiler/tools/test_cmd.mdk:2135`, `compiler/driver/diagnostics.mdk:3361`,
 `compiler/driver/build_cmd.mdk:816` and `:836`, and the loader's `projectTrustedMods` and `stdlibOwnedMods`).
 
-Writers, which produce a manifest and read none: `medaka new`
-(`compiler/tools/new_cmd.mdk:62`) and the scratch manifests of the native test
+Writers: `medaka add` edits one line of a manifest (`runAdd`,
+`compiler/tools/add_cmd.mdk:68`; the edit is `setDependencyLine`,
+`compiler/driver/package_graph.mdk:258`, which sits beside the scanner so that the
+section it writes into is the one the scanner reads, and `readPackageName` reads the
+fetched package's name). The other writers produce a manifest and read none:
+`medaka new` (`compiler/tools/new_cmd.mdk:53`) and the scratch manifests of the native test
 probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:830`, called by
 `compiler/tools/native_probe.mdk:213`, `native_doctest.mdk:250`,
 `native_props.mdk:498` and `native_test_decls.mdk:173`). A scratch manifest writes

@@ -9,6 +9,7 @@ import map.{Map(..)}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..)}
 import string.{trimLeft}
+import support.char.{isControlChar}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling
 }
@@ -552,7 +553,7 @@ tomlChar : Char -> String
 tomlChar c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
-  | charCode c < 32 || charCode c == 127 = "\\u00\{escOneHex2 (charCode c)}"
+  | isControlChar c = "\\u00\{escOneHex2 (charCode c)}"
   | otherwise = charToStr c
 
 -- lowercase the first char of an axis name (Host → host) for TOML-key convention.
