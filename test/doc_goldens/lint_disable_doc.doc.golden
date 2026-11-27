@@ -20,3 +20,12 @@ triple x
 
 Triples a number.
 
+## `negate`
+
+```
+negate : Int -> Int
+negate x
+```
+
+Negates a number. An indented suppression is not part of this doc either.
+
