@@ -67,8 +67,8 @@ Source: **`[T-COMMENT-REGISTER]`** in `AGENTS.md` (the norms) and
 **`make comment-census`** (the `rule-comment-*` lint rules, #2281, #4504) for
 the current derived per-class counts; the rubric's "Comments and documentation"
 table for the classes. An issue number is fine only when it points at a live
-constraint or an open issue (`until #1115 lands`); a provenance tag recording
-which work item introduced the code is a finding (R4).
+constraint or an open issue; a provenance tag recording which work item
+introduced the code is a finding (R4).
 
 ⚠️ The census reports **line classifications, not disjoint defects** — do not
 add its class counts together, and do not quote a count into your report as a

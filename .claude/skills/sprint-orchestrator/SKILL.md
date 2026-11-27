@@ -89,7 +89,10 @@ instead.
    - **Land time, or `mergeable` says `CONFLICTING`.**
 
    Whichever the trigger, resync with `sh scripts/sprint-resync.sh
-   <sprint-branch>` — never by hand.
+   <sprint-branch>` — never by hand. While the org is flagged, the script
+   merges GitHub's stale `main`: merge `gitlab/main` by hand in the script's
+   steps and re-run the sprint's `raw/census_*.sh` on the result
+   (MedakaLang/medaka#5354, MedakaLang/medaka#5397).
 3. **Dispatch** one `sprint-implementer` with `isolation: "worktree"` and the
    contract's model tier for the slice. The brief is one line: the packet
    path. (The harness mints the worktree from `main`'s tip; the packet's §2
