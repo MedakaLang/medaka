@@ -6,8 +6,8 @@
    closure, so `make medaka`, `make check-self` and
    `test/typecheck_compiler_source.sh` walk none of them),
    `compiler/tools/gate_cost.mdk` and `compiler/support/util.mdk`.
-   `compiler/support/manifest.mdk` is in the loader's closure, but no floor
-   counts its doctests.
+   `compiler/support/manifest.mdk` is in the loader's closure, so the entry
+   walks it, but nothing counts its doctests; it takes a floor row here.
 
    Six are `gzip/lib/*.mdk`. Those are RUN — `Makefile`'s `test:` target
    carries a `medaka test gzip` directory target over the whole project —

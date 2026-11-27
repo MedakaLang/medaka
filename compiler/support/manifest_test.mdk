@@ -235,13 +235,21 @@ test "a line that opens a multi-line value ends the reading" = expectEach [
     "a literal string",
     expectEqual
       [(1, Some (OpensString "d"))]
-      (openers "d = '''\nallow-internal = true\n'''"),
+      (openers """
+        d = '''
+        allow-internal = true
+        '''"""),
   ),
   (
     "an array closed on a later line",
     expectEqual
       [(2, Some (OpensArray "members"))]
-      (openers "[workspace]\nmembers = [ # list\n  \"a\",\n]\nm = vendor"),
+      (openers """
+        [workspace]
+        members = [ # list
+          "a",
+        ]
+        m = vendor"""),
   ),
   (
     "an array closed on its line opens nothing",
@@ -317,7 +325,11 @@ test "the target profile is read from the lines of [target]" = expectEach [
     "the first occurrence decides",
     expectEqual
       (Ok (Some "a"))
-      (profileOf "[target]\nprofile = \"a\"\nprofile = \"b\""),
+      (profileOf """
+        [target]
+        profile = "a"
+        profile = "b"
+        """),
   ),
   (
     "a value that is not a string is loud",
@@ -334,7 +346,10 @@ test "the target profile is read from the lines of [target]" = expectEach [
     "a line the reader refuses is no key and adds no message",
     expectEqual
       (Ok (Some "wasmgc/node"))
-      (profileOf "[target]\nprofile = \"wasmgc/node\"\n[dependencies"),
+      (profileOf """
+        [target]
+        profile = "wasmgc/node"
+        [dependencies"""),
   ),
   (
     "a target with only a refused line states no key",
