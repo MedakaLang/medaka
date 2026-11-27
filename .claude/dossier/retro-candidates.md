@@ -47,12 +47,6 @@ created; each had one recorded incident behind it.
   shared scratch dir, and the following `gh api -X PATCH -F body=@pr-body.md` published that other sprint's body
   on the PR until a read-back caught it. Held: relevance. One slip, corrected by [W-GH-WRITE-VERIFY]'s read-back.
   Would land in: `sprint-orchestrator` standing rules. Expires: 2026-12-23.
-- **A packet that adds or deletes a refusal runs the rule over the whole corpus and probes the deleted refusal's victims.**
-  First sighting: interp-v3-2-shared-dictionaries, 2026-11-12, twice: the "any header collision is a load refusal" rule
-  broke corpus `dict_tag_collision_ok`, and deleting the dictionary-taking refusal was called harmless before probing p11/p16 (two
-  S0s at review). Held: relevance. It overlaps "a packet's refusal list is that run's output" and the spike-unproven-list
-  candidate, so the next retro decides whether they merge. Would land in: `sprint-plan` step 4, next to the census rule.
-  Expires: 2026-12-24.
 
 - **A contract's §4 lists every producer and consumer of a fact by naming the fact in a grep per stage (frontend, types, driver, tools, eval, ir, the emit mangler), not by the type alone.** First sighting: names-nm3-reexports, 2026-11-26: the carrier grep (`expValueOrigins`, `ModuleExports {`) missed the typechecker's own definer and method tables, which cost FIX-1, FIX-2 refusals and a contract amendment. Held: cost (a grep per stage at plan time) and one sighting. Would land in: `sprint-plan` step 3. Second, partial sighting: stdlib-io-error-codes (2026-11-26): both moves of `main` falsified a contract site list unseen; routed to MedakaLang/medaka#5397, row stays (Held: cost). Third sighting: interp-v3-6-stdlib-interfaces (2026-11-27): five refusals from site lists and golden counts copied from reports instead of run; routed to MedakaLang/medaka#5411 (a `sprint-sites.sh` the dispatch step re-runs and diffs); the row stays until that issue closes. Expires: 2027-01-06.
 
