@@ -2259,37 +2259,37 @@ test "forms: a single-quoted package value is a fault at its line" =
   formRejected
     "description = '../j'\n"
     4
-    "the line `description = '../j'` is not read: unsupported value for key 'description': '../j' (expected a quoted string, a string array, an integer, or true/false)."
+    "the line `description = '../j'` is not read (unsupported value for key 'description': '../j' (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
 
 test "forms: a bare package value is a fault at its line" =
   formRejected
     "description = bare\n"
     4
-    "the line `description = bare` is not read: unsupported value for key 'description': bare (expected a quoted string, a string array, an integer, or true/false)."
+    "the line `description = bare` is not read (unsupported value for key 'description': bare (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
 
 test "forms: a package line with no equals sign is a fault at its line" =
   formRejected
     "description \"../j\"\n"
     4
-    "the line `description \"../j\"` is not read: expected '=' in: description \"../j\"."
+    "the line `description \"../j\"` is not read (expected '=' in: description \"../j\"). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
 
 test "forms: text after a package value is a fault at its line" =
   formRejected
     "description = \"../j\" junk\n"
     4
-    "the line `description = \"../j\" junk` is not read: trailing content after value for key 'description': junk."
+    "the line `description = \"../j\" junk` is not read (trailing content after value for key 'description': junk). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
 
 test "forms: a dotted package key is a fault at its line" =
   formRejected
     "a.b = \"x\"\n"
     4
-    "the line `a.b = \"x\"` is not read: dotted key 'a.b' is not supported: use table headers instead."
+    "the line `a.b = \"x\"` is not read (dotted key 'a.b' is not supported: use table headers instead). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
 
 test "forms: an inline table as a package value is a fault at its line" =
   formRejected
     "description = { x = \"y\" }\n"
     4
-    "the line `description = { x = \"y\" }` is not read: unsupported value for key 'description': { x = \"y\" } (expected a quoted string, a string array, an integer, or true/false)."
+    "the line `description = { x = \"y\" }` is not read (unsupported value for key 'description': { x = \"y\" } (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
 
 -- `check`, `run` and `build` of the project whose whole manifest is [manifest]
 -- accept it: the import of `json5` is the package beside it, and `run` and the
@@ -2315,6 +2315,80 @@ test "forms: a comment after a dependency value is not part of it" =
 test "forms: an escape in a dependency path is decoded, and resolves" =
   formRuns
     "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"..\\u002Fjson5\"\n"
+
+-- The fault of a `json5` path holding the control character [code], `U+` and
+-- four hex digits.
+json5ControlChar : String -> String
+json5ControlChar code =
+  "the value of dependency `json5` holds a control character (\{code}), which a path cannot hold. Write the path without the escape."
+
+-- A decoded control character would cut the path short where the system reads
+-- it, and a newline would print as a line of its own.
+test "forms: a control character in a dependency path is a fault at its line" = expectAll
+  [
+    formRejected
+      "[dependencies]\njson5 = \"../json5\\u0000\"\n"
+      5
+      (json5ControlChar "U+0000"),
+    formRejected
+      "[dependencies]\njson5 = \"../json5\\n./medaka.toml:1: fake\"\n"
+      5
+      (json5ControlChar "U+000A"),
+  ]
+
+-- The project at [dir]/app whose manifest is [manifest] and whose main imports
+-- nothing, beside the package [dir]/json5: `check`, `run` and `build` reject
+-- it, saying [text] at line [line] of the manifest, and print no line that
+-- starts with the forged text `./medaka.toml:1: fake`.
+unimportedRejected : String -> Int -> String -> <Exec, IO> Expectation
+unimportedRejected manifest line text = withScratchDir
+  (dir => needs (putFiles "\{dir}/json5" [
+    ("core.mdk", helloCore "json5-dep"),
+  ]) (_ => needs (putFiles "\{dir}/app" [
+    ("medaka.toml", manifest),
+    ("main.mdk", "main = println \"ok\"\n"),
+  ]) (_ =>
+    let entry = "\{dir}/app/main.mdk"
+    let said = "\{dir}/app/medaka.toml:\{intToString line}: \{text}"
+    expectAll
+      (map
+        (verb => match verbArgs verb entry
+          Err e => fail "could not make a scratch directory: \{e}"
+          Ok args => exitsOne (fetchEnv
+            "\{dir}/cache") "\{verb} \{entry}" args (out =>
+            labelFail
+              verb
+              (expectAll [
+                expectTextContainsAll [said] out,
+                expectEqual
+                  False
+                  (any (startsWith "./medaka.toml:1: fake") (lines out)),
+              ])))
+        ["check", "run", "build"]))))
+
+test "forms: a control character in a path nothing imports is a fault at its line" = expectAll
+  [
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\njson5 = \"../json5\\u0000/does/not/exist\"\n"
+      4
+      (json5ControlChar "U+0000"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\njson5 = \"../json5\\n./medaka.toml:1: fake\"\n"
+      4
+      (json5ControlChar "U+000A"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\njson5 = \"git+https://h.invalid/o/j\\u0000#0123456789012345678901234567890123456789\"\n"
+      4
+      (json5ControlChar "U+0000"),
+  ]
+
+-- An opener in the section is worded as the section's other values are, and
+-- says that the reading stops there.
+test "forms: a dependency value that opens a multi-line string ends the reading" =
+  formRejected
+    "[dependencies]\njson5 = \"\"\"\nother = \"../nope\"\n\"\"\"\n"
+    5
+    "\{json5NotAString "\"\"\""} The lines after it are not read."
 
 test "forms: a dependencies header with a trailing comment is the section" =
   formRuns
@@ -2385,7 +2459,7 @@ test "reader: an unquoted foreign-library value is refused at its line" =
   readerRefused
     "ffi-unquoted"
     4
-    "the line `m = vendor` is not read: unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)."
+    "the line `m = vendor` is not read (unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
 
 test "reader: a key with a prime is refused as a dependency name at its line" =
   readerRefused
@@ -2436,6 +2510,10 @@ docForms = [
   ("table", docForm "[dependencies.json5]\npath = \"../json5\"\n"),
   ("no-equals", docForm "[dependencies]\njson5 \"../json5\"\n"),
   ("not-a-name", docForm "[dependencies]\njson-5 = \"../json5\"\n"),
+  (
+    "control-char",
+    docForm "[dependencies]\njson5 = \"../json5\\u0000\"\n",
+  ),
   (
     "top-level",
     "dependencies.json5 = \"../json5\"\n\n[package]\nname = \"app\"\n",
@@ -4605,7 +4683,7 @@ test "add: the refusal of a package's name shows the name as the reader reads it
         (refused
           1
           "name = 'json5'"
-          "cannot be named: its medaka.toml has no `[package] name`"),
+          "cannot be named: its medaka.toml has no `[package] name` line the reader reads (line 2, `name = 'json5'`, is not read); a `name` line must be `name = \"<name>\"`, in double quotes"),
       labelFail "empty" (named 2 "name = \"\"" ""),
       labelFail "dotted" (named 3 "name = \"a.b\"" "a.b"),
       labelFail "dashed" (named 4 "name = \"a-b\"" "a-b"),

@@ -72,10 +72,19 @@ import driver.package_graph.{
 }
 import string as Str
 import list.{head, last, take}
-import support.manifest.{ManifestLine(..), Opener(..), firstKey, readManifestAt}
+import support.manifest.{
+  ManifestLine(..),
+  Opener(..),
+  controlIn,
+  firstKey,
+  linesOfKey,
+  readManifestAt,
+  valueOfFirst,
+}
 import toml.{TomlValue(..)}
 import support.util.{
   contains,
+  escOneHex2,
   reverseL,
   startsWith,
   endsWith,
@@ -284,15 +293,18 @@ readDeps root = map (l => (l.dlName, l.dlRoot)) (readDepLines root)
 -- any `<FFI "lib">` effect parameter in the program: those are author-written
 -- row documentation, a separate fact (sprint decision F8/Q3).
 --
--- A library whose value is not a string is an `Err`: the key names a directory
--- and nothing else can stand for one.
+-- A library whose value is not a string, or holds a control character, is an
+-- `Err`: the key names a directory and nothing else can stand for one.
 collectLibs : String ->
   List ManifestLine ->
   Result String (List (String, String))
 collectLibs _root [] = Ok []
 collectLibs root ((KeyLine _ "foreign-libraries" k (TString v) _) :: rest) =
-  let dir = if v == "" then "" else joinPathL root v
-  map ((k, dir) :: _) (collectLibs root rest)
+  match controlIn v
+    Some code => Err (controlCharText k code)
+    None =>
+      let dir = if v == "" then "" else joinPathL root v
+      map ((k, dir) :: _) (collectLibs root rest)
 collectLibs _root ((KeyLine _ "foreign-libraries" k _ _) :: _) =
   Err
     "`\{k}` is not a string; write a search directory, such as `\{k} = \"vendor/lib\"`, or `\"\"` for none"
@@ -615,7 +627,7 @@ packageErrorText _ (UnreadLine u) =
   let at = "\{u.urManifest}:\{intToString u.urLine}"
   match u.urOpens
     None =>
-      "\{at}: the line `\{Str.trimAscii u.urText}` is not read: \{u.urReason}."
+      "\{at}: the line `\{Str.trimAscii u.urText}` is not read (\{u.urReason}). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
     Some opens =>
       "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
 
@@ -629,8 +641,13 @@ openedWhat (OpensArray _) = "array"
 
 -- Why a line names nothing, and the line to write instead.
 formFaultText : DepLine -> FormFault -> String
-formFaultText l NotAString =
-  "the value of dependency `\{l.dlName}` is not a double-quoted string: `\{l.dlPath}`. A dependency is a path, `\{l.dlName} = \"../\{l.dlName}\"`, or a git source, `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+formFaultText l (NotAString opens) =
+  let stop = match opens
+    Some _ => " The lines after it are not read."
+    None => ""
+  "the value of dependency `\{l.dlName}` is not a double-quoted string: `\{l.dlPath}`. A dependency is a path, `\{l.dlName} = \"../\{l.dlName}\"`, or a git source, `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id.\{stop}"
+formFaultText l (ControlChar code) =
+  "the value of dependency `\{l.dlName}` holds a control character (\{codePointText code}), which a path cannot hold. Write the path without the escape."
 formFaultText l DottedName =
   "dependency name `\{l.dlName}` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
 formFaultText l NotAName =
@@ -652,13 +669,25 @@ formFaultText l (NotACommit commit) =
   "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `\{commit}` is not one. Write the id; `git rev-parse \{commit}` prints it."
 
 -- The value a renamed key keeps: the line's own, except that a
--- `[dependencies.<name>]` header, and another spelling of the table, has none
--- and is shown the path of its name.
+-- `[dependencies.<name>]` header, and another spelling of the table, has none,
+-- and a value holding a control character is not printed; each is shown the
+-- path of its name.
 renamedValue : DepLine -> String
 renamedValue l = match l.dlSource
   BadSource TableHeader => "../\{l.dlName}"
   BadSource OtherSpelling => "../\{l.dlName}"
+  BadSource (ControlChar _) => "../\{l.dlName}"
   _ => l.dlPath
+
+-- What a manifest reader says of the value of [key] holding the control
+-- character [code].
+controlCharText : String -> Int -> String
+controlCharText key code =
+  "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
+
+-- A code point below U+0100 as `U+` and four uppercase hex digits.
+codePointText : Int -> String
+codePointText code = "U+00\{Str.toUpper (escOneHex2 code)}"
 
 -- A line's source as the two-roots fault names it: a path as resolved, any
 -- other line as written.
@@ -1771,8 +1800,8 @@ manifestAllowsInternal root = scanAllowInternal (manifestLinesAt root)
 
 -- Does a manifest's lines say `allow-internal = true`?  The grant requires the
 -- boolean `true`: a string, a number or any other value declines the
--- privilege, and the first `allow-internal` outside `[dependencies]` decides.
--- A line the reader refused is no key.  `[dependencies]` entries are skipped,
+-- privilege, and the first `allow-internal` outside `[dependencies]` decides,
+-- a line of it the reader refused declining too.  `[dependencies]` entries are skipped,
 -- because a dependency line is `name = "path"` and a package may be named
 -- `allow-internal`.  Every OTHER section is accepted rather than one named
 -- header, because the tree is inconsistent about which one a manifest uses --
@@ -1784,15 +1813,10 @@ scanAllowInternal ls = match firstOutsideDeps "allow-internal" ls
   Some (TBool True) => True
   _ => False
 
--- The value of the first key [key] in a section other than `[dependencies]`.
+-- The value of the first line of [key] in a section other than
+-- `[dependencies]`, none when the reader refused that line.
 firstOutsideDeps : String -> List ManifestLine -> Option TomlValue
-firstOutsideDeps _ [] = None
-firstOutsideDeps key ((KeyLine _ section k v _) :: rest) =
-  if k == key && section /= "dependencies" then
-    Some v
-  else
-    firstOutsideDeps key rest
-firstOutsideDeps key (_ :: rest) = firstOutsideDeps key rest
+firstOutsideDeps key ls = valueOfFirst (linesOfKey (/= "dependencies") key ls)
 
 -- The directory a native build of the project at [root] writes its trap-site
 -- file names relative to: `site-root = "<dir>"` in `<root>/medaka.toml`, read
@@ -1800,7 +1824,8 @@ firstOutsideDeps key (_ :: rest) = firstOutsideDeps key rest
 -- each path, the one `medaka run` prints.  The compiler's manifest names the
 -- repository root, so a compiler binary and the seed name `compiler/...` and
 -- `stdlib/...` whichever directory built them.  Read like `allow-internal`,
--- except that a value that is not a string is an `Err`.
+-- except that a value that is not a string, or holds a control character
+-- (`controlIn`), is an `Err`.
 export
 manifestSiteRoot : String -> <IO> Result String (Option String)
 manifestSiteRoot root =
@@ -1810,7 +1835,9 @@ manifestSiteRoot root =
 
 scanSiteRoot : List ManifestLine -> Result String (Option String)
 scanSiteRoot ls = match firstOutsideDeps "site-root" ls
-  Some (TString dir) => Ok (Some dir)
+  Some (TString dir) => match controlIn dir
+    Some code => Err (controlCharText "site-root" code)
+    None => Ok (Some dir)
   Some _ =>
     Err
       "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"

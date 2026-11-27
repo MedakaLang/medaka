@@ -53,7 +53,7 @@ import support.ordmap.{
 }
 import string as Str
 import support.manifest.{
-  ManifestLine(..), Opener, readManifestAt, readManifestText
+  ManifestLine(..), Opener, controlIn, readManifestAt, readManifestText
 }
 import support.util.{joinWith, reverseL, splitNl, startsWith, sortUniqS}
 import toml.{TomlValue(..)}
@@ -85,15 +85,18 @@ public export data DepSource =
   deriving (Eq, Debug)
 
 -- Why a dependency line names nothing: its value is not a double-quoted
--- string; its name has a dot, or is otherwise not an identifier, so it is not
--- one import segment; its name is quoted (the key as written carried); it is a
+-- string (with the multi-line value it opens, after which no line is read);
+-- its value holds a control character (its code point carried); its name has
+-- a dot, or is otherwise not an identifier, so it is not one import segment;
+-- its name is quoted (the key as written carried); it is a
 -- `[dependencies.<name>]` table header; it has no `=`; it is another TOML
 -- spelling of the dependencies, a top-level key `dependencies` or
 -- `dependencies.<name>`, a `[[dependencies]]` or a `["dependencies"]` header;
 -- its git URL (carried) does not start with an allowed transport; or what
 -- stands where the commit goes (carried) is not a full commit id.
 public export data FormFault =
-  | NotAString
+  | NotAString (Option Opener)
+  | ControlChar Int
   | DottedName
   | NotAName
   | QuotedName String
@@ -253,7 +256,7 @@ scanDeps cache dir ls = go "" ls
                 n
                 (bareKey k)
                 (refusedValue (Str.trimAscii text))
-                (BadSource (optionOr NotAString (keyFault k))),
+                (BadSource (optionOr (NotAString opens) (keyFault k))),
             ]
           else if section == "" && isSome (depsKeyName (keyBeforeEq code)) then
             topLevel n (keyBeforeEq code) text
@@ -351,8 +354,9 @@ public export data NewDep = NewDep {
 -- `[dependencies]` line.  The section is the last one the reader reads as
 -- `[dependencies]`, and the result is read back: it must read as one line for
 -- [key] holding [value].  A line of [key] whose value the reader faults is
--- replaced; any other line the reader refuses, in the section or not, refuses
--- the edit, so the editor never writes into a manifest the reader would reject.
+-- replaced, unless the line opens a multi-line value; any other line the
+-- reader refuses, in the section or not, refuses the edit, so the editor never
+-- writes into a manifest the reader would reject.
 export
 setDependencyLine : String -> NewDep -> Result DepEditFault DepEdit
 setDependencyLine text dep
@@ -406,14 +410,18 @@ readBack key value edit =
     _ => Err ReaderFault
 
 -- Whether the reader refuses [d] for an edit of [key]: a table-form, quoted,
--- top-level or no-`=` fault, or any fault on a line for another name.  A fault
--- on a line for [key] is not a refusal, because that line's value is replaced.
+-- top-level or no-`=` fault, a line that opens a multi-line value, or any fault
+-- on a line for another name.  Another fault on a line for [key] is not a
+-- refusal, because that line's value is replaced; an opener's value runs onto
+-- the lines after it, which replacing the line would leave as lines of their
+-- own.
 refusesEdit : String -> DepLine -> Bool
 refusesEdit key d = match d.dlSource
   BadSource TableHeader => True
   BadSource OtherSpelling => True
   BadSource (QuotedName _) => True
   BadSource NoEquals => True
+  BadSource (NotAString (Some _)) => True
   BadSource _ => d.dlName /= key
   _ => False
 
@@ -646,14 +654,17 @@ quoteOf k =
   else
     None
 
--- What the dependency line of [key] holding [value] names.
+-- What the dependency line of [key] holding [value] names.  A value holding a
+-- control character names nothing: the system reads a path up to its first
+-- NUL, and a newline would print as a line of its own.
 sourceOf : String -> TomlValue -> DepSource
 sourceOf key value = match (keyFault key, value)
   (Some fault, _) => BadSource fault
-  (None, TString s) => match Str.stripPrefix "git+" s
-    None => PathSource
-    Some rest => gitSourceOf rest
-  (None, _) => BadSource NotAString
+  (None, TString s) => match (controlIn s, Str.stripPrefix "git+" s)
+    (Some code, _) => BadSource (ControlChar code)
+    (None, None) => PathSource
+    (None, Some rest) => gitSourceOf rest
+  (None, _) => BadSource (NotAString None)
 
 -- Why [key], as the reader returns it, is no dependency name, if it is not:
 -- it is quoted, has a dot, or is otherwise not a name (`isName`).

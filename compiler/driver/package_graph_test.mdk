@@ -95,7 +95,7 @@ test "a dependency value is a quoted path or a git source with a full commit" = 
     (
       "inline table",
       expectEqual
-        [BadSource NotAString]
+        [BadSource (NotAString None)]
         (map fst (sourceOfValue "{ git = \"https://h.invalid/o/j\" }")),
     ),
     (
@@ -1325,6 +1325,23 @@ test "a dependency line is written, replaced or refused as the edit rules say" =
           2
           (Replaced "../a"))
         (setJson5 "[dependencies]\njson5 = \"../a\" \t # keep\r\n"),
+    ),
+    (
+      "e22 the key's line that opens a literal multi-line string is refused",
+      expectEqual
+        (Err ReaderFault)
+        (setJson5 """
+        [dependencies]
+        json5 = '''
+        evil = "../evil" # '''
+        """),
+    ),
+    (
+      "e23 the key's line that opens a basic multi-line string is refused",
+      expectEqual
+        (Err ReaderFault)
+        (setJson5
+          "[dependencies]\njson5 = \"\"\"\nevil = \"../evil\" # \"\"\"\n"),
     ),
   ]
 

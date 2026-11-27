@@ -234,6 +234,10 @@ test "allow-internal is granted by the boolean true and by nothing else" = expec
       "a key after a multi-line string is not read"
       "[package]\ndescription = \"\"\"\nallow-internal = true\n\"\"\""
       False,
+    allowRow
+      "the first occurrence decides: a refused line first"
+      "allow-internal = True\nallow-internal = true"
+      False,
   ]
 
 test "site-root takes a string, and the first occurrence decides" = expectEach [
@@ -278,6 +282,20 @@ test "site-root takes a string, and the first occurrence decides" = expectEach [
     "a dependency named site-root is none",
     expectEqual (Ok None) (siteRootOf "[dependencies]\nsite-root = \"../x\""),
   ),
+  (
+    "an escaped NUL is loud",
+    expectEqual
+      (Err
+        "`site-root` holds a control character (U+0000), which a path cannot hold; write the path without the escape")
+      (siteRootOf "site-root = \"..\\u0000/x\""),
+  ),
+  (
+    "an escaped newline is loud",
+    expectEqual
+      (Err
+        "`site-root` holds a control character (U+000A), which a path cannot hold; write the path without the escape")
+      (siteRootOf "site-root = \"..\\n./medaka.toml:1: fake\""),
+  ),
 ]
 
 test "lint internal is read in [lint] only, from the boolean true" = expectEach
@@ -311,6 +329,10 @@ test "lint internal is read in [lint] only, from the boolean true" = expectEach
     lintRow
       "a key after a multi-line string is not read"
       "[lint]\nnotes = \"\"\"\ninternal = true\n\"\"\""
+      False,
+    lintRow
+      "the first occurrence decides: a refused line first"
+      "[lint]\ninternal = True\ninternal = true"
       False,
   ]
 
@@ -370,6 +392,20 @@ test "foreign libraries are the string keys of [foreign-libraries]" = expectEach
       expectEqual
         (Ok [])
         (libsOf "[foreign-libraries]\nn = \"\"\"\nm = \"\"\n\"\"\""),
+    ),
+    (
+      "an escaped NUL in a directory is loud",
+      expectEqual
+        (Err
+          "`m` holds a control character (U+0000), which a path cannot hold; write the path without the escape")
+        (libsOf "[foreign-libraries]\nm = \"vendor\\u0000/x\""),
+    ),
+    (
+      "an escaped newline in a directory is loud",
+      expectEqual
+        (Err
+          "`m` holds a control character (U+000A), which a path cannot hold; write the path without the escape")
+        (libsOf "[foreign-libraries]\nm = \"vendor\\n./medaka.toml:1: fake\""),
     ),
   ]
 
