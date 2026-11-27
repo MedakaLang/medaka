@@ -1369,7 +1369,8 @@ traceAll : String -> String -> <Exec, FileRead, FileWrite> Result String Unit
 traceAll bin scratch = do
   -- strace -y resolves an fd to its canonical path while `rename` reports
   -- its literal arguments, so the traced directory must hold no symlink.
-  let traced = joinPath (canonicalizePath scratch) "traced"
+  root <- canonicalizePath scratch
+  let traced = joinPath root "traced"
   let repo = joinPath traced "repo"
   () <- makeDir traced
   saved <- traceRoute bin scratch "save" repo

@@ -151,7 +151,7 @@ import driver.loader.{
   readDeps,
   findProjectRootOrSelf,
 }
-import support.path.{dirOf}
+import support.path.{dirOf, canonicalOrSelf}
 import driver.main_autoprint.{valueMainCandidate}
 import support.util.{
   endsWith,
@@ -3401,7 +3401,7 @@ siblingPairFor : List String ->
   String ->
   <IO> List SiblingPair
 siblingPairFor roots mods mid path =
-  if endsWith "_test.mdk" (canonicalizePath path) then
+  if endsWith "_test.mdk" (canonicalOrSelf path) then
     let deps = readDeps (findProjectRootOrSelf (dirOf path))
     match siblingSubjectId deps roots path
       Some subject =>
@@ -3526,7 +3526,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "OverrideNote" true) (mem "loadErrorSite" false) (mem "loadProgramFilesLocatedCached" false) (mem "loadProgramFilesLocatedCachedNotesE" false) (mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "loadedSourceOf" false) (mem "stdinEntry" false) (mem "parseCachedLocated" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "dropPathTriple" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "entrySearchRoots" false) (mem "findImportLoc" false) (mem "unknownModuleIdOf" false) (mem "availableModulesText" false) (mem "availableModulesHint" false) (mem "availableModuleIds" false) (mem "moduleFileOf" false) (mem "modIdToPath" false) (mem "siblingSubjectId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false) (mem "peekPerfSink" false))))
@@ -4069,7 +4069,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
 (DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "entry") PWild PWild)) () (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EVar "entry")) (EVar "path") (EVar "own"))))) (EVar "mods")))))
 (DTypeSig false "siblingPairFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair"))))))))
-(DFunDef false "siblingPairFor" ((PVar "roots") (PVar "mods") (PVar "mid") (PVar "path")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EApp (EVar "canonicalizePath") (EVar "path"))) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "path"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "siblingSubjectId") (EVar "deps")) (EVar "roots")) (EVar "path")) (arm (PCon "Some" (PVar "subject")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "m") PWild PWild)) (EBinOp "==" (EVar "m") (EVar "subject")))) (EVar "mods")) (EListLit (ERecordCreate "SiblingPair" ((fa "spSibling" (EVar "mid")) (fa "spSubject" (EVar "subject"))))) (EListLit))) (arm (PCon "None") () (EListLit))))) (EListLit)))
+(DFunDef false "siblingPairFor" ((PVar "roots") (PVar "mods") (PVar "mid") (PVar "path")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "path"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "siblingSubjectId") (EVar "deps")) (EVar "roots")) (EVar "path")) (arm (PCon "Some" (PVar "subject")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "m") PWild PWild)) (EBinOp "==" (EVar "m") (EVar "subject")))) (EVar "mods")) (EListLit (ERecordCreate "SiblingPair" ((fa "spSibling" (EVar "mid")) (fa "spSubject" (EVar "subject"))))) (EListLit))) (arm (PCon "None") () (EListLit))))) (EListLit)))
 (DTypeSig true "siblingTargetEnv" (TyCon "String"))
 (DFunDef false "siblingTargetEnv" () (ELit (LString "MEDAKA_SIBLING_TARGET")))
 (DTypeSig true "cjLoadFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "CheckJson")))))))
@@ -4109,7 +4109,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "OverrideNote" true) (mem "loadErrorSite" false) (mem "loadProgramFilesLocatedCached" false) (mem "loadProgramFilesLocatedCachedNotesE" false) (mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "loadedSourceOf" false) (mem "stdinEntry" false) (mem "parseCachedLocated" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "dropPathTriple" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "entrySearchRoots" false) (mem "findImportLoc" false) (mem "unknownModuleIdOf" false) (mem "availableModulesText" false) (mem "availableModulesHint" false) (mem "availableModuleIds" false) (mem "moduleFileOf" false) (mem "modIdToPath" false) (mem "siblingSubjectId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "contains" false) (mem "joinDot" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false) (mem "peekPerfSink" false))))
@@ -4652,7 +4652,7 @@ checkJsonLoadErr target src _ le = match loadErrorSite target le
 (DTypeSig true "siblingPairsAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair")))))))
 (DFunDef false "siblingPairsAt" ((PVar "path") (PVar "roots") (PVar "mods")) (EMatch (EApp (EVar "last") (EVar "mods")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "entry") PWild PWild)) () (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "own") PWild)) (EApp (EApp (EApp (EApp (EVar "siblingPairFor") (EVar "roots")) (EVar "mods")) (EVar "mid")) (EIf (EBinOp "==" (EVar "mid") (EVar "entry")) (EVar "path") (EVar "own"))))) (EVar "mods")))))
 (DTypeSig false "siblingPairFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "SiblingPair"))))))))
-(DFunDef false "siblingPairFor" ((PVar "roots") (PVar "mods") (PVar "mid") (PVar "path")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EApp (EVar "canonicalizePath") (EVar "path"))) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "path"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "siblingSubjectId") (EVar "deps")) (EVar "roots")) (EVar "path")) (arm (PCon "Some" (PVar "subject")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "m") PWild PWild)) (EBinOp "==" (EVar "m") (EVar "subject")))) (EVar "mods")) (EListLit (ERecordCreate "SiblingPair" ((fa "spSibling" (EVar "mid")) (fa "spSubject" (EVar "subject"))))) (EListLit))) (arm (PCon "None") () (EListLit))))) (EListLit)))
+(DFunDef false "siblingPairFor" ((PVar "roots") (PVar "mods") (PVar "mid") (PVar "path")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "dirOf") (EVar "path"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "siblingSubjectId") (EVar "deps")) (EVar "roots")) (EVar "path")) (arm (PCon "Some" (PVar "subject")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "m") PWild PWild)) (EBinOp "==" (EVar "m") (EVar "subject")))) (EVar "mods")) (EListLit (ERecordCreate "SiblingPair" ((fa "spSibling" (EVar "mid")) (fa "spSubject" (EVar "subject"))))) (EListLit))) (arm (PCon "None") () (EListLit))))) (EListLit)))
 (DTypeSig true "siblingTargetEnv" (TyCon "String"))
 (DFunDef false "siblingTargetEnv" () (ELit (LString "MEDAKA_SIBLING_TARGET")))
 (DTypeSig true "cjLoadFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "CheckJson")))))))

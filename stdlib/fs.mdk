@@ -12,7 +12,10 @@
    `fixtureDirs`.
 
    Every operation returns `Result String a`, with the host's error message
-   in `Err`.
+   in `Err`. A message may open with an error token, `E` and then upper-case
+   letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
+   reads it. A message that names a path (`editFile`, `copyTree`, `walkDir`,
+   `walkFiles`) keeps the token first: `"ENOENT: <path>: …"`.
 
    `medaka run`, `medaka test` and a built program touch the real filesystem.
    Only `medaka test --engines eval` and `medaka repl` do not bind the file
@@ -24,8 +27,8 @@ import io.{ownerOnlyMode}
 import list.{last, sort, sortOn}
 import path.{basename, dirname, joinPath, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, lastIndexOf, startsWith, stripPrefix,
-  stripSuffix, take
+  contains, drop, endsWith, indexOf, isDigit, isUpper, lastIndexOf, startsWith,
+  stripPrefix, stripSuffix, take, toChars
 }
 
 -- # Metadata
@@ -80,8 +83,10 @@ copyFile src dst = copyFileRaw src dst
 
 {- | Rewrites the file at `path` with the result of `f` applied to its text.
 
-   `Err` from `f` writes nothing and is returned as `Err "<path>: <e>"`, as
-   is a failure to read or to write. The file is written only when the new text differs
+   `Err` from `f` writes nothing and is returned as `Err "<path>: <e>"`,
+   whatever `e` begins with. A failure to read or to write is `Err
+   "<TOKEN>: <path>: <message>"`, or `Err "<path>: <message>"` when the host
+   text has no token. The file is written only when the new text differs
    from what was read, so an unchanged edit leaves the modification time
    alone. The write is a plain `writeFile`, not a durable replace. -}
 export
@@ -91,7 +96,7 @@ editFile : (path : String) ->
 editFile path f = match readFile path
   Err e => Err (namePath path e)
   Ok text => match f text
-    Err e => Err (namePath path e)
+    Err e => Err (namePath0 path e)
     Ok t =>
       if t == text then Ok () else mapErr (namePath path) (writeFile path t)
 
@@ -99,37 +104,38 @@ editFile path f = match readFile path
    and every directory under it, empty ones included. Other entries (named
    pipes, sockets, devices) are left out.
 
-   An empty `src` or `dst` is `Err "copyTree: empty path"` and nothing is
-   written. `dst` must not exist, of any kind, a dangling symbolic link
-   included: if it does the result is `Err "<dst>: already exists"` and
-   nothing is written. A `src` that is a
-   file is `Err "<src>: not a directory"`, and one that cannot be examined is
-   `Err "<src>: <e>"`. The missing parents of `dst` are created, as by
-   `mkdirAll`. All of `src` is listed before the first write, so a `src`
-   that cannot be walked writes nothing, and a `dst` inside `src` copies
-   `src` as it was. Each file is copied by `copyFile`. The first step that
-   fails stops the copy, returns its `Err` naming the path it was copying or
-   creating as `"<path>: <e>"`, and leaves what was already copied. Symbolic
-   links are followed, as `walkFiles` does.
+   An empty `src` or `dst` is `Err "ENOENT: copyTree: empty path"` and nothing
+   is written. `dst` must not exist, of any kind, a dangling symbolic link
+   included: if it does the result is `Err "EEXIST: <dst>: already exists"`
+   and nothing is written. A `src` that is a file is
+   `Err "ENOTDIR: <src>: not a directory"`, and one that cannot be examined
+   is `Err "<TOKEN>: <src>: <message>"`. The missing parents of `dst` are
+   created, as by `mkdirAll`. All of `src` is listed before the first write,
+   so a `src` that cannot be walked writes nothing, and a `dst` inside `src`
+   copies `src` as it was. Each file is copied by `copyFile`. The first step
+   that fails stops the copy, returns its `Err` naming the path it was
+   copying or creating as `"<TOKEN>: <path>: <message>"` (`"<path>:
+   <message>"` when the host text has no token), and leaves what was already
+   copied. Symbolic links are followed, as `walkFiles` does.
 
    Files and directories take the default mode, not the mode of their
    source, so an executable bit is lost; read a source's mode with
    `fileMode`.
 
    > copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"
-   Err "stdlib/no-such-copytree-doctest-dir: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-copytree-doctest-dir: No such file or directory" -}
 export
 copyTree : String -> String -> <FileRead, FileWrite> Result String Unit
 copyTree src dst =
   if src == "" || dst == "" then
-    Err "copyTree: empty path"
+    Err "ENOENT: copyTree: empty path"
   else if fileExists dst || listedInParent dst then
-    Err "\{dst}: already exists"
+    Err "EEXIST: \{dst}: already exists"
   else match stat src
     Err e => Err (namePath src e)
     Ok st =>
       if not st.isDir then
-        Err "\{src}: not a directory"
+        Err "ENOTDIR: \{src}: not a directory"
       else do
         dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) src
         files <- walkFiles src
@@ -140,10 +146,15 @@ copyTree src dst =
 -- links, so it misses a dangling one.
 listedInParent : String -> <FileRead> Bool
 listedInParent path =
-  let bare = optionOr path (stripSuffix "/" path)
+  let bare = withoutTrailingSlashes path
   match listDir (dirname bare)
     Ok names => elem (basename bare) names
     Err _ => False
+
+withoutTrailingSlashes : String -> String
+withoutTrailingSlashes path = match stripSuffix "/" path
+  Some shorter => withoutTrailingSlashes shorter
+  None => path
 
 -- Copies the entries under the source into `dst`, where `prefix` is the
 -- `src/` every entry starts with, and an entry that ends in `/` is a
@@ -175,9 +186,45 @@ copyEntry from to =
   else
     mapErr (namePath from) (copyFile from to)
 
--- `e` led by `path: `, unless it already is.
+{- | The error token that opens `e`, or `""` when none does.
+
+   A token is the text before the first `": "` when it is an `E` followed by
+   one or more of `A-Z`, `0-9` and `_`. A message from outside this library
+   that happens to begin with such a word is read as a token too.
+
+   > errCode "ENOENT: No such file or directory"
+   "ENOENT"
+   > errCode "No such file or directory"
+   "" -}
+export
+errCode : String -> String
+errCode e = match splitCode e
+  (code, _) => code
+
+-- `e` as its token (`""` when none) and the message after the token's `": "`.
+splitCode : String -> (String, String)
+splitCode e = match indexOf ": " e
+  None => ("", e)
+  Some i =>
+    let token = take i e
+    if isCodeToken token then (token, drop (i + 2) e) else ("", e)
+
+isCodeToken : String -> Bool
+isCodeToken token = match stripPrefix "E" token
+  Some rest => rest /= "" && all isCodeChar (toChars rest)
+  None => False
+
+isCodeChar : Char -> Bool
+isCodeChar c = isUpper c || isDigit c || c == '_'
+
+-- `e` led by `path: `, unless it already is. A token stays first.
 namePath : String -> String -> String
-namePath path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
+namePath path e = match splitCode e
+  ("", _) => namePath0 path e
+  (code, rest) => "\{code}: \{namePath0 path rest}"
+
+namePath0 : String -> String -> String
+namePath0 path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
 
 {- | Replaces `target` with `content` so that a crash leaves either the
    old file or the new one, never a partial write.
@@ -196,7 +243,7 @@ namePath path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
    directory in its own parent; `mkdirAllDurably` covers that.
 
    > replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
-   Err "No such file or directory" -}
+   Err "ENOENT: No such file or directory" -}
 export
 replaceDurably : String -> String -> String -> <FileWrite> Result String Unit
 replaceDurably staged target content = do
@@ -217,8 +264,8 @@ mkdirAll path =
     _ <- mkdirAll (dirname path)
     match makeDir path
       Ok _ => Ok ()
-      -- EEXIST (strerror "File exists") is success; other errors propagate.
-      Err e2 => if contains "exists" e2 then Ok () else Err e2
+      -- EEXIST is success; other errors propagate.
+      Err e2 => if errCode e2 == "EEXIST" then Ok () else Err e2
 
 -- The examples use absolute paths: a relative one resolves against the directory the doctests run from, and would create directories there.
 {- | Creates a directory and every missing parent, like `mkdirAll`, and
@@ -237,7 +284,7 @@ mkdirAll path =
    > mkdirAllDurably "/dev/null"
    Ok ()
    > mkdirAllDurably "/dev/null/sub"
-   Err "Not a directory" -}
+   Err "ENOTDIR: Not a directory" -}
 export
 mkdirAllDurably : String -> <FileRead, FileWrite> Result String Unit
 mkdirAllDurably path =
@@ -252,11 +299,13 @@ mkdirAllDurably path =
    first.
 
    Each result is the full path, joined onto `root`. `Err` on the first
-   directory that cannot be read or entry that cannot be examined. -}
+   directory that cannot be read or entry that cannot be examined. The `Err`
+   names the path that failed, as `"<TOKEN>: <path>: <message>"`, or
+   `"<path>: <message>"` when the host text has no token. -}
 export
 walkDir : String -> <FileRead> Result String (List String)
 walkDir root = do
-  entries <- listDir root
+  entries <- mapErr (namePath root) (listDir root)
   walkEntries root entries
 
 -- Each directory's result is built forward, so no pass is as deep as the
@@ -270,14 +319,12 @@ walkEntries _ [] = Ok []
 walkEntries root (name :: rest) =
   let full = joinPath root name
   -- Bound: a `do` chain costs more frames per entry on the widest directory `run` can walk.
-  -- lint-disable-next-line rule-passthrough-arm
   match stat full
-    Err e => Err e
+    Err e => Err (namePath full e)
     Ok st =>
       -- Bound: a `do` bind on the `stat` result adds one frame for every entry of the directory.
-      -- lint-disable-next-line rule-passthrough-arm
       if st.isDir then match listDir full
-        Err e => Err e
+        Err e => Err (namePath full e)
         -- Bound: a `do` bind on the `listDir` result adds one frame for every nested directory.
         -- lint-disable-next-line rule-passthrough-arm
         Ok subs => match walkEntries full subs
@@ -295,10 +342,11 @@ walkEntries root (name :: rest) =
    does not depend on the host's `listDir` order, so the result is stable.
    Symbolic links are followed through `stat`, as `walkDir` does, so a link
    to a directory is walked and a link loop reports an `Err`. An `Err` names
-   the path that failed, as `"<path>: <e>"`.
+   the path that failed, as `"<TOKEN>: <path>: <message>"`, or
+   `"<path>: <message>"` when the host text has no token.
 
    > walkFiles "stdlib/no-such-walk-doctest-dir"
-   Err "stdlib/no-such-walk-doctest-dir: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory" -}
 export
 walkFiles : String -> <FileRead> Result String (List String)
 walkFiles root = walkFilesSkipping (_ => False) root
@@ -308,9 +356,10 @@ walkFiles root = walkFilesSkipping (_ => False) root
    The path the predicate sees is the one `walkFiles` would report for that
    directory, joined onto `root`. `root` itself is never tested, so a
    predicate that holds for it still walks it.
+   An `Err` has the shape `walkFiles` gives it.
 
    > walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
-   Err "stdlib/no-such-walk-doctest-dir: No such file or directory" -}
+   Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory" -}
 export
 walkFilesSkipping : (String -> Bool) ->
   String ->
@@ -446,7 +495,7 @@ belowLevel levels = if levels < 0 then levels else levels - 1
    among all the files (or directories) under the prefix.
 
    > glob "stdlib/no-such-glob-doctest-dir/*.mdk"
-   Err "stdlib/no-such-glob-doctest-dir: No such file or directory"
+   Err "ENOENT: stdlib/no-such-glob-doctest-dir: No such file or directory"
    > glob "no-such-glob-doctest-file"
    Ok [] -}
 export
@@ -549,7 +598,7 @@ filesOnly (p :: rest) = match isFile p
    iterating over nothing. Every result is a path under `root`.
 
    > fixtureFiles "stdlib/no-such-fixture-doctest-dir"
-   Err "No such file or directory"
+   Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
    > map (all (contains "/effect_set_fixtures/")) (fixtureFiles "test/effect_set_fixtures")
    Ok True -}
 export
@@ -562,7 +611,7 @@ fixtureFiles root = do
 nonEmptyFiles : String -> List String -> <FileRead> Result String (List String)
 nonEmptyFiles root paths = match filesOnly paths
   Err e => Err e
-  Ok [] => Err "\{root}: no fixture files found"
+  Ok [] => Err "ENOENT: \{root}: no fixture files found"
   Ok fs => Ok fs
 
 {- | The regular files directly in `root`, in plain string order, or `Err`
@@ -574,7 +623,7 @@ nonEmptyFiles root paths = match filesOnly paths
    joined with a file's name.
 
    > fixtureFilesIn "stdlib/no-such-fixture-doctest-dir"
-   Err "No such file or directory" -}
+   Err "ENOENT: No such file or directory" -}
 export
 fixtureFilesIn : String -> <FileRead> Result String (List String)
 fixtureFilesIn root = do
@@ -596,7 +645,7 @@ dirsOnly (p :: rest) = match isDir p
    Every result is a path under `root`.
 
    > fixtureDirs "stdlib/no-such-fixture-doctest-dir"
-   Err "No such file or directory"
+   Err "ENOENT: No such file or directory"
    > map (all (contains "/import_order_fixtures/")) (fixtureDirs "test/import_order_fixtures")
    Ok True -}
 export
@@ -605,7 +654,7 @@ fixtureDirs root = do
   names <- listDir root
   match dirsOnly (map (joinPath root) names)
     Err e => Err e
-    Ok [] => Err "\{root}: no fixture directories found"
+    Ok [] => Err "ENOENT: \{root}: no fixture directories found"
     Ok ds => Ok ds
 
 {- | `Ok` when `units` has exactly `want` elements, otherwise an `Err`

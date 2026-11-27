@@ -433,6 +433,7 @@ Filesystem helpers built on the host file primitives.
 - [`copyFile`](fs.md#copyfile)
 - [`editFile`](fs.md#editfile)
 - [`copyTree`](fs.md#copytree)
+- [`errCode`](fs.md#errcode)
 - [`replaceDurably`](fs.md#replacedurably)
 - [`mkdirAll`](fs.md#mkdirall)
 - [`mkdirAllDurably`](fs.md#mkdiralldurably)

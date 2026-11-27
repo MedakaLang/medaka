@@ -15,6 +15,7 @@
    asks it for a repository's refs (`remoteRefs`) and for one entry
    (`fetchEntry`). -}
 
+import support.path.{hostText, baseOf, dirOf, canonicalOrSelf}
 import driver.loader.{
   LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
 }
@@ -30,7 +31,6 @@ import args.{ArgSpec, spec, withStrictDash}
 import list.{partition, reverse, zip}
 import string.{endsWith, lines, split, stripSuffix, trimAscii}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
-import support.path.{baseOf, dirOf}
 
 export
 fetchHelpText : String
@@ -74,7 +74,7 @@ fetchProject stdlibDir target = match statFile target
   Ok (_, isDir, _, _) =>
     let entry =
       if isDir then
-        "\{canonicalizePath target}/medaka.toml"
+        "\{canonicalOrSelf target}/medaka.toml"
       else
         inRealDir target
     rounds entry (targetSearchRoots stdlibDir entry)
@@ -84,7 +84,7 @@ fetchProject stdlibDir target = match statFile target
 -- of the directory it is written in, as `check` looks.
 inRealDir : String -> <IO> String
 inRealDir target =
-  let dir = canonicalizePath (if dirOf target == "" then "/" else dirOf target)
+  let dir = canonicalOrSelf (if dirOf target == "" then "/" else dirOf target)
   if dir == "/" then "/\{baseOf target}" else "\{dir}/\{baseOf target}"
 
 -- Read the graph, fetch what it lacks, and read it again until it lacks
@@ -361,7 +361,7 @@ placeAt scratch entry = go 2
 renameInto : String -> String -> <IO> Result String Unit
 renameInto scratch entry = do
   run "mkdir" ["-p", "--", dirOf entry]
-  rename scratch entry
+  mapErr hostText (rename scratch entry)
 
 -- The tree of [commit] of [url] in [dir], and no `.git`.  The commit may be one
 -- that no branch points at, which a server may refuse to send by itself; then

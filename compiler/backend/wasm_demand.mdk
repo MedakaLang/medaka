@@ -1213,9 +1213,7 @@ sourceRoots source str clos keys js acc =
       acc
       hostHelperRoots
   let acc =
-    if contains "mdk_file_exists" keys
-      || contains "mdk_canonicalize_path" keys
-      || contains "mdk_os_entropy" keys then
+    if contains "mdk_file_exists" keys || contains "mdk_os_entropy" keys then
       need acc "ioRefusedPanicLines"
     else
       acc
@@ -2142,7 +2140,7 @@ helperManifestWith _ _ _ "ioFileExistsLines" =
 helperManifestWith _ _ _ "ioCanonicalizeLines" =
   helperFunctions
     [("mdk_canonicalize_path_io", 2)]
-    (grantedPathCalls ["mdk_canonicalize_path", "mdk_refused_panic"])
+    (grantedPathCalls ["mdk_canonicalize_path"])
 helperManifestWith _ _ _ "ioWriteFileLines" =
   helperFunctions [("mdk_write_file_io", 3)] (writtenPathCalls "mdk_write_file")
 helperManifestWith _ _ _ "ioAppendFileLines" =
@@ -2327,6 +2325,11 @@ intOpFunc : String -> (String, Int)
 intOpFunc "neg" = ("mdk_int_neg", 2)
 intOpFunc op = ("mdk_int_" ++ op, 3)
 
+-- The types a helper that returns `Ok`/`Err` over one string uses once each.
+resultStrUses : List (WasmSymbol, Int)
+resultStrUses =
+  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+
 -- Counts include signatures, locals and instructions, so repeated uses cannot
 -- disappear behind a set-valued dependency. These rows never read rendered text.
 helperNamedUses : WasmDemandPlan -> String -> List (WasmSymbol, Int)
@@ -2378,12 +2381,11 @@ helperNamedUses _ "ioReadFileLines" = [
   (WasmType "C_Err", 2),
   (WasmType "C_Ok", 1),
   (WasmType "str", 7),
-  (WasmType "u8arr", 10),
+  (WasmType "u8arr", 14),
 ]
-helperNamedUses _ "ioFetchTextLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+helperNamedUses _ "ioFetchTextLines" = resultStrUses
 helperNamedUses _ "ioFileExistsLines" = [(WasmType "str", 1)]
-helperNamedUses _ "ioCanonicalizeLines" = [(WasmType "str", 1)]
+helperNamedUses _ "ioCanonicalizeLines" = resultStrUses
 helperNamedUses _ "ioWriteFileLines" = [
   (WasmType "C_Err", 1),
   (WasmType "C_Ok", 1),
@@ -2412,18 +2414,12 @@ helperNamedUses _ "ioStatFileLines" = [
   (WasmType "float", 1),
   (WasmType "str", 1),
 ]
-helperNamedUses _ "ioCreatePrivateEntryLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioMakeDirLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioRemoveFileLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioRemoveDirLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioFsyncLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioFileModeLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+helperNamedUses _ "ioCreatePrivateEntryLines" = resultStrUses
+helperNamedUses _ "ioMakeDirLines" = resultStrUses
+helperNamedUses _ "ioRemoveFileLines" = resultStrUses
+helperNamedUses _ "ioRemoveDirLines" = resultStrUses
+helperNamedUses _ "ioFsyncLines" = resultStrUses
+helperNamedUses _ "ioFileModeLines" = resultStrUses
 helperNamedUses _ "ioWriteFileModeLines" = [
   (WasmType "C_Err", 1),
   (WasmType "C_Ok", 1),
@@ -2539,9 +2535,8 @@ helperDependencies _ "intRuntimeLines" =
 helperDependencies _ "ioAppendFileLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioArgsLines" = ["utf8LossyRuntimeLines"]
-helperDependencies _ "ioCanonicalizeLines" = [
-  "ioPushGrantLines", "ioPushPathLines", "ioRefusedPanicLines", "ioResultLines"
-]
+helperDependencies _ "ioCanonicalizeLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioExecutablePathLines" = ["ioResultLines"]
 helperDependencies _ "ioFetchTextLines" = ["ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioFileExistsLines" =
@@ -2678,7 +2673,7 @@ helperTypes "hashFloatRuntimeLines" = ["float"]
 helperTypes "hashStringRuntimeLines" = ["str", "u8arr"]
 helperTypes "ioAppendFileLines" = ["C_Err", "C_Ok", "str", "u8arr"]
 helperTypes "ioArgsLines" = ["C_Cons", "str", "u8arr"]
-helperTypes "ioCanonicalizeLines" = ["str"]
+helperTypes "ioCanonicalizeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFetchTextLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFileExistsLines" = ["str"]
 helperTypes "ioFileModeLines" = ["C_Err", "C_Ok", "str"]

@@ -251,7 +251,7 @@ import surface part of the semantics, with laws:
 | `mdk_path_reset` / `mdk_path_push` | ~1106–1107 | `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `rename`, `listDir`, `statFile`, `fileExists`, `canonicalizePath`, `getEnv`, `stringToFloat` reached | real | real | real | guest→host byte channel (`rename` pushes its source and then its destination, without a reset between) | — |
 | `mdk_grant_reset` / `mdk_grant_push` | `hostImportSig` | a file extern whose path is an authority (`readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `rename`, `listDir`, `statFile`, `fileExists`, `canonicalizePath`), or a declared file bound, reached | real | real | real | guest→host grant channel: reset, then each element's bytes, each element ended by `push(-1)`; no element is the whole domain. `push(-2)` ends the grant pushed so far and starts the next, which is how `rename` passes the grant of each path. The next file operation or bound entry takes the grant (`rename` both); an operation that finds none is refused | confinement |
 | `mdk_read_file` / `mdk_file_exists` / `mdk_get_env` | ~1108–1110 | `readFile` and `readFileBytes` / `fileExists` / `getEnv` reached, each its own key | real (Node fs/env) | `fs` real over a per-run in-memory vfs (empty at the start of each run; a missing path is `Err "ENOENT: no such file or directory, open '<path>'"`); `get_env` a capability error (`env` withheld) | **real vfs** (`read_file`/`file_exists` read the in-memory vfs — this seam FEEDS the compiler its sources); `get_env` → empty | 1/0 + cached result bytes; the file reads confine the path first (a refusal is 0 with its text as the result), and `mdk_file_exists` answers 2 for a refusal, which the guest panics with | capability, confinement |
-| `mdk_canonicalize_path` | `hostImportSig` | `canonicalizePath` reached | real (`realpath(3)`) | real over the vfs (`/` + the vfs key) | real over the source vfs | confine, then 1 + the canonical path, or the path unchanged when it has none, as the result; 0 + the refusal text, which the guest panics with | confinement |
+| `mdk_canonicalize_path` | `hostImportSig` | `canonicalizePath` reached | real (`realpath(3)`) | real over the vfs (`/` + the vfs key) | real over the source vfs | confine, then 1 + the canonical path as the result (`Ok`); 0 + the error, or `ENOTCAPABLE: ` and the refusal text, as the result (`Err`) | confinement |
 | `mdk_file_bound_enter` / `mdk_file_bound_exit` | `hostImportSig` | a declared file bound (`$withFileReadBound`/`$withFileWriteBound`) reached | real | real | real | `enter(write, keep)` takes the pushed grant as a bound of its mode; an empty grant, or an equal active bound of the mode, adds no restriction. `keep` 1 (off a tail position) always records a frame that `exit` pops; `keep` 0 (a tail position) records one only when it restricts and answers whether it did, so a re-entered bound keeps its body's tail call (`mdk_with_file_bound`) | confinement |
 | `mdk_args_count` / `mdk_arg_len` / `mdk_arg_byte` | ~1111–1113 | `args` reached | real (`MDK_ARGS`) | capability error (`args` withheld) | real (guest argv = the `compile`/`hover`/`complete` call) | argv marshaling | capability |
 | `mdk_read_line` / `mdk_read_all` / `mdk_read_exactly` | `hostImportSig` | `readLine` and `readLineOpt` / `readAll` / `readExactly` reached (`readLine` and `readLineOpt` share a key) | real (fd 0 through `createHost`'s `stdin` source: `fs.readSync`, blocking, `EAGAIN` retried) | withheld (`stdin` is not granted) | withheld | one host-side buffer behind all four readers, as the C `stdin` stream is; the source returns bytes and zero bytes is end of input, which stays end. `mdk_read_line` answers 1 with the line on the result channel (only `\n` ends it; a final unterminated line counts) or 0 at end with nothing read; `readLine` takes the empty result, `readLineOpt` takes `None`. `mdk_read_all` drains the buffer. `mdk_read_exactly(n)` answers 1 with `n` bytes, or 0 when fewer remain, consuming them; `n <= 0` is an empty 1. Bytes are read as UTF-8 by the guest, each ill-formed sequence one U+FFFD | capability |
@@ -281,7 +281,7 @@ also the working directory, so `.` and `/` both name it and `a.txt` and `/a.txt`
 are one file, as they are for a native program run from `/`; this is a model
 choice, not a defect. The empty path names nothing, as on native (`open`, `access`
 and `realpath` find no entry): `listDir ""`, `statFile ""` and `readFile ""` are
-each an `Err`, `fileExists ""` is `False`, and `canonicalizePath ""` is `""`. Empty
+each an `Err`, `fileExists ""` is `False`, and `canonicalizePath ""` is an `Err`. Empty
 and `.` components are dropped and `..` steps up a level, never above the root, so
 `./a.txt`, `.//a.txt` and `a.txt` are one file. Every component that a `/`
 follows must be an existing directory. The root always exists. Another directory
@@ -291,7 +291,7 @@ a write into a directory that does not exist, and a write to a directory are eac
 an `Err`. The error texts are Node's, as on `run.js`: `ENOENT: no such file or
 directory, open '<path>'`, `EISDIR: illegal operation on a directory, read`, and
 `ENOTDIR: not a directory, open '<path>'`. Native prints the C library's text,
-for example `No such file or directory`. A file's permission bits are stored per file:
+for example `ENOENT: No such file or directory`. A file's permission bits are stored per file:
 a file made without a mode reads `0o644`, a mode given at write sticks, an overwrite
 without one keeps it, and a rename carries it; a directory reads `0o755`. Pinned by
 `playground/medaka_host_test.mjs` probes (e), (g), (l), (m) and (p).
@@ -302,9 +302,10 @@ ports `mdk_canon_path`, `mdk_element_admits` and `mdk_confine_bounds`. A path's
 canonical form is the `realpath` of its longest prefix that resolves, then the
 rest, which may hold no `..` and whose first component must be absent; each
 element is canonicalized the same way, and the operation's grant and then each
-active bound of its mode must admit the path. A refusal is the native text,
-`<path> is outside the granted authority ["e1", "e2"]`: an `Err` from a
-`Result` extern, a panic from `fileExists` and `canonicalizePath`. The vfs
+active bound of its mode must admit the path. A refusal is the native text:
+an `Err` from a `Result` extern is `ENOTCAPABLE: <path> is outside the granted
+authority ["e1", "e2"]`, and a panic from `fileExists` is the same text without
+the token. The vfs
 supplies `realpath` and `lexists` (`run.js`: `fs.realpathSync.native`, `lstat`;
 `MemoryVfs`: no symbolic links). Both take and return byte strings, one char
 per byte, and every comparison and length is over those bytes, as `strcmp`,

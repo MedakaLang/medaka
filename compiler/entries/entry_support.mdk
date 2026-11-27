@@ -80,7 +80,7 @@ import types.typecheck.{
   elaborateOneFacts,
   elaborateModulesWithReport,
 }
-import support.path.{baseOf, dirOf, joinPath}
+import support.path.{baseOf, dirOf, joinPath, canonicalOrSelf}
 import list.{last}
 import support.stage_count.{stageExit}
 import frontend.ast.{SiblingPair}
@@ -479,7 +479,7 @@ scratchOwnership : String ->
 scratchOwnership _ None _ ownership = ownership
 scratchOwnership stdlibRoot (Some real) loaded (flat, owned) =
   let standsForStdlib =
-    startsWith (canonicalizePath stdlibRoot ++ "/") (canonicalizePath real)
+    startsWith (canonicalOrSelf stdlibRoot ++ "/") (canonicalOrSelf real)
   -- The loader returns modules dependency-first, the entry last.
   match last loaded
     Some (entryId, _) =>
@@ -1009,13 +1009,12 @@ siteBaseOf entry = do
   siteBaseUnder root (manifestSiteRoot root)
 
 siteBaseUnder : String -> Option String -> <IO> Option String
-siteBaseUnder _ None = None
-siteBaseUnder root (Some rel) = Some (canonicalizePath (joinPath root rel))
+siteBaseUnder root rel = map (r => canonicalOrSelf (joinPath root r)) rel
 
 sitePath : Option String -> String -> <IO> String
 sitePath None path = path
 sitePath (Some base) path =
-  let canon = canonicalizePath path
+  let canon = canonicalOrSelf path
   let prefix = base ++ "/"
   if startsWith prefix canon then
     stringSlice (stringLength prefix) (stringLength canon) canon

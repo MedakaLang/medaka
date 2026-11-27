@@ -195,7 +195,7 @@ Family: a sprint that changes how the loader walks modules, resolves roots or sp
 - **The census cannot see manifests or fixtures written at run time.** The packet lists the run-time writers (`scratchProbeManifest`, the test generators) and sweeps them by hand: a fixture manifest holding `allow-internal = true` reached the queue and reddened `diff_compiler_internal_extern` cases 19/20 (second sighting, `packages-git-sources`). Stopgap until the tool issue "gate sources: native gates that write medaka.toml at run time list no manifest reader" lands: list the manifest reader modules in the gate's `sources` by hand.
 - **Enumerate every in-tree caller that passes explicit roots before a packet defines "the stdlib root" positionally**: two callers were found only at the refusal moment.
 
-## Stdlib surface additions (a new or moved-in module, new names)
+## Stdlib surface additions and changes (a new module, new names, a changed extern result or error text)
 
 Family: a sprint that adds a module to `stdlib/`, moves one in, or adds public names. First sighting: `stdlib-owed-additions` (MedakaLang/medaka#3149, MR !26, 2026-11-26).
 
@@ -204,6 +204,8 @@ Family: a sprint that adds a module to `stdlib/`, moves one in, or adds public n
 - **Run proposed names through the x-to-Y name regex and the container-accessor family at `test/diff_compiler_stdlib_conventions_test.mdk:43`** before the surface table goes to Val.
 - **A limit, cap or "no verdict moves" claim is a plan-time command.** Choose a numeric ceiling for a stdlib parser or walker after a whole-tree census of every in-tree corpus and generator that feeds it (JSON: the max nesting of every `.json` and `.jsonl`; a depth-2003 corpus row was missed), and after measuring the `medaka run` window: calls cap at 25000 frames with no TCO, a nested object round trip fails between depth 2500 and 3000, and wide shallow input overflows at any depth. The contract states the window it measured. Sighting: stdlib-approved-owed; not a promotion.
 - **A new walk or writer carries its degenerate rows in the packet.** Probe a recursion over a container under `medaka run` at `capacity + n` of 12,000 elements, not at position 1 or 301 elements. A function that writes to `dst` lists the dst forms as test rows: `""`, `.`, a trailing `/`, `//`, an existing file, a dangling symlink. Sighting: stdlib-approved-owed (three dst variants found in three rounds); not a promotion.
+- **A change to the text an `Err` carries lists every renderer of that text at plan time and rules, per renderer, whether the new text shows**: CLI verbs, LSP, MCP, the playground host, program-output goldens, and values a library builds from it (`expectGolden`). The surface review covers names and signatures only: the planner's AD11 put the errno token into the `medaka` CLI's own diagnostics until the dispatching session overruled it after the cut (a slice, S-diagnostic-text: 72 wraps in 24 files), and review F7 still needed a ruling on one renderer. The ruling carries a two-arm CLI output as its `Checked-at:`.
+- **A changed extern's census is `rg -nw <extern>` over the whole tree** (embedded programs in `*_test.mdk` strings, C tests, the VM extern table, `compiler/tools/`), run at the cut and again at every resync. Misses here: `bc_vm_test.mdk:1238`, `extern_test.c:423`, the `check_policy` stub, `net_async.mdk:127`. Sighting: stdlib-io-error-codes; not a promotion.
 
 ## Engine-parity (VM v3 series)
 

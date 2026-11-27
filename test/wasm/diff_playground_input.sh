@@ -338,7 +338,7 @@ main =
   println (cb ())
   println (readCfg (_ => readFile "data.txt"))
 EOF2
-printf '%s\n' pure 'Err (data.txt is outside the granted authority ["cfg/*"])' > "$WORK/expected"
+printf '%s\n' pure 'Err (ENOTCAPABLE: data.txt is outside the granted authority ["cfg/*"])' > "$WORK/expected"
 if "$MODULES" "$RUNTIME" "$CORE" "$WORK/input.mdk" "$WORK" >"$WORK/modules-file.wat" 2>"$WORK/modules-file.err"; then check_wat modules-file "$WORK/modules-file.wat"; else bad "modules refused a declared bound"; cat "$WORK/modules-file.err"; fi
 if node "$ROOT/playground/dev_compile_node.mjs" "$PLAYGROUND" "$RUNTIME" "$CORE" "$WORK/input.mdk" >"$WORK/playground-file.wat" 2>"$WORK/playground-file.err"; then check_wat playground-file "$WORK/playground-file.wat"; else bad "playground refused a declared bound"; cat "$WORK/playground-file.err"; fi
 # A pure function using a point-free prelude helper needs no host confinement.

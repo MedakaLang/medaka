@@ -102,6 +102,6 @@ test "hashFile of a missing path or a directory is an Err" = withScratchDir
     ),
     (
       "directory",
-      expectEqual (Err "Is a directory") (hashFile dir),
+      expectEqual (Err "EISDIR: Is a directory") (hashFile dir),
     ),
   ])

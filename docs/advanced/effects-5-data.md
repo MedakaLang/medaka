@@ -192,7 +192,7 @@ could stand for an exact element. Both are `T-AUTHORITY-PATTERN`, and the
 second names the fix, `(p : String @Store*)`. At run time the directory's
 grant is forwarded like any other, so a name that climbs out of it,
 `readBlock dataDir "../secret"` on a real file extern, is refused at the call:
-`data/../secret is outside the granted authority ["data/*"]`.
+`ENOTCAPABLE: data/../secret is outside the granted authority ["data/*"]`.
 
 ## Hiding the index
 

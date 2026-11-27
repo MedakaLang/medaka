@@ -279,7 +279,7 @@ import support.util.{
   reverseL,
   anyList,
 }
-import support.path.{dirOf, baseOf, joinPath}
+import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf}
 import support.stage_count.{forwardStageLines, stageExit}
 import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
@@ -339,7 +339,7 @@ runTest engines runtimeP coreP target roots cases filterOpt
 besideRuntime : String -> String -> <IO> Bool
 besideRuntime runtimeP coreP =
   baseOf coreP == "core.mdk"
-    && canonicalizePath (dirOf coreP) == canonicalizePath (dirOf runtimeP)
+    && canonicalOrSelf (dirOf coreP) == canonicalOrSelf (dirOf runtimeP)
 
 -- `runTest` once the target's project profile is the selected one.
 runTestUnderProfile : List Engine ->
@@ -562,7 +562,7 @@ typecheckExempt target userDecls tsrc
 --   • segment matching, because `compiler`/`stdlib` must be real path
 --     components.  A tree under `…/mycompiler/…` or `…/newstdlib/…` contains
 --     the substring without containing the directory.
--- `canonicalizePath` returns its input unchanged on an unresolvable path, so an
+-- `canonicalOrSelf` returns its input unchanged on an unresolvable path, so an
 -- already-relative, already-`compiler/`-rooted target still classifies the same.
 --
 -- The project half (`underProjectTestDir`) covers the vehicles that live
@@ -588,7 +588,7 @@ typecheckExempt target userDecls tsrc
 isNewVehiclePath : String -> <IO> Bool
 isNewVehiclePath target =
   if endsWith testFileSuffix target then
-    let canon = canonicalizePath target
+    let canon = canonicalOrSelf target
     hasVehicleSegment canon
       || underProjectTestDir canon
       || underMedakaRepoTestDir canon

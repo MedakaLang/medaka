@@ -90,7 +90,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
 import support.stage_count.{stageBump}
-import support.path.{dirOf}
+import support.path.{dirOf, canonicalOrSelf}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
   offsetToUtf16Position
@@ -1796,7 +1796,7 @@ atEntry _ _ _ = []
 -- Whether [file] lies outside the project directory [projectDir].
 outsideProject : String -> String -> <IO> Bool
 outsideProject projectDir file =
-  not (startsWith "\{canonicalizePath projectDir}/" (canonicalizePath file))
+  not (startsWith "\{canonicalOrSelf projectDir}/" (canonicalOrSelf file))
 
 -- Module root = nearest ancestor with medaka.toml (NOT the file's own dir), so
 -- a nested module's imports (rooted at the project dir) resolve.  Falls back to

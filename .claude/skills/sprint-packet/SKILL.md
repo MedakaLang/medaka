@@ -87,6 +87,9 @@ records what it printed; a review finding that already says the base prints the 
 A packet or report that says a verb or door (`run`, native `test`, the native doctest runner, a test
 sibling, LSP) behaves as stage Y does, or "has no Z", cites a probe run on that door. An unprobed door
 is listed as a risk and gets a battery column.
+A packet that adds a door, or a message that names or claims parity with `medaka check`, probes the same
+input on `check` and on that door and compares the printed remedy text; every door routes resolve's errors
+through the one hint function `check` uses.
 
 A slice that adds or tightens a text scanner (a reader, a renamer) lists in §4 the spellings the token's neighbours can
 take (quoting, spacing, a prefix or BOM, a rewritten token inside a string) and a row per spelling, with a mutant that goes
@@ -135,9 +138,9 @@ reject), exit code, diagnostic code and message class on both arms; location,
 envelope and ordering are free unless the slice is about them. Byte equality
 is demanded only for an accepted program's output.
 
-**Two standing checks sit outside the ceiling** because they are cheap and the
-record shows them red only at the merge queue: `medaka test <touched compiler
-directory>` and `medaka gate verify` followed by
+**Two standing checks are required in every packet's §6, named by command,
+despite the ceiling:** `medaka test <each touched compiler directory>` and
+`medaka gate verify` then
 `sh test/run_gates.sh diff_compiler_gate_registry diff_compiler_check_wrapper_callers`.
 They are not an invitation to enumerate further.
 

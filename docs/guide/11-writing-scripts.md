@@ -441,7 +441,7 @@ main =
 
 ```medaka-expect
 hello
-Err "No such file or directory"
+Err "ENOENT: No such file or directory"
 ```
 
 `let _ = writeFile …` also compiles, and throws the `Err` away without a word. The
@@ -525,8 +525,8 @@ ababab
 [1, 1, 2, 2]
 6
 True
-Err "No such file or directory"
-Err "No such file or directory"
+Err "ENOENT: No such file or directory"
+Err "ENOENT: no-such-dir: No such file or directory"
 ```
 
 ### Floats and integers
