@@ -22,7 +22,7 @@ import frontend.ast.{
 }
 import eval.eval.{
   Value(..), EvalEnv(..), EnvFrame(..), apply, eval, extendEnv, envFrameCells,
-  force, lookupEnv, lookupRuntimeBinding, ppValue
+  force, lookupEnv, lookupRuntimeBinding, ppValue, recordCreateValue
 }
 import types.program_facts.{ProgramFacts}
 import support.util.{listLen, lookupAssoc, isEmptyL}
@@ -605,7 +605,7 @@ genPlannedFields ge env depth ((name, plan) :: rest) =
 plannedCtorValue : String -> List (Option String, Value e) -> Value e
 plannedCtorValue runtime [] = VCon runtime []
 plannedCtorValue runtime ((Some name, value) :: rest) =
-  VRecord runtime ((name, value) :: namedPlanFields rest)
+  recordCreateValue runtime ((name, value) :: namedPlanFields rest)
 plannedCtorValue runtime ((None, value) :: rest) =
   VCon runtime (value :: positionalPlanFields rest)
 
@@ -1702,6 +1702,8 @@ renderVisibleNominal : PlanEnv ->
 renderVisibleNominal env nominal key ctors (VCon runtime values) =
   match runtimeCtor runtime ctors
     Some ctor => match instantiateCtor env nominal ctor
+      Ok (fields@((Some _, _) :: _)) =>
+        renderNamedCtor env ctor fields (zipNames (filterMap fst fields) values)
       Ok fields => renderPositionalCtor env ctor fields values
       Err _ => hiddenType key
     None => hiddenType key
