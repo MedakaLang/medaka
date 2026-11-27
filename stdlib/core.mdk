@@ -522,6 +522,16 @@ export impl Semigroup (Array a) where
 export impl Monoid (Array a) where
   empty = [||]
 
+-- | Lifts `append` over `Some`; `None` is the identity on either side.
+export impl Semigroup (Option a) requires Semigroup a where
+  append None y = y
+  append x None = x
+  append (Some x) (Some y) = Some (append x y)
+
+-- | The empty option is `None`.
+export impl Monoid (Option a) requires Semigroup a where
+  empty = None
+
 export impl Debug (Option a) requires Debug a where
   debug None = "None"
   debug (Some x) = "Some " ++ derivedShowWrap (debug x)
@@ -1740,6 +1750,11 @@ export impl Traversable (Result e) where
     Err e => pure (Err e)
     Ok x => map Ok (f x)
 
+-- | Runs the action on each element in index order; the first failure is the result.
+-- Single clause, as for `Traversable List` above.
+export impl Traversable Array where
+  traverse f arr = map arrayFromList (traverse f (toList arr))
+
 -- # Folding
 
 -- `any`, `all`, `elem` and `find` stop at the first decisive element via
@@ -2247,6 +2262,64 @@ export impl Arbitrary (Option a) requires Arbitrary a where
   arbitrary () = if randomInt 0 1 == 0 then None else Some (arbitrary ())
   shrink (Some _) = [None]
   shrink None = []
+
+-- | Half the draws are `Err`. Each side shrinks through its own instance.
+export impl Arbitrary (Result e a) requires Arbitrary e, Arbitrary a where
+  arbitrary () =
+    if randomInt 0 1 == 0 then Err (arbitrary ()) else Ok (arbitrary ())
+  shrink (Ok x) = map Ok (shrink x)
+  shrink (Err e) = map Err (shrink e)
+
+-- | Components are drawn left to right. Shrinks one component at a time, leftmost first.
+export impl Arbitrary (a, b) requires Arbitrary a, Arbitrary b where
+  arbitrary () =
+    let x1 = arbitrary ()
+    let x2 = arbitrary ()
+    (x1, x2)
+  shrink (a, b) = map (x => (x, b)) (shrink a) ++ map (y => (a, y)) (shrink b)
+
+export impl Arbitrary (a, b, c) requires Arbitrary a, Arbitrary b, Arbitrary c where
+  arbitrary () =
+    let x1 = arbitrary ()
+    let x2 = arbitrary ()
+    let x3 = arbitrary ()
+    (x1, x2, x3)
+  shrink (a, b, c) =
+    map (x => (x, b, c)) (shrink a)
+      ++ map (y => (a, y, c)) (shrink b)
+      ++ map (z => (a, b, z)) (shrink c)
+
+export impl Arbitrary (a, b, c, d) requires Arbitrary a, Arbitrary b, Arbitrary c, Arbitrary d where
+  arbitrary () =
+    let x1 = arbitrary ()
+    let x2 = arbitrary ()
+    let x3 = arbitrary ()
+    let x4 = arbitrary ()
+    (x1, x2, x3, x4)
+  shrink (a, b, c, d) =
+    map (x => (x, b, c, d)) (shrink a)
+      ++ map (y => (a, y, c, d)) (shrink b)
+      ++ map (z => (a, b, z, d)) (shrink c)
+      ++ map (w => (a, b, c, w)) (shrink d)
+
+export impl Arbitrary (a, b, c, d, e) requires Arbitrary a, Arbitrary b, Arbitrary c, Arbitrary d, Arbitrary e where
+  arbitrary () =
+    let x1 = arbitrary ()
+    let x2 = arbitrary ()
+    let x3 = arbitrary ()
+    let x4 = arbitrary ()
+    let x5 = arbitrary ()
+    (x1, x2, x3, x4, x5)
+  shrink (a, b, c, d, e) =
+    map (x => (x, b, c, d, e)) (shrink a)
+      ++ map (y => (a, y, c, d, e)) (shrink b)
+      ++ map (z => (a, b, z, d, e)) (shrink c)
+      ++ map (w => (a, b, c, w, e)) (shrink d)
+      ++ map (v => (a, b, c, d, v)) (shrink e)
+
+-- | A random array of up to ten elements drawn from the element's instance.
+export impl Arbitrary (Array a) requires Arbitrary a where
+  arbitrary () = arrayFromList (arbitraryList arbitrary 10)
 
 -- # Generic representation
 

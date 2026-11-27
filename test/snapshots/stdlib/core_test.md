@@ -1,5 +1,5 @@
 # META
-source_lines=447
+source_lines=543
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the list and array rendering and string indexing in
@@ -449,6 +449,102 @@ test "Bounded Ordering limits" = expectAll [
   expectEqual Gt (maxBound : Ordering),
   expectTrue ((minBound : Ordering) <= (maxBound : Ordering)),
 ]
+
+-- # Semigroup and Monoid on Option
+
+-- The props call `append` rather than `++`: `medaka test` runs a prop untyped,
+-- and the interpreter's untyped `++` rejects `Some` and `None`.
+prop "Option append is associative" (a : Option (List Int)) (b : Option (List Int)) (c : Option (List Int)) =
+  eq (append (append a b) c) (append a (append b c))
+
+prop "None is the left identity of Option append" (a : Option (List Int)) =
+  eq (append (empty : Option (List Int)) a) a
+
+prop "None is the right identity of Option append" (a : Option (List Int)) =
+  eq (append a (empty : Option (List Int))) a
+
+test "Option append lifts the payload append and skips None" = expectAll [
+  expectEqual (Some [1, 2]) (Some [1] ++ None ++ Some [2]),
+  expectEqual (Some "ab") (Some "a" ++ Some "b"),
+  expectEqual (None : Option String) (None ++ None),
+]
+
+-- # Traversable Array
+
+test "traverse over arrays collects, fails on the first None, and keeps empty empty" = expectAll
+  [
+    expectEqual (Some [||]) (traverse (x => Some x) ([||] : Array Int)),
+    expectEqual (Some [|2, 4, 6|]) (traverse (x => Some (x * 2)) [|1, 2, 3|]),
+    expectEqual
+      (None : Option (Array Int))
+      (traverse (x => if x > 0 then Some x else None) [|1, -2, 3|]),
+  ]
+
+test "traverse over an array returns the first Err" =
+  expectEqual
+    (Err 2 : Result Int (Array Int))
+    (traverse (x => if x > 1 then Err x else Ok x) [|1, 2, 3, 4|])
+
+test "sequence over an array of Some and of Ok" = expectAll [
+  expectEqual (Some [|1, 2|]) (sequence [|Some 1, Some 2|]),
+  expectEqual (None : Option (Array Int)) (sequence [|Some 1, None|]),
+  expectEqual
+    (Err "e" : Result String (Array Int))
+    (sequence [|Ok 1, Err "e", Ok 3|]),
+]
+
+test "traverse over an array visits elements in index order" =
+  let log : Ref (List Int) = Ref []
+  let out = traverse (x => (log := x :: !log) |> (u => Some x)) [|1, 2, 3|]
+  expectEqual (Some [|1, 2, 3|], [3, 2, 1]) (out, !log)
+
+test "traverse over 6000 elements agrees on Array and List" =
+  let xs = [1..=6000]
+  let onArray = map arrayLength (traverse Some (arrayFromList xs))
+  let onList = map length (traverse Some xs)
+  expectEqual (Some 6000, Some 6000) (onArray, onList)
+
+-- # Arbitrary for Result, tuples and Array
+
+test "shrink of a Result shrinks the side it holds" = expectAll [
+  expectEqual [Ok 0, Ok 2] (shrink (Ok 4 : Result Int Int)),
+  expectEqual [Err 0, Err 3] (shrink (Err 6 : Result Int Int)),
+]
+
+test "shrink of a pair shrinks one component at a time, leftmost first" =
+  expectEqual [(0, 6), (2, 6), (4, 0), (4, 3)] (shrink (4 : Int, 6 : Int))
+
+test "shrink of a 5-tuple shrinks one component at a time, leftmost first" =
+  expectEqual
+    [
+      (0, 0, 6, 0, 2),
+      (2, 0, 6, 0, 2),
+      (4, 0, 0, 0, 2),
+      (4, 0, 3, 0, 2),
+      (4, 0, 6, 0, 0),
+      (4, 0, 6, 0, 1),
+    ]
+    (shrink (4 : Int, 0 : Int, 6 : Int, 0 : Int, 2 : Int))
+
+data P = P (Int, Bool) (Result Int Int) (Array Int)
+
+impl Arbitrary P where
+  arbitrary () =
+    let t = arbitrary ()
+    let r = arbitrary ()
+    let a = arbitrary ()
+    P t r a
+
+withinBounds : Int -> Bool
+withinBounds n = n >= -1000 && n <= 1000
+
+withinResult : Result Int Int -> Bool
+withinResult (Ok x) = withinBounds x
+withinResult (Err e) = withinBounds e
+
+prop "Arbitrary at a pair, a Result and an Array draws within the Int bounds" (p : P) =
+  match p
+    P (n, _) r a => withinBounds n && withinResult r && arrayLength a <= 10
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "Expectation" false))))
@@ -548,6 +644,26 @@ test "Bounded Ordering limits" = expectAll [
 (DTest false "bestEffort discards an Err and an Ok alike" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit LUnit)) (EApp (EApp (EVar "bestEffort") (ELit (LString "gone already"))) (EAnnot (EApp (EVar "Err") (ELit (LString "ENOENT"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (ELit LUnit)) (EApp (EApp (EVar "bestEffort") (ELit (LString "unused"))) (EAnnot (EApp (EVar "Ok") (ELit (LInt 1))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))))
 (DTest false "Bounded Bool limits" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EAnnot (EVar "minBound") (TyCon "Bool"))) (EApp (EVar "expectTrue") (EAnnot (EVar "maxBound") (TyCon "Bool"))))))
 (DTest false "Bounded Ordering limits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "Lt")) (EAnnot (EVar "minBound") (TyCon "Ordering"))) (EApp (EApp (EVar "expectEqual") (EVar "Gt")) (EAnnot (EVar "maxBound") (TyCon "Ordering"))) (EApp (EVar "expectTrue") (EBinOp "<=" (EAnnot (EVar "minBound") (TyCon "Ordering")) (EAnnot (EVar "maxBound") (TyCon "Ordering")))))))
+(DProp false "Option append is associative" ((pp "a" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int")))) (pp "b" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int")))) (pp "c" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "append") (EApp (EApp (EVar "append") (EVar "a")) (EVar "b"))) (EVar "c"))) (EApp (EApp (EVar "append") (EVar "a")) (EApp (EApp (EVar "append") (EVar "b")) (EVar "c")))))
+(DProp false "None is the left identity of Option append" ((pp "a" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "append") (EAnnot (EVar "empty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))) (EVar "a"))) (EVar "a")))
+(DProp false "None is the right identity of Option append" ((pp "a" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "append") (EVar "a")) (EAnnot (EVar "empty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int")))))) (EVar "a")))
+(DTest false "Option append lifts the payload append and skips None" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EBinOp "++" (EBinOp "++" (EApp (EVar "Some") (EListLit (ELit (LInt 1)))) (EVar "None")) (EApp (EVar "Some") (EListLit (ELit (LInt 2)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "ab")))) (EBinOp "++" (EApp (EVar "Some") (ELit (LString "a"))) (EApp (EVar "Some") (ELit (LString "b"))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyCon "String")))) (EBinOp "++" (EVar "None") (EVar "None"))))))
+(DTest false "traverse over arrays collects, fails on the first None, and keeps empty empty" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EArrayLit))) (EApp (EApp (EVar "traverse") (ELam ((PVar "x")) (EApp (EVar "Some") (EVar "x")))) (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EArrayLit (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 6))))) (EApp (EApp (EVar "traverse") (ELam ((PVar "x")) (EApp (EVar "Some") (EBinOp "*" (EVar "x") (ELit (LInt 2)))))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EApp (EVar "traverse") (ELam ((PVar "x")) (EIf (EBinOp ">" (EVar "x") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "x")) (EVar "None")))) (EArrayLit (ELit (LInt 1)) (EUnOp "-" (ELit (LInt 2))) (ELit (LInt 3))))))))
+(DTest false "traverse over an array returns the first Err" (EApp (EApp (EVar "expectEqual") (EAnnot (EApp (EVar "Err") (ELit (LInt 2))) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EApp (EVar "traverse") (ELam ((PVar "x")) (EIf (EBinOp ">" (EVar "x") (ELit (LInt 1))) (EApp (EVar "Err") (EVar "x")) (EApp (EVar "Ok") (EVar "x"))))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))))
+(DTest false "sequence over an array of Some and of Ok" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EVar "sequence") (EArrayLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 2)))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EVar "sequence") (EArrayLit (EApp (EVar "Some") (ELit (LInt 1))) (EVar "None")))) (EApp (EApp (EVar "expectEqual") (EAnnot (EApp (EVar "Err") (ELit (LString "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EVar "sequence") (EArrayLit (EApp (EVar "Ok") (ELit (LInt 1))) (EApp (EVar "Err") (ELit (LString "e"))) (EApp (EVar "Ok") (ELit (LInt 3)))))))))
+(DTest false "traverse over an array visits elements in index order" (EBlock (DoLet false false (PVar "log") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "out") (EApp (EApp (EVar "traverse") (ELam ((PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "log")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "log")))) (ELam ((PVar "u")) (EApp (EVar "Some") (EVar "x")))))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))) (ETuple (EVar "out") (EUnOp "!" (EVar "log")))))))
+(DTest false "traverse over 6000 elements agrees on Array and List" (EBlock (DoLet false false (PVar "xs") (ERangeList (ELit (LInt 1)) (ELit (LInt 6000)) true)) (DoLet false false (PVar "onArray") (EApp (EApp (EVar "map") (EVar "arrayLength")) (EApp (EApp (EVar "traverse") (EVar "Some")) (EApp (EVar "arrayFromList") (EVar "xs"))))) (DoLet false false (PVar "onList") (EApp (EApp (EVar "map") (EVar "length")) (EApp (EApp (EVar "traverse") (EVar "Some")) (EVar "xs")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 6000))) (EApp (EVar "Some") (ELit (LInt 6000))))) (ETuple (EVar "onArray") (EVar "onList"))))))
+(DTest false "shrink of a Result shrinks the side it holds" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit (LInt 2))))) (EApp (EVar "shrink") (EAnnot (EApp (EVar "Ok") (ELit (LInt 4))) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LInt 3))))) (EApp (EVar "shrink") (EAnnot (EApp (EVar "Err") (ELit (LInt 6))) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int"))))))))
+(DTest false "shrink of a pair shrinks one component at a time, leftmost first" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 6))) (ETuple (ELit (LInt 2)) (ELit (LInt 6))) (ETuple (ELit (LInt 4)) (ELit (LInt 0))) (ETuple (ELit (LInt 4)) (ELit (LInt 3))))) (EApp (EVar "shrink") (ETuple (EAnnot (ELit (LInt 4)) (TyCon "Int")) (EAnnot (ELit (LInt 6)) (TyCon "Int"))))))
+(DTest false "shrink of a 5-tuple shrinks one component at a time, leftmost first" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 6)) (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)) (ELit (LInt 6)) (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 4)) (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 4)) (ELit (LInt 0)) (ELit (LInt 3)) (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 4)) (ELit (LInt 0)) (ELit (LInt 6)) (ELit (LInt 0)) (ELit (LInt 0))) (ETuple (ELit (LInt 4)) (ELit (LInt 0)) (ELit (LInt 6)) (ELit (LInt 0)) (ELit (LInt 1))))) (EApp (EVar "shrink") (ETuple (EAnnot (ELit (LInt 4)) (TyCon "Int")) (EAnnot (ELit (LInt 0)) (TyCon "Int")) (EAnnot (ELit (LInt 6)) (TyCon "Int")) (EAnnot (ELit (LInt 0)) (TyCon "Int")) (EAnnot (ELit (LInt 2)) (TyCon "Int"))))))
+(DData Private "P" () ((variant "P" (ConPos (TyTuple (TyCon "Int") (TyCon "Bool")) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))))) ())
+(DImpl false "Arbitrary" ((TyCon "P")) () ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "t") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "a") (EApp (EVar "arbitrary") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "P") (EVar "t")) (EVar "r")) (EVar "a")))))))
+(DTypeSig false "withinBounds" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "withinBounds" ((PVar "n")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EUnOp "-" (ELit (LInt 1000)))) (EBinOp "<=" (EVar "n") (ELit (LInt 1000)))))
+(DTypeSig false "withinResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int")) (TyCon "Bool")))
+(DFunDef false "withinResult" ((PCon "Ok" (PVar "x"))) (EApp (EVar "withinBounds") (EVar "x")))
+(DFunDef false "withinResult" ((PCon "Err" (PVar "e"))) (EApp (EVar "withinBounds") (EVar "e")))
+(DProp false "Arbitrary at a pair, a Result and an Array draws within the Int bounds" ((pp "p" (TyCon "P"))) (EMatch (EVar "p") (arm (PCon "P" (PTuple (PVar "n") PWild) (PVar "r") (PVar "a")) () (EBinOp "&&" (EBinOp "&&" (EApp (EVar "withinBounds") (EVar "n")) (EApp (EVar "withinResult") (EVar "r"))) (EBinOp "<=" (EApp (EVar "arrayLength") (EVar "a")) (ELit (LInt 10)))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "Expectation" false))))
@@ -647,3 +763,23 @@ test "Bounded Ordering limits" = expectAll [
 (DTest false "bestEffort discards an Err and an Ok alike" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit LUnit)) (EApp (EApp (EVar "bestEffort") (ELit (LString "gone already"))) (EAnnot (EApp (EVar "Err") (ELit (LString "ENOENT"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (ELit LUnit)) (EApp (EApp (EVar "bestEffort") (ELit (LString "unused"))) (EAnnot (EApp (EVar "Ok") (ELit (LInt 1))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))))
 (DTest false "Bounded Bool limits" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EAnnot (EMethodRef "minBound") (TyCon "Bool"))) (EApp (EVar "expectTrue") (EAnnot (EMethodRef "maxBound") (TyCon "Bool"))))))
 (DTest false "Bounded Ordering limits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "Lt")) (EAnnot (EMethodRef "minBound") (TyCon "Ordering"))) (EApp (EApp (EVar "expectEqual") (EVar "Gt")) (EAnnot (EMethodRef "maxBound") (TyCon "Ordering"))) (EApp (EVar "expectTrue") (EBinOp "<=" (EAnnot (EMethodRef "minBound") (TyCon "Ordering")) (EAnnot (EMethodRef "maxBound") (TyCon "Ordering")))))))
+(DProp false "Option append is associative" ((pp "a" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int")))) (pp "b" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int")))) (pp "c" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EMethodRef "append") (EApp (EApp (EMethodRef "append") (EVar "a")) (EVar "b"))) (EVar "c"))) (EApp (EApp (EMethodRef "append") (EVar "a")) (EApp (EApp (EMethodRef "append") (EVar "b")) (EVar "c")))))
+(DProp false "None is the left identity of Option append" ((pp "a" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EMethodRef "append") (EAnnot (EMethodRef "empty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))) (EVar "a"))) (EVar "a")))
+(DProp false "None is the right identity of Option append" ((pp "a" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EMethodRef "append") (EVar "a")) (EAnnot (EMethodRef "empty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int")))))) (EVar "a")))
+(DTest false "Option append lifts the payload append and skips None" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))) (EBinOp "++" (EBinOp "++" (EApp (EVar "Some") (EListLit (ELit (LInt 1)))) (EVar "None")) (EApp (EVar "Some") (EListLit (ELit (LInt 2)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "ab")))) (EBinOp "++" (EApp (EVar "Some") (ELit (LString "a"))) (EApp (EVar "Some") (ELit (LString "b"))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyCon "String")))) (EBinOp "++" (EVar "None") (EVar "None"))))))
+(DTest false "traverse over arrays collects, fails on the first None, and keeps empty empty" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EArrayLit))) (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "x")) (EApp (EVar "Some") (EVar "x")))) (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EArrayLit (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 6))))) (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "x")) (EApp (EVar "Some") (EBinOp "*" (EVar "x") (ELit (LInt 2)))))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "x")) (EIf (EBinOp ">" (EVar "x") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "x")) (EVar "None")))) (EArrayLit (ELit (LInt 1)) (EUnOp "-" (ELit (LInt 2))) (ELit (LInt 3))))))))
+(DTest false "traverse over an array returns the first Err" (EApp (EApp (EVar "expectEqual") (EAnnot (EApp (EVar "Err") (ELit (LInt 2))) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "x")) (EIf (EBinOp ">" (EVar "x") (ELit (LInt 1))) (EApp (EVar "Err") (EVar "x")) (EApp (EVar "Ok") (EVar "x"))))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4))))))
+(DTest false "sequence over an array of Some and of Ok" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2))))) (EApp (EMethodRef "sequence") (EArrayLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 2)))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EMethodRef "sequence") (EArrayLit (EApp (EVar "Some") (ELit (LInt 1))) (EVar "None")))) (EApp (EApp (EVar "expectEqual") (EAnnot (EApp (EVar "Err") (ELit (LString "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))) (EApp (EMethodRef "sequence") (EArrayLit (EApp (EVar "Ok") (ELit (LInt 1))) (EApp (EVar "Err") (ELit (LString "e"))) (EApp (EVar "Ok") (ELit (LInt 3)))))))))
+(DTest false "traverse over an array visits elements in index order" (EBlock (DoLet false false (PVar "log") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "out") (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "x")) (EBinOp "|>" (EApp (EApp (EVar "setRef") (EVar "log")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "log")))) (ELam ((PVar "u")) (EApp (EVar "Some") (EVar "x")))))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1))))) (ETuple (EVar "out") (EUnOp "!" (EVar "log")))))))
+(DTest false "traverse over 6000 elements agrees on Array and List" (EBlock (DoLet false false (PVar "xs") (ERangeList (ELit (LInt 1)) (ELit (LInt 6000)) true)) (DoLet false false (PVar "onArray") (EApp (EApp (EMethodRef "map") (EVar "arrayLength")) (EApp (EApp (EMethodRef "traverse") (EVar "Some")) (EApp (EVar "arrayFromList") (EVar "xs"))))) (DoLet false false (PVar "onList") (EApp (EApp (EMethodRef "map") (EMethodRef "length")) (EApp (EApp (EMethodRef "traverse") (EVar "Some")) (EVar "xs")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 6000))) (EApp (EVar "Some") (ELit (LInt 6000))))) (ETuple (EVar "onArray") (EVar "onList"))))))
+(DTest false "shrink of a Result shrinks the side it holds" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit (LInt 2))))) (EApp (EMethodRef "shrink") (EAnnot (EApp (EVar "Ok") (ELit (LInt 4))) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LInt 0))) (EApp (EVar "Err") (ELit (LInt 3))))) (EApp (EMethodRef "shrink") (EAnnot (EApp (EVar "Err") (ELit (LInt 6))) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int"))))))))
+(DTest false "shrink of a pair shrinks one component at a time, leftmost first" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 6))) (ETuple (ELit (LInt 2)) (ELit (LInt 6))) (ETuple (ELit (LInt 4)) (ELit (LInt 0))) (ETuple (ELit (LInt 4)) (ELit (LInt 3))))) (EApp (EMethodRef "shrink") (ETuple (EAnnot (ELit (LInt 4)) (TyCon "Int")) (EAnnot (ELit (LInt 6)) (TyCon "Int"))))))
+(DTest false "shrink of a 5-tuple shrinks one component at a time, leftmost first" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 6)) (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)) (ELit (LInt 6)) (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 4)) (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 4)) (ELit (LInt 0)) (ELit (LInt 3)) (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 4)) (ELit (LInt 0)) (ELit (LInt 6)) (ELit (LInt 0)) (ELit (LInt 0))) (ETuple (ELit (LInt 4)) (ELit (LInt 0)) (ELit (LInt 6)) (ELit (LInt 0)) (ELit (LInt 1))))) (EApp (EMethodRef "shrink") (ETuple (EAnnot (ELit (LInt 4)) (TyCon "Int")) (EAnnot (ELit (LInt 0)) (TyCon "Int")) (EAnnot (ELit (LInt 6)) (TyCon "Int")) (EAnnot (ELit (LInt 0)) (TyCon "Int")) (EAnnot (ELit (LInt 2)) (TyCon "Int"))))))
+(DData Private "P" () ((variant "P" (ConPos (TyTuple (TyCon "Int") (TyCon "Bool")) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))))) ())
+(DImpl false "Arbitrary" ((TyCon "P")) () ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "t") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "a") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "P") (EVar "t")) (EVar "r")) (EVar "a")))))))
+(DTypeSig false "withinBounds" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "withinBounds" ((PVar "n")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EUnOp "-" (ELit (LInt 1000)))) (EBinOp "<=" (EVar "n") (ELit (LInt 1000)))))
+(DTypeSig false "withinResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int")) (TyCon "Bool")))
+(DFunDef false "withinResult" ((PCon "Ok" (PVar "x"))) (EApp (EVar "withinBounds") (EVar "x")))
+(DFunDef false "withinResult" ((PCon "Err" (PVar "e"))) (EApp (EVar "withinBounds") (EVar "e")))
+(DProp false "Arbitrary at a pair, a Result and an Array draws within the Int bounds" ((pp "p" (TyCon "P"))) (EMatch (EVar "p") (arm (PCon "P" (PTuple (PVar "n") PWild) (PVar "r") (PVar "a")) () (EBinOp "&&" (EBinOp "&&" (EApp (EVar "withinBounds") (EVar "n")) (EApp (EVar "withinResult") (EVar "r"))) (EBinOp "<=" (EApp (EVar "arrayLength") (EVar "a")) (ELit (LInt 10)))))))
