@@ -1,0 +1,5 @@
+[package]
+name = "app"
+description = """
+allow-internal = true
+"""
