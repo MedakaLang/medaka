@@ -1,5 +1,5 @@
 # META
-source_lines=274
+source_lines=273
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the array-of-tables readers in `stdlib/toml.mdk`.
@@ -104,8 +104,7 @@ test "a key followed by a no-break space keeps it in the key" =
 test "a table header with a no-break space inside the brackets keeps it" =
   expectEqual (Ok (Toml [("a .k", TString "v")])) (parse "[a ]\nk = \"v\"\n")
 
--- Each header spelling reads as the regex-based reader read it, including the
--- brackets-inside-brackets and the empty-name cases.
+-- Each header spelling, including brackets inside brackets and empty names.
 test "each header spelling reads as before" = expectEach [
   ("[a]", expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse "[a]\nk = 1")),
   ("[ a ]", expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse "[ a ]\nk = 1")),
