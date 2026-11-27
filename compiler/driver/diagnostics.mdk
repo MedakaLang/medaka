@@ -40,7 +40,7 @@ import frontend.parser.{
   parseErrorDiagnostic,
 }
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
-import frontend.desugar.{desugar, checkDerives}
+import frontend.desugar.{desugar, desugarIn, checkDerives}
 import frontend.resolve.{
   ResError,
   ResolvedModule,
@@ -652,7 +652,7 @@ analyze runtimeSrc coreSrc progSrc =
 -- import shadows, resolve); the drive's half follows them (a value `main`'s
 -- auto-print obligation is already inside it).  `resolveClean` is False when
 -- resolve reported, and no caller may typecheck a program resolve rejected.
--- `surfaceResolved` is the file as resolve read it, named `__user__`.
+-- `surfaceResolved` is the file as resolve read it, named for the drive.
 data SurfaceAnalysis = SurfaceAnalysis {
   surfaceDiags : List Diag,
   resolveClean : Bool,
@@ -761,24 +761,16 @@ checkReportOf steps chainKey original =
   let r = d.fdResolved
   let core = resolvedCore r
   match (d.fdMods, resolvedModules r)
-    ([], [up]) => checkModulesEntryFullReportK
-      d.fdInputs
-      (valueMainCandidate core [up])
-      (resolvedPreludeKey r)
-      (resolvedRuntime r)
-      core
-      [up]
+    ([], [up]) =>
+      checkModulesEntryFullReportK d.fdInputs (valueMainCandidate core [up]) r
     (mods, pairs) =>
       checkChainReport
         steps
         d.fdInputs
         (valueMainCandidate core pairs)
-        (resolvedPreludeKey r)
         chainKey
-        (resolvedRuntime r)
-        core
         mods
-        pairs
+        r
 
 -- The check drive with its `CheckDrive`, taken off the report before anything
 -- else can drive.
@@ -885,11 +877,12 @@ isOtherwise n = n == "otherwise"
 -- per process, not once per call.
 analyzeSurface : (List String -> <e> List (String, List String)) ->
   String ->
+  String ->
   ResolveWalk ->
   List Decl ->
   List Decl ->
   <e> SurfaceAnalysis
-analyzeSurface exportsFor modName walk raw desugared =
+analyzeSurface exportsFor modName driveName walk raw desugared =
   let runtimeP = walk.rwRuntime
   let coreP = walk.rwPrelude
   -- Oracle superset = target + prelude (runtime + core) so exhaustiveness of a
@@ -905,7 +898,7 @@ analyzeSurface exportsFor modName walk raw desugared =
   -- Derives live only on the RAW tree (`desugar` clears the field), so this reads
   -- `raw`, not `desugared`.
   let deriveDiags = map deriveErrToDiag (checkDerives raw)
-  let resolved = resolveFile walk "__user__" desugared
+  let resolved = resolveFile walk driveName desugared
   let resErrs =
     hintResErrors exportsFor (flatMap snd (resolvedErrorsByModule resolved))
   let resDiags = map diagOfResError resErrs
@@ -962,10 +955,13 @@ perModuleWarns (_, (_, warns)) = warns
 
 -- The program as the loader returned it, `(modId, path, decls)` per module.  A
 -- single module is analysed from its raw, real-span decls and driven as
--- `__user__`; a graph comes with its desugared pairs, in the same dependency
--- order, the entry last.
+-- `__user__`, its binders stamped under no module; `FrontNamedFile name half`
+-- drives it as the module [name] with binders stamped under [half] instead (a
+-- verb that reads the elaborated trees back under the loader's id).  A graph
+-- comes with its desugared pairs, in the same dependency order, the entry last.
 public export data FrontProgram =
   | FrontFile (String, String, List Decl)
+  | FrontNamedFile String String (String, String, List Decl)
   | FrontGraph (List (String, String, List Decl)) (List (String, List Decl))
 
 -- How a graph's resolve verdict is reached and what a rejection drives; a
@@ -1007,8 +1003,8 @@ public export data FrontInput = FrontInput {
 
 -- What the verb's drive is handed: the run's drive inputs and the program as
 -- resolve read it (its preludes, their memo key and the desugared modules).
--- `fdMods` is `[]` for a single file, whose one module is named `__user__` and
--- has no file.
+-- `fdMods` is `[]` for a single file, whose one module is named `__user__` (or as
+-- `FrontNamedFile` names it) and has no file.
 public export data FrontDriveIn = FrontDriveIn {
   fdInputs : DriveInputs,
   fdResolved : ResolvedProgram,
@@ -1043,29 +1039,9 @@ frontEnd : (List String -> <e> List (String, List String)) ->
   FrontInput ->
   <e> FrontOutput a
 frontEnd exportsFor drive fi = match fi.fiProgram
-  FrontFile (mid, path, raw) =>
-    -- Desugared before the preludes are looked up: binder ordinals are minted
-    -- in that order.  The file's guard is decided by its own module id; the
-    -- drive names it `__user__`.
-    let desugared = desugar raw
-    let walk =
-      frontResolveWalk
-        (moduleTrusted fi.fiAllowInternal fi.fiTrusted mid)
-        []
-        []
-        fi.fiRuntimeSrc
-        fi.fiCoreSrc
-    let s = analyzeSurface exportsFor mid walk raw desugared
-    match s.resolveClean
-      False => undrivenOutput [(path, s.surfaceDiags)]
-      True =>
-        let (kept, r, outputs) = drive FrontDriveIn {
-          fdInputs = fi.fiInputs,
-          fdResolved = s.surfaceResolved,
-          fdMods = [],
-        }
-        let tcHalf = tcHalfOfPerModule (map dropModSchemes r.trDiagnostics)
-        drivenOutput [(path, s.surfaceDiags ++ tcHalf)] r outputs kept
+  FrontFile file => frontSingle exportsFor drive fi "__user__" "" file
+  FrontNamedFile name half file =>
+    frontSingle exportsFor drive fi name half file
   FrontGraph mods pairs =>
     let walk =
       frontResolveWalk
@@ -1126,6 +1102,38 @@ frontEnd exportsFor drive fi = match fi.fiProgram
           None
           (driveIn resolved)
           (seedAll (map midPath mods) [])
+
+-- A single file's front end: the raw-tree passes, resolve, then [drive] over the
+-- file as the module [driveName] when resolve accepted it.
+frontSingle : (List String -> <e> List (String, List String)) ->
+  (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
+  FrontInput ->
+  String ->
+  String ->
+  (String, String, List Decl) ->
+  <e> FrontOutput a
+frontSingle exportsFor drive fi driveName half (mid, path, raw) =
+  -- Desugared before the preludes are looked up: binder ordinals are minted
+  -- in that order.  The file's guard is decided by its own module id.
+  let desugared = desugarIn half raw
+  let walk =
+    frontResolveWalk
+      (moduleTrusted fi.fiAllowInternal fi.fiTrusted mid)
+      []
+      []
+      fi.fiRuntimeSrc
+      fi.fiCoreSrc
+  let s = analyzeSurface exportsFor mid driveName walk raw desugared
+  match s.resolveClean
+    False => undrivenOutput [(path, s.surfaceDiags)]
+    True =>
+      let (kept, r, outputs) = drive FrontDriveIn {
+        fdInputs = fi.fiInputs,
+        fdResolved = s.surfaceResolved,
+        fdMods = [],
+      }
+      let tcHalf = tcHalfOfPerModule (map dropModSchemes r.trDiagnostics)
+      drivenOutput [(path, s.surfaceDiags ++ tcHalf)] r outputs kept
 
 -- The resolve walk of a front end over the prelude sources [rsrc] and [csrc]
 -- (their desugared trees, keyed by their generation): the internal-extern guard
@@ -1430,12 +1438,6 @@ parseErrDiag path e = parseDiagnosticToDiag path (parseErrorDiagnostic e)
 -- fresh `Ref []` per call (the playground's multi-module arm) still pays the
 -- prelude parse+desugar once per process, not once per call.
 
--- Memoized prelude desugar, by source string.  One memo for every arm: a hit here
--- is a hit for `frontEnd` and for the emit drivers that read `desugaredPrelude`
--- after analysis, and vice versa.
-preludeDesugared : String -> List Decl
-preludeDesugared src = desugaredPrelude src
-
 -- One project-analysis load: the caches and reader it goes through, the entry and
 -- search roots it walks from, and the runtime/core prelude sources it checks
 -- against.  `plCache` persists last-good sources across calls; `plParseCache` lets
@@ -1695,38 +1697,47 @@ projectEntrySchemes load =
 -- `projectEntrySchemes` handing back its drive's `PartialAnalysis`: every
 -- module's schemes, the prelude's, and the last-checked module's locals and seed.
 projectEntryAnalysis : ProjectLoad -> <IO> Option PartialAnalysis
-projectEntryAnalysis load = projectEntryAnalysisOr (_ => None) load
+projectEntryAnalysis load = projectEntryAnalysisOr (_ => []) (_ => None) load
 
 -- `projectEntryAnalysis` that first asks `kept` for an analysis of the graph it
--- loaded, and drives only when `kept` has none.
+-- loaded, and drives only when `kept` has none.  The drive is handed the graph
+-- resolved through the pass cache a publish over the same load fills, as the
+-- publish resolves it (`openQuery`'s walk), so a module it served is served here
+-- and one this computes is the verdict, hints included, the publish would record
+-- ([exportsFor] is the publish's).
 export
-projectEntryAnalysisOr : (GraphId -> Option PartialAnalysis) ->
+projectEntryAnalysisOr : (List String -> <IO> List (String, List String)) ->
+  (GraphId -> Option PartialAnalysis) ->
   ProjectLoad ->
   <IO> Option PartialAnalysis
-projectEntryAnalysisOr kept load =
+projectEntryAnalysisOr exportsFor kept load =
   let roots = load.plRoots
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
-  let runtimeP = preludeDesugared load.plRuntimeSrc
-  let coreP = preludeDesugared load.plCoreSrc
-  -- #2719 (a1): the SAME prelude key `analyzeProject` mints, so hover/completion
-  -- shares the process-wide prelude interface instead of re-typechecking and
-  -- re-solving runtime + core on every request.
-  let preludeKey = Some (preludeGeneration load.plRuntimeSrc load.plCoreSrc)
   match loadProgramFilesLocatedCached load.plParseCache wread load.plEntry roots
     Err _ => None
     Ok mods => match kept (graphIdOf mods)
       Some pa => Some pa
       None =>
+        let sibling = siblingPairsOf roots mods
+        -- #2719 (a1): the walk's prelude key is the SAME one `analyzeProject`
+        -- mints, so hover/completion shares the process-wide prelude interface
+        -- instead of re-typechecking and re-solving runtime + core per request.
+        let walk =
+          frontResolveWalk True [] sibling load.plRuntimeSrc load.plCoreSrc
+        let (_, resolved) =
+          servedResolve
+            exportsFor
+            walk
+            (chainKeyOf load.plEntry roots)
+            mods
+            (desugarGraph mods)
         Some
           (checkModulesPartialK
             { driveInputsFor !selectedProfile False [] |
-              diSibling = siblingPairsOf roots mods,
+              diSibling = sibling,
             }
-            preludeKey
-            runtimeP
-            coreP
-            (desugarGraph mods))
+            resolved)
 
 -- resolve per module (threading exports), bucketing by file.
 
@@ -1875,24 +1886,14 @@ typecheckPassReport steps inputs chainKey mods resolved buckets =
   -- to what a checked module reads (the key's interface prefix rows are the third).
   let blocked = resolveBlockedMods buckets omEmpty mods
   let checkedMods = filterList ((mid, _, _) => not (omHasKey mid blocked)) mods
-  let checkedPairs =
-    resolvedModules (restrictResolved (map modIdOf checkedMods) resolved)
+  let checkedResolved = restrictResolved (map modIdOf checkedMods) resolved
   -- A value `main`'s auto-print obligation is posed by this drive, unless some
   -- module is resolve-rejected: the entry is then not the graph's last checked
   -- module.
   let rejected = bucketsResolveRejected buckets
   let valueMain = not rejected && valueMainCandidate coreP modPairs
   let (driven, outputs) =
-    checkChainReport
-      steps
-      inputs
-      valueMain
-      preludeKey
-      chainKey
-      runtimeP
-      coreP
-      checkedMods
-      checkedPairs
+    checkChainReport steps inputs valueMain chainKey checkedMods checkedResolved
   -- The drive covers only the modules resolve let through, so on a rejected graph
   -- its report checks a program that is not the one loaded.
   let report = if rejected then { driven | trChecked = None } else driven
@@ -1919,24 +1920,18 @@ typecheckPassReport steps inputs chainKey mods resolved buckets =
 checkChainReport : ChainSteps ->
   DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
   String ->
-  List Decl ->
-  List Decl ->
   List (String, String, List Decl) ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (TcReport, DriveOutputs)
-checkChainReport steps inputs valueMain preludeKey chainKey runtimeP coreP mods pairs =
+checkChainReport steps inputs valueMain chainKey mods resolved =
   narrowInterfaces steps mods
   checkModulesChainReportFor
     inputs
     valueMain
-    preludeKey
     chainKey
     (stepKeysFor steps mods)
-    runtimeP
-    coreP
-    pairs
+    resolved
 
 -- A recording drive keeps the interfaces of its own graph's modules and no others.
 narrowInterfaces : ChainSteps -> List (String, String, List Decl) -> Unit
@@ -2049,6 +2044,17 @@ resolvedBuckets exportsFor walk chainKey mods modPairs =
   -- nothing is served or recorded, and no key is built.  The caches keep this
   -- graph's modules and no others.
   if isSome walk.rwPreludeKey then retainPassEntries (map modIdOf mods)
+  servedResolve exportsFor walk chainKey mods modPairs
+
+-- `resolvedBuckets` without the retention: the graph's modules resolved through
+-- the pass cache, a module served when its entry is current.
+servedResolve : (List String -> <e> List (String, List String)) ->
+  ResolveWalk ->
+  String ->
+  List (String, String, List Decl) ->
+  List (String, List Decl) ->
+  <e> (List (String, List Diag), ResolvedProgram)
+servedResolve exportsFor walk chainKey mods modPairs =
   let (buckets, resolved) =
     resolvePass
       exportsFor

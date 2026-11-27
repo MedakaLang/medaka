@@ -45,6 +45,8 @@ import frontend.desugar.{desugar, desugarIn}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.resolve.{
   ResolvedProgram,
+  openWalk,
+  resolveFile,
   resolveGraph,
   resolvedCore,
   resolvedModules,
@@ -229,15 +231,24 @@ usageModules = "usage: <runtime.mdk> <core.mdk> <entry.mdk> [root ...]"
 
 -- CLI shape: <runtime.mdk> <core.mdk> <entry.mdk> [root ...].  Loads <entry.mdk>
 -- + its transitive imports via the loader (dependency-first), desugars runtime +
--- core + every loaded module, then calls `runEmit runtimeDecls coreDecls modules`
--- (which owns elaboration/lowering/emission and does its own IO).  Shared by the
+-- core + every loaded module, then calls `runEmit inputs resolved` over the graph
+-- as the child's front end resolved it (which owns elaboration/lowering/emission
+-- and does its own IO).  Shared by the
 -- LLVM/WasmGC multi-module emit drivers (llvm_bootstrap_lex_main,
 -- llvm_emit_modules_main, wasm_emit_gaps_main, wasm_emit_modules_main).
 export
-driveModules : (DriveInputs -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
-  <IO> Unit
-driveModules runEmit =
-  driveModulesLocated (ask _ => runEmit (emitDriveInputs !selectedProfile ask))
+driveModules : (DriveInputs -> ResolvedProgram -> <IO> Unit) -> <IO> Unit
+driveModules runEmit = driveModulesLocated (ask _ _ _ modsD =>
+  runEmit (emitDriveInputs !selectedProfile ask) (askResolved ask modsD))
+
+-- The graph [ask]'s front end resolved.  An ask on the `--json` route carries no
+-- value (its front end resolves later), so it is resolved here as the ungated
+-- child resolves, over [modsD].
+askResolved : EmitAsk -> List (String, List Decl) -> ResolvedProgram
+askResolved ask modsD = match (ask.askFront, ask.askPreludeSrcs)
+  (EmitResolved resolved, _) => resolved
+  (EmitJson _ _, (rsrc, csrc)) =>
+    resolveGraph (frontResolveWalk True [] ask.askSibling rsrc csrc) modsD
 
 -- What an emit is handed beside its graph: the prelude sources the graph's
 -- prelude decls were desugared from, how its front end is reached, and the
@@ -586,11 +597,9 @@ elaborateForTarget : ManifestRequirement ->
   Option TargetProfile ->
   List (String, String, List Decl) ->
   List (String, String) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs, List Diag)
-elaborateForTarget requirement inputs asyncDriver None _ _ runtimeDecls coreDecls modules =
+elaborateForTarget requirement inputs asyncDriver None _ _ resolved =
   let (elaborated, report, outputs) =
     elaborateModulesWithReport
       (match requirement
@@ -600,21 +609,17 @@ elaborateForTarget requirement inputs asyncDriver None _ _ runtimeDecls coreDecl
           diManifestRequests =
             ExactEntry key protocol :: inputs.diManifestRequests,
         })
-      (valueMainCandidate coreDecls modules)
+      (valueMainCandidate (resolvedCore resolved) (resolvedModules resolved))
       (Some asyncDriver.binding)
-      runtimeDecls
-      coreDecls
-      modules
+      resolved
   (elaborated, report, outputs, [])
-elaborateForTarget _requirement inputs asyncDriver (Some p) modsWithPath paths runtimeDecls coreDecls modules =
+elaborateForTarget _requirement inputs asyncDriver (Some p) modsWithPath paths resolved =
   let (analysis, report, outputs) =
     analyzeProgramReport
-      (executedMainInputs inputs asyncDriver modules)
-      (valueMainCandidate coreDecls modules)
+      (executedMainInputs inputs asyncDriver (resolvedModules resolved))
+      (valueMainCandidate (resolvedCore resolved) (resolvedModules resolved))
       (Some asyncDriver.binding)
-      runtimeDecls
-      coreDecls
-      modules
+      resolved
   (
     analysis.eaElab,
     report,
@@ -728,7 +733,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
   -- runs and before the elaboration: the typechecker bounds `IO` by the
   -- selected profile's join, so the drive's inputs are built from it.
   let drive =
-    _ =>
+    d =>
       let profile = selectTargetProfileOfEnv ()
       let (_, report, outputs, refusal) =
         elaborateForTarget
@@ -738,9 +743,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
           profile
           modsWithPath
           reported
-          runtimeDecls
-          coreDecls
-          modules
+          d.fdResolved
       (
         EmitKept { ekRefusal = refusal, ekProfile = profile },
         report,
@@ -759,7 +762,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
     }
     EmitJson _ front =>
       let program = match modsWithPath
-        [m] => FrontFile m
+        [(mid, path, raw)] => FrontNamedFile mid mid (mid, path, raw)
         _ => FrontGraph modsWithPath modules
       frontEnd
         (cliStdlibExports front.jfStdlibDir)
@@ -888,11 +891,10 @@ export
 evalTypedString : List Decl -> List Decl -> List Decl -> String
 evalTypedString runtimeDecls preludeDecls userDecls =
   let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
-  let (elaborated, facts) = elaborateOneFacts
-    defaultDriveInputs
-    runtimeDecls
-    livePrelude
-    ("__user__", userDecls)
+  let (elaborated, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk runtimeDecls livePrelude) "__user__" userDecls)
   evalOneOutputFacts facts [] ("__main__", elaborated)
 
 -- DICT-PASSING path: routes through the 1-module case of the multi-module path
@@ -904,11 +906,10 @@ evalDictString : List Decl -> List Decl -> List Decl -> String
 evalDictString runtimeDecls preludeDecls userDecls =
   let userNames = funNamesOf userDecls
   let livePrelude = dropShadowedExp userNames preludeDecls
-  let (elaborated, facts) = elaborateOneFacts
-    defaultDriveInputs
-    runtimeDecls
-    livePrelude
-    ("__user__", userDecls)
+  let (elaborated, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk runtimeDecls livePrelude) "__user__" userDecls)
   evalOneOutputFacts facts [] ("__main__", elaborated)
 
 -- ── batch drivers ────────────────────────────────────────────────────────────

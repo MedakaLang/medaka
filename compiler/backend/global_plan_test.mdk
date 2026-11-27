@@ -14,6 +14,7 @@ import types.program_facts.{
   withSymbolOrigins,
 }
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{
   checkedFfiExternTypeNamesModules,
   driveInputsFor,
@@ -285,9 +286,9 @@ typedProgram modules = do
       (driveInputsFor None False [])
       False
       None
-      (desugar (parse rsrc))
-      []
-      (map ((m, src) => (m, desugarIn m (parse src))) modules)
+      (resolveGraph
+        (openWalk (desugar (parse rsrc)) [])
+        (map ((m, src) => (m, desugarIn m (parse src))) modules))
   let facts =
     factsOfElabSources
       checkedFfiExternTypeNamesModules

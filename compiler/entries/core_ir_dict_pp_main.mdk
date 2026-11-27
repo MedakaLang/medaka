@@ -8,6 +8,7 @@
 --   medaka run compiler/entries/core_ir_dict_pp_main.mdk <runtime.mdk> <prelude.mdk>... <file.mdk>
 
 import frontend.ast.{Decl}
+import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import eval.eval.{funNamesOf, dropShadowedExp}
 import ir.core_ir_lower.{lowerTypedProgramConfigured}
@@ -27,11 +28,10 @@ runDict : PassConfig -> List Decl -> List Decl -> List Decl -> <IO> String
 runDict config runtimeDecls preludeDecls userDecls =
   let userNames = funNamesOf userDecls
   let livePrelude = dropShadowedExp userNames preludeDecls
-  let (decls, facts) = elaborateOneFacts
-    defaultDriveInputs
-    runtimeDecls
-    livePrelude
-    ("__user__", userDecls)
+  let (decls, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk runtimeDecls livePrelude) "__user__" userDecls)
   let cp = programOfRun (lowerTypedProgramConfigured config facts decls)
   cevalMainOf facts decls cp
 

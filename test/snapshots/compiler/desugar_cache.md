@@ -85,7 +85,7 @@ desugaredPrelude : String -> List Decl
 desugaredPrelude src = snd (desugaredPreludeEntry src)
 
 -- The generation of the tree `desugaredPrelude src` returns right now.  Hand it
--- to the typechecker's keyed entry points (`checkOneDiagsK` and siblings) as the
+-- to the typechecker's keyed entry points (`checkOneSchemeFullK` and siblings) as the
 -- identity of that exact tree; a re-minted tree gets a new generation, so a
 -- stale memo can never hit on it.
 export

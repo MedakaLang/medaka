@@ -55,6 +55,7 @@ import frontend.marker.{declRefs}
 import map as BM
 import types.annotate.{annotateProgram}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
+import frontend.resolve.{openWalk, resolveFile}
 import types.program_facts.{emptyFacts}
 import ir.core_ir.{
   CBind(..),
@@ -710,11 +711,13 @@ i2078Src =
 
 typedLowered : String -> String -> CProgram
 typedLowered preludeSrc src =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse preludeSrc)) (
-    "calls",
-    grantWholeDomain (desugar (parse src)),
-  )
+  let (decls, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse preludeSrc)))
+        "calls"
+        (grantWholeDomain (desugar (parse src))))
   lowerProgramEmitWith { facts | pfInitOrders = None } decls
 
 -- [prog] with every application whose head is the variable [name] re-stamped
@@ -1767,11 +1770,13 @@ loweredSource : String -> <IO, FileRead> Result String CProgram
 loweredSource src = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   csrc <- readFile (underRoot "stdlib/core.mdk")
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs (desugar
-    (parse rsrc)) (desugar (parse csrc)) (
-    "main",
-    grantWholeDomain (desugar (parse src)),
-  )
+  let (decls, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile
+        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        "main"
+        (grantWholeDomain (desugar (parse src))))
   Ok (lowerProgramEmitWith facts decls)
 
 stampFixture : String -> <IO, FileRead> Expectation

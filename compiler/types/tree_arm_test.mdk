@@ -34,6 +34,7 @@ import types.runtime_types.{BinderRow(..), binderRowIn}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 import types.typecheck.{checkModulesChainReportFor}
+import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
 import types.prelude_elab.{seedPreludeElab, preludeElabOf}
 import types.capability_manifest.{
   ManifestSelector(..), EntryKey(..), InvocationProtocol(..)
@@ -71,9 +72,9 @@ drive shipped (rsrc, csrc) =
       inputs
       False
       None
-      (desugaredPrelude rsrc)
-      (desugaredPrelude csrc)
-      userMods
+      (resolveGraph
+        (openWalk (desugaredPrelude rsrc) (desugaredPrelude csrc))
+        userMods)
   map (c => (c, outputs)) report.trChecked
 
 -- What the checked program prints.
@@ -219,19 +220,25 @@ test "shipped trees retain core's owning abstract constructor basis" =
         HostInvocation,
     ],
   }
-  let (_, cold, _) = elaborateModulesWithReport inputs False None [] core mods
+  let (_, cold, _) =
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (resolveGraph (openWalk [] core) mods)
   let (_, onlyCore, _) =
-    elaborateModulesWithReport defaultDriveInputs False None [] core []
+    elaborateModulesWithReport
+      defaultDriveInputs
+      False
+      None
+      (resolveGraph (openWalk [] core) [])
   let _ =
     checkModulesChainReportFor
       defaultDriveInputs
       False
-      (Some (9980, 9981))
       "shipped-owner"
       []
-      []
-      core
-      []
+      (resolveGraph { openWalk [] core | rwPreludeKey = Some (9980, 9981) } [])
   match (cold.trChecked, onlyCore.trChecked)
     (Some c, Some basis) => match basis.cpTrees
       Some (trees, _) =>
@@ -247,9 +254,7 @@ test "shipped trees retain core's owning abstract constructor basis" =
             { inputs | diPreludeKey = Some (9980, 9981) }
             False
             None
-            []
-            core
-            mods
+            (resolveGraph (openWalk [] core) mods)
         let labels checked =
           map
             (m => (

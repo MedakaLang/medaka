@@ -10,6 +10,7 @@
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import driver.loader.{loadProgram}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, checkModulesEntryLines}
 import entries.entry_support.{rootsOrDefault, desugarPair}
 
@@ -33,8 +34,8 @@ run runtimeP coreP entry roots = match readFile runtimeP
         putStr
           (checkModulesEntryLines
             defaultDriveInputs
-            (desugar (parse rsrc))
-            (desugar (parse csrc))
-            (map desugarPair mods))
+            (resolveGraph
+              (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+              (map desugarPair mods)))
 
 main = oracleMain ()

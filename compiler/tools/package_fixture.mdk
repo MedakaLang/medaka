@@ -5,6 +5,7 @@
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.ast.{Decl}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
 import types.typecheck.{
   checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport
@@ -76,9 +77,9 @@ elaborateLibraries sources = do
       (driveInputsFor None False [])
       False
       None
-      runtime
-      []
-      (map ((m, src) => (m, desugarIn m (parse src))) sources)
+      (resolveGraph
+        (openWalk runtime [])
+        (map ((m, src) => (m, desugarIn m (parse src))) sources))
   let facts =
     factsOfElabSources
       checkedFfiExternTypeNamesModules

@@ -5,6 +5,7 @@
 import frontend.ast.{Decl, externDecls}
 import frontend.desugar.{desugarIn}
 import frontend.desugar_cache.{desugaredPrelude}
+import frontend.resolve.{resolveGraph}
 import frontend.source_sites.{stampModulePaths}
 import types.program_facts.{
   ProgramFacts(..), withSymbolOrigins, factsOfElab, withCheckedExternSources
@@ -18,7 +19,7 @@ import driver.loader.{
   stdlibOwnership, modIdToPath, dropPathTriple
 }
 import driver.diagnostics.{
-  siblingPairsOf, preludeDriveInputs, reportErrorMessages
+  siblingPairsOf, preludeDriveInputs, reportErrorMessages, frontResolveWalk
 }
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -136,9 +137,9 @@ buildPackageAt runtimeP coreP stdlibRoot = do
       inputs
       False
       None
-      (desugaredPrelude rsrc)
-      (desugaredPrelude csrc)
-      (map ((mid, decls) => (mid, desugarIn mid decls)) mods)
+      (resolveGraph
+        (frontResolveWalk True [] (siblingPairsOf roots loaded) rsrc csrc)
+        (map ((mid, decls) => (mid, desugarIn mid decls)) mods))
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   let libraries = filter ((mid, _) => mid /= entryId) elab.erModules

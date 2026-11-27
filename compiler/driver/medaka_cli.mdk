@@ -135,6 +135,7 @@ import frontend.parser.{
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.resolve.{ResolvedProgram, resolvedCore, resolvedModules}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
@@ -1125,6 +1126,8 @@ checkRoute inputs typesMode allowInternal trusted roots rsrc csrc tsrc target mo
   }
   match program
     FrontFile (_, _, decls) =>
+      checkFileReport typesMode rsrc csrc tsrc target decls front
+    FrontNamedFile _ _ (_, _, decls) =>
       checkFileReport typesMode rsrc csrc tsrc target decls front
     FrontGraph mods modPairs =>
       checkProjectReport
@@ -2874,14 +2877,14 @@ runRunCmd argv =
       -- own raw, real-span decls (its guard-exhaustiveness/`checkDerives` passes
       -- need the RAW tree).  Both arms carry `trusted`, as `check` and `build` do.
       let program = match modsWithPath
-        [m] => FrontFile m
+        [(mid, path, raw)] => FrontNamedFile mid mid (mid, path, raw)
         _ => FrontGraph modsWithPath modsD
       let executionDriver =
         EntryKey { moduleId = "async", binding = "runAsyncMain" }
       let front =
         frontEnd
           cliStdlibExportsEnv
-          (d => elaborateRun d.fdInputs executionDriver rtD coreD modsD)
+          (d => elaborateRun d.fdInputs executionDriver d.fdResolved)
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
@@ -3056,19 +3059,16 @@ desugarPair (mid, p) = (mid, desugarIn mid p)
 -- evidence `executedTrees` wraps the elaborated trees with.
 elaborateRun : DriveInputs ->
   EntryKey ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   <IO> (EntryAnalysis, TcReport, DriveOutputs)
-elaborateRun inputs executionDriver rtD coreD modsD =
+elaborateRun inputs executionDriver resolved =
+  let modsD = resolvedModules resolved
   let (analysis, report, outputs) =
     analyzeProgramReport
       (executedMainInputs inputs executionDriver modsD)
-      (valueMainCandidate coreD modsD)
+      (valueMainCandidate (resolvedCore resolved) modsD)
       (Some executionDriver.binding)
-      rtD
-      coreD
-      modsD
+      resolved
   let _ = match asyncMainShapeError outputs.doEntryOutcome modsD
     Some msg => runAbort msg
     None => ()
@@ -3646,7 +3646,8 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let mods = map dropPathTriple modsWithPath
   let pathMap = map modIdToPath modsWithPath
   let trusted = projectTrustedMods target roots stdlibDir mods
-  let rtD = desugaredPrelude rsrc
+  -- The runtime prelude is desugared (and its ordinals minted) before the core's.
+  let _ = desugaredPrelude rsrc
   let coreD = desugaredPrelude csrc
   let modsD = map desugarPair mods
   takeShippedPrelude unstaged prelude
@@ -3658,9 +3659,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
           d.fdInputs
           (valueMainCandidate coreD modsD)
           None
-          rtD
-          coreD
-          modsD)
+          d.fdResolved)
       FrontInput {
         fiInputs = { driveInputsFor !selectedProfile False [] |
           diSibling = siblingPairsOf roots modsWithPath,

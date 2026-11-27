@@ -45,9 +45,10 @@ import types.tc_types.{
   DriveOutputs(..), DriveInputs(..), ExportBinding(..), GraphCtx(..),
   CrossRun(..), InvocationView(..), PublishedInvocationView(..)
 }
+import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkModules, checkModulesChainReportFor,
-  checkModulesChainReportForGraph, chainArgs, elaborateModulesWithReport,
+  checkModulesChainReportForGraph, elaborateModulesWithReport,
   elaborateModulesChainReport
 }
 import support.util.{joinNl, contains, dedup}
@@ -222,9 +223,11 @@ test "a serving drive after an elaboration mints no id below an earlier drive's 
   let (leafIds, _, _) = hwDrive "hw-k" midText
   let _ =
     length
-      (checkModules defaultDriveInputs [] [] [
-        ("hw_pre", desugar (parseLocated "pre = 1")),
-      ])
+      (checkModules
+        defaultDriveInputs
+        (resolveGraph (openWalk [] []) [
+          ("hw_pre", desugar (parseLocated "pre = 1")),
+        ]))
   let (servedIds, midIds, served) =
     hwDrive "hw-k" (joinNl [midText, "export g2 x = f1 x"])
   expectEach [
@@ -452,12 +455,11 @@ ownerDrive selectors =
   checkModulesChainReportFor
     { defaultDriveInputs | diManifestRequests = selectors }
     False
-    (Some (4681, 4682))
     "basis-owner"
     [Some "basis-dep-source", None]
-    []
-    []
-    ownerModules
+    (resolveGraph
+      { openWalk [] [] | rwPreludeKey = Some (4681, 4682) }
+      ownerModules)
 
 ownerModules : List (String, List Decl)
 ownerModules = [
@@ -500,9 +502,7 @@ test "recording without requests retains the exact owner for a later served requ
       { defaultDriveInputs | diManifestRequests = ownerSelectors }
       False
       None
-      []
-      []
-      ownerModules
+      (resolveGraph (openWalk [] []) ownerModules)
   expectEach [
     ("cold serves zero", expectEqual 0 cold.doServedModules),
     ("cold publishes nothing", expectEqual [] (ownerAtoms cold)),
@@ -587,12 +587,11 @@ treeDrive seed chainKey runtime core mods =
     elaborateModulesChainReport
       defaultDriveInputs
       False
-      (seed, seed + 1)
       chainKey
       (stepKeys mods)
-      runtime
-      core
-      (map (m => (fst m, desugar (parseLocated (snd m)))) mods)
+      (resolveGraph
+        { openWalk runtime core | rwPreludeKey = Some (seed, seed + 1) }
+        (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   let mids = map fst mods
   match report.trChecked
     Some c => match c.cpTrees
@@ -914,12 +913,11 @@ servedIndex seed chainKey runtime core mods =
     elaborateModulesChainReport
       defaultDriveInputs
       False
-      (seed, seed + 1)
       chainKey
       (stepKeys mods)
-      runtime
-      core
-      (map (m => (fst m, desugar (parseLocated (snd m)))) mods)
+      (resolveGraph
+        { openWalk runtime core | rwPreludeKey = Some (seed, seed + 1) }
+        (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   match report.trChecked
     Some c =>
       let idx = evIndexOf c.cpEvidence
@@ -975,12 +973,13 @@ treeServedCount seed chainKey =
     elaborateModulesChainReport
       defaultDriveInputs
       False
-      (seed, seed + 1)
       chainKey
       (stepKeys diagsChain)
-      []
-      (desugar (parse ""))
-      (map (m => (fst m, desugar (parseLocated (snd m)))) diagsChain)
+      (resolveGraph
+        { openWalk [] (desugar (parse "")) |
+          rwPreludeKey = Some (seed, seed + 1),
+        }
+        (map (m => (fst m, desugar (parseLocated (snd m)))) diagsChain))
   outputs.doServedModules
 
 test "an interface a diagnostics drive recorded is a miss for a tree drive and a hit for a diagnostics drive" =
@@ -1036,12 +1035,13 @@ orderDrive seed chainKey =
     elaborateModulesChainReport
       defaultDriveInputs
       False
-      (seed, seed + 1)
       chainKey
       (stepKeys orderChain)
-      []
-      (desugar (parse ""))
-      (map (m => (fst m, desugar (parseLocated (snd m)))) orderChain)
+      (resolveGraph
+        { openWalk [] (desugar (parse "")) |
+          rwPreludeKey = Some (seed, seed + 1),
+        }
+        (map (m => (fst m, desugar (parseLocated (snd m)))) orderChain))
   (outputs.doServedModules, outputs.doInitOrders)
 
 test "a tree drive that serves a module still yields its init order row" =
@@ -1144,10 +1144,12 @@ test "a serve of a module id keeps none of another content's grant rows" =
       let (coldNodes, cold, _) = treeDrive 4713 "ls-k1" runtime core free
       let _ =
         length
-          (checkModules defaultDriveInputs runtime core [
-            ("lib", desugar (parseLocated grantLib)),
-            ("ls_entry", desugar (parseLocated grantEntry)),
-          ])
+          (checkModules
+            defaultDriveInputs
+            (resolveGraph (openWalk runtime core) [
+              ("lib", desugar (parseLocated grantLib)),
+              ("ls_entry", desugar (parseLocated grantEntry)),
+            ]))
       let (warmNodes, warm, served) = treeDrive 4713 "ls-k1" runtime core free
       expectEach [
         ("the cold drive runs", expectEqual "x!\ny?\nz.\n" cold),
@@ -1223,14 +1225,14 @@ graphViewDrive chainKey siblings mods =
   let inputs = { defaultDriveInputs | diSibling = siblings }
   let ((report, outputs), _) =
     checkModulesChainReportForGraph
-      (chainArgs
-        inputs
-        False
-        (Some (4801, 4802))
-        chainKey
-        (stepKeys mods)
-        []
-        (desugar (parse ""))
+      inputs
+      False
+      chainKey
+      (stepKeys mods)
+      (resolveGraph
+        { openWalk [] (desugar (parse "")) |
+          rwPreludeKey = Some (4801, 4802),
+        }
         (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
   (
     filter (line => S.contains " error " line) (render report),

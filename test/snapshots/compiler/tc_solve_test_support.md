@@ -1,5 +1,5 @@
 # META
-source_lines=323
+source_lines=331
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_test_support: the whole-check drive, trace sinks and graph probes the drive-level
@@ -30,6 +30,7 @@ import types.tc_types.{
 import types.evidence.{ScopeId(..)}
 import types.scopes as Scopes
 import types.tc_state.{currentScopeStore}
+import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{
   ModDiags, checkOneDiags, defaultDriveInputs, elaborateModules, tcCode, tcMsg,
   checkOneSchemeFullK
@@ -64,10 +65,13 @@ checkDiags = checkDiagsOver ""
 export
 checkDiagsOver : String -> String -> List (String, String)
 checkDiagsOver core src =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar (parse core)) (
-    "probe",
-    desugar (parseLocated src),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse core)))
+        "probe"
+        (desugar (parseLocated src)))
   map (d => (codeText (tcCode d), tcMsg d)) errors
 
 -- The codes of [checkDiags], in report order.
@@ -97,9 +101,13 @@ routeWordsOf = routeWordsOver ""
 export
 routeWordsOver : String -> String -> List String
 routeWordsOver core src =
-  let elab = elaborateModules defaultDriveInputs [] (desugar (parse core)) [
-    ("probe", desugar (parseLocated src)),
-  ]
+  let elab =
+    elaborateModules
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse core)))
+        "probe"
+        (desugar (parseLocated src)))
   sort (flatMap evidenceWords elab.erEvidence)
 
 evidenceWords : EvEntry -> List String
@@ -180,10 +188,10 @@ evidenceEntriesOfKind kind = filter (e => e.eoeGoalKind == kind)
 export
 drive : String -> String -> List (String, PubScheme)
 drive mid src =
-  let (_, own) = checkOneSchemeFullK defaultDriveInputs None [] [] (
-    mid,
-    desugar (parseLocated src),
-  )
+  let (_, own) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile (openWalk [] []) mid (desugar (parseLocated src)))
   own
 
 export
@@ -339,6 +347,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveFile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "ModDiags" false) (mem "checkOneDiags" false) (mem "defaultDriveInputs" false) (mem "elaborateModules" false) (mem "tcCode" false) (mem "tcMsg" false) (mem "checkOneSchemeFullK" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "IfaceRef" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -352,7 +361,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DTypeSig true "checkDiags" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "checkDiags" () (EApp (EVar "checkDiagsOver") (ELit (LString ""))))
 (DTypeSig true "checkDiagsOver" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "checkDiagsOver" ((PVar "core") (PVar "src")) (EBlock (DoLet false false (PTuple (PVar "errors") PWild) (EApp (EApp (EApp (EApp (EVar "checkOneDiags") (EVar "defaultDriveInputs")) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "core")))) (ETuple (ELit (LString "probe")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))) (EApp (EVar "tcMsg") (EVar "d"))))) (EVar "errors")))))
+(DFunDef false "checkDiagsOver" ((PVar "core") (PVar "src")) (EBlock (DoLet false false (PTuple (PVar "errors") PWild) (EApp (EApp (EVar "checkOneDiags") (EVar "defaultDriveInputs")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "core"))))) (ELit (LString "probe"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))) (EApp (EVar "tcMsg") (EVar "d"))))) (EVar "errors")))))
 (DTypeSig true "checkCodes" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "checkCodes" ((PVar "src")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "checkDiags") (EVar "src"))))
 (DTypeSig true "expectChecks" (TyFun (TyCon "String") (TyCon "Expectation")))
@@ -362,7 +371,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DTypeSig true "routeWordsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "routeWordsOf" () (EApp (EVar "routeWordsOver") (ELit (LString ""))))
 (DTypeSig true "routeWordsOver" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "routeWordsOver" ((PVar "core") (PVar "src")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EApp (EApp (EVar "elaborateModules") (EVar "defaultDriveInputs")) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "core")))) (EListLit (ETuple (ELit (LString "probe")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src"))))))) (DoExpr (EApp (EVar "sort") (EApp (EApp (EVar "flatMap") (EVar "evidenceWords")) (EFieldAccess (EVar "elab") "erEvidence"))))))
+(DFunDef false "routeWordsOver" ((PVar "core") (PVar "src")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EVar "defaultDriveInputs")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "core"))))) (ELit (LString "probe"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EApp (EVar "sort") (EApp (EApp (EVar "flatMap") (EVar "evidenceWords")) (EFieldAccess (EVar "elab") "erEvidence"))))))
 (DTypeSig false "evidenceWords" (TyFun (TyCon "EvEntry") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "evidenceWords" ((PCon "EvEntry" PWild (PVar "val"))) (EMatch (EVar "val") (arm (PCon "EvOne" (PVar "r")) () (EApp (EVar "routeWords") (EVar "r"))) (arm (PCon "EvMany" (PVar "rs")) () (EApp (EApp (EVar "flatMap") (EVar "routeWords")) (EVar "rs"))) (arm (PCon "EvMethod" PWild PWild (PVar "r") (PVar "pre") (PVar "post")) () (EBinOp "++" (EApp (EVar "routeWords") (EVar "r")) (EApp (EApp (EVar "flatMap") (EVar "routeWords")) (EBinOp "++" (EVar "pre") (EVar "post"))))) (arm (PCon "EvLit" PWild (PVar "r")) () (EApp (EVar "routeWords") (EVar "r"))) (arm (PCon "EvHead" PWild) () (EListLit))))
 (DTypeSig false "routeWords" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
@@ -384,7 +393,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DTypeSig true "evidenceEntriesOfKind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry")) (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry")))))
 (DFunDef false "evidenceEntriesOfKind" ((PVar "kind")) (EApp (EVar "filter") (ELam ((PVar "e")) (EBinOp "==" (EFieldAccess (EVar "e") "eoeGoalKind") (EVar "kind")))))
 (DTypeSig true "drive" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
-(DFunDef false "drive" ((PVar "mid") (PVar "src")) (EBlock (DoLet false false (PTuple PWild (PVar "own")) (EApp (EApp (EApp (EApp (EApp (EVar "checkOneSchemeFullK") (EVar "defaultDriveInputs")) (EVar "None")) (EListLit)) (EListLit)) (ETuple (EVar "mid") (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EVar "own"))))
+(DFunDef false "drive" ((PVar "mid") (PVar "src")) (EBlock (DoLet false false (PTuple PWild (PVar "own")) (EApp (EApp (EVar "checkOneSchemeFullK") (EVar "defaultDriveInputs")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EListLit)) (EListLit))) (EVar "mid")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EVar "own"))))
 (DTypeSig true "rendered" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "rendered" ((PVar "ss")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "e")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EVar "snd") (EVar "e"))))) (ELit (LString ""))))) (EVar "ss")))
 (DTypeSig true "linkCount" (TyFun (TyCon "Scheme") (TyCon "Int")))
@@ -453,6 +462,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveFile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "ModDiags" false) (mem "checkOneDiags" false) (mem "defaultDriveInputs" false) (mem "elaborateModules" false) (mem "tcCode" false) (mem "tcMsg" false) (mem "checkOneSchemeFullK" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "IfaceRef" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -466,7 +476,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DTypeSig true "checkDiags" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "checkDiags" () (EApp (EVar "checkDiagsOver") (ELit (LString ""))))
 (DTypeSig true "checkDiagsOver" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "checkDiagsOver" ((PVar "core") (PVar "src")) (EBlock (DoLet false false (PTuple (PVar "errors") PWild) (EApp (EApp (EApp (EApp (EVar "checkOneDiags") (EVar "defaultDriveInputs")) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "core")))) (ETuple (ELit (LString "probe")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))) (EApp (EVar "tcMsg") (EVar "d"))))) (EVar "errors")))))
+(DFunDef false "checkDiagsOver" ((PVar "core") (PVar "src")) (EBlock (DoLet false false (PTuple (PVar "errors") PWild) (EApp (EApp (EVar "checkOneDiags") (EVar "defaultDriveInputs")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "core"))))) (ELit (LString "probe"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))) (EApp (EVar "tcMsg") (EVar "d"))))) (EVar "errors")))))
 (DTypeSig true "checkCodes" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "checkCodes" ((PVar "src")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "checkDiags") (EVar "src"))))
 (DTypeSig true "expectChecks" (TyFun (TyCon "String") (TyCon "Expectation")))
@@ -476,7 +486,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DTypeSig true "routeWordsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "routeWordsOf" () (EApp (EVar "routeWordsOver") (ELit (LString ""))))
 (DTypeSig true "routeWordsOver" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "routeWordsOver" ((PVar "core") (PVar "src")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EApp (EApp (EVar "elaborateModules") (EVar "defaultDriveInputs")) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "core")))) (EListLit (ETuple (ELit (LString "probe")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src"))))))) (DoExpr (EApp (EVar "sort") (EApp (EApp (EDictApp "flatMap") (EVar "evidenceWords")) (EFieldAccess (EVar "elab") "erEvidence"))))))
+(DFunDef false "routeWordsOver" ((PVar "core") (PVar "src")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EVar "defaultDriveInputs")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "core"))))) (ELit (LString "probe"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EApp (EVar "sort") (EApp (EApp (EDictApp "flatMap") (EVar "evidenceWords")) (EFieldAccess (EVar "elab") "erEvidence"))))))
 (DTypeSig false "evidenceWords" (TyFun (TyCon "EvEntry") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "evidenceWords" ((PCon "EvEntry" PWild (PVar "val"))) (EMatch (EVar "val") (arm (PCon "EvOne" (PVar "r")) () (EApp (EVar "routeWords") (EVar "r"))) (arm (PCon "EvMany" (PVar "rs")) () (EApp (EApp (EDictApp "flatMap") (EVar "routeWords")) (EVar "rs"))) (arm (PCon "EvMethod" PWild PWild (PVar "r") (PVar "pre") (PVar "post")) () (EBinOp "++" (EApp (EVar "routeWords") (EVar "r")) (EApp (EApp (EDictApp "flatMap") (EVar "routeWords")) (EBinOp "++" (EVar "pre") (EVar "post"))))) (arm (PCon "EvLit" PWild (PVar "r")) () (EApp (EVar "routeWords") (EVar "r"))) (arm (PCon "EvHead" PWild) () (EListLit))))
 (DTypeSig false "routeWords" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
@@ -498,7 +508,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DTypeSig true "evidenceEntriesOfKind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry")) (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry")))))
 (DFunDef false "evidenceEntriesOfKind" ((PVar "kind")) (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EBinOp "==" (EFieldAccess (EVar "e") "eoeGoalKind") (EVar "kind")))))
 (DTypeSig true "drive" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
-(DFunDef false "drive" ((PVar "mid") (PVar "src")) (EBlock (DoLet false false (PTuple PWild (PVar "own")) (EApp (EApp (EApp (EApp (EApp (EVar "checkOneSchemeFullK") (EVar "defaultDriveInputs")) (EVar "None")) (EListLit)) (EListLit)) (ETuple (EVar "mid") (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EVar "own"))))
+(DFunDef false "drive" ((PVar "mid") (PVar "src")) (EBlock (DoLet false false (PTuple PWild (PVar "own")) (EApp (EApp (EVar "checkOneSchemeFullK") (EVar "defaultDriveInputs")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EListLit)) (EListLit))) (EVar "mid")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "src")))))) (DoExpr (EVar "own"))))
 (DTypeSig true "rendered" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "rendered" ((PVar "ss")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "e")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EVar "snd") (EVar "e"))))) (ELit (LString ""))))) (EVar "ss")))
 (DTypeSig true "linkCount" (TyFun (TyCon "Scheme") (TyCon "Int")))

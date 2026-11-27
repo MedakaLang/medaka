@@ -5,7 +5,13 @@ import tools.vm_run.{
 import backend.package_interface.{decodeInterface}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
 import driver.front_gate.{frontGate}
-import frontend.resolve.{resolvedCore, resolvedModules, resolvedRuntime}
+import frontend.resolve.{
+  openWalk,
+  resolveGraph,
+  resolvedCore,
+  resolvedModules,
+  resolvedRuntime,
+}
 import types.target_profile.{selectedProfile}
 import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, reportErrorMessages
@@ -145,7 +151,11 @@ checkVm expected anyMain runtime core modules = do
     diManifestRequests = [ExactEntry entryKey HostInvocation],
   }
   let (elab, report, _) =
-    elaborateModulesWithReport inputs False None runtime core modules
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (resolveGraph (openWalk runtime core) modules)
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   checked <- match report.trChecked
@@ -565,9 +575,7 @@ runVmPackage entryPath host interfacePath arguments = do
       (executedMainInputs inputs driver desugared)
       (valueMainCandidate core desugared)
       (Some "runAsyncMain")
-      runtime
-      core
-      desugared
+      front.fgResolved
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   (executedCore, executedModules) <- executedTrees

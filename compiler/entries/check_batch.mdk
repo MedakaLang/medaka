@@ -25,9 +25,16 @@
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.resolve.{resolveToLines}
+import frontend.resolve.{
+  ResolvedProgram,
+  openWalk,
+  resolveFile,
+  resolvedErrorsByModule,
+  ppResError,
+}
 import driver.diagnostics.{checkedGuardLines}
 import types.typecheck.{defaultDriveInputs, checkOneToLinesWithRuntime}
+import support.util.{joinNl}
 import entries.entry_support.{driveParseSources}
 
 export
@@ -48,30 +55,35 @@ runCheckCached : List Decl -> List Decl -> String -> String
 runCheckCached runtimeP coreP tsrc =
   let raw = parse tsrc
   let desugared = desugar raw
-  let resDiags = resolveToLines runtimeP coreP desugared
-  reportFor resDiags runtimeP coreP raw desugared
+  let resolved =
+    resolveFile (openWalk runtimeP (desugar coreP)) "__user__" desugared
+  reportFor
+    (joinNl (map ppResError (flatMap snd (resolvedErrorsByModule resolved))))
+    resolved
+    runtimeP
+    coreP
+    raw
 
-reportFor : String -> List Decl -> List Decl -> List Decl -> List Decl -> String
+reportFor : String ->
+  ResolvedProgram ->
+  List Decl ->
+  List Decl ->
+  List Decl ->
+  String
 -- Intentional cross-file duplicate of check.mdk's copy, for the same reason
 -- `cleanReport` below carries: both are module-private report assembly, and
 -- sharing them means exporting tools/check.mdk's internals — the module this
 -- entry exists to reproduce EXACTLY, whose divergence hazard the file header
 -- above records. Consolidate the two drivers or neither.
 -- lint-disable-next-line rule-duplicate-body
-reportFor "" runtimeP coreP raw desugared =
-  cleanReport runtimeP coreP raw desugared
+reportFor "" resolved runtimeP coreP raw =
+  cleanReport resolved runtimeP coreP raw
 reportFor resDiags _ _ _ _ = resDiags
 
-cleanReport : List Decl -> List Decl -> List Decl -> List Decl -> String
-cleanReport runtimeP coreP raw desugared =
+cleanReport : ResolvedProgram -> List Decl -> List Decl -> List Decl -> String
+cleanReport resolved runtimeP coreP raw =
   let exWarns = checkedGuardLines (raw ++ runtimeP ++ coreP) raw
-  let schemes =
-    fst
-      (checkOneToLinesWithRuntime
-        defaultDriveInputs
-        runtimeP
-        (desugar coreP)
-        desugared)
+  let schemes = fst (checkOneToLinesWithRuntime defaultDriveInputs resolved)
   joinNonEmpty exWarns schemes
 
 joinNonEmpty : String -> String -> String

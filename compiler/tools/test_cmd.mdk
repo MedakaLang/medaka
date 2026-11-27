@@ -63,10 +63,16 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.resolve.{
   ResError,
   ResolveWalk(..),
+  ResolvedProgram,
+  openWalk,
   ppResError,
   resErrorLoc,
+  resolveFile,
+  resolveGraph,
   resolveModulesErrorsByFile,
   resolveProgramG2,
+  resolvedCore,
+  resolvedErrorsByFile,
   resolvedModules,
 }
 import driver.loader.{
@@ -690,6 +696,7 @@ singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
       None,
     )
 singleFileGateParts False runtimeDecls coreDecls rsrc csrc _ target tsrc roots userDecls =
+  let rootId = singleRootId roots target
   let front = perfRow "test-gate" "single" (_ =>
     frontEnd
       noStdlibExports
@@ -699,7 +706,8 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc _ target tsrc roots u
           coreDecls
           target
           roots
-          (frontUserDecls d userDecls))
+          (frontUserDecls d userDecls)
+          d.fdResolved)
       FrontInput {
         fiInputs = testDriveInputs [] coreDecls,
         fiAllowInternal = True,
@@ -707,7 +715,7 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc _ target tsrc roots u
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = NeverDriveRejected,
-        fiProgram = FrontFile ("", "", targetRaw tsrc),
+        fiProgram = FrontNamedFile rootId "" ("", "", targetRaw tsrc),
       })
   let diags = flatMap snd front.foDiags
   if isNonEmptyL (filter diagIsError diags) then
@@ -770,16 +778,20 @@ singlePairDrive : List Decl ->
   String ->
   List String ->
   List Decl ->
+  ResolvedProgram ->
   <IO> (TestPair, TcReport, DriveOutputs)
-singlePairDrive runtimeDecls coreDecls target roots userDecls =
+singlePairDrive runtimeDecls coreDecls target roots userDecls resolved =
   let (livePrelude, rootId) = singleRootScope coreDecls target roots userDecls
   let rawM = [(rootId, userDecls)]
+  -- [resolved] reads the whole prelude; the prelude under test resolves against
+  -- none, so that one program is resolved again.
+  let driven =
+    if programIsCore userDecls then
+      resolveFile (openWalk runtimeDecls livePrelude) rootId userDecls
+    else
+      resolved
   let ((coreM, modsM), factsM, _, report, outputs) =
-    elaborateModulesMangledReport
-      (valueMainCandidate coreDecls rawM)
-      runtimeDecls
-      livePrelude
-      rawM
+    elaborateModulesMangledReport (valueMainCandidate coreDecls rawM) driven
   (TestPair runtimeDecls livePrelude coreM rawM modsM factsM, report, outputs)
 
 -- The doctest phase elaborates its own tree under its own module path, after
@@ -813,13 +825,13 @@ gatedDrive : List SiblingPair ->
   String ->
   OrdMap String ->
   List (String, String, List Decl) ->
-  (List (String, List Decl) -> (ElabResult, TcReport, DriveOutputs)) ->
+  (ResolvedProgram -> (ElabResult, TcReport, DriveOutputs)) ->
   <IO> (Option TestReportError, Option ElabResult)
 gatedDrive sibling rsrc csrc chainKey sources mods drive =
   let front =
     frontEnd
       noStdlibExports
-      (d => drive (resolvedModules d.fdResolved))
+      (d => drive d.fdResolved)
       FrontInput {
         fiInputs = { driveInputsFor !selectedProfile False [] |
           diSibling = sibling,
@@ -905,16 +917,30 @@ exemptResolveGate : List SiblingPair ->
   List (String, String, List Decl) ->
   <IO> Option TestReportError
 exemptResolveGate sibling rsrc csrc stdlibDir sources mods =
-  diagnosticGate
-    sources
-    (map
-      ((file, errs) => (file, map diagOfResError errs))
-      (hintResErrorPairs
-        (stdlibExportsReader stdlibDir)
-        (resolveModulesErrorsByFile
-          (map modIdToPath mods)
-          (gateWalk sibling rsrc csrc)
-          (desugaredModPairs mods))))
+  fst (exemptResolve sibling rsrc csrc stdlibDir sources mods)
+
+-- `exemptResolveGate` beside the graph it resolved, which an exempt module's
+-- one elaboration drives as it is.
+exemptResolve : List SiblingPair ->
+  String ->
+  String ->
+  String ->
+  OrdMap String ->
+  List (String, String, List Decl) ->
+  <IO> (Option TestReportError, ResolvedProgram)
+exemptResolve sibling rsrc csrc stdlibDir sources mods =
+  let resolved =
+    resolveGraph (gateWalk sibling rsrc csrc) (desugaredModPairs mods)
+  (
+    diagnosticGate
+      sources
+      (map
+        ((file, errs) => (file, map diagOfResError errs))
+        (hintResErrorPairs
+          (stdlibExportsReader stdlibDir)
+          (resolvedErrorsByFile (map modIdToPath mods) resolved))),
+    resolved,
+  )
 
 -- The resolve walk of the gated arm's `frontEnd` run: internal externs allowed,
 -- the graph's sibling subject view, the prelude generation as its key.
@@ -1267,20 +1293,14 @@ elaborateFor stdlibDir rsrc csrc target roots sources mods exempt injectDoctests
     )
   else
     let rawModules = desugaredModPairs mods
-    if exempt then match (exemptResolveGate
-      sibling
-      rsrc
-      csrc
-      stdlibDir
-      sources
-      mods)
-      None =>
-        let (elaborated, _, _) = oneShotElab sibling rsrc csrc rawModules
+    if exempt then match exemptResolve sibling rsrc csrc stdlibDir sources mods
+      (None, resolved) =>
+        let (elaborated, _, _) = oneShotElab sibling resolved
         (
           None,
           PreparedPair (pairOfElab sibling rsrc csrc rawModules elaborated),
         )
-      refused => (refused, PreparedPair unelaboratedTrees)
+      (refused, _) => (refused, PreparedPair unelaboratedTrees)
     else
       let (gate, elaborated) =
         gatedDrive
@@ -1290,7 +1310,7 @@ elaborateFor stdlibDir rsrc csrc target roots sources mods exempt injectDoctests
           (chainKeyOf target roots)
           sources
           mods
-          (oneShotElab sibling rsrc csrc)
+          (oneShotElab sibling)
       (
         gate,
         PreparedPair
@@ -1303,19 +1323,15 @@ elaborateFor stdlibDir rsrc csrc target roots sources mods exempt injectDoctests
 -- The no-doctest arm's drive of [pairs].  It is the only drive of its
 -- invocation, so it is unkeyed and records nothing.
 oneShotElab : List SiblingPair ->
-  String ->
-  String ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
-oneShotElab sibling rsrc csrc pairs =
-  let coreDecls = desugaredPrelude csrc
+oneShotElab sibling resolved =
+  let coreDecls = resolvedCore resolved
   elaborateModulesWithReport
     (testDriveInputs sibling coreDecls)
-    (valueMainCandidate coreDecls pairs)
+    (valueMainCandidate coreDecls (resolvedModules resolved))
     None
-    (desugaredPrelude rsrc)
-    coreDecls
-    pairs
+    resolved
 
 -- The phases' trees: [modules] paired with their elaboration.
 pairOfElab : List SiblingPair ->
@@ -1346,24 +1362,18 @@ unelaboratedTrees =
 -- cache keeps the interfaces of this graph's modules and no others.
 keyedElab : List SiblingPair ->
   String ->
-  String ->
-  String ->
   List (String, String, List Decl) ->
   Bool ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
-keyedElab sibling rsrc csrc chainKey mods valueMain pairs =
-  let coreDecls = desugaredPrelude csrc
+keyedElab sibling chainKey mods valueMain resolved =
   retainModuleInterfaces (map ((mid, _, _) => mid) mods)
   elaborateModulesChainReport
-    (testDriveInputs sibling coreDecls)
+    (testDriveInputs sibling (resolvedCore resolved))
     valueMain
-    (preludeGeneration rsrc csrc)
     chainKey
     (graphIdOf mods).giSteps
-    (desugaredPrelude rsrc)
-    coreDecls
-    pairs
+    resolved
 
 -- Build the phases' trees.  The injected elaboration runs AFTER the gate, so it
 -- is still the last writer of the typechecker's whole-graph state — the position
@@ -1422,7 +1432,13 @@ forceInjected : List SiblingPair ->
   <IO> TestPair
 forceInjected sibling rsrc csrc chainKey mods synthDecls =
   let injected = injectIntoLast synthDecls (desugaredModPairs mods)
-  let (elab, _, _) = keyedElab sibling rsrc csrc chainKey mods False injected
+  let (elab, _, _) =
+    keyedElab
+      sibling
+      chainKey
+      mods
+      False
+      (resolveGraph (gateWalk sibling rsrc csrc) injected)
   match elab
     ElabResult { erPerModule = perModule, ... } =>
       injectedExampleDiags := exampleDiagLines perModule
@@ -1453,8 +1469,6 @@ gateOfVerbatim sibling False rsrc csrc chainKey sources mods =
       mods
       (keyedElab
         sibling
-        rsrc
-        csrc
         chainKey
         mods
         (valueMainCandidate coreDecls rawModules))
@@ -2207,11 +2221,10 @@ runChosen (DtSingle runtimeDecls coreDecls target roots userDecls) examples synt
   let livePrelude = if isCore then [] else coreDecls
   let rootId = singleRootId roots target
   modulePathMap := [("__main__", target)]
-  let elab = elaborateModules (testDriveInputs
-    []
-    livePrelude) runtimeDecls livePrelude [
-    (rootId, allUser),
-  ]
+  let elab =
+    elaborateModules
+      (testDriveInputs [] livePrelude)
+      (resolveFile (openWalk runtimeDecls livePrelude) rootId allUser)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let perModule = elab.erPerModule
@@ -2382,31 +2395,24 @@ collectPropLines (_ :: rest) = collectPropLines rest
 -- cell the rename has moved.  Applying it here renames env and bodies together;
 -- the driver's own call is then an idempotent no-op.  The elaboration's facts and
 -- its error diagnostics, each keyed by its module, come back beside the trees.
-elaborateModulesMangled : List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+elaborateModulesMangled : ResolvedProgram ->
   ((List Decl, List (String, List Decl)), ProgramFacts, List (String, TcDiag))
-elaborateModulesMangled runtimeDecls coreDecls modules =
-  let (trees, facts, diags, _, _) =
-    elaborateModulesMangledReport False runtimeDecls coreDecls modules
+elaborateModulesMangled resolved =
+  let (trees, facts, diags, _, _) = elaborateModulesMangledReport False resolved
   (trees, facts, diags)
 
 -- `elaborateModulesMangled` beside its drive's report and outputs, with the
 -- value-main obligation [valueMain] posed.
 elaborateModulesMangledReport : Bool ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   ((List Decl, List (String, List Decl)), ProgramFacts, List (String, TcDiag), TcReport, DriveOutputs)
-elaborateModulesMangledReport valueMain runtimeDecls coreDecls modules =
+elaborateModulesMangledReport valueMain resolved =
   let (elab, report, outputs) =
     elaborateModulesWithReport
-      (testDriveInputs [] coreDecls)
+      (testDriveInputs [] (resolvedCore resolved))
       valueMain
       None
-      runtimeDecls
-      coreDecls
-      modules
+      resolved
   match elab
     ElabResult { erCore = coreE, erModules = modulesE, erPerModule = perModule, erResidual = residual, ... } => (
       mangleCtorCollisionsPair [] (coreE, modulesE),
@@ -3962,7 +3968,7 @@ helperElaboration : List Decl ->
 helperElaboration runtimeM rawCoreM rawM decls =
   let injected = injectIntoLast decls rawM
   let ((coreM, modsM), factsM, diags) =
-    elaborateModulesMangled runtimeM rawCoreM injected
+    elaborateModulesMangled (resolveGraph (openWalk runtimeM rawCoreM) injected)
   (TestPair runtimeM rawCoreM coreM injected modsM factsM, diags)
 
 -- The program's own elaboration diagnostics: the baseline a helper pass is
@@ -3973,7 +3979,11 @@ helperElabDiags : List Decl ->
   List (String, List Decl) ->
   List (String, TcDiag)
 helperElabDiags runtimeM rawCoreM rawM =
-  match elaborateModules (testDriveInputs [] rawCoreM) runtimeM rawCoreM rawM
+  let elab =
+    elaborateModules
+      (testDriveInputs [] rawCoreM)
+      (resolveGraph (openWalk runtimeM rawCoreM) rawM)
+  match elab
     ElabResult { erPerModule = perModule, erResidual = residual, ... } =>
       residual ++ perModuleErrors perModule []
 

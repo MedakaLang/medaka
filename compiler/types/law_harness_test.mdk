@@ -23,6 +23,7 @@ import types.typecheck.{
   tcCode,
   tcMsg,
 }
+import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.repr.{ppSchemeCon}
 
 {- The law-owned prelude every law program is checked under, passed in the
@@ -58,7 +59,10 @@ flatDiagnosticsWith : String -> String -> List (String, String)
 flatDiagnosticsWith extra source =
   let prelude = desugar (parseLocated (lawPrelude ++ extra))
   let program = ("law", desugar (parseLocated source))
-  let (errors, _) = checkOneDiags defaultDriveInputs [] prelude program
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] prelude) (fst program) (snd program))
   map (e => (codeText (tcCode e), tcMsg e)) errors
 
 -- `flatDiagnostics` through the module-graph route: `source` is the single
@@ -82,12 +86,9 @@ graphResults modules =
   let parsed = map ((id, source) => (id, desugar (parseLocated source))) modules
   checkModulesDiagsChain
     defaultDriveInputs
-    None
     ""
     []
-    []
-    (desugar (parseLocated lawPrelude))
-    parsed
+    (resolveGraph (openWalk [] (desugar (parseLocated lawPrelude))) parsed)
 
 -- The error diagnostics of every module of a graph, as `(code, message)`.
 -- Every module must be resolve-clean; see `graphResults`.

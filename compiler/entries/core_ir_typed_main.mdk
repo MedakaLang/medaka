@@ -16,6 +16,7 @@
 -- lowering leaves every CVar at AGlobal (harmless: ceval resolves by name).
 
 import frontend.ast.{Decl}
+import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import eval.eval.{funNamesOf, dropShadowedExp}
 import ir.core_ir_lower.{lowerTypedProgramConfigured}
@@ -34,11 +35,10 @@ emit runtimeDecls preludeDecls userDecls =
 runTyped : PassConfig -> List Decl -> List Decl -> List Decl -> <IO> String
 runTyped config runtimeDecls preludeDecls userDecls =
   let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
-  let (decls, facts) = elaborateOneFacts
-    defaultDriveInputs
-    runtimeDecls
-    livePrelude
-    ("__user__", userDecls)
+  let (decls, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk runtimeDecls livePrelude) "__user__" userDecls)
   let cp = programOfRun (lowerTypedProgramConfigured config facts decls)
   cevalOutputOf facts decls cp
 

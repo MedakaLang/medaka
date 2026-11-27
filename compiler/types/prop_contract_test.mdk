@@ -1,6 +1,7 @@
 import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkOneDiags, checkModulesDiagsChain, tcCode
 }
@@ -19,21 +20,30 @@ validProperties =
 
 flatCodes : String -> List String
 flatCodes source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] [] (
-    "prop_contract",
-    desugar (parseLocated source),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "prop_contract"
+        (desugar (parseLocated source)))
   map (d => codeText (tcCode d)) errors
 
 moduleCodes : String -> List String
 moduleCodes source =
-  let results = checkModulesDiagsChain defaultDriveInputs None "" [] [] [] [
-    (
-      "dependency",
-      desugar (parseLocated "export identity : Bool -> Bool\nidentity b = b\n"),
-    ),
-    ("prop_contract", desugar (parseLocated source)),
-  ]
+  let results =
+    checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      []
+      (resolveGraph (openWalk [] []) [
+        (
+          "dependency",
+          desugar
+            (parseLocated "export identity : Bool -> Bool\nidentity b = b\n"),
+        ),
+        ("prop_contract", desugar (parseLocated source)),
+      ])
   flatMap ((_, (_, errors, _)) => map (d => codeText (tcCode d)) errors) results
 
 test "property result types are constrained in flat checking" =

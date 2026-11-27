@@ -45,7 +45,7 @@ import ir.core_ir.{CProgram}
 import frontend.parser.{parse, parseWithPositions}
 import tools.lint.{lintProgram, allRules, emptyStdlibIndex}
 import frontend.desugar.{desugar}
-import frontend.resolve.{resolveToLines}
+import frontend.resolve.{openWalk, resolveFile}
 import frontend.marker.{markWithPrelude}
 import types.typecheck.{
   defaultDriveInputs,
@@ -109,7 +109,7 @@ run runtimePath corePath targetPath = match readFile runtimePath
 
 -- Time each self-hosted pipeline stage; emit [perf] lines to stderr when on.
 -- Follows check.mdk's single-file path:
---   parse-prelude  → parse target → desugar → resolve(raw prelude)
+--   parse-prelude  → parse target → desugar → resolve(desugared prelude)
 --   → mark(desugared core) → typecheck(desugared runtime+core)
 -- Each line includes an allocation-delta column (Gc.allocated_bytes proxy, in MB).
 runStaged : Bool -> String -> String -> String -> String -> <IO> Unit
@@ -191,7 +191,7 @@ runStaged on targetPath rsrc csrc tsrc =
   let tR0 = now ()
   let aR0 = allocSnap ()
   let oR0 = opSnap ()
-  let _ = resolveToLines rRaw cRaw desugared
+  let resolved = resolveFile (openWalk rDecls cDecls) "__user__" desugared
   let tR1 = now ()
   emitPhaseAO
     on
@@ -218,8 +218,7 @@ runStaged on targetPath rsrc csrc tsrc =
   -- return value discarded (profiler only times the call) -- the Module-arm
   -- swap is safe regardless of scheme-list-shape differences
   -- (S-migrate-tool-consumers-remainder).
-  let _ =
-    fst (checkOneToLinesWithRuntime defaultDriveInputs rDecls cDecls desugared)
+  let _ = fst (checkOneToLinesWithRuntime defaultDriveInputs resolved)
   let tT1 = now ()
   emitPhaseAO
     on
@@ -282,9 +281,7 @@ runStaged on targetPath rsrc csrc tsrc =
       defaultDriveInputs
       False
       None
-      rDecls
-      livePrelude
-      (("__user__", desugared) :: [])
+      (resolveFile (openWalk rDecls livePrelude) "__user__" desugared)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence

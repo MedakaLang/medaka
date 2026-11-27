@@ -1,5 +1,5 @@
 # META
-source_lines=88
+source_lines=89
 stages=DESUGAR,MARK
 # SOURCE
 {- | The library the package tests build and link against: two prelude-free
@@ -9,6 +9,7 @@ stages=DESUGAR,MARK
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.ast.{Decl}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
 import types.typecheck.{
   checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport
@@ -80,9 +81,9 @@ elaborateLibraries sources = do
       (driveInputsFor None False [])
       False
       None
-      runtime
-      []
-      (map ((m, src) => (m, desugarIn m (parse src))) sources)
+      (resolveGraph
+        (openWalk runtime [])
+        (map ((m, src) => (m, desugarIn m (parse src))) sources))
   let facts =
     factsOfElabSources
       checkedFfiExternTypeNamesModules
@@ -95,22 +96,24 @@ elaborateLibraries sources = do
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false) (mem "driveInputsFor" false) (mem "elaborateModulesWithReport" false))))
 (DUse false (UseGroup ("test_process") ((mem "underRoot" false))))
 (DTypeSig true "libraryModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "libraryModules" () (EListLit (ETuple (ELit (LString "a")) (ELit (LString "public export data Box = Box Int\n\nexport\ninterface Sized t where\n  size : t -> Int\n\nexport\nimpl Sized Box where\n  size (Box n) = n\n\nexport\nused : Int -> Int\nused x = x\n\nexport\nunused : Int -> Int\nunused x = x\n\nexport\nunbox : Box -> Int\nunbox (Box n) = n\n\nexport\nmeasure : Sized t => t -> Int\nmeasure x = size x\n"))) (ETuple (ELit (LString "b")) (ELit (LString "import a.{used}\n\nexport\ntwice : Int -> Int\ntwice x = used x\n\nexport\nseed : Int\nseed = 7\n")))))
 (DTypeSig true "elaborateLibraries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "elaborateLibraries" ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/runtime.mdk"))))) (ELam ((PVar "rsrc")) (ELet false (PVar "runtime") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "rsrc"))) (ELet false (PTuple (PVar "elab") PWild (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "None")) (EVar "False")) (EListLit))) (EVar "False")) (EVar "None")) (EVar "runtime")) (EListLit)) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "src"))) (ETuple (EVar "m") (EApp (EApp (EVar "desugarIn") (EVar "m")) (EApp (EVar "parse") (EVar "src")))))) (EVar "sources"))) (ELet false (PVar "facts") (EApp (EApp (EApp (EApp (EVar "factsOfElabSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "elab")) (EFieldAccess (EVar "elab") "erEvidence")) (EApp (EVar "Ok") (ETuple (EVar "runtime") (EApp (EApp (EVar "factsWithEvidence") (EFieldAccess (EVar "elab") "erEvidence")) (EVar "facts")) (EFieldAccess (EVar "elab") "erModules")))))))))
+(DFunDef false "elaborateLibraries" ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/runtime.mdk"))))) (ELam ((PVar "rsrc")) (ELet false (PVar "runtime") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "rsrc"))) (ELet false (PTuple (PVar "elab") PWild (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "None")) (EVar "False")) (EListLit))) (EVar "False")) (EVar "None")) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EVar "runtime")) (EListLit))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "src"))) (ETuple (EVar "m") (EApp (EApp (EVar "desugarIn") (EVar "m")) (EApp (EVar "parse") (EVar "src")))))) (EVar "sources")))) (ELet false (PVar "facts") (EApp (EApp (EApp (EApp (EVar "factsOfElabSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "elab")) (EFieldAccess (EVar "elab") "erEvidence")) (EApp (EVar "Ok") (ETuple (EVar "runtime") (EApp (EApp (EVar "factsWithEvidence") (EFieldAccess (EVar "elab") "erEvidence")) (EVar "facts")) (EFieldAccess (EVar "elab") "erModules")))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false) (mem "driveInputsFor" false) (mem "elaborateModulesWithReport" false))))
 (DUse false (UseGroup ("test_process") ((mem "underRoot" false))))
 (DTypeSig true "libraryModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "libraryModules" () (EListLit (ETuple (ELit (LString "a")) (ELit (LString "public export data Box = Box Int\n\nexport\ninterface Sized t where\n  size : t -> Int\n\nexport\nimpl Sized Box where\n  size (Box n) = n\n\nexport\nused : Int -> Int\nused x = x\n\nexport\nunused : Int -> Int\nunused x = x\n\nexport\nunbox : Box -> Int\nunbox (Box n) = n\n\nexport\nmeasure : Sized t => t -> Int\nmeasure x = size x\n"))) (ETuple (ELit (LString "b")) (ELit (LString "import a.{used}\n\nexport\ntwice : Int -> Int\ntwice x = used x\n\nexport\nseed : Int\nseed = 7\n")))))
 (DTypeSig true "elaborateLibraries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "elaborateLibraries" ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/runtime.mdk"))))) (ELam ((PVar "rsrc")) (ELet false (PVar "runtime") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "rsrc"))) (ELet false (PTuple (PVar "elab") PWild (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "None")) (EVar "False")) (EListLit))) (EVar "False")) (EVar "None")) (EVar "runtime")) (EListLit)) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "src"))) (ETuple (EVar "m") (EApp (EApp (EVar "desugarIn") (EVar "m")) (EApp (EVar "parse") (EVar "src")))))) (EVar "sources"))) (ELet false (PVar "facts") (EApp (EApp (EApp (EApp (EVar "factsOfElabSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "elab")) (EFieldAccess (EVar "elab") "erEvidence")) (EApp (EVar "Ok") (ETuple (EVar "runtime") (EApp (EApp (EVar "factsWithEvidence") (EFieldAccess (EVar "elab") "erEvidence")) (EVar "facts")) (EFieldAccess (EVar "elab") "erModules")))))))))
+(DFunDef false "elaborateLibraries" ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/runtime.mdk"))))) (ELam ((PVar "rsrc")) (ELet false (PVar "runtime") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "rsrc"))) (ELet false (PTuple (PVar "elab") PWild (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "None")) (EVar "False")) (EListLit))) (EVar "False")) (EVar "None")) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EVar "runtime")) (EListLit))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "src"))) (ETuple (EVar "m") (EApp (EApp (EVar "desugarIn") (EVar "m")) (EApp (EVar "parse") (EVar "src")))))) (EVar "sources")))) (ELet false (PVar "facts") (EApp (EApp (EApp (EApp (EVar "factsOfElabSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "elab")) (EFieldAccess (EVar "elab") "erEvidence")) (EApp (EVar "Ok") (ETuple (EVar "runtime") (EApp (EApp (EVar "factsWithEvidence") (EFieldAccess (EVar "elab") "erEvidence")) (EVar "facts")) (EFieldAccess (EVar "elab") "erModules")))))))))

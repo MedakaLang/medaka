@@ -62,6 +62,7 @@ import driver.loader.{
   loadProgramFilesLocatedE,
   stdlibOwnership,
 }
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{elaborateModulesWithReport, driveInputsFor}
 import frontend.desugar.{desugarIn}
 import test_process.{underRoot}
@@ -474,9 +475,9 @@ loweredEntry runtimeDecls coreDecls entry roots =
           (driveInputsFor None flatStdlib ownedStdlib)
           False
           None
-          runtimeDecls
-          coreDecls
-          (map (p => (fst p, desugarIn (fst p) (snd p))) pairs)
+          (resolveGraph
+            (openWalk runtimeDecls coreDecls)
+            (map (p => (fst p, desugarIn (fst p) (snd p))) pairs))
       let coreE = elab.erCore
       let modulesE = elab.erModules
       let evTable = elab.erEvidence

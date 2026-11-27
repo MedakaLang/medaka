@@ -19,6 +19,7 @@ import backend.emit_plan.{buildEmitPlan}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
 import types.program_facts.{factsOfElab, withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEv, mangledName}
@@ -57,11 +58,13 @@ compileCheckedModules sources = do
       defaultDriveInputs
       False
       None
-      (parse runtimeSource)
-      (filter runtimeTypeDecl (parse coreSource))
-      (map
-        ((name, source) => (name, desugarIn name (parseLocated source)))
-        sources)
+      (resolveGraph
+        (openWalk
+          (parse runtimeSource)
+          (filter runtimeTypeDecl (parse coreSource)))
+        (map
+          ((name, source) => (name, desugarIn name (parseLocated source)))
+          sources))
   let errors =
     flatMap
       ((_, (_, errors, _)) => map tcMsg errors)

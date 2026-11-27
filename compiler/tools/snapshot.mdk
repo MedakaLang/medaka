@@ -169,6 +169,7 @@ import frontend.parser.{
   declPosEndLine,
 }
 import tools.printer.{programToString}
+import frontend.resolve.{openWalk, resolveFile}
 import frontend.desugar.{desugar}
 import frontend.marker.{markWithPrelude}
 import ir.sexp.{programToSexp}
@@ -504,9 +505,7 @@ typesOf runtimeDecls d =
   let (text, outputs) =
     checkOneToLinesWithRuntime
       (driveInputsFor !selectedProfile False [])
-      runtimeDecls
-      []
-      d
+      (resolveFile (openWalk runtimeDecls []) "__user__" d)
   (text, hadTypeErrors outputs || hadMatchWarnings outputs)
 
 -- `# TYPES_USER` — the PRELUDE-AWARE user-only variant.  `# TYPES` above is
@@ -547,9 +546,7 @@ typesUserOf runtimeDecls coreDecls d =
   let (full, outputs) =
     checkOneToLinesWithRuntime
       (driveInputsFor !selectedProfile False [])
-      runtimeDecls
-      coreDecls
-      d
+      (resolveFile (openWalk runtimeDecls coreDecls) "__user__" d)
   let diag = hadTypeErrors outputs || hadMatchWarnings outputs
   let userNames = funNamesOf d ++ externNamesOf d
   -- Filter the SUCCESS path (scheme dump) only; a diagnostic run has no schemes to trim.
@@ -596,12 +593,10 @@ coreIrOf d =
 
 evalOf : List Decl -> List Decl -> List Decl -> String
 evalOf runtimeDecls coreDecls d =
-  let elab = elaborateModules (driveInputsFor
-    !selectedProfile
-    False
-    []) runtimeDecls coreDecls [
-    ("__user__", d),
-  ]
+  let elab =
+    elaborateModules
+      (driveInputsFor !selectedProfile False [])
+      (resolveFile (openWalk runtimeDecls coreDecls) "__user__" d)
   evalOneOutputFacts (factsOfElab elab) elab.erCore (
     "__main__",
     flatMap snd elab.erModules,
@@ -636,12 +631,12 @@ emitBoth root sel runtimeDecls userDecls =
   -- `entry_support.runEmitWith` runs (mirrors `llvm_emit_typed_main.mdk`'s
   -- `runEmit`), so a name-keyed table below sees the same stamped names a real
   -- build's tables do.
-  let (elab, _, outputs) = elaborateModulesWithReport (driveInputsFor
-    !selectedProfile
-    False
-    []) False None runtimeDecls [] [
-    ("__user__", userDecls),
-  ]
+  let (elab, _, outputs) =
+    elaborateModulesWithReport
+      (driveInputsFor !selectedProfile False [])
+      False
+      None
+      (resolveFile (openWalk runtimeDecls []) "__user__" userDecls)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence
