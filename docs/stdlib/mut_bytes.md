@@ -17,7 +17,7 @@ write cannot be out of range; every write checks its index.
 and `blit` are also exported by `array`. Import the module qualified, as
 `import mut_bytes as MB`, in a file that also imports `array`.
 
-### `MutBytes`
+## `MutBytes`
 
 ```
 newtype MutBytes = MutBytes ByteBlock

@@ -13,7 +13,7 @@ literal builds a map; the empty map is `empty`. For keys that are
 `Hashable` but not `Ord`, or when order does not matter, see
 `hash_map`.
 
-### `Map`
+## `Map`
 
 ```
 data Map k v

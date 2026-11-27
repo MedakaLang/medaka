@@ -11,7 +11,7 @@ is known up front, and `Vector` when elements accumulate.
 store, which doubles when it fills. The `Foldable` instance makes
 `toList`, `sum`, `elem`, and `any` work on a vector.
 
-### `Vector`
+## `Vector`
 
 ```
 data Vector a

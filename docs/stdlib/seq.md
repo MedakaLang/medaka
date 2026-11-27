@@ -10,7 +10,7 @@ Generators and transformations are pure. Consumers such as `fold` and
 Import with `import seq as S` to distinguish sequence operations from
 list operations.
 
-### `Seq`
+## `Seq`
 
 ```
 data Seq a  -- abstract: the constructors are not exported

@@ -337,7 +337,8 @@ The date and time written in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ` or
 Exactly the form `formatIso` produces is accepted, and nothing else: no
 other time zone, no missing zero padding, no lowercase `'t'` or `'z'`, no
 extra trailing characters, and a fraction of a second only as three
-digits that are not all zero.
+digits that are not all zero. A day the month does not have is refused,
+with leap years by the proleptic Gregorian calendar.
 
 ```medaka
 > map toEpochSeconds (parseIso "1970-01-01T00:00:00Z")
@@ -351,6 +352,8 @@ None
 > parseIso "2024-03-05T07:08:09.123Z"
 Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 123 })
 > parseIso "2024-03-05T07:08:09.000Z"
+None
+> parseIso "2023-02-29T00:00:00Z"
 None
 ```
 
