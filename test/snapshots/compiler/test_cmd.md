@@ -1,5 +1,5 @@
 # META
-source_lines=5518
+source_lines=5517
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -516,10 +516,11 @@ pinIndexForTarget target userDecls = do
 -- Doctest presence still wins over the `test`/`prop` exemption (same precedence
 -- as before the factor-out).
 --
--- The exemption suppresses the VERDICT, not the typecheck: the phases evaluate
--- trees that come out of an elaboration, so an exempt module is still
--- elaborated — its diagnostics are simply not rendered, and it runs.  Exit
--- codes and both streams are unchanged by the exemption.
+-- The exemption suppresses the typechecker's VERDICT, not the typecheck: the
+-- phases evaluate trees that come out of an elaboration, so an exempt module
+-- is still elaborated and its type diagnostics are simply not rendered.  It is
+-- not exempt from resolve: a name error refuses the module (exit 1) before any
+-- engine runs it (`exemptResolveGate`).
 --
 -- #1445/#2513: the exemption is narrowed by PATH, not just by decl shape —
 -- `isNewVehiclePath` below excludes the `[P-TEST-SIBLING]` `*_test.mdk`
@@ -1015,13 +1016,14 @@ resErrorText e = "name error: \{ppResError e}"
 
 -- The announcement for the `test "…"`/`prop "…"` exemption (issue #1680).  Names
 -- the module, the disjunct of `hasProps || hasTests` that exempted it, and the
--- command that DOES type-check it.  What happens to the file depends on the
--- engine: the eval arm runs it untyped, so an ensuing panic may be an uncaught
--- type error; the native arm builds the probe with the emitter's strict gate
--- armed, so a type error comes back as a build error instead.
+-- command that DOES type-check it.  The note is printed before the resolve gate
+-- runs, so it says a name error is refused as one.  What happens to the file
+-- depends on the engine: the eval arm runs it untyped, so an ensuing panic may
+-- be an uncaught type error; the native arm builds the probe with the emitter's
+-- strict gate armed, so a type error comes back as a build error instead.
 typecheckSkipNotice : List Engine -> String -> List Decl -> String
 typecheckSkipNotice engines target userDecls =
-  "note: typechecking was skipped for \{target}: it declares \{skipReasonDecls userDecls} and no doctests, so \{skipEngineClause engines}; to type-check it, run `medaka check \{target}`"
+  "note: typechecking was skipped for \{target}: it declares \{skipReasonDecls userDecls} and no doctests, so an unresolved name is still refused as a name error, but \{skipEngineClause engines}; to type-check it, run `medaka check \{target}`"
 
 -- The engine-dependent clause of `typecheckSkipNotice`.  Only the interpreter arm
 -- runs the file untyped, so only that clause may say so.
@@ -2283,18 +2285,15 @@ renderOneExample env diags (Ok _) i ex =
       None => Err ("could not evaluate: " ++ exampleInput ex)
       Some v => Ok (ppValue (force (applyValue (force v) VUnit)))
 
--- ARCH E-5 (#1521/#1223): the loader-derived id for a single-file test target —
--- shared by the prelude-only doctest arm and `prepareSingle`.  `deps` mirrors
+-- The loader-derived id for a single-file test target — shared by the
+-- prelude-only doctest arm and `prepareSingle`.  `deps` mirrors
 -- `loadProgramFilesE`'s own `readDeps (findProjectRootOrSelf (parentDir entry))`
 -- (`dirOf` here is that same "parent directory of the target" computation, just
 -- imported from `support.path` rather than loader's private copy).
 --
--- EXPORTED (#1526 blocker-2 follow-up): the retired origin-agreement probe's
--- single arm imported and called this DIRECTLY, rather than reimplementing the id
--- derivation independently — a prior version recomputed it inline, which meant
--- the gate could drift out of sync with this function silently (a change here
--- with no matching probe update would go undetected). Calling this export means
--- the gate now tracks whatever this function does, mechanically, by construction.
+-- Exported so a caller derives the id through this function: an id recomputed
+-- inline can drift from it silently.  The doctest module identity this id feeds
+-- is still open for import-bearing doctests (MedakaLang/medaka#1223).
 export
 singleRootId : List String -> String -> <IO> String
 singleRootId roots target =
@@ -5650,7 +5649,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "resErrorText" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "resErrorText" ((PVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "name error: ")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString ""))))
 (DTypeSig false "typecheckSkipNotice" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "typecheckSkipNotice" ((PVar "engines") (PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so "))) (EApp (EVar "$core.display") (EApp (EVar "skipEngineClause") (EVar "engines")))) (ELit (LString "; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
+(DFunDef false "typecheckSkipNotice" ((PVar "engines") (PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so an unresolved name is still refused as a name error, but "))) (EApp (EVar "$core.display") (EApp (EVar "skipEngineClause") (EVar "engines")))) (ELit (LString "; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
 (DTypeSig false "skipEngineClause" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "String")))
 (DFunDef false "skipEngineClause" ((PVar "engines")) (ELetGroup ((lgb "hasNative" (clause () (EApp (EApp (EVar "any") (ELam ((PVar "e")) (EMatch (EVar "e") (arm (PCon "EngNative") () (EVar "True")) (arm (PCon "EngInterp") () (EVar "False"))))) (EVar "engines"))))) (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EVar "hasNative")) (ELit (LString "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error")) (EIf (EApp (EVar "hasInterpEngine") (EVar "engines")) (ELit (LString "`medaka test` runs it untyped and a runtime error below may be an uncaught type error")) (EIf (EVar "otherwise") (ELit (LString "the native build typechecks it strictly and reports a type error below as a build error")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "skipReasonDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
@@ -6380,7 +6379,7 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "resErrorText" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "resErrorText" ((PVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "name error: ")) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString ""))))
 (DTypeSig false "typecheckSkipNotice" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "typecheckSkipNotice" ((PVar "engines") (PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so "))) (EApp (EVar "$core.display") (EApp (EVar "skipEngineClause") (EVar "engines")))) (ELit (LString "; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
+(DFunDef false "typecheckSkipNotice" ((PVar "engines") (PVar "target") (PVar "userDecls")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "note: typechecking was skipped for ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares "))) (EApp (EVar "$core.display") (EApp (EVar "skipReasonDecls") (EVar "userDecls")))) (ELit (LString " and no doctests, so an unresolved name is still refused as a name error, but "))) (EApp (EVar "$core.display") (EApp (EVar "skipEngineClause") (EVar "engines")))) (ELit (LString "; to type-check it, run `medaka check "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
 (DTypeSig false "skipEngineClause" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "String")))
 (DFunDef false "skipEngineClause" ((PVar "engines")) (ELetGroup ((lgb "hasNative" (clause () (EApp (EApp (EDictApp "any") (ELam ((PVar "e")) (EMatch (EVar "e") (arm (PCon "EngNative") () (EVar "True")) (arm (PCon "EngInterp") () (EVar "False"))))) (EVar "engines"))))) (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EVar "hasNative")) (ELit (LString "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error")) (EIf (EApp (EVar "hasInterpEngine") (EVar "engines")) (ELit (LString "`medaka test` runs it untyped and a runtime error below may be an uncaught type error")) (EIf (EVar "otherwise") (ELit (LString "the native build typechecks it strictly and reports a type error below as a build error")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "skipReasonDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))

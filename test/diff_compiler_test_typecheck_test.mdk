@@ -1,12 +1,14 @@
-{- | Gate for `medaka test` type-checking its target (issues #1229, #260, #1680),
-   and for the narrowing of the exemption to compiler/stdlib/test-dir vehicles.
+{- | Gate for what `medaka test` refuses before it runs a target: a type error
+   (issues #1229, #260, #1680), and a name error on each door of `medaka test`
+   (an exempt test module, a doctest example, a test sibling). It also pins the
+   narrowing of the type exemption to compiler/stdlib/test-dir vehicles.
    Replaces diff_compiler_test_typecheck.sh.
 
    The exemption (`hasTests`/`hasProps`) skips the type pre-check only for
    modules carrying `test "..."` or `prop "..."` decls; every other target must
-   type-check, and an exempt module must still resolve. Each cell runs `medaka test` on a fixture written into a fresh
-   scratch directory, grades the exit code and the output, and removes the
-   directory afterwards.
+   type-check, and an exempt module must still resolve. Each cell runs
+   `medaka test` on a fixture written into a fresh scratch directory, grades
+   the exit code and the output, and removes the directory afterwards.
 
    Runs under `medaka test --native`: it spawns the built binary and writes
    fixtures, neither of which the interpreter binds. -}
@@ -123,18 +125,30 @@ rejectedFixtures = [
   ("rej/nodoc.mdk", "import ib.{V(..), f}\n\nexport\ng : Int\ng = 1\n"),
 ]
 
+-- The modules the alias fixtures share: `c` declares the method `pick`, `d` and
+-- `d2` the value `pick`, and `h` re-exports `c` and `d`.
+cText : String
+cText =
+  "export interface Pick a where\n  pick : a -> Int\n\nexport impl Pick Int where\n  pick n = n + 1000\n"
+
+dText : String
+dText = "export pick : Int -> Int\npick n = n + 700\n"
+
+d2Text : String
+d2Text = "export pick : Int -> Int\npick n = n + 40\n"
+
+hText : String
+hText = "export import c.*\nexport import d.*\n"
+
 -- `c` declares the method `pick`, `d` the value `pick`, and `h` re-exports both,
 -- so its surface binds `pick` to a method and a value (SHADOW-SEMANTICS L10(a)).
 -- Each entry reaches `pick` through an alias on a door of `medaka test`: an
 -- exempt test module, a doctest, and a test sibling outside a project test dir.
 mixedAliasFixtures : List (String, String)
 mixedAliasFixtures = [
-  (
-    "mixed/c.mdk",
-    "export interface Pick a where\n  pick : a -> Int\n\nexport impl Pick Int where\n  pick n = n + 1000\n",
-  ),
-  ("mixed/d.mdk", "export\npick : Int -> Int\npick n = n + 700\n"),
-  ("mixed/h.mdk", "export import c.*\nexport import d.*\n"),
+  ("mixed/c.mdk", cText),
+  ("mixed/d.mdk", dText),
+  ("mixed/h.mdk", hText),
   (
     "mixed/exempt.mdk",
     "import h as H\nimport test.{expectEqual}\n\ntest \"mixed alias\" = expectEqual 1005 (H.pick 5)\n",
@@ -159,13 +173,10 @@ mixedAliasFixtures = [
 -- a door that is exempt from the typechecker (SHADOW-SEMANTICS L1, L3, L10(b)).
 scopeFixtures : List (String, String)
 scopeFixtures = [
-  (
-    "scope/c.mdk",
-    "export interface Pick a where\n  pick : a -> Int\n\nexport impl Pick Int where\n  pick n = n + 1000\n",
-  ),
-  ("scope/d.mdk", "export pick : Int -> Int\npick n = n + 700\n"),
-  ("scope/d2.mdk", "export pick : Int -> Int\npick n = n + 40\n"),
-  ("scope/h.mdk", "export import c.*\nexport import d.*\n"),
+  ("scope/c.mdk", cText),
+  ("scope/d.mdk", dText),
+  ("scope/d2.mdk", d2Text),
+  ("scope/h.mdk", hText),
   (
     "scope/m.mdk",
     "export shown : Int -> Int\nshown n = n\n\nhidden : Int -> Int\nhidden n = n + 1\n",
@@ -203,8 +214,8 @@ scopeFixtures = [
 -- name, which its module's scope binds (SHADOW-SEMANTICS L1, L10(b)).
 docScopeFixtures : List (String, String)
 docScopeFixtures = [
-  ("doc/d.mdk", "export pick : Int -> Int\npick n = n + 700\n"),
-  ("doc/d2.mdk", "export pick : Int -> Int\npick n = n + 40\n"),
+  ("doc/d.mdk", dText),
+  ("doc/d2.mdk", d2Text),
   (
     "doc/vv.mdk",
     "import d as H\nimport d2 as H\n\n-- | One.\n--\n-- > H.pick 5\n-- 705\nexport one : Int\none = 1\n",
@@ -253,10 +264,19 @@ scopeRefusalUnwanted = [
 
 -- An exempt module is refused by resolve's located diagnostic on both engines.
 refusedOnBoth : String -> List String -> <Exec, IO> Expectation
-refusedOnBoth target needles = expectAll [
-  gateCase target ["--engines", "eval"] 1 needles scopeRefusalUnwanted,
-  gateCase target [] 1 needles scopeRefusalUnwanted,
-]
+refusedOnBoth target needles =
+  docCaseOnBoth target 1 needles scopeRefusalUnwanted
+
+-- An exempt module refused by resolve's located diagnostic, which always opens
+-- with the refusal text.
+nameErrorOnBoth : String -> List String -> <Exec, IO> Expectation
+nameErrorOnBoth target needles =
+  refusedOnBoth target ("name error in" :: needles)
+
+-- A doctest verdict that must show no engine ran a rejected example.
+docOnBoth : String -> Int -> List String -> <Exec, IO> Expectation
+docOnBoth target wantCode needles =
+  docCaseOnBoth target wantCode needles docScopeUnwanted
 
 -- Writes each (relative name, text) pair under dir, creating its parent directory
 -- first, and stops at the first failed step.
@@ -707,7 +727,7 @@ test "medaka test agrees with medaka check on an import-bearing module: cell t, 
     ],
   ])
 
-test "L10(b): a door that runs no resolve reports a use of a key bound to a method and a value at the occurrence" = inTree
+test "L10(b): each door of `medaka test` refuses a use of a key bound to a method and a value, at the occurrence" = inTree
   mixedAliasFixtures
   (dir => expectEach [
     (
@@ -751,39 +771,36 @@ test "an exempt module is refused on resolve's errors, on both engines: vv, bare
   (dir => expectEach [
     (
       "vv: one alias over two value modules (L10(b))",
-      refusedOnBoth "\{dir}/scope/vv.mdk" [
-        "name error in", "scope/vv.mdk:5:", "ambiguous occurrence: `H.pick`"
+      nameErrorOnBoth "\{dir}/scope/vv.mdk" [
+        "scope/vv.mdk:5:", "ambiguous occurrence: `H.pick`"
       ],
     ),
     (
       "bare: one bare name bound by two wildcard imports (L3)",
-      refusedOnBoth "\{dir}/scope/bare.mdk" [
-        "name error in",
-        "ambiguous occurrence: `pick` is exported by both `d` and `d2`"
+      nameErrorOnBoth "\{dir}/scope/bare.mdk" [
+        "ambiguous occurrence: `pick` is exported by both `d` and `d2`",
       ],
     ),
     (
       "mix: an alias over a method and a value (L10(b))",
-      refusedOnBoth "\{dir}/scope/mix.mdk" [
-        "name error in", "ambiguous occurrence: `H.pick`"
-      ],
+      nameErrorOnBoth "\{dir}/scope/mix.mdk" ["ambiguous occurrence: `H.pick`"],
     ),
     (
       "sib: a test sibling outside a project test dir (L10(b))",
-      refusedOnBoth "\{dir}/scope/foo_test.mdk" [
-        "name error in", "ambiguous occurrence: `H.pick`"
+      nameErrorOnBoth "\{dir}/scope/foo_test.mdk" [
+        "ambiguous occurrence: `H.pick`",
       ],
     ),
     (
       "unbound: a name nothing binds (L1)",
-      refusedOnBoth "\{dir}/scope/unbound.mdk" [
-        "name error in", "unbound variable `nosuchName`"
+      nameErrorOnBoth "\{dir}/scope/unbound.mdk" [
+        "unbound variable `nosuchName`",
       ],
     ),
     (
       "priv: an import of a name its module does not export (L1)",
-      refusedOnBoth "\{dir}/scope/priv.mdk" [
-        "name error in", "module `m` has no export `hidden`"
+      nameErrorOnBoth "\{dir}/scope/priv.mdk" [
+        "module `m` has no export `hidden`",
       ],
     ),
   ])
@@ -802,16 +819,14 @@ test "an exempt module's unbound name is refused with `medaka check`'s import re
   (dir => expectEach [
     (
       "exempt: a stdlib name the module does not import",
-      refusedOnBoth "\{dir}/hint/exempt.mdk" [
-        "name error in",
+      nameErrorOnBoth "\{dir}/hint/exempt.mdk" [
         "hint/exempt.mdk:4:4: unbound variable `sort`; add `import array.{sort}` or `import list.{sort}`",
       ],
     ),
     (
       "accumulator-append: a tracked exempt fixture that never imports `expectEqual`",
-      refusedOnBoth (underRoot
+      nameErrorOnBoth (underRoot
         "test/lint_rule_fixtures/accumulator-append.mdk") [
-        "name error in",
         "unbound variable `expectEqual`; add `import test.{expectEqual}`",
       ],
     ),
@@ -822,44 +837,32 @@ test "a doctest example is resolved in its module's own scope, on both engines: 
   (dir => expectEach [
     (
       "doc: an example's alias over two value modules (L10(b))",
-      docCaseOnBoth
-        "\{dir}/doc/vv.mdk"
-        1
-        [
-          "doc/vv.mdk:6: H.pick 5",
-          "name error: ambiguous occurrence: `H.pick`", "0/1 passed"
-        ]
-        docScopeUnwanted,
+      docOnBoth "\{dir}/doc/vv.mdk" 1 [
+        "doc/vv.mdk:6: H.pick 5", "name error: ambiguous occurrence: `H.pick`",
+        "0/1 passed"
+      ],
     ),
     (
       "vv2: the rejected example beside a sound one, which still runs",
-      docCaseOnBoth
-        "\{dir}/doc/vv2.mdk"
-        1
-        [
-          "doc/vv2.mdk:6: H.pick 5",
-          "name error: ambiguous occurrence: `H.pick`",
-          "ok   \{dir}/doc/vv2.mdk:8: one",
-          "1/2 passed (0 failed, 1 errors)",
-        ]
-        docScopeUnwanted,
+      docOnBoth "\{dir}/doc/vv2.mdk" 1 [
+        "doc/vv2.mdk:6: H.pick 5",
+        "name error: ambiguous occurrence: `H.pick`",
+        "ok   \{dir}/doc/vv2.mdk:8: one",
+        "1/2 passed (0 failed, 1 errors)",
+      ],
     ),
     (
       "unbound: an example's name nothing binds, located at its doctest line (L1)",
-      docCaseOnBoth
-        "\{dir}/doc/unbound.mdk"
-        1
-        [
-          "doc/unbound.mdk:3: nosuchName 1",
-          "name error: unbound variable `nosuchName`",
-          "ok   \{dir}/doc/unbound.mdk:5: shown 1",
-          "1/2 passed (0 failed, 1 errors)",
-        ]
-        docScopeUnwanted,
+      docOnBoth "\{dir}/doc/unbound.mdk" 1 [
+        "doc/unbound.mdk:3: nosuchName 1",
+        "name error: unbound variable `nosuchName`",
+        "ok   \{dir}/doc/unbound.mdk:5: shown 1",
+        "1/2 passed (0 failed, 1 errors)",
+      ],
     ),
     (
       "priv: an example reads its module's private name (L1, the module's scope)",
-      docCaseOnBoth "\{dir}/doc/priv.mdk" 0 ["2/2 passed"] docScopeUnwanted,
+      docOnBoth "\{dir}/doc/priv.mdk" 0 ["2/2 passed"],
     ),
   ])
 
@@ -893,24 +896,19 @@ test "a doctest example is resolved under a binder no module can declare: collid
     ),
     (
       "collide: the module's `__dt_0__` does not reject an example that never reads it",
-      docCaseOnBoth
-        "\{dir}/doc/collide.mdk"
-        0
-        ["ok   \{dir}/doc/collide.mdk:3: 1 + 1", "1/1 passed"]
-        docScopeUnwanted,
+      docOnBoth "\{dir}/doc/collide.mdk" 0 [
+        "ok   \{dir}/doc/collide.mdk:3: 1 + 1",
+        "1/1 passed",
+      ],
     ),
     (
       "collide2: the example is judged by its own value, 6, never by the module's `__dt_0__`",
-      docCaseOnBoth
-        "\{dir}/doc/collide2.mdk"
-        1
-        [
-          "FAIL \{dir}/doc/collide2.mdk:3: 1 + 5",
-          "expected: 2",
-          "actual: 6",
-          "0/1 passed (1 failed, 0 errors)",
-        ]
-        docScopeUnwanted,
+      docOnBoth "\{dir}/doc/collide2.mdk" 1 [
+        "FAIL \{dir}/doc/collide2.mdk:3: 1 + 5",
+        "expected: 2",
+        "actual: 6",
+        "0/1 passed (1 failed, 0 errors)",
+      ],
     ),
     (
       "collide_bad: a rejected example is its name error, and no engine forces the module's `__dt_0__`",
@@ -930,8 +928,8 @@ test "a doctest example is resolved under a binder no module can declare: collid
 -- both declare the value `pick`, and `m` reaches it through the alias `H`.
 gatedFixtures : List (String, String)
 gatedFixtures = [
-  ("gated/d.mdk", "export pick : Int -> Int\npick n = n + 700\n"),
-  ("gated/d2.mdk", "export pick : Int -> Int\npick n = n + 40\n"),
+  ("gated/d.mdk", dText),
+  ("gated/d2.mdk", d2Text),
   (
     "gated/m.mdk",
     "import d as H\nimport d2 as H\n\n-- | Two.\n--\n-- > two\n-- 705\nexport two : Int\ntwo = H.pick 5\n",
@@ -940,16 +938,11 @@ gatedFixtures = [
 
 test "a doctest-bearing module that writes an ambiguous alias is refused by the gate, on both engines: gated" = inTree
   gatedFixtures
-  (dir =>
-    docCaseOnBoth
-      "\{dir}/gated/m.mdk"
-      1
-      [
-        "type error in",
-        "requires it to `medaka check` first",
-        "ambiguous occurrence: `H.pick`",
-      ]
-      docScopeUnwanted)
+  (dir => docOnBoth "\{dir}/gated/m.mdk" 1 [
+    "type error in",
+    "requires it to `medaka check` first",
+    "ambiguous occurrence: `H.pick`",
+  ])
 
 -- The module's own `empty` shadows the prelude's. The second test expects the
 -- prelude's `empty` (length 0), so it fails on the module's value (length 3) and
