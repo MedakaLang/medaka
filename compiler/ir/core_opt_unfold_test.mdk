@@ -2,6 +2,7 @@ import test.{Expectation, expectAll, expectEqual, labelFail}
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
+import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{ProgramFacts}
@@ -71,11 +72,13 @@ passCaseWith pre prepare pass target src =
 -- source [pre]: the declarations and facts a lowering takes.
 export
 elaboratedWith : String -> String -> String -> (List Decl, ProgramFacts)
-elaboratedWith pre name src = elaborateOneFacts defaultDriveInputs [] (desugar
-  (parse pre)) (
-  name,
-  grantWholeDomain (desugar (parse src)),
-)
+elaboratedWith pre name src =
+  elaborateOneFacts
+    defaultDriveInputs
+    (resolveFile
+      (openWalk [] (desugar (parse pre)))
+      name
+      (grantWholeDomain (desugar (parse src))))
 
 -- The program [src] lowers to over the prelude source [pre], without a pass.
 export

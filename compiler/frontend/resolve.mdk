@@ -114,6 +114,7 @@ import support.util.{
   startsWith,
   sortUniqS,
   isEmptyL,
+  isNonEmptyL,
   selfBinding,
 }
 import frontend.ast.{SiblingPair}
@@ -3176,11 +3177,7 @@ resErrorDedupKey e =
 export
 resolveProgram : List Decl -> List Decl -> List Decl -> List ResError
 resolveProgram runtimeDecls preludeDecls prog =
-  stageBump "resolve"
-  let env = buildEnv runtimeDecls preludeDecls prog []
-  dedupResErrors
-    (buildErrors preludeDecls (coreExports preludeDecls) prog
-      ++ flatMap (checkDecl env) prog)
+  resolveProgramG2 [] runtimeDecls preludeDecls prog
 
 -- Like resolveProgram but flags references to internal-only externs listed in
 -- `internalGuard` (empty ⇒ unrestricted).  The single-file `medaka check` error
@@ -3192,11 +3189,25 @@ resolveProgramG2 : List String ->
   List Decl ->
   List ResError
 resolveProgramG2 internalGuard runtimeDecls preludeDecls prog =
+  resolvedModuleErrors
+    (fileModule internalGuard runtimeDecls preludeDecls "" prog)
+
+-- The single-file resolve of [prog] as the module [name].  A single file builds
+-- no exports: nothing after it reads them.
+fileModule : List String ->
+  List Decl ->
+  List Decl ->
+  String ->
+  List Decl ->
+  ResolvedModule
+fileModule internalGuard runtimeDecls preludeDecls name prog =
   stageBump "resolve"
   let env = buildEnv runtimeDecls preludeDecls prog internalGuard
-  dedupResErrors
-    (buildErrors preludeDecls (coreExports preludeDecls) prog
-      ++ flatMap (checkDecl env) prog)
+  let errs =
+    dedupResErrors
+      (buildErrors preludeDecls (coreExports preludeDecls) prog
+        ++ flatMap (checkDecl env) prog)
+  ResolvedModule name prog errs None
 
 -- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
 -- "`import a.{n}`, `import b.{n}` or `import c.{n}`".
@@ -4770,17 +4781,7 @@ resolveModulesErrors : List Decl ->
   List (String, List Decl) ->
   List ResError
 resolveModulesErrors rt pre known mods =
-  resolveModulesErrorsG
-    ResolveWalk {
-      rwAllowInternal = True,
-      rwTrusted = [],
-      rwSibling = [],
-      rwPreludeKey = None,
-      rwRuntime = rt,
-      rwPrelude = pre,
-    }
-    known
-    mods
+  resolveModulesErrorsG (openWalk rt pre) known mods
 
 -- Guarded variant: trust is decided per module by the `ResolveWalk`.
 --
@@ -4795,24 +4796,8 @@ resolveModulesErrorsPairsG : ResolveWalk ->
   OrdMap ModuleExports ->
   List (String, List Decl) ->
   List (String, List ResError)
-resolveModulesErrorsPairsG walk known0 mods = go known0 mods
-  where
-    subjectOf = importerSubject walk.rwSibling mods
-    go _ [] = []
-    go known ((mid, prog) :: rest) =
-      let guard =
-        internalGuardFor (moduleTrusted walk.rwAllowInternal walk.rwTrusted mid)
-      let (exp, errs) =
-        resolveModuleG
-          guard
-          (subjectOf mid)
-          walk.rwPreludeKey
-          walk.rwRuntime
-          walk.rwPrelude
-          known
-          mid
-          prog
-      (mid, errs) :: go (omInsert exp.modId exp known) rest
+resolveModulesErrorsPairsG walk known mods =
+  map moduleErrorPair (resolveGraphFrom walk known mods)
 
 -- Flat union of every module's raw errors, in dependency-first order — the shape
 -- `resolveModulesErrors` wants.
@@ -4837,36 +4822,12 @@ resolveModulesToLines runtimeDecls preludeDecls mods =
       (resolveModulesErrors runtimeDecls preludeDecls omEmpty mods))
 
 -- Rendering lives at ONE place, `driver.diagnostics.ppResolveErrorsByFile`, which
--- walks the pairs `resolveModulesErrorsByFile` below hands it and formats each
+-- walks the pairs `resolvedErrorsByFile` hands it and formats each
 -- `ResError` through `diagOfResError` + `ppDiagCliLines`.  It cannot live HERE:
 -- the caret block needs the module's SOURCE TEXT (resolve is pure, and the
 -- loader drops source after parsing), and `diagnostics.mdk` imports THIS module,
 -- so the dependency only runs one way.  The per-module ATTRIBUTION is owned here:
--- see `resolveModulesErrorsByFile`.
-
--- Attributes each module's resolve errors to that module's OWN file, looked up
--- in `modPaths` (a modId → real file path assoc the loader carries), and stops
--- one step short of rendering.  `check` (#41), `run` and `build` (#186/#1360)
--- all gate on this seam.  Fixes the multi-module misattribution where an
--- IMPORTED module's error printed the ENTRY file's path (#41): the multi-module
--- `parseLocated` Locs carry `file == ""`, so a single shared fallback file sent
--- EVERY module's errors to the entry.  Pairing each error with its module's path
--- fixes the attribution at the render boundary — resolve is re-run per module
--- here anyway (to thread exports), so it is the natural place to do it.
---
--- 🚨 A modId absent from `modPaths` degrades to `""` (which renders as
--- `<unknown location>`), NEVER to another module's file.  That degradation is
--- the whole point of #41/#186/#1360 and must not be "improved" into a
--- single-`target` fallback.
-export
-resolveModulesErrorsByFile : List (String, String) ->
-  ResolveWalk ->
-  List (String, List Decl) ->
-  List (String, List ResError)
-resolveModulesErrorsByFile modPaths walk mods =
-  map
-    (fileOfModuleErrors modPaths)
-    (resolveModulesErrorsPairsG walk omEmpty mods)
+-- see `resolvedErrorsByFile`.
 
 fileOfModuleErrors : List (String, String) ->
   (String, List ResError) ->
@@ -4874,6 +4835,219 @@ fileOfModuleErrors : List (String, String) ->
 fileOfModuleErrors modPaths (mid, errs) =
   let file = optionOr "" (lookupAssoc mid modPaths)
   (file, errs)
+
+-- ── the resolved program ────────────────────────────────────────────────────
+-- Resolve's output as a value only this module constructs (design §3.8, N7):
+-- what a typecheck drive is handed, so a door that never resolved has nothing
+-- to hand it.  A module carries its id, the desugared decls resolve read, its
+-- errors, and the exports it built for the modules after it (`None` for a
+-- single file).  A program carries its modules in dependency order, the entry
+-- last, and the prelude they were resolved against with that prelude's memo key.
+export data ResolvedModule =
+  ResolvedModule String (List Decl) (List ResError) (Option ModuleExports)
+
+export data ResolvedProgram =
+  ResolvedProgram (Option (Int, Int)) (List Decl) (List Decl) (List ResolvedModule)
+
+-- A walk that guards no module, judges no test sibling and keys no prelude
+-- memo, over [runtimeDecls] and [preludeDecls].
+export
+openWalk : List Decl -> List Decl -> ResolveWalk
+openWalk runtimeDecls preludeDecls = ResolveWalk {
+  rwAllowInternal = True,
+  rwTrusted = [],
+  rwSibling = [],
+  rwPreludeKey = None,
+  rwRuntime = runtimeDecls,
+  rwPrelude = preludeDecls,
+}
+
+-- `openWalk` with the prelude memo key [key] set: a drive handed the value this
+-- walk produces serves and records the prelude's check under that key.
+export
+keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
+keyedWalk runtimeDecls preludeDecls key =
+  { openWalk runtimeDecls preludeDecls | rwPreludeKey = Some key }
+
+-- The module id of a single file that belongs to no loaded module: the flat
+-- entry of a one-file check, its binders stamped under no module.
+export
+userModuleId : String
+userModuleId = "__user__"
+
+-- [errs] one per line, or [clean ()] when resolve found none: the report of a
+-- single-file check, which typechecks only a program resolve accepted.
+export
+resolveErrorsReport : List ResError -> (Unit -> String) -> String
+resolveErrorsReport [] clean = clean ()
+resolveErrorsReport errs _ = joinNl (map ppResError errs)
+
+-- [prog] as a single file named [name], under the internal-extern guard
+-- [walk] gives that name (`resolveProgramG2`'s resolve).
+export
+resolveFile : ResolveWalk -> String -> List Decl -> ResolvedProgram
+resolveFile walk name prog =
+  let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted name
+  assembleResolved walk [
+    fileModule
+      (internalGuardFor trusted)
+      walk.rwRuntime
+      walk.rwPrelude
+      name
+      prog,
+  ]
+
+-- A graph, its modules dependency-first, each resolved against the exports of
+-- the modules before it.
+export
+resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
+resolveGraph walk mods =
+  assembleResolved walk (resolveGraphFrom walk omEmpty mods)
+
+resolveGraphFrom : ResolveWalk ->
+  OrdMap ModuleExports ->
+  List (String, List Decl) ->
+  List ResolvedModule
+resolveGraphFrom walk known0 mods = go known0 mods
+  where
+    subjectOf = importerSubject walk.rwSibling mods
+    go _ [] = []
+    go known ((mid, prog) :: rest) =
+      let m = resolveModuleIn walk (subjectOf mid) known mid prog
+      m :: go (knownAfter m known) rest
+
+-- One module of a graph: [known] holds the exports of the modules before it and
+-- [subject] its test subject when it is that subject's sibling
+-- (`importerSubject`).
+export
+resolveModuleIn : ResolveWalk ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ResolvedModule
+resolveModuleIn walk subject known mid prog =
+  let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
+  let (exp, errs) =
+    resolveModuleG
+      (internalGuardFor trusted)
+      subject
+      walk.rwPreludeKey
+      walk.rwRuntime
+      walk.rwPrelude
+      known
+      mid
+      prog
+  ResolvedModule mid prog errs (Some exp)
+
+-- [mods], dependency-first, as one program resolved under [walk].
+export
+assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
+assembleResolved walk mods =
+  ResolvedProgram walk.rwPreludeKey walk.rwRuntime walk.rwPrelude mods
+
+-- [r] with only the modules [keep] names, in their order.
+export
+restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
+restrictResolved keep (ResolvedProgram key rt core mods) =
+  let kept = omFromNames keep omEmpty
+  ResolvedProgram
+    key
+    rt
+    core
+    (filterList (m => omHasKey (resolvedModuleId m) kept) mods)
+
+-- [known] with [m]'s exports, when it built any.
+knownAfter : ResolvedModule -> OrdMap ModuleExports -> OrdMap ModuleExports
+knownAfter m known = match resolvedExports m
+  Some exp => omInsert exp.modId exp known
+  None => known
+
+export
+resolvedPreludeKey : ResolvedProgram -> Option (Int, Int)
+resolvedPreludeKey (ResolvedProgram key _ _ _) = key
+
+export
+resolvedRuntime : ResolvedProgram -> List Decl
+resolvedRuntime (ResolvedProgram _ rt _ _) = rt
+
+export
+resolvedCore : ResolvedProgram -> List Decl
+resolvedCore (ResolvedProgram _ _ core _) = core
+
+-- Each module's id and decls, dependency-first.
+export
+resolvedModules : ResolvedProgram -> List (String, List Decl)
+resolvedModules (ResolvedProgram _ _ _ mods) =
+  map (m => (resolvedModuleId m, resolvedDecls m)) mods
+
+-- The errors of every module, dependency-first, flattened.
+export
+resolvedErrors : ResolvedProgram -> List ResError
+resolvedErrors r = flatMap snd (resolvedErrorsByModule r)
+
+-- Each module's id and errors, dependency-first.
+export
+resolvedErrorsByModule : ResolvedProgram -> List (String, List ResError)
+resolvedErrorsByModule (ResolvedProgram _ _ _ mods) = map moduleErrorPair mods
+
+-- The ids of the modules whose resolve verdict is "rejected": each module with a
+-- resolve error, and each module that imports one of those, directly or through
+-- others (the modules are dependency-first, so one pass reaches every importer).
+-- A drive answers a method occurrence nothing binds in such a module as it answers
+-- a value occurrence nothing binds; in any other module the miss is a typechecker
+-- defect and stays a panic.
+export
+resolvedRejectedModules : ResolvedProgram -> List String
+resolvedRejectedModules (ResolvedProgram _ _ _ mods) = go [] omEmpty mods
+  where
+    go acc _ [] = acc
+    go acc seen (m :: rest) =
+      if rejected seen m then
+        go
+          (resolvedModuleId m :: acc)
+          (omInsert (resolvedModuleId m) () seen)
+          rest
+      else
+        go acc seen rest
+    rejected seen m =
+      isNonEmptyL (resolvedModuleErrors m)
+        || anyList
+          (p => omHasKey (useModId p) seen)
+          (usePathsOf (resolvedDecls m))
+
+-- Each module's errors against that module's OWN file, looked up in [modPaths]
+-- (a modId -> real file path assoc the loader carries); it stops one step short
+-- of rendering.  `check` (#41), `run` and `build` (#186/#1360) all gate on this
+-- seam.  The multi-module `parseLocated` Locs carry `file == ""`, so a single
+-- shared fallback file would send EVERY module's errors to the entry; pairing
+-- each error with its module's path fixes the attribution at the render
+-- boundary.  A modId absent from `modPaths` degrades to `""` (which renders as
+-- `<unknown location>`), never to another module's file: that must not be
+-- "improved" into a single-`target` fallback.
+export
+resolvedErrorsByFile : List (String, String) ->
+  ResolvedProgram ->
+  List (String, List ResError)
+resolvedErrorsByFile modPaths r =
+  map (fileOfModuleErrors modPaths) (resolvedErrorsByModule r)
+
+moduleErrorPair : ResolvedModule -> (String, List ResError)
+moduleErrorPair m = (resolvedModuleId m, resolvedModuleErrors m)
+
+resolvedModuleId : ResolvedModule -> String
+resolvedModuleId (ResolvedModule mid _ _ _) = mid
+
+resolvedDecls : ResolvedModule -> List Decl
+resolvedDecls (ResolvedModule _ prog _ _) = prog
+
+export
+resolvedModuleErrors : ResolvedModule -> List ResError
+resolvedModuleErrors (ResolvedModule _ _ errs _) = errs
+
+export
+resolvedExports : ResolvedModule -> Option ModuleExports
+resolvedExports (ResolvedModule _ _ _ exp) = exp
 
 -- ── binding-reference stamping (stampTopScope, stampExpr) ───────────────────
 -- Stamps every surviving plain `EVar x` occurrence with the binder it names

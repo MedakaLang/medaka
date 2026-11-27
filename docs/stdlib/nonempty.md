@@ -10,7 +10,7 @@ or the `NonEmpty` constructor.
 Import the module by name, `import nonempty`, and call `nonempty.head`
 and the rest qualified, since the names overlap with `list`'s.
 
-### `NonEmpty`
+## `NonEmpty`
 
 ```
 data NonEmpty a

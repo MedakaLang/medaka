@@ -212,18 +212,9 @@ neither is one:
 
 ### 3.8 The type of the boundary
 
-Resolve's output is a value of a type only resolve can construct:
+Resolve's output is a value of a type only resolve can construct. `ResolvedModule` is one module's declarations, resolve errors and exports; `ResolvedProgram` is the prelude key, the runtime and core it resolved against, and the modules in dependency order. Both are `export data` in `compiler/frontend/resolve.mdk` and their constructors are private to it. The producers are `resolveFile`, `resolveGraph`, `resolveModuleIn` (the pass cache's one module), `assembleResolved` and `restrictResolved`; the readers are `resolvedModules`, `resolvedErrorsByModule`, `resolvedModuleErrors`, `resolvedExports` and `resolvedRejectedModules`.
 
-```medaka-nocheck: a proposed boundary type and its accessors, not yet declared
-export data ResolvedModule   -- constructor private to frontend/resolve.mdk
-resolvedDecls : ResolvedModule -> List Decl
-resolveErrors : ResolvedModule -> List ResError
-```
-
-Every typecheck driver takes `ResolvedModule`. Today none requires a resolved tree
-(`typecheck.mdk:943`), which is how #4956 (the resolve-less driver panics on an unbound
-method) and #3934 (`test --engines eval` resolves a user's `empty` to the prelude's)
-are possible. With the type, a front door that skips resolve does not compile.
+Every typecheck drive in `compiler/types/typecheck.mdk` takes a `ResolvedProgram`. A front door that skips resolve has no input to give a drive, so it does not compile. #4956 (the resolve-less driver panics on an unbound method) and #3934 (`test --engines eval` resolves a user's `empty` to the prelude's) were possible because the drives took raw trees. A method nothing binds in a module resolve rejected is a `T-UNBOUND` diagnostic; a miss in a module resolve accepted still panics (#1897).
 
 ## 4. Where the answer lives: the measurement
 
@@ -311,28 +302,27 @@ see: they read `EVar` today and will read `ERef`.
 
 ### 5.3 Every front door
 
-Every door that reaches the typechecker, with the function that runs resolve for it or
-`none`:
+Every door that reaches the typechecker, with the producer that makes the `ResolvedProgram` its drive takes. `internalFrontWalk` and `guardedFrontWalk` (`driver/diagnostics.mdk`) build the walk; `openWalk` is the no-guard walk and `keyedWalk` the same with a prelude key.
 
 | door | driver | resolve |
 |---|---|---|
-| the test engines' emitter child | `runEmitAsked`, `entries/entry_support.mdk` | none in the child (`ResolvedByGate`); the parent resolves: the module source by the gate, the examples by the doctest fold below |
-| `test`, exempt modules | `singleFileGateParts` (`resolveProgramG2`) and `exemptResolveGate` (`resolveModulesErrorsByFile`), `tools/test_cmd.mdk` | resolving (`exemptGateFail` refuses on resolve's errors) |
-| `test`, the doctest phase | `examplesResolved`, `singleExamplesResolved`, `tools/test_cmd.mdk`; synth bindings by `buildSynthDecls`, `tools/doctest.mdk` | resolving; `runChosen` runs only the examples these resolved |
-| LSP hover and completion | `projectEntryAnalysisOr`, `driver/diagnostics.mdk` | none on its drive (`checkModulesPartialK`); a kept analysis it reuses was resolved by the publish that kept it |
-| the playground | `queryResult`, `entries/playground_main.mdk` | none; the analyze before it resolved its own buffer |
-| `interface write` | `elaborateCore`, `tools/interface_cmd.mdk` | none |
-| the VM package harness | `runVmPackage` → `frontGate` (`driver/front_gate.mdk`) | resolving: it runs build's front gate (`resolveRefusal`) |
-| the REPL | `runPipeline`, `tools/repl.mdk` | resolving (`resolveProgram` before the drive) |
-| `medaka snapshot` | `workerRender` → `workerStages`, `tools/snapshot.mdk` (the types, IR and eval sections of one fixture) | none |
-| `entries/native_doctest_probe_main.mdk` | `runProbe` → `runNativeDoctests`, from raw `buildSynthResults` | none; not a door of `medaka test`: no gate, script or Makefile target builds it, and it exists so `test/typecheck_compiler_source.sh` typechecks `tools.native_doctest`; the doctest verdict is `examplesResolved` and `singleExamplesResolved` in `tools/test_cmd.mdk` |
+| `check`, `run`, `check-policy`, the LSP and `check --json` faces | `frontEnd`, `driver/diagnostics.mdk` | `resolveFile` (one file) or `resolveGraph`; the `DriveUnblocked` policy resolves per module through the pass cache (`resolveModuleIn`, `assembleResolved`) and drives `restrictResolved` of the modules a rejection does not block |
+| `build`'s gate, the VM package harness | `frontGate`, `driver/front_gate.mdk`; `runVmPackage` | `gateResolve` (`resolveFile` or `resolveGraph`); the value is `FrontGraph.fgResolved`, handed to the child as `ResolvedByGate` |
+| the test engines' emitter child | `runEmitAsked`, `driveModulesGo`, `entries/entry_support.mdk` | gated: the gate's value (`ResolvedByGate`). Ungated: `resolveGraph` once, and the child refuses nothing (the parent gave the verdict) |
+| `test`, exempt modules | `singleFileGateParts`'s exempt arm and `exemptResolve`, `tools/test_cmd.mdk` | the single-file arm resolves with `resolveProgramG2` (no walk); `exemptResolve` resolves the graph with `resolveGraph` over `internalFrontWalk`; `exemptGateFail` refuses on resolve's errors |
+| `test`, the single-file gate's drive | `singlePairDrive`, `tools/test_cmd.mdk` | the gate's `FrontNamedFile` value, driven under the loader's module id; a target that is the prelude is resolved again against an empty prelude |
+| `test`, the doctest phase | `examplesResolved`, `singleExamplesResolved`, `tools/test_cmd.mdk`; synth bindings by `buildSynthDecls`, `tools/doctest.mdk` | resolving the injected tree once; the value serves the examples' verdict and the interpreter's drive of that tree (`forceInjected`, `runChosen`'s `DtSingle`). When an example is rejected the drive resolves the judged tree itself |
+| LSP project hover miss | `projectEntryAnalysisOr`, `driver/diagnostics.mdk` | `servedResolve`, through the pass cache the publish filled |
+| LSP single-document hover miss | `docEnv`, `tools/lsp.mdk` | `resolveFile` over `internalFrontWalk` |
+| the playground | `queryResult`, `doEmit`, `entries/playground_main.mdk` | `resolveFile` / `resolveGraph` over `internalFrontWalk` |
+| `interface write` | `elaborateCore`, `tools/interface_cmd.mdk` | a value with no module, over `openWalk` |
+| the REPL | `runPipeline`, `tools/repl.mdk` | a producer over `openWalk` |
+| `medaka snapshot` | `workerRender` → `workerStages`, `tools/snapshot.mdk` | each of the four sections resolves its own tree over `openWalk`; the sections render no resolve output |
+| `check-policy`, `package_build`, `package_fixture`, `vm_probe.checkVm` | `analyzeLoaded`, `driver/medaka_cli.mdk`; `tools/package_build.mdk`; `tools/package_fixture.mdk`; `driver/vm_probe.mdk` | `check-policy` takes the front end's value (`analyzeProgram`, `tools/check_policy.mdk`); the others resolve their program with a producer over `openWalk` (`package_build` over the keyed walk) |
+| the entries (`check_batch`, `profile_main`, the typed emit and probe drivers) | `compiler/entries/*` | a producer over `openWalk`, once per drive |
+| `entries/native_doctest_probe_main.mdk` | `runProbe` → `runNativeDoctests`, from raw `buildSynthResults` | none: it is not a door of `medaka test` and exists so `test/typecheck_compiler_source.sh` typechecks `tools.native_doctest`; the doctest verdict is `examplesResolved` and `singleExamplesResolved` |
 
-The doors that remain are the LSP miss path, the playground, `interface write`, `medaka
-snapshot` and the probe entry, the rows that say `none` without a parent. Step c closes
-them by type (§3.8): a drive takes a `ResolvedModule`, so a door with no resolve has no
-input to give it. The gated build child keeps running the front end
-itself (Architecture D4); it stops resolving twice once its gate hands `ResolvedModule`
-to the drive.
+No door reaches a drive without a `ResolvedProgram`: the drives take one (§3.8), so a door with none calls a producer. What is open: the graph arm of `medaka test` resolves the shared dependency modules twice, the written graph in the gate and the injected graph in the examples (the `test_bytebuilder.resolve` row of `test/arch_goldens/stage_counts.golden` counts it: the parent resolves the written graph and the injected graph, and the emitter child resolves its own); one value for both needs a common-prefix producer in `resolve.mdk` and a `FrontPolicy` arm that takes a resolved written graph. Two more doors still resolve one tree twice in one process: `medaka test --engines eval stdlib/core.mdk` (`singlePairDrive` resolves the written prelude again against an empty prelude) and the playground's `doEmit` (it re-resolves the graph its analyze resolved, to keep the binder mint order). The ungated emitter child's resolve costs about 3% of the instructions of a native `medaka test` over `stdlib/string.mdk`, because its drive now reads its trees from the value. The question whether the ungated child should refuse a rejected program is open (MedakaLang/medaka#5263).
 
 ## 6. The consumers
 
@@ -473,8 +463,9 @@ Adopted under decision-triage, 2026-11-12. Val can overturn any of them on the e
   with #5266 (Core IR carries the identity).
 - #5262: `name_scope` is told its module's `ModuleId`, so it depends on #5259 for the
   type and can start on the dotted string.
-- #5263: the gated build child already runs resolve's check; the issue's subject is the
-  doors of §5.3 and the `ResolvedModule` type.
+- #5263: every front door resolves (§5.3) and every drive takes a `ResolvedProgram` (§3.8).
+  Open: whether the ungated child refuses, the stamp move, and the graph arm's double
+  resolve of the shared dependencies.
 - #5270: the grammar is §7.3; the "before the format freezes" constraint is restated in
   §7.1.
 - #4677 and #4080 are not scope faults (§3.7): the first is a parser arm, the second is

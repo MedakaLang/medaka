@@ -8,7 +8,7 @@ as UTF-8 first. Decoding accepts either case for hex digits, preserves a
 literal `+`, and decodes each escape once. These functions operate on a
 component, so callers should split URI delimiters before decoding.
 
-### `PercentError`
+## `PercentError`
 
 ```
 data PercentError

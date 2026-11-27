@@ -20,7 +20,7 @@ import types.capability_manifest.{
 --   ./medaka help | --help | -h   usage
 --
 -- Stdlib paths (runtime.mdk / core.mdk) resolve from MEDAKA_ROOT, mirroring
--- compiler/driver/build_cmd.mdk's envOr — compiler has no getcwd/executable_name
+-- compiler/support/util.mdk's envOr — compiler has no getcwd/executable_name
 -- extern.  The implemented subcommands are exactly the dispatch arms below
 -- (check/fmt/new/build/run/test/repl/lsp/doc/check-policy/manifest/gate/interface); any other
 -- subcommand falls through to the catch-all, which prints "not yet in native
@@ -51,9 +51,10 @@ import driver.build_cmd.{
   runBuild,
   emitRtObj,
   emitPreludeObj,
-  envOr,
   defaultMedakaRoot,
   readPreludeSources,
+}
+import driver.interface_files.{
   loadPreludeInterface,
   PreludeInputs(..),
   SideFile(..),
@@ -64,8 +65,10 @@ import driver.build_cmd.{
   loadPreludeElab,
   preludeDeclsVerdict,
   reportStaleLine,
+  seedCheckFiles,
 }
 import support.util.{
+  envOr,
   reverseL,
   testFileSuffix,
   joinNl,
@@ -138,6 +141,7 @@ import frontend.parser.{
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.resolve.{ResolvedProgram, resolvedCore, resolvedModules}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
@@ -166,6 +170,7 @@ import driver.front_gate.{
 }
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
+  CheckSeed,
   desugaredModPairs,
   preludeDriveInputs,
   CheckDrive(..),
@@ -173,6 +178,7 @@ import driver.diagnostics.{
   frontEnd,
   checkFrontDrive,
   FrontProgram(..),
+  frontNamedFile,
   FrontInput(..),
   FrontPolicy(..),
   FrontOutput(..),
@@ -854,6 +860,7 @@ runCheckCmd argv =
                 ePutStrLn
                   "medaka check: --types has no effect under --json; the envelope carries no scheme dump"
             runCheckJsonCmd
+              (seedCheckFiles dieMsg prelude)
               perfOn
               perfT0
               allowInternal
@@ -885,6 +892,7 @@ runCheckCmd argv =
                   -- one is stdlib-root ownership with no `allow-internal` opt-out.
                   let (flatStdlib, ownedStdlib) =
                     stdlibOwnership target roots stdlibDir mods
+                  seedCheckFiles dieMsg prelude ownedStdlib modsWithPath
                   let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
                     diOwnershipKnown = True,
                     diSibling = siblingPairsOf roots modsWithPath,
@@ -1468,8 +1476,10 @@ requireArgs sp argv = match parseArgs sp argv
 -- diagnostic (`checkJsonFile` reads the path itself via `readFileSafe`, which
 -- swallows the error as `""`). This guard only validates readability; the
 -- content it reads is discarded and `checkJsonFile` re-reads `target` for the
--- real run with full import resolution.
-runCheckJsonCmd : Bool ->
+-- real run with full import resolution.  [seed] is handed the loaded modules
+-- before the drive (`seedCheckFiles`).
+runCheckJsonCmd : CheckSeed ->
+  Bool ->
   Float ->
   Bool ->
   String ->
@@ -1477,7 +1487,7 @@ runCheckJsonCmd : Bool ->
   String ->
   String ->
   <IO> Unit
-runCheckJsonCmd perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
+runCheckJsonCmd seed perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
   match readSourceE target
     Err e =>
       emitAbortTotal ()
@@ -1485,7 +1495,7 @@ runCheckJsonCmd perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
       stageExit 1
     Ok _ =>
       let (cj, hasErr, drive) =
-        checkJsonFileParts allowInternal rsrc csrc target stdlibDir
+        checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir
       let refused =
         if hasErr then
           None
@@ -2877,14 +2887,14 @@ runRunCmd argv =
       -- own raw, real-span decls (its guard-exhaustiveness/`checkDerives` passes
       -- need the RAW tree).  Both arms carry `trusted`, as `check` and `build` do.
       let program = match modsWithPath
-        [m] => FrontFile m
+        [m] => frontNamedFile m
         _ => FrontGraph modsWithPath modsD
       let executionDriver =
         EntryKey { moduleId = "async", binding = "runAsyncMain" }
       let front =
         frontEnd
           cliStdlibExportsEnv
-          (d => elaborateRun d.fdInputs executionDriver rtD coreD modsD)
+          (d => elaborateRun d.fdInputs executionDriver d.fdResolved)
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
@@ -3047,9 +3057,9 @@ runRunCmd argv =
 -- eval unless the drive's report carries a checked program (`trChecked`).  A
 -- type error makes evalModulesOutputRunFacts miscompile (the G1 bug), so we never
 -- reach it.  Resolve-phase errors (e.g. PrivateNameAccess) ride a SEPARATE
--- channel the report does not cover, so resolveModulesErrorsByFile is
--- consulted FIRST (mirroring `check`/`build`) and run aborts with the same
--- humane diagnostic before elaborate/eval.
+-- channel the report does not cover, so the resolve errors are consulted
+-- FIRST (mirroring `check`/`build`) and run aborts with the same humane
+-- diagnostic before elaborate/eval.
 
 desugarPair : (String, List Decl) -> (String, List Decl)
 desugarPair (mid, p) = (mid, desugarIn mid p)
@@ -3059,19 +3069,16 @@ desugarPair (mid, p) = (mid, desugarIn mid p)
 -- evidence `executedTrees` wraps the elaborated trees with.
 elaborateRun : DriveInputs ->
   EntryKey ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   <IO> (EntryAnalysis, TcReport, DriveOutputs)
-elaborateRun inputs executionDriver rtD coreD modsD =
+elaborateRun inputs executionDriver resolved =
+  let modsD = resolvedModules resolved
   let (analysis, report, outputs) =
     analyzeProgramReport
       (executedMainInputs inputs executionDriver modsD)
-      (valueMainCandidate coreD modsD)
+      (valueMainCandidate (resolvedCore resolved) modsD)
       (Some executionDriver.binding)
-      rtD
-      coreD
-      modsD
+      resolved
   let _ = match asyncMainShapeError outputs.doEntryOutcome modsD
     Some msg => runAbort msg
     None => ()
@@ -3644,7 +3651,8 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let mods = map dropPathTriple modsWithPath
   let pathMap = map modIdToPath modsWithPath
   let trusted = projectTrustedMods target roots stdlibDir mods
-  let rtD = desugaredPrelude rsrc
+  -- The runtime prelude is desugared (and its ordinals minted) before the core's.
+  let _ = desugaredPrelude rsrc
   let coreD = desugaredPrelude csrc
   let modsD = map desugarPair mods
   takeShippedPrelude unstaged prelude
@@ -3656,9 +3664,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
           d.fdInputs
           (valueMainCandidate coreD modsD)
           None
-          rtD
-          coreD
-          modsD)
+          d.fdResolved)
       FrontInput {
         fiInputs = { driveInputsFor !selectedProfile False [] |
           diSibling = siblingPairsOf roots modsWithPath,

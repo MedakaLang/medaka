@@ -1,6 +1,7 @@
 -- The anti-laundering matrix for named authorities: every negative beside its
 -- honest control, observed through production inference on tiny programs.
 -- The rows come from docs/ops/EFFECTS-REARCHITECTURE-HANDOFF.md.
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation,
@@ -13,6 +14,7 @@ import test.{
 }
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkOneDiags, checkOneSchemeFullK,
   checkModulesDiagsChain, ModDiags, tcCode, tcMsg, TcDiag(..)
@@ -41,18 +43,24 @@ prelude =
 
 codes : String -> List String
 codes source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] [] (
-    "authority",
-    desugar (parseLocated (prelude ++ source)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "authority"
+        (desugar (parseLocated (prelude ++ source))))
   map (d => codeText (tcCode d)) errors
 
 schemeOf : String -> String -> String
 schemeOf source name =
-  let (_, schemes) = checkOneSchemeFullK defaultDriveInputs None [] [] (
-    "authority",
-    desugar (parseLocated (prelude ++ source)),
-  )
+  let (_, schemes) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "authority"
+        (desugar (parseLocated (prelude ++ source))))
   match lookupAssoc name schemes
     Some p => ppScheme p.psScheme
     None => "<missing>"
@@ -536,17 +544,20 @@ moduleCodesOf : String -> String -> List String
 moduleCodesOf prov body =
   flatMap
     moduleCodes
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
-      ("provider", desugar (parseLocated prov)),
-      (
-        "entry",
-        desugar
-          (parseLocated
-            ("import provider.{H(..), Tok(..), SealedR(..), Raw, mkRaw}\n"
-              ++ body)),
-      ),
-    ])
+    (checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      (Recording [])
+      (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
+        ("provider", desugar (parseLocated prov)),
+        (
+          "entry",
+          desugar
+            (parseLocated
+              ("import provider.{H(..), Tok(..), SealedR(..), Raw, mkRaw}\n"
+                ++ body)),
+        ),
+      ]))
 
 claimCodes : String -> List String
 claimCodes body = moduleCodesOf provider body
@@ -681,10 +692,13 @@ test "an existential record: a read is the top, an update repacks the binder who
 -- prelude: a report at the site that matters, not at the walk's last leaf.
 errorLines : String -> List Int
 errorLines source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] [] (
-    "authority",
-    desugar (parseLocated (prelude ++ source)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "authority"
+        (desugar (parseLocated (prelude ++ source))))
   map diagLine errors
 
 diagLine : TcDiag -> Int
@@ -729,10 +743,13 @@ test "the review's S2 findings: one domain per binder, the offending site, disti
 -- The messages a program's diagnostics carry, for a row about wording.
 messagesOf : String -> List String
 messagesOf source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] [] (
-    "authority",
-    desugar (parseLocated (prelude ++ source)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "authority"
+        (desugar (parseLocated (prelude ++ source))))
   map tcMsg errors
 
 anyMentions : String -> List String -> Expectation
@@ -856,17 +873,20 @@ reexportCodes : String -> String -> List String
 reexportCodes facade body =
   flatMap
     moduleCodes
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
-      (
-        "eff",
-        desugar
-          (parseLocated
-            "export effect Logging\nexport doLog : Int -> <Logging> Int\ndoLog x = x + 1\n"),
-      ),
-      ("facade", desugar (parseLocated facade)),
-      ("entry", desugar (parseLocated body)),
-    ])
+    (checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      (Recording [])
+      (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
+        (
+          "eff",
+          desugar
+            (parseLocated
+              "export effect Logging\nexport doLog : Int -> <Logging> Int\ndoLog x = x + 1\n"),
+        ),
+        ("facade", desugar (parseLocated facade)),
+        ("entry", desugar (parseLocated body)),
+      ]))
 
 test "an effect label crosses a member-list re-export with its identity (#3304)" = expectAll
   [
@@ -1070,22 +1090,25 @@ residualModuleCodes : String -> List String
 residualModuleCodes body =
   flatMap
     moduleCodes
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
-      (
-        "dirs",
-        desugar
-          (parseLocated
-            ("public export data Dir (d : Authority Store) = Dir (String @d)\n"
-              ++ "export\nmk : (s : String) -> Dir s\nmk s = Dir s\n"
-              ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
-              ++ "export\nsubIn h (Dir p) = sub h p\n")),
-      ),
-      (
-        "entry",
-        desugar (parseLocated ("import dirs.{Dir(..), mk, subIn}\n" ++ body)),
-      ),
-    ])
+    (checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      (Recording [])
+      (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
+        (
+          "dirs",
+          desugar
+            (parseLocated
+              ("public export data Dir (d : Authority Store) = Dir (String @d)\n"
+                ++ "export\nmk : (s : String) -> Dir s\nmk s = Dir s\n"
+                ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
+                ++ "export\nsubIn h (Dir p) = sub h p\n")),
+        ),
+        (
+          "entry",
+          desugar (parseLocated ("import dirs.{Dir(..), mk, subIn}\n" ++ body)),
+        ),
+      ]))
 
 -- The handle is pinned by a signature: `mk "cfg/*"` alone is a handle at a
 -- flexible index, which the residual would honestly raise to the join.
@@ -1215,21 +1238,24 @@ libCodes body =
   flatMap
     (m => match m
       (_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
-      (
-        "lib",
-        desugar
-          (parseLocated
-            ("public export data Dir (d : Authority Store) = Dir (String @d)\n"
-              ++ "mk : (s : String) -> Dir s\nmk s = Dir s\n"
-              ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
-              ++ "cfg : Dir \"cfg/*\"\ncfg = mk \"cfg/*\"\n"
-              ++ "app : Dir \"cfg/app\"\napp = mk \"cfg/app\"\n"
-              ++ "subIn h (Dir p) = sub h p\n"
-              ++ body)),
-      ),
-    ])
+    (checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      (Recording [])
+      (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
+        (
+          "lib",
+          desugar
+            (parseLocated
+              ("public export data Dir (d : Authority Store) = Dir (String @d)\n"
+                ++ "mk : (s : String) -> Dir s\nmk s = Dir s\n"
+                ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
+                ++ "cfg : Dir \"cfg/*\"\ncfg = mk \"cfg/*\"\n"
+                ++ "app : Dir \"cfg/app\"\napp = mk \"cfg/app\"\n"
+                ++ "subIn h (Dir p) = sub h p\n"
+                ++ body)),
+        ),
+      ]))
 
 test "an exported authority nothing in its module determines is refused" = expectAll
   [
@@ -1274,27 +1300,30 @@ aliasResidualLine =
     flatMap
       (m => match m
         (_, (_, errors, _)) => errors)
-      (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-        (parseLocated prelude)) [
-        (
-          "dirs",
-          desugar
-            (parseLocated
-              ("public export data Dir (d : Authority Store) = Dir (String @d)\n"
-                ++ "export\nmk : (s : String) -> Dir s\nmk s = Dir s\n"
-                ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
-                ++ "export\nsubIn h (Dir p) = sub h p\n")),
-        ),
-        (
-          "entry",
-          desugar
-            (parseLocated
-              ("import dirs as D\n"
-                ++ "cfg : D.Dir \"cfg/*\"\ncfg = D.mk \"cfg/*\"\n"
-                ++ "etc : D.Dir \"/etc/x\"\netc = D.mk \"/etc/x\"\n"
-                ++ "use _ = D.subIn cfg etc\n")),
-        ),
-      ])
+      (checkModulesDiagsChain
+        defaultDriveInputs
+        ""
+        (Recording [])
+        (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
+          (
+            "dirs",
+            desugar
+              (parseLocated
+                ("public export data Dir (d : Authority Store) = Dir (String @d)\n"
+                  ++ "export\nmk : (s : String) -> Dir s\nmk s = Dir s\n"
+                  ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
+                  ++ "export\nsubIn h (Dir p) = sub h p\n")),
+          ),
+          (
+            "entry",
+            desugar
+              (parseLocated
+                ("import dirs as D\n"
+                  ++ "cfg : D.Dir \"cfg/*\"\ncfg = D.mk \"cfg/*\"\n"
+                  ++ "etc : D.Dir \"/etc/x\"\netc = D.mk \"/etc/x\"\n"
+                  ++ "use _ = D.subIn cfg etc\n")),
+          ),
+        ]))
   match filter (d => S.contains "needs" (tcMsg d)) diags
     (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _) :: _ => Some line
     _ => None
@@ -1707,11 +1736,13 @@ export impl Display String where
 -- `codes` with [core] as the prelude.
 codesUnder : String -> String -> List String
 codesUnder core source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar
-    (parseLocated core)) (
-    "authority",
-    desugar (parseLocated (prelude ++ source)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parseLocated core)))
+        "authority"
+        (desugar (parseLocated (prelude ++ source))))
   map (d => codeText (tcCode d)) errors
 
 test "two sites with identical authority-pattern text each report" =
@@ -1885,14 +1916,17 @@ patternModuleCodes : String -> List String
 patternModuleCodes body =
   flatMap
     moduleCodes
-    (checkModulesDiagsChain defaultDriveInputs None "" [] [] (desugar
-      (parseLocated prelude)) [
-      ("provider", desugar (parseLocated patternProvider)),
-      (
-        "entry",
-        desugar (parseLocated ("import provider.{H, cfg, readD}\n" ++ body)),
-      ),
-    ])
+    (checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      (Recording [])
+      (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
+        ("provider", desugar (parseLocated patternProvider)),
+        (
+          "entry",
+          desugar (parseLocated ("import provider.{H, cfg, readD}\n" ++ body)),
+        ),
+      ]))
 
 test "an abstract pattern-ranging head keeps its range across modules" = expectAll
   [

@@ -418,6 +418,10 @@ test "stage_counts: per-verb stage counts match stage_counts.golden" = withScrat
         fixture "three_mod/main.mdk",
       ],
       probeRows "run_hello" ["run", fixture "hello.mdk"],
+      -- four stdlib imports: `check` serves each from its module file, `run`
+      -- (the tree arm) checks them all
+      probeRows "check_startup4" ["check", fixture "startup4.mdk"],
+      probeRows "run_startup4" ["run", fixture "startup4.mdk"],
       probeRows "build_hello" ["build", fixture "hello.mdk", "-o", "\{dir}/h"],
       -- the native child's probe and runtime dependency are not the parent's modules
       probeRows "test_probe" ["test", fixture "test_probe.mdk"],

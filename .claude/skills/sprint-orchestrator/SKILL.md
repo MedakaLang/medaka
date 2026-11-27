@@ -258,8 +258,7 @@ The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
 
 - **Merge by the reported SHA**, never by branch name; verify a "landed on
   main" claim with `git merge-base --is-ancestor <sha> origin/main`.
-- **Never background a build you then abandon.** Edits during a build and
-  `MEDAKA_STRICT=1` probes: `[B-NO-EDIT-DURING-BUILD]`, `[B-STDERR]` in AGENTS.md.
+- **Never background a build you then abandon.**
 - **Issue filing and PR writes are yours alone** — no dispatched agent
   touches `gh` write operations; they draft, you file.
 - **Status to Val**: short, outcome-first, at phase boundaries or when

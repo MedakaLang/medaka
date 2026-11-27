@@ -29,6 +29,7 @@ ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
+assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
 authorityParams : List String -> List (Option KindAnn) -> List String
 bestInNames : SugQuery -> List String -> Option (String, Int) -> Option (String, Int)
 bestInPool : SugQuery -> List SugCand -> Option (String, Int) -> Option (String, Int)
@@ -155,6 +156,7 @@ externWithBodyErrors : List String -> List Decl -> List ResError
 fieldCheck : Option Loc -> Env -> String -> String -> List ResError
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
 fieldVerdict : Option Loc -> Env -> String -> String -> List String -> List ResError
+fileModule : List String -> List Decl -> List Decl -> String -> List Decl -> ResolvedModule
 fileOfModuleErrors : List (String, String) -> (String, List ResError) -> (String, List ResError)
 fillDeclOrigin : String -> TyConOrigin -> TyConOrigin
 fillIfaceOccOrigin : Map String TyConOrigin -> String -> String -> TyConOrigin -> TyConOrigin
@@ -237,6 +239,8 @@ keepAmbiguous : List String -> List (String, List String) -> List (String, List 
 keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keepBoundMethods : Env -> List String -> List String
 keepTypeOrigins : List (String, String) -> List (String, String) -> List (String, String)
+keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
+knownAfter : ResolvedModule -> Map String ModuleExports -> Map String ModuleExports
 lastOf : List String -> String
 letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
 letBindBinderId : LetBind -> BinderId
@@ -260,6 +264,7 @@ methodValueCollisions : List Decl -> List ResError
 mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
 mkScope : List String -> Scope
 moduleAliasNames : List Decl -> List String
+moduleErrorPair : ResolvedModule -> (String, List ResError)
 moduleTrusted : Bool -> List String -> String -> Bool
 modulesExportingName : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
@@ -269,6 +274,7 @@ oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
 oneImportEffects : Map String ModuleExports -> UsePath -> List String
 oneImportIfaceMethods : Map String ModuleExports -> UsePath -> List (String, List String)
 oneImportedModuleValues : Map String ModuleExports -> UsePath -> List (String, List String)
+openWalk : List Decl -> List Decl -> ResolveWalk
 optStrEq : Option String -> String -> Bool
 orBinderErrors : Option Loc -> List Pat -> List ResError
 originName : (String, String, List String) -> String
@@ -327,16 +333,33 @@ resErrorIsPrivateName : ResError -> Bool
 resErrorLoc : ResError -> Option Loc
 resErrorSexp : ResError -> String
 reservedClashes : String -> List String -> List (String, Option Loc) -> List ResError
+resolveErrorsReport : List ResError -> (Unit -> String) -> String
+resolveFile : ResolveWalk -> String -> List Decl -> ResolvedProgram
+resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
+resolveGraphFrom : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResolvedModule
 resolveModule : List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError)
 resolveModuleG : List String -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError)
+resolveModuleIn : ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
 resolveModulesErrors : List Decl -> List Decl -> Map String ModuleExports -> List (String, List Decl) -> List ResError
-resolveModulesErrorsByFile : List (String, String) -> ResolveWalk -> List (String, List Decl) -> List (String, List ResError)
 resolveModulesErrorsG : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResError
 resolveModulesErrorsPairsG : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List (String, List ResError)
 resolveModulesToLines : List Decl -> List Decl -> List (String, List Decl) -> String
 resolveProgram : List Decl -> List Decl -> List Decl -> List ResError
 resolveProgramG2 : List String -> List Decl -> List Decl -> List Decl -> List ResError
 resolveToLines : List Decl -> List Decl -> List Decl -> String
+resolvedCore : ResolvedProgram -> List Decl
+resolvedDecls : ResolvedModule -> List Decl
+resolvedErrors : ResolvedProgram -> List ResError
+resolvedErrorsByFile : List (String, String) -> ResolvedProgram -> List (String, List ResError)
+resolvedErrorsByModule : ResolvedProgram -> List (String, List ResError)
+resolvedExports : ResolvedModule -> Option ModuleExports
+resolvedModuleErrors : ResolvedModule -> List ResError
+resolvedModuleId : ResolvedModule -> String
+resolvedModules : ResolvedProgram -> List (String, List Decl)
+resolvedPreludeKey : ResolvedProgram -> Option (Int, Int)
+resolvedRejectedModules : ResolvedProgram -> List String
+resolvedRuntime : ResolvedProgram -> List Decl
+restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
 rewriteNonRec : List String -> ResError -> ResError
 runtimeExternTyOriginScope : List Decl -> Map String TyConOrigin
 sameBinders : List String -> List String -> Bool
@@ -458,6 +481,7 @@ useMemberBinding : UseMember -> (String, String)
 usePathLocsOf : List Decl -> List (UsePath, Loc)
 usePathsOf : List Decl -> List UsePath
 useStubNames : UsePath -> List String
+userModuleId : String
 userValueNames : List Decl -> List String
 valueBinderNames : Decl -> List String
 whenL : Bool -> List a -> List a

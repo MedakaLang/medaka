@@ -10,6 +10,7 @@
 
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
+import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import types.typecheck.{
   defaultDriveInputs, checkOneToLines, checkOneToLinesWithRuntime
 }
@@ -25,7 +26,11 @@ oracleMain () = match args ()
 
 withTarget : String -> <IO> Unit
 withTarget targetPath = match readFile targetPath
-  Ok src => putStr (checkOneToLines defaultDriveInputs (desugar (parse src)))
+  Ok src =>
+    putStr
+      (checkOneToLines
+        defaultDriveInputs
+        (resolveFile (openWalk [] []) userModuleId (desugar (parse src))))
   Err msg => ePutStrLn msg
 
 withRuntime : String -> String -> <IO> Unit
@@ -41,9 +46,10 @@ withRuntimeTarget rsrc targetPath = match readFile targetPath
       (fst
         (checkOneToLinesWithRuntime
           defaultDriveInputs
-          (desugar (parse rsrc))
-          []
-          desugared))
+          (resolveFile
+            (openWalk (desugar (parse rsrc)) [])
+            userModuleId
+            desugared)))
   Err msg => ePutStrLn msg
 
 main = oracleMain ()

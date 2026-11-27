@@ -1,5 +1,5 @@
 # META
-source_lines=2539
+source_lines=2615
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -525,6 +525,15 @@ export impl Semigroup (Array a) where
    0 -}
 export impl Monoid (Array a) where
   empty = [||]
+
+-- | Lifts `append` over `Some`; `None` is the identity on either side.
+export impl Semigroup (Option a) requires Semigroup a where
+  append None y = y
+  append x None = x
+  append (Some x) (Some y) = Some (append x y)
+
+export impl Monoid (Option a) requires Semigroup a where
+  empty = None
 
 export impl Debug (Option a) requires Debug a where
   debug None = "None"
@@ -1744,14 +1753,20 @@ export impl Traversable (Result e) where
     Err e => pure (Err e)
     Ok x => map Ok (f x)
 
+-- | Runs the action on each element in index order; the first failure is the
+-- result.
+export impl Traversable Array where
+  -- Single clause, as for `Traversable List` above.
+  traverse f arr = map arrayFromList (traverse f (toList arr))
+
 -- # Folding
 
 -- `any`, `all`, `elem` and `find` stop at the first decisive element via
 -- `foldUntil`.  The `Continue` results of a miss are shared constants, so a
 -- miss allocates no step result per element.  The `Foldable` default of
 -- `foldUntil` goes through `toList`, which conses one cell per element and
--- builds the whole list even when the first element decides; only `List` and
--- `Array` override it to walk in place.
+-- builds the whole list even when the first element decides, so a container
+-- whose elements are not already a list overrides `foldUntil` to walk in place.
 anyMiss : ControlFlow Bool
 anyMiss = Continue False
 
@@ -2252,6 +2267,67 @@ export impl Arbitrary (Option a) requires Arbitrary a where
   shrink (Some _) = [None]
   shrink None = []
 
+-- | Half the draws are `Err`.
+export impl Arbitrary (Result e a) requires Arbitrary e, Arbitrary a where
+  arbitrary () =
+    if randomInt 0 1 == 0 then Err (arbitrary ()) else Ok (arbitrary ())
+  shrink (Ok x) = map Ok (shrink x)
+  shrink (Err e) = map Err (shrink e)
+
+-- | Components are drawn left to right. Shrinks one component at a time,
+-- leftmost first.
+export impl Arbitrary (a, b) requires Arbitrary a, Arbitrary b where
+  arbitrary () =
+    let x1 = arbitrary ()
+    let x2 = arbitrary ()
+    (x1, x2)
+  shrink (a, b) = map (x => (x, b)) (shrink a) ++ map (y => (a, y)) (shrink b)
+
+export impl Arbitrary (a, b, c) requires Arbitrary a, Arbitrary b, Arbitrary c where
+  arbitrary () =
+    let x1 = arbitrary ()
+    let x2 = arbitrary ()
+    let x3 = arbitrary ()
+    (x1, x2, x3)
+  shrink (a, b, c) =
+    map (x => (x, b, c)) (shrink a)
+      ++ map (y => (a, y, c)) (shrink b)
+      ++ map (z => (a, b, z)) (shrink c)
+
+export impl Arbitrary (a, b, c, d) requires Arbitrary a, Arbitrary b, Arbitrary c, Arbitrary d where
+  arbitrary () =
+    let x1 = arbitrary ()
+    let x2 = arbitrary ()
+    let x3 = arbitrary ()
+    let x4 = arbitrary ()
+    (x1, x2, x3, x4)
+  shrink (a, b, c, d) =
+    map (x => (x, b, c, d)) (shrink a)
+      ++ map (y => (a, y, c, d)) (shrink b)
+      ++ map (z => (a, b, z, d)) (shrink c)
+      ++ map (w => (a, b, c, w)) (shrink d)
+
+export impl Arbitrary (a, b, c, d, e) requires Arbitrary a, Arbitrary b, Arbitrary c, Arbitrary d, Arbitrary e where
+  arbitrary () =
+    let x1 = arbitrary ()
+    let x2 = arbitrary ()
+    let x3 = arbitrary ()
+    let x4 = arbitrary ()
+    let x5 = arbitrary ()
+    (x1, x2, x3, x4, x5)
+  shrink (a, b, c, d, e) =
+    map (x => (x, b, c, d, e)) (shrink a)
+      ++ map (y => (a, y, c, d, e)) (shrink b)
+      ++ map (z => (a, b, z, d, e)) (shrink c)
+      ++ map (w => (a, b, c, w, e)) (shrink d)
+      ++ map (v => (a, b, c, d, v)) (shrink e)
+
+-- | A random array of up to ten elements drawn from the element's instance.
+export impl Arbitrary (Array a) requires Arbitrary a where
+  arbitrary () =
+    let xs = arbitraryList arbitrary 10
+    arrayFromList xs
+
 -- # Generic representation
 
 {- | A uniform structural view of a value, produced by `deriving (Generic)`.
@@ -2623,6 +2699,8 @@ export extern data VmProgram
 (DImpl true "Foldable" ((TyCon "Array")) () ((im "fold" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "arrFoldGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z"))) (im "foldUntil" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "arrFoldUntilGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z"))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "arrFoldRightGo") (EVar "f")) (EVar "arr")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))) (EVar "z"))) (im "toList" ((PVar "arr")) (EApp (EApp (EApp (EVar "arrToListGo") (EVar "arr")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))) (EListLit))) (im "isEmpty" ((PVar "arr")) (EBinOp "==" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 0)))) (im "length" ((PVar "arr")) (EApp (EVar "arrayLength") (EVar "arr")))))
 (DImpl true "Semigroup" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "append" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "la") (EApp (EVar "arrayLength") (EVar "a"))) (DoLet false false (PVar "lb") (EApp (EVar "arrayLength") (EVar "b"))) (DoExpr (EIf (EBinOp "==" (EVar "la") (ELit (LInt 0))) (EApp (EVar "arrayCopy") (EVar "b")) (EIf (EBinOp "==" (EVar "lb") (ELit (LInt 0))) (EApp (EVar "arrayCopy") (EVar "a")) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "+" (EVar "la") (EVar "lb"))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "a")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "a")) (ELit (LInt 0))) (EVar "out")) (ELit (LInt 0))) (EVar "la"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "b")) (ELit (LInt 0))) (EVar "out")) (EVar "la")) (EVar "lb"))) (DoExpr (EVar "out"))))))))))
 (DImpl true "Monoid" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "empty" () (EArrayLit))))
+(DImpl true "Semigroup" ((TyApp (TyCon "Option") (TyVar "a"))) ((req "Semigroup" ((TyVar "a")))) ((im "append" ((PCon "None") (PVar "y")) (EVar "y")) (im "append" ((PVar "x") (PCon "None")) (EVar "x")) (im "append" ((PCon "Some" (PVar "x")) (PCon "Some" (PVar "y"))) (EApp (EVar "Some") (EApp (EApp (EVar "append") (EVar "x")) (EVar "y"))))))
+(DImpl true "Monoid" ((TyApp (TyCon "Option") (TyVar "a"))) ((req "Semigroup" ((TyVar "a")))) ((im "empty" () (EVar "None"))))
 (DImpl true "Debug" ((TyApp (TyCon "Option") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PCon "None")) (ELit (LString "None"))) (im "debug" ((PCon "Some" (PVar "x"))) (EBinOp "++" (ELit (LString "Some ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "x")))))))
 (DImpl true "Debug" ((TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) ((req "Debug" ((TyVar "e"))) (req "Debug" ((TyVar "a")))) ((im "debug" ((PCon "Ok" (PVar "x"))) (EBinOp "++" (ELit (LString "Ok ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "x"))))) (im "debug" ((PCon "Err" (PVar "e"))) (EBinOp "++" (ELit (LString "Err ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "e")))))))
 (DImpl true "Debug" ((TyTuple (TyVar "a") (TyVar "b"))) ((req "Debug" ((TyVar "a"))) (req "Debug" ((TyVar "b")))) ((im "debug" ((PTuple (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "display") (EApp (EVar "debug") (EVar "a")))) (ELit (LString ", "))) (EApp (EVar "display") (EApp (EVar "debug") (EVar "b")))) (ELit (LString ")"))))))
@@ -2818,6 +2896,7 @@ export extern data VmProgram
 (DImpl true "Traversable" ((TyCon "List")) () ((im "traverse" ((PVar "f") (PVar "xs")) (EMatch (EVar "xs") (arm (PList) () (EApp (EVar "pure") (EListLit))) (arm (PCons (PVar "x") (PVar "rest")) () (EApp (EApp (EVar "andThen") (EApp (EVar "f") (EVar "x"))) (ELam ((PVar "y")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "y") (EVar "$sec$s")))) (EApp (EApp (EVar "traverse") (EVar "f")) (EVar "rest"))))))))))
 (DImpl true "Traversable" ((TyCon "Option")) () ((im "traverse" ((PVar "f") (PVar "opt")) (EMatch (EVar "opt") (arm (PCon "None") () (EApp (EVar "pure") (EVar "None"))) (arm (PCon "Some" (PVar "x")) () (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EVar "f") (EVar "x"))))))))
 (DImpl true "Traversable" ((TyApp (TyCon "Result") (TyVar "e"))) () ((im "traverse" ((PVar "f") (PVar "res")) (EMatch (EVar "res") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "pure") (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "x")) () (EApp (EApp (EVar "map") (EVar "Ok")) (EApp (EVar "f") (EVar "x"))))))))
+(DImpl true "Traversable" ((TyCon "Array")) () ((im "traverse" ((PVar "f") (PVar "arr")) (EApp (EApp (EVar "map") (EVar "arrayFromList")) (EApp (EApp (EVar "traverse") (EVar "f")) (EApp (EVar "toList") (EVar "arr")))))))
 (DTypeSig false "anyMiss" (TyApp (TyCon "ControlFlow") (TyCon "Bool")))
 (DFunDef false "anyMiss" () (EApp (EVar "Continue") (EVar "False")))
 (DTypeSig false "allMiss" (TyApp (TyCon "ControlFlow") (TyCon "Bool")))
@@ -2941,6 +3020,12 @@ export extern data VmProgram
 (DFunDef false "arbitraryList" ((PVar "gen") (PVar "maxLen")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0)) (PVar "acc")) (EVar "acc")) (clause ((PVar "n") (PVar "acc")) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "gen") (ELit LUnit)) (EVar "acc")))))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (EVar "maxLen"))) (EListLit))))
 (DImpl true "Arbitrary" ((TyApp (TyCon "List") (TyVar "a"))) ((req "Arbitrary" ((TyVar "a")))) ((im "arbitrary" ((PLit LUnit)) (EApp (EApp (EVar "arbitraryList") (EVar "arbitrary")) (ELit (LInt 10))))))
 (DImpl true "Arbitrary" ((TyApp (TyCon "Option") (TyVar "a"))) ((req "Arbitrary" ((TyVar "a")))) ((im "arbitrary" ((PLit LUnit)) (EIf (EBinOp "==" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "arbitrary") (ELit LUnit))))) (im "shrink" ((PCon "Some" PWild)) (EListLit (EVar "None"))) (im "shrink" ((PCon "None")) (EListLit))))
+(DImpl true "Arbitrary" ((TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) ((req "Arbitrary" ((TyVar "e"))) (req "Arbitrary" ((TyVar "a")))) ((im "arbitrary" ((PLit LUnit)) (EIf (EBinOp "==" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EVar "Err") (EApp (EVar "arbitrary") (ELit LUnit))) (EApp (EVar "Ok") (EApp (EVar "arbitrary") (ELit LUnit))))) (im "shrink" ((PCon "Ok" (PVar "x"))) (EApp (EApp (EVar "map") (EVar "Ok")) (EApp (EVar "shrink") (EVar "x")))) (im "shrink" ((PCon "Err" (PVar "e"))) (EApp (EApp (EVar "map") (EVar "Err")) (EApp (EVar "shrink") (EVar "e"))))))
+(DImpl true "Arbitrary" ((TyTuple (TyVar "a") (TyVar "b"))) ((req "Arbitrary" ((TyVar "a"))) (req "Arbitrary" ((TyVar "b")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "x1") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x2") (EApp (EVar "arbitrary") (ELit LUnit))) (DoExpr (ETuple (EVar "x1") (EVar "x2"))))) (im "shrink" ((PTuple (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b")))) (EApp (EVar "shrink") (EVar "a"))) (EApp (EApp (EVar "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y")))) (EApp (EVar "shrink") (EVar "b")))))))
+(DImpl true "Arbitrary" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c"))) ((req "Arbitrary" ((TyVar "a"))) (req "Arbitrary" ((TyVar "b"))) (req "Arbitrary" ((TyVar "c")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "x1") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x2") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x3") (EApp (EVar "arbitrary") (ELit LUnit))) (DoExpr (ETuple (EVar "x1") (EVar "x2") (EVar "x3"))))) (im "shrink" ((PTuple (PVar "a") (PVar "b") (PVar "c"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b") (EVar "c")))) (EApp (EVar "shrink") (EVar "a"))) (EApp (EApp (EVar "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y") (EVar "c")))) (EApp (EVar "shrink") (EVar "b")))) (EApp (EApp (EVar "map") (ELam ((PVar "z")) (ETuple (EVar "a") (EVar "b") (EVar "z")))) (EApp (EVar "shrink") (EVar "c")))))))
+(DImpl true "Arbitrary" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c") (TyVar "d"))) ((req "Arbitrary" ((TyVar "a"))) (req "Arbitrary" ((TyVar "b"))) (req "Arbitrary" ((TyVar "c"))) (req "Arbitrary" ((TyVar "d")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "x1") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x2") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x3") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x4") (EApp (EVar "arbitrary") (ELit LUnit))) (DoExpr (ETuple (EVar "x1") (EVar "x2") (EVar "x3") (EVar "x4"))))) (im "shrink" ((PTuple (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b") (EVar "c") (EVar "d")))) (EApp (EVar "shrink") (EVar "a"))) (EApp (EApp (EVar "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y") (EVar "c") (EVar "d")))) (EApp (EVar "shrink") (EVar "b")))) (EApp (EApp (EVar "map") (ELam ((PVar "z")) (ETuple (EVar "a") (EVar "b") (EVar "z") (EVar "d")))) (EApp (EVar "shrink") (EVar "c")))) (EApp (EApp (EVar "map") (ELam ((PVar "w")) (ETuple (EVar "a") (EVar "b") (EVar "c") (EVar "w")))) (EApp (EVar "shrink") (EVar "d")))))))
+(DImpl true "Arbitrary" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c") (TyVar "d") (TyVar "e"))) ((req "Arbitrary" ((TyVar "a"))) (req "Arbitrary" ((TyVar "b"))) (req "Arbitrary" ((TyVar "c"))) (req "Arbitrary" ((TyVar "d"))) (req "Arbitrary" ((TyVar "e")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "x1") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x2") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x3") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x4") (EApp (EVar "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x5") (EApp (EVar "arbitrary") (ELit LUnit))) (DoExpr (ETuple (EVar "x1") (EVar "x2") (EVar "x3") (EVar "x4") (EVar "x5"))))) (im "shrink" ((PTuple (PVar "a") (PVar "b") (PVar "c") (PVar "d") (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b") (EVar "c") (EVar "d") (EVar "e")))) (EApp (EVar "shrink") (EVar "a"))) (EApp (EApp (EVar "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y") (EVar "c") (EVar "d") (EVar "e")))) (EApp (EVar "shrink") (EVar "b")))) (EApp (EApp (EVar "map") (ELam ((PVar "z")) (ETuple (EVar "a") (EVar "b") (EVar "z") (EVar "d") (EVar "e")))) (EApp (EVar "shrink") (EVar "c")))) (EApp (EApp (EVar "map") (ELam ((PVar "w")) (ETuple (EVar "a") (EVar "b") (EVar "c") (EVar "w") (EVar "e")))) (EApp (EVar "shrink") (EVar "d")))) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (ETuple (EVar "a") (EVar "b") (EVar "c") (EVar "d") (EVar "v")))) (EApp (EVar "shrink") (EVar "e")))))))
+(DImpl true "Arbitrary" ((TyApp (TyCon "Array") (TyVar "a"))) ((req "Arbitrary" ((TyVar "a")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "xs") (EApp (EApp (EVar "arbitraryList") (EVar "arbitrary")) (ELit (LInt 10)))) (DoExpr (EApp (EVar "arrayFromList") (EVar "xs")))))))
 (DData Public "Rep" () ((variant "RCon" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Rep")))) (variant "RRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "RField")))) (variant "RInt" (ConPos (TyCon "Int"))) (variant "RFloat" (ConPos (TyCon "Float"))) (variant "RString" (ConPos (TyCon "String"))) (variant "RBool" (ConPos (TyCon "Bool"))) (variant "RChar" (ConPos (TyCon "Char"))) (variant "RUnit" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Rep")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RCon" (PVar "$der$a0") (PVar "$der$a1")) (PCon "RCon" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "RRecord" (PVar "$der$a0") (PVar "$der$a1")) (PCon "RRecord" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "RInt" (PVar "$der$a0")) (PCon "RInt" (PVar "$der$b0"))) () (EApp (EApp (EVar "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RFloat" (PVar "$der$a0")) (PCon "RFloat" (PVar "$der$b0"))) () (EApp (EApp (EVar "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RString" (PVar "$der$a0")) (PCon "RString" (PVar "$der$b0"))) () (EApp (EApp (EVar "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RBool" (PVar "$der$a0")) (PCon "RBool" (PVar "$der$b0"))) () (EApp (EApp (EVar "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RChar" (PVar "$der$a0")) (PCon "RChar" (PVar "$der$b0"))) () (EApp (EApp (EVar "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RUnit") (PCon "RUnit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Rep")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RCon" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RCon ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "$der$a1"))))) (arm (PCon "RRecord" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RRecord ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "$der$a1"))))) (arm (PCon "RInt" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RInt ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "$der$a0"))))) (arm (PCon "RFloat" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RFloat ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "$der$a0"))))) (arm (PCon "RString" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RString ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "$der$a0"))))) (arm (PCon "RBool" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RBool ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "$der$a0"))))) (arm (PCon "RChar" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RChar ")) (EApp (EVar "derivedShowWrap") (EApp (EVar "debug") (EVar "$der$a0"))))) (arm (PCon "RUnit") () (ELit (LString "RUnit")))))))
@@ -3084,6 +3169,8 @@ export extern data VmProgram
 (DImpl true "Foldable" ((TyCon "Array")) () ((im "fold" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "arrFoldGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z"))) (im "foldUntil" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "arrFoldUntilGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z"))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "arrFoldRightGo") (EVar "f")) (EVar "arr")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))) (EVar "z"))) (im "toList" ((PVar "arr")) (EApp (EApp (EApp (EVar "arrToListGo") (EVar "arr")) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))) (EListLit))) (im "isEmpty" ((PVar "arr")) (EBinOp "==" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 0)))) (im "length" ((PVar "arr")) (EApp (EVar "arrayLength") (EVar "arr")))))
 (DImpl true "Semigroup" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "append" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "la") (EApp (EVar "arrayLength") (EVar "a"))) (DoLet false false (PVar "lb") (EApp (EVar "arrayLength") (EVar "b"))) (DoExpr (EIf (EBinOp "==" (EVar "la") (ELit (LInt 0))) (EApp (EVar "arrayCopy") (EVar "b")) (EIf (EBinOp "==" (EVar "lb") (ELit (LInt 0))) (EApp (EVar "arrayCopy") (EVar "a")) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "+" (EVar "la") (EVar "lb"))) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "a")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "a")) (ELit (LInt 0))) (EVar "out")) (ELit (LInt 0))) (EVar "la"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "b")) (ELit (LInt 0))) (EVar "out")) (EVar "la")) (EVar "lb"))) (DoExpr (EVar "out"))))))))))
 (DImpl true "Monoid" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "empty" () (EArrayLit))))
+(DImpl true "Semigroup" ((TyApp (TyCon "Option") (TyVar "a"))) ((req "Semigroup" ((TyVar "a")))) ((im "append" ((PCon "None") (PVar "y")) (EVar "y")) (im "append" ((PVar "x") (PCon "None")) (EVar "x")) (im "append" ((PCon "Some" (PVar "x")) (PCon "Some" (PVar "y"))) (EApp (EVar "Some") (EApp (EApp (EMethodRef "append") (EVar "x")) (EVar "y"))))))
+(DImpl true "Monoid" ((TyApp (TyCon "Option") (TyVar "a"))) ((req "Semigroup" ((TyVar "a")))) ((im "empty" () (EVar "None"))))
 (DImpl true "Debug" ((TyApp (TyCon "Option") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PCon "None")) (ELit (LString "None"))) (im "debug" ((PCon "Some" (PVar "x"))) (EBinOp "++" (ELit (LString "Some ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "x")))))))
 (DImpl true "Debug" ((TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) ((req "Debug" ((TyVar "e"))) (req "Debug" ((TyVar "a")))) ((im "debug" ((PCon "Ok" (PVar "x"))) (EBinOp "++" (ELit (LString "Ok ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "x"))))) (im "debug" ((PCon "Err" (PVar "e"))) (EBinOp "++" (ELit (LString "Err ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "e")))))))
 (DImpl true "Debug" ((TyTuple (TyVar "a") (TyVar "b"))) ((req "Debug" ((TyVar "a"))) (req "Debug" ((TyVar "b")))) ((im "debug" ((PTuple (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EMethodRef "display") (EApp (EMethodRef "debug") (EVar "a")))) (ELit (LString ", "))) (EApp (EMethodRef "display") (EApp (EMethodRef "debug") (EVar "b")))) (ELit (LString ")"))))))
@@ -3279,6 +3366,7 @@ export extern data VmProgram
 (DImpl true "Traversable" ((TyCon "List")) () ((im "traverse" ((PVar "f") (PVar "xs")) (EMatch (EVar "xs") (arm (PList) () (EApp (EMethodRef "pure") (EListLit))) (arm (PCons (PVar "x") (PVar "rest")) () (EApp (EApp (EMethodRef "andThen") (EApp (EVar "f") (EVar "x"))) (ELam ((PVar "y")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "y") (EVar "$sec$s")))) (EApp (EApp (EMethodRef "traverse") (EVar "f")) (EVar "rest"))))))))))
 (DImpl true "Traversable" ((TyCon "Option")) () ((im "traverse" ((PVar "f") (PVar "opt")) (EMatch (EVar "opt") (arm (PCon "None") () (EApp (EMethodRef "pure") (EVar "None"))) (arm (PCon "Some" (PVar "x")) () (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EVar "f") (EVar "x"))))))))
 (DImpl true "Traversable" ((TyApp (TyCon "Result") (TyVar "e"))) () ((im "traverse" ((PVar "f") (PVar "res")) (EMatch (EVar "res") (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "pure") (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "x")) () (EApp (EApp (EMethodRef "map") (EVar "Ok")) (EApp (EVar "f") (EVar "x"))))))))
+(DImpl true "Traversable" ((TyCon "Array")) () ((im "traverse" ((PVar "f") (PVar "arr")) (EApp (EApp (EMethodRef "map") (EVar "arrayFromList")) (EApp (EApp (EMethodRef "traverse") (EVar "f")) (EApp (EMethodRef "toList") (EVar "arr")))))))
 (DTypeSig false "anyMiss" (TyApp (TyCon "ControlFlow") (TyCon "Bool")))
 (DFunDef false "anyMiss" () (EApp (EVar "Continue") (EVar "False")))
 (DTypeSig false "allMiss" (TyApp (TyCon "ControlFlow") (TyCon "Bool")))
@@ -3402,6 +3490,12 @@ export extern data VmProgram
 (DFunDef false "arbitraryList" ((PVar "gen") (PVar "maxLen")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0)) (PVar "acc")) (EVar "acc")) (clause ((PVar "n") (PVar "acc")) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "gen") (ELit LUnit)) (EVar "acc")))))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (EVar "maxLen"))) (EListLit))))
 (DImpl true "Arbitrary" ((TyApp (TyCon "List") (TyVar "a"))) ((req "Arbitrary" ((TyVar "a")))) ((im "arbitrary" ((PLit LUnit)) (EApp (EApp (EVar "arbitraryList") (EMethodRef "arbitrary")) (ELit (LInt 10))))))
 (DImpl true "Arbitrary" ((TyApp (TyCon "Option") (TyVar "a"))) ((req "Arbitrary" ((TyVar "a")))) ((im "arbitrary" ((PLit LUnit)) (EIf (EBinOp "==" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EApp (EMethodRef "arbitrary") (ELit LUnit))))) (im "shrink" ((PCon "Some" PWild)) (EListLit (EVar "None"))) (im "shrink" ((PCon "None")) (EListLit))))
+(DImpl true "Arbitrary" ((TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) ((req "Arbitrary" ((TyVar "e"))) (req "Arbitrary" ((TyVar "a")))) ((im "arbitrary" ((PLit LUnit)) (EIf (EBinOp "==" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EVar "Err") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (EApp (EVar "Ok") (EApp (EMethodRef "arbitrary") (ELit LUnit))))) (im "shrink" ((PCon "Ok" (PVar "x"))) (EApp (EApp (EMethodRef "map") (EVar "Ok")) (EApp (EMethodRef "shrink") (EVar "x")))) (im "shrink" ((PCon "Err" (PVar "e"))) (EApp (EApp (EMethodRef "map") (EVar "Err")) (EApp (EMethodRef "shrink") (EVar "e"))))))
+(DImpl true "Arbitrary" ((TyTuple (TyVar "a") (TyVar "b"))) ((req "Arbitrary" ((TyVar "a"))) (req "Arbitrary" ((TyVar "b")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "x1") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x2") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoExpr (ETuple (EVar "x1") (EVar "x2"))))) (im "shrink" ((PTuple (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b")))) (EApp (EMethodRef "shrink") (EVar "a"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y")))) (EApp (EMethodRef "shrink") (EVar "b")))))))
+(DImpl true "Arbitrary" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c"))) ((req "Arbitrary" ((TyVar "a"))) (req "Arbitrary" ((TyVar "b"))) (req "Arbitrary" ((TyVar "c")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "x1") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x2") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x3") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoExpr (ETuple (EVar "x1") (EVar "x2") (EVar "x3"))))) (im "shrink" ((PTuple (PVar "a") (PVar "b") (PVar "c"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b") (EVar "c")))) (EApp (EMethodRef "shrink") (EVar "a"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y") (EVar "c")))) (EApp (EMethodRef "shrink") (EVar "b")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "z")) (ETuple (EVar "a") (EVar "b") (EVar "z")))) (EApp (EMethodRef "shrink") (EVar "c")))))))
+(DImpl true "Arbitrary" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c") (TyVar "d"))) ((req "Arbitrary" ((TyVar "a"))) (req "Arbitrary" ((TyVar "b"))) (req "Arbitrary" ((TyVar "c"))) (req "Arbitrary" ((TyVar "d")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "x1") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x2") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x3") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x4") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoExpr (ETuple (EVar "x1") (EVar "x2") (EVar "x3") (EVar "x4"))))) (im "shrink" ((PTuple (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b") (EVar "c") (EVar "d")))) (EApp (EMethodRef "shrink") (EVar "a"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y") (EVar "c") (EVar "d")))) (EApp (EMethodRef "shrink") (EVar "b")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "z")) (ETuple (EVar "a") (EVar "b") (EVar "z") (EVar "d")))) (EApp (EMethodRef "shrink") (EVar "c")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "w")) (ETuple (EVar "a") (EVar "b") (EVar "c") (EVar "w")))) (EApp (EMethodRef "shrink") (EVar "d")))))))
+(DImpl true "Arbitrary" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c") (TyVar "d") (TyVar "e"))) ((req "Arbitrary" ((TyVar "a"))) (req "Arbitrary" ((TyVar "b"))) (req "Arbitrary" ((TyVar "c"))) (req "Arbitrary" ((TyVar "d"))) (req "Arbitrary" ((TyVar "e")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "x1") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x2") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x3") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x4") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoLet false false (PVar "x5") (EApp (EMethodRef "arbitrary") (ELit LUnit))) (DoExpr (ETuple (EVar "x1") (EVar "x2") (EVar "x3") (EVar "x4") (EVar "x5"))))) (im "shrink" ((PTuple (PVar "a") (PVar "b") (PVar "c") (PVar "d") (PVar "e"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "b") (EVar "c") (EVar "d") (EVar "e")))) (EApp (EMethodRef "shrink") (EVar "a"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "y")) (ETuple (EVar "a") (EVar "y") (EVar "c") (EVar "d") (EVar "e")))) (EApp (EMethodRef "shrink") (EVar "b")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "z")) (ETuple (EVar "a") (EVar "b") (EVar "z") (EVar "d") (EVar "e")))) (EApp (EMethodRef "shrink") (EVar "c")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "w")) (ETuple (EVar "a") (EVar "b") (EVar "c") (EVar "w") (EVar "e")))) (EApp (EMethodRef "shrink") (EVar "d")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (ETuple (EVar "a") (EVar "b") (EVar "c") (EVar "d") (EVar "v")))) (EApp (EMethodRef "shrink") (EVar "e")))))))
+(DImpl true "Arbitrary" ((TyApp (TyCon "Array") (TyVar "a"))) ((req "Arbitrary" ((TyVar "a")))) ((im "arbitrary" ((PLit LUnit)) (EBlock (DoLet false false (PVar "xs") (EApp (EApp (EVar "arbitraryList") (EMethodRef "arbitrary")) (ELit (LInt 10)))) (DoExpr (EApp (EVar "arrayFromList") (EVar "xs")))))))
 (DData Public "Rep" () ((variant "RCon" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Rep")))) (variant "RRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "RField")))) (variant "RInt" (ConPos (TyCon "Int"))) (variant "RFloat" (ConPos (TyCon "Float"))) (variant "RString" (ConPos (TyCon "String"))) (variant "RBool" (ConPos (TyCon "Bool"))) (variant "RChar" (ConPos (TyCon "Char"))) (variant "RUnit" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Rep")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RCon" (PVar "$der$a0") (PVar "$der$a1")) (PCon "RCon" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EMethodRef "eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "RRecord" (PVar "$der$a0") (PVar "$der$a1")) (PCon "RRecord" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EMethodRef "eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "RInt" (PVar "$der$a0")) (PCon "RInt" (PVar "$der$b0"))) () (EApp (EApp (EMethodRef "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RFloat" (PVar "$der$a0")) (PCon "RFloat" (PVar "$der$b0"))) () (EApp (EApp (EMethodRef "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RString" (PVar "$der$a0")) (PCon "RString" (PVar "$der$b0"))) () (EApp (EApp (EMethodRef "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RBool" (PVar "$der$a0")) (PCon "RBool" (PVar "$der$b0"))) () (EApp (EApp (EMethodRef "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RChar" (PVar "$der$a0")) (PCon "RChar" (PVar "$der$b0"))) () (EApp (EApp (EMethodRef "eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RUnit") (PCon "RUnit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Rep")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RCon" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RCon ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "$der$a1"))))) (arm (PCon "RRecord" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RRecord ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "$der$a1"))))) (arm (PCon "RInt" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RInt ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "$der$a0"))))) (arm (PCon "RFloat" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RFloat ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "$der$a0"))))) (arm (PCon "RString" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RString ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "$der$a0"))))) (arm (PCon "RBool" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RBool ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "$der$a0"))))) (arm (PCon "RChar" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "RChar ")) (EApp (EVar "derivedShowWrap") (EApp (EMethodRef "debug") (EVar "$der$a0"))))) (arm (PCon "RUnit") () (ELit (LString "RUnit")))))))

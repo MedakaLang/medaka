@@ -13,7 +13,7 @@
    publishes no link and no unsolved effect summary, and a value-restricted
    binding publishes its weak variable. -}
 
-import support.ordmap.{OrdMap, omEmpty, omSize, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup}
 import driver.diagnostics.{
   projectEntryAnalysis, ProjectLoad(..), freshLoad, openQuery, analyzeToLines,
   analyzeProjectFull, analyzeProjectReport, analyzeProjectKeyed,
@@ -22,8 +22,15 @@ import driver.diagnostics.{
   FrontPolicy(..), FrontProgram(..), FrontOutput(..), Diag(..), diagIdText,
   passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts, ppCheckJson,
   stdlibExportsReader, desugaredModPairs, checkedGuardLines, ChainSteps(..),
-  ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic
+  ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
+  internalFrontWalk
 }
+import frontend.resolve.{
+  ResolvedModule, ResolveWalk, assembleResolved, ppResError,
+  resolvedModuleErrors, resolveModuleIn, resolvedExports, resolvedModules
+}
+import frontend.visibility.{ModuleExports(..)}
+import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..)}
 import driver.loader.{loadProgramFilesLocatedCachedSourcesE}
 import support.source_index.{indexSource, offsetToUtf16Position}
@@ -503,13 +510,27 @@ missingClause : String -> String
 missingClause ctor =
   "W-NONEXHAUSTIVE-CLAUSES: non-exhaustive clauses of `area`: missing `\{ctor} _`; add a `\{ctor} _` clause"
 
-foldCacheCheck : String -> String -> String -> <IO, FileWrite> Expectation
-foldCacheCheck rsrc csrc dir = match (
-  writeFile "\{dir}/fcshapes.mdk" (foldShapesSrc "Square"),
-  writeFile "\{dir}/fcm.mdk" foldMidSrc,
-  writeFile "\{dir}/fcmain.mdk" foldMainSrc,
+-- The fold fixture in [dir]: `fcshapes`, `fcm`, which imports it, and the entry
+-- `fcmain`.
+writeFoldFixture : String -> <FileWrite> Result String Unit
+writeFoldFixture dir = do
+  _ <- writeFile "\{dir}/fcshapes.mdk" (foldShapesSrc "Square")
+  _ <- writeFile "\{dir}/fcm.mdk" foldMidSrc
+  writeFile "\{dir}/fcmain.mdk" foldMainSrc
+
+-- [check] over the stdlib's prelude sources, in a scratch directory.
+withPreludeInScratch : (String -> String -> String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withPreludeInScratch check = match (
+  readFile "stdlib/runtime.mdk",
+  readFile "stdlib/core.mdk",
 )
-  (Ok _, Ok _, Ok _) =>
+  (Ok rsrc, Ok csrc) => withScratchDir (check rsrc csrc)
+  _ => fail "could not read the prelude pair"
+
+foldCacheCheck : String -> String -> String -> <IO, FileWrite> Expectation
+foldCacheCheck rsrc csrc dir = match writeFoldFixture dir
+  Ok _ =>
     let (cold, coldId) = foldAnalyze rsrc csrc dir (_ => None)
     let (served, servedId) = foldAnalyze rsrc csrc dir (_ => None)
     let (renamed, renamedId) = foldAnalyze rsrc csrc dir renamedShapes
@@ -538,12 +559,102 @@ foldCacheCheck rsrc csrc dir = match (
         expectEqual [missingClause "Rect"] renamed,
       ),
     ]
-  _ => fail "could not write the fold fixture"
+  Err _ => fail "could not write the fold fixture"
 
 test "the pass caches serve an unchanged module and recompute it when its import's constructors change" =
-  match (readFile "stdlib/runtime.mdk", readFile "stdlib/core.mdk")
-    (Ok rsrc, Ok csrc) => withScratchDir (foldCacheCheck rsrc csrc)
-    _ => fail "could not read the prelude pair"
+  withPreludeInScratch foldCacheCheck
+
+-- The resolved value the resolve pass's cache holds for module [mid].
+resolveCachedValue : String -> Option ResolvedModule
+resolveCachedValue mid =
+  map (e => e.peValue) (omLookup mid passCacheRef.value.pcResolve)
+
+-- One module's value as the comparison reads it: its id and decls (rendered),
+-- its errors and its exports' namespaces (`ModuleExports` has no `Eq`).
+resolvedView : ResolveWalk ->
+  ResolvedModule ->
+  (List (String, String), List String, Option (List String))
+resolvedView walk m = (
+  map
+    ((mid, decls) => (mid, programToSexp decls))
+    (resolvedModules (assembleResolved walk [m])),
+  map ppResError (resolvedModuleErrors m),
+  map exportsView (resolvedExports m),
+)
+
+exportsView : ModuleExports -> List String
+exportsView e = [
+  e.modId,
+  debug e.expValues,
+  debug e.expTypes,
+  debug e.expAbstractData,
+  debug e.expCtors,
+  debug e.expTypeCtors,
+  debug e.expFieldOwners,
+  debug e.expInterfaces,
+  debug e.expIfaceMethods,
+  debug e.expIfaceOrigins,
+  debug e.expTypeOrigins,
+  debug e.expCtorOrigins,
+  debug e.expEffects,
+  debug e.expEffectOrigins,
+  debug e.expNewtypeCtors,
+  debug e.expAbstractCtors,
+]
+
+-- [mods] resolved afresh, module by module, as the resolve pass would compute
+-- them with no cache.
+recomputedModules : ResolveWalk ->
+  OrdMap ModuleExports ->
+  List (String, List Decl) ->
+  List ResolvedModule
+recomputedModules _ _ [] = []
+recomputedModules walk known ((mid, decls) :: rest) =
+  let m = resolveModuleIn walk None known mid decls
+  m
+    :: recomputedModules
+      walk
+      (option known (e => omInsert e.modId e known) (resolvedExports m))
+      rest
+
+servedValueCheck : String -> String -> String -> <IO, FileWrite> Expectation
+servedValueCheck rsrc csrc dir = match writeFoldFixture dir
+  Ok _ =>
+    let (_, coldId) = foldAnalyze rsrc csrc dir (_ => None)
+    let (_, servedId) = foldAnalyze rsrc csrc dir (_ => None)
+    let ids = ["fcshapes", "fcm", "fcmain"]
+    let walk = internalFrontWalk [] rsrc csrc
+    let loaded =
+      loadProgramFilesLocatedCachedSourcesE
+        (Ref omEmpty)
+        (_ => None)
+        "\{dir}/fcmain.mdk"
+        [dir, "stdlib"]
+    match loaded
+      (Ok mods, _) =>
+        let fresh = recomputedModules walk omEmpty (desugaredModPairs mods)
+        expectEach [
+          ("the second analyze serves fcm", expectEqual coldId servedId),
+          (
+            "the cache holds every module of the graph",
+            expectEqual
+              [True, True, True]
+              (map (mid => isSome (resolveCachedValue mid)) ids),
+          ),
+          (
+            "each served value is the recomputed one",
+            expectEqual
+              (map (resolvedView walk) fresh)
+              (filterMap
+                (mid => map (resolvedView walk) (resolveCachedValue mid))
+                ids),
+          ),
+        ]
+      _ => fail "could not load the fold fixture"
+  Err _ => fail "could not write the fold fixture"
+
+test "a served module's resolved value equals a recomputed one" =
+  withPreludeInScratch servedValueCheck
 
 -- ── the caches hold the graph last analyzed ────────────────────────────────
 
@@ -1123,6 +1234,7 @@ siblingFixture file =
     (rsrc csrc =>
       let (cj, rejected, _) =
         checkJsonFileParts
+          (_ _ => ())
           False
           rsrc
           csrc
@@ -1373,7 +1485,8 @@ siblingMessages : String -> <IO> String
 siblingMessages target = withPreludeOr
   "the prelude pair could not be read"
   (rsrc csrc =>
-    let (cj, _, _) = checkJsonFileParts False rsrc csrc target "stdlib"
+    let (cj, _, _) =
+      checkJsonFileParts (_ _ => ()) False rsrc csrc target "stdlib"
     ppCheckJson cj)
 
 test "a name private to the subject is not reported as a public ambiguity" =

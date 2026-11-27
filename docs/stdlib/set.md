@@ -12,7 +12,7 @@ The `Set { x, ... }` literal builds a set; the empty set is `empty`. For
 elements that are `Hashable` but not `Ord`, or when order does not
 matter, see `hash_set`.
 
-### `Set`
+## `Set`
 
 ```
 data Set a

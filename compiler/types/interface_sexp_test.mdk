@@ -4,6 +4,7 @@ import types.interface_sexp.{invocationViewSExp, invocationViewOfSExp}
 -- every field of the prelude's interface value, survives encode, render, parse
 -- and decode with its text, its rendering and its ids intact; malformed text
 -- is refused with its path.
+import types.tc_types.{StepKeys(..)}
 import test.{
   Expectation, expectEqual, expectEach, expectAll, expectAtLeast,
   expectTextContainsAll, labelFail, fail
@@ -63,6 +64,7 @@ import types.tc_types.{
   PredicateSlot(..), PredicateSlotArgs(..), MethodPredicateSlot(..),
   CDeclaredPrefix(..), BuiltinClasses(..)
 }
+import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   checkModulesChainReportFor, checkModulesEntryFullReportK, defaultDriveInputs,
   driveInputsFor, entrySplit
@@ -198,12 +200,11 @@ stdlibRows dir = do
     checkModulesChainReportFor
       (driveInputsFor None flat owned)
       False
-      None
       ""
-      []
-      runtimeDecls
-      coreDecls
-      (map (p => (fst p, desugarIn (fst p) (snd p))) pairs)
+      (Recording [])
+      (resolveGraph
+        (openWalk runtimeDecls coreDecls)
+        (map (p => (fst p, desugarIn (fst p) (snd p))) pairs))
   graphRows <- publishedRows report
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   runtimeRows <- flatRows (driveInputsFor None True []) rsrc
@@ -216,13 +217,14 @@ flatRows : DriveInputs ->
   <IO, FileRead> Result String (List (String, PubScheme))
 flatRows inputs src = do
   (runtimeDecls, coreDecls) <- prelude ()
-  let (report, _) = checkModulesEntryFullReportK
-    inputs
-    False
-    None
-    runtimeDecls
-    coreDecls
-    [("__user__", desugar (parseLocated src))]
+  let (report, _) =
+    checkModulesEntryFullReportK
+      inputs
+      False
+      (resolveFile
+        (openWalk runtimeDecls coreDecls)
+        "__user__"
+        (desugar (parseLocated src)))
   match entrySplit report
     (_, rows, [], _) => Ok rows
     (_, _, errs, _) => Err "the file has \{length errs} type error(s)"
@@ -639,12 +641,15 @@ preludeInterface () = match !preludeInterfaceCell
   None =>
     let v = do
       (runtimeDecls, coreDecls) <- prelude ()
-      let _ = checkModulesChainReportFor defaultDriveInputs False (Some (
-        4364,
-        3,
-      )) "" [] runtimeDecls coreDecls [
-        ("m", desugarIn "m" (parseLocated "x = 1")),
-      ]
+      let _ =
+        checkModulesChainReportFor
+          defaultDriveInputs
+          False
+          ""
+          (Recording [])
+          (resolveGraph (keyedWalk runtimeDecls coreDecls (4364, 3)) [
+            ("m", desugarIn "m" (parseLocated "x = 1")),
+          ])
       match currentPreludeInterface ()
         [(_, pi)] => Ok pi
         sections => Err "expected one section, got \{length sections}"

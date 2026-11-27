@@ -988,7 +988,7 @@ projectFileRows dir stamp root path =
     Err _ => ("", [])
     Ok (digest, rows) => (digest, rows)
 
--- `<MEDAKA_ROOT>/stdlib`, resolved exactly as the CLI resolves it (`envOr
+-- `<MEDAKA_ROOT>/stdlib`, resolved exactly as the CLI resolves it (`support.util.envOr
 -- "MEDAKA_ROOT" (defaultMedakaRoot ())`, `driver/build_cmd.mdk`) — an unset or empty
 -- var falls back to the running executable's own directory, so a relocated
 -- `medaka` still finds its stdlib.  Restated locally rather than imported so the

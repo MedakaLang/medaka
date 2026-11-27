@@ -157,13 +157,6 @@ for one gate was still omitted in later sprints. The end-of-sprint unnarrowed CI
 and does not depend on a packet author remembering. §6 names the checks that
 prove THIS slice's own claim; everything else is that run's job.
 
-**"LEG A diff must be additive-only" allows one exception, stated up front if
-it applies: a verified pure signature change** (row count unchanged, the
-content diff is exactly the signature/comment move and nothing else) is a
-legitimate modified-row diff, not a violation. If a slice's transform is known ahead of time to
-rename/re-sign rather than purely add, say so in §6 rather than leaving the
-implementer or reviewer to argue it after the fact.
-
 ## The refusal license — implied verbatim in every packet
 
 > The moment contact with the source contradicts this packet — a false
@@ -219,7 +212,9 @@ author-side half of the `style-review` pass, and they front-load the findings
 that pass would otherwise raise a day later.
 
 1. **Which `stdlib/` or `compiler/support/` functions did you look for before
-   writing any new helper? Name them** — or say "no new helper written". (The
+   writing any new helper? Name them, and the file you edit and its siblings
+   (grep it for the verb you are about to define)** — or say "no new helper
+   written". (The
    reference is `docs/stdlib/index.md`, name-by-name; `rule-stdlib-reimpl` in
    `compiler/tools/lint.mdk` is a floor, not the check — it cannot see a
    renamed reimplementation.)

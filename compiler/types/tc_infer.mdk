@@ -89,7 +89,6 @@ import types.tc_diag_text.{
   renderCallArgs,
   tyOfMsg,
   u64RangeText,
-  unboundVarMsg,
   unknownFieldMsg,
   unreachableAltWarning,
   unreachableArmWarning,
@@ -213,6 +212,7 @@ import types.tc_occurrence.{
   recordUnopSite,
   siteHeadCell,
   siteRouteCell,
+  unboundVarFresh,
 }
 import types.tc_groups.{
   checkAnnotTooGeneral,
@@ -900,11 +900,6 @@ inferFieldAccess env e fname ev
 -- typecheck infers function params as fresh vars, not yet pinned to their sig).
 inferValueField : TcEnv -> Expr -> Mono
 inferValueField env e = refStored env.teDyn (infer env e)
-
-unboundVarFresh : ModuleCtx -> String -> Mono
-unboundVarFresh mctx name =
-  pushTypeError mctx TUnbound (unboundVarMsg name)
-  freshVar mctx ()
 
 inferRecordUpdate : TcEnv -> Expr -> List FieldAssign -> EvId -> Mono
 inferRecordUpdate env base fields ev = match firstFieldName fields

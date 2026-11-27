@@ -12,7 +12,7 @@ Keys need `Eq` and `Hashable`, and the two must agree: equal keys must
 hash equally. `deriving (Hashable)` gives a key type an instance that
 agrees with its derived `Eq`.
 
-### `HashMap`
+## `HashMap`
 
 ```
 data HashMap k v

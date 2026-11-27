@@ -154,8 +154,7 @@ decodeString s = map (bs => fromUtf8 (toArray bs)) (decode s)
 
 toBytes : List Int -> Bytes
 toBytes xs =
-  fromArrayAssumeByteDomain
-    (arrayFromList (map (b => (b % 256 + 256) % 256) xs))
+  fromArrayAssumeByteDomain (arrayFromList (map (b => bitAnd b 255) xs))
 
 prop "hex round-trip: decode (encode b) == Ok b" (xs : List Int) =
   let b = toBytes xs

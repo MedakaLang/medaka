@@ -1,5 +1,5 @@
 # META
-source_lines=6617
+source_lines=6791
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -118,6 +118,7 @@ import support.util.{
   startsWith,
   sortUniqS,
   isEmptyL,
+  isNonEmptyL,
   selfBinding,
 }
 import frontend.ast.{SiblingPair}
@@ -3180,11 +3181,7 @@ resErrorDedupKey e =
 export
 resolveProgram : List Decl -> List Decl -> List Decl -> List ResError
 resolveProgram runtimeDecls preludeDecls prog =
-  stageBump "resolve"
-  let env = buildEnv runtimeDecls preludeDecls prog []
-  dedupResErrors
-    (buildErrors preludeDecls (coreExports preludeDecls) prog
-      ++ flatMap (checkDecl env) prog)
+  resolveProgramG2 [] runtimeDecls preludeDecls prog
 
 -- Like resolveProgram but flags references to internal-only externs listed in
 -- `internalGuard` (empty ⇒ unrestricted).  The single-file `medaka check` error
@@ -3196,11 +3193,25 @@ resolveProgramG2 : List String ->
   List Decl ->
   List ResError
 resolveProgramG2 internalGuard runtimeDecls preludeDecls prog =
+  resolvedModuleErrors
+    (fileModule internalGuard runtimeDecls preludeDecls "" prog)
+
+-- The single-file resolve of [prog] as the module [name].  A single file builds
+-- no exports: nothing after it reads them.
+fileModule : List String ->
+  List Decl ->
+  List Decl ->
+  String ->
+  List Decl ->
+  ResolvedModule
+fileModule internalGuard runtimeDecls preludeDecls name prog =
   stageBump "resolve"
   let env = buildEnv runtimeDecls preludeDecls prog internalGuard
-  dedupResErrors
-    (buildErrors preludeDecls (coreExports preludeDecls) prog
-      ++ flatMap (checkDecl env) prog)
+  let errs =
+    dedupResErrors
+      (buildErrors preludeDecls (coreExports preludeDecls) prog
+        ++ flatMap (checkDecl env) prog)
+  ResolvedModule name prog errs None
 
 -- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
 -- "`import a.{n}`, `import b.{n}` or `import c.{n}`".
@@ -4774,17 +4785,7 @@ resolveModulesErrors : List Decl ->
   List (String, List Decl) ->
   List ResError
 resolveModulesErrors rt pre known mods =
-  resolveModulesErrorsG
-    ResolveWalk {
-      rwAllowInternal = True,
-      rwTrusted = [],
-      rwSibling = [],
-      rwPreludeKey = None,
-      rwRuntime = rt,
-      rwPrelude = pre,
-    }
-    known
-    mods
+  resolveModulesErrorsG (openWalk rt pre) known mods
 
 -- Guarded variant: trust is decided per module by the `ResolveWalk`.
 --
@@ -4799,24 +4800,8 @@ resolveModulesErrorsPairsG : ResolveWalk ->
   OrdMap ModuleExports ->
   List (String, List Decl) ->
   List (String, List ResError)
-resolveModulesErrorsPairsG walk known0 mods = go known0 mods
-  where
-    subjectOf = importerSubject walk.rwSibling mods
-    go _ [] = []
-    go known ((mid, prog) :: rest) =
-      let guard =
-        internalGuardFor (moduleTrusted walk.rwAllowInternal walk.rwTrusted mid)
-      let (exp, errs) =
-        resolveModuleG
-          guard
-          (subjectOf mid)
-          walk.rwPreludeKey
-          walk.rwRuntime
-          walk.rwPrelude
-          known
-          mid
-          prog
-      (mid, errs) :: go (omInsert exp.modId exp known) rest
+resolveModulesErrorsPairsG walk known mods =
+  map moduleErrorPair (resolveGraphFrom walk known mods)
 
 -- Flat union of every module's raw errors, in dependency-first order — the shape
 -- `resolveModulesErrors` wants.
@@ -4841,36 +4826,12 @@ resolveModulesToLines runtimeDecls preludeDecls mods =
       (resolveModulesErrors runtimeDecls preludeDecls omEmpty mods))
 
 -- Rendering lives at ONE place, `driver.diagnostics.ppResolveErrorsByFile`, which
--- walks the pairs `resolveModulesErrorsByFile` below hands it and formats each
+-- walks the pairs `resolvedErrorsByFile` hands it and formats each
 -- `ResError` through `diagOfResError` + `ppDiagCliLines`.  It cannot live HERE:
 -- the caret block needs the module's SOURCE TEXT (resolve is pure, and the
 -- loader drops source after parsing), and `diagnostics.mdk` imports THIS module,
 -- so the dependency only runs one way.  The per-module ATTRIBUTION is owned here:
--- see `resolveModulesErrorsByFile`.
-
--- Attributes each module's resolve errors to that module's OWN file, looked up
--- in `modPaths` (a modId → real file path assoc the loader carries), and stops
--- one step short of rendering.  `check` (#41), `run` and `build` (#186/#1360)
--- all gate on this seam.  Fixes the multi-module misattribution where an
--- IMPORTED module's error printed the ENTRY file's path (#41): the multi-module
--- `parseLocated` Locs carry `file == ""`, so a single shared fallback file sent
--- EVERY module's errors to the entry.  Pairing each error with its module's path
--- fixes the attribution at the render boundary — resolve is re-run per module
--- here anyway (to thread exports), so it is the natural place to do it.
---
--- 🚨 A modId absent from `modPaths` degrades to `""` (which renders as
--- `<unknown location>`), NEVER to another module's file.  That degradation is
--- the whole point of #41/#186/#1360 and must not be "improved" into a
--- single-`target` fallback.
-export
-resolveModulesErrorsByFile : List (String, String) ->
-  ResolveWalk ->
-  List (String, List Decl) ->
-  List (String, List ResError)
-resolveModulesErrorsByFile modPaths walk mods =
-  map
-    (fileOfModuleErrors modPaths)
-    (resolveModulesErrorsPairsG walk omEmpty mods)
+-- see `resolvedErrorsByFile`.
 
 fileOfModuleErrors : List (String, String) ->
   (String, List ResError) ->
@@ -4878,6 +4839,219 @@ fileOfModuleErrors : List (String, String) ->
 fileOfModuleErrors modPaths (mid, errs) =
   let file = optionOr "" (lookupAssoc mid modPaths)
   (file, errs)
+
+-- ── the resolved program ────────────────────────────────────────────────────
+-- Resolve's output as a value only this module constructs (design §3.8, N7):
+-- what a typecheck drive is handed, so a door that never resolved has nothing
+-- to hand it.  A module carries its id, the desugared decls resolve read, its
+-- errors, and the exports it built for the modules after it (`None` for a
+-- single file).  A program carries its modules in dependency order, the entry
+-- last, and the prelude they were resolved against with that prelude's memo key.
+export data ResolvedModule =
+  ResolvedModule String (List Decl) (List ResError) (Option ModuleExports)
+
+export data ResolvedProgram =
+  ResolvedProgram (Option (Int, Int)) (List Decl) (List Decl) (List ResolvedModule)
+
+-- A walk that guards no module, judges no test sibling and keys no prelude
+-- memo, over [runtimeDecls] and [preludeDecls].
+export
+openWalk : List Decl -> List Decl -> ResolveWalk
+openWalk runtimeDecls preludeDecls = ResolveWalk {
+  rwAllowInternal = True,
+  rwTrusted = [],
+  rwSibling = [],
+  rwPreludeKey = None,
+  rwRuntime = runtimeDecls,
+  rwPrelude = preludeDecls,
+}
+
+-- `openWalk` with the prelude memo key [key] set: a drive handed the value this
+-- walk produces serves and records the prelude's check under that key.
+export
+keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
+keyedWalk runtimeDecls preludeDecls key =
+  { openWalk runtimeDecls preludeDecls | rwPreludeKey = Some key }
+
+-- The module id of a single file that belongs to no loaded module: the flat
+-- entry of a one-file check, its binders stamped under no module.
+export
+userModuleId : String
+userModuleId = "__user__"
+
+-- [errs] one per line, or [clean ()] when resolve found none: the report of a
+-- single-file check, which typechecks only a program resolve accepted.
+export
+resolveErrorsReport : List ResError -> (Unit -> String) -> String
+resolveErrorsReport [] clean = clean ()
+resolveErrorsReport errs _ = joinNl (map ppResError errs)
+
+-- [prog] as a single file named [name], under the internal-extern guard
+-- [walk] gives that name (`resolveProgramG2`'s resolve).
+export
+resolveFile : ResolveWalk -> String -> List Decl -> ResolvedProgram
+resolveFile walk name prog =
+  let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted name
+  assembleResolved walk [
+    fileModule
+      (internalGuardFor trusted)
+      walk.rwRuntime
+      walk.rwPrelude
+      name
+      prog,
+  ]
+
+-- A graph, its modules dependency-first, each resolved against the exports of
+-- the modules before it.
+export
+resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
+resolveGraph walk mods =
+  assembleResolved walk (resolveGraphFrom walk omEmpty mods)
+
+resolveGraphFrom : ResolveWalk ->
+  OrdMap ModuleExports ->
+  List (String, List Decl) ->
+  List ResolvedModule
+resolveGraphFrom walk known0 mods = go known0 mods
+  where
+    subjectOf = importerSubject walk.rwSibling mods
+    go _ [] = []
+    go known ((mid, prog) :: rest) =
+      let m = resolveModuleIn walk (subjectOf mid) known mid prog
+      m :: go (knownAfter m known) rest
+
+-- One module of a graph: [known] holds the exports of the modules before it and
+-- [subject] its test subject when it is that subject's sibling
+-- (`importerSubject`).
+export
+resolveModuleIn : ResolveWalk ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ResolvedModule
+resolveModuleIn walk subject known mid prog =
+  let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
+  let (exp, errs) =
+    resolveModuleG
+      (internalGuardFor trusted)
+      subject
+      walk.rwPreludeKey
+      walk.rwRuntime
+      walk.rwPrelude
+      known
+      mid
+      prog
+  ResolvedModule mid prog errs (Some exp)
+
+-- [mods], dependency-first, as one program resolved under [walk].
+export
+assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
+assembleResolved walk mods =
+  ResolvedProgram walk.rwPreludeKey walk.rwRuntime walk.rwPrelude mods
+
+-- [r] with only the modules [keep] names, in their order.
+export
+restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
+restrictResolved keep (ResolvedProgram key rt core mods) =
+  let kept = omFromNames keep omEmpty
+  ResolvedProgram
+    key
+    rt
+    core
+    (filterList (m => omHasKey (resolvedModuleId m) kept) mods)
+
+-- [known] with [m]'s exports, when it built any.
+knownAfter : ResolvedModule -> OrdMap ModuleExports -> OrdMap ModuleExports
+knownAfter m known = match resolvedExports m
+  Some exp => omInsert exp.modId exp known
+  None => known
+
+export
+resolvedPreludeKey : ResolvedProgram -> Option (Int, Int)
+resolvedPreludeKey (ResolvedProgram key _ _ _) = key
+
+export
+resolvedRuntime : ResolvedProgram -> List Decl
+resolvedRuntime (ResolvedProgram _ rt _ _) = rt
+
+export
+resolvedCore : ResolvedProgram -> List Decl
+resolvedCore (ResolvedProgram _ _ core _) = core
+
+-- Each module's id and decls, dependency-first.
+export
+resolvedModules : ResolvedProgram -> List (String, List Decl)
+resolvedModules (ResolvedProgram _ _ _ mods) =
+  map (m => (resolvedModuleId m, resolvedDecls m)) mods
+
+-- The errors of every module, dependency-first, flattened.
+export
+resolvedErrors : ResolvedProgram -> List ResError
+resolvedErrors r = flatMap snd (resolvedErrorsByModule r)
+
+-- Each module's id and errors, dependency-first.
+export
+resolvedErrorsByModule : ResolvedProgram -> List (String, List ResError)
+resolvedErrorsByModule (ResolvedProgram _ _ _ mods) = map moduleErrorPair mods
+
+-- The ids of the modules whose resolve verdict is "rejected": each module with a
+-- resolve error, and each module that imports one of those, directly or through
+-- others (the modules are dependency-first, so one pass reaches every importer).
+-- A drive answers a method occurrence nothing binds in such a module as it answers
+-- a value occurrence nothing binds; in any other module the miss is a typechecker
+-- defect and stays a panic.
+export
+resolvedRejectedModules : ResolvedProgram -> List String
+resolvedRejectedModules (ResolvedProgram _ _ _ mods) = go [] omEmpty mods
+  where
+    go acc _ [] = acc
+    go acc seen (m :: rest) =
+      if rejected seen m then
+        go
+          (resolvedModuleId m :: acc)
+          (omInsert (resolvedModuleId m) () seen)
+          rest
+      else
+        go acc seen rest
+    rejected seen m =
+      isNonEmptyL (resolvedModuleErrors m)
+        || anyList
+          (p => omHasKey (useModId p) seen)
+          (usePathsOf (resolvedDecls m))
+
+-- Each module's errors against that module's OWN file, looked up in [modPaths]
+-- (a modId -> real file path assoc the loader carries); it stops one step short
+-- of rendering.  `check` (#41), `run` and `build` (#186/#1360) all gate on this
+-- seam.  The multi-module `parseLocated` Locs carry `file == ""`, so a single
+-- shared fallback file would send EVERY module's errors to the entry; pairing
+-- each error with its module's path fixes the attribution at the render
+-- boundary.  A modId absent from `modPaths` degrades to `""` (which renders as
+-- `<unknown location>`), never to another module's file: that must not be
+-- "improved" into a single-`target` fallback.
+export
+resolvedErrorsByFile : List (String, String) ->
+  ResolvedProgram ->
+  List (String, List ResError)
+resolvedErrorsByFile modPaths r =
+  map (fileOfModuleErrors modPaths) (resolvedErrorsByModule r)
+
+moduleErrorPair : ResolvedModule -> (String, List ResError)
+moduleErrorPair m = (resolvedModuleId m, resolvedModuleErrors m)
+
+resolvedModuleId : ResolvedModule -> String
+resolvedModuleId (ResolvedModule mid _ _ _) = mid
+
+resolvedDecls : ResolvedModule -> List Decl
+resolvedDecls (ResolvedModule _ prog _ _) = prog
+
+export
+resolvedModuleErrors : ResolvedModule -> List ResError
+resolvedModuleErrors (ResolvedModule _ _ errs _) = errs
+
+export
+resolvedExports : ResolvedModule -> Option ModuleExports
+resolvedExports (ResolvedModule _ _ _ exp) = exp
 
 -- ── binding-reference stamping (stampTopScope, stampExpr) ───────────────────
 -- Stamps every surviving plain `EVar x` occurrence with the binder it names
@@ -6626,7 +6800,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ns" true) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "isHint" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "selfBinding" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "selfBinding" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "filterInSet" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsCtors" false) (mem "nsTypeCtors" false) (mem "nsFieldOwners" false) (mem "nsInterfaces" false) (mem "nsIfaceOrigins" false) (mem "nsTypeOrigins" false) (mem "nsCtorOrigins" false) (mem "nsEffects" false) (mem "nsNewtypeCtors" false) (mem "exportsIn" false) (mem "directIn" false) (mem "buildExportsWith" false) (mem "pubIfaceMethodSets" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameCollision" true) (mem "NameRung" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "bindingImporters" false) (mem "importedSurfaces" false) (mem "PreludeNames" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "ownCollisions" false) (mem "preludeNamesOf" false) (mem "scopeCollisions" false))))
@@ -7397,9 +7571,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "resErrorDedupKey" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "resErrorDedupKey" ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "resErrorCode") (EVar "e")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EApp (EVar "resErrorLoc") (EVar "e"))))) (ELit (LString ""))))
 (DTypeSig true "resolveProgram" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "resolveProgram" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "resolve")))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EVar "buildEnv") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "prog")) (EListLit))) (DoExpr (EApp (EVar "dedupResErrors") (EBinOp "++" (EApp (EApp (EApp (EVar "buildErrors") (EVar "preludeDecls")) (EApp (EVar "coreExports") (EVar "preludeDecls"))) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkDecl") (EVar "env"))) (EVar "prog")))))))
+(DFunDef false "resolveProgram" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "resolveProgramG2") (EListLit)) (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "prog")))
 (DTypeSig true "resolveProgramG2" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "resolveProgramG2" ((PVar "internalGuard") (PVar "runtimeDecls") (PVar "preludeDecls") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "resolve")))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EVar "buildEnv") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "prog")) (EVar "internalGuard"))) (DoExpr (EApp (EVar "dedupResErrors") (EBinOp "++" (EApp (EApp (EApp (EVar "buildErrors") (EVar "preludeDecls")) (EApp (EVar "coreExports") (EVar "preludeDecls"))) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkDecl") (EVar "env"))) (EVar "prog")))))))
+(DFunDef false "resolveProgramG2" ((PVar "internalGuard") (PVar "runtimeDecls") (PVar "preludeDecls") (PVar "prog")) (EApp (EVar "resolvedModuleErrors") (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EVar "internalGuard")) (EVar "runtimeDecls")) (EVar "preludeDecls")) (ELit (LString ""))) (EVar "prog"))))
+(DTypeSig false "fileModule" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
+(DFunDef false "fileModule" ((PVar "internalGuard") (PVar "runtimeDecls") (PVar "preludeDecls") (PVar "name") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "resolve")))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EVar "buildEnv") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "prog")) (EVar "internalGuard"))) (DoLet false false (PVar "errs") (EApp (EVar "dedupResErrors") (EBinOp "++" (EApp (EApp (EApp (EVar "buildErrors") (EVar "preludeDecls")) (EApp (EVar "coreExports") (EVar "preludeDecls"))) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkDecl") (EVar "env"))) (EVar "prog"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "name")) (EVar "prog")) (EVar "errs")) (EVar "None")))))
 (DTypeSig false "importChoices" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "importChoices" ((PVar "n") (PVar "ms")) (EBlock (DoLet false false (PVar "choices") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`import ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "}`"))))) (EVar "ms"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "choices")) (arm (PList) () (ELit (LString ""))) (arm (PList (PVar "only")) () (EVar "only")) (arm (PCons (PVar "lastChoice") (PVar "earlier")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "reverseL") (EVar "earlier"))))) (ELit (LString " or "))) (EApp (EVar "$core.display") (EVar "lastChoice"))) (ELit (LString ""))))))))
 (DTypeSig true "ppResError" (TyFun (TyCon "ResError") (TyCon "String")))
@@ -7725,17 +7901,66 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "reexportLeaks" ((PVar "exported") (PVar "full") (PTuple (PVar "path") (PVar "loc"))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "PrivilegedReexport") (EVar "n")) (EFieldAccess (EVar "full") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (EApp (EApp (EApp (EVar "privilegedCarry") (EVar "exported")) (EVar "full")) (EVar "path"))))
 (DData Public "ResolveWalk" () ((variant "ResolveWalk" (ConNamed (field "rwAllowInternal" (TyCon "Bool")) (field "rwTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "rwSibling" (TyApp (TyCon "List") (TyCon "SiblingPair"))) (field "rwPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "rwRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "rwPrelude" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
 (DTypeSig false "resolveModulesErrors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "resolveModulesErrors" ((PVar "rt") (PVar "pre") (PVar "known") (PVar "mods")) (EApp (EApp (EApp (EVar "resolveModulesErrorsG") (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "rt")) (fa "rwPrelude" (EVar "pre"))))) (EVar "known")) (EVar "mods")))
+(DFunDef false "resolveModulesErrors" ((PVar "rt") (PVar "pre") (PVar "known") (PVar "mods")) (EApp (EApp (EApp (EVar "resolveModulesErrorsG") (EApp (EApp (EVar "openWalk") (EVar "rt")) (EVar "pre"))) (EVar "known")) (EVar "mods")))
 (DTypeSig false "resolveModulesErrorsPairsG" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "resolveModulesErrorsPairsG" ((PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "guard") (EApp (EVar "internalGuardFor") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid")))) (DoLet false false (PTuple (PVar "exp") (PVar "errs")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleG") (EVar "guard")) (EApp (EVar "subjectOf") (EVar "mid"))) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EVar "errs")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
+(DFunDef false "resolveModulesErrorsPairsG" ((PVar "walk") (PVar "known") (PVar "mods")) (EApp (EApp (EVar "map") (EVar "moduleErrorPair")) (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "walk")) (EVar "known")) (EVar "mods"))))
 (DTypeSig false "resolveModulesErrorsG" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "resolveModulesErrorsG" ((PVar "walk") (PVar "known") (PVar "mods")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "resolveModulesErrorsPairsG") (EVar "walk")) (EVar "known")) (EVar "mods"))))
 (DTypeSig true "resolveModulesToLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))))
 (DFunDef false "resolveModulesToLines" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "mods")) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "resErrorSexp")) (EApp (EApp (EApp (EApp (EVar "resolveModulesErrors") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "omEmpty")) (EVar "mods")))))
-(DTypeSig true "resolveModulesErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "resolveModulesErrorsByFile" ((PVar "modPaths") (PVar "walk") (PVar "mods")) (EApp (EApp (EVar "map") (EApp (EVar "fileOfModuleErrors") (EVar "modPaths"))) (EApp (EApp (EApp (EVar "resolveModulesErrorsPairsG") (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))
 (DTypeSig false "fileOfModuleErrors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "fileOfModuleErrors" ((PVar "modPaths") (PTuple (PVar "mid") (PVar "errs"))) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "modPaths")))) (DoExpr (ETuple (EVar "file") (EVar "errs")))))
+(DData Abstract "ResolvedModule" () ((variant "ResolvedModule" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "Option") (TyCon "ModuleExports"))))) ())
+(DData Abstract "ResolvedProgram" () ((variant "ResolvedProgram" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResolvedModule"))))) ())
+(DTypeSig true "openWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolveWalk"))))
+(DFunDef false "openWalk" ((PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "runtimeDecls")) (fa "rwPrelude" (EVar "preludeDecls")))))
+(DTypeSig true "keyedWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "ResolveWalk")))))
+(DFunDef false "keyedWalk" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "key")) (ERecordUpdate (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "preludeDecls")) ((fa "rwPreludeKey" (EApp (EVar "Some") (EVar "key"))))))
+(DTypeSig true "userModuleId" (TyCon "String"))
+(DFunDef false "userModuleId" () (ELit (LString "__user__")))
+(DTypeSig true "resolveErrorsReport" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyFun (TyFun (TyCon "Unit") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "resolveErrorsReport" ((PList) (PVar "clean")) (EApp (EVar "clean") (ELit LUnit)))
+(DFunDef false "resolveErrorsReport" ((PVar "errs") PWild) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "ppResError")) (EVar "errs"))))
+(DTypeSig true "resolveFile" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
+(DFunDef false "resolveFile" ((PVar "walk") (PVar "name") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EApp (EVar "internalGuardFor") (EVar "trusted"))) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "name")) (EVar "prog")))))))
+(DTypeSig true "resolveGraph" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))
+(DFunDef false "resolveGraph" ((PVar "walk") (PVar "mods")) (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))
+(DTypeSig false "resolveGraphFrom" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule"))))))
+(DFunDef false "resolveGraphFrom" ((PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
+(DTypeSig true "resolveModuleIn" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
+(DFunDef false "resolveModuleIn" ((PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleG") (EApp (EVar "internalGuardFor") (EVar "trusted"))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))))))
+(DTypeSig true "assembleResolved" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyCon "ResolvedModule")) (TyCon "ResolvedProgram"))))
+(DFunDef false "assembleResolved" ((PVar "walk") (PVar "mods")) (EApp (EApp (EApp (EApp (EVar "ResolvedProgram") (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "mods")))
+(DTypeSig true "restrictResolved" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyCon "ResolvedProgram"))))
+(DFunDef false "restrictResolved" ((PVar "keep") (PCon "ResolvedProgram" (PVar "key") (PVar "rt") (PVar "core") (PVar "mods"))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "omFromNames") (EVar "keep")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedProgram") (EVar "key")) (EVar "rt")) (EVar "core")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "resolvedModuleId") (EVar "m"))) (EVar "kept")))) (EVar "mods"))))))
+(DTypeSig false "knownAfter" (TyFun (TyCon "ResolvedModule") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")))))
+(DFunDef false "knownAfter" ((PVar "m") (PVar "known")) (EMatch (EApp (EVar "resolvedExports") (EVar "m")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known"))) (arm (PCon "None") () (EVar "known"))))
+(DTypeSig true "resolvedPreludeKey" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "resolvedPreludeKey" ((PCon "ResolvedProgram" (PVar "key") PWild PWild PWild)) (EVar "key"))
+(DTypeSig true "resolvedRuntime" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "resolvedRuntime" ((PCon "ResolvedProgram" PWild (PVar "rt") PWild PWild)) (EVar "rt"))
+(DTypeSig true "resolvedCore" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "resolvedCore" ((PCon "ResolvedProgram" PWild PWild (PVar "core") PWild)) (EVar "core"))
+(DTypeSig true "resolvedModules" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "resolvedModules" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedDecls") (EVar "m"))))) (EVar "mods")))
+(DTypeSig true "resolvedErrors" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "resolvedErrors" ((PVar "r")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EVar "resolvedErrorsByModule") (EVar "r"))))
+(DTypeSig true "resolvedErrorsByModule" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
+(DFunDef false "resolvedErrorsByModule" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EVar "map") (EVar "moduleErrorPair")) (EVar "mods")))
+(DTypeSig true "resolvedRejectedModules" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "resolvedRejectedModules" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (ELetGroup ((lgb "go" (clause ((PVar "acc") PWild (PList)) (EVar "acc")) (clause ((PVar "acc") (PVar "seen") (PCons (PVar "m") (PVar "rest"))) (EIf (EApp (EApp (EVar "rejected") (EVar "seen")) (EVar "m")) (EApp (EApp (EApp (EVar "go") (EBinOp "::" (EApp (EVar "resolvedModuleId") (EVar "m")) (EVar "acc"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "resolvedModuleId") (EVar "m"))) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "acc")) (EVar "seen")) (EVar "rest"))))) (lgb "rejected" (clause ((PVar "seen") (PVar "m")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedModuleErrors") (EVar "m"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "useModId") (EVar "p"))) (EVar "seen")))) (EApp (EVar "usePathsOf") (EApp (EVar "resolvedDecls") (EVar "m")))))))) (EApp (EApp (EApp (EVar "go") (EListLit)) (EVar "omEmpty")) (EVar "mods"))))
+(DTypeSig true "resolvedErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
+(DFunDef false "resolvedErrorsByFile" ((PVar "modPaths") (PVar "r")) (EApp (EApp (EVar "map") (EApp (EVar "fileOfModuleErrors") (EVar "modPaths"))) (EApp (EVar "resolvedErrorsByModule") (EVar "r"))))
+(DTypeSig false "moduleErrorPair" (TyFun (TyCon "ResolvedModule") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))
+(DFunDef false "moduleErrorPair" ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedModuleErrors") (EVar "m"))))
+(DTypeSig false "resolvedModuleId" (TyFun (TyCon "ResolvedModule") (TyCon "String")))
+(DFunDef false "resolvedModuleId" ((PCon "ResolvedModule" (PVar "mid") PWild PWild PWild)) (EVar "mid"))
+(DTypeSig false "resolvedDecls" (TyFun (TyCon "ResolvedModule") (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "resolvedDecls" ((PCon "ResolvedModule" PWild (PVar "prog") PWild PWild)) (EVar "prog"))
+(DTypeSig true "resolvedModuleErrors" (TyFun (TyCon "ResolvedModule") (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "resolvedModuleErrors" ((PCon "ResolvedModule" PWild PWild (PVar "errs") PWild)) (EVar "errs"))
+(DTypeSig true "resolvedExports" (TyFun (TyCon "ResolvedModule") (TyApp (TyCon "Option") (TyCon "ModuleExports"))))
+(DFunDef false "resolvedExports" ((PCon "ResolvedModule" PWild PWild PWild (PVar "exp"))) (EVar "exp"))
 (DData Private "StampEnv" () ((variant "StampEnv" (ConPos (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyApp (TyCon "OrdMap") (TyCon "NameRef"))))) ())
 (DTypeSig false "stampLookup" (TyFun (TyCon "String") (TyFun (TyCon "StampEnv") (TyApp (TyCon "Option") (TyCon "NameRef")))))
 (DFunDef false "stampLookup" ((PVar "n") (PCon "StampEnv" (PVar "top") (PVar "locals"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "locals")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "top")))))
@@ -8176,7 +8401,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ns" true) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "isHint" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "selfBinding" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "selfBinding" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "filterInSet" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsCtors" false) (mem "nsTypeCtors" false) (mem "nsFieldOwners" false) (mem "nsInterfaces" false) (mem "nsIfaceOrigins" false) (mem "nsTypeOrigins" false) (mem "nsCtorOrigins" false) (mem "nsEffects" false) (mem "nsNewtypeCtors" false) (mem "exportsIn" false) (mem "directIn" false) (mem "buildExportsWith" false) (mem "pubIfaceMethodSets" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameCollision" true) (mem "NameRung" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "bindingImporters" false) (mem "importedSurfaces" false) (mem "PreludeNames" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "ownCollisions" false) (mem "preludeNamesOf" false) (mem "scopeCollisions" false))))
@@ -8947,9 +9172,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "resErrorDedupKey" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "resErrorDedupKey" ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "resErrorCode") (EVar "e")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "ppResError") (EVar "e")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EApp (EVar "resErrorLoc") (EVar "e"))))) (ELit (LString ""))))
 (DTypeSig true "resolveProgram" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "resolveProgram" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "resolve")))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EVar "buildEnv") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "prog")) (EListLit))) (DoExpr (EApp (EVar "dedupResErrors") (EBinOp "++" (EApp (EApp (EApp (EVar "buildErrors") (EVar "preludeDecls")) (EApp (EVar "coreExports") (EVar "preludeDecls"))) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkDecl") (EVar "env"))) (EVar "prog")))))))
+(DFunDef false "resolveProgram" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "resolveProgramG2") (EListLit)) (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "prog")))
 (DTypeSig true "resolveProgramG2" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "resolveProgramG2" ((PVar "internalGuard") (PVar "runtimeDecls") (PVar "preludeDecls") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "resolve")))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EVar "buildEnv") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "prog")) (EVar "internalGuard"))) (DoExpr (EApp (EVar "dedupResErrors") (EBinOp "++" (EApp (EApp (EApp (EVar "buildErrors") (EVar "preludeDecls")) (EApp (EVar "coreExports") (EVar "preludeDecls"))) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkDecl") (EVar "env"))) (EVar "prog")))))))
+(DFunDef false "resolveProgramG2" ((PVar "internalGuard") (PVar "runtimeDecls") (PVar "preludeDecls") (PVar "prog")) (EApp (EVar "resolvedModuleErrors") (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EVar "internalGuard")) (EVar "runtimeDecls")) (EVar "preludeDecls")) (ELit (LString ""))) (EVar "prog"))))
+(DTypeSig false "fileModule" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
+(DFunDef false "fileModule" ((PVar "internalGuard") (PVar "runtimeDecls") (PVar "preludeDecls") (PVar "name") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "resolve")))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EApp (EVar "buildEnv") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "prog")) (EVar "internalGuard"))) (DoLet false false (PVar "errs") (EApp (EVar "dedupResErrors") (EBinOp "++" (EApp (EApp (EApp (EVar "buildErrors") (EVar "preludeDecls")) (EApp (EVar "coreExports") (EVar "preludeDecls"))) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkDecl") (EVar "env"))) (EVar "prog"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "name")) (EVar "prog")) (EVar "errs")) (EVar "None")))))
 (DTypeSig false "importChoices" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "importChoices" ((PVar "n") (PVar "ms")) (EBlock (DoLet false false (PVar "choices") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`import ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "}`"))))) (EVar "ms"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "choices")) (arm (PList) () (ELit (LString ""))) (arm (PList (PVar "only")) () (EVar "only")) (arm (PCons (PVar "lastChoice") (PVar "earlier")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "reverseL") (EVar "earlier"))))) (ELit (LString " or "))) (EApp (EVar "$core.display") (EVar "lastChoice"))) (ELit (LString ""))))))))
 (DTypeSig true "ppResError" (TyFun (TyCon "ResError") (TyCon "String")))
@@ -9275,17 +9502,66 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "reexportLeaks" ((PVar "exported") (PVar "full") (PTuple (PVar "path") (PVar "loc"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "PrivilegedReexport") (EVar "n")) (EFieldAccess (EVar "full") "modId")) (EApp (EVar "Some") (EVar "loc"))))) (EApp (EApp (EApp (EVar "privilegedCarry") (EVar "exported")) (EVar "full")) (EVar "path"))))
 (DData Public "ResolveWalk" () ((variant "ResolveWalk" (ConNamed (field "rwAllowInternal" (TyCon "Bool")) (field "rwTrusted" (TyApp (TyCon "List") (TyCon "String"))) (field "rwSibling" (TyApp (TyCon "List") (TyCon "SiblingPair"))) (field "rwPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "rwRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "rwPrelude" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
 (DTypeSig false "resolveModulesErrors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "resolveModulesErrors" ((PVar "rt") (PVar "pre") (PVar "known") (PVar "mods")) (EApp (EApp (EApp (EVar "resolveModulesErrorsG") (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "rt")) (fa "rwPrelude" (EVar "pre"))))) (EVar "known")) (EVar "mods")))
+(DFunDef false "resolveModulesErrors" ((PVar "rt") (PVar "pre") (PVar "known") (PVar "mods")) (EApp (EApp (EApp (EVar "resolveModulesErrorsG") (EApp (EApp (EVar "openWalk") (EVar "rt")) (EVar "pre"))) (EVar "known")) (EVar "mods")))
 (DTypeSig false "resolveModulesErrorsPairsG" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "resolveModulesErrorsPairsG" ((PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "guard") (EApp (EVar "internalGuardFor") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid")))) (DoLet false false (PTuple (PVar "exp") (PVar "errs")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleG") (EDictApp "guard")) (EApp (EVar "subjectOf") (EVar "mid"))) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EVar "errs")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
+(DFunDef false "resolveModulesErrorsPairsG" ((PVar "walk") (PVar "known") (PVar "mods")) (EApp (EApp (EMethodRef "map") (EVar "moduleErrorPair")) (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "walk")) (EVar "known")) (EVar "mods"))))
 (DTypeSig false "resolveModulesErrorsG" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "resolveModulesErrorsG" ((PVar "walk") (PVar "known") (PVar "mods")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "resolveModulesErrorsPairsG") (EVar "walk")) (EVar "known")) (EVar "mods"))))
 (DTypeSig true "resolveModulesToLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))))
 (DFunDef false "resolveModulesToLines" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "mods")) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "resErrorSexp")) (EApp (EApp (EApp (EApp (EVar "resolveModulesErrors") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "omEmpty")) (EVar "mods")))))
-(DTypeSig true "resolveModulesErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "resolveModulesErrorsByFile" ((PVar "modPaths") (PVar "walk") (PVar "mods")) (EApp (EApp (EMethodRef "map") (EApp (EVar "fileOfModuleErrors") (EVar "modPaths"))) (EApp (EApp (EApp (EVar "resolveModulesErrorsPairsG") (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))
 (DTypeSig false "fileOfModuleErrors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "fileOfModuleErrors" ((PVar "modPaths") (PTuple (PVar "mid") (PVar "errs"))) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "modPaths")))) (DoExpr (ETuple (EVar "file") (EVar "errs")))))
+(DData Abstract "ResolvedModule" () ((variant "ResolvedModule" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "Option") (TyCon "ModuleExports"))))) ())
+(DData Abstract "ResolvedProgram" () ((variant "ResolvedProgram" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResolvedModule"))))) ())
+(DTypeSig true "openWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolveWalk"))))
+(DFunDef false "openWalk" ((PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "runtimeDecls")) (fa "rwPrelude" (EVar "preludeDecls")))))
+(DTypeSig true "keyedWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "ResolveWalk")))))
+(DFunDef false "keyedWalk" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "key")) (ERecordUpdate (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "preludeDecls")) ((fa "rwPreludeKey" (EApp (EVar "Some") (EVar "key"))))))
+(DTypeSig true "userModuleId" (TyCon "String"))
+(DFunDef false "userModuleId" () (ELit (LString "__user__")))
+(DTypeSig true "resolveErrorsReport" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyFun (TyFun (TyCon "Unit") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "resolveErrorsReport" ((PList) (PVar "clean")) (EApp (EVar "clean") (ELit LUnit)))
+(DFunDef false "resolveErrorsReport" ((PVar "errs") PWild) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "ppResError")) (EVar "errs"))))
+(DTypeSig true "resolveFile" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
+(DFunDef false "resolveFile" ((PVar "walk") (PVar "name") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "fileModule") (EApp (EVar "internalGuardFor") (EVar "trusted"))) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "name")) (EVar "prog")))))))
+(DTypeSig true "resolveGraph" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ResolvedProgram"))))
+(DFunDef false "resolveGraph" ((PVar "walk") (PVar "mods")) (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EApp (EApp (EApp (EVar "resolveGraphFrom") (EVar "walk")) (EVar "omEmpty")) (EVar "mods"))))
+(DTypeSig false "resolveGraphFrom" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "ResolvedModule"))))))
+(DFunDef false "resolveGraphFrom" ((PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
+(DTypeSig true "resolveModuleIn" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
+(DFunDef false "resolveModuleIn" ((PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleG") (EApp (EVar "internalGuardFor") (EVar "trusted"))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))))))
+(DTypeSig true "assembleResolved" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyCon "ResolvedModule")) (TyCon "ResolvedProgram"))))
+(DFunDef false "assembleResolved" ((PVar "walk") (PVar "mods")) (EApp (EApp (EApp (EApp (EVar "ResolvedProgram") (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "mods")))
+(DTypeSig true "restrictResolved" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyCon "ResolvedProgram"))))
+(DFunDef false "restrictResolved" ((PVar "keep") (PCon "ResolvedProgram" (PVar "key") (PVar "rt") (PVar "core") (PVar "mods"))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "omFromNames") (EVar "keep")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedProgram") (EVar "key")) (EVar "rt")) (EVar "core")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "resolvedModuleId") (EVar "m"))) (EVar "kept")))) (EVar "mods"))))))
+(DTypeSig false "knownAfter" (TyFun (TyCon "ResolvedModule") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")))))
+(DFunDef false "knownAfter" ((PVar "m") (PVar "known")) (EMatch (EApp (EVar "resolvedExports") (EVar "m")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known"))) (arm (PCon "None") () (EVar "known"))))
+(DTypeSig true "resolvedPreludeKey" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "resolvedPreludeKey" ((PCon "ResolvedProgram" (PVar "key") PWild PWild PWild)) (EVar "key"))
+(DTypeSig true "resolvedRuntime" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "resolvedRuntime" ((PCon "ResolvedProgram" PWild (PVar "rt") PWild PWild)) (EVar "rt"))
+(DTypeSig true "resolvedCore" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "resolvedCore" ((PCon "ResolvedProgram" PWild PWild (PVar "core") PWild)) (EVar "core"))
+(DTypeSig true "resolvedModules" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "resolvedModules" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedDecls") (EVar "m"))))) (EVar "mods")))
+(DTypeSig true "resolvedErrors" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "resolvedErrors" ((PVar "r")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EVar "resolvedErrorsByModule") (EVar "r"))))
+(DTypeSig true "resolvedErrorsByModule" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
+(DFunDef false "resolvedErrorsByModule" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EMethodRef "map") (EVar "moduleErrorPair")) (EVar "mods")))
+(DTypeSig true "resolvedRejectedModules" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "resolvedRejectedModules" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (ELetGroup ((lgb "go" (clause ((PVar "acc") PWild (PList)) (EVar "acc")) (clause ((PVar "acc") (PVar "seen") (PCons (PVar "m") (PVar "rest"))) (EIf (EApp (EApp (EVar "rejected") (EVar "seen")) (EVar "m")) (EApp (EApp (EApp (EVar "go") (EBinOp "::" (EApp (EVar "resolvedModuleId") (EVar "m")) (EVar "acc"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "resolvedModuleId") (EVar "m"))) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "acc")) (EVar "seen")) (EVar "rest"))))) (lgb "rejected" (clause ((PVar "seen") (PVar "m")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedModuleErrors") (EVar "m"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "useModId") (EVar "p"))) (EVar "seen")))) (EApp (EVar "usePathsOf") (EApp (EVar "resolvedDecls") (EVar "m")))))))) (EApp (EApp (EApp (EVar "go") (EListLit)) (EVar "omEmpty")) (EVar "mods"))))
+(DTypeSig true "resolvedErrorsByFile" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
+(DFunDef false "resolvedErrorsByFile" ((PVar "modPaths") (PVar "r")) (EApp (EApp (EMethodRef "map") (EApp (EVar "fileOfModuleErrors") (EVar "modPaths"))) (EApp (EVar "resolvedErrorsByModule") (EVar "r"))))
+(DTypeSig false "moduleErrorPair" (TyFun (TyCon "ResolvedModule") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))
+(DFunDef false "moduleErrorPair" ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedModuleErrors") (EVar "m"))))
+(DTypeSig false "resolvedModuleId" (TyFun (TyCon "ResolvedModule") (TyCon "String")))
+(DFunDef false "resolvedModuleId" ((PCon "ResolvedModule" (PVar "mid") PWild PWild PWild)) (EVar "mid"))
+(DTypeSig false "resolvedDecls" (TyFun (TyCon "ResolvedModule") (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "resolvedDecls" ((PCon "ResolvedModule" PWild (PVar "prog") PWild PWild)) (EVar "prog"))
+(DTypeSig true "resolvedModuleErrors" (TyFun (TyCon "ResolvedModule") (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "resolvedModuleErrors" ((PCon "ResolvedModule" PWild PWild (PVar "errs") PWild)) (EVar "errs"))
+(DTypeSig true "resolvedExports" (TyFun (TyCon "ResolvedModule") (TyApp (TyCon "Option") (TyCon "ModuleExports"))))
+(DFunDef false "resolvedExports" ((PCon "ResolvedModule" PWild PWild PWild (PVar "exp"))) (EVar "exp"))
 (DData Private "StampEnv" () ((variant "StampEnv" (ConPos (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyApp (TyCon "OrdMap") (TyCon "NameRef"))))) ())
 (DTypeSig false "stampLookup" (TyFun (TyCon "String") (TyFun (TyCon "StampEnv") (TyApp (TyCon "Option") (TyCon "NameRef")))))
 (DFunDef false "stampLookup" ((PVar "n") (PCon "StampEnv" (PVar "top") (PVar "locals"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "locals")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "top")))))

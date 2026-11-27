@@ -805,6 +805,10 @@ table = [
     "i103_importer_member_alias_list_hub_value_and_method/main.mdk"
     "L10(b,c), L3, L5: the i90 hub read through a member alias `{pick as p2}`; the alias binds the value and the method, a located ambiguity at the occurrence `p2` on every verb"
     "ambiguous occurrence",
+  accepts
+    "i104_importer_member_reexport_of_method_through_facade/main.mdk"
+    "L3, L9: a facade that re-exports the method `size` and the type `Box` of an interface it never names; `import lib.reexp.{size}` binds the method, so `size 5` is the Int impl's 50 on every verb"
+    "50\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

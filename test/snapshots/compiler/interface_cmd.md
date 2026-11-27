@@ -1,9 +1,11 @@
 # META
-source_lines=537
+source_lines=959
 stages=DESUGAR,MARK
 # SOURCE
 {- interface_cmd.mdk: `medaka interface write|show|verify`, the driver for the
-   prelude interface file (`<module>.mdki`, the format of `types.interface_sexp`).
+   prelude interface file (`<module>.mdki`, the format of `types.interface_sexp`)
+   and for the interface file of every other stdlib module (`<module>.mdki`, the
+   format of `types.module_interface_sexp`).
 
    `write` is the prelude's judge: it type-checks the module on the
    diagnostics arm under each named target profile, and only a module that
@@ -13,28 +15,49 @@ stages=DESUGAR,MARK
    desugared declarations those trees came from (`<module>.mdkd`, the format
    of `types.prelude_decls`).  `show` prints a file's header and what it
    holds.  `verify` compares the key each file was written under with the key
-   its module has now. -}
+   its module has now.
+
+   A module other than the prelude is checked with the others of one `write` in
+   one drive per profile; its file is the interface the drive recorded for it,
+   under the key of its import closure.  It leaves no `.mdke` or `.mdkd`. -}
 
 import support.path.{hostText, dirOf, baseName, joinPath}
 import args.{
-  ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parseArgs, flag,
-  flagValues, unknownFlagMessage
+  Args, ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parseArgs,
+  flag, flagValues, unknownFlagMessage
 }
 import io.{runCommandOk}
-import list.{zip}
+import list.{zip, nub}
 import map.{entries}
 import string as S
-import driver.build_cmd.{
-  PreludeInputs(..), readPreludeFile, preludeInterfaceKey, faultComponent
+import driver.build_cmd.{readPreludeFile}
+import driver.interface_files.{
+  PreludeInputs(..), preludeInterfaceKey, faultComponent, FileVerdict(..),
+  LoadedModule(..), Probe(..), moduleInterfacePath, stdlibRootOf, moduleIdUnder,
+  withProbe, loadModuleClosure, moduleFileKeys, moduleFileVerdicts
 }
-import driver.diagnostics.{analyzeFrom, ppDiagCliSrc, diagIsError}
+import driver.diagnostic_value.{Diag}
+import driver.diagnostics.{
+  analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery, ppDiagCliSrc,
+  diagIsError
+}
 import driver.front_gate.{cliStdlibExports}
 import frontend.desugar_cache.{desugaredPrelude}
+import frontend.resolve.{openWalk, resolveGraph}
 import frontend.parser.{parseLocated}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
 import support.stage_count.{stageExit}
-import support.util.{joinNl, joinWith}
+import support.util.{joinNl, joinWith, lookupAssoc}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_frame.{KeyGate}
+import types.module_interface.{
+  FileKey(..), ModuleInterface(..), ModuleKey(..), currentModuleInterfaces,
+  retainModuleInterfaces
+}
+import types.module_interface_sexp.{
+  ModuleSection(..), encodeModuleFile, decodeModuleFileGated, isModuleFile,
+  readModuleFileKey
+}
 import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), encodeInterface,
   readInterface, readInterfaceGated, renderFault, mergeSections
@@ -60,24 +83,38 @@ import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 export
 interfaceHelpText : String
 interfaceHelpText = stringConcat [
-  "medaka interface — Write, show and verify the prelude interface file\n",
+  "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n",
   "\n",
   "Usage:\n",
-  "  medaka interface write  <module.mdk> [--target <profile>]...\n",
+  "  medaka interface write  <module.mdk>... [--target <profile>]...\n",
   "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n",
-  "  medaka interface verify <module.mdk>\n",
+  "  medaka interface verify <module.mdk>...\n",
   "\n",
-  "  write   type-checks the module (the prelude's core, with runtime.mdk beside\n",
-  "          it) under each --target profile and writes <module>.mdki beside it.\n",
-  "          Without --target the profiles are the full IO join and\n",
-  "          wasmgc/browser-worker.  It also writes <module>.mdke, the module\n",
-  "          elaborated once with no user module, and <module>.mdkd, the\n",
-  "          desugared declarations of runtime.mdk and the module.  A module\n",
-  "          with a type error leaves no file.\n",
-  "  show    prints the header and every published row of a .mdki, or the\n",
-  "          header and counts of a .mdke or .mdkd.\n",
+  "  write   type-checks each module under each --target profile and writes\n",
+  "          <module>.mdki beside it.  Without --target the profiles are the full\n",
+  "          IO join and wasmgc/browser-worker.\n",
+  "          The prelude's core.mdk is checked with runtime.mdk beside it; it\n",
+  "          also gets <module>.mdke, the module elaborated once with no user\n",
+  "          module, and <module>.mdkd, the desugared declarations of\n",
+  "          runtime.mdk and the module.  A core with a type error leaves no\n",
+  "          file.\n",
+  "          Any other module is checked with the others of the same command, one\n",
+  "          drive per profile, below the stdlib directory that holds runtime.mdk\n",
+  "          and core.mdk.  Its file holds one section per distinct interface,\n",
+  "          each listing the joins it is valid under, and is keyed by the\n",
+  "          module's import closure.  A module that does not check under a\n",
+  "          profile leaves no section for it; a module that checks under none,\n",
+  "          or whose import does not, leaves no file, its diagnostics are\n",
+  "          printed and the command exits 1; the other modules named are\n",
+  "          still written.  A module that does not load (an import that\n",
+  "          names no module) fails the whole command: nothing is written.\n",
+  "  show    prints the header and every published row of a prelude .mdki, the\n",
+  "          header and counts of a module's .mdki, or of a .mdke or .mdkd.\n",
   "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n",
-  "          `fresh`, which needs all three files fresh.\n",
+  "          `fresh`.  The prelude needs all three files fresh; any other module\n",
+  "          one file, whose header names the component that differs (module,\n",
+  "          source, imports, prelude, compiler or format).  With several\n",
+  "          modules each line is `<module.mdk>: <verdict>`.\n",
   "\n",
   "  -h, --help  prints this help.\n",
 ]
@@ -135,6 +172,19 @@ profileOfTarget : String -> Result String (Option TargetProfile)
 profileOfTarget "" = Ok None
 profileOfTarget name = map Some (lookupProfile name)
 
+-- [body] run with [profile] selected, the previous selection restored after it.
+withProfile : Option TargetProfile -> (Unit -> <IO> a) -> <IO> a
+withProfile profile body =
+  let saved = !selectedProfile
+  selectedProfile := profile
+  let result = body ()
+  selectedProfile := saved
+  result
+
+-- The targets a write is asked for, else the default ones.
+targetsOrDefault : List String -> List String
+targetsOrDefault targets = if isEmpty targets then defaultTargets else targets
+
 -- The module checked as a user file under [profile], on the diagnostics arm: the
 -- verdict.  A trivial program is then driven against the same prelude, which
 -- leaves the prelude's interface in the process cache under the profile's IO
@@ -145,8 +195,18 @@ driveUnder : PreludeInputs ->
   Option TargetProfile ->
   <IO> Result String (List (List Atom, PreludeInterface))
 driveUnder inputs modulePath profile =
-  let saved = !selectedProfile
-  selectedProfile := profile
+  let coreSrc = inputs.pnCoreSrc
+  let (errors, trivial) = withProfile profile (_ => driveCore inputs)
+  match (errors, length trivial)
+    ([], _) => match currentPreludeInterface ()
+      [] => Err "medaka interface write: the check left no prelude interface"
+      sections => Ok (flatMap (s => map (j => (j, snd s)) (fst s)) sections)
+    _ => Err (joinNl (map (ppDiagCliSrc coreSrc modulePath) errors))
+
+-- The errors of the prelude's own check as a user file, and, when there are
+-- none, the diagnostics of the trivial program driven after it.
+driveCore : PreludeInputs -> <IO> (List Diag, List Diag)
+driveCore inputs =
   let exports = cliStdlibExports inputs.pnStdlibDir
   let runtimeSrc = inputs.pnRuntimeSrc
   let coreSrc = inputs.pnCoreSrc
@@ -157,12 +217,7 @@ driveUnder inputs modulePath profile =
   let trivial = match errors
     [] => analyzeFrom exports "" runtimeSrc coreSrc (parseLocated "x = 1\n")
     _ => []
-  selectedProfile := saved
-  match (errors, length trivial)
-    ([], _) => match currentPreludeInterface ()
-      [] => Err "medaka interface write: the check left no prelude interface"
-      sections => Ok (flatMap (s => map (j => (j, snd s)) (fst s)) sections)
-    _ => Err (joinNl (map (ppDiagCliSrc coreSrc modulePath) errors))
+  (errors, trivial)
 
 -- `buildInterfaceFile` over prelude texts already read.
 buildInterfaceFileFrom : String ->
@@ -171,10 +226,7 @@ buildInterfaceFileFrom : String ->
   List String ->
   <IO> Result String PreludeInterfaceFile
 buildInterfaceFileFrom modulePath runtimeSrc coreSrc targets = do
-  profiles <- traverse profileOfTarget (if isEmpty targets then
-    defaultTargets
-  else
-    targets)
+  profiles <- traverse profileOfTarget (targetsOrDefault targets)
   let inputs = inputsOf modulePath runtimeSrc coreSrc
   drives <- traverse (driveUnder inputs modulePath) profiles
   Ok PreludeInterfaceFile {
@@ -193,9 +245,9 @@ elaborateCore runtimeSrc coreSrc =
       defaultDriveInputs
       False
       None
-      (desugaredPrelude runtimeSrc)
-      (desugaredPrelude coreSrc)
-      []
+      (resolveGraph
+        (openWalk (desugaredPrelude runtimeSrc) (desugaredPrelude coreSrc))
+        [])
   match report.trChecked
     None =>
       Err "medaka interface write: the elaboration left no checked program"
@@ -299,12 +351,19 @@ cannotReadInterface : String -> String -> <IO> Unit
 cannotReadInterface path e =
   failWith "medaka interface show: cannot read `\{path}`: \{hostText e}"
 
+-- The refusal of a write by a compiler whose build fingerprint is [fingerprint],
+-- if it has none: its files could not be told from another unstamped
+-- compiler's.
+unstampedRefusal : String -> Option String
+unstampedRefusal "" =
+  Some
+    "medaka interface write: this binary carries no build fingerprint (an unstamped build), so a file it wrote could not be told from another unstamped compiler's; build with `make medaka`"
+unstampedRefusal _ = None
+
 writeCmd : String -> List String -> <IO> Unit
-writeCmd modulePath targets
-  | buildFingerprint () == "" =
-    failWith
-      "medaka interface write: this binary carries no build fingerprint (an unstamped build), so a file it wrote could not be told from another unstamped compiler's; build with `make medaka`"
-  | otherwise = match buildBoth modulePath targets
+writeCmd modulePath targets = match unstampedRefusal (buildFingerprint ())
+  Some refusal => failWith refusal
+  None => match buildBoth modulePath targets
     Err e => failWith e
     Ok (file, elab, decls) => match writeAllAtomically [
       (declsPath modulePath, encodeDeclsFile (declsKeyOf file.ifKey) decls),
@@ -316,6 +375,267 @@ writeCmd modulePath targets
         putStrLn "wrote \{interfacePath modulePath}"
         putStrLn "wrote \{elabPath modulePath}"
         putStrLn "wrote \{declsPath modulePath}"
+
+-- ── write: the modules other than the prelude ───────────────────────────────
+
+isCore : String -> Bool
+isCore path = baseName path == "core.mdk"
+
+-- The stdlib directory every module of [paths] lies below, the one holding the
+-- prelude texts that its modules are checked and keyed under.
+rootOfAll : List String -> <IO> Result String String
+rootOfAll paths = do
+  roots <- traverse rootOfOne paths
+  match roots
+    [] => Err "no module was named"
+    r :: rest =>
+      if all (== r) rest then
+        Ok r
+      else
+        Err
+          "the modules lie below different stdlib directories (each stdlib directory holds runtime.mdk and core.mdk)"
+
+rootOfOne : String -> <IO> Result String String
+rootOfOne path = match stdlibRootOf path
+  Some root => Ok root
+  None =>
+    Err
+      "`\{path}` lies below no stdlib directory (one holding runtime.mdk and core.mdk)"
+
+-- The module id of [path] under [root]: an error for a source file that is not
+-- below it.
+idOfOne : String -> String -> Result String String
+idOfOne root path = match moduleIdUnder root path
+  Some mid => Ok mid
+  None => Err "`\{path}` is not below `\{root}`"
+
+-- One profile's drive over the modules: the IO joins the profile judges under,
+-- the interface recorded for each module that checked, and each module's errors
+-- by its source path.
+data ProfileRun = ProfileRun {
+  prJoins : List (List Atom),
+  prInterfaces : List ModuleInterface,
+  prErrors : List (String, List Diag),
+}
+
+-- The modules of [probe] checked as one program on the diagnostics arm under
+-- [profile].  The process module cache is emptied first, so every module is
+-- checked under the profile, and read after.  The joins are those the prelude's
+-- own check added to the process cache in this drive.
+driveModules : PreludeInputs -> Probe -> Option TargetProfile -> <IO> ProfileRun
+driveModules inputs probe profile =
+  let (seen, buckets) = withProfile profile (_ => driveProbe inputs probe)
+  ProfileRun {
+    prJoins =
+      filter
+        (j => not (elem (joinView j) seen))
+        (flatMap fst (currentPreludeInterface ())),
+    prInterfaces = currentModuleInterfaces (),
+    prErrors = filter (b => not (isEmpty (snd b))) (map errorsOf buckets),
+  }
+
+-- The joins the prelude's interface holds before the drive, and the diagnostics
+-- of each module of [probe] checked as one program on a cleared module cache.
+driveProbe : PreludeInputs ->
+  Probe ->
+  <IO> (List String, List (String, List Diag))
+driveProbe inputs probe =
+  retainModuleInterfaces []
+  let seen = map joinView (flatMap fst (currentPreludeInterface ()))
+  let (_, buckets) =
+    analyzeProjectKeyed
+      (cliStdlibExports inputs.pnStdlibDir)
+      (openQuery
+        (freshLoad
+          (_ => None)
+          probe.pbEntry
+          probe.pbRoots
+          inputs.pnRuntimeSrc
+          inputs.pnCoreSrc))
+  (seen, buckets)
+
+errorsOf : (String, List Diag) -> (String, List Diag)
+errorsOf (path, diags) = (path, filter diagIsError diags)
+
+-- The ids of the modules that have an error in [run], and every module that
+-- imports one, directly or not: such a module checked beside a broken import.
+taintedIds : List LoadedModule -> ProfileRun -> OrdMap Unit
+taintedIds mods run =
+  let broken = omFromNames (map fst run.prErrors) omEmpty
+  fold
+    (acc m =>
+      if omHasKey m.lmPath broken || any (i => omHasKey i acc) m.lmImports then
+        omInsert m.lmId () acc
+      else
+        acc)
+    omEmpty
+    mods
+
+-- The interface of [m] under each run it checked cleanly in, with that run's
+-- joins.
+cleanSections : List LoadedModule ->
+  List ProfileRun ->
+  LoadedModule ->
+  List (List (List Atom), ModuleInterface)
+cleanSections mods runs m =
+  flatMap
+    (run =>
+      if omHasKey m.lmId (taintedIds mods run) then
+        []
+      else
+        map
+          (mi => (run.prJoins, mi))
+          (filter (mi => mi.miKey.mkModule == m.lmId) run.prInterfaces))
+    runs
+
+-- [sections] with those that encode alike under [key] made one, listing every
+-- join of them: a section is addressed by its content, so equal sections share
+-- one entry.
+mergedSections : FileKey ->
+  List (List (List Atom), ModuleInterface) ->
+  List ModuleSection
+mergedSections key sections =
+  map snd (fold (acc s => placeSection key s acc) [] sections)
+
+placeSection : FileKey ->
+  (List (List Atom), ModuleInterface) ->
+  List (String, ModuleSection) ->
+  List (String, ModuleSection)
+placeSection key (joins, mi) acc =
+  let body =
+    encodeModuleFile key 0 [ModuleSection { msJoins = [], msInterface = mi }]
+  match find (e => fst e == body) acc
+    Some _ =>
+      map
+        (e =>
+          if fst e == body then
+            (
+              body,
+              ModuleSection {
+                msJoins = (snd e).msJoins ++ joins,
+                msInterface = (snd e).msInterface,
+              },
+            )
+          else
+            e)
+        acc
+    None => acc ++ [(body, ModuleSection { msJoins = joins, msInterface = mi })]
+
+-- The highest existential or pattern-authority id the sections hold, which a reader
+-- raises its counters to.  Those ids come from the effect-variable counter; a
+-- quantified id is replaced by a fresh variable when a scheme is instantiated, and a
+-- module holding a weak top-level variable is never recorded, so neither is counted.
+highWaterOf : List ModuleSection -> Int
+highWaterOf sections =
+  fold
+    max
+    0
+    (flatMap
+      (s => s.msInterface.miExistentials ++ s.msInterface.miPatternAuth)
+      sections)
+
+-- What [m] failed with in every run: its own errors, rendered, else the fact
+-- that nothing was recorded for it.
+failureLines : List LoadedModule ->
+  List ProfileRun ->
+  LoadedModule ->
+  List String
+failureLines mods runs m =
+  let own =
+    nub
+      (flatMap
+        (run =>
+          flatMap
+            (b => map (ppDiagCliSrc m.lmSource m.lmPath) (snd b))
+            (filter (b => fst b == m.lmPath) run.prErrors))
+        runs)
+  if isEmpty own then [notWrittenLine mods runs m] else own
+
+-- Why [m], with no error of its own, was not written: the import of it that
+-- does not check (the errors of that import, or of one below it, were printed),
+-- else that the check left no interface for it.
+notWrittenLine : List LoadedModule -> List ProfileRun -> LoadedModule -> String
+notWrittenLine mods runs m =
+  let taints = map (taintedIds mods) runs
+  match find (i => any (t => omHasKey i t) taints) m.lmImports
+    Some i =>
+      "medaka interface write: `\{m.lmPath}` was not written: `\{m.lmId}` imports `\{i}`, which does not check"
+    None =>
+      "medaka interface write: `\{m.lmPath}` was not written: the check left no interface for it"
+
+-- The files of every module of [paths] that checked, written one by one: a module
+-- that did not check leaves no file, and the others are still written.  Each
+-- module's result is whether its file was written, in the order of [paths]
+-- without repeats.
+writtenModules : List String -> List String -> <IO> Result String (List Bool)
+writtenModules paths targets = do
+  (inputs, mods, runs, asked) <- buildRuns paths targets
+  let ids = map (m => m.lmId) mods
+  let keys = zip ids (moduleFileKeys inputs mods)
+  let byId = zip ids mods
+  Ok
+    (map
+      (mid => match lookupAssoc mid byId
+        Some m => writeModule keys mods runs m
+        None => False)
+      (nub asked))
+
+-- `writtenModules` for the verb: it exits 1 unless every module was written.
+writeModules : List String -> List String -> <IO> Unit
+writeModules paths targets = match unstampedRefusal (buildFingerprint ())
+  Some refusal => failWith refusal
+  None => match writtenModules paths targets
+    Err e => failWith "medaka interface write: \{e}"
+    Ok done => if all (ok => ok) done then () else stageExit 1
+
+-- The prelude texts, the loaded modules, each profile's drive and the ids asked
+-- for, over one load and one drive per profile.
+buildRuns : List String ->
+  List String ->
+  <IO> Result String (PreludeInputs, List LoadedModule, List ProfileRun, List String)
+buildRuns paths targets = do
+  root <- rootOfAll paths
+  ids <- traverse (idOfOne root) paths
+  runtimeSrc <- readPreludeFile (runtimePathOf (joinPath root "core.mdk"))
+  coreSrc <- readPreludeFile (joinPath root "core.mdk")
+  profiles <- traverse profileOfTarget (targetsOrDefault targets)
+  let inputs = inputsOf (joinPath root "core.mdk") runtimeSrc coreSrc
+  mods <- mapErr
+    (e => "cannot load \{joinWith ", " paths}: \{e}")
+    (loadModuleClosure root ids)
+  runs <- withProbe root ids (probe => map (driveModules inputs probe) profiles)
+  Ok (inputs, mods, runs, ids)
+
+writeModule : List (String, FileKey) ->
+  List LoadedModule ->
+  List ProfileRun ->
+  LoadedModule ->
+  <IO> Bool
+writeModule keys mods runs m = match lookupAssoc m.lmId keys
+  None => reportFailure mods runs m
+  Some key =>
+    let sections = mergedSections key (cleanSections mods runs m)
+    if isEmpty sections then
+      reportFailure mods runs m
+    else
+      let target = moduleInterfacePath m.lmPath
+      match (writeAllAtomically [
+        (target, encodeModuleFile key (highWaterOf sections) sections),
+      ])
+        Err e =>
+          ePutStrLn "medaka interface write: \{e}"
+          False
+        Ok _ =>
+          putStrLn "wrote \{target}"
+          True
+
+reportFailure : List LoadedModule ->
+  List ProfileRun ->
+  LoadedModule ->
+  <IO> Bool
+reportFailure mods runs m =
+  each ePutStrLn (failureLines mods runs m)
+  False
 
 -- ── show ────────────────────────────────────────────────────────────────────
 
@@ -413,10 +733,66 @@ showElabFile path = match readFile path
 showFile : String -> <IO> Unit
 showFile path = match readFile path
   Err e => cannotReadInterface path e
-  Ok text => match readInterface text
-    Err fault =>
-      failWith "medaka interface show: `\{path}`: \{renderFault fault}"
-    Ok (f, digest) => putStrLn (joinNl (showLines digest f))
+  Ok text =>
+    if isModuleFile text then
+      showModuleFile path text
+    else match readInterface text
+      Err fault =>
+        failWith "medaka interface show: `\{path}`: \{renderFault fault}"
+      Ok (f, digest) => putStrLn (joinNl (showLines digest f))
+
+-- The header of a module's file and the counts of each of its sections.
+moduleShowLines : String -> FileKey -> Int -> List ModuleSection -> List String
+moduleShowLines digest key high sections =
+  let total = length sections
+  [
+      "format \{key.fkFormat}",
+      "module \{key.fkModule}",
+      "source sha256 \{key.fkSource}",
+    ]
+    ++ map (i => "import \{fst i} sha256 \{snd i}") key.fkImports
+    ++ map (d => "prelude sha256 \{d}") key.fkPrelude
+    ++ [
+      "compiler \{key.fkCompiler}",
+      "high-water \{high}",
+      "sections \{total}",
+      "digest \{digest}",
+    ]
+    ++ flatMap
+      (p => moduleSectionLines (fst p) total (snd p))
+      (zip [1..=total] sections)
+
+moduleSectionLines : Int -> Int -> ModuleSection -> List String
+moduleSectionLines n total s =
+  let mi = s.msInterface
+  ["section \{n} of \{total}"]
+    ++ map (j => "  join \{joinView j}") s.msJoins
+    ++ [
+      "  exports \{length mi.miExports}",
+      "  data types \{length mi.miDataCtors}",
+      "  binders \{length mi.miBinders}",
+      "  method grants \{length mi.miMethodGrants}",
+      "  sticky diagnostics \{length mi.miSticky}",
+    ]
+
+-- A module's file, read under the key it claims for itself, so its show is
+-- what the file says and not a verdict against the module's sources now.
+showModuleFile : String -> String -> <IO> Unit
+showModuleFile path text = match readModuleFileKey text
+  Err fault => failWith "medaka interface show: `\{path}`: \{renderFault fault}"
+  Ok key =>
+    let receiver = ModuleKey {
+      mkModule = key.fkModule,
+      mkSource = "",
+      mkImports = [],
+      mkGraph = "",
+    }
+    match decodeModuleFileGated (_ => None) receiver text
+      Err fault =>
+        failWith "medaka interface show: `\{path}`: \{renderFault fault}"
+      Ok (high, sections) =>
+        putStrLn
+          (joinNl (moduleShowLines (framedDigestOf text) key high sections))
 
 -- ── verify ──────────────────────────────────────────────────────────────────
 
@@ -486,13 +862,50 @@ verdictOf modulePath = match interfaceVerdictOf modulePath
     Stale component => Stale "elaborated trees (.mdke) \{component}"
   other => other
 
-verifyCmd : String -> <IO> Unit
-verifyCmd modulePath =
-  let verdict = verdictOf modulePath
-  putStrLn (verdictText verdict)
-  match verdict
-    Fresh => ()
-    _ => stageExit 1
+-- The verdict a module's file stands in.
+verdictOfModule : FileVerdict -> Verdict
+verdictOfModule FileMissing = Missing
+verdictOfModule (FileStale component) = Stale component
+verdictOfModule _ = Fresh
+
+-- The verdict of each of [paths], in order: the prelude's by its three files,
+-- every other module's by its one file against the key of its closure.
+verdictsOf : List String -> <IO> Result String (List (String, Verdict))
+verdictsOf paths =
+  let others = filter (p => not (isCore p)) paths
+  match others
+    [] => Ok (map (p => (p, verdictOf p)) paths)
+    _ => do
+      root <- rootOfAll others
+      runtimeSrc <- mapErr hostText (readFile (joinPath root "runtime.mdk"))
+      coreSrc <- mapErr hostText (readFile (joinPath root "core.mdk"))
+      let inputs = inputsOf (joinPath root "core.mdk") runtimeSrc coreSrc
+      let moduleVerdicts = moduleFileVerdicts inputs root others
+      Ok
+        (map
+          (p =>
+            if isCore p then
+              (p, verdictOf p)
+            else match lookupAssoc p moduleVerdicts
+              Some v => (p, verdictOfModule v)
+              None => (p, Missing))
+          paths)
+
+verifyCmd : List String -> <IO> Unit
+verifyCmd paths = match verdictsOf paths
+  Err e => failWith "medaka interface verify: \{e}"
+  Ok verdicts =>
+    each (v => putStrLn (verdictLine paths v)) verdicts
+    if all (v => isFresh (snd v)) verdicts then () else stageExit 1
+
+-- One module prints its verdict alone; several print it after the module.
+verdictLine : List String -> (String, Verdict) -> String
+verdictLine [_] (_, verdict) = verdictText verdict
+verdictLine _ (path, verdict) = "\{path}: \{verdictText verdict}"
+
+isFresh : Verdict -> Bool
+isFresh Fresh = True
+isFresh _ = False
 
 -- ── dispatch ────────────────────────────────────────────────────────────────
 
@@ -501,61 +914,76 @@ printHelp _ =
   putStrLn interfaceHelpText
   stageExit 0
 
-oneModule : ArgSpec -> List String -> (String -> <IO> Unit) -> <IO> Unit
-oneModule sp argv run = match parseArgs sp argv
+-- [argv] parsed under [sp], then [run] over the parse; a parse that asks for help
+-- prints it instead.
+withArgs : ArgSpec -> List String -> (Args -> <IO> Unit) -> <IO> Unit
+withArgs sp argv run = match parseArgs sp argv
   Err m => failWith m
-  Ok a =>
-    if flag "--help" a then
-      printHelp ()
-    else match a.positionals
-      [path] => run path
-      [] => failWith "usage: \{sp.verb} <path>"
-      _ :: extra :: _ => failWith (unknownFlagMessage sp extra)
+  Ok a => if flag "--help" a then printHelp () else run a
 
+oneModule : ArgSpec -> List String -> (String -> <IO> Unit) -> <IO> Unit
+oneModule sp argv run = withArgs sp argv (a => match a.positionals
+  [path] => run path
+  [] => failWith "usage: \{sp.verb} <path>"
+  _ :: extra :: _ => failWith (unknownFlagMessage sp extra))
+
+verifyArgs : List String -> <IO> Unit
+verifyArgs argv =
+  let sp = plainSpec "interface verify"
+  withArgs sp argv (a => match a.positionals
+    [] => failWith "usage: medaka interface verify <module.mdk>..."
+    paths => verifyCmd paths)
+
+-- The prelude's core is written first, as the process's first drive, whatever
+-- the order of the arguments; the other modules follow in one drive per profile.
 writeArgs : List String -> <IO> Unit
-writeArgs argv = match parseArgs writeSpec argv
-  Err m => failWith m
-  Ok a =>
-    if flag "--help" a then
-      printHelp ()
-    else match a.positionals
-      [path] => writeCmd path (flagValues "--target" a)
-      [] =>
-        failWith
-          "usage: medaka interface write <module.mdk> [--target <profile>]..."
-      _ :: extra :: _ => failWith (unknownFlagMessage writeSpec extra)
+writeArgs argv = withArgs writeSpec argv (a => match a.positionals
+  [] =>
+    failWith
+      "usage: medaka interface write <module.mdk>... [--target <profile>]..."
+  paths =>
+    let targets = flagValues "--target" a
+    each (p => writeCmd p targets) (filter isCore paths)
+    match filter (p => not (isCore p)) paths
+      [] => ()
+      others => writeModules others targets)
 
 {- | `medaka interface <write|show|verify> …`. -}
 export
 runInterfaceCmd : List String -> <IO> Unit
 runInterfaceCmd [] =
   failWith
-    "usage: medaka interface write|verify <module.mdk>, medaka interface show <file.mdki>"
+    "usage: medaka interface write|verify <module.mdk>..., medaka interface show <file.mdki>"
 runInterfaceCmd ("write" :: rest) = writeArgs rest
 runInterfaceCmd ("show" :: rest) =
   oneModule (plainSpec "interface show") rest showCmd
-runInterfaceCmd ("verify" :: rest) =
-  oneModule (plainSpec "interface verify") rest verifyCmd
+runInterfaceCmd ("verify" :: rest) = verifyArgs rest
 runInterfaceCmd (sub :: _) =
   failWith
     "medaka interface: unknown subcommand '\{sub}' (expected: write, show, verify)"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "baseName" false) (mem "joinPath" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
+(DUse false (UseGroup ("args") ((mem "Args" false) (mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("list") ((mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "zip" false) (mem "nub" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "PreludeInputs" true) (mem "readPreludeFile" false) (mem "preludeInterfaceKey" false) (mem "faultComponent" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "cliStdlibExports" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "renderAtom" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "KeyGate" false))))
+(DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleInterface" true) (mem "ModuleKey" true) (mem "currentModuleInterfaces" false) (mem "retainModuleInterfaces" false))))
+(DUse false (UseGroup ("types" "module_interface_sexp") ((mem "ModuleSection" true) (mem "encodeModuleFile" false) (mem "decodeModuleFileGated" false) (mem "isModuleFile" false) (mem "readModuleFileKey" false))))
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "PreludeInterfaceFile" true) (mem "InterfaceSection" true) (mem "encodeInterface" false) (mem "readInterface" false) (mem "readInterfaceGated" false) (mem "renderFault" false) (mem "mergeSections" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" true) (mem "preludeElabOf" false) (mem "encodeElabFile" false) (mem "readElabFile" false) (mem "readElabFileGated" false) (mem "elabKeyOf" false) (mem "framedDigestOf" false) (mem "renderElabFault" false) (mem "binderSpan" false))))
 (DUse false (UseGroup ("types" "prelude_decls") ((mem "PreludeDecls" true) (mem "preludeDeclsOf" false) (mem "encodeDeclsFile" false) (mem "readDeclsFile" false) (mem "declsKeyOf" false) (mem "readDeclsFramedGated" false) (mem "acceptedDeclsBody" false) (mem "renderDeclsFault" false))))
@@ -565,7 +993,7 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "elaborateModulesWithReport" false))))
 (DTypeSig true "interfaceHelpText" (TyCon "String"))
-(DFunDef false "interfaceHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka interface — Write, show and verify the prelude interface file\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka interface write  <module.mdk> [--target <profile>]...\n")) (ELit (LString "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n")) (ELit (LString "  medaka interface verify <module.mdk>\n")) (ELit (LString "\n")) (ELit (LString "  write   type-checks the module (the prelude's core, with runtime.mdk beside\n")) (ELit (LString "          it) under each --target profile and writes <module>.mdki beside it.\n")) (ELit (LString "          Without --target the profiles are the full IO join and\n")) (ELit (LString "          wasmgc/browser-worker.  It also writes <module>.mdke, the module\n")) (ELit (LString "          elaborated once with no user module, and <module>.mdkd, the\n")) (ELit (LString "          desugared declarations of runtime.mdk and the module.  A module\n")) (ELit (LString "          with a type error leaves no file.\n")) (ELit (LString "  show    prints the header and every published row of a .mdki, or the\n")) (ELit (LString "          header and counts of a .mdke or .mdkd.\n")) (ELit (LString "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n")) (ELit (LString "          `fresh`, which needs all three files fresh.\n")) (ELit (LString "\n")) (ELit (LString "  -h, --help  prints this help.\n")))))
+(DFunDef false "interfaceHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka interface write  <module.mdk>... [--target <profile>]...\n")) (ELit (LString "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n")) (ELit (LString "  medaka interface verify <module.mdk>...\n")) (ELit (LString "\n")) (ELit (LString "  write   type-checks each module under each --target profile and writes\n")) (ELit (LString "          <module>.mdki beside it.  Without --target the profiles are the full\n")) (ELit (LString "          IO join and wasmgc/browser-worker.\n")) (ELit (LString "          The prelude's core.mdk is checked with runtime.mdk beside it; it\n")) (ELit (LString "          also gets <module>.mdke, the module elaborated once with no user\n")) (ELit (LString "          module, and <module>.mdkd, the desugared declarations of\n")) (ELit (LString "          runtime.mdk and the module.  A core with a type error leaves no\n")) (ELit (LString "          file.\n")) (ELit (LString "          Any other module is checked with the others of the same command, one\n")) (ELit (LString "          drive per profile, below the stdlib directory that holds runtime.mdk\n")) (ELit (LString "          and core.mdk.  Its file holds one section per distinct interface,\n")) (ELit (LString "          each listing the joins it is valid under, and is keyed by the\n")) (ELit (LString "          module's import closure.  A module that does not check under a\n")) (ELit (LString "          profile leaves no section for it; a module that checks under none,\n")) (ELit (LString "          or whose import does not, leaves no file, its diagnostics are\n")) (ELit (LString "          printed and the command exits 1; the other modules named are\n")) (ELit (LString "          still written.  A module that does not load (an import that\n")) (ELit (LString "          names no module) fails the whole command: nothing is written.\n")) (ELit (LString "  show    prints the header and every published row of a prelude .mdki, the\n")) (ELit (LString "          header and counts of a module's .mdki, or of a .mdke or .mdkd.\n")) (ELit (LString "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n")) (ELit (LString "          `fresh`.  The prelude needs all three files fresh; any other module\n")) (ELit (LString "          one file, whose header names the component that differs (module,\n")) (ELit (LString "          source, imports, prelude, compiler or format).  With several\n")) (ELit (LString "          modules each line is `<module.mdk>: <verdict>`.\n")) (ELit (LString "\n")) (ELit (LString "  -h, --help  prints this help.\n")))))
 (DTypeSig false "writeSpec" (TyCon "ArgSpec"))
 (DFunDef false "writeSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "interface write"))) (EListLit (EVar "helpSwitch") (EApp (EApp (EApp (EVar "valueList") (EListLit (ELit (LString "--target")))) (ELit (LString "PROFILE"))) (ELit (LString "a target profile whose IO join gets a section (repeatable)")))))))
 (DTypeSig false "plainSpec" (TyFun (TyCon "String") (TyCon "ArgSpec")))
@@ -587,12 +1015,18 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "profileOfTarget" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))
 (DFunDef false "profileOfTarget" ((PLit (LString ""))) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "profileOfTarget" ((PVar "name")) (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EVar "lookupProfile") (EVar "name"))))
+(DTypeSig false "withProfile" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a")))))
+(DFunDef false "withProfile" ((PVar "profile") (PVar "body")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "selectedProfile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "profile"))) (DoLet false false (PVar "result") (EApp (EVar "body") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "saved"))) (DoExpr (EVar "result"))))
+(DTypeSig false "targetsOrDefault" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "targetsOrDefault" ((PVar "targets")) (EIf (EApp (EVar "isEmpty") (EVar "targets")) (EVar "defaultTargets") (EVar "targets")))
 (DTypeSig false "driveUnder" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "PreludeInterface")))))))))
-(DFunDef false "driveUnder" ((PVar "inputs") (PVar "modulePath") (PVar "profile")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "selectedProfile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "profile"))) (DoLet false false (PVar "exports") (EApp (EVar "cliStdlibExports") (EFieldAccess (EVar "inputs") "pnStdlibDir"))) (DoLet false false (PVar "runtimeSrc") (EFieldAccess (EVar "inputs") "pnRuntimeSrc")) (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "inputs") "pnCoreSrc")) (DoLet false false (PVar "errors") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeFrom") (EVar "exports")) (ELit (LString ""))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EVar "parseLocated") (EVar "coreSrc"))))) (DoLet false false (PVar "trivial") (EMatch (EVar "errors") (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "analyzeFrom") (EVar "exports")) (ELit (LString ""))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EVar "parseLocated") (ELit (LString "x = 1\n"))))) (arm PWild () (EListLit)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "saved"))) (DoExpr (EMatch (ETuple (EVar "errors") (EApp (EVar "length") (EVar "trivial"))) (arm (PTuple (PList) PWild) () (EMatch (EApp (EVar "currentPreludeInterface") (ELit LUnit)) (arm (PList) () (EApp (EVar "Err") (ELit (LString "medaka interface write: the check left no prelude interface")))) (arm (PVar "sections") () (EApp (EVar "Ok") (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "j")) (ETuple (EVar "j") (EApp (EVar "snd") (EVar "s"))))) (EApp (EVar "fst") (EVar "s"))))) (EVar "sections")))))) (arm PWild () (EApp (EVar "Err") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "coreSrc")) (EVar "modulePath"))) (EVar "errors")))))))))
+(DFunDef false "driveUnder" ((PVar "inputs") (PVar "modulePath") (PVar "profile")) (EBlock (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "inputs") "pnCoreSrc")) (DoLet false false (PTuple (PVar "errors") (PVar "trivial")) (EApp (EApp (EVar "withProfile") (EVar "profile")) (ELam (PWild) (EApp (EVar "driveCore") (EVar "inputs"))))) (DoExpr (EMatch (ETuple (EVar "errors") (EApp (EVar "length") (EVar "trivial"))) (arm (PTuple (PList) PWild) () (EMatch (EApp (EVar "currentPreludeInterface") (ELit LUnit)) (arm (PList) () (EApp (EVar "Err") (ELit (LString "medaka interface write: the check left no prelude interface")))) (arm (PVar "sections") () (EApp (EVar "Ok") (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "j")) (ETuple (EVar "j") (EApp (EVar "snd") (EVar "s"))))) (EApp (EVar "fst") (EVar "s"))))) (EVar "sections")))))) (arm PWild () (EApp (EVar "Err") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "coreSrc")) (EVar "modulePath"))) (EVar "errors")))))))))
+(DTypeSig false "driveCore" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DFunDef false "driveCore" ((PVar "inputs")) (EBlock (DoLet false false (PVar "exports") (EApp (EVar "cliStdlibExports") (EFieldAccess (EVar "inputs") "pnStdlibDir"))) (DoLet false false (PVar "runtimeSrc") (EFieldAccess (EVar "inputs") "pnRuntimeSrc")) (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "inputs") "pnCoreSrc")) (DoLet false false (PVar "errors") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeFrom") (EVar "exports")) (ELit (LString ""))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EVar "parseLocated") (EVar "coreSrc"))))) (DoLet false false (PVar "trivial") (EMatch (EVar "errors") (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "analyzeFrom") (EVar "exports")) (ELit (LString ""))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EVar "parseLocated") (ELit (LString "x = 1\n"))))) (arm PWild () (EListLit)))) (DoExpr (ETuple (EVar "errors") (EVar "trivial")))))
 (DTypeSig false "buildInterfaceFileFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeInterfaceFile"))))))))
-(DFunDef false "buildInterfaceFileFrom" ((PVar "modulePath") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "targets")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EVar "profileOfTarget")) (EIf (EApp (EVar "isEmpty") (EVar "targets")) (EVar "defaultTargets") (EVar "targets")))) (ELam ((PVar "profiles")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EVar "inputsOf") (EVar "modulePath")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EApp (EApp (EVar "driveUnder") (EVar "inputs")) (EVar "modulePath"))) (EVar "profiles"))) (ELam ((PVar "drives")) (EApp (EVar "Ok") (ERecordCreate "PreludeInterfaceFile" ((fa "ifKey" (EApp (EApp (EVar "preludeInterfaceKey") (EApp (EVar "baseName") (EVar "modulePath"))) (EVar "inputs"))) (fa "ifSections" (EApp (EVar "mergeSections") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EVar "d"))) (EVar "drives")))))))))))))
+(DFunDef false "buildInterfaceFileFrom" ((PVar "modulePath") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "targets")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EVar "profileOfTarget")) (EApp (EVar "targetsOrDefault") (EVar "targets")))) (ELam ((PVar "profiles")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EVar "inputsOf") (EVar "modulePath")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EApp (EApp (EVar "driveUnder") (EVar "inputs")) (EVar "modulePath"))) (EVar "profiles"))) (ELam ((PVar "drives")) (EApp (EVar "Ok") (ERecordCreate "PreludeInterfaceFile" ((fa "ifKey" (EApp (EApp (EVar "preludeInterfaceKey") (EApp (EVar "baseName") (EVar "modulePath"))) (EVar "inputs"))) (fa "ifSections" (EApp (EVar "mergeSections") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EVar "d"))) (EVar "drives")))))))))))))
 (DTypeSig false "elaborateCore" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeElab")))))
-(DFunDef false "elaborateCore" ((PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PTuple PWild (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "defaultDriveInputs")) (EVar "False")) (EVar "None")) (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (EListLit))) (DoExpr (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration left no checked program")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EFieldAccess (EVar "c") "cpTrees") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration left no trees")))) (arm (PCon "Some" (PTuple (PVar "trees") PWild)) () (EIf (EFieldAccess (EVar "outputs") "doHadTypeErrors") (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration had type errors"))) (EMatch (EApp (EVar "binderSpan") (EVar "trees")) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the trees' binder ordinals are not one contiguous run")))) (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "preludeElabOf") (EVar "trees")) (EFieldAccess (EVar "c") "cpEvidence")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "entries") (EFieldAccess (EVar "c") "cpBinders")))))))))))))))
+(DFunDef false "elaborateCore" ((PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PTuple PWild (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "defaultDriveInputs")) (EVar "False")) (EVar "None")) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (EApp (EVar "desugaredPrelude") (EVar "coreSrc")))) (EListLit)))) (DoExpr (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration left no checked program")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EFieldAccess (EVar "c") "cpTrees") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration left no trees")))) (arm (PCon "Some" (PTuple (PVar "trees") PWild)) () (EIf (EFieldAccess (EVar "outputs") "doHadTypeErrors") (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration had type errors"))) (EMatch (EApp (EVar "binderSpan") (EVar "trees")) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the trees' binder ordinals are not one contiguous run")))) (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "preludeElabOf") (EVar "trees")) (EFieldAccess (EVar "c") "cpEvidence")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "entries") (EFieldAccess (EVar "c") "cpBinders")))))))))))))))
 (DTypeSig false "declsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PreludeElab") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeDecls"))))))
 (DFunDef false "declsOf" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "elab")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "preludeDeclsOf") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (EApp (EVar "desugaredPrelude") (EVar "coreSrc")))) (ELam ((PVar "pd")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "pd") "pdCore") "ptBase") (EFieldAccess (EVar "elab") "peBinderBase")) (EApp (EVar "Ok") (EVar "pd")) (EApp (EVar "Err") (ELit (LString "medaka interface write: the desugared core and its elaboration disagree on the first binder ordinal")))))))
 (DTypeSig false "buildBoth" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreludeInterfaceFile") (TyCon "PreludeElab") (TyCon "PreludeDecls")))))))
@@ -609,8 +1043,50 @@ runInterfaceCmd (sub :: _) =
 (DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "cannotReadInterface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "cannotReadInterface" ((PVar "path") (PVar "e")) (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: cannot read `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))
+(DTypeSig false "unstampedRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unstampedRefusal" ((PLit (LString ""))) (EApp (EVar "Some") (ELit (LString "medaka interface write: this binary carries no build fingerprint (an unstamped build), so a file it wrote could not be told from another unstamped compiler's; build with `make medaka`"))))
+(DFunDef false "unstampedRefusal" (PWild) (EVar "None"))
 (DTypeSig false "writeCmd" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "writeCmd" ((PVar "modulePath") (PVar "targets")) (EIf (EBinOp "==" (EApp (EVar "buildFingerprint") (ELit LUnit)) (ELit (LString ""))) (EApp (EVar "failWith") (ELit (LString "medaka interface write: this binary carries no build fingerprint (an unstamped build), so a file it wrote could not be told from another unstamped compiler's; build with `make medaka`"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "buildBoth") (EVar "modulePath")) (EVar "targets")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PTuple (PVar "file") (PVar "elab") (PVar "decls"))) () (EMatch (EApp (EVar "writeAllAtomically") (EListLit (ETuple (EApp (EVar "declsPath") (EVar "modulePath")) (EApp (EApp (EVar "encodeDeclsFile") (EApp (EVar "declsKeyOf") (EFieldAccess (EVar "file") "ifKey"))) (EVar "decls"))) (ETuple (EApp (EVar "elabPath") (EVar "modulePath")) (EApp (EApp (EVar "encodeElabFile") (EApp (EVar "elabKeyOf") (EFieldAccess (EVar "file") "ifKey"))) (EVar "elab"))) (ETuple (EApp (EVar "interfacePath") (EVar "modulePath")) (EApp (EVar "encodeInterface") (EVar "file"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "interfacePath") (EVar "modulePath")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "elabPath") (EVar "modulePath")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "declsPath") (EVar "modulePath")))) (ELit (LString "")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "writeCmd" ((PVar "modulePath") (PVar "targets")) (EMatch (EApp (EVar "unstampedRefusal") (EApp (EVar "buildFingerprint") (ELit LUnit))) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "failWith") (EVar "refusal"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "buildBoth") (EVar "modulePath")) (EVar "targets")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PTuple (PVar "file") (PVar "elab") (PVar "decls"))) () (EMatch (EApp (EVar "writeAllAtomically") (EListLit (ETuple (EApp (EVar "declsPath") (EVar "modulePath")) (EApp (EApp (EVar "encodeDeclsFile") (EApp (EVar "declsKeyOf") (EFieldAccess (EVar "file") "ifKey"))) (EVar "decls"))) (ETuple (EApp (EVar "elabPath") (EVar "modulePath")) (EApp (EApp (EVar "encodeElabFile") (EApp (EVar "elabKeyOf") (EFieldAccess (EVar "file") "ifKey"))) (EVar "elab"))) (ETuple (EApp (EVar "interfacePath") (EVar "modulePath")) (EApp (EVar "encodeInterface") (EVar "file"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "interfacePath") (EVar "modulePath")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "elabPath") (EVar "modulePath")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "declsPath") (EVar "modulePath")))) (ELit (LString "")))))))))))))
+(DTypeSig false "isCore" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isCore" ((PVar "path")) (EBinOp "==" (EApp (EVar "baseName") (EVar "path")) (ELit (LString "core.mdk"))))
+(DTypeSig false "rootOfAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "rootOfAll" ((PVar "paths")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EVar "rootOfOne")) (EVar "paths"))) (ELam ((PVar "roots")) (EMatch (EVar "roots") (arm (PList) () (EApp (EVar "Err") (ELit (LString "no module was named")))) (arm (PCons (PVar "r") (PVar "rest")) () (EIf (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "r")))) (EVar "rest")) (EApp (EVar "Ok") (EVar "r")) (EApp (EVar "Err") (ELit (LString "the modules lie below different stdlib directories (each stdlib directory holds runtime.mdk and core.mdk)")))))))))
+(DTypeSig false "rootOfOne" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "rootOfOne" ((PVar "path")) (EMatch (EApp (EVar "stdlibRootOf") (EVar "path")) (arm (PCon "Some" (PVar "root")) () (EApp (EVar "Ok") (EVar "root"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "` lies below no stdlib directory (one holding runtime.mdk and core.mdk)")))))))
+(DTypeSig false "idOfOne" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "idOfOne" ((PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "Some" (PVar "mid")) () (EApp (EVar "Ok") (EVar "mid"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "` is not below `"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "`")))))))
+(DData Private "ProfileRun" () ((variant "ProfileRun" (ConNamed (field "prJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "prInterfaces" (TyApp (TyCon "List") (TyCon "ModuleInterface"))) (field "prErrors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))) ())
+(DTypeSig false "driveModules" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Probe") (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyEffect ("IO") None (TyCon "ProfileRun"))))))
+(DFunDef false "driveModules" ((PVar "inputs") (PVar "probe") (PVar "profile")) (EBlock (DoLet false false (PTuple (PVar "seen") (PVar "buckets")) (EApp (EApp (EVar "withProfile") (EVar "profile")) (ELam (PWild) (EApp (EApp (EVar "driveProbe") (EVar "inputs")) (EVar "probe"))))) (DoExpr (ERecordCreate "ProfileRun" ((fa "prJoins" (EApp (EApp (EVar "filter") (ELam ((PVar "j")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EApp (EVar "joinView") (EVar "j"))) (EVar "seen"))))) (EApp (EApp (EVar "flatMap") (EVar "fst")) (EApp (EVar "currentPreludeInterface") (ELit LUnit))))) (fa "prInterfaces" (EApp (EVar "currentModuleInterfaces") (ELit LUnit))) (fa "prErrors" (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EVar "snd") (EVar "b")))))) (EApp (EApp (EVar "map") (EVar "errorsOf")) (EVar "buckets")))))))))
+(DTypeSig false "driveProbe" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Probe") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))
+(DFunDef false "driveProbe" ((PVar "inputs") (PVar "probe")) (EBlock (DoExpr (EApp (EVar "retainModuleInterfaces") (EListLit))) (DoLet false false (PVar "seen") (EApp (EApp (EVar "map") (EVar "joinView")) (EApp (EApp (EVar "flatMap") (EVar "fst")) (EApp (EVar "currentPreludeInterface") (ELit LUnit))))) (DoLet false false (PTuple PWild (PVar "buckets")) (EApp (EApp (EVar "analyzeProjectKeyed") (EApp (EVar "cliStdlibExports") (EFieldAccess (EVar "inputs") "pnStdlibDir"))) (EApp (EVar "openQuery") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "probe") "pbEntry")) (EFieldAccess (EVar "probe") "pbRoots")) (EFieldAccess (EVar "inputs") "pnRuntimeSrc")) (EFieldAccess (EVar "inputs") "pnCoreSrc"))))) (DoExpr (ETuple (EVar "seen") (EVar "buckets")))))
+(DTypeSig false "errorsOf" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))
+(DFunDef false "errorsOf" ((PTuple (PVar "path") (PVar "diags"))) (ETuple (EVar "path") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags"))))
+(DTypeSig false "taintedIds" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyCon "ProfileRun") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "taintedIds" ((PVar "mods") (PVar "run")) (EBlock (DoLet false false (PVar "broken") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "run") "prErrors"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "m")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmPath")) (EVar "broken")) (EApp (EApp (EVar "any") (ELam ((PVar "i")) (EApp (EApp (EVar "omHasKey") (EVar "i")) (EVar "acc")))) (EFieldAccess (EVar "m") "lmImports"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "lmId")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "mods")))))
+(DTypeSig false "cleanSections" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface")))))))
+(DFunDef false "cleanSections" ((PVar "mods") (PVar "runs") (PVar "m")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "run")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EApp (EApp (EVar "taintedIds") (EVar "mods")) (EVar "run"))) (EListLit) (EApp (EApp (EVar "map") (ELam ((PVar "mi")) (ETuple (EFieldAccess (EVar "run") "prJoins") (EVar "mi")))) (EApp (EApp (EVar "filter") (ELam ((PVar "mi")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule") (EFieldAccess (EVar "m") "lmId")))) (EFieldAccess (EVar "run") "prInterfaces")))))) (EVar "runs")))
+(DTypeSig false "mergedSections" (TyFun (TyCon "FileKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface"))) (TyApp (TyCon "List") (TyCon "ModuleSection")))))
+(DFunDef false "mergedSections" ((PVar "key") (PVar "sections")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "s")) (EApp (EApp (EApp (EVar "placeSection") (EVar "key")) (EVar "s")) (EVar "acc")))) (EListLit)) (EVar "sections"))))
+(DTypeSig false "placeSection" (TyFun (TyCon "FileKey") (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ModuleSection"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ModuleSection")))))))
+(DFunDef false "placeSection" ((PVar "key") (PTuple (PVar "joins") (PVar "mi")) (PVar "acc")) (EBlock (DoLet false false (PVar "body") (EApp (EApp (EApp (EVar "encodeModuleFile") (EVar "key")) (ELit (LInt 0))) (EListLit (ERecordCreate "ModuleSection" ((fa "msJoins" (EListLit)) (fa "msInterface" (EVar "mi"))))))) (DoExpr (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "body")))) (EVar "acc")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "body")) (ETuple (EVar "body") (ERecordCreate "ModuleSection" ((fa "msJoins" (EBinOp "++" (EFieldAccess (EApp (EVar "snd") (EVar "e")) "msJoins") (EVar "joins"))) (fa "msInterface" (EFieldAccess (EApp (EVar "snd") (EVar "e")) "msInterface"))))) (EVar "e")))) (EVar "acc"))) (arm (PCon "None") () (EBinOp "++" (EVar "acc") (EListLit (ETuple (EVar "body") (ERecordCreate "ModuleSection" ((fa "msJoins" (EVar "joins")) (fa "msInterface" (EVar "mi"))))))))))))
+(DTypeSig false "highWaterOf" (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "Int")))
+(DFunDef false "highWaterOf" ((PVar "sections")) (EApp (EApp (EApp (EVar "fold") (EVar "max")) (ELit (LInt 0))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miExistentials") (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miPatternAuth")))) (EVar "sections"))))
+(DTypeSig false "failureLines" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "failureLines" ((PVar "mods") (PVar "runs") (PVar "m")) (EBlock (DoLet false false (PVar "own") (EApp (EVar "nub") (EApp (EApp (EVar "flatMap") (ELam ((PVar "run")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliSrc") (EFieldAccess (EVar "m") "lmSource")) (EFieldAccess (EVar "m") "lmPath"))) (EApp (EVar "snd") (EVar "b"))))) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "b")) (EFieldAccess (EVar "m") "lmPath")))) (EFieldAccess (EVar "run") "prErrors"))))) (EVar "runs")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "own")) (EListLit (EApp (EApp (EApp (EVar "notWrittenLine") (EVar "mods")) (EVar "runs")) (EVar "m"))) (EVar "own")))))
+(DTypeSig false "notWrittenLine" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyCon "String")))))
+(DFunDef false "notWrittenLine" ((PVar "mods") (PVar "runs") (PVar "m")) (EBlock (DoLet false false (PVar "taints") (EApp (EApp (EVar "map") (EApp (EVar "taintedIds") (EVar "mods"))) (EVar "runs"))) (DoExpr (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "i")) (EApp (EApp (EVar "any") (ELam ((PVar "t")) (EApp (EApp (EVar "omHasKey") (EVar "i")) (EVar "t")))) (EVar "taints")))) (EFieldAccess (EVar "m") "lmImports")) (arm (PCon "Some" (PVar "i")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "lmPath"))) (ELit (LString "` was not written: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "lmId"))) (ELit (LString "` imports `"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`, which does not check")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "lmPath"))) (ELit (LString "` was not written: the check left no interface for it"))))))))
+(DTypeSig false "writtenModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Bool")))))))
+(DFunDef false "writtenModules" ((PVar "paths") (PVar "targets")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "buildRuns") (EVar "paths")) (EVar "targets"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "inputs") (PVar "mods") (PVar "runs") (PVar "asked")) () (ELet false (PVar "ids") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "lmId"))) (EVar "mods")) (ELet false (PVar "keys") (EApp (EApp (EVar "zip") (EVar "ids")) (EApp (EApp (EVar "moduleFileKeys") (EVar "inputs")) (EVar "mods"))) (ELet false (PVar "byId") (EApp (EApp (EVar "zip") (EVar "ids")) (EVar "mods")) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (ELam ((PVar "mid")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "byId")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EApp (EVar "writeModule") (EVar "keys")) (EVar "mods")) (EVar "runs")) (EVar "m"))) (arm (PCon "None") () (EVar "False"))))) (EApp (EVar "nub") (EVar "asked"))))))))))))
+(DTypeSig false "writeModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "writeModules" ((PVar "paths") (PVar "targets")) (EMatch (EApp (EVar "unstampedRefusal") (EApp (EVar "buildFingerprint") (ELit LUnit))) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "failWith") (EVar "refusal"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writtenModules") (EVar "paths")) (EVar "targets")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "done")) () (EIf (EApp (EApp (EVar "all") (ELam ((PVar "ok")) (EVar "ok"))) (EVar "done")) (ELit LUnit) (EApp (EVar "stageExit") (ELit (LInt 1)))))))))
+(DTypeSig false "buildRuns" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreludeInputs") (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "buildRuns" ((PVar "paths") (PVar "targets")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "rootOfAll") (EVar "paths"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EApp (EVar "idOfOne") (EVar "root"))) (EVar "paths"))) (ELam ((PVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeFile") (EApp (EVar "runtimePathOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk")))))) (ELam ((PVar "runtimeSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk"))))) (ELam ((PVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EVar "profileOfTarget")) (EApp (EVar "targetsOrDefault") (EVar "targets")))) (ELam ((PVar "profiles")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EVar "inputsOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk")))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot load ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "paths")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EApp (EApp (EVar "loadModuleClosure") (EVar "root")) (EVar "ids")))) (ELam ((PVar "mods")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "withProbe") (EVar "root")) (EVar "ids")) (ELam ((PVar "probe")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "driveModules") (EVar "inputs")) (EVar "probe"))) (EVar "profiles"))))) (ELam ((PVar "runs")) (EApp (EVar "Ok") (ETuple (EVar "inputs") (EVar "mods") (EVar "runs") (EVar "ids")))))))))))))))))))
+(DTypeSig false "writeModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyEffect ("IO") None (TyCon "Bool")))))))
+(DFunDef false "writeModule" ((PVar "keys") (PVar "mods") (PVar "runs") (PVar "m")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "m") "lmId")) (EVar "keys")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "reportFailure") (EVar "mods")) (EVar "runs")) (EVar "m"))) (arm (PCon "Some" (PVar "key")) () (EBlock (DoLet false false (PVar "sections") (EApp (EApp (EVar "mergedSections") (EVar "key")) (EApp (EApp (EApp (EVar "cleanSections") (EVar "mods")) (EVar "runs")) (EVar "m")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "sections")) (EApp (EApp (EApp (EVar "reportFailure") (EVar "mods")) (EVar "runs")) (EVar "m")) (EBlock (DoLet false false (PVar "target") (EApp (EVar "moduleInterfacePath") (EFieldAccess (EVar "m") "lmPath"))) (DoExpr (EMatch (EApp (EVar "writeAllAtomically") (EListLit (ETuple (EVar "target") (EApp (EApp (EApp (EVar "encodeModuleFile") (EVar "key")) (EApp (EVar "highWaterOf") (EVar "sections"))) (EVar "sections"))))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ""))))) (DoExpr (EVar "True")))))))))))))
+(DTypeSig false "reportFailure" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyEffect ("IO") None (TyCon "Bool"))))))
+(DFunDef false "reportFailure" ((PVar "mods") (PVar "runs") (PVar "m")) (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EApp (EApp (EApp (EVar "failureLines") (EVar "mods")) (EVar "runs")) (EVar "m")))) (DoExpr (EVar "False"))))
 (DTypeSig false "joinView" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "joinView" ((PVar "j")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (EVar "renderAtom")) (EVar "j"))))
 (DTypeSig false "sectionLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "InterfaceSection") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -630,7 +1106,13 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "showElabFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "showElabFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "cannotReadInterface") (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "readElabFile") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderElabFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "key") (PVar "pe"))) () (EApp (EVar "putStrLn") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "showElabLines") (EApp (EVar "framedDigestOf") (EVar "text"))) (EVar "key")) (EVar "pe")))))))))
 (DTypeSig false "showFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "showFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "cannotReadInterface") (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "readInterface") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "f") (PVar "digest"))) () (EApp (EVar "putStrLn") (EApp (EVar "joinNl") (EApp (EApp (EVar "showLines") (EVar "digest")) (EVar "f")))))))))
+(DFunDef false "showFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "cannotReadInterface") (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "text")) () (EIf (EApp (EVar "isModuleFile") (EVar "text")) (EApp (EApp (EVar "showModuleFile") (EVar "path")) (EVar "text")) (EMatch (EApp (EVar "readInterface") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "f") (PVar "digest"))) () (EApp (EVar "putStrLn") (EApp (EVar "joinNl") (EApp (EApp (EVar "showLines") (EVar "digest")) (EVar "f"))))))))))
+(DTypeSig false "moduleShowLines" (TyFun (TyCon "String") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "moduleShowLines" ((PVar "digest") (PVar "key") (PVar "high") (PVar "sections")) (EBlock (DoLet false false (PVar "total") (EApp (EVar "length") (EVar "sections"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "format ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "key") "fkFormat"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "module ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "key") "fkModule"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "source sha256 ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "key") "fkSource"))) (ELit (LString "")))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "i")))) (ELit (LString " sha256 "))) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "i")))) (ELit (LString ""))))) (EFieldAccess (EVar "key") "fkImports"))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "prelude sha256 ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (EFieldAccess (EVar "key") "fkPrelude"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "compiler ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "key") "fkCompiler"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "high-water ")) (EApp (EVar "$core.display") (EVar "high"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "sections ")) (EApp (EVar "$core.display") (EVar "total"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "digest ")) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString ""))))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "moduleSectionLines") (EApp (EVar "fst") (EVar "p"))) (EVar "total")) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 1)) (EVar "total") true)) (EVar "sections")))))))
+(DTypeSig false "moduleSectionLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "ModuleSection") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "moduleSectionLines" ((PVar "n") (PVar "total") (PVar "s")) (EBlock (DoLet false false (PVar "mi") (EFieldAccess (EVar "s") "msInterface")) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "section ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EVar "total"))) (ELit (LString "")))) (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EBinOp "++" (EBinOp "++" (ELit (LString "  join ")) (EApp (EVar "$core.display") (EApp (EVar "joinView") (EVar "j")))) (ELit (LString ""))))) (EFieldAccess (EVar "s") "msJoins"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  exports ")) (EApp (EVar "$core.display") (EApp (EVar "length") (EFieldAccess (EVar "mi") "miExports")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  data types ")) (EApp (EVar "$core.display") (EApp (EVar "length") (EFieldAccess (EVar "mi") "miDataCtors")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  binders ")) (EApp (EVar "$core.display") (EApp (EVar "length") (EFieldAccess (EVar "mi") "miBinders")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  method grants ")) (EApp (EVar "$core.display") (EApp (EVar "length") (EFieldAccess (EVar "mi") "miMethodGrants")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  sticky diagnostics ")) (EApp (EVar "$core.display") (EApp (EVar "length") (EFieldAccess (EVar "mi") "miSticky")))) (ELit (LString ""))))))))
+(DTypeSig false "showModuleFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "showModuleFile" ((PVar "path") (PVar "text")) (EMatch (EApp (EVar "readModuleFileKey") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "key")) () (EBlock (DoLet false false (PVar "receiver") (ERecordCreate "ModuleKey" ((fa "mkModule" (EFieldAccess (EVar "key") "fkModule")) (fa "mkSource" (ELit (LString ""))) (fa "mkImports" (EListLit)) (fa "mkGraph" (ELit (LString "")))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "decodeModuleFileGated") (ELam (PWild) (EVar "None"))) (EVar "receiver")) (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "high") (PVar "sections"))) () (EApp (EVar "putStrLn") (EApp (EVar "joinNl") (EApp (EApp (EApp (EApp (EVar "moduleShowLines") (EApp (EVar "framedDigestOf") (EVar "text"))) (EVar "key")) (EVar "high")) (EVar "sections")))))))))))
 (DData Public "Verdict" () ((variant "Fresh" (ConPos)) (variant "Stale" (ConPos (TyCon "String"))) (variant "Missing" (ConPos))) ())
 (DTypeSig false "verdictText" (TyFun (TyCon "Verdict") (TyCon "String")))
 (DFunDef false "verdictText" ((PCon "Fresh")) (ELit (LString "fresh")))
@@ -646,37 +1128,59 @@ runInterfaceCmd (sub :: _) =
 (DFunDef false "declsVerdictOf" ((PVar "modulePath")) (EMatch (EApp (EVar "readFile") (EApp (EVar "declsPath") (EVar "modulePath"))) (arm (PCon "Err" PWild) () (EVar "Missing")) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EVar "readDeclsFramedGated") (EApp (EApp (EVar "gateOf") (EVar "modulePath")) (EVar "declsKeyOf"))) (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Stale") (EApp (EVar "faultComponent") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "covered"))) () (EMatch (EApp (EVar "acceptedDeclsBody") (EVar "covered")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Stale") (EApp (EVar "faultComponent") (EVar "fault")))) (arm (PCon "Ok" PWild) () (EVar "Fresh"))))))))
 (DTypeSig false "verdictOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Verdict"))))
 (DFunDef false "verdictOf" ((PVar "modulePath")) (EMatch (EApp (EVar "interfaceVerdictOf") (EVar "modulePath")) (arm (PCon "Fresh") () (EMatch (EApp (EVar "elabVerdictOf") (EVar "modulePath")) (arm (PCon "Fresh") () (EMatch (EApp (EVar "declsVerdictOf") (EVar "modulePath")) (arm (PCon "Fresh") () (EVar "Fresh")) (arm (PCon "Missing") () (EApp (EVar "Stale") (ELit (LString "declarations (.mdkd) missing")))) (arm (PCon "Stale" (PVar "component")) () (EApp (EVar "Stale") (EBinOp "++" (EBinOp "++" (ELit (LString "declarations (.mdkd) ")) (EApp (EVar "$core.display") (EVar "component"))) (ELit (LString ""))))))) (arm (PCon "Missing") () (EApp (EVar "Stale") (ELit (LString "elaborated trees (.mdke) missing")))) (arm (PCon "Stale" (PVar "component")) () (EApp (EVar "Stale") (EBinOp "++" (EBinOp "++" (ELit (LString "elaborated trees (.mdke) ")) (EApp (EVar "$core.display") (EVar "component"))) (ELit (LString ""))))))) (arm (PVar "other") () (EVar "other"))))
-(DTypeSig false "verifyCmd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "verifyCmd" ((PVar "modulePath")) (EBlock (DoLet false false (PVar "verdict") (EApp (EVar "verdictOf") (EVar "modulePath"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "verdictText") (EVar "verdict")))) (DoExpr (EMatch (EVar "verdict") (arm (PCon "Fresh") () (ELit LUnit)) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1))))))))
+(DTypeSig false "verdictOfModule" (TyFun (TyCon "FileVerdict") (TyCon "Verdict")))
+(DFunDef false "verdictOfModule" ((PCon "FileMissing")) (EVar "Missing"))
+(DFunDef false "verdictOfModule" ((PCon "FileStale" (PVar "component"))) (EApp (EVar "Stale") (EVar "component")))
+(DFunDef false "verdictOfModule" (PWild) (EVar "Fresh"))
+(DTypeSig false "verdictsOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Verdict")))))))
+(DFunDef false "verdictsOf" ((PVar "paths")) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths"))) (DoExpr (EMatch (EVar "others") (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EVar "verdictOf") (EVar "p"))))) (EVar "paths")))) (arm PWild () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "rootOfAll") (EVar "others"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "runtime.mdk")))))) (ELam ((PVar "runtimeSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk")))))) (ELam ((PVar "coreSrc")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EVar "inputsOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk")))) (EVar "runtimeSrc")) (EVar "coreSrc")) (ELet false (PVar "moduleVerdicts") (EApp (EApp (EApp (EVar "moduleFileVerdicts") (EVar "inputs")) (EVar "root")) (EVar "others")) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EIf (EApp (EVar "isCore") (EVar "p")) (ETuple (EVar "p") (EApp (EVar "verdictOf") (EVar "p"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "moduleVerdicts")) (arm (PCon "Some" (PVar "v")) () (ETuple (EVar "p") (EApp (EVar "verdictOfModule") (EVar "v")))) (arm (PCon "None") () (ETuple (EVar "p") (EVar "Missing"))))))) (EVar "paths"))))))))))))))))
+(DTypeSig false "verifyCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "verifyCmd" ((PVar "paths")) (EMatch (EApp (EVar "verdictsOf") (EVar "paths")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface verify: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "verdicts")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "v")) (EApp (EVar "putStrLn") (EApp (EApp (EVar "verdictLine") (EVar "paths")) (EVar "v"))))) (EVar "verdicts"))) (DoExpr (EIf (EApp (EApp (EVar "all") (ELam ((PVar "v")) (EApp (EVar "isFresh") (EApp (EVar "snd") (EVar "v"))))) (EVar "verdicts")) (ELit LUnit) (EApp (EVar "stageExit") (ELit (LInt 1)))))))))
+(DTypeSig false "verdictLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "Verdict")) (TyCon "String"))))
+(DFunDef false "verdictLine" ((PList PWild) (PTuple PWild (PVar "verdict"))) (EApp (EVar "verdictText") (EVar "verdict")))
+(DFunDef false "verdictLine" (PWild (PTuple (PVar "path") (PVar "verdict"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "verdictText") (EVar "verdict")))) (ELit (LString ""))))
+(DTypeSig false "isFresh" (TyFun (TyCon "Verdict") (TyCon "Bool")))
+(DFunDef false "isFresh" ((PCon "Fresh")) (EVar "True"))
+(DFunDef false "isFresh" (PWild) (EVar "False"))
 (DTypeSig false "printHelp" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printHelp" (PWild) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "interfaceHelpText"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
+(DTypeSig false "withArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "withArgs" ((PVar "sp") (PVar "argv") (PVar "run")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EApp (EVar "run") (EVar "a"))))))
 (DTypeSig false "oneModule" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "oneModule" ((PVar "sp") (PVar "argv") (PVar "run")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EVar "run") (EVar "path"))) (arm (PList) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " <path>"))))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "extra")))))))))
+(DFunDef false "oneModule" ((PVar "sp") (PVar "argv") (PVar "run")) (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EVar "run") (EVar "path"))) (arm (PList) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " <path>"))))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "extra"))))))))
+(DTypeSig false "verifyArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "verifyArgs" ((PVar "argv")) (EBlock (DoLet false false (PVar "sp") (EApp (EVar "plainSpec") (ELit (LString "interface verify")))) (DoExpr (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface verify <module.mdk>...")))) (arm (PVar "paths") () (EApp (EVar "verifyCmd") (EVar "paths")))))))))
 (DTypeSig false "writeArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "writeArgs" ((PVar "argv")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "writeSpec")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EApp (EVar "writeCmd") (EVar "path")) (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a")))) (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write <module.mdk> [--target <profile>]...")))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "writeSpec")) (EVar "extra")))))))))
+(DFunDef false "writeArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "writeSpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write <module.mdk>... [--target <profile>]...")))) (arm (PVar "paths") () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "p")) (EApp (EApp (EVar "writeCmd") (EVar "p")) (EVar "targets")))) (EApp (EApp (EVar "filter") (EVar "isCore")) (EVar "paths")))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths")) (arm (PList) () (ELit LUnit)) (arm (PVar "others") () (EApp (EApp (EVar "writeModules") (EVar "others")) (EVar "targets")))))))))))
 (DTypeSig true "runInterfaceCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runInterfaceCmd" ((PList)) (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write|verify <module.mdk>, medaka interface show <file.mdki>"))))
+(DFunDef false "runInterfaceCmd" ((PList)) (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write|verify <module.mdk>..., medaka interface show <file.mdki>"))))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "write")) (PVar "rest"))) (EApp (EVar "writeArgs") (EVar "rest")))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "show")) (PVar "rest"))) (EApp (EApp (EApp (EVar "oneModule") (EApp (EVar "plainSpec") (ELit (LString "interface show")))) (EVar "rest")) (EVar "showCmd")))
-(DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "verify")) (PVar "rest"))) (EApp (EApp (EApp (EVar "oneModule") (EApp (EVar "plainSpec") (ELit (LString "interface verify")))) (EVar "rest")) (EVar "verifyCmd")))
+(DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "verify")) (PVar "rest"))) (EApp (EVar "verifyArgs") (EVar "rest")))
 (DFunDef false "runInterfaceCmd" ((PCons (PVar "sub") PWild)) (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface: unknown subcommand '")) (EApp (EVar "$core.display") (EVar "sub"))) (ELit (LString "' (expected: write, show, verify)")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "baseName" false) (mem "joinPath" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
+(DUse false (UseGroup ("args") ((mem "Args" false) (mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parseArgs" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("list") ((mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "zip" false) (mem "nub" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "PreludeInputs" true) (mem "readPreludeFile" false) (mem "preludeInterfaceKey" false) (mem "faultComponent" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "cliStdlibExports" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "renderAtom" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "KeyGate" false))))
+(DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleInterface" true) (mem "ModuleKey" true) (mem "currentModuleInterfaces" false) (mem "retainModuleInterfaces" false))))
+(DUse false (UseGroup ("types" "module_interface_sexp") ((mem "ModuleSection" true) (mem "encodeModuleFile" false) (mem "decodeModuleFileGated" false) (mem "isModuleFile" false) (mem "readModuleFileKey" false))))
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "PreludeInterfaceFile" true) (mem "InterfaceSection" true) (mem "encodeInterface" false) (mem "readInterface" false) (mem "readInterfaceGated" false) (mem "renderFault" false) (mem "mergeSections" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" true) (mem "preludeElabOf" false) (mem "encodeElabFile" false) (mem "readElabFile" false) (mem "readElabFileGated" false) (mem "elabKeyOf" false) (mem "framedDigestOf" false) (mem "renderElabFault" false) (mem "binderSpan" false))))
 (DUse false (UseGroup ("types" "prelude_decls") ((mem "PreludeDecls" true) (mem "preludeDeclsOf" false) (mem "encodeDeclsFile" false) (mem "readDeclsFile" false) (mem "declsKeyOf" false) (mem "readDeclsFramedGated" false) (mem "acceptedDeclsBody" false) (mem "renderDeclsFault" false))))
@@ -686,7 +1190,7 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "elaborateModulesWithReport" false))))
 (DTypeSig true "interfaceHelpText" (TyCon "String"))
-(DFunDef false "interfaceHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka interface — Write, show and verify the prelude interface file\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka interface write  <module.mdk> [--target <profile>]...\n")) (ELit (LString "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n")) (ELit (LString "  medaka interface verify <module.mdk>\n")) (ELit (LString "\n")) (ELit (LString "  write   type-checks the module (the prelude's core, with runtime.mdk beside\n")) (ELit (LString "          it) under each --target profile and writes <module>.mdki beside it.\n")) (ELit (LString "          Without --target the profiles are the full IO join and\n")) (ELit (LString "          wasmgc/browser-worker.  It also writes <module>.mdke, the module\n")) (ELit (LString "          elaborated once with no user module, and <module>.mdkd, the\n")) (ELit (LString "          desugared declarations of runtime.mdk and the module.  A module\n")) (ELit (LString "          with a type error leaves no file.\n")) (ELit (LString "  show    prints the header and every published row of a .mdki, or the\n")) (ELit (LString "          header and counts of a .mdke or .mdkd.\n")) (ELit (LString "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n")) (ELit (LString "          `fresh`, which needs all three files fresh.\n")) (ELit (LString "\n")) (ELit (LString "  -h, --help  prints this help.\n")))))
+(DFunDef false "interfaceHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka interface write  <module.mdk>... [--target <profile>]...\n")) (ELit (LString "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n")) (ELit (LString "  medaka interface verify <module.mdk>...\n")) (ELit (LString "\n")) (ELit (LString "  write   type-checks each module under each --target profile and writes\n")) (ELit (LString "          <module>.mdki beside it.  Without --target the profiles are the full\n")) (ELit (LString "          IO join and wasmgc/browser-worker.\n")) (ELit (LString "          The prelude's core.mdk is checked with runtime.mdk beside it; it\n")) (ELit (LString "          also gets <module>.mdke, the module elaborated once with no user\n")) (ELit (LString "          module, and <module>.mdkd, the desugared declarations of\n")) (ELit (LString "          runtime.mdk and the module.  A core with a type error leaves no\n")) (ELit (LString "          file.\n")) (ELit (LString "          Any other module is checked with the others of the same command, one\n")) (ELit (LString "          drive per profile, below the stdlib directory that holds runtime.mdk\n")) (ELit (LString "          and core.mdk.  Its file holds one section per distinct interface,\n")) (ELit (LString "          each listing the joins it is valid under, and is keyed by the\n")) (ELit (LString "          module's import closure.  A module that does not check under a\n")) (ELit (LString "          profile leaves no section for it; a module that checks under none,\n")) (ELit (LString "          or whose import does not, leaves no file, its diagnostics are\n")) (ELit (LString "          printed and the command exits 1; the other modules named are\n")) (ELit (LString "          still written.  A module that does not load (an import that\n")) (ELit (LString "          names no module) fails the whole command: nothing is written.\n")) (ELit (LString "  show    prints the header and every published row of a prelude .mdki, the\n")) (ELit (LString "          header and counts of a module's .mdki, or of a .mdke or .mdkd.\n")) (ELit (LString "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n")) (ELit (LString "          `fresh`.  The prelude needs all three files fresh; any other module\n")) (ELit (LString "          one file, whose header names the component that differs (module,\n")) (ELit (LString "          source, imports, prelude, compiler or format).  With several\n")) (ELit (LString "          modules each line is `<module.mdk>: <verdict>`.\n")) (ELit (LString "\n")) (ELit (LString "  -h, --help  prints this help.\n")))))
 (DTypeSig false "writeSpec" (TyCon "ArgSpec"))
 (DFunDef false "writeSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "interface write"))) (EListLit (EVar "helpSwitch") (EApp (EApp (EApp (EVar "valueList") (EListLit (ELit (LString "--target")))) (ELit (LString "PROFILE"))) (ELit (LString "a target profile whose IO join gets a section (repeatable)")))))))
 (DTypeSig false "plainSpec" (TyFun (TyCon "String") (TyCon "ArgSpec")))
@@ -708,12 +1212,18 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "profileOfTarget" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))
 (DFunDef false "profileOfTarget" ((PLit (LString ""))) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "profileOfTarget" ((PVar "name")) (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EVar "lookupProfile") (EVar "name"))))
+(DTypeSig false "withProfile" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a")))))
+(DFunDef false "withProfile" ((PVar "profile") (PVar "body")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "selectedProfile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "profile"))) (DoLet false false (PVar "result") (EApp (EVar "body") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "saved"))) (DoExpr (EVar "result"))))
+(DTypeSig false "targetsOrDefault" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "targetsOrDefault" ((PVar "targets")) (EIf (EApp (EMethodRef "isEmpty") (EVar "targets")) (EVar "defaultTargets") (EVar "targets")))
 (DTypeSig false "driveUnder" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "PreludeInterface")))))))))
-(DFunDef false "driveUnder" ((PVar "inputs") (PVar "modulePath") (PVar "profile")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "selectedProfile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "profile"))) (DoLet false false (PVar "exports") (EApp (EVar "cliStdlibExports") (EFieldAccess (EVar "inputs") "pnStdlibDir"))) (DoLet false false (PVar "runtimeSrc") (EFieldAccess (EVar "inputs") "pnRuntimeSrc")) (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "inputs") "pnCoreSrc")) (DoLet false false (PVar "errors") (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeFrom") (EVar "exports")) (ELit (LString ""))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EVar "parseLocated") (EVar "coreSrc"))))) (DoLet false false (PVar "trivial") (EMatch (EVar "errors") (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "analyzeFrom") (EVar "exports")) (ELit (LString ""))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EVar "parseLocated") (ELit (LString "x = 1\n"))))) (arm PWild () (EListLit)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "saved"))) (DoExpr (EMatch (ETuple (EVar "errors") (EApp (EMethodRef "length") (EVar "trivial"))) (arm (PTuple (PList) PWild) () (EMatch (EApp (EVar "currentPreludeInterface") (ELit LUnit)) (arm (PList) () (EApp (EVar "Err") (ELit (LString "medaka interface write: the check left no prelude interface")))) (arm (PVar "sections") () (EApp (EVar "Ok") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (ETuple (EVar "j") (EApp (EVar "snd") (EVar "s"))))) (EApp (EVar "fst") (EVar "s"))))) (EVar "sections")))))) (arm PWild () (EApp (EVar "Err") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "coreSrc")) (EVar "modulePath"))) (EVar "errors")))))))))
+(DFunDef false "driveUnder" ((PVar "inputs") (PVar "modulePath") (PVar "profile")) (EBlock (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "inputs") "pnCoreSrc")) (DoLet false false (PTuple (PVar "errors") (PVar "trivial")) (EApp (EApp (EVar "withProfile") (EVar "profile")) (ELam (PWild) (EApp (EVar "driveCore") (EVar "inputs"))))) (DoExpr (EMatch (ETuple (EVar "errors") (EApp (EMethodRef "length") (EVar "trivial"))) (arm (PTuple (PList) PWild) () (EMatch (EApp (EVar "currentPreludeInterface") (ELit LUnit)) (arm (PList) () (EApp (EVar "Err") (ELit (LString "medaka interface write: the check left no prelude interface")))) (arm (PVar "sections") () (EApp (EVar "Ok") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (ETuple (EVar "j") (EApp (EVar "snd") (EVar "s"))))) (EApp (EVar "fst") (EVar "s"))))) (EVar "sections")))))) (arm PWild () (EApp (EVar "Err") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "coreSrc")) (EVar "modulePath"))) (EVar "errors")))))))))
+(DTypeSig false "driveCore" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DFunDef false "driveCore" ((PVar "inputs")) (EBlock (DoLet false false (PVar "exports") (EApp (EVar "cliStdlibExports") (EFieldAccess (EVar "inputs") "pnStdlibDir"))) (DoLet false false (PVar "runtimeSrc") (EFieldAccess (EVar "inputs") "pnRuntimeSrc")) (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "inputs") "pnCoreSrc")) (DoLet false false (PVar "errors") (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeFrom") (EVar "exports")) (ELit (LString ""))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EVar "parseLocated") (EVar "coreSrc"))))) (DoLet false false (PVar "trivial") (EMatch (EVar "errors") (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "analyzeFrom") (EVar "exports")) (ELit (LString ""))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EVar "parseLocated") (ELit (LString "x = 1\n"))))) (arm PWild () (EListLit)))) (DoExpr (ETuple (EVar "errors") (EVar "trivial")))))
 (DTypeSig false "buildInterfaceFileFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeInterfaceFile"))))))))
-(DFunDef false "buildInterfaceFileFrom" ((PVar "modulePath") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "targets")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EVar "profileOfTarget")) (EIf (EApp (EMethodRef "isEmpty") (EVar "targets")) (EVar "defaultTargets") (EVar "targets")))) (ELam ((PVar "profiles")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EVar "inputsOf") (EVar "modulePath")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EApp (EApp (EVar "driveUnder") (EVar "inputs")) (EVar "modulePath"))) (EVar "profiles"))) (ELam ((PVar "drives")) (EApp (EVar "Ok") (ERecordCreate "PreludeInterfaceFile" ((fa "ifKey" (EApp (EApp (EVar "preludeInterfaceKey") (EApp (EVar "baseName") (EVar "modulePath"))) (EVar "inputs"))) (fa "ifSections" (EApp (EVar "mergeSections") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EVar "d"))) (EVar "drives")))))))))))))
+(DFunDef false "buildInterfaceFileFrom" ((PVar "modulePath") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "targets")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EVar "profileOfTarget")) (EApp (EVar "targetsOrDefault") (EVar "targets")))) (ELam ((PVar "profiles")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EVar "inputsOf") (EVar "modulePath")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EApp (EApp (EVar "driveUnder") (EVar "inputs")) (EVar "modulePath"))) (EVar "profiles"))) (ELam ((PVar "drives")) (EApp (EVar "Ok") (ERecordCreate "PreludeInterfaceFile" ((fa "ifKey" (EApp (EApp (EVar "preludeInterfaceKey") (EApp (EVar "baseName") (EVar "modulePath"))) (EVar "inputs"))) (fa "ifSections" (EApp (EVar "mergeSections") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EVar "d"))) (EVar "drives")))))))))))))
 (DTypeSig false "elaborateCore" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeElab")))))
-(DFunDef false "elaborateCore" ((PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PTuple PWild (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "defaultDriveInputs")) (EVar "False")) (EVar "None")) (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (EListLit))) (DoExpr (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration left no checked program")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EFieldAccess (EVar "c") "cpTrees") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration left no trees")))) (arm (PCon "Some" (PTuple (PVar "trees") PWild)) () (EIf (EFieldAccess (EVar "outputs") "doHadTypeErrors") (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration had type errors"))) (EMatch (EApp (EVar "binderSpan") (EVar "trees")) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the trees' binder ordinals are not one contiguous run")))) (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "preludeElabOf") (EVar "trees")) (EFieldAccess (EVar "c") "cpEvidence")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "entries") (EFieldAccess (EVar "c") "cpBinders")))))))))))))))
+(DFunDef false "elaborateCore" ((PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PTuple PWild (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "defaultDriveInputs")) (EVar "False")) (EVar "None")) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (EApp (EVar "desugaredPrelude") (EVar "coreSrc")))) (EListLit)))) (DoExpr (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration left no checked program")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EFieldAccess (EVar "c") "cpTrees") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration left no trees")))) (arm (PCon "Some" (PTuple (PVar "trees") PWild)) () (EIf (EFieldAccess (EVar "outputs") "doHadTypeErrors") (EApp (EVar "Err") (ELit (LString "medaka interface write: the elaboration had type errors"))) (EMatch (EApp (EVar "binderSpan") (EVar "trees")) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "medaka interface write: the trees' binder ordinals are not one contiguous run")))) (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "preludeElabOf") (EVar "trees")) (EFieldAccess (EVar "c") "cpEvidence")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "entries") (EFieldAccess (EVar "c") "cpBinders")))))))))))))))
 (DTypeSig false "declsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PreludeElab") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeDecls"))))))
 (DFunDef false "declsOf" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "elab")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "preludeDeclsOf") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (EApp (EVar "desugaredPrelude") (EVar "coreSrc")))) (ELam ((PVar "pd")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "pd") "pdCore") "ptBase") (EFieldAccess (EVar "elab") "peBinderBase")) (EApp (EVar "Ok") (EVar "pd")) (EApp (EVar "Err") (ELit (LString "medaka interface write: the desugared core and its elaboration disagree on the first binder ordinal")))))))
 (DTypeSig false "buildBoth" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreludeInterfaceFile") (TyCon "PreludeElab") (TyCon "PreludeDecls")))))))
@@ -730,8 +1240,50 @@ runInterfaceCmd (sub :: _) =
 (DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "cannotReadInterface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "cannotReadInterface" ((PVar "path") (PVar "e")) (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: cannot read `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))
+(DTypeSig false "unstampedRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unstampedRefusal" ((PLit (LString ""))) (EApp (EVar "Some") (ELit (LString "medaka interface write: this binary carries no build fingerprint (an unstamped build), so a file it wrote could not be told from another unstamped compiler's; build with `make medaka`"))))
+(DFunDef false "unstampedRefusal" (PWild) (EVar "None"))
 (DTypeSig false "writeCmd" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "writeCmd" ((PVar "modulePath") (PVar "targets")) (EIf (EBinOp "==" (EApp (EVar "buildFingerprint") (ELit LUnit)) (ELit (LString ""))) (EApp (EVar "failWith") (ELit (LString "medaka interface write: this binary carries no build fingerprint (an unstamped build), so a file it wrote could not be told from another unstamped compiler's; build with `make medaka`"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "buildBoth") (EVar "modulePath")) (EVar "targets")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PTuple (PVar "file") (PVar "elab") (PVar "decls"))) () (EMatch (EApp (EVar "writeAllAtomically") (EListLit (ETuple (EApp (EVar "declsPath") (EVar "modulePath")) (EApp (EApp (EVar "encodeDeclsFile") (EApp (EVar "declsKeyOf") (EFieldAccess (EVar "file") "ifKey"))) (EVar "decls"))) (ETuple (EApp (EVar "elabPath") (EVar "modulePath")) (EApp (EApp (EVar "encodeElabFile") (EApp (EVar "elabKeyOf") (EFieldAccess (EVar "file") "ifKey"))) (EVar "elab"))) (ETuple (EApp (EVar "interfacePath") (EVar "modulePath")) (EApp (EVar "encodeInterface") (EVar "file"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "interfacePath") (EVar "modulePath")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "elabPath") (EVar "modulePath")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "declsPath") (EVar "modulePath")))) (ELit (LString "")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "writeCmd" ((PVar "modulePath") (PVar "targets")) (EMatch (EApp (EVar "unstampedRefusal") (EApp (EVar "buildFingerprint") (ELit LUnit))) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "failWith") (EVar "refusal"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "buildBoth") (EVar "modulePath")) (EVar "targets")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PTuple (PVar "file") (PVar "elab") (PVar "decls"))) () (EMatch (EApp (EVar "writeAllAtomically") (EListLit (ETuple (EApp (EVar "declsPath") (EVar "modulePath")) (EApp (EApp (EVar "encodeDeclsFile") (EApp (EVar "declsKeyOf") (EFieldAccess (EVar "file") "ifKey"))) (EVar "decls"))) (ETuple (EApp (EVar "elabPath") (EVar "modulePath")) (EApp (EApp (EVar "encodeElabFile") (EApp (EVar "elabKeyOf") (EFieldAccess (EVar "file") "ifKey"))) (EVar "elab"))) (ETuple (EApp (EVar "interfacePath") (EVar "modulePath")) (EApp (EVar "encodeInterface") (EVar "file"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "interfacePath") (EVar "modulePath")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "elabPath") (EVar "modulePath")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EApp (EVar "declsPath") (EVar "modulePath")))) (ELit (LString "")))))))))))))
+(DTypeSig false "isCore" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isCore" ((PVar "path")) (EBinOp "==" (EApp (EVar "baseName") (EVar "path")) (ELit (LString "core.mdk"))))
+(DTypeSig false "rootOfAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "rootOfAll" ((PVar "paths")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EVar "rootOfOne")) (EVar "paths"))) (ELam ((PVar "roots")) (EMatch (EVar "roots") (arm (PList) () (EApp (EVar "Err") (ELit (LString "no module was named")))) (arm (PCons (PVar "r") (PVar "rest")) () (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "r")))) (EVar "rest")) (EApp (EVar "Ok") (EVar "r")) (EApp (EVar "Err") (ELit (LString "the modules lie below different stdlib directories (each stdlib directory holds runtime.mdk and core.mdk)")))))))))
+(DTypeSig false "rootOfOne" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "rootOfOne" ((PVar "path")) (EMatch (EApp (EVar "stdlibRootOf") (EVar "path")) (arm (PCon "Some" (PVar "root")) () (EApp (EVar "Ok") (EVar "root"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "` lies below no stdlib directory (one holding runtime.mdk and core.mdk)")))))))
+(DTypeSig false "idOfOne" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "idOfOne" ((PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "Some" (PVar "mid")) () (EApp (EVar "Ok") (EVar "mid"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "` is not below `"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "`")))))))
+(DData Private "ProfileRun" () ((variant "ProfileRun" (ConNamed (field "prJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "prInterfaces" (TyApp (TyCon "List") (TyCon "ModuleInterface"))) (field "prErrors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))) ())
+(DTypeSig false "driveModules" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Probe") (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyEffect ("IO") None (TyCon "ProfileRun"))))))
+(DFunDef false "driveModules" ((PVar "inputs") (PVar "probe") (PVar "profile")) (EBlock (DoLet false false (PTuple (PVar "seen") (PVar "buckets")) (EApp (EApp (EVar "withProfile") (EVar "profile")) (ELam (PWild) (EApp (EApp (EVar "driveProbe") (EVar "inputs")) (EVar "probe"))))) (DoExpr (ERecordCreate "ProfileRun" ((fa "prJoins" (EApp (EApp (EMethodRef "filter") (ELam ((PVar "j")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EApp (EVar "joinView") (EVar "j"))) (EVar "seen"))))) (EApp (EApp (EDictApp "flatMap") (EVar "fst")) (EApp (EVar "currentPreludeInterface") (ELit LUnit))))) (fa "prInterfaces" (EApp (EVar "currentModuleInterfaces") (ELit LUnit))) (fa "prErrors" (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EVar "snd") (EVar "b")))))) (EApp (EApp (EMethodRef "map") (EVar "errorsOf")) (EVar "buckets")))))))))
+(DTypeSig false "driveProbe" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Probe") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))
+(DFunDef false "driveProbe" ((PVar "inputs") (PVar "probe")) (EBlock (DoExpr (EApp (EVar "retainModuleInterfaces") (EListLit))) (DoLet false false (PVar "seen") (EApp (EApp (EMethodRef "map") (EVar "joinView")) (EApp (EApp (EDictApp "flatMap") (EVar "fst")) (EApp (EVar "currentPreludeInterface") (ELit LUnit))))) (DoLet false false (PTuple PWild (PVar "buckets")) (EApp (EApp (EVar "analyzeProjectKeyed") (EApp (EVar "cliStdlibExports") (EFieldAccess (EVar "inputs") "pnStdlibDir"))) (EApp (EVar "openQuery") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "probe") "pbEntry")) (EFieldAccess (EVar "probe") "pbRoots")) (EFieldAccess (EVar "inputs") "pnRuntimeSrc")) (EFieldAccess (EVar "inputs") "pnCoreSrc"))))) (DoExpr (ETuple (EVar "seen") (EVar "buckets")))))
+(DTypeSig false "errorsOf" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))
+(DFunDef false "errorsOf" ((PTuple (PVar "path") (PVar "diags"))) (ETuple (EVar "path") (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags"))))
+(DTypeSig false "taintedIds" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyCon "ProfileRun") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "taintedIds" ((PVar "mods") (PVar "run")) (EBlock (DoLet false false (PVar "broken") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "run") "prErrors"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "m")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmPath")) (EVar "broken")) (EApp (EApp (EDictApp "any") (ELam ((PVar "i")) (EApp (EApp (EVar "omHasKey") (EVar "i")) (EVar "acc")))) (EFieldAccess (EVar "m") "lmImports"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "m") "lmId")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "mods")))))
+(DTypeSig false "cleanSections" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface")))))))
+(DFunDef false "cleanSections" ((PVar "mods") (PVar "runs") (PVar "m")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "run")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EApp (EApp (EVar "taintedIds") (EVar "mods")) (EVar "run"))) (EListLit) (EApp (EApp (EMethodRef "map") (ELam ((PVar "mi")) (ETuple (EFieldAccess (EVar "run") "prJoins") (EVar "mi")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "mi")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule") (EFieldAccess (EVar "m") "lmId")))) (EFieldAccess (EVar "run") "prInterfaces")))))) (EVar "runs")))
+(DTypeSig false "mergedSections" (TyFun (TyCon "FileKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface"))) (TyApp (TyCon "List") (TyCon "ModuleSection")))))
+(DFunDef false "mergedSections" ((PVar "key") (PVar "sections")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "s")) (EApp (EApp (EApp (EVar "placeSection") (EVar "key")) (EVar "s")) (EVar "acc")))) (EListLit)) (EVar "sections"))))
+(DTypeSig false "placeSection" (TyFun (TyCon "FileKey") (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ModuleSection"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ModuleSection")))))))
+(DFunDef false "placeSection" ((PVar "key") (PTuple (PVar "joins") (PVar "mi")) (PVar "acc")) (EBlock (DoLet false false (PVar "body") (EApp (EApp (EApp (EVar "encodeModuleFile") (EVar "key")) (ELit (LInt 0))) (EListLit (ERecordCreate "ModuleSection" ((fa "msJoins" (EListLit)) (fa "msInterface" (EVar "mi"))))))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "body")))) (EVar "acc")) (arm (PCon "Some" PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EIf (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "body")) (ETuple (EVar "body") (ERecordCreate "ModuleSection" ((fa "msJoins" (EBinOp "++" (EFieldAccess (EApp (EVar "snd") (EVar "e")) "msJoins") (EVar "joins"))) (fa "msInterface" (EFieldAccess (EApp (EVar "snd") (EVar "e")) "msInterface"))))) (EVar "e")))) (EVar "acc"))) (arm (PCon "None") () (EBinOp "++" (EVar "acc") (EListLit (ETuple (EVar "body") (ERecordCreate "ModuleSection" ((fa "msJoins" (EVar "joins")) (fa "msInterface" (EVar "mi"))))))))))))
+(DTypeSig false "highWaterOf" (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "Int")))
+(DFunDef false "highWaterOf" ((PVar "sections")) (EApp (EApp (EApp (EMethodRef "fold") (EMethodRef "max")) (ELit (LInt 0))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miExistentials") (EFieldAccess (EFieldAccess (EVar "s") "msInterface") "miPatternAuth")))) (EVar "sections"))))
+(DTypeSig false "failureLines" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "failureLines" ((PVar "mods") (PVar "runs") (PVar "m")) (EBlock (DoLet false false (PVar "own") (EApp (EVar "nub") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "run")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliSrc") (EFieldAccess (EVar "m") "lmSource")) (EFieldAccess (EVar "m") "lmPath"))) (EApp (EVar "snd") (EVar "b"))))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "b")) (EFieldAccess (EVar "m") "lmPath")))) (EFieldAccess (EVar "run") "prErrors"))))) (EVar "runs")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "own")) (EListLit (EApp (EApp (EApp (EVar "notWrittenLine") (EVar "mods")) (EVar "runs")) (EVar "m"))) (EVar "own")))))
+(DTypeSig false "notWrittenLine" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyCon "String")))))
+(DFunDef false "notWrittenLine" ((PVar "mods") (PVar "runs") (PVar "m")) (EBlock (DoLet false false (PVar "taints") (EApp (EApp (EMethodRef "map") (EApp (EVar "taintedIds") (EVar "mods"))) (EVar "runs"))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "i")) (EApp (EApp (EDictApp "any") (ELam ((PVar "t")) (EApp (EApp (EVar "omHasKey") (EVar "i")) (EVar "t")))) (EVar "taints")))) (EFieldAccess (EVar "m") "lmImports")) (arm (PCon "Some" (PVar "i")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "lmPath"))) (ELit (LString "` was not written: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "lmId"))) (ELit (LString "` imports `"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`, which does not check")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "lmPath"))) (ELit (LString "` was not written: the check left no interface for it"))))))))
+(DTypeSig false "writtenModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Bool")))))))
+(DFunDef false "writtenModules" ((PVar "paths") (PVar "targets")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "buildRuns") (EVar "paths")) (EVar "targets"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "inputs") (PVar "mods") (PVar "runs") (PVar "asked")) () (ELet false (PVar "ids") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "lmId"))) (EVar "mods")) (ELet false (PVar "keys") (EApp (EApp (EVar "zip") (EVar "ids")) (EApp (EApp (EVar "moduleFileKeys") (EVar "inputs")) (EVar "mods"))) (ELet false (PVar "byId") (EApp (EApp (EVar "zip") (EVar "ids")) (EVar "mods")) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (ELam ((PVar "mid")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "byId")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EApp (EVar "writeModule") (EVar "keys")) (EVar "mods")) (EVar "runs")) (EVar "m"))) (arm (PCon "None") () (EVar "False"))))) (EApp (EVar "nub") (EVar "asked"))))))))))))
+(DTypeSig false "writeModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "writeModules" ((PVar "paths") (PVar "targets")) (EMatch (EApp (EVar "unstampedRefusal") (EApp (EVar "buildFingerprint") (ELit LUnit))) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "failWith") (EVar "refusal"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "writtenModules") (EVar "paths")) (EVar "targets")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "done")) () (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "ok")) (EVar "ok"))) (EVar "done")) (ELit LUnit) (EApp (EVar "stageExit") (ELit (LInt 1)))))))))
+(DTypeSig false "buildRuns" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreludeInputs") (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "buildRuns" ((PVar "paths") (PVar "targets")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "rootOfAll") (EVar "paths"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EApp (EVar "idOfOne") (EVar "root"))) (EVar "paths"))) (ELam ((PVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeFile") (EApp (EVar "runtimePathOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk")))))) (ELam ((PVar "runtimeSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk"))))) (ELam ((PVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EVar "profileOfTarget")) (EApp (EVar "targetsOrDefault") (EVar "targets")))) (ELam ((PVar "profiles")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EVar "inputsOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk")))) (EVar "runtimeSrc")) (EVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot load ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "paths")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EApp (EApp (EVar "loadModuleClosure") (EVar "root")) (EVar "ids")))) (ELam ((PVar "mods")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "withProbe") (EVar "root")) (EVar "ids")) (ELam ((PVar "probe")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "driveModules") (EVar "inputs")) (EVar "probe"))) (EVar "profiles"))))) (ELam ((PVar "runs")) (EApp (EVar "Ok") (ETuple (EVar "inputs") (EVar "mods") (EVar "runs") (EVar "ids")))))))))))))))))))
+(DTypeSig false "writeModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyEffect ("IO") None (TyCon "Bool")))))))
+(DFunDef false "writeModule" ((PVar "keys") (PVar "mods") (PVar "runs") (PVar "m")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "m") "lmId")) (EVar "keys")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "reportFailure") (EVar "mods")) (EVar "runs")) (EVar "m"))) (arm (PCon "Some" (PVar "key")) () (EBlock (DoLet false false (PVar "sections") (EApp (EApp (EVar "mergedSections") (EVar "key")) (EApp (EApp (EApp (EVar "cleanSections") (EVar "mods")) (EVar "runs")) (EVar "m")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "sections")) (EApp (EApp (EApp (EVar "reportFailure") (EVar "mods")) (EVar "runs")) (EVar "m")) (EBlock (DoLet false false (PVar "target") (EApp (EVar "moduleInterfacePath") (EFieldAccess (EVar "m") "lmPath"))) (DoExpr (EMatch (EApp (EVar "writeAllAtomically") (EListLit (ETuple (EVar "target") (EApp (EApp (EApp (EVar "encodeModuleFile") (EVar "key")) (EApp (EVar "highWaterOf") (EVar "sections"))) (EVar "sections"))))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface write: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "wrote ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ""))))) (DoExpr (EVar "True")))))))))))))
+(DTypeSig false "reportFailure" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyEffect ("IO") None (TyCon "Bool"))))))
+(DFunDef false "reportFailure" ((PVar "mods") (PVar "runs") (PVar "m")) (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EApp (EApp (EApp (EVar "failureLines") (EVar "mods")) (EVar "runs")) (EVar "m")))) (DoExpr (EVar "False"))))
 (DTypeSig false "joinView" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "joinView" ((PVar "j")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EVar "renderAtom")) (EVar "j"))))
 (DTypeSig false "sectionLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "InterfaceSection") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -751,7 +1303,13 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "showElabFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "showElabFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "cannotReadInterface") (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "readElabFile") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderElabFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "key") (PVar "pe"))) () (EApp (EVar "putStrLn") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "showElabLines") (EApp (EVar "framedDigestOf") (EVar "text"))) (EVar "key")) (EVar "pe")))))))))
 (DTypeSig false "showFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "showFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "cannotReadInterface") (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "readInterface") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "f") (PVar "digest"))) () (EApp (EVar "putStrLn") (EApp (EVar "joinNl") (EApp (EApp (EVar "showLines") (EVar "digest")) (EVar "f")))))))))
+(DFunDef false "showFile" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "cannotReadInterface") (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "text")) () (EIf (EApp (EVar "isModuleFile") (EVar "text")) (EApp (EApp (EVar "showModuleFile") (EVar "path")) (EVar "text")) (EMatch (EApp (EVar "readInterface") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "f") (PVar "digest"))) () (EApp (EVar "putStrLn") (EApp (EVar "joinNl") (EApp (EApp (EVar "showLines") (EVar "digest")) (EVar "f"))))))))))
+(DTypeSig false "moduleShowLines" (TyFun (TyCon "String") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "moduleShowLines" ((PVar "digest") (PVar "key") (PVar "high") (PVar "sections")) (EBlock (DoLet false false (PVar "total") (EApp (EMethodRef "length") (EVar "sections"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "format ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "key") "fkFormat"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "module ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "key") "fkModule"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "source sha256 ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "key") "fkSource"))) (ELit (LString "")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "i")))) (ELit (LString " sha256 "))) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "i")))) (ELit (LString ""))))) (EFieldAccess (EVar "key") "fkImports"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "prelude sha256 ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (EFieldAccess (EVar "key") "fkPrelude"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "compiler ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "key") "fkCompiler"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "high-water ")) (EApp (EVar "$core.display") (EVar "high"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "sections ")) (EApp (EVar "$core.display") (EVar "total"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "digest ")) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString ""))))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "moduleSectionLines") (EApp (EVar "fst") (EVar "p"))) (EVar "total")) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 1)) (EVar "total") true)) (EVar "sections")))))))
+(DTypeSig false "moduleSectionLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "ModuleSection") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "moduleSectionLines" ((PVar "n") (PVar "total") (PVar "s")) (EBlock (DoLet false false (PVar "mi") (EFieldAccess (EVar "s") "msInterface")) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "section ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EVar "total"))) (ELit (LString "")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EBinOp "++" (EBinOp "++" (ELit (LString "  join ")) (EApp (EVar "$core.display") (EApp (EVar "joinView") (EVar "j")))) (ELit (LString ""))))) (EFieldAccess (EVar "s") "msJoins"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "  exports ")) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EFieldAccess (EVar "mi") "miExports")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  data types ")) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EFieldAccess (EVar "mi") "miDataCtors")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  binders ")) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EFieldAccess (EVar "mi") "miBinders")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  method grants ")) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EFieldAccess (EVar "mi") "miMethodGrants")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "  sticky diagnostics ")) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EFieldAccess (EVar "mi") "miSticky")))) (ELit (LString ""))))))))
+(DTypeSig false "showModuleFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "showModuleFile" ((PVar "path") (PVar "text")) (EMatch (EApp (EVar "readModuleFileKey") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "key")) () (EBlock (DoLet false false (PVar "receiver") (ERecordCreate "ModuleKey" ((fa "mkModule" (EFieldAccess (EVar "key") "fkModule")) (fa "mkSource" (ELit (LString ""))) (fa "mkImports" (EListLit)) (fa "mkGraph" (ELit (LString "")))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "decodeModuleFileGated") (ELam (PWild) (EVar "None"))) (EVar "receiver")) (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "renderFault") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "high") (PVar "sections"))) () (EApp (EVar "putStrLn") (EApp (EVar "joinNl") (EApp (EApp (EApp (EApp (EVar "moduleShowLines") (EApp (EVar "framedDigestOf") (EVar "text"))) (EVar "key")) (EVar "high")) (EVar "sections")))))))))))
 (DData Public "Verdict" () ((variant "Fresh" (ConPos)) (variant "Stale" (ConPos (TyCon "String"))) (variant "Missing" (ConPos))) ())
 (DTypeSig false "verdictText" (TyFun (TyCon "Verdict") (TyCon "String")))
 (DFunDef false "verdictText" ((PCon "Fresh")) (ELit (LString "fresh")))
@@ -767,17 +1325,33 @@ runInterfaceCmd (sub :: _) =
 (DFunDef false "declsVerdictOf" ((PVar "modulePath")) (EMatch (EApp (EVar "readFile") (EApp (EVar "declsPath") (EVar "modulePath"))) (arm (PCon "Err" PWild) () (EVar "Missing")) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EVar "readDeclsFramedGated") (EApp (EApp (EVar "gateOf") (EVar "modulePath")) (EVar "declsKeyOf"))) (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Stale") (EApp (EVar "faultComponent") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "covered"))) () (EMatch (EApp (EVar "acceptedDeclsBody") (EVar "covered")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Stale") (EApp (EVar "faultComponent") (EVar "fault")))) (arm (PCon "Ok" PWild) () (EVar "Fresh"))))))))
 (DTypeSig false "verdictOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Verdict"))))
 (DFunDef false "verdictOf" ((PVar "modulePath")) (EMatch (EApp (EVar "interfaceVerdictOf") (EVar "modulePath")) (arm (PCon "Fresh") () (EMatch (EApp (EVar "elabVerdictOf") (EVar "modulePath")) (arm (PCon "Fresh") () (EMatch (EApp (EVar "declsVerdictOf") (EVar "modulePath")) (arm (PCon "Fresh") () (EVar "Fresh")) (arm (PCon "Missing") () (EApp (EVar "Stale") (ELit (LString "declarations (.mdkd) missing")))) (arm (PCon "Stale" (PVar "component")) () (EApp (EVar "Stale") (EBinOp "++" (EBinOp "++" (ELit (LString "declarations (.mdkd) ")) (EApp (EVar "$core.display") (EVar "component"))) (ELit (LString ""))))))) (arm (PCon "Missing") () (EApp (EVar "Stale") (ELit (LString "elaborated trees (.mdke) missing")))) (arm (PCon "Stale" (PVar "component")) () (EApp (EVar "Stale") (EBinOp "++" (EBinOp "++" (ELit (LString "elaborated trees (.mdke) ")) (EApp (EVar "$core.display") (EVar "component"))) (ELit (LString ""))))))) (arm (PVar "other") () (EVar "other"))))
-(DTypeSig false "verifyCmd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "verifyCmd" ((PVar "modulePath")) (EBlock (DoLet false false (PVar "verdict") (EApp (EVar "verdictOf") (EVar "modulePath"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "verdictText") (EVar "verdict")))) (DoExpr (EMatch (EVar "verdict") (arm (PCon "Fresh") () (ELit LUnit)) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1))))))))
+(DTypeSig false "verdictOfModule" (TyFun (TyCon "FileVerdict") (TyCon "Verdict")))
+(DFunDef false "verdictOfModule" ((PCon "FileMissing")) (EVar "Missing"))
+(DFunDef false "verdictOfModule" ((PCon "FileStale" (PVar "component"))) (EApp (EVar "Stale") (EVar "component")))
+(DFunDef false "verdictOfModule" (PWild) (EVar "Fresh"))
+(DTypeSig false "verdictsOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Verdict")))))))
+(DFunDef false "verdictsOf" ((PVar "paths")) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths"))) (DoExpr (EMatch (EVar "others") (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EVar "verdictOf") (EVar "p"))))) (EVar "paths")))) (arm PWild () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "rootOfAll") (EVar "others"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "runtime.mdk")))))) (ELam ((PVar "runtimeSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk")))))) (ELam ((PVar "coreSrc")) (ELet false (PVar "inputs") (EApp (EApp (EApp (EVar "inputsOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "core.mdk")))) (EVar "runtimeSrc")) (EVar "coreSrc")) (ELet false (PVar "moduleVerdicts") (EApp (EApp (EApp (EVar "moduleFileVerdicts") (EVar "inputs")) (EVar "root")) (EVar "others")) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EIf (EApp (EVar "isCore") (EVar "p")) (ETuple (EVar "p") (EApp (EVar "verdictOf") (EVar "p"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "moduleVerdicts")) (arm (PCon "Some" (PVar "v")) () (ETuple (EVar "p") (EApp (EVar "verdictOfModule") (EVar "v")))) (arm (PCon "None") () (ETuple (EVar "p") (EVar "Missing"))))))) (EVar "paths"))))))))))))))))
+(DTypeSig false "verifyCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "verifyCmd" ((PVar "paths")) (EMatch (EApp (EVar "verdictsOf") (EVar "paths")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface verify: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "verdicts")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "v")) (EApp (EVar "putStrLn") (EApp (EApp (EVar "verdictLine") (EVar "paths")) (EVar "v"))))) (EVar "verdicts"))) (DoExpr (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "v")) (EApp (EVar "isFresh") (EApp (EVar "snd") (EVar "v"))))) (EVar "verdicts")) (ELit LUnit) (EApp (EVar "stageExit") (ELit (LInt 1)))))))))
+(DTypeSig false "verdictLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "Verdict")) (TyCon "String"))))
+(DFunDef false "verdictLine" ((PList PWild) (PTuple PWild (PVar "verdict"))) (EApp (EVar "verdictText") (EVar "verdict")))
+(DFunDef false "verdictLine" (PWild (PTuple (PVar "path") (PVar "verdict"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "verdictText") (EVar "verdict")))) (ELit (LString ""))))
+(DTypeSig false "isFresh" (TyFun (TyCon "Verdict") (TyCon "Bool")))
+(DFunDef false "isFresh" ((PCon "Fresh")) (EVar "True"))
+(DFunDef false "isFresh" (PWild) (EVar "False"))
 (DTypeSig false "printHelp" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printHelp" (PWild) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "interfaceHelpText"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
+(DTypeSig false "withArgs" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "withArgs" ((PVar "sp") (PVar "argv") (PVar "run")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EApp (EVar "run") (EVar "a"))))))
 (DTypeSig false "oneModule" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "oneModule" ((PVar "sp") (PVar "argv") (PVar "run")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "sp")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EVar "run") (EVar "path"))) (arm (PList) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " <path>"))))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "extra")))))))))
+(DFunDef false "oneModule" ((PVar "sp") (PVar "argv") (PVar "run")) (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EVar "run") (EVar "path"))) (arm (PList) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " <path>"))))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "extra"))))))))
+(DTypeSig false "verifyArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "verifyArgs" ((PVar "argv")) (EBlock (DoLet false false (PVar "sp") (EApp (EVar "plainSpec") (ELit (LString "interface verify")))) (DoExpr (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface verify <module.mdk>...")))) (arm (PVar "paths") () (EApp (EVar "verifyCmd") (EVar "paths")))))))))
 (DTypeSig false "writeArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "writeArgs" ((PVar "argv")) (EMatch (EApp (EApp (EVar "parseArgs") (EVar "writeSpec")) (EVar "argv")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "failWith") (EVar "m"))) (arm (PCon "Ok" (PVar "a")) () (EIf (EApp (EApp (EVar "flag") (ELit (LString "--help"))) (EVar "a")) (EApp (EVar "printHelp") (ELit LUnit)) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EApp (EVar "writeCmd") (EVar "path")) (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a")))) (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write <module.mdk> [--target <profile>]...")))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "writeSpec")) (EVar "extra")))))))))
+(DFunDef false "writeArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "writeSpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write <module.mdk>... [--target <profile>]...")))) (arm (PVar "paths") () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "p")) (EApp (EApp (EVar "writeCmd") (EVar "p")) (EVar "targets")))) (EApp (EApp (EMethodRef "filter") (EVar "isCore")) (EVar "paths")))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths")) (arm (PList) () (ELit LUnit)) (arm (PVar "others") () (EApp (EApp (EVar "writeModules") (EVar "others")) (EVar "targets")))))))))))
 (DTypeSig true "runInterfaceCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runInterfaceCmd" ((PList)) (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write|verify <module.mdk>, medaka interface show <file.mdki>"))))
+(DFunDef false "runInterfaceCmd" ((PList)) (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write|verify <module.mdk>..., medaka interface show <file.mdki>"))))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "write")) (PVar "rest"))) (EApp (EVar "writeArgs") (EVar "rest")))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "show")) (PVar "rest"))) (EApp (EApp (EApp (EVar "oneModule") (EApp (EVar "plainSpec") (ELit (LString "interface show")))) (EVar "rest")) (EVar "showCmd")))
-(DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "verify")) (PVar "rest"))) (EApp (EApp (EApp (EVar "oneModule") (EApp (EVar "plainSpec") (ELit (LString "interface verify")))) (EVar "rest")) (EVar "verifyCmd")))
+(DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "verify")) (PVar "rest"))) (EApp (EVar "verifyArgs") (EVar "rest")))
 (DFunDef false "runInterfaceCmd" ((PCons (PVar "sub") PWild)) (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface: unknown subcommand '")) (EApp (EVar "$core.display") (EMethodRef "sub"))) (ELit (LString "' (expected: write, show, verify)")))))

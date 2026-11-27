@@ -1,19 +1,22 @@
 -- Sibling test module for `compiler/tools/interface_cmd.mdk`.
 --
--- The real stdlib's core is written under the default targets once per
--- assertion that needs it; `show` is graded through `showLines`, which is the
--- text the verb prints, and `verify` through `verdictOf`, which is what the
--- verb prints the text of.
+-- The verb over the prelude (`show`, `verify` and the stale line of the check
+-- family, with the real stdlib's core written under the default targets once per
+-- assertion that needs it) and over stdlib modules (`write`, `verify` and `show`
+-- of their files, and the sections a file holds).  `show` is graded through
+-- `showLines`, which is the text the verb prints, and `verify` through
+-- `verdictOf`, which is what the verb prints the text of.
 import test.{
-  Expectation, expectAll, expectEqual, expectTrue, expectErrContains, fail,
-  labelFail
+  Expectation, expectAll, expectEqual, expectTrue, expectErrContains, expectOk,
+  expectErr, expectOkThen, expectAtLeast, expectTextContainsAll, fail, labelFail
 }
 import test_process.{underRoot, withScratchDir, medakaBin}
 import list.{zipWith, take, drop}
 import string as S
 import tools.interface_cmd.{
   buildBoth, showLines, showDeclsLines, verdictOf, verdictText,
-  buildInterfaceFileFrom, runtimePathOf
+  buildInterfaceFileFrom, runtimePathOf, writtenModules, buildRuns,
+  unstampedRefusal, cleanSections, mergedSections, joinView, notWrittenLine
 }
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), encodeDeclsFile, readDeclsFile,
@@ -23,8 +26,9 @@ import types.prelude_elab.{
   PreludeElab(..), encodeElabFile, elabKeyOf, readElabFile, readElabKey,
   renderElabFault
 }
-import driver.build_cmd.{
-  readPreludeInterface, PreludeInputs(..), FileVerdict(..), readPreludeFile
+import driver.build_cmd.{readPreludeFile}
+import driver.interface_files.{
+  readPreludeInterface, PreludeInputs(..), FileVerdict(..)
 }
 import types.interface_frame.{sha256Hex}
 import types.interface_sexp.{
@@ -32,6 +36,12 @@ import types.interface_sexp.{
   decodeInterface, interfaceFormatVersion
 }
 import types.prelude_interface.{PreludeInterface(..), InterfaceKey(..)}
+import types.module_interface.{ModuleKey(..)}
+import types.module_interface_test_support.{
+  stagePrelude, twiceSrc, quadSrcOver, underCheckRoot
+}
+import types.module_interface_sexp.{ModuleSection(..), decodeModuleFileGated}
+import driver.interface_files.{moduleFileKeys, LoadedModule(..)}
 
 corePath : Unit -> <Env {"MEDAKA_ROOT"}> String
 corePath () = underRoot "stdlib/core.mdk"
@@ -63,12 +73,9 @@ copyInto dir name = do
 -- [body] run on a scratch directory holding the real runtime.mdk and core.mdk.
 withStagedStdlib : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withStagedStdlib body = withScratchDir (dir => match (
-  copyInto dir "runtime.mdk",
-  copyInto dir "core.mdk",
-)
-  (Ok _, Ok _) => body dir
-  _ => fail "could not stage the scratch stdlib")
+withStagedStdlib body = withScratchDir (dir => match stagePrelude dir
+  Ok _ => body dir
+  Err _ => fail "could not stage the scratch stdlib")
 
 -- What `verify` says of [core]'s files right now.
 verdictNow : String -> <IO> String
@@ -210,8 +217,7 @@ stageRoot : String -> Option String -> <IO> Result String Unit
 stageRoot root mdki = do
   _ <- makeDir root
   _ <- makeDir "\{root}/stdlib"
-  _ <- copyInto "\{root}/stdlib" "runtime.mdk"
-  _ <- copyInto "\{root}/stdlib" "core.mdk"
+  _ <- stagePrelude "\{root}/stdlib"
   match mdki
     Some text => do
       _ <- copyInto "\{root}/stdlib" "core.mdkd"
@@ -271,23 +277,6 @@ staleFiles fresh = do
     StaleFile "digest" "file" (S.replace "(digest " "(digest 0" fresh),
   ]
 
--- `env` arguments running the binary under [root] with [env] set, after
--- clearing the switches this file's own run may carry.
-under : String ->
-  List String ->
-  List String ->
-  <Env "MEDAKA_ROOT", Env "MEDAKA"> List String
-under root env verb =
-  [
-      "MEDAKA_ROOT=\{root}",
-      "MEDAKA_STRICT=",
-      "MEDAKA_NO_INTERFACE=",
-      "MEDAKA_STAGE_COUNTS=",
-    ]
-    ++ env
-    ++ [medakaBin ()]
-    ++ verb
-
 -- One case: its label, its `env` arguments, and what the run must give.
 data Case = Case { caseLabel : String, caseArgv : List String, caseWant : Run }
 
@@ -307,15 +296,17 @@ staleCases dir checkRef jsonRef f =
   let hello = "\{dir}/hello.mdk"
   let line = staleLine f.sfComponent
   [
-    Case "\{f.sfName}: check" (under root [] ["check", hello]) { checkRef |
+    Case "\{f.sfName}: check" (underCheckRoot root [] [
+      "check", hello
+    ]) { checkRef |
       runErr = line,
     },
-    Case "\{f.sfName}: check --json" (under root [] [
+    Case "\{f.sfName}: check --json" (underCheckRoot root [] [
       "check", "--json", hello
     ]) { jsonRef |
       runErr = line,
     },
-    Case "\{f.sfName}: check under MEDAKA_STRICT" (under
+    Case "\{f.sfName}: check under MEDAKA_STRICT" (underCheckRoot
       root
       ["MEDAKA_STRICT=1"]
       ["check", hello]) Run { runCode = 1, runOut = "", runErr = line },
@@ -325,7 +316,7 @@ staleCases dir checkRef jsonRef f =
 -- the fresh file with the interface disabled.
 referenceArgvs : String -> <Env "MEDAKA_ROOT", Env "MEDAKA"> List (List String)
 referenceArgvs dir =
-  let off = under "\{dir}/fresh" ["MEDAKA_NO_INTERFACE=1"]
+  let off = underCheckRoot "\{dir}/fresh" ["MEDAKA_NO_INTERFACE=1"]
   let hello = "\{dir}/hello.mdk"
   [
     off ["check", hello],
@@ -343,15 +334,24 @@ silentCases : String ->
 silentCases dir checkRef runRef =
   let hello = "\{dir}/hello.mdk"
   [
-    Case "fresh: check" (under "\{dir}/fresh" [] ["check", hello]) checkRef,
-    Case "missing: check" (under "\{dir}/missing" [] ["check", hello]) checkRef,
+    Case
+      "fresh: check"
+      (underCheckRoot "\{dir}/fresh" [] ["check", hello])
+      checkRef,
+    Case
+      "missing: check"
+      (underCheckRoot "\{dir}/missing" [] ["check", hello])
+      checkRef,
     Case
       "disabled: check"
-      (under "\{dir}/compiler" ["MEDAKA_NO_INTERFACE=1"] ["check", hello])
+      (underCheckRoot
+        "\{dir}/compiler"
+        ["MEDAKA_NO_INTERFACE=1"]
+        ["check", hello])
       checkRef,
     Case
       "compiler: run --json"
-      (under "\{dir}/compiler" [] ["run", "--json", hello])
+      (underCheckRoot "\{dir}/compiler" [] ["run", "--json", hello])
       runRef,
   ]
 
@@ -420,9 +420,10 @@ verifyOut dir = match runCommandBatch "env" 1 [
   [Ok (_, out, _)] => S.trim out
   _ => "the verify run failed"
 
-exitOf : Result String (Int, String, String) -> Int
-exitOf (Ok (code, _, _)) = code
-exitOf (Err _) = -1
+-- The exit code of a spawned run, None when it did not start.
+exitOf : Result String (Int, String, String) -> Option Int
+exitOf (Ok (code, _, _)) = Some code
+exitOf (Err _) = None
 
 test "the writer leaves a fresh pair whose counters describe its trees, the same bytes twice" = withStagedStdlib
   (dir => match runCommandBatch "env" 1 [writeArgv dir]
@@ -434,8 +435,10 @@ test "the writer leaves a fresh pair whose counters describe its trees, the same
         (Ok ta, Ok tb) => match readElabFile ta
           Err f => fail "did not read: \{renderElabFault f}"
           Ok (key, pe) => expectAll [
-            labelFail "first write exit" (expectEqual 0 (exitOf first)),
-            labelFail "second write exit" (expectEqual [0] (map exitOf second)),
+            labelFail "first write exit" (expectEqual (Some 0) (exitOf first)),
+            labelFail
+              "second write exit"
+              (expectEqual [Some 0] (map exitOf second)),
             labelFail "determinism" (expectEqual (sha256Hex ta) (sha256Hex tb)),
             labelFail "both files fresh" (expectEqual "fresh" (verifyOut dir)),
             labelFail
@@ -466,23 +469,23 @@ test "a core with a type error writes neither file and exits 1" = withStagedStdl
         Err e => fail e
         Ok _ => match runCommandBatch "env" 1 [writeArgv dir]
           [run] => expectAll [
-            labelFail "exit code" (expectEqual 1 (exitOf run)),
+            labelFail "exit code" (expectEqual (Some 1) (exitOf run)),
             labelFail
               "no interface file"
-              (expectTrue (isErr (readFile "\{dir}/core.mdki"))),
+              (expectErr (readFile "\{dir}/core.mdki")),
             labelFail
               "no elaborated file"
-              (expectTrue (isErr (readFile "\{dir}/core.mdke"))),
+              (expectErr (readFile "\{dir}/core.mdke")),
             labelFail
               "no declarations file"
-              (expectTrue (isErr (readFile "\{dir}/core.mdkd"))),
+              (expectErr (readFile "\{dir}/core.mdkd")),
           ]
           _ => fail "write run failed")
 
 test "two concurrent writes both succeed and leave a fresh pair" = withStagedStdlib
   (dir => match runCommandBatch "env" 2 [writeArgv dir, writeArgv dir]
     runs => expectAll [
-      labelFail "both exit 0" (expectEqual [0, 0] (map exitOf runs)),
+      labelFail "both exit 0" (expectEqual [Some 0, Some 0] (map exitOf runs)),
       labelFail "fresh" (expectEqual "fresh" (verifyOut dir)),
     ])
 
@@ -584,7 +587,7 @@ test "the writer leaves a declarations file that reads back, shows and verifies"
       Ok text => match readDeclsFile text
         Err f => fail "did not read: \{renderDeclsFault f}"
         Ok (key, pd) => expectAll [
-          labelFail "write exit" (expectEqual 0 (exitOf run)),
+          labelFail "write exit" (expectEqual (Some 0) (exitOf run)),
           labelFail
             "the file is what its own value encodes to"
             (expectEqual text (encodeDeclsFile key pd)),
@@ -777,3 +780,287 @@ buildInterfaceFile modulePath targets = do
   runtimeSrc <- readPreludeFile (runtimePathOf modulePath)
   coreSrc <- readPreludeFile modulePath
   buildInterfaceFileFrom modulePath runtimeSrc coreSrc targets
+
+-- ── the stdlib modules other than the prelude ───────────────────────────────
+--
+-- Each case stages a scratch stdlib directory (the real runtime.mdk and core.mdk
+-- and the modules the case writes), and writes, verifies and reads the module
+-- files there.  A case that needs an exit code or the verb's output spawns the
+-- built binary; the others call the verb's functions in this process, whose
+-- compiler identity writes and verifies alike.
+
+stageModules : String -> List (String, String) -> <IO> Result String Unit
+stageModules dir mods =
+  map (_ => ()) (traverse (m => writeFile "\{dir}/\{fst m}.mdk" (snd m)) mods)
+
+quadSrc : String
+quadSrc = quadSrcOver "a"
+
+-- What the built binary's `interface verify` prints for each of [paths] (two or
+-- more), the verdict alone: the files' compiler identity is the binary's own, not
+-- this test process's, which carries none and so reads no module file as fresh.
+verdictTexts : List String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> List String
+verdictTexts paths = match runCommandBatch "env" 1 [verbOf "verify" paths]
+  [Ok (_, out, _)] =>
+    zipWith
+      (p line => optionOr line (S.stripPrefix "\{p}: " line))
+      paths
+      (S.lines (S.trim out))
+  _ => ["the verify run failed"]
+
+-- The exit code of the built binary's `interface write` over [paths].
+writeExit : List String -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Option Int
+writeExit paths = match runCommandBatch "env" 1 [writeArgvOf paths]
+  [r] => exitOf r
+  _ => None
+
+test "a two-module chain verifies fresh, and an edit to the import makes it stale: source and its dependent stale: imports" = withStagedStdlib
+  (dir => match stageModules dir [("a", twiceSrc), ("b", quadSrc)]
+    Err e => fail e
+    Ok _ =>
+      let paths = ["\{dir}/a.mdk", "\{dir}/b.mdk"]
+      let before = verdictTexts paths
+      let written = writeExit paths
+      let fresh = verdictTexts paths
+      match writeFile "\{dir}/a.mdk" (twiceSrc ++ "-- edited\n")
+        Err e => fail e
+        Ok _ => expectAll [
+          labelFail "no file yet" (expectEqual ["missing", "missing"] before),
+          labelFail "both written" (expectEqual (Some 0) written),
+          labelFail "just written" (expectEqual ["fresh", "fresh"] fresh),
+          labelFail
+            "the import's source edited"
+            (expectEqual
+              ["stale: source", "stale: imports"]
+              (verdictTexts paths)),
+        ])
+
+-- A module whose import names no module.
+unloadableSrc : String
+unloadableSrc = """
+  import nosuchmod.{x}
+
+  export
+  y : Int
+  y = x
+  """
+
+test "a module that does not load leaves only its own verify verdict stale, and fails a write naming the modules asked for" = withStagedStdlib
+  (dir => match stageModules dir [("a", twiceSrc), ("bad", unloadableSrc)]
+    Err e => fail e
+    Ok _ =>
+      let good = ["\{dir}/a.mdk"]
+      let both = ["\{dir}/a.mdk", "\{dir}/bad.mdk"]
+      let written = writeExit good
+      expectAll [
+        labelFail
+          "the loadable module is written"
+          (expectEqual (Some 0) written),
+        labelFail
+          "the loadable module is fresh beside the other"
+          (expectEqual ["fresh", "stale: source"] (verdictTexts both)),
+        labelFail
+          "the write names the modules asked for and the loader's message"
+          (expectEqual
+            (Err
+              "cannot load \{dir}/a.mdk, \{dir}/bad.mdk: unknown module: nosuchmod")
+            (map (_ => ()) (writtenModules both []))),
+      ])
+
+test "an unstamped binary's write is refused with one text, a stamped one's is not" = expectAll
+  [
+    labelFail
+      "the refusal names the missing fingerprint"
+      (expectEqual
+        (Some True)
+        (map
+          (S.contains "carries no build fingerprint")
+          (unstampedRefusal ""))),
+    labelFail
+      "the refusal is the verb's own"
+      (expectEqual
+        (Some True)
+        (map (S.startsWith "medaka interface write: ") (unstampedRefusal ""))),
+    labelFail "a stamped binary" (expectEqual None (unstampedRefusal "abc123")),
+  ]
+
+brokenSrc : String
+brokenSrc = """
+  export
+  bad : Int
+  bad = "x"
+  """
+
+usesBrokenSrc : String
+usesBrokenSrc = """
+  import c.{bad}
+
+  export
+  useBad : Int
+  useBad = bad
+  """
+
+test "a module with a type error and the module importing it leave no file, and the others are still written" = withStagedStdlib
+  (dir =>
+    let files = [("a", twiceSrc), ("c", brokenSrc), ("d", usesBrokenSrc)]
+    let paths = ["\{dir}/a.mdk", "\{dir}/c.mdk", "\{dir}/d.mdk"]
+    match stageModules dir files
+      Err e => fail e
+      Ok _ => match writtenModules paths []
+        Err e => fail e
+        Ok written => expectAll [
+          labelFail
+            "written, in order"
+            (expectEqual [True, False, False] written),
+          labelFail "a has its file" (expectOk (readFile "\{dir}/a.mdki")),
+          labelFail
+            "the broken module has none"
+            (expectErr (readFile "\{dir}/c.mdki")),
+          labelFail
+            "its importer has none"
+            (expectErr (readFile "\{dir}/d.mdki")),
+        ])
+
+test "a module whose import does not check is not written, and the message names that import" = withStagedStdlib
+  (dir => match stageModules dir [("c", brokenSrc), ("d", usesBrokenSrc)]
+    Err e => fail e
+    Ok _ => match buildRuns ["\{dir}/d.mdk"] []
+      Err e => fail e
+      Ok (_, mods, runs, _) => match find (m => m.lmId == "d") mods
+        None => fail "the closure of d does not hold d"
+        Some d =>
+          expectTextContainsAll
+            ["`d` imports `c`, which does not check"]
+            (notWrittenLine mods runs d))
+
+-- The joins of each section of the file at [path], one entry per section.
+sectionJoins : String -> <IO> Result String (List (List String))
+sectionJoins path = do
+  text <- readFile path
+  let receiver = ModuleKey {
+    mkModule = "",
+    mkSource = "",
+    mkImports = [],
+    mkGraph = "",
+  }
+  (_, sections) <- mapErr
+    (_ => "the file does not decode")
+    (decodeModuleFileGated (_ => None) receiver text)
+  Ok (map (s => map joinView s.msJoins) sections)
+
+envSrc : String
+envSrc = """
+  export
+  envOf : String -> <IO> Option String
+  envOf n = getEnv n
+  """
+
+viaEnvSrc : String
+viaEnvSrc =
+  """
+  import e.{envOf}
+
+  export
+  viaEnv : String -> <IO> Option String
+  viaEnv n = envOf n
+  """
+
+-- The section count and whether the one section is the full join's, of a file
+-- with a single section.
+onlyFullJoin : String -> <IO> Option (Int, Bool)
+onlyFullJoin path = match sectionJoins path
+  Ok [joins] => Some (length joins, any (S.contains "Net") joins)
+  _ => None
+
+test "a module that fails one join, and its importer, write only the other join's section" = withStagedStdlib
+  (dir =>
+    let files = [("a", twiceSrc), ("e", envSrc), ("f", viaEnvSrc)]
+    let paths = ["\{dir}/a.mdk", "\{dir}/e.mdk", "\{dir}/f.mdk"]
+    match stageModules dir files
+      Err e => fail e
+      Ok _ => match writtenModules paths []
+        Err e => fail e
+        Ok written => expectAll [
+          labelFail "all written" (expectEqual [True, True, True] written),
+          labelFail
+            "the module that checks everywhere has a section for each join"
+            (expectOkThen
+              (sections => expectAtLeast 1 (length sections))
+              (sectionJoins "\{dir}/a.mdki")),
+          labelFail
+            "e keeps the full join's section only"
+            (expectEqual (Some (1, True)) (onlyFullJoin "\{dir}/e.mdki")),
+          labelFail
+            "f, which imports e, keeps it too"
+            (expectEqual (Some (1, True)) (onlyFullJoin "\{dir}/f.mdki")),
+        ])
+
+test "the sections of a module that encode alike are one section listing every join" = withStagedStdlib
+  (dir => match stageModules dir [("a", twiceSrc)]
+    Err e => fail e
+    Ok _ => match buildRuns ["\{dir}/a.mdk"] []
+      Err e => fail e
+      Ok (inputs, mods, runs, _) => match (mods, moduleFileKeys inputs mods)
+        ([m], [key]) => match cleanSections mods runs m
+          [(j1, mi), (j2, _)] =>
+            let merged = mergedSections key [(j1, mi), (j2, mi)]
+            expectEqual
+              [map joinView (j1 ++ j2)]
+              (map (s => map joinView s.msJoins) merged)
+          other => fail "expected one section per profile, got \{length other}"
+        _ => fail "expected the one module")
+
+writeArgvOf : List String -> <Env "MEDAKA_ROOT", Env "MEDAKA"> List String
+writeArgvOf paths =
+  ["MEDAKA_STRICT=", "MEDAKA_NO_INTERFACE=", medakaBin (), "interface", "write"]
+    ++ paths
+
+verbOf : String -> List String -> <Env "MEDAKA_ROOT", Env "MEDAKA"> List String
+verbOf verb paths = ["MEDAKA_STRICT=", medakaBin (), "interface", verb] ++ paths
+
+test "the verb writes the modules that check, prints the broken one's diagnostic, exits 1, and verify and show read the files" = withStagedStdlib
+  (dir =>
+    let files = [("a", twiceSrc), ("b", quadSrc), ("c", brokenSrc)]
+    let argvs = [
+      writeArgvOf ["\{dir}/a.mdk", "\{dir}/b.mdk", "\{dir}/c.mdk"],
+      verbOf "verify" ["\{dir}/a.mdk"],
+      verbOf "verify" ["\{dir}/c.mdk"],
+      verbOf "verify" ["\{dir}/a.mdk", "\{dir}/b.mdk"],
+      verbOf "show" ["\{dir}/b.mdki"],
+    ]
+    match stageModules dir files
+      Err e => fail e
+      Ok _ => verbExpectations dir (runCommandBatch "env" 1 argvs))
+
+verbExpectations : String ->
+  List (Result String (Int, String, String)) ->
+  Expectation
+verbExpectations dir [Ok (wcode, wout, werr), Ok (acode, aout, _), Ok (ccode, cout, _), Ok (_, manyOut, _), Ok (scode, sout, _)] = expectAll
+  [
+    labelFail "write exits 1" (expectEqual 1 wcode),
+    labelFail
+      "the two that check are written"
+      (expectEqual
+        ["wrote \{dir}/a.mdki", "wrote \{dir}/b.mdki"]
+        (S.lines (S.trim wout))),
+    labelFail
+      "the broken module's diagnostic is printed"
+      (expectTextContainsAll ["type mismatch"] werr),
+    labelFail "verify a" (expectEqual (0, "fresh") (acode, S.trim aout)),
+    labelFail
+      "verify the broken module"
+      (expectEqual (1, "missing") (ccode, S.trim cout)),
+    labelFail
+      "verify two modules prefixes each line"
+      (expectEqual
+        ["\{dir}/a.mdk: fresh", "\{dir}/b.mdk: fresh"]
+        (S.lines (S.trim manyOut))),
+    labelFail "show exits 0" (expectEqual 0 scode),
+    labelFail
+      "show prints the header"
+      (expectTextContainsAll
+        ["\nmodule b\n", "\nimport a sha256 ", "\nsection 1 of "]
+        "\n\{sout}"),
+  ]
+verbExpectations _ _ = fail "a spawned run failed"

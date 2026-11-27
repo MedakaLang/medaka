@@ -1,5 +1,5 @@
 # META
-source_lines=295
+source_lines=296
 stages=DESUGAR,MARK
 # SOURCE
 import types.invocation_basis.{publishInvocationView}
@@ -248,6 +248,7 @@ seedPreludeInterface generation sections =
 
 -- Atoms carry no `Eq`; the identity key and the rendered authority together
 -- name an atom of a normalized join.
+export
 joinKey : List Atom -> String
 joinKey atoms = joinWith "," (map (a => "\{atomKey a} \{renderAtom a}") atoms)
 
@@ -343,7 +344,7 @@ keysMatch a b
 (DFunDef false "preludeCacheRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "seedPreludeInterface" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "PreludeInterface"))) (TyCon "Unit"))))
 (DFunDef false "seedPreludeInterface" ((PVar "generation") (PVar "sections")) (EApp (EApp (EVar "setRef") (EVar "preludeCacheRef")) (EApp (EVar "Some") (ERecordCreate "PreludeCacheEntry" ((fa "pceGeneration" (EVar "generation")) (fa "pceSections" (EVar "sections")))))))
-(DTypeSig false "joinKey" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
+(DTypeSig true "joinKey" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "joinKey" ((PVar "atoms")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "atomKey") (EVar "a")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "renderAtom") (EVar "a")))) (ELit (LString ""))))) (EVar "atoms"))))
 (DTypeSig true "preludeCacheHit" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyCon "PreludeInterface")))))
 (DFunDef false "preludeCacheHit" ((PVar "generation") (PVar "join")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "preludeCacheRef"))) (ELam ((PVar "entry")) (EIf (EBinOp "==" (EFieldAccess (EVar "entry") "pceGeneration") (EVar "generation")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "find") (ELam ((PVar "section")) (EApp (EApp (EVar "any") (ELam ((PVar "j")) (EBinOp "==" (EApp (EVar "joinKey") (EVar "j")) (EApp (EVar "joinKey") (EVar "join"))))) (EApp (EVar "fst") (EVar "section"))))) (EFieldAccess (EVar "entry") "pceSections"))) (EVar "None")))))
@@ -400,7 +401,7 @@ keysMatch a b
 (DFunDef false "preludeCacheRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "seedPreludeInterface" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "PreludeInterface"))) (TyCon "Unit"))))
 (DFunDef false "seedPreludeInterface" ((PVar "generation") (PVar "sections")) (EApp (EApp (EVar "setRef") (EVar "preludeCacheRef")) (EApp (EVar "Some") (ERecordCreate "PreludeCacheEntry" ((fa "pceGeneration" (EVar "generation")) (fa "pceSections" (EVar "sections")))))))
-(DTypeSig false "joinKey" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
+(DTypeSig true "joinKey" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "joinKey" ((PVar "atoms")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "atomKey") (EVar "a")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "renderAtom") (EVar "a")))) (ELit (LString ""))))) (EVar "atoms"))))
 (DTypeSig true "preludeCacheHit" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyCon "PreludeInterface")))))
 (DFunDef false "preludeCacheHit" ((PVar "generation") (PVar "join")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "preludeCacheRef"))) (ELam ((PVar "entry")) (EIf (EBinOp "==" (EFieldAccess (EVar "entry") "pceGeneration") (EVar "generation")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EDictApp "find") (ELam ((PVar "section")) (EApp (EApp (EDictApp "any") (ELam ((PVar "j")) (EBinOp "==" (EApp (EVar "joinKey") (EVar "j")) (EApp (EVar "joinKey") (EVar "join"))))) (EApp (EVar "fst") (EVar "section"))))) (EFieldAccess (EVar "entry") "pceSections"))) (EVar "None")))))

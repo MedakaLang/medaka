@@ -11,7 +11,9 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_mark`, `tc_groups`,
 -- `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{codeText}
+import support.diag_codes.{codeText, DiagCode(..)}
+import types.tc_diag.{pushTypeError}
+import types.tc_diag_text.{unboundVarMsg}
 import types.tc_types.{
   PredicateSlotIndex,
   predicateSlotIndexLookup,
@@ -680,9 +682,29 @@ inferMethodAtCell env name c =
     None => ()
   t
 
+-- A fresh type for an occurrence nothing binds, after reporting it.
+export
+unboundVarFresh : ModuleCtx -> String -> Mono
+unboundVarFresh mctx name =
+  pushTypeError mctx TUnbound (unboundVarMsg name)
+  freshVar mctx ()
+
+moduleRejected : ModuleCtx -> Bool
+moduleRejected mctx =
+  contains mctx.mcCells.currentModuleRef.value mctx.mcGraph.graphRejected
+
 inferMethodAt env name ifaceRef arityRef tagRef implRef methodRef innerRef =
   match lookupVar env name
-    None => panic ("unbound method: " ++ name)
+    None =>
+      -- A miss in a module resolve rejected, or one that imports such a module
+      -- (`graphRejected`, from `frontend.resolve.resolvedRejectedModules`), is
+      -- resolve's finding: answered as a value nothing binds is.  In any other
+      -- module the occurrence passed resolve, so the miss is the typechecker's
+      -- own defect and stays a panic.
+      if moduleRejected env.teDyn.dcModule then
+        unboundVarFresh env.teDyn.dcModule name
+      else
+        panic ("unbound method: " ++ name)
     Some s =>
       let inst = instantiateMethodTracked env.teDyn.dcModule s
       let occurrence = inst.mtiBody

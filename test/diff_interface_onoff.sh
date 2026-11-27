@@ -21,6 +21,15 @@
 # a scratch MEDAKA_ROOT, and a stale or incomplete core.mdki beside a fresh
 # core.mdke, must give the disabled arm's output plus at most one stale notice.
 #
+# The stdlib module files (stdlib/<m>.mdki) are served by `check` as well, and
+# have their own positive control (startup4 typechecks one module on the on arm
+# and thirteen on the off arm, which also checks core) and fallback rows: in a
+# scratch root a program over two stdlib modules, one importing the other, must
+# give the disabled arm's stdout and exit code plus at most the one stale notice
+# line (core's own line precedes it when the prelude text moved), with the
+# typecheck.module count each row states, for `check` and `check --json`, and
+# under MEDAKA_STRICT exit 1 on the notice.
+#
 # Env: JOBS (parallelism, default 8), SEED (sample seed, default 20261022).
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -48,6 +57,29 @@ case "$CON$COFF" in
   ''|*[!0-9]*) fail "interface not loaded: no typecheck.module counts (on='$CON' off='$COFF')" ;;
 esac
 [ $((CON + 1)) -eq "$COFF" ] || fail "interface not loaded: typecheck.module on=$CON off=$COFF, want off = on + 1"
+
+# The module files (stdlib/<m>.mdki) are served too. A comparison where neither
+# arm reads them passes vacuously, so the gate FAILS unless startup4 (eleven
+# stdlib modules, all fresh) typechecks one module on the on arm and thirteen on
+# the off arm (twelve modules plus core, which the off arm checks as well), and
+# hello one and two.
+STARTUP4="$ROOT/test/stage_count_fixtures/startup4.mdk"
+for m in string io list path fs array u8 bytes regex json map; do
+  V=$(timeout 120 "$M" interface verify "$ROOT/stdlib/$m.mdk" 2>&1)
+  [ "$V" = fresh ] || fail "module interfaces not loaded: interface verify of stdlib/$m.mdk said '$V', not 'fresh' (rebuild with make medaka)"
+done
+mcount() {
+  env "$1" MEDAKA_STAGE_COUNTS=1 timeout 120 "$M" check "$2" 2>&1 | awk -F'\t' '$2 == "typecheck.module" { print $3 }'
+}
+S4ON=$(mcount MEDAKA_ON=1 "$STARTUP4")
+S4OFF=$(mcount MEDAKA_NO_INTERFACE=1 "$STARTUP4")
+[ "$S4ON" = 1 ] || fail "module interfaces not loaded: check startup4 typecheck.module on='$S4ON', want 1"
+[ "$S4OFF" = 13 ] || fail "module interfaces not loaded: check startup4 typecheck.module off='$S4OFF', want 13"
+[ "$CON" = 1 ] || fail "interface not loaded: check hello typecheck.module on='$CON', want 1"
+[ "$COFF" = 2 ] || fail "interface not loaded: check hello typecheck.module off='$COFF', want 2"
+S4ERR=$(env MEDAKA_ON=1 timeout 120 "$M" check "$STARTUP4" 2>&1 >/dev/null)
+[ -z "$S4ERR" ] || fail "check startup4 with fresh module files printed on stderr: $S4ERR"
+echo "module files positive control: check startup4 typecheck.module on=$S4ON off=$S4OFF, check hello on=$CON off=$COFF, stderr empty"
 
 # The parse half of the seed (stdlib/core.mdkd): the on arm neither parses the
 # prelude for its declarations nor desugars it, so its parse.prescan and
@@ -516,5 +548,175 @@ if cmp -s "$FB/root.header/stdlib/core.mdke" "$ROOT/stdlib/core.mdke"; then fail
 if cmp -s "$FB/root.version/stdlib/core.mdke" "$ROOT/stdlib/core.mdke"; then fail "fallback row version: the edit did not change the file"; fi
 if cmp -s "$FB/root.ifacecompiler/stdlib/core.mdki" "$ROOT/stdlib/core.mdki"; then fail "fallback row ifacecompiler: the edit did not change the file"; fi
 if cmp -s "$FB/root.ifacenewline/stdlib/core.mdki" "$ROOT/stdlib/core.mdki"; then fail "fallback row ifacenewline: the edit did not change the file"; fi
+# The module files (stdlib/<m>.mdki). The program imports list and path (path
+# imports list and string): on the on arm with every file fresh it typechecks
+# itself alone (1); with core and the modules checked it typechecks core, list,
+# string, path and itself (5). A stale module file must give the disabled arm's
+# stdout and exit code plus the stale notice, and the modules it names are
+# checked; a missing file and the disabled arm are silent. The scratch root holds
+# no compiler/ directory, so a source edit does not add the stale-binary
+# warning to stderr.
+MP="$FB/modprog.mdk"
+printf 'import list.{reverse}\nimport path.{basename}\n\nmain = println (debug (reverse [1, 2]) ++ basename "a/b")\n' > "$MP"
+CORE_LINE="prelude interface stale: checking stdlib/core.mdk (sources)"
+
+mkmroot() {
+  mkroot "m$1"
+  rm -rf "$FB/root.m$1/compiler"
+}
+
+# mrow NAME ENVX [CHECK-ARGS]: both arms in the scratch root for NAME, with the
+# notice lines the row expects (one per line) in $FB/m.NAME/want.
+mrow() {
+  name=$1; envx=$2; shift 2
+  r="$FB/root.m$name"; o="$FB/m.$name"
+  mkdir -p "$o"
+  for arm in a b; do
+    if [ "$arm" = a ]; then x=MEDAKA_NO_INTERFACE=1; else x=$envx; fi
+    env MEDAKA_ROOT="$r" "$x" timeout 120 "$M" check "$@" "$MP" > "$o/$arm.out" 2> "$o/$arm.err" < /dev/null; echo $? > "$o/$arm.code"
+    env MEDAKA_ROOT="$r" "$x" timeout 120 "$M" check --json "$@" "$MP" > "$o/$arm.jout" 2> "$o/$arm.jerr" < /dev/null; echo $? > "$o/$arm.jcode"
+    env MEDAKA_ROOT="$r" "$x" MEDAKA_STAGE_COUNTS=1 timeout 120 "$M" check "$@" "$MP" 2>&1 > /dev/null < /dev/null | awk -F'\t' '$2 == "typecheck.module" { print $3 }' > "$o/$arm.cnt"
+  done
+  env MEDAKA_ROOT="$r" "$envx" MEDAKA_STRICT=1 timeout 120 "$M" check "$@" "$MP" > "$o/strict.out" 2> "$o/strict.err" < /dev/null; echo $? > "$o/strict.code"
+}
+
+# mcheck NAME COUNT-ON: the on arm's stdout and exit code are the off arm's for
+# `check` and `check --json`, both arms typecheck the counts stated, the off arm
+# is silent, and the on arm's stderr is exactly the lines in want (none when want
+# is empty). The strict run exits 1 with the first line (a stale file stops the
+# verb at the first verdict), or 0 and silent.
+mcheck() {
+  ROWNAME=$1; o="$FB/m.$1"
+  for k in out code jout jcode; do
+    cmp -s "$o/a.$k" "$o/b.$k" || fail "module row $ROWNAME: $k differs from the disabled arm"
+  done
+  want "$(cat "$o/a.code")" 0 "disabled arm exit code (the probe program must check clean)"
+  want "$(cat "$o/a.cnt")" "${OFFN:-5}" "disabled arm typecheck.module (the prelude, the program's modules and the program)"
+  want "$(cat "$o/b.cnt")" "$2" "enabled arm typecheck.module"
+  for k in a.err a.jerr; do
+    [ ! -s "$o/$k" ] || fail "module row $ROWNAME: $k is not empty: $(head -c 200 "$o/$k")"
+  done
+  cmp -s "$o/b.err" "$o/want" || fail "module row $ROWNAME: check stderr is not exactly the expected notice: $(head -c 400 "$o/b.err")"
+  cmp -s "$o/b.jerr" "$o/want" || fail "module row $ROWNAME: check --json stderr is not exactly the expected notice: $(head -c 400 "$o/b.jerr")"
+  if [ -s "$o/want" ]; then
+    want "$(cat "$o/strict.code")" 1 "STRICT exit code"
+    l=$(head -n 1 "$o/want")
+    grep -F -q "$l" "$o/strict.err" || fail "module row $ROWNAME: STRICT stderr lacks '$l': $(head -c 400 "$o/strict.err")"
+  else
+    want "$(cat "$o/strict.code")" 0 "STRICT exit code"
+    [ ! -s "$o/strict.err" ] || fail "module row $ROWNAME: STRICT stderr is not empty"
+  fi
+  printf 'module row %s: out/code equal, typecheck.module on=%s off=%s, %s notice line(s)\n' "$ROWNAME" "$2" "$(cat "$o/a.cnt")" "$(wc -l < "$o/want" | tr -d ' ')"
+}
+
+# mwant NAME LINE...: the notice lines row NAME expects.
+mwant() {
+  mkdir -p "$FB/m.$1"
+  : > "$FB/m.$1/want"
+  n=$1; shift
+  for l in "$@"; do printf '%s\n' "$l" >> "$FB/m.$n/want"; done
+}
+
+# mdiffers NAME FILE: the row's edit changed FILE.
+mdiffers() {
+  if cmp -s "$FB/root.m$1/stdlib/$2" "$ROOT/stdlib/$2"; then fail "module row $1: the edit did not change stdlib/$2"; fi
+}
+
+
+# fresh: every file served.
+mkmroot fresh
+mrow fresh MEDAKA_ON=1
+mwant fresh
+mcheck fresh 1
+
+# (a) a byte altered inside the chosen section (the first section, the full IO
+# join): the section's digest refuses it, so list is checked and its dependent
+# path is checked with it; the notice names list's file.
+mkmroot chosen
+sed -i '3s/e/E/' "$FB/root.mchosen/stdlib/list.mdki"
+mdiffers chosen list.mdki
+mrow chosen MEDAKA_ON=1
+mwant chosen "stdlib module interfaces stale: checking stdlib/list.mdk (file)"
+mcheck chosen 3
+
+# (b) the file truncated in half.
+mkmroot truncated
+head -c $(( $(wc -c < "$ROOT/stdlib/list.mdki") / 2 )) "$ROOT/stdlib/list.mdki" > "$FB/root.mtruncated/stdlib/list.mdki"
+mdiffers truncated list.mdki
+mrow truncated MEDAKA_ON=1
+mwant truncated "stdlib module interfaces stale: checking stdlib/list.mdk (file)"
+mcheck truncated 3
+
+# (c) a foreign version in the header.
+mkmroot version
+sed -i '1s/^(medaka-module [0-9]* /(medaka-module 8 /' "$FB/root.mversion/stdlib/list.mdki"
+mdiffers version list.mdki
+mrow version MEDAKA_ON=1
+mwant version "stdlib module interfaces stale: checking stdlib/list.mdk (format)"
+mcheck version 3
+
+# (d) the file removed: silent, and the importer is checked with it.
+mkmroot removed
+rm -f "$FB/root.mremoved/stdlib/list.mdki"
+mrow removed MEDAKA_ON=1
+mwant removed
+mcheck removed 3
+
+# (e) MEDAKA_NO_INTERFACE=1 on the on arm too: every module and core are checked.
+mkmroot disabled
+mrow disabled MEDAKA_NO_INTERFACE=1
+mwant disabled
+mcheck disabled 5
+
+# (f) a stale import beside a fresh dependent: list's source is edited and its
+# file and path's are kept, so both are checked; string stays served.
+mkmroot import
+printf -- '-- edited\n' >> "$FB/root.mimport/stdlib/list.mdk"
+mdiffers import list.mdk
+mrow import MEDAKA_ON=1
+mwant import "stdlib module interfaces stale: checking stdlib/list.mdk (source), stdlib/path.mdk (imports)"
+mcheck import 3
+
+# (g) the prelude's text edited with every side file kept: core's own interface
+# is stale (checked, with its notice), and every module file is refused for the
+# prelude; path follows its imports.
+mkmroot prelude
+printf -- '-- edited\n' >> "$FB/root.mprelude/stdlib/core.mdk"
+mdiffers prelude core.mdk
+mrow prelude MEDAKA_ON=1
+mwant prelude "$CORE_LINE" "stdlib module interfaces stale: checking stdlib/list.mdk (prelude), stdlib/string.mdk (prelude), stdlib/path.mdk (imports)"
+mcheck prelude 5
+
+# (h) --target wasmgc/edge: the files hold no section for that join, so core and
+# every module are checked, silently.
+mkmroot edge
+mrow edge MEDAKA_ON=1 --target wasmgc/edge
+mwant edge
+mcheck edge 5
+
 echo "fallback rows: header, truncated, version, missing, interface compiler/newline/missing, decls header/truncated/version/missing/undecodable, parse error, disabled ok"
+# (i) another module's file under u8's name: its header names list, so u8's file
+# is stale in `module`, u8 is checked and core stays served.  The program imports
+# u8 alone, so the disabled arm checks core, u8 and the program.
+mkmroot module
+cp "$ROOT/stdlib/list.mdki" "$FB/root.mmodule/stdlib/u8.mdki"
+mdiffers module u8.mdki
+printf 'import u8.{toInt, truncate}\n\nmain = println (debug (toInt (truncate 300)))\n' > "$FB/u8prog.mdk"
+MP="$FB/u8prog.mdk"; OFFN=3
+mrow module MEDAKA_ON=1
+mwant module "stdlib module interfaces stale: checking stdlib/u8.mdk (module)"
+mcheck module 2
+MP="$FB/modprog.mdk"; unset OFFN
+
+# (j) a module file written by another compiler: list's header names a compiler
+# identity other than this binary's, so it is stale in `compiler`; path follows its
+# import.
+mkmroot compiler
+sed -i '1s/(compiler [0-9a-f]*)/(compiler 0000)/' "$FB/root.mcompiler/stdlib/list.mdki"
+mdiffers compiler list.mdki
+mrow compiler MEDAKA_ON=1
+mwant compiler "stdlib module interfaces stale: checking stdlib/list.mdk (compiler)"
+mcheck compiler 3
+
+echo "module file rows: fresh, chosen section, truncated, version, removed, disabled, stale import, prelude text, target edge, module, compiler ok"
 echo PASS

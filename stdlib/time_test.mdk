@@ -67,6 +67,25 @@ test "parseIso refuses a fraction formatIso never prints" = expectAll [
   expectEqual None (parseIso "2024-03-05T07:08:09.1234Z"),
 ]
 
+test "parseIso refuses a day the month does not have" = expectAll [
+  expectEqual None (parseIso "2024-02-30T07:08:09.123Z"),
+  expectEqual None (parseIso "2024-02-30T07:08:09Z"),
+  expectEqual None (parseIso "2023-02-29T00:00:00Z"),
+  expectEqual None (parseIso "2024-04-31T00:00:00Z"),
+  expectEqual None (parseIso "1900-02-29T00:00:00Z"),
+  expectEqual None (parseIso "2023-06-31T00:00:00Z"),
+]
+
+test "parseIso accepts real leap days and real month ends" = expectAll [
+  expectEqual (Some (at 2024 2 29 0 0 0 0)) (parseIso "2024-02-29T00:00:00Z"),
+  expectEqual (Some (at 2000 2 29 0 0 0 0)) (parseIso "2000-02-29T00:00:00Z"),
+  expectEqual (Some (at 0 2 29 0 0 0 0)) (parseIso "0000-02-29T00:00:00Z"),
+  expectEqual
+    (Some (at 2023 12 31 23 59 59 0))
+    (parseIso "2023-12-31T23:59:59Z"),
+  expectEqual (Some (at 2023 1 31 0 0 0 0)) (parseIso "2023-01-31T00:00:00Z"),
+]
+
 test "formatIso prints whole seconds when millisecond is 0 and three digits otherwise" = expectAll
   [
     expectEqual "2024-03-05T07:08:09Z" (formatIso (at 2024 3 5 7 8 9 0)),

@@ -3064,7 +3064,7 @@ currentEvalFile : Ref String
 currentEvalFile = Ref ""
 
 -- #1542: per-module (modId -> file path) map, set once by the run driver from
--- the SAME loader-produced path map `resolveModulesErrorsByFile` already
+-- the SAME loader-produced path map `resolvedErrorsByFile` already
 -- uses for resolve-phase diagnostics (#41/#186/#1360) — reused here so a
 -- RUNTIME error gets the same per-module attribution a resolve error already
 -- gets.  Consulted only at module-env construction (buildModInfos), never on

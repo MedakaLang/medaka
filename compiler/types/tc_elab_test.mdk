@@ -16,6 +16,7 @@ import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
 import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar, desugarIn, mapProg}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
 import support.util.{dedup, joinNl}
 import frontend.ast.{
@@ -1347,10 +1348,13 @@ evModulesFor mid = do
     "double x = x + x",
     "main = double 2 + 1",
   ]
-  let elab = elaborateModules defaultDriveInputs (desugar (parse rsrc)) (desugar
-    (parse csrc)) [
-    (mid, desugarIn mid (parseLocated src)),
-  ]
+  let elab =
+    elaborateModules
+      defaultDriveInputs
+      (resolveFile
+        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        mid
+        (desugarIn mid (parseLocated src)))
   Ok (evModulesOf elab.erCore, evModulesOf (flatMap snd elab.erModules))
 
 test "core's dict-passed evidence is minted under core whatever program is entered, and a user module's under its own id" =
@@ -1404,9 +1408,9 @@ boundOwnersOf parser sources = do
   let elab =
     elaborateModules
       defaultDriveInputs
-      (desugar (parse rsrc))
-      (desugar (parse csrc))
-      modules
+      (resolveGraph
+        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        modules)
   Ok (flatMap (m => fileBoundOwners (snd m)) elab.erModules)
 
 pathReader : String -> List String

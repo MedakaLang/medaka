@@ -328,6 +328,7 @@ initialGraphCtx ctors run = GraphCtx {
   effectDomains = Ref [],
   config = Ref emptyTcConfig,
   trace = None,
+  graphRejected = [],
   graphAdmittedMethodsRef = Ref omEmpty,
   declEnvsRef = Ref emptyDeclEnvs,
   abstractRecordTypesRef = Ref omEmpty,
@@ -388,6 +389,18 @@ raiseToHighWater gctx =
   let r = gctx.graphRun
   r.tyvarCounter := max r.tyvarCounter.value lineage.lnTyvarHigh.value
   r.effvarCounter := max r.effvarCounter.value lineage.lnEffvarHigh.value
+
+-- Interfaces read from files hold existential and pattern-authority ids no drive of
+-- this process minted; those ids come from the effect-variable counter, and a file's
+-- [high] is the largest of them.  Raising the high-water to [high] starts every later
+-- serving drive above them.  One bound covers both counters.  A quantified id is not
+-- counted: `tc_unify.mdk:instantiate` replaces it by a fresh variable.
+export
+raiseHighWaterTo : Int -> Unit
+raiseHighWaterTo high =
+  let lineage = interners.value.lineage
+  lineage.lnTyvarHigh := max lineage.lnTyvarHigh.value high
+  lineage.lnEffvarHigh := max lineage.lnEffvarHigh.value high
 
 export
 noteHighWater : GraphCtx -> Unit
@@ -1050,6 +1063,7 @@ mintGraphCtx inputs admitted =
   let base = initialGraphCtx builtinCtors (graphLineageRun carried.lineage)
   let gctx = GraphCtx { base |
     trace = inputs.diTrace,
+    graphRejected = inputs.diRejected,
     graphAdmittedMethodsRef = Ref admitted,
     builtinExternNamesRef = carried.externCatalog,
   }

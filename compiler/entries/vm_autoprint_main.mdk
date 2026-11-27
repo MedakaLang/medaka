@@ -1,4 +1,6 @@
-import frontend.ast.{Decl}
+import frontend.resolve.{
+  ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
+}
 import types.typecheck.{elaborateModulesWithReport}
 import types.tc_types.{DriveInputs, DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
@@ -33,21 +35,18 @@ refuse kind reason =
 
 -- This probe shares the eval oracle's elaboration and automatic-print boundary.
 -- VM lowering additionally requires the executing entry's checked manifest.
-runElab : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  <IO> Unit
-runElab inputs runtime core modules =
+runElab : DriveInputs -> ResolvedProgram -> <IO> Unit
+runElab inputs resolved =
   let driver = EntryKey "async" "runAsyncMain"
+  let runtime = resolvedRuntime resolved
+  let core = resolvedCore resolved
+  let modules = resolvedModules resolved
   let (elab, report, outputs) =
     elaborateModulesWithReport
       (executedMainInputs inputs driver modules)
       (valueMainCandidate core modules)
       (Some "runAsyncMain")
-      runtime
-      core
-      modules
+      resolved
   let errors = reportErrorMessages report
   if not (isEmpty errors) then
     refuse "types" (join "\n" errors)

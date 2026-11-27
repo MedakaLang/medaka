@@ -4,6 +4,7 @@ import toml.{
   Toml(..), TomlValue(..), parse, tableCount, tableEntry, tableEntries,
   getString
 }
+import math.{floorMod}
 import test.{expectEach, expectEqual, expectErrContains, expectOkThen}
 
 multi : String
@@ -262,7 +263,7 @@ test "display spells escapes the way parse reads them" = expectEach [
 -- A string built from arbitrary code points below U+012C: quotes, backslashes,
 -- newlines and every other control character all occur.
 stringOfCodes : List Int -> String
-stringOfCodes ns = stringConcat (map (n => codeStr ((n % 300 + 300) % 300)) ns)
+stringOfCodes ns = stringConcat (map (n => codeStr (floorMod n 300)) ns)
 
 prop "parse reads back what display writes for a string" (ns : List Int) =
   let s = stringOfCodes ns
