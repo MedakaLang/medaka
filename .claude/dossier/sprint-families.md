@@ -204,3 +204,16 @@ Family: a sprint that adds a module to `stdlib/`, moves one in, or adds public n
 - **Run proposed names through the x-to-Y name regex and the container-accessor family at `test/diff_compiler_stdlib_conventions_test.mdk:43`** before the surface table goes to Val.
 - **A limit, cap or "no verdict moves" claim is a plan-time command.** Choose a numeric ceiling for a stdlib parser or walker after a whole-tree census of every in-tree corpus and generator that feeds it (JSON: the max nesting of every `.json` and `.jsonl`; a depth-2003 corpus row was missed), and after measuring the `medaka run` window: calls cap at 25000 frames with no TCO, a nested object round trip fails between depth 2500 and 3000, and wide shallow input overflows at any depth. The contract states the window it measured. Sighting: stdlib-approved-owed; not a promotion.
 - **A new walk or writer carries its degenerate rows in the packet.** Probe a recursion over a container under `medaka run` at `capacity + n` of 12,000 elements, not at position 1 or 301 elements. A function that writes to `dst` lists the dst forms as test rows: `""`, `.`, a trailing `/`, `//`, an existing file, a dangling symlink. Sighting: stdlib-approved-owed (three dst variants found in three rounds); not a promotion.
+
+## Engine-parity (VM v3 series)
+
+Family: a sprint that changes how a value read compiles on the bytecode VM and pins parity with eval. First sighting: `interp-v3-5-vm-parity` (MedakaLang/medaka#5363, MR !36, 2026-11-26).
+
+- **A slice that changes how a value read compiles lists the consumer positions its probe must cover**, including the entry's own result (`main` returned as a value) and a guarded recursive position. The end review found `main` as the entry's value (VM exit 1, eval exit 0) after nine per-slice probe shapes had none that made it the result.
+- **A parity fixture whose branch is guarded on `args ()` or input is run with the arguments that take it**, one row per taken branch, and the report says which branch each row ran. `vmp_main_self_read` guarded on `args ()` and the gate ran it with none, so the taken branch never ran.
+
+## A sprint that enrols a gate while landing on GitLab
+
+Family: a sprint whose slices add a `test/gates.toml` row while work lands through the GitLab merge train. First sighting: `interp-v3-5-vm-parity` (MR !36, 2026-11-26). Delete this section when MedakaLang/medaka#5369 closes.
+
+- **The contract owes the cost row as the last item before arming `mr.sh land`.** Take the shard's timing artifact from the first MR pipeline, run `sh test/gate_cost_ingest.sh --allow-event local --allow-missing-job-wall <report>` after filling the report's four empty provenance fields with that pipeline's real identifiers (Val's option 1a, 2026-11-26), then `medaka gate balance && make gen-ci && sh scripts/gitlab_sync_shards.sh --write && medaka gate verify`, and commit with a `Gate-Budget-Override: uncosted:<name>` trailer. Do not unregister the gate: `medaka gate verify` refuses the orphaned test file.
