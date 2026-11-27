@@ -1,36 +1,43 @@
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
 -- section and read back, framed by `types.interface_frame`.
 --
--- The header carries the whole `ModuleKey`, field by field, so a reader knows
--- what the file was written for before it looks at a section:
---   (medaka-module <version> (module <id>) (source <text>)
---     (imports ((<module> <identity>) ...)) (graph <text>) (sections <n>)
+-- The header carries the module's `FileKey`, field by field, and the writer's
+-- variable high-water, so a reader knows what the file was written for before it
+-- looks at a section:
+--   (medaka-module <version> (module <id>) (source <digest>)
+--     (imports ((<module> <digest>) ...)) (prelude (<digest> ...))
+--     (compiler <identity>) (format <n>) (high <n>) (sections <n>)
 --     (digest <hex>))
--- The key is opaque here: it is written as it is given and read back as it was
--- written.  A section is one interface valid under the joins it lists (the
--- join is a section tag, not a key field), one line per section:
+-- The key is a function of the module's import closure, never of a process: it
+-- holds digests, no serial and no path.  A section is one interface valid under
+-- the joins it lists (the join is a section tag, not a key field), one line per
+-- section:
 --   (section (joins (<join> ...)) <interface>)   a join is a list of `atom`
---   (module-interface <field> x26)               `ModuleInterface`, field
---                                                order, less its key and
---                                                its trees, which no file holds
--- Every number in an interface is a plain integer: binder and evidence
--- ordinals and the serial are process-global values this codec neither
--- relocates nor interprets.  The scheme-level nodes are `types.interface_sexp`'s;
--- the others are written here:
+--   (module-interface <field> x20)               `ModuleInterface`, field
+--                                                order, less what is below
+-- Not written, and read back as the receiver's or as empty: the key and its text
+-- (the receiver's own `ModuleKey`), the serial (a process-global count, minted
+-- afresh on read), `miPrivate` (read only for the subject of a test sibling),
+-- `miEvTable` (a graph-dependent table no diagnostics reader reads),
+-- `miInvocationView` (read only for a module in the capture set, which is never
+-- served from a file) and `miTrees` (no file holds trees).
+-- Every number in an interface is a plain integer: binder and evidence ordinals
+-- are process-global values this codec neither relocates nor interprets, and the
+-- header's high-water is returned for the caller to raise its counters with.
+-- The scheme-level nodes are `types.interface_sexp`'s; the others are written here:
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
 --   (loc <file> <int> <int> <int> <int>)      a fix is a `(<loc> <text>)` pair
 --   (export <pub> <pub-opt> <bool>)           `FrozenExport`
 --   (grant <arity> (<name> ...))              `MethodGrant`
---   (<evidence row> ...)                      `EvTable`, `frontend.ast_codec`
 --   (<id> <name> <type> (<type>?) <bool>)     `BinderRow`; an id of module
 --                                             `""` is its bare ordinal
 -- A file whose key the reader's gate calls stale is refused before its digest
--- is checked and before any section is decoded.  A reader returns `Err`, never
--- a partial value, for a stale key, a lying digest, a torn text, a version
--- other than `moduleFormatVersion`, an unknown tag or a truncated list.
-import frontend.ast.{BinderId(..), EvTable, Loc(..)}
-import frontend.ast_codec.{decodeEvEntries, evEntriesSExp, sexpBinderId}
+-- is checked and before any section is decoded.  A reader returns `Err`, never a
+-- partial value, for a stale key, a lying digest, a torn text, a version other
+-- than `moduleFormatVersion`, an unknown tag or a truncated list.
+import frontend.ast.{BinderId(..), Loc(..)}
+import frontend.ast_codec.{sexpBinderId}
 import support.diag_codes.{codeOfText, codeText}
 import support.sexp_value.{
   SExp(..), SexpError(..), atomBool, atomInt, expectAtom, parseSExp, renderSExp
@@ -48,16 +55,17 @@ import types.interface_sexp.{
   predicateSlotSExp, pubSchemeOfSExp, pubSchemeSExp, recordInfoOfSExp,
   recordInfoSExp, refuse, spellingPopOfSExp, spellingPopSExp, tabKeyOfSExp,
   tabKeySExp, tagged, tripleOfSExp, tripleSExp, variantOfSExp, variantSExp,
-  vecOblOfSExp, vecOblSExp, invocationViewSExp, invocationViewOfSExp
+  vecOblOfSExp, vecOblSExp
 }
 import types.module_interface.{
-  FrozenExport(..), ModuleInterface(..), ModuleKey(..), moduleKeyText
+  FileKey(..), FrozenExport(..), ModuleInterface(..), ModuleKey(..),
+  freshModuleSerial, moduleKeyText
 }
 import types.publish.{ModDiags, TcDiag(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
-import types.tc_types.{MethodGrant(..)}
+import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
 
 -- ── the value ───────────────────────────────────────────────────────────────
 
@@ -69,19 +77,22 @@ public export data ModuleSection = ModuleSection {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 7
+moduleFormatVersion = 8
 
 fileTag : String
 fileTag = "medaka-module"
 
 -- ── writing ─────────────────────────────────────────────────────────────────
 
-moduleHeaderFields : ModuleKey -> List SExp
-moduleHeaderFields k = [
-  tagged "module" [SAtom k.mkModule],
-  tagged "source" [SAtom k.mkSource],
-  tagged "imports" [listSExp (pairSExp SAtom SAtom) k.mkImports],
-  tagged "graph" [SAtom k.mkGraph],
+moduleHeaderFields : FileKey -> Int -> List SExp
+moduleHeaderFields k high = [
+  tagged "module" [SAtom k.fkModule],
+  tagged "source" [SAtom k.fkSource],
+  tagged "imports" [listSExp (pairSExp SAtom SAtom) k.fkImports],
+  tagged "prelude" [listSExp SAtom k.fkPrelude],
+  tagged "compiler" [SAtom k.fkCompiler],
+  tagged "format" [intNode k.fkFormat],
+  tagged "high" [intNode high],
 ]
 
 locNode : Loc -> SExp
@@ -132,14 +143,12 @@ optionList None = SList []
 optionList (Some x) = SList [x]
 
 -- A constructor pattern over every field, so a field added to the record is a
--- build error here until it has an arm.  The key and its text are not encoded (the
--- file's header carries the identity) and neither is `miTrees`: an interface file
--- carries no trees.
+-- build error here until it has an arm.  The fields the module header notes as
+-- not written are bound to `_`.
 interfaceNode : ModuleInterface -> SExp
-interfaceNode (ModuleInterface _key _keyText serial row exports private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx evTable binders topIds grants sticky view _trees) = tagged
+interfaceNode (ModuleInterface _key _keyText _serial row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx _evTable binders topIds grants sticky _view _trees) = tagged
   "module-interface"
   [
-    intNode serial,
     modDiagsNode row,
     listSExp (pairSExp SAtom exportNode) exports,
     listSExp (pairSExp (pairSExp ifaceRefSExp SAtom) intNode) dispatchIdx,
@@ -162,13 +171,10 @@ interfaceNode (ModuleInterface _key _keyText serial row exports private dispatch
     listSExp intNode existentials,
     listSExp intNode patternAuth,
     boolNode anyEx,
-    evEntriesSExp evTable,
     listSExp binderNode binders,
     listSExp (pairSExp SAtom (listSExp intNode)) topIds,
     listSExp (pairSExp SAtom grantNode) grants,
     listSExp (pairSExp SAtom diagNode) sticky,
-    invocationViewSExp view,
-    listSExp (pairSExp SAtom exportNode) private,
   ]
 
 sectionLine : ModuleSection -> String
@@ -180,27 +186,17 @@ sectionLine s =
       ])
     ++ "\n"
 
--- The file for [sections] under [key].  Panics when a section's interface was
--- recorded under another key: the header is the only place the key is written.
+-- The file for [sections] under [key], written by a process whose variable
+-- high-water was [high].
 export
-encodeModuleSections : ModuleKey -> List ModuleSection -> String
-encodeModuleSections key sections
-  | any (s => s.msInterface.miKeyText /= moduleKeyText key) sections =
-    panic "module_interface_sexp: a section was recorded under another key"
-  | otherwise =
-    framedFile
-      fileTag
-      moduleFormatVersion
-      (moduleHeaderFields key
-        ++ [tagged "sections" [intNode (length sections)]])
-      (stringJoin "" (map sectionLine sections))
-
--- The file for one interface valid under every join.
-export
-encodeModuleInterface : ModuleInterface -> String
-encodeModuleInterface mi = encodeModuleSections mi.miKey [
-  ModuleSection { msJoins = [], msInterface = mi },
-]
+encodeModuleFile : FileKey -> Int -> List ModuleSection -> String
+encodeModuleFile key high sections =
+  framedFile
+    fileTag
+    moduleFormatVersion
+    (moduleHeaderFields key high
+      ++ [tagged "sections" [intNode (length sections)]])
+    (stringJoin "" (map sectionLine sections))
 
 -- ── reading ─────────────────────────────────────────────────────────────────
 
@@ -288,23 +284,19 @@ decBinder path (SList [i, n, t, r, s]) = do
   }
 decBinder path node = refuse path node "expected a binder row of five fields"
 
-decEvTable : Reader EvTable
-decEvTable path node =
-  mapErr
-    (e => { e | sePath = "\{path}/\{e.sePath}" })
-    (decodeEvEntries (renderSExp node))
-
+-- The interface of a section, over the receiver's own key and a serial minted for
+-- it: the serial is the receiver's identity for this interface, never the
+-- writer's.  The three fields a file does not hold are read back empty.
 decInterface : ModuleKey -> Reader ModuleInterface
-decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24]) =
+decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20]) =
   do
     let p = at path "module-interface"
-    serial <- atomInt (p 1) n1
-    row <- decModDiags (p 2) n2
-    exports <- listOfSExp (pairOfSExp expectAtom decExport) (p 3) n3
+    row <- decModDiags (p 1) n1
+    exports <- listOfSExp (pairOfSExp expectAtom decExport) (p 2) n2
     dispatchIdx <- listOfSExp
       (pairOfSExp (pairOfSExp (nested ifaceRefOfSExp) expectAtom) atomInt)
-      (p 4)
-      n4
+      (p 3)
+      n3
     dataCtors <- listOfSExp
       (pairOfSExp
         (nested tabKeyOfSExp)
@@ -312,55 +304,52 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
           (nested dataVisOfSExp)
           (listOfSExp expectAtom)
           (listOfSExp (nested variantOfSExp))))
-      (p 5)
-      n5
-    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 6) n6
-    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 7) n7
+      (p 4)
+      n4
+    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 5) n5
+    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 6) n6
     funSlots <- listOfSExp
       (pairOfSExp expectAtom (listOfSExp (nested predicateSlotOfSExp)))
-      (p 8)
-      n8
+      (p 7)
+      n7
     funSlotsQual <- listOfSExp
       (pairOfSExp decPairAtoms (listOfSExp (nested predicateSlotOfSExp)))
-      (p 9)
-      n9
+      (p 8)
+      n8
     declared <- listOfSExp
       (pairOfSExp expectAtom (nested cDeclaredPrefixOfSExp))
-      (p 10)
-      n10
+      (p 9)
+      n9
     declaredQual <- listOfSExp
       (pairOfSExp decPairAtoms (nested cDeclaredPrefixOfSExp))
-      (p 11)
-      n11
+      (p 10)
+      n10
     methodSlots <- listOfSExp
       (pairOfSExp expectAtom (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 12)
-      n12
+      (p 11)
+      n11
     methodSlotsQual <- listOfSExp
       (pairOfSExp decPairAtoms (listOfSExp (nested methodPredicateSlotOfSExp)))
-      (p 13)
-      n13
+      (p 12)
+      n12
     schemeObls <- listOfSExp
       (pairOfSExp decPairAtoms (listOfSExp (nested vecOblOfSExp)))
-      (p 14)
-      n14
-    existentials <- listOfSExp atomInt (p 15) n15
-    patternAuth <- listOfSExp atomInt (p 16) n16
-    anyEx <- atomBool (p 17) n17
-    evTable <- decEvTable (p 18) n18
-    binders <- listOfSExp decBinder (p 19) n19
-    topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 20) n20
-    grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 21) n21
-    sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 22) n22
-    view <- nested invocationViewOfSExp (p 23) n23
-    private <- listOfSExp (pairOfSExp expectAtom decExport) (p 24) n24
+      (p 13)
+      n13
+    existentials <- listOfSExp atomInt (p 14) n14
+    patternAuth <- listOfSExp atomInt (p 15) n15
+    anyEx <- atomBool (p 16) n16
+    binders <- listOfSExp decBinder (p 17) n17
+    topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 18) n18
+    grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 19) n19
+    sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 20) n20
     Ok ModuleInterface {
       miKey = key,
       miKeyText = moduleKeyText key,
-      miSerial = serial,
+      miSerial = freshModuleSerial (),
       miRow = row,
       miExports = exports,
-      miPrivate = private,
+      miPrivate = [],
       miDispatchIdx = dispatchIdx,
       miDataCtors = dataCtors,
       miCtorPop = ctorPop,
@@ -375,15 +364,15 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miExistentials = existentials,
       miPatternAuth = patternAuth,
       miAnyExistentials = anyEx,
-      miEvTable = evTable,
+      miEvTable = [],
       miBinders = binders,
       miTopIds = topIds,
       miMethodGrants = grants,
       miSticky = sticky,
-      miInvocationView = view,
+      miInvocationView = PublishedInvocationView [] [] [],
       miTrees = None,
     }
-decInterface _ path node = misfit path [("module-interface", 24)] node
+decInterface _ path node = misfit path [("module-interface", 20)] node
 
 decSection : ModuleKey -> Reader ModuleSection
 decSection key path (SList [SAtom "section", js, i]) = do
@@ -392,63 +381,83 @@ decSection key path (SList [SAtom "section", js, i]) = do
   Ok ModuleSection { msJoins = joins, msInterface = value }
 decSection _ path node = misfit path [("section", 2)] node
 
--- The key of the header's fields, and the section count after it.
-readHeaderFields : List SExp -> Result SexpError (ModuleKey, Int)
-readHeaderFields [SList [SAtom "module", m], SList [SAtom "source", s], SList [SAtom "imports", imps], SList [SAtom "graph", g], SList [SAtom "sections", n]] =
+-- The file key of the header's fields, the writer's high-water and the section
+-- count after it.
+readHeaderFields : List SExp -> Result SexpError (FileKey, Int, Int)
+readHeaderFields [SList [SAtom "module", m], SList [SAtom "source", s], SList [SAtom "imports", imps], SList [SAtom "prelude", pre], SList [SAtom "compiler", c], SList [SAtom "format", f], SList [SAtom "high", h], SList [SAtom "sections", n]] =
   do
     modId <- expectAtom "header/module" m
     source <- expectAtom "header/source" s
     imports <- listOfSExp decPairAtoms "header/imports" imps
-    graph <- expectAtom "header/graph" g
+    prelude <- listOfSExp expectAtom "header/prelude" pre
+    compiler <- expectAtom "header/compiler" c
+    format <- atomInt "header/format" f
+    high <- atomInt "header/high" h
     count <- atomInt "header/sections" n
     Ok (
-      ModuleKey {
-        mkModule = modId,
-        mkSource = source,
-        mkImports = imports,
-        mkGraph = graph,
+      FileKey {
+        fkModule = modId,
+        fkSource = source,
+        fkImports = imports,
+        fkPrelude = prelude,
+        fkCompiler = compiler,
+        fkFormat = format,
       },
+      high,
       count,
     )
 readHeaderFields _ = Err SexpError {
   seOffset = 0,
   sePath = "header",
-  seWhat = "expected the module, source, imports, graph and sections fields",
+  seWhat =
+    "expected the module, source, imports, prelude, compiler, format, high and sections fields",
 }
 
 -- The component a key differs from [expected] in, if it does.
 export
-keyDifference : ModuleKey -> ModuleKey -> Option String
+keyDifference : FileKey -> FileKey -> Option String
 keyDifference expected k
-  | k.mkModule /= expected.mkModule = Some "module"
-  | k.mkSource /= expected.mkSource = Some "source"
-  | k.mkImports /= expected.mkImports = Some "imports"
-  | k.mkGraph /= expected.mkGraph = Some "graph"
+  | k.fkModule /= expected.fkModule = Some "module"
+  | k.fkSource /= expected.fkSource = Some "source"
+  | k.fkImports /= expected.fkImports = Some "imports"
+  | k.fkPrelude /= expected.fkPrelude = Some "prelude"
+  | k.fkCompiler /= expected.fkCompiler = Some "compiler"
+  | k.fkFormat /= expected.fkFormat = Some "format"
   | otherwise = None
+
+-- The fields between the version and the digest of a header.
+headerFieldCount : Int
+headerFieldCount = 8
 
 -- The key a file's header claims, read off that line alone: the version and the
 -- header's shape are checked, the digest and the sections are not.
 export
-readModuleKey : String -> Result InterfaceFault ModuleKey
-readModuleKey text = do
-  (fields, _, _) <- openFramed fileTag moduleFormatVersion 5 text
-  (key, _) <- mapErr Malformed (readHeaderFields fields)
+readModuleFileKey : String -> Result InterfaceFault FileKey
+readModuleFileKey text = do
+  (fields, _, _) <- openFramed fileTag moduleFormatVersion headerFieldCount text
+  (key, _, _) <- mapErr Malformed (readHeaderFields fields)
   Ok key
 
--- The file's key and sections, once [gate] has found the header's key fresh.
--- The order is the version, the header, the gate, the digest, then the
--- sections, so a stale key never has its body decoded.
+-- The writer's high-water and the file's sections, read over the receiver's
+-- in-process [receiver] key, once [gate] has found the header's key fresh.  The
+-- order is the version, the header, the gate, the digest, then the sections, so a
+-- stale key never has its body decoded.
 export
-decodeModuleSections : (ModuleKey -> Option String) ->
+decodeModuleFileGated : (FileKey -> Option String) ->
+  ModuleKey ->
   String ->
-  Result InterfaceFault (ModuleKey, List ModuleSection)
-decodeModuleSections gate text = do
-  (fields, digest, covered) <- openFramed fileTag moduleFormatVersion 5 text
-  (key, count) <- mapErr Malformed (readHeaderFields fields)
+  Result InterfaceFault (Int, List ModuleSection)
+decodeModuleFileGated gate receiver text = do
+  (fields, digest, covered) <- openFramed
+    fileTag
+    moduleFormatVersion
+    headerFieldCount
+    text
+  (key, high, count) <- mapErr Malformed (readHeaderFields fields)
   _ <- stale (gate key)
   _ <- verifyDigest digest covered
   top <- mapErr Malformed (parseSExp ("(" ++ covered ++ ")"))
-  sections <- mapErr Malformed (listOfSExp (decSection key) "file" top)
+  sections <- mapErr Malformed (listOfSExp (decSection receiver) "file" top)
   if length sections /= count then
     Err
       (Malformed SexpError {
@@ -458,41 +467,10 @@ decodeModuleSections gate text = do
           "header counts \{count} section(s), the file holds \{length sections}",
       })
   else
-    Ok (key, sections)
+    Ok (high, sections)
 
--- `interface_frame.gated` over a `ModuleKey`: that gate is typed on `InterfaceKey`,
+-- `interface_frame.gated` over a `FileKey`: that gate is typed on `InterfaceKey`,
 -- and this one has already run, so it takes the component it found.
 stale : Option String -> Result InterfaceFault Unit
 stale None = Ok ()
 stale (Some component) = Err (StaleKey component)
-
--- The one interface of a file, once [gate] has found its key fresh.
-export
-decodeModuleInterfaceGated : (ModuleKey -> Option String) ->
-  String ->
-  Result InterfaceFault ModuleInterface
-decodeModuleInterfaceGated gate text = do
-  (_, sections) <- decodeModuleSections gate text
-  match sections
-    [s] => Ok s.msInterface
-    _ =>
-      Err
-        (Malformed SexpError {
-          seOffset = 0,
-          sePath = "header/sections.1",
-          seWhat = "expected one section, the file holds \{length sections}",
-        })
-
--- The interface a file holds, whatever key it was written under.
-export
-decodeModuleInterface : String -> Result InterfaceFault ModuleInterface
-decodeModuleInterface = decodeModuleInterfaceGated (_ => None)
-
--- The interface a file holds for [expected]: a header key that differs is
--- `StaleKey` of the component, before the digest or any section is read.
-export
-decodeModuleInterfaceFor : ModuleKey ->
-  String ->
-  Result InterfaceFault ModuleInterface
-decodeModuleInterfaceFor expected =
-  decodeModuleInterfaceGated (keyDifference expected)
