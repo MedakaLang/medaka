@@ -1,0 +1,7 @@
+h : Int -> String
+h n = g n
+  where
+    g 1 = "one"
+    g 2 = "two"
+
+main = println (h 3)

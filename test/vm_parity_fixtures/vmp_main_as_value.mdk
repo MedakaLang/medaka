@@ -1,0 +1,9 @@
+run act = act
+
+runs = Ref 0
+
+main =
+  runs := !runs + 1
+  println "tick"
+  let m = main
+  if !runs < 2 then run m else println "done"

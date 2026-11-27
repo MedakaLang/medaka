@@ -339,6 +339,131 @@ done:
   return ok;
 }
 
+
+/* The adapters of the file, build-stamp, allocation and run-plumbing rows
+ * against the native symbols they stand for. */
+static int ok_payload(mdk_vm_word value, mdk_vm_word *payload) {
+  mdk_vm_word *cell = mdk_vm_cell(value, 2);
+  if (!cell || cell[0] != MDK_TAG_OK) return 0;
+  *payload = cell[1];
+  return 1;
+}
+static int denied_text(mdk_vm_word message) {
+  return mdk_vm_string(message) &&
+    strstr((const char *)(uintptr_t)(message + MDK_STRING_BYTES_OFFSET), "outside the granted authority") != NULL;
+}
+static int denied_plain(mdk_vm_word value) {
+  mdk_vm_word *cell = mdk_vm_cell(value, 2);
+  return cell && cell[0] == MDK_TAG_ERR && denied_text(cell[1]);
+}
+static int denied_stream(mdk_vm_word value) {
+  mdk_vm_word *cell = mdk_vm_cell(value, 2), *pair;
+  return cell && cell[0] == MDK_TAG_ERR && (pair = mdk_vm_cell(cell[1], 3)) &&
+    pair[1] == 2 * 2 + 1 && denied_text(pair[2]);
+}
+static int same_text(mdk_vm_word a, mdk_vm_word b) {
+  mdk_vm_word *x = mdk_vm_cell(a, 3), *y = mdk_vm_cell(b, 3);
+  return mdk_vm_string(a) && mdk_vm_string(b) && x[1] == y[1] &&
+    !memcmp((unsigned char *)x + MDK_STRING_BYTES_OFFSET, (unsigned char *)y + MDK_STRING_BYTES_OFFSET, (size_t)x[1]);
+}
+static int adapter_rows(void) {
+  extern long long mdk_array_make(long long, long long);
+  extern long long mdk_hash_file(long long, long long);
+  extern long long mdk_canonicalize_path(long long, long long);
+  extern long long mdk_build_fingerprint(long long);
+  extern long long mdk_build_commit(long long);
+  extern long long mdk_build_date(long long);
+  const struct { const char *name; size_t arity; } rows[] = {
+    {"fileOpenReadRaw", 2}, {"fileOpenWriteRaw", 2}, {"fileReadRaw", 4}, {"fileWriteRaw", 4},
+    {"fileSeekReadRaw", 4}, {"fileSeekWriteRaw", 4}, {"fileCloseReadRaw", 3}, {"fileCloseWriteRaw", 3},
+    {"writeFileMode", 4}, {"appendFileExceptStdout", 3}, {"fileMode", 2}, {"canonicalizePath", 2},
+    {"fsync", 2}, {"hashFile", 2}, {"buildFingerprint", 1}, {"buildCommit", 1}, {"buildDate", 1},
+    {"allocBytes", 1}, {"stashRunStdout", 1}, {"enableRunStdoutFlush", 1}, {"setAbortReport", 2},
+  };
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
+    const mdk_vm_extern *call = lookup(rows[i].name);
+    if (!call || call->arity != rows[i].arity) return 0;
+  }
+  const mdk_vm_extern *open_read = lookup("fileOpenReadRaw"), *open_write = lookup("fileOpenWriteRaw");
+  const mdk_vm_extern *read_raw = lookup("fileReadRaw"), *write_raw = lookup("fileWriteRaw");
+  const mdk_vm_extern *seek_read = lookup("fileSeekReadRaw"), *close_read = lookup("fileCloseReadRaw");
+  const mdk_vm_extern *close_write = lookup("fileCloseWriteRaw");
+  const mdk_vm_extern *write_mode = lookup("writeFileMode"), *append = lookup("appendFileExceptStdout");
+  const mdk_vm_extern *file_mode = lookup("fileMode"), *canonical = lookup("canonicalizePath");
+  const mdk_vm_extern *sync = lookup("fsync"), *hash = lookup("hashFile");
+  char base[] = "/tmp/medaka-vm-rows-XXXXXX";
+  if (!mkdtemp(base)) return 0;
+  char file[180], other[180], stream[180];
+  snprintf(file, sizeof(file), "%s/data.txt", base);
+  snprintf(other, sizeof(other), "%s/other.txt", base);
+  snprintf(stream, sizeof(stream), "%s/stream.bin", base);
+  int ok = 0;
+  mdk_vm_word path = mdk_runtime_string(file), spath = mdk_runtime_string(stream);
+  mdk_vm_word allow = io_grant(file), deny = io_grant(other), sallow = io_grant(stream), result, payload;
+  mdk_vm_word mode = 384 * 2 + 1, hello = mdk_runtime_string("hello"), bang = mdk_runtime_string("!");
+
+  mdk_vm_word denied_write[] = {path, mode, hello, deny};
+  if (!write_mode->invoke(denied_write, &result, NULL) || !denied_plain(result) || access(file, F_OK) == 0) goto done;
+  mdk_vm_word write_args[] = {path, mode, hello, allow};
+  if (!write_mode->invoke(write_args, &result, NULL) || !ok_payload(result, &payload) ||
+      !io_contents(lookup("readFile"), path, allow, "hello")) goto done;
+  mdk_vm_word mode_args[] = {path, allow}, mode_denied[] = {path, deny};
+  if (!file_mode->invoke(mode_args, &result, NULL) || !ok_payload(result, &payload) || payload != mode ||
+      !file_mode->invoke(mode_denied, &result, NULL) || !denied_plain(result)) goto done;
+  mdk_vm_word append_args[] = {path, bang, allow}, append_denied[] = {path, bang, deny};
+  if (!append->invoke(append_denied, &result, NULL) || !denied_plain(result) ||
+      !append->invoke(append_args, &result, NULL) || !ok_payload(result, &payload) ||
+      !io_contents(lookup("readFile"), path, allow, "hello!")) goto done;
+  if (!sync->invoke(mode_denied, &result, NULL) || !denied_plain(result) ||
+      !sync->invoke(mode_args, &result, NULL) || !ok_payload(result, &payload)) goto done;
+  if (!hash->invoke(mode_denied, &result, NULL) || !denied_plain(result) ||
+      !hash->invoke(mode_args, &result, NULL) || !ok_payload(result, &payload)) goto done;
+  mdk_vm_word native_hash = mdk_hash_file(path, allow), native_payload;
+  if (!ok_payload(native_hash, &native_payload) || !same_text(payload, native_payload)) goto done;
+  if (!canonical->invoke(mode_args, &result, NULL) || !same_text(result, mdk_canonicalize_path(path, allow))) goto done;
+
+  /* A stream is opened, written, closed, reopened, repositioned and read back. */
+  mdk_vm_word open_denied[] = {spath, deny}, open_args[] = {spath, sallow}, token;
+  if (!open_write->invoke(open_denied, &result, NULL) || !denied_stream(result) || access(stream, F_OK) == 0 ||
+      !open_write->invoke(open_args, &result, NULL) || !ok_payload(result, &token)) goto done;
+  mdk_vm_word block = mdk_array_make(2 * 2 + 1, 104 * 2 + 1);
+  mdk_vm_word write_stream[] = {spath, token, block, sallow}, close_args[] = {spath, token, sallow};
+  if (!write_raw->invoke(write_stream, &result, NULL) || !ok_payload(result, &payload) ||
+      !close_write->invoke(close_args, &result, NULL) || !ok_payload(result, &payload)) goto done;
+  if (!open_read->invoke(open_args, &result, NULL) || !ok_payload(result, &token)) goto done;
+  mdk_vm_word seek_args[] = {spath, token, 1 * 2 + 1, sallow}, read_args[] = {spath, token, 5, sallow};
+  mdk_vm_word read_close[] = {spath, token, sallow};
+  if (!seek_read->invoke(seek_args, &result, NULL) || !ok_payload(result, &payload) ||
+      !read_raw->invoke(read_args, &result, NULL) || !ok_payload(result, &payload)) goto done;
+  size_t length;
+  if (!mdk_vm_array(payload, &length) || length != 1 || mdk_vm_cell(payload, 2)[1] != 104 * 2 + 1) goto done;
+  if (!close_read->invoke(read_close, &result, NULL) || !ok_payload(result, &payload)) goto done;
+
+  /* Provenance stamps and the run's plumbing take a Unit or Strings only. */
+  mdk_vm_word unit = 1, stamp;
+  if (!lookup("buildFingerprint")->invoke(&unit, &stamp, NULL) || !same_text(stamp, mdk_build_fingerprint(1)) ||
+      !lookup("buildCommit")->invoke(&unit, &stamp, NULL) || !same_text(stamp, mdk_build_commit(1)) ||
+      !lookup("buildDate")->invoke(&unit, &stamp, NULL) || !same_text(stamp, mdk_build_date(1))) goto done;
+  mdk_vm_word bits_word;
+  uint64_t bits;
+  double bytes;
+  if (!lookup("allocBytes")->invoke(&unit, &bits_word, NULL) || !mdk_vm_number_bits(MDK_BC_KIND_FLOAT, bits_word, &bits)) goto done;
+  memcpy(&bytes, &bits, sizeof(bytes));
+  if (!(bytes > 0)) goto done;
+  mdk_vm_word empty = mdk_runtime_string(""),
+    abort_args[] = {mdk_runtime_string("guest note"), mdk_runtime_string("{\"x\":1}")};
+  if (!lookup("stashRunStdout")->invoke(&empty, &result, NULL) || result != 1 ||
+      !lookup("enableRunStdoutFlush")->invoke(&unit, &result, NULL) || result != 1 ||
+      !lookup("setAbortReport")->invoke(abort_args, &result, NULL) || result != 1) goto done;
+  mdk_vm_word wrong[] = {3, empty}, wrong_stash = 3;
+  if (lookup("setAbortReport")->invoke(wrong, &result, NULL) || lookup("stashRunStdout")->invoke(&wrong_stash, &result, NULL) ||
+      lookup("fileMode")->invoke((mdk_vm_word[]){3, allow}, &result, NULL)) goto done;
+  ok = 1;
+done:
+  (void)unlink(file); (void)unlink(stream); (void)rmdir(base);
+  return ok;
+}
+
 static ssize_t capture_read(int fd, unsigned char *buffer, size_t capacity) {
   size_t used = 0;
   while (used < capacity) {
@@ -393,12 +518,44 @@ static int output_boundary(const char *name, int to_stderr, int newline) {
   return to_stderr ? out_len == 0 && err_len == (ssize_t)length && !memcmp(stderr_bytes, expected, length) :
     err_len == 0 && out_len == (ssize_t)length && !memcmp(stdout_bytes, expected, length);
 }
+/* The abort report slots are private to the runtime, so inertness is read off
+   an abort: a real `setAbortReport` would put the note after the panic line (or
+   the template in its place); the adapter leaves the plain panic line alone. */
+static int abort_report_inert(void) {
+  const mdk_vm_extern *call = lookup("setAbortReport");
+  if (!call) return 0;
+  int err[2];
+  if (pipe(err)) return 0;
+  if (fflush(NULL)) { close(err[0]); close(err[1]); return 0; }
+  GC_atfork_prepare();
+  pid_t child = fork();
+  if (child == 0) {
+    GC_atfork_child();
+    if (dup2(err[1], STDERR_FILENO) < 0) _exit(2);
+    close(err[0]); close(err[1]);
+    mdk_vm_word args[] = {mdk_runtime_string("guest note"), mdk_runtime_string("{\"x\":1}")}, result;
+    if (!call->invoke(args, &result, NULL) || result != 1) _exit(3);
+    mdk_panic_source(mdk_runtime_string("boom"), NULL);
+  }
+  GC_atfork_parent();
+  close(err[1]);
+  if (child < 0) { close(err[0]); return 0; }
+  unsigned char bytes[256];
+  ssize_t length = capture_read(err[0], bytes, sizeof(bytes) - 1);
+  close(err[0]);
+  int status;
+  while (waitpid(child, &status, 0) < 0) if (errno != EINTR) return 0;
+  if (length <= 0 || !WIFEXITED(status) || WEXITSTATUS(status) == 0 || WEXITSTATUS(status) == 3) return 0;
+  bytes[length] = 0;
+  return strstr((char *)bytes, "[E-PANIC]: boom") && !strstr((char *)bytes, "guest note") &&
+    !strstr((char *)bytes, "\"x\"");
+}
 static int output_boundaries(void) {
   return output_boundary("putStr", 0, 0) && output_boundary("putStrLn", 0, 1) &&
     output_boundary("ePutStr", 1, 0) && output_boundary("ePutStrLn", 1, 1);
 }
 int vm_extern_tests(void) {
-  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !output_boundaries()) goto fail;
+  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries() || !abort_report_inert()) goto fail;
   object valid = fixture("intToString", MDK_BC_KIND_INT, (uint64_t)-42);
   if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) goto fail;
   if (!refuse(fixture("unknown", MDK_BC_KIND_INT, 42), "unsupported runtime extern") ||

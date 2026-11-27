@@ -1,0 +1,10 @@
+data T = A | B | C
+
+interface Name a where
+  name : a -> String
+
+impl Name T where
+  name A = "a"
+  name B = "b"
+
+main = println (name C)

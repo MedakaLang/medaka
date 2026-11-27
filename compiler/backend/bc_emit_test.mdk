@@ -25,7 +25,7 @@ import support.util.{fallthroughName}
 import frontend.ast.{Decl, Expr(..), Lit(..), Loc(..), Route(..), Addr(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.core_ir.{
-  CProgram(..), CExpr(..), CStmt(..), MethodEvidence, CallSite(..),
+  CProgram(..), CBind(..), CExpr(..), CStmt(..), MethodEvidence, CallSite(..),
   CallMode(..), siteSentinelName
 }
 import ir.core_walk.{rewriteProgram}
@@ -1262,6 +1262,45 @@ rewriteMethodEvidence change = rewriteProgram (expr => match expr
   CMethod name evidence => CMethod name (change evidence)
   _ => expr)
 
+flipSource : String
+flipSource =
+  """
+interface Flip a where
+  flip : a -> a
+impl Flip Bool where
+  flip x = if x then False else True
+apply : Flip a => a -> a
+apply x = flip x
+main = apply True
+"""
+
+test "method receiver dispatch the validator rejects never reaches the emitter arm" =
+  let corrupt route iface =
+    compileTypedWith
+      (rewriteMethodEvidence (evidence => { evidence |
+        meDispatch = route,
+        meIface = iface,
+      }))
+      flipSource
+  expectAll [
+    expectErrContains "has no route" (corrupt RNone "Flip"),
+    expectErrContains "carries scalar route" (corrupt (RScalar "Bool") "Flip"),
+  ]
+
+-- The residual shape: `core_validate` admits an interface-less `RNone` as a
+-- standalone, so only the emitter arm refuses it. No source program lowers to
+-- one; the Core is rewritten by hand, calls restamped dynamic.
+test "a method occurrence with no interface word and no route is the emitter's own refusal" =
+  let standalone = rewriteProgram (expr => match expr
+    CMethod name evidence =>
+      CMethod name { evidence | meDispatch = RNone, meIface = "" }
+    CApp (head@(CMethod _ _)) args (CallSite _ flag) =>
+      CApp head args (CallSite CallDynamic flag)
+    _ => expr)
+  expectErrContains
+    "method receiver dispatch is not supported yet: core_validate rejects"
+    (compileTypedWith standalone flipSource)
+
 test "inherited defaults still require their superclass witnesses" =
   let source =
     "interface Base a where\n  base : a -> a\nimpl Base Bool where\n  base x = if x then False else True\ninterface Derived a requires Base a where\n  derived : a -> a\n  derived x = base x\nimpl Derived Bool where\nmain = derived True\n"
@@ -1323,6 +1362,30 @@ test "bytecode dictionaries apply constrained functions and capture forwarded gi
               _ => False)
             (instructions object index))
         [0..length object.functions]),
+  ])
+
+keepMainSource : String
+keepMainSource = """
+keep _ n = n
+main = keep main 3
+"""
+
+test "reading main as a value closes over its function and never runs it" = withObject
+  keepMainSource
+  (object => expectAll [
+    expectEqual (Ok ()) (validateObject object),
+    expectTrue
+      (any
+        (instruction => match instruction
+          Instruction 7 _ => True
+          _ => False)
+        (namedInstructions object "main")),
+    expectFalse
+      (any
+        (instruction => match instruction
+          Instruction 5 _ => True
+          _ => False)
+        (namedInstructions object "main")),
   ])
 
 namedInstructions : BytecodeObject -> String -> List Instruction
@@ -1493,3 +1556,95 @@ test "a real global named like the site sentinel remains a call" = withObject
       (elem (Instruction 29 [0, 5]) (instructions object 1)
         || elem (Instruction 33 [0, 5]) (instructions object 1)),
   ])
+
+-- The unlocated `parse` path gives every binding the synthetic site, so a test
+-- of a located trap stamps one on every binding but `main`, top-level or
+-- let-grouped, the way a parse of a named file would.
+locateFunctions : CProgram -> CProgram
+locateFunctions program = match rewriteProgram locateGroup program
+  CProgram binds ctorArs ctorTypes impls mctx facts =>
+    CProgram (map locateBind binds) ctorArs ctorTypes impls mctx facts
+
+locateGroup : CExpr -> CExpr
+locateGroup (CLetGroup binds body) = CLetGroup (map locateBind binds) body
+locateGroup expr = expr
+
+locateBind : CBind -> CBind
+locateBind (CBind "main" clauses loc binder) = CBind "main" clauses loc binder
+locateBind (CBind name clauses _ binder) =
+  CBind name clauses (Loc "t.mdk" 2 0 2 1) binder
+
+allInstructions : BytecodeObject -> List Instruction
+allInstructions object =
+  flatMap
+    (index => instructions object index)
+    [0..=length (object : BytecodeObject).functions - 1]
+
+withLocatedObject : String -> (BytecodeObject -> Expectation) -> Expectation
+withLocatedObject source check = match compileWith locateFunctions source
+  Ok object => check object
+  Err fault => fail (display fault)
+
+clauseChainSource : String
+clauseChainSource = """
+f 1 = 10
+f 2 = 20
+main = f 1
+"""
+
+guardChainSource : String
+guardChainSource = """
+g a | a = 1
+g b | b = 2
+main = g False
+"""
+
+whereBoundSource : String
+whereBoundSource = """
+h n = g n
+  where
+    g 1 = 1
+    g 2 = 2
+main = h 3
+"""
+
+-- A located function that can fall through traps at its own source site (site
+-- 1) and no trap carries the absent site (0); `placed` says which function's
+-- instructions hold the trap.
+expectTrapsAtSite : String -> (BytecodeObject -> Expectation) -> Expectation
+expectTrapsAtSite source placed = withLocatedObject
+  source
+  (object => expectAll [
+    expectEqual
+      [NoSourceSite, SourceSite "t.mdk" 2 0 2 1]
+      (object : BytecodeObject).sites,
+    placed object,
+    expectEqual 0 (count (isTrapAt 0) (allInstructions object)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a clause chain that can fall through traps at the function's source site" = expectTrapsAtSite
+  clauseChainSource
+  (object => expectEqual 1 (count (isTrapAt 1) (instructions object 0)))
+
+test "a guard chain that can fall through traps at the function's source site" = expectTrapsAtSite
+  guardChainSource
+  (object => expectEqual 1 (count (isTrapAt 1) (instructions object 0)))
+
+test "a where-bound function that can fall through traps at its own source site" = expectTrapsAtSite
+  whereBoundSource
+  (object => expectTrue (any (isTrapAt 1) (allInstructions object)))
+
+test "a function that cannot fall through adds no source site" = withLocatedObject
+  "f x = x\nmain = f 1\n"
+  (object => expectAll [
+    expectEqual [NoSourceSite] (object : BytecodeObject).sites,
+    expectEqual 0 (count isTrap (allInstructions object)),
+  ])
+
+isTrap : Instruction -> Bool
+isTrap (Instruction opcode _) = opcode == 27
+
+isTrapAt : Int -> Instruction -> Bool
+isTrapAt site (instruction@(Instruction _ operands)) =
+  isTrap instruction && operands == [site]

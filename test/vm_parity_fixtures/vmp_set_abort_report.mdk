@@ -1,0 +1,3 @@
+main =
+  setAbortReport "guest note" "{\"x\":1}"
+  panic "after-report"

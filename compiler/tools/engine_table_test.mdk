@@ -49,6 +49,17 @@ test "the table has the rows the engines are known to differ on" =
           _ => False)),
     ]
 
+test "an extern the evaluator binds inertly is canned on every evaluator column" =
+  match engineRows ()
+    Err e => expectEqual "a readable stdlib/runtime.mdk" e
+    Ok rows =>
+      expectEqual
+        (Some ["canned", "canned", "canned"])
+        (map
+          (row => match row
+            EngineRow _ oracle run tst _ _ _ => map cellText [oracle, run, tst])
+          (findRow "setAbortReport" rows))
+
 test "docs/stdlib/ENGINES.md is the render of the table" = match engineRows ()
   Err e => expectEqual "a readable stdlib/runtime.mdk" e
   Ok rows =>
@@ -76,12 +87,31 @@ test "VM capability cells follow executable adapters and inline opcodes" =
       expectEqual (Some "real") (vmText "readFile" rows),
       expectEqual (Some "real") (vmText "panicAt" rows),
       expectEqual (Some "real") (vmText "randomFloat" rows),
-      expectEqual (Some "refused") (vmText fallthroughName rows),
+      expectEqual (Some "real") (vmText fallthroughName rows),
+      expectEqual (Some "real") (vmText "fileOpenReadRaw" rows),
+      expectEqual (Some "real") (vmText "writeFileMode" rows),
+      expectEqual (Some "real") (vmText "canonicalizePath" rows),
+      expectEqual (Some "real") (vmText "allocBytes" rows),
+      expectEqual (Some "canned") (vmText "setAbortReport" rows),
       expectEqual (Some "refused") (vmText "socketFd" rows),
       expectEqual (Some "refused") (vmText "listenSocketFd" rows),
       expectEqual (Some "refused") (vmText "runCommand" rows),
       expectEqual (Some "refused") (vmText "vmLoadObject" rows),
     ]
+
+-- A program must not be runnable on one engine and refused on the other: every
+-- extern `medaka run` binds is bound by the VM, whatever the engine's policy
+-- refuses on both.
+test "the VM binds every extern medaka run binds" = match engineRows ()
+  Err e => expectEqual "valid VM capability plan" e
+  Ok rows =>
+    expectEqual
+      []
+      (filterMap
+        (row => match row
+          EngineRow name _ Real _ _ _ Refused => Some name
+          _ => None)
+        rows)
 
 test "an unavailable VM cell keeps an otherwise real extern in the report" =
   expectTrue

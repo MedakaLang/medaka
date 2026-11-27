@@ -1,4 +1,7 @@
-import test_process.{underRoot, withScratchDir, boundedVerb}
+import test_process.{
+  underRoot, withScratchDir, boundedVerb, boundedVerbSeconds,
+  spawnTimeoutSeconds
+}
 import test.{
   Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail,
   expectOkThen, expectNotEqual, pass, expectErrContains
@@ -16,9 +19,10 @@ import driver.main_autoprint.{
 import tools.package_build.{PackageArtifact(..), buildPackage}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
 import tools.vm_run.{
-  prepareLinkedVm, PreparedVm(..), LinkCounts(..), VmLinkPolicy(..), VmPath(..),
-  parseVmLinkPolicy, packageApplies, vmPathFor, linkReportLine, LinkReport(..),
-  needsInProgramOrder, linkedSiteFiles, writeLinkReportFile
+  prepareLinkedVm, RunProgram(..), PreparedVm(..), LinkCounts(..),
+  VmLinkPolicy(..), VmPath(..), parseVmLinkPolicy, packageApplies, vmPathFor,
+  linkReportLine, LinkReport(..), needsInProgramOrder, linkedSiteFiles,
+  writeLinkReportFile
 }
 import backend.bc_object.{SiteFile(..)}
 import backend.bc_native_exports.{HeldInBytecode(..)}
@@ -481,6 +485,8 @@ test "VM CLI traps preserve prior output and coded errors" = expectAll [
   trapCase "exit 7" 7 [],
 ]
 
+-- The target policy refuses `ioPoll` for every engine, so it is the probe of a
+-- refusal before the first effect.
 test "VM CLI rejects unavailable operations before effects" = withScratchDir
   (dir =>
     let path = dir ++ "/main.mdk"
@@ -489,7 +495,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
       """
     main =
       putStrLn "must not run"
-      println (allocBytes ())
+      println (display (ioPoll [|1|] [|1|] 0))
     """)
       Err reason => fail reason
       Ok () =>
@@ -497,7 +503,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
           Ok (code, out, err) => expectAll [
             expectEqual 1 code,
             expectEqual "" out,
-            expectTextContainsAll ["VM:", "allocBytes"] err,
+            expectTextContainsAll ["ioPoll", "does not provide"] err,
           ]
           Err reason => fail reason)
 
@@ -1042,7 +1048,11 @@ test "VM JSON refusals precede program effects" = withScratchDir (dir =>
   let path = dir ++ "/main.mdk"
   match (writeFile
     path
-    "main =\n  putStrLn \"must not run\"\n  println (allocBytes ())\n")
+    """
+main =
+  putStrLn "must not run"
+  println (display (ioPoll [|1|] [|1|] 0))
+""")
     Err reason => fail reason
     Ok () =>
       match (boundedVerb (underRoot "medaka") [
@@ -1052,7 +1062,7 @@ test "VM JSON refusals precede program effects" = withScratchDir (dir =>
         Ok (code, out, err) => expectAll [
           expectEqual 1 code,
           expectEqual "" out,
-          expectTextContainsAll ["E-VM-FAILURE", "allocBytes"] err,
+          expectTextContainsAll ["T-TARGET-NOT-PROVIDED", "ioPoll"] err,
           expectOkThen (_ => pass) (parse err),
         ])
 
@@ -1142,20 +1152,20 @@ linkedFrom fingerprint tweak loads source paths = do
       runtime
       []
       desugared
-  trees <- executedTrees
+  (core, modules) <- executedTrees
     outputs.doEntryOutcome
     driver
     ([], desugared)
     (elab.erCore, elab.erModules)
-  prepareLinkedVm
-    (tweak artifact.packageInterface)
-    fingerprint
-    "/lib"
-    paths
-    outputs
-    runtime
-    (factsOfElab elab)
-    trees
+  prepareLinkedVm (tweak
+    artifact.packageInterface) fingerprint "/lib" RunProgram {
+    paths = paths,
+    outputs = outputs,
+    runtime = runtime,
+    facts = factsOfElab elab,
+    core = core,
+    modules = modules,
+  }
 
 -- Only whether it was prepared: a refusal is judged by its message.
 prepared : (PackageInterface -> PackageInterface) ->
@@ -1259,15 +1269,6 @@ test "a library instance the package holds otherwise is refused" =
       programBoth
       libraryPaths)
 
-test "a program module taking a package module's name is refused" =
-  expectErrContains
-    "module a is also a module of the package"
-    (prepared untouched programBoth [
-      ("a", "/work/a.mdk"),
-      ("b", "/lib/b.mdk"),
-      ("app", "/work/app.mdk"),
-    ])
-
 test "a package built from other stdlib sources than the program is lowered against is refused" =
   expectErrContains
     "package fingerprint test, sources fingerprint other"
@@ -1282,61 +1283,25 @@ libraryInterface () = do
   (_, artifact) <- libraryBuilt ()
   Ok artifact.packageInterface
 
--- [paths] are the files the loader read the modules from, [root] the stdlib
--- root the CLI loaded the library modules from.
-appliesTo : String ->
-  String ->
-  List (String, String) ->
-  PackageInterface ->
-  Result String Unit
-appliesTo sources root paths package =
-  packageApplies (Some package) sources root paths (map fst paths)
+appliesTo : String -> PackageInterface -> Result String Unit
+appliesTo sources package = packageApplies (Some package) sources
 
-test "the package applies when the sources and the library root agree" =
+test "the package applies when the sources agree" =
   expectOkThen
-    (package => expectAll [
-      expectEqual (Ok ()) (appliesTo "test" "/lib" libraryPaths package),
-      expectEqual
-        (Ok ())
-        (appliesTo
-          "test"
-          "/lib"
-          [
-            ("a", "/lib/crypto/a.mdk"),
-            ("b", "/lib/b.mdk"),
-            ("app", "/work/app.mdk"),
-          ]
-          package),
-    ])
+    (package => expectEqual (Ok ()) (appliesTo "test" package))
     (libraryInterface ())
 
 test "the package does not apply to a binary that carries none" =
   expectErrContains
     "this binary carries no package"
-    (packageApplies None "test" "/lib" libraryPaths [])
+    (packageApplies None "test")
 
 test "the package does not apply to other stdlib sources" =
   expectOkThen
     (package =>
       expectErrContains
         "package fingerprint test, sources fingerprint edited"
-        (appliesTo "edited" "/lib" libraryPaths package))
-    (libraryInterface ())
-
-test "a module read from outside the loaded library root takes the closed path" =
-  expectOkThen
-    (package => expectAll [
-      expectErrContains
-        "module a is also a module of the package"
-        (appliesTo
-          "test"
-          "/lib"
-          [("a", "/work/a.mdk"), ("b", "/lib/b.mdk"), ("app", "/work/app.mdk")]
-          package),
-      expectErrContains
-        "module a is also a module of the package"
-        (appliesTo "test" "/elsewhere/stdlib" libraryPaths package),
-    ])
+        (appliesTo "edited" package))
     (libraryInterface ())
 
 test "the link policy reads auto, require and closed and names an unknown value" = expectAll
@@ -1459,4 +1424,158 @@ test "the needed library modules follow the program's initialisation order" = ex
         ["core", "a", "b"]
         ["core", "a", "b", "app"]
         ["core", "a", "app"]),
+  ]
+
+-- A program whose `main` returns `main`'s own function as its value: the entry
+-- type is Unit, so the result carries no value and eval prints nothing more.
+-- The argument takes the branch that reads `main`.
+test "a main that returns main under an argument exits 0 on every VM policy as eval does" = withScratchDir
+  (dir =>
+    let path = dir ++ "/loop.mdk"
+    match (writeFile
+      path
+      "main =\n  println \"tick\"\n  if length (args ()) > 0 then main else ()\n")
+      Err reason => fail reason
+      Ok () =>
+        let viaPolicy =
+          policy => boundedVerb "env" [
+            "MEDAKA_VM_LINK=\{policy}",
+            underRoot "medaka",
+            "run",
+            "--engine",
+            "vm",
+            path,
+            "1",
+          ]
+        expectAll [
+          expectEqual
+            (Ok (0, "tick\n", ""))
+            (boundedVerb (underRoot "medaka") ["run", path, "1"]),
+          expectEqual (Ok (0, "tick\n", "")) (viaPolicy "auto"),
+          expectEqual (Ok (0, "tick\n", "")) (viaPolicy "require"),
+          expectEqual (Ok (0, "tick\n", "")) (viaPolicy "closed"),
+        ])
+
+-- `$1` scratch dir, `$2` the stdlib to copy, `$3` the medaka binary, `$4` the
+-- engine, which also names the subdirectory the copy is made in. The program
+-- sits in the copy's stdlib directory beside the library modules it imports and
+-- the root is spelled through a symlink to the copy.
+symlinkedRootScript : String
+symlinkedRootScript =
+  """
+  set -e
+  base="$1/$4"
+  mkdir -p "$base/real"
+  cp -R "$2" "$base/real/stdlib"
+  ln -s "$base/real" "$base/link"
+  printf 'import list as L\\nmain = println (length (L.reverse [1, 2, 3]))\\n' > "$base/real/stdlib/prog_test.mdk"
+  cd "$base/real/stdlib"
+  export MEDAKA_ROOT="$base/link" MEDAKA_VM_LINK=require MEDAKA_VM_LINK_REPORT="$base/report"
+  "$3" run --engine "$4" prog_test.mdk
+  if [ "$4" = vm ]; then cat "$base/report"; fi
+  """
+
+-- The program reads `list` from the copy's real path while the root is spelled
+-- through the link. It is the same stdlib, so it runs linked and prints what
+-- eval prints, under `require`.
+test "a program inside a symlinked copy of the stdlib links under require and prints eval's output" = withScratchDir
+  (dir =>
+    let run =
+      engine => boundedVerb "sh" [
+        "-c",
+        symlinkedRootScript,
+        "sh",
+        dir,
+        underRoot "stdlib",
+        underRoot "medaka",
+        engine,
+      ]
+    expectAll [
+      expectEqual (Ok (0, "3\n", "")) (run "eval"),
+      expectOkThen
+        ((code, out, err) => expectAll [
+          expectEqual (0, "") (code, err),
+          expectTextContainsAll ["3\npath=linked "] out,
+        ])
+        (run "vm"),
+    ])
+
+-- Runs `cmd args` from `test/vm_parity_fixtures`, so a located diagnostic names
+-- a fixture by the path relative to it.
+inFixtures : Int ->
+  String ->
+  List String ->
+  <IO, Exec> Result String (Int, String, String)
+inFixtures secs cmd args =
+  boundedVerbSeconds
+    secs
+    "sh"
+    ([
+        "-c",
+        "cd \"$1\" && shift && exec \"$@\"",
+        "sh",
+        underRoot "test/vm_parity_fixtures",
+        cmd,
+      ]
+      ++ args)
+
+vmRunStderr : String -> String -> <IO, Exec> Result String (Int, String, String)
+vmRunStderr policy fixture = inFixtures spawnTimeoutSeconds "env" [
+  "MEDAKA_VM_LINK=\{policy}",
+  underRoot "medaka",
+  "run",
+  "--engine",
+  "vm",
+  fixture,
+]
+
+-- One labelled row: the VM under link policy `policy` exits 1 with `stderr`.
+policyRow : String -> String -> String -> <IO, Exec> (String, Expectation)
+policyRow fixture policy stderr = (
+  policy,
+  expectEqual (Ok (1, "", stderr)) (vmRunStderr policy fixture),
+)
+
+-- Builds the fixture natively, runs it, and holds every VM link policy's stderr
+-- to the build's compile warnings followed by the binary's stderr, byte for
+-- byte; `location` is where the trap must point, so a program both engines
+-- leave unlocated cannot pass.
+fallthroughStderrCase : String ->
+  String ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+fallthroughStderrCase fixture location = withScratchDir (dir =>
+  let bin = dir ++ "/native.bin"
+  let outcome = do
+    built <- inFixtures 300 (underRoot "medaka") ["build", fixture, "-o", bin]
+    ran <- boundedVerb bin []
+    Ok (built, ran)
+  match outcome
+    Err reason => fail reason
+    Ok ((_, _, buildErr), (code, out, err)) => expectAll [
+      expectEqual (1, "") (code, out),
+      expectTextContainsAll
+        [
+          "\{location}: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match",
+        ]
+        err,
+      expectEach [
+        policyRow fixture "auto" (buildErr ++ err),
+        policyRow fixture "require" (buildErr ++ err),
+        policyRow fixture "closed" (buildErr ++ err),
+      ],
+    ])
+
+test "VM function-clause and guard fall-through print the located stderr native prints" = expectAll
+  [
+    fallthroughStderrCase "vmp_match_guard.mdk" "vmp_match_guard.mdk:2:0",
+    fallthroughStderrCase
+      "vmp_match_clause_chain.mdk"
+      "vmp_match_clause_chain.mdk:2:0",
+    fallthroughStderrCase
+      "vmp_match_guard_chain.mdk"
+      "vmp_match_guard_chain.mdk:2:0",
+    fallthroughStderrCase "vmp_match_where.mdk" "vmp_match_where.mdk:4:4",
+    fallthroughStderrCase
+      "vmp_match_other_module/main.mdk"
+      "vmp_match_other_module/lib/helper.mdk:3:0",
   ]

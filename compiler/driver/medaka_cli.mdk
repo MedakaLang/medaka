@@ -1,7 +1,8 @@
 import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
 }
-import tools.run_finish.{finishRun}
+import tools.run_finish.{finishRun, RunOptions(..)}
+import tools.vm_run.{RunProgram(..)}
 import support.diag_codes.{DiagCode(..), codeText}
 import driver.main_autoprint.{executedMainInputs}
 import types.capability_manifest.{
@@ -2939,6 +2940,22 @@ runRunCmd argv =
             fiProgram = program,
           }
       let report = front.foReport
+      let options = RunOptions {
+        engine = engine,
+        stdlibRoot = stdlibDir,
+        arguments = !progArgsRef,
+        target = target,
+        jsonMode = jsonMode,
+      }
+      let programOf core modules = RunProgram {
+        paths = pathMap,
+        outputs = front.foOutputs,
+        runtime = rtD,
+        facts =
+          withSibling inputs.diSibling (checkedFacts front.foOutputs report),
+        core = core,
+        modules = modules,
+      }
       match mods
         [_] =>
           -- Single-file: render byte-identical caret diagnostics via
@@ -2975,20 +2992,10 @@ runRunCmd argv =
                     executedFromReport report executionDriver (coreD, modsD)
                   match executed
                     Err msg => runAbort msg
-                    Ok trees =>
+                    Ok (executedCore, executedModules) =>
                       finishRun
-                        engine
-                        stdlibDir
-                        pathMap
-                        !progArgsRef
-                        front.foOutputs
-                        rtD
-                        target
-                        jsonMode
-                        (withSibling
-                          inputs.diSibling
-                          (checkedFacts front.foOutputs report))
-                        trees
+                        options
+                        (programOf executedCore executedModules)
                         (last mods)
                         (allWarnTriples tsrc target diags)
                         runAbort
@@ -3069,20 +3076,10 @@ runRunCmd argv =
                     executedFromReport report executionDriver (coreD, modsD)
                   match executed
                     Err msg => runAbort msg
-                    Ok trees =>
+                    Ok (executedCore, executedModules) =>
                       finishRun
-                        engine
-                        stdlibDir
-                        pathMap
-                        !progArgsRef
-                        front.foOutputs
-                        rtD
-                        target
-                        jsonMode
-                        (withSibling
-                          inputs.diSibling
-                          (checkedFacts front.foOutputs report))
-                        trees
+                        options
+                        (programOf executedCore executedModules)
                         (last mods)
                         projWarns
                         runAbort

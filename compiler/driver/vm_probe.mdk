@@ -1,6 +1,6 @@
 import tools.vm_run.{
   compilePreparedVm, runScalarObject, lowerPreparedVm, entryIndex,
-  prepareLinkedVm, PreparedVm(..), LinkCounts
+  prepareLinkedVm, RunProgram(..), LinkCounts
 }
 import backend.package_interface.{decodeInterface}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
@@ -569,7 +569,7 @@ runVmPackage entryPath host interfacePath arguments = do
       desugared
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
-  trees <- executedTrees
+  (executedCore, executedModules) <- executedTrees
     outputs.doEntryOutcome
     driver
     (core, desugared)
@@ -578,11 +578,14 @@ runVmPackage entryPath host interfacePath arguments = do
     package
     fingerprint
     stdlibRoot
-    (map modIdToPath loaded)
-    outputs
-    runtime
-    (factsOfElab elab)
-    trees
+    RunProgram {
+      paths = map modIdToPath loaded,
+      outputs = outputs,
+      runtime = runtime,
+      facts = factsOfElab elab,
+      core = executedCore,
+      modules = executedModules,
+    }
   dir <- scratchDir ()
   _ <- writeFileBytes "\{dir}/program.bco" (B.toArray prepared.bytes)
   (code, out, err) <- boundedVerbSeconds
