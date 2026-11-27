@@ -1,5 +1,5 @@
 # META
-source_lines=1513
+source_lines=1570
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -39,7 +39,7 @@ stages=DESUGAR,MARK
 
 import list.{insertAt, last, take}
 import support.char.{isControlChar, isHexDigit, isSpace}
-import support.path.{baseOf, cacheRootOf, dirOf}
+import support.path.{baseOf, cacheRootOf, dirOf, relativeBetween}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -1436,8 +1436,9 @@ declaredContext deps roots = PackageCtx {
 -- declared package that has no such module (its name and directory); a name
 -- that another package of the load declares and the importing package does
 -- not (that package's line); a file of another package, whose root lies
--- between the root the import was spelled under and the file (the file and
--- that package's root, both as that root spells them); nothing at all.
+-- between the root the import was spelled under and the file, or above the
+-- file's real path (the file and that package's root, both as that root
+-- spells them); nothing at all.
 public export data ImportTarget =
   | Found String String
   | NotInPackage String String
@@ -1483,7 +1484,7 @@ firstUnder ctx roots segs = go roots
       if fileExists path then Some (reachedUnder ctx r segs path) else go rs
 
 -- The file [path], which [segs] spell below [root]: found there, unless it
--- belongs to another package.
+-- belongs to another package by its spelling or by its real path.
 reachedUnder : PackageCtx ->
   String ->
   List String ->
@@ -1491,7 +1492,63 @@ reachedUnder : PackageCtx ->
   <IO> ImportTarget
 reachedUnder ctx root segs path = match boundaryBelow ctx root segs
   Some boundary => OtherPackage path boundary
-  None => Found path root
+  None => match linkedPackage ctx root segs path
+    Some (file, boundary) => OtherPackage file boundary
+    None => Found path root
+
+-- The file [path] and the root of its package, both as [root] spells them,
+-- when the real path of [path] lies in a package other than [root]'s: a link
+-- on the way, the file itself included, can lead into another package's
+-- directory.  A real path that is the spelling below [root]'s real path has
+-- no link on the way, so the spelling alone decides; that costs two
+-- `canonicalizePath` calls and no walk.  A real path under no package root
+-- is judged by its spelling too.
+linkedPackage : PackageCtx ->
+  String ->
+  List String ->
+  String ->
+  <IO> Option (String, String)
+linkedPackage ctx root segs path =
+  let cRoot = canonicalizePath root
+  let cPath = canonicalizePath path
+  if cPath == modulePath cRoot segs then
+    None
+  else do
+    pkg <- packageAbove ctx (dirOf cPath)
+    if samePackage ctx pkg (packageAbove ctx cRoot) then
+      None
+    else
+      let written = spelledFrom ctx root cRoot pkg
+      let below = optionOr cPath (Str.stripPrefix "\{pkg}/" cPath)
+      Some ("\{written}/\{below}", written)
+
+-- The nearest package root at or above the canonical directory [dir]: a root
+-- of the entry's package, or a package root (`packageRootAt`).
+packageAbove : PackageCtx -> String -> <IO> Option String
+packageAbove ctx dir =
+  if dir == "" || dir == "/" then
+    None
+  else if omHasKey dir ctx.pcEntry || packageRootAt ctx.pcBounds dir dir then
+    Some dir
+  else
+    packageAbove ctx (dirOf dir)
+
+-- Whether the package root [pkg] and [own] are one package; the roots of the
+-- entry's package are one.
+samePackage : PackageCtx -> String -> Option String -> Bool
+samePackage _ _ None = False
+samePackage ctx pkg (Some own) =
+  pkg == own || omHasKey pkg ctx.pcEntry && omHasKey own ctx.pcEntry
+
+-- The canonical directory [c] as a load spells it: a root of [ctx] that
+-- names it, else its way from [root], whose real path is [cRoot].
+spelledFrom : PackageCtx -> String -> String -> String -> <IO> String
+spelledFrom ctx root cRoot c =
+  match find (r => canonicalizePath r == c) ctx.pcRoots
+    Some r => r
+    None =>
+      let way = relativeBetween cRoot c
+      "\{root}/\{optionOr way (Str.stripPrefix "./" way)}"
 
 -- The innermost package root strictly between [root] and the file [segs]
 -- spell below it, as [root] spells it: a directory on the way, the file's own
@@ -1519,7 +1576,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "insertAt" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false) (mem "isHexDigit" false) (mem "isSpace" false))))
-(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "cacheRootOf" false) (mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "cacheRootOf" false) (mem "dirOf" false) (mem "relativeBetween" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false) (mem "sortUniqS" false))))
@@ -1815,7 +1872,16 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "firstUnder" (TyFun (TyCon "PackageCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "ImportTarget")))))))
 (DFunDef false "firstUnder" ((PVar "ctx") (PVar "roots") (PVar "segs")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "r") (PVar "rs"))) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "modulePath") (EVar "r")) (EVar "segs"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "path")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "reachedUnder") (EVar "ctx")) (EVar "r")) (EVar "segs")) (EVar "path"))) (EApp (EVar "go") (EVar "rs")))))))) (EApp (EVar "go") (EVar "roots"))))
 (DTypeSig false "reachedUnder" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget")))))))
-(DFunDef false "reachedUnder" ((PVar "ctx") (PVar "root") (PVar "segs") (PVar "path")) (EMatch (EApp (EApp (EApp (EVar "boundaryBelow") (EVar "ctx")) (EVar "root")) (EVar "segs")) (arm (PCon "Some" (PVar "boundary")) () (EApp (EApp (EVar "OtherPackage") (EVar "path")) (EVar "boundary"))) (arm (PCon "None") () (EApp (EApp (EVar "Found") (EVar "path")) (EVar "root")))))
+(DFunDef false "reachedUnder" ((PVar "ctx") (PVar "root") (PVar "segs") (PVar "path")) (EMatch (EApp (EApp (EApp (EVar "boundaryBelow") (EVar "ctx")) (EVar "root")) (EVar "segs")) (arm (PCon "Some" (PVar "boundary")) () (EApp (EApp (EVar "OtherPackage") (EVar "path")) (EVar "boundary"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EApp (EVar "linkedPackage") (EVar "ctx")) (EVar "root")) (EVar "segs")) (EVar "path")) (arm (PCon "Some" (PTuple (PVar "file") (PVar "boundary"))) () (EApp (EApp (EVar "OtherPackage") (EVar "file")) (EVar "boundary"))) (arm (PCon "None") () (EApp (EApp (EVar "Found") (EVar "path")) (EVar "root")))))))
+(DTypeSig false "linkedPackage" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))))
+(DFunDef false "linkedPackage" ((PVar "ctx") (PVar "root") (PVar "segs") (PVar "path")) (EBlock (DoLet false false (PVar "cRoot") (EApp (EVar "canonicalizePath") (EVar "root"))) (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "cPath") (EApp (EApp (EVar "modulePath") (EVar "cRoot")) (EVar "segs"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "packageAbove") (EVar "ctx")) (EApp (EVar "dirOf") (EVar "cPath")))) (ELam ((PVar "pkg")) (EIf (EApp (EApp (EApp (EVar "samePackage") (EVar "ctx")) (EVar "pkg")) (EApp (EApp (EVar "packageAbove") (EVar "ctx")) (EVar "cRoot"))) (EVar "None") (EBlock (DoLet false false (PVar "written") (EApp (EApp (EApp (EApp (EVar "spelledFrom") (EVar "ctx")) (EVar "root")) (EVar "cRoot")) (EVar "pkg"))) (DoLet false false (PVar "below") (EApp (EApp (EVar "optionOr") (EVar "cPath")) (EApp (EApp (EVar "Str.stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/")))) (EVar "cPath")))) (DoExpr (EApp (EVar "Some") (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "below"))) (ELit (LString ""))) (EVar "written"))))))))))))
+(DTypeSig false "packageAbove" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "packageAbove" ((PVar "ctx") (PVar "dir")) (EIf (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EBinOp "==" (EVar "dir") (ELit (LString "/")))) (EVar "None") (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "dir")) (EFieldAccess (EVar "ctx") "pcEntry")) (EApp (EApp (EApp (EVar "packageRootAt") (EFieldAccess (EVar "ctx") "pcBounds")) (EVar "dir")) (EVar "dir"))) (EApp (EVar "Some") (EVar "dir")) (EApp (EApp (EVar "packageAbove") (EVar "ctx")) (EApp (EVar "dirOf") (EVar "dir"))))))
+(DTypeSig false "samePackage" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Bool")))))
+(DFunDef false "samePackage" (PWild PWild (PCon "None")) (EVar "False"))
+(DFunDef false "samePackage" ((PVar "ctx") (PVar "pkg") (PCon "Some" (PVar "own"))) (EBinOp "||" (EBinOp "==" (EVar "pkg") (EVar "own")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "pkg")) (EFieldAccess (EVar "ctx") "pcEntry")) (EApp (EApp (EVar "omHasKey") (EVar "own")) (EFieldAccess (EVar "ctx") "pcEntry")))))
+(DTypeSig false "spelledFrom" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))))
+(DFunDef false "spelledFrom" ((PVar "ctx") (PVar "root") (PVar "cRoot") (PVar "c")) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "r")) (EVar "c")))) (EFieldAccess (EVar "ctx") "pcRoots")) (arm (PCon "Some" (PVar "r")) () (EVar "r")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "way") (EApp (EApp (EVar "relativeBetween") (EVar "cRoot")) (EVar "c"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "way")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "./"))) (EVar "way"))))) (ELit (LString ""))))))))
 (DTypeSig false "boundaryBelow" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "boundaryBelow" ((PVar "ctx") (PVar "root") (PVar "segs")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "innermost")) (EVar "innermost")) (clause ((PVar "dir") (PCons (PVar "seg") (PVar "rest")) (PVar "innermost")) (EBlock (DoLet false false (PVar "sub") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "seg"))) (ELit (LString "")))) (DoLet false false (PVar "c") (EApp (EVar "canonicalizePath") (EVar "sub"))) (DoLet false false (PVar "bounds") (EBinOp "&&" (EApp (EApp (EApp (EVar "packageRootAt") (EFieldAccess (EVar "ctx") "pcBounds")) (EVar "sub")) (EVar "c")) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "ctx") "pcEntry")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "canonicalizePath") (EVar "root"))) (EFieldAccess (EVar "ctx") "pcEntry")))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "sub")) (EVar "rest")) (EIf (EVar "bounds") (EApp (EVar "Some") (EVar "sub")) (EVar "innermost")))))))) (EApp (EApp (EApp (EVar "go") (EVar "root")) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EVar "length") (EVar "segs")) (ELit (LInt 1)))) (EVar "segs"))) (EVar "None"))))
 (DTypeSig false "modulePath" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
@@ -1824,7 +1890,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "insertAt" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false) (mem "isHexDigit" false) (mem "isSpace" false))))
-(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "cacheRootOf" false) (mem "dirOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "cacheRootOf" false) (mem "dirOf" false) (mem "relativeBetween" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false) (mem "sortUniqS" false))))
@@ -2120,7 +2186,16 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "firstUnder" (TyFun (TyCon "PackageCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "ImportTarget")))))))
 (DFunDef false "firstUnder" ((PVar "ctx") (PVar "roots") (PVar "segs")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "r") (PVar "rs"))) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "modulePath") (EVar "r")) (EVar "segs"))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "path")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "reachedUnder") (EVar "ctx")) (EVar "r")) (EVar "segs")) (EVar "path"))) (EApp (EVar "go") (EVar "rs")))))))) (EApp (EVar "go") (EVar "roots"))))
 (DTypeSig false "reachedUnder" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget")))))))
-(DFunDef false "reachedUnder" ((PVar "ctx") (PVar "root") (PVar "segs") (PVar "path")) (EMatch (EApp (EApp (EApp (EVar "boundaryBelow") (EVar "ctx")) (EVar "root")) (EVar "segs")) (arm (PCon "Some" (PVar "boundary")) () (EApp (EApp (EVar "OtherPackage") (EVar "path")) (EVar "boundary"))) (arm (PCon "None") () (EApp (EApp (EVar "Found") (EVar "path")) (EVar "root")))))
+(DFunDef false "reachedUnder" ((PVar "ctx") (PVar "root") (PVar "segs") (PVar "path")) (EMatch (EApp (EApp (EApp (EVar "boundaryBelow") (EVar "ctx")) (EVar "root")) (EVar "segs")) (arm (PCon "Some" (PVar "boundary")) () (EApp (EApp (EVar "OtherPackage") (EVar "path")) (EVar "boundary"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EApp (EVar "linkedPackage") (EVar "ctx")) (EVar "root")) (EVar "segs")) (EVar "path")) (arm (PCon "Some" (PTuple (PVar "file") (PVar "boundary"))) () (EApp (EApp (EVar "OtherPackage") (EVar "file")) (EVar "boundary"))) (arm (PCon "None") () (EApp (EApp (EVar "Found") (EVar "path")) (EVar "root")))))))
+(DTypeSig false "linkedPackage" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))))))
+(DFunDef false "linkedPackage" ((PVar "ctx") (PVar "root") (PVar "segs") (PVar "path")) (EBlock (DoLet false false (PVar "cRoot") (EApp (EVar "canonicalizePath") (EVar "root"))) (DoLet false false (PVar "cPath") (EApp (EVar "canonicalizePath") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "cPath") (EApp (EApp (EVar "modulePath") (EVar "cRoot")) (EVar "segs"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "packageAbove") (EVar "ctx")) (EApp (EVar "dirOf") (EVar "cPath")))) (ELam ((PVar "pkg")) (EIf (EApp (EApp (EApp (EVar "samePackage") (EVar "ctx")) (EVar "pkg")) (EApp (EApp (EVar "packageAbove") (EVar "ctx")) (EVar "cRoot"))) (EVar "None") (EBlock (DoLet false false (PVar "written") (EApp (EApp (EApp (EApp (EVar "spelledFrom") (EVar "ctx")) (EVar "root")) (EVar "cRoot")) (EVar "pkg"))) (DoLet false false (PVar "below") (EApp (EApp (EVar "optionOr") (EVar "cPath")) (EApp (EApp (EVar "Str.stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pkg"))) (ELit (LString "/")))) (EVar "cPath")))) (DoExpr (EApp (EVar "Some") (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "below"))) (ELit (LString ""))) (EVar "written"))))))))))))
+(DTypeSig false "packageAbove" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "packageAbove" ((PVar "ctx") (PVar "dir")) (EIf (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EBinOp "==" (EVar "dir") (ELit (LString "/")))) (EVar "None") (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "dir")) (EFieldAccess (EVar "ctx") "pcEntry")) (EApp (EApp (EApp (EVar "packageRootAt") (EFieldAccess (EVar "ctx") "pcBounds")) (EVar "dir")) (EVar "dir"))) (EApp (EVar "Some") (EVar "dir")) (EApp (EApp (EVar "packageAbove") (EVar "ctx")) (EApp (EVar "dirOf") (EVar "dir"))))))
+(DTypeSig false "samePackage" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Bool")))))
+(DFunDef false "samePackage" (PWild PWild (PCon "None")) (EVar "False"))
+(DFunDef false "samePackage" ((PVar "ctx") (PVar "pkg") (PCon "Some" (PVar "own"))) (EBinOp "||" (EBinOp "==" (EVar "pkg") (EVar "own")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "pkg")) (EFieldAccess (EVar "ctx") "pcEntry")) (EApp (EApp (EVar "omHasKey") (EVar "own")) (EFieldAccess (EVar "ctx") "pcEntry")))))
+(DTypeSig false "spelledFrom" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))))
+(DFunDef false "spelledFrom" ((PVar "ctx") (PVar "root") (PVar "cRoot") (PVar "c")) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "canonicalizePath") (EVar "r")) (EVar "c")))) (EFieldAccess (EVar "ctx") "pcRoots")) (arm (PCon "Some" (PVar "r")) () (EVar "r")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "way") (EApp (EApp (EVar "relativeBetween") (EVar "cRoot")) (EVar "c"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "way")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "./"))) (EVar "way"))))) (ELit (LString ""))))))))
 (DTypeSig false "boundaryBelow" (TyFun (TyCon "PackageCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "boundaryBelow" ((PVar "ctx") (PVar "root") (PVar "segs")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "innermost")) (EVar "innermost")) (clause ((PVar "dir") (PCons (PVar "seg") (PVar "rest")) (PVar "innermost")) (EBlock (DoLet false false (PVar "sub") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "seg"))) (ELit (LString "")))) (DoLet false false (PVar "c") (EApp (EVar "canonicalizePath") (EMethodRef "sub"))) (DoLet false false (PVar "bounds") (EBinOp "&&" (EApp (EApp (EApp (EVar "packageRootAt") (EFieldAccess (EVar "ctx") "pcBounds")) (EMethodRef "sub")) (EVar "c")) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "ctx") "pcEntry")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "canonicalizePath") (EVar "root"))) (EFieldAccess (EVar "ctx") "pcEntry")))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EMethodRef "sub")) (EVar "rest")) (EIf (EVar "bounds") (EApp (EVar "Some") (EMethodRef "sub")) (EVar "innermost")))))))) (EApp (EApp (EApp (EVar "go") (EVar "root")) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "segs")) (ELit (LInt 1)))) (EVar "segs"))) (EVar "None"))))
 (DTypeSig false "modulePath" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))

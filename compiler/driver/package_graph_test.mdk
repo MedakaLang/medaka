@@ -44,6 +44,7 @@ import driver.package_graph.{
   shadowedBy,
 }
 import fs.{mkdirAll}
+import io.{runVerb}
 import list.{drop, get, take}
 import string as Str
 import string.{lines}
@@ -483,6 +484,53 @@ test "a root of the entry's package that is no package root does not bound the s
     (resolveImport
       (declaredContext [] ["stdlib/crypto", "stdlib"])
       "crypto.sha256")
+
+-- The link `ln` below [dir]/[at], to [target].
+linkAt : String -> String -> String -> <Exec> Result String Unit
+linkAt dir at target = match runVerb "ln" ["-s", target, "\{dir}/\{at}"]
+  Ok (0, _, _) => Ok ()
+  Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
+  Err e => Err e
+
+-- `app/lnk` links to `sub/inner`, and `app/sub` holds a manifest; `app/fy.mdk`
+-- links to a file there; `app/plain` links to `../ext`, under no manifest.
+test "a file reached through a link is judged by its real path" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [
+        ("app/medaka.toml", ""),
+        ("app/sub/medaka.toml", ""),
+        ("app/sub/inner/y.mdk", ""),
+        ("ext/z.mdk", ""),
+      ],
+      linkAt dir "app/lnk" "sub/inner",
+      linkAt dir "app/fy.mdk" "sub/inner/y.mdk",
+      linkAt dir "app/plain" "../ext",
+    ]
+    let resolvedIn m =
+      resolveImport (declaredContext [] ["\{dir}/app", "stdlib"]) m
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "a directory link into a package",
+          expectEqual
+            (OtherPackage "\{dir}/app/sub/inner/y.mdk" "\{dir}/app/sub")
+            (resolvedIn "lnk.y"),
+        ),
+        (
+          "a file link into a package",
+          expectEqual
+            (OtherPackage "\{dir}/app/sub/inner/y.mdk" "\{dir}/app/sub")
+            (resolvedIn "fy"),
+        ),
+        (
+          "a link to a directory under no package",
+          expectEqual
+            (Found "\{dir}/app/plain/z.mdk" "\{dir}/app")
+            (resolvedIn "plain.z"),
+        ),
+      ])
 
 -- ── names that shadow a top-level entry ──────────────────────────────────────
 

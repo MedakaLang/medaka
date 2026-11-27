@@ -75,6 +75,8 @@ fixtureDirs t = [
   "\{t}/depsib/vendor/d",
   "\{t}/ctxsym/P/e",
   "\{t}/ctxsym/ext",
+  "\{t}/ctxcount/P/e",
+  "\{t}/ctxcount/ext",
   "\{t}/trust/P",
   "\{t}/trust/A",
   "\{t}/trust/F",
@@ -532,6 +534,34 @@ dependencyFixtureFiles t = [
         "main = println (w ++ \", \" ++ w2)",
       ],
   ),
+  -- The same link, `e/x.mdk` to a file of a directory outside every package,
+  -- holding a counter: `a` imports it as `x` and `main` as `e.x`, two
+  -- spellings that are both accepted, and the counter both bump is one.
+  ("\{t}/ctxcount/P/medaka.toml", manifest "p" []),
+  (
+    "\{t}/ctxcount/ext/x.mdk",
+    unlines ["export counter : Ref Int", "counter = Ref 0"],
+  ),
+  (
+    "\{t}/ctxcount/P/e/a.mdk",
+    unlines [
+      "import x.{counter}",
+      "export bumpA : Unit -> Unit",
+      "bumpA () = counter := !counter + 1",
+    ],
+  ),
+  (
+    "\{t}/ctxcount/P/e/main.mdk",
+    unlines
+      [
+        "import a.{bumpA}",
+        "import e.x.{counter}",
+        "main =",
+        "  bumpA ()",
+        "  bumpA ()",
+        "  println (\"count=\" ++ intToString !counter)",
+      ],
+  ),
   -- A project that allows internal externs, and its dependency `a`, both
   -- declare `foo` for one directory: `foo.x` uses an internal extern and
   -- stays untrusted whichever of the two imports of it is read first.
@@ -937,6 +967,13 @@ test "a linked module reached first by its project path resolves its imports in 
     match boundedVerb "ln" ["-s", "../../ext/x.mdk", "\{dir}/e/x.mdk"]
       Ok (0, _, _) =>
         expectOnEngines dir "e/main_efirst.mdk" ["root-helper, root-helper"]
+      _ => fail "could not link \{dir}/e/x.mdk")
+
+test "a linked module reached under two accepted spellings is one module" = onFixtures
+  (t =>
+    let dir = "\{t}/ctxcount/P"
+    match boundedVerb "ln" ["-s", "../../ext/x.mdk", "\{dir}/e/x.mdk"]
+      Ok (0, _, _) => expectOnEngines dir "e/main.mdk" ["count=2"]
       _ => fail "could not link \{dir}/e/x.mdk")
 
 test "a dependency's internal-only extern is rejected whatever the import order" = onFixtures

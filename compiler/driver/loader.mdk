@@ -1368,15 +1368,18 @@ canonRoundTrips ctx c cPath = match resolveImport ctx c
 -- (`canonRootFor`), as the load writes it, when the file's spelling under that
 -- root resolves back to it from that root's own context (`canonRoundTrips`);
 -- else, when a load root contains the file but its spelling there does not
--- resolve back, [found], the only context that reads the file's own siblings;
+-- resolve back, [found], the only context that reads the file's own siblings:
+-- a file in a dotted directory (`a.b/helper.mdk`, spelled `a.b.helper`, which
+-- reads back as `a/b/helper.mdk`);
 -- else, when no load root contains it (a link to a file outside every root),
 -- [homeRoot] as the load writes it, which is what the same file placed at its
--- home would resolve in.  So a dependency inside the project tree resolves its
--- imports in its own package,
--- a file under the entry's directory reached as `util` and as `src.util`
--- resolves its imports in one context, and a link to a stdlib file is read as
--- the stdlib's.  Which context a module resolves in is the package graph's
--- rule; the module's key is the mint's.
+-- home would resolve in.  A link into another package's directory reaches
+-- none of these: `resolveImport` judges a file by its real path too, and
+-- faults it.  So a dependency inside the project tree resolves its imports in
+-- its own package, and a file under the entry's directory reached as `util`
+-- and as `src.util` resolves its imports in one context.  Which context a
+-- module resolves in is the package graph's rule; the module's key is the
+-- mint's.
 contextRootOf : PackageGraph ->
   List String ->
   String ->
