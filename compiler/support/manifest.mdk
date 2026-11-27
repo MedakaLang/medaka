@@ -23,9 +23,10 @@
 import toml.{Toml(..), TomlValue(..), parse}
 import list as L
 import string.{
-  startsWith, lines, trimAscii, contains, drop, indexOf, stripPrefix,
-  stripSuffix, toChars
+  startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
+  toChars
 }
+import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 
 -- ── the lines of a manifest ─────────────────────────────────────────────────
@@ -133,37 +134,62 @@ probedKey text = match parse text
   Ok (Toml ((k, _) :: _)) => k
   _ => ""
 
--- The value the refused line [line] opens, if it opens one: a value that
+-- The value the refused line [line] opens, if it opens one: as TOML reads the
+-- line, its value starts on it and does not end on it.  That is a value that
 -- starts with `"""` or `'''` and does not close on the line, or a `[` whose
 -- array does not close on the line.
 openerOf : String -> Option Opener
 openerOf line = do
-  eq <- indexOf "=" line
-  let key = trimAscii (stringSlice 0 eq line)
-  let value = trimAscii (stringSlice (eq + 1) (stringLength line) line)
-  if startsWith "\"\"\"" value then
-    if closesBasic (charsOf (drop 3 value)) then
-      None
-    else
-      Some (OpensString key)
-  else if startsWith "'''" value then
-    if contains "'''" (drop 3 value) then None else Some (OpensString key)
+  (key, value) <- keyAndValue line
+  let quote = stringSlice 0 1 value
+  if startsWith "\"\"\"" value
+    || startsWith
+      "'''"
+      value then match afterTriple (quote == "\"") (charsOf (drop 3 value))
+    None => Some (OpensString key)
+    Some _ => None
   else if startsWith "[" value && not (arrayCloses 0 (charsOf value)) then
     Some (OpensArray key)
   else
     None
 
+-- [line] cut at the `=` that ends its key, the key and the value each
+-- trimmed, or `None` when it has none.  A TOML key may quote a segment, and a
+-- quoted segment may hold a `=`, so the cut is at the first `=` outside quotes.
+keyAndValue : String -> Option (String, String)
+keyAndValue line = do
+  (key, value) <- cutAtKeyEnd [] (charsOf line)
+  Some (trimAscii (fromChars key), trimAscii (fromChars value))
+
+-- [cs] cut at its first `=` outside quotes, with [seen] the characters before
+-- [cs], last first.
+cutAtKeyEnd : List Char -> List Char -> Option (List Char, List Char)
+cutAtKeyEnd _ [] = None
+cutAtKeyEnd seen (c :: rest)
+  | c == '=' = Some (L.reverse seen, rest)
+  | c == '"' || c == '\'' =
+    let after = afterQuote c rest
+    let quoted = L.take (length rest - length after) rest
+    cutAtKeyEnd (L.reverse quoted ++ (c :: seen)) after
+  | otherwise = cutAtKeyEnd (c :: seen) rest
+
+{- | The key of a line as TOML splits the line: the text before its first `=`
+   outside quotes, trimmed, with its quotes.  `None` when it has no such `=`.
+
+   > lineKey "allow-internal = True"
+   Some "allow-internal"
+
+   > lineKey "\"a=b\" = \"\"\""
+   Some "\"a=b\""
+
+   > lineKey "[dependencies"
+   None -}
+export
+lineKey : String -> Option String
+lineKey line = map fst (keyAndValue line)
+
 charsOf : String -> List Char
 charsOf s = toList (toChars s)
-
--- Whether the text after a `"""` closes the string it opens: three quotes, a
--- quote escaped by a backslash not among them.
-closesBasic : List Char -> Bool
-closesBasic [] = False
-closesBasic (c :: rest)
-  | c == '\\' = closesBasic (L.drop 1 rest)
-  | c == '"' && L.take 2 rest == ['"', '"'] = True
-  | otherwise = closesBasic rest
 
 -- Whether an array closes on its line: its brackets, [depth] of them open
 -- before [cs], balance outside quoted strings and before a comment.
@@ -172,10 +198,18 @@ arrayCloses _ [] = False
 arrayCloses depth (c :: rest)
   | c == '[' = arrayCloses (depth + 1) rest
   | c == ']' = depth == 1 || arrayCloses (depth - 1) rest
-  | c == '"' = arrayCloses depth (afterQuote '"' rest)
-  | c == '\'' = arrayCloses depth (afterQuote '\'' rest)
+  | c == '"' || c == '\'' = arrayCloses depth (afterString c rest)
   | c == '#' = False
   | otherwise = arrayCloses depth rest
+
+-- The characters after the string that the [quote] before [cs] opens, none
+-- when it does not close on the line.  Three quotes are one delimiter: they
+-- open a multi-line string, which three quotes close.
+afterString : Char -> List Char -> List Char
+afterString quote cs
+  | L.take 2 cs == [quote, quote] =
+    optionOr [] (afterTriple (quote == '"') (L.drop 2 cs))
+  | otherwise = afterQuote quote cs
 
 -- The characters after the [quote] that closes a string; a backslash escapes
 -- the character after it in a double-quoted string.
@@ -185,6 +219,33 @@ afterQuote quote (c :: rest)
   | c == quote = rest
   | c == '\\' && quote == '"' = afterQuote quote (L.drop 1 rest)
   | otherwise = afterQuote quote rest
+
+-- The characters after the three quotes that close a multi-line string, its
+-- text [cs] after the three that open it, or `None` when it does not close on
+-- the line.  In a [basic] string (`"""`) a backslash escapes the character
+-- after it; a literal one (`'''`) has no escapes.
+afterTriple : Bool -> List Char -> Option (List Char)
+afterTriple basic cs = go cs
+  where
+    quote = if basic then '"' else '\''
+    go [] = None
+    go (c :: rest)
+      | basic && c == '\\' = go (L.drop 1 rest)
+      | c == quote && L.take 2 rest == [quote, quote] = Some (L.drop 2 rest)
+      | otherwise = go rest
+
+{- | The code point of the first control character of [value] (U+0000 to
+   U+001F, or U+007F), if it holds one.  A path cannot hold one: the system
+   reads a path up to its first NUL, and a newline prints as a line of its own.
+
+   > controlIn "../json5\u{0}/x"
+   Some 0
+
+   > controlIn "../json5"
+   None -}
+export
+controlIn : String -> Option Int
+controlIn value = map charCode (find isControlChar (charsOf value))
 
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
    it cannot be read. -}
@@ -243,12 +304,37 @@ keySection _ = ""
 inTarget : String -> Bool
 inTarget section = section == "target" || startsWith "target." section
 
--- The value of the first key [key] under the header [section] among [ls].
+-- The value of the first line of [key] under the header [section] among [ls]
+-- (`linesOfKey`).
 export
 firstKey : String -> String -> List ManifestLine -> Option TomlValue
-firstKey section key ls = go ls
+firstKey section key ls = valueOfFirst (linesOfKey (== section) key ls)
+
+{- | The value of the first of [ls]: `None` when there is none, or when the
+   first is a line the reader refused, which has no value.  The first
+   occurrence of a key decides, even when the reader refuses it. -}
+export
+valueOfFirst : List ManifestLine -> Option TomlValue
+valueOfFirst ((KeyLine _ _ _ v _) :: _) = Some v
+valueOfFirst _ = None
+
+{- | The lines of [ls] for [key] in a section [inSection] holds: each key line
+   of the key, and each refused line whose key (`lineKey`) it is, in order.  A
+   refused line is in the section its header opened.
+
+   > linesOfKey (== "lint") "internal" (readManifestText "[lint]\ninternal = True\ninternal = true")
+   [RefusedLine 2 "internal = True" "unsupported value for key 'internal': True (expected a quoted string, a string array, an integer, or true/false)" None, KeyLine 3 "lint" "internal" (TBool True) "internal = true"] -}
+export
+linesOfKey : (String -> Bool) ->
+  String ->
+  List ManifestLine ->
+  List ManifestLine
+linesOfKey inSection key ls = go "" ls
   where
-    go [] = None
-    go ((KeyLine _ s k v _) :: rest) =
-      if s == section && k == key then Some v else go rest
-    go (_ :: rest) = go rest
+    go _ [] = []
+    go section (l :: rest) = match l
+      HeaderLine _ opened _ _ => go opened rest
+      KeyLine _ s k _ _ if inSection s && k == key => l :: go section rest
+      RefusedLine _ text _ _ if inSection section && lineKey text == Some key =>
+        l :: go section rest
+      _ => go section rest

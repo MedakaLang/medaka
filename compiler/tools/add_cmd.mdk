@@ -44,7 +44,7 @@ import driver.package_graph.{
 import frontend.parser.{parseResult}
 import tools.fetch_cmd.{fetchEntry, isNotFetched, remoteRefs, runFetch}
 import args.{ArgSpec, spec, withStrictDash}
-import list.{lookup}
+import list.{findMap, lookup}
 import string.{
   contains,
   indexOf,
@@ -53,9 +53,11 @@ import string.{
   startsWith,
   stripPrefix,
   toChars,
+  trimAscii,
   unwords,
 }
 import support.char.{isHexDigit}
+import support.manifest.{ManifestLine(..), linesOfKey, readManifestAt}
 import support.path.{canonicalOrSelf, dirOf, hostText}
 import temp.{createFileIn}
 
@@ -275,15 +277,29 @@ byHand : String -> String -> String -> String
 byHand why url commit =
   "\{why}. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+\{url}#\{commit}\""
 
--- What `add` says of a package it cannot name.
+-- What `add` says of a package it cannot name: a manifest's `name` line the
+-- reader refuses is named, since the package does have a name line.
 unnamed : String -> String -> String -> <IO> String
 unnamed entry url commit =
   let why =
     if fileExists "\{entry}/medaka.toml" then
-      "its medaka.toml has no `[package] name`"
+      let refused = match refusedName (optionOr [] (readManifestAt entry))
+        Some (n, text) =>
+          " (line \{intToString n}, `\{trimAscii text}`, is not read)"
+        None => ""
+      "its medaka.toml has no `[package] name` line the reader reads\{refused}; a `name` line must be `name = \"<name>\"`, in double quotes"
     else
       "it has no medaka.toml"
   "the package at \{url} cannot be named: \{why}. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+\{url}#\{commit}\""
+
+-- The number and text of the first `name` line of `[package]` that the reader
+-- refuses, if there is one.
+refusedName : List ManifestLine -> Option (Int, String)
+refusedName ls = findMap refusedLine (linesOfKey (== "package") "name" ls)
+
+refusedLine : ManifestLine -> Option (Int, String)
+refusedLine (RefusedLine n text _ _) = Some (n, text)
+refusedLine _ = None
 
 -- Write `[key] = "[value]"` into the project's manifest and fill the cache.
 -- The manifest is read, edited, written, judged, the cache filled and the graph

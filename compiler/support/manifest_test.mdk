@@ -10,7 +10,7 @@ import support.manifest.{
   ManifestLine(..), Opener(..), readManifestText, targetProfile
 }
 import toml.{Toml(..), TomlValue(..), parse}
-import list.{get, take}
+import list.{get, indexed, last, lookup, take}
 import string.{lines, stripPrefix}
 import support.util.{joinWith}
 
@@ -61,6 +61,12 @@ pool = [
   "members = [\"a\", \"b\"]",
   "notes = '''",
   "notes = \"\"\"one line\"\"\"",
+  "\"a=b\" = \"\"\"",
+  "kw = [\"\"\"x\"y\"\"\"]",
+  "kw = [\"\"\"",
+  "kw = [\"a\", \"\"\"",
+  "kw = [\"a\",",
+  "kw = ['''x''']",
   "n = 42",
   "[a]",
   "[ a ]",
@@ -143,6 +149,55 @@ prop "the first refused line is the first line toml.parse cannot read up to" (ra
     [] => True
     n :: _ => readsUpTo text (n - 1) && not (readsUpTo text n)
 
+-- The value each line of the pool that opens one opens, as TOML reads the
+-- line: its value starts on it and does not end on it.  Every other line of
+-- the pool opens nothing.
+openerForms : List (String, Opener)
+openerForms = [
+  ("description = \"\"\"", OpensString "description"),
+  ("members = [", OpensArray "members"),
+  ("notes = '''", OpensString "notes"),
+  ("\"a=b\" = \"\"\"", OpensString "\"a=b\""),
+  ("kw = [\"\"\"", OpensArray "kw"),
+  ("kw = [\"a\", \"\"\"", OpensArray "kw"),
+  ("kw = [\"a\",", OpensArray "kw"),
+]
+
+-- The first line of [ls] that opens a value, with its 1-based number.
+firstOpener : List String -> List (Int, Opener)
+firstOpener ls =
+  take
+    1
+    (flatMap
+      ((i, l) => map (o => (i + 1, o)) (toList (lookup l openerForms)))
+      (indexed ls))
+
+-- The opener the reading of [text] stops at, and the number of the last line
+-- it reads.
+stopOf : String -> (List (Int, Opener), Int)
+stopOf text =
+  let read = readManifestText text
+  let stops =
+    flatMap
+      (l => match l
+        RefusedLine n _ _ (Some o) => [(n, o)]
+        _ => [])
+      read
+  (stops, optionOr 0 (last (map lineNumber read)))
+
+lineNumber : ManifestLine -> Int
+lineNumber (HeaderLine n _ _ _) = n
+lineNumber (KeyLine n _ _ _ _) = n
+lineNumber (RefusedLine n _ _ _) = n
+
+prop "the reading stops at the first line that opens a value, and only there" (raw : List Int) =
+  let ls = map pick raw
+  let (stops, lastRead) = stopOf (joinWith "\n" ls)
+  match firstOpener ls
+    [] => isEmpty stops
+    [(n, o)] => stops == [(n, o)] && lastRead == n
+    _ => False
+
 -- (line, opener) of each refused line of [text].
 openers : String -> List (Int, Option Opener)
 openers text =
@@ -194,6 +249,36 @@ test "a line that opens a multi-line value ends the reading" = expectEach [
   (
     "a bracket in a string does not close it",
     expectEqual [(1, Some (OpensArray "m"))] (openers "m = [\"]\",\n\"b\"]"),
+  ),
+  (
+    "a quoted key may hold an equals sign",
+    expectEqual
+      [(3, Some (OpensString "\"a=b\""))]
+      (openers
+        "[package]\nname = \"app\"\n\"a=b\" = \"\"\"\nallow-internal = true\n\"\"\""),
+  ),
+  (
+    "in an array, three quotes are one string, closed on its line",
+    expectEqual
+      [(3, None), (5, None)]
+      (openers
+        "[package]\nname = \"app\"\nkw = [\"\"\"x\"y\"\"\"]\n[dependencies]\nm = vendor"),
+  ),
+  (
+    "in an array, three quotes open a string that is not closed",
+    expectEqual [(1, Some (OpensArray "kw"))] (openers "kw = [\"\"\"\nx\"\"\"]"),
+  ),
+  (
+    "in an array after an item, three quotes open a string",
+    expectEqual
+      [(1, Some (OpensArray "kw"))]
+      (openers "kw = [\"a\", \"\"\"\nx\"\"\"]"),
+  ),
+  (
+    "an array open after a comma",
+    expectEqual
+      [(1, Some (OpensArray "kw"))]
+      (openers "kw = [\"a\",\n\"\"\"x\"\"\"]"),
   ),
 ]
 
