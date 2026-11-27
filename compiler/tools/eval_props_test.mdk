@@ -4,13 +4,16 @@
 
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import json.{Json, parse, get, asArray, asInt, asString, stringify}
-import string.{unlines}
+import string.{unlines, lines}
 import test.{
-  Expectation, expectAll, expectEqual, expectErrContains, fail, labelFail, pass
+  Expectation, expectAll, expectEqual, expectErrContains, expectTextContainsAll,
+  fail, labelFail, pass
 }
 import test_process.{boundedVerbSeconds, medakaBin}
 import tools.native_fixture_test_support_test.{writeFixtureFiles}
-import tools.eval_props.{decodeEvalPropRows, takeEvalPropBootstrap}
+import tools.eval_props.{
+  decodeEvalPropRows, decodeEvalPropPrefix, takeEvalPropBootstrap
+}
 import tools.probe_transcript.{noncedPrefix}
 import tools.prop_runner.{
   PropResult(..), PropStatus(..), PropFailureKind(..), PropRequest(..)
@@ -341,3 +344,338 @@ test "a prop's helper, /=, < and compare agree on both engines at a user instanc
         "native|operators at a user instance|pass||91|20",
       ]
       (runReport target))
+
+-- # A panic fails its own property
+
+runEvalReportWith : List String ->
+  String ->
+  <Exec, IO> Result String (Int, Json)
+runEvalReportWith assignments target = do
+  (code, stdout, stderr) <- boundedVerbSeconds
+    120
+    "env"
+    (assignments
+      ++ [
+        medakaBin (),
+        "test",
+        "--json",
+        "--engines",
+        "eval",
+        "--seed",
+        "91",
+        "--cases",
+        "20",
+        target,
+      ])
+  if stderr == "" then
+    map (report => (code, report)) (parse stdout)
+  else
+    Err "unexpected stderr: \{stderr}"
+
+runEvalReport : String -> <Exec, IO> Result String (Int, Json)
+runEvalReport = runEvalReportWith []
+
+detailOf : String -> Json -> String
+detailOf name report =
+  match filter (row => textField "name" row == Some name) (propertyRows report)
+    row :: _ => textOr "" (textField "detail" row)
+    [] => ""
+
+passLaw : String
+passLaw = "prop \"passes\" (n : Int) = n == n"
+
+panicLaw : String
+panicLaw = "prop \"panics\" (n : Int) = panic \"body boundary proof\""
+
+falseLaw : String
+falseLaw = "prop \"fails\" (n : Int) = n /= n"
+
+-- Each row's shape and the details the verdicts carry: the panic text on the
+-- one that panicked, the witness on the false law, the count on the pass.
+expectIsolated : List String -> Result String (Int, Json) -> Expectation
+expectIsolated _ (Err message) = fail message
+expectIsolated want (Ok (code, report)) = expectAll [
+  labelFail (stringify report) (expectEqual 1 code),
+  labelFail
+    (stringify report)
+    (expectEqual want (map rowShape (propertyRows report))),
+  labelFail
+    (stringify report)
+    (expectTextContainsAll
+      ["batch aborted", "body boundary proof"]
+      (detailOf "panics" report)),
+  labelFail
+    (stringify report)
+    (expectTextContainsAll ["counterexample: n = 0"] (detailOf "fails" report)),
+  labelFail
+    (stringify report)
+    (expectEqual "20 tests passed" (detailOf "passes" report)),
+]
+
+test "a panicking prop first in the file reports error and the others keep their verdicts" = withFixture
+  (unlines [panicLaw, passLaw, falseLaw])
+  (target =>
+    expectIsolated
+      [
+        "eval|panics|error|runtime|91|20",
+        "eval|passes|pass||91|20",
+        "eval|fails|fail|law-false|91|20",
+      ]
+      (runEvalReport target))
+
+test "a panicking prop in the middle of the file reports error and the others keep their verdicts" = withFixture
+  (unlines [passLaw, panicLaw, falseLaw])
+  (target =>
+    expectIsolated
+      [
+        "eval|passes|pass||91|20",
+        "eval|panics|error|runtime|91|20",
+        "eval|fails|fail|law-false|91|20",
+      ]
+      (runEvalReport target))
+
+test "a panicking prop last in the file reports error and the others keep their verdicts" = withFixture
+  (unlines [passLaw, falseLaw, panicLaw])
+  (target =>
+    expectIsolated
+      [
+        "eval|passes|pass||91|20",
+        "eval|fails|fail|law-false|91|20",
+        "eval|panics|error|runtime|91|20",
+      ]
+      (runEvalReport target))
+
+boomGenSource : String
+boomGenSource = unlines [
+  "data Boom = Boom Int",
+  "impl Arbitrary Boom where",
+  "  arbitrary () = panic \"generator boundary proof\"",
+  "  shrink _ = []",
+  passLaw,
+  "prop \"generator panic\" (value : Boom) = True",
+  falseLaw,
+]
+
+boomShrinkSource : String
+boomShrinkSource = unlines [
+  "data Boom = Boom Int",
+  "impl Arbitrary Boom where",
+  "  arbitrary () = Boom 1",
+  "  shrink _ = panic \"shrink boundary proof\"",
+  passLaw,
+  "prop \"shrink panic\" (value : Boom) = False",
+  falseLaw,
+]
+
+expectNeighbours : String -> String -> Result String (Int, Json) -> Expectation
+expectNeighbours _ _ (Err message) = fail message
+expectNeighbours name proof (Ok (code, report)) = expectAll [
+  labelFail (stringify report) (expectEqual 1 code),
+  labelFail
+    (stringify report)
+    (expectEqual
+      [
+        "eval|passes|pass||91|20",
+        "eval|\{name}|error|runtime|91|20",
+        "eval|fails|fail|law-false|91|20",
+      ]
+      (map rowShape (propertyRows report))),
+  labelFail
+    (stringify report)
+    (expectTextContainsAll [proof] (detailOf name report)),
+  labelFail
+    (stringify report)
+    (expectTextContainsAll ["counterexample: n = 0"] (detailOf "fails" report)),
+]
+
+test "a panicking generator in the middle of the file leaves its neighbours' verdicts" = withFixture
+  boomGenSource
+  (target =>
+    expectNeighbours
+      "generator panic"
+      "generator boundary proof"
+      (runEvalReport target))
+
+test "a panicking shrinker in the middle of the file leaves its neighbours' verdicts" = withFixture
+  boomShrinkSource
+  (target =>
+    expectNeighbours
+      "shrink panic"
+      "shrink boundary proof"
+      (runEvalReport target))
+
+-- A stand-in for the compiler CLI that records each spawn in `spawns.txt`
+-- beside the target and runs the real one, under [assignments].
+withSpawnCounter : String ->
+  String ->
+  (String -> List String -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+withSpawnCounter assignments source inspect = withFixture source (target =>
+  let dir = stringSlice 0 (stringLength target - 9) target
+  let wrapper = "\{dir}/counting_medaka"
+  let script =
+    "#!/bin/sh\necho spawn >> '\{dir}/spawns.txt'\n\{assignments}exec '\{medakaBin ()}' \"$@\"\n"
+  match writeFile wrapper script
+    Err message => fail message
+    Ok _ => match boundedVerbSeconds 20 "chmod" ["+x", wrapper]
+      Err message => fail message
+      Ok _ => inspect target ["MEDAKA=\{wrapper}"])
+
+spawnCount : String -> <IO> Int
+spawnCount target =
+  let dir = stringSlice 0 (stringLength target - 9) target
+  match readFile "\{dir}/spawns.txt"
+    Ok text => count (== "spawn") (lines text)
+    Err _ => 0
+
+test "one panic spawns one more child for the laws behind it" = withSpawnCounter
+  ""
+  (unlines [passLaw, panicLaw, falseLaw])
+  (target env => expectAll [
+    expectIsolated
+      [
+        "eval|passes|pass||91|20",
+        "eval|panics|error|runtime|91|20",
+        "eval|fails|fail|law-false|91|20",
+      ]
+      (runEvalReportWith env target),
+    expectEqual 2 (spawnCount target),
+  ])
+
+test "a panic in the last law spawns no further child" = withSpawnCounter
+  ""
+  (unlines [passLaw, falseLaw, panicLaw])
+  (target env => expectAll [
+    expectIsolated
+      [
+        "eval|passes|pass||91|20",
+        "eval|fails|fail|law-false|91|20",
+        "eval|panics|error|runtime|91|20",
+      ]
+      (runEvalReportWith env target),
+    expectEqual 1 (spawnCount target),
+  ])
+
+test "a child that dies before preparing errors every request once and is not run again" = withSpawnCounter
+  "MEDAKA_ROOT=/nonexistent-stdlib-root "
+  (unlines [passLaw, panicLaw, falseLaw])
+  (target env => match runEvalReportWith env target
+    Err message => fail message
+    Ok (code, report) => expectAll [
+      labelFail (stringify report) (expectEqual 1 code),
+      labelFail
+        (stringify report)
+        (expectEqual
+          [
+            "eval|passes|error|runtime|91|20",
+            "eval|panics|error|runtime|91|20",
+            "eval|fails|error|runtime|91|20",
+          ]
+          (map rowShape (propertyRows report))),
+      labelFail
+        (stringify report)
+        (expectTextContainsAll
+          ["batch aborted", "could not read the prelude"]
+          (detailOf "fails" report)),
+      expectEqual 1 (spawnCount target),
+    ])
+
+test "output a law prints between rows does not disturb a batch that exits 0" = withFixture
+  (unlines [
+    "prop \"first\" (n : Int) = n == n",
+    "prop \"chatty\" (n : Int) =",
+    "  let _ = putStrLn \"between rows\"",
+    "  n == n",
+    "prop \"last\" (n : Int) = n == n",
+  ])
+  (target => match runEvalReport target
+    Err message => fail message
+    Ok (code, report) => expectAll [
+      labelFail (stringify report) (expectEqual 0 code),
+      labelFail
+        (stringify report)
+        (expectEqual
+          [
+            "eval|first|pass||91|20",
+            "eval|chatty|pass||91|20",
+            "eval|last|pass||91|20",
+          ]
+          (map rowShape (propertyRows report))),
+    ])
+
+-- # Decoding what an aborted child printed
+
+prefixWire : String -> String
+prefixWire tag = "\{noncedPrefix "@@__mdk_eval_props__@@" "nonce"}\{tag}\n"
+
+twoRequests : List PropRequest
+twoRequests = [PropRequest "law" 7 3, PropRequest "other" 7 3]
+
+otherRow : String
+otherRow =
+  "{\"engine\":\"eval\",\"name\":\"other\",\"status\":\"pass\",\"failureKind\":null,\"detail\":\"\",\"seed\":7,\"cases\":3}"
+
+-- The second row, cut off mid-write.
+cutRow : String
+cutRow = "{\"engine\":\"eval\",\"name\":\"ot"
+
+resultName : PropResult -> String
+resultName (PropResult _ name _ _ _ _ _) = name
+
+finishedNames : Option (List PropResult) -> Option (List String)
+finishedNames = map (map resultName)
+
+firstRowWire : String
+firstRowWire = "\{prefixWire "prepared"}\{lawRowWire}\{prefixWire "gap"}"
+
+lawRowWire : String
+lawRowWire = "\{prefixWire "row-0"}\{runtimeRow}\n"
+
+test "the prefix decoder keeps the rows that finished and nothing else" = expectAll
+  [
+    expectEqual
+      (Some ["law"])
+      (finishedNames
+        (decodeEvalPropPrefix "nonce" twoRequests "\{firstRowWire}chatter\n")),
+    expectEqual
+      (Some [])
+      (finishedNames
+        (decodeEvalPropPrefix "nonce" twoRequests (prefixWire "prepared"))),
+    expectEqual
+      None
+      (finishedNames (decodeEvalPropPrefix "nonce" twoRequests "")),
+    expectEqual
+      None
+      (finishedNames
+        (decodeEvalPropPrefix
+          "nonce"
+          twoRequests
+          "\{lawRowWire}\{prefixWire "gap"}")),
+    expectEqual
+      (Some [])
+      (finishedNames
+        (decodeEvalPropPrefix
+          "nonce"
+          twoRequests
+          "\{prefixWire "prepared"}\{lawRowWire}")),
+    expectEqual
+      (Some ["law"])
+      (finishedNames
+        (decodeEvalPropPrefix
+          "nonce"
+          twoRequests
+          "\{firstRowWire}\{prefixWire "row-1"}\{cutRow}")),
+  ]
+
+test "the exact decoder reads past the marker and the gaps and still refuses a prefix" = expectAll
+  [
+    expectEqual
+      (Ok ["law", "other"])
+      (map
+        (map resultName)
+        (decodeEvalPropRows
+          "nonce"
+          twoRequests
+          "\{firstRowWire}chatter\n\{prefixWire "row-1"}\{otherRow}\n\{prefixWire "gap"}\{prefixWire "END"}")),
+    decodeRejects "an incomplete or malformed transcript" firstRowWire,
+  ]

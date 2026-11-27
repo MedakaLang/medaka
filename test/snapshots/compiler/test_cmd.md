@@ -1,5 +1,5 @@
 # META
-source_lines=5587
+source_lines=5637
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -184,6 +184,7 @@ import tools.prop_runner.{
   runAllPlannedPropRequestsResults,
   preparePlannedPropRequests,
   runPreparedPropRequestsResults,
+  streamPreparedPropRequests,
   PreparedPropRequest(..),
   PropHelper(..),
   PropResult(..),
@@ -203,8 +204,12 @@ import tools.prop_runner.{
 }
 import tools.prop_helpers.{PropHelpers(..), propHelpersForPlans}
 import tools.eval_props.{
+  emitEvalPropPrepared,
+  emitEvalPropRow,
   emitEvalPropRows,
+  emitEvalPropEnd,
   decodeEvalPropRows,
+  decodeEvalPropPrefix,
   propResultJson,
   propFailureKindJson,
   startEvalPropWorker,
@@ -302,7 +307,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split}
-import list.{take}
+import list.{take, drop}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -3577,11 +3582,14 @@ propsReportEngines (EngNative :: rest) stdlibDir runtimeM rawCoreM coreM rawM mo
       file
       index
 
--- The evaluator child is deliberately one process per target, not per property:
--- refs and memoized globals remain shared between every selected law and case.
--- Its executable must be the compiler CLI, not whichever native entry called
--- this shared library. The caller's concrete stdlib path identifies that CLI's
--- install root even when a frozen test entry runs with no MEDAKA_ROOT.
+-- The evaluator child runs every selected law of a batch in one process, so
+-- refs and memoized globals stay shared between them. A panic aborts the
+-- process: the rows it finished stand, the first request without one takes the
+-- abort detail, and the rest run in a fresh child with a fresh root
+-- environment. Its executable must be the compiler CLI, not whichever native
+-- entry called this shared library. The caller's concrete stdlib path
+-- identifies that CLI's install root even when a frozen test entry runs with no
+-- MEDAKA_ROOT.
 propWorkerCli : String -> <IO> String
 propWorkerCli stdlibDir = envOr "MEDAKA" (joinPath (dirOf stdlibDir) "medaka")
 
@@ -3606,17 +3614,34 @@ superviseEvalProps medaka target requests =
           else
             workerRuntimeRows requests (workerAbortDetail code stderr)
         Ok (nonce, transcript) =>
-          match decodeEvalPropRows nonce requests transcript
-            Ok rows =>
-              if code == 0 then
-                rows
-              else
-                workerRuntimeRows requests (workerAbortDetail code stderr)
-            Err message =>
-              if code == 0 then
-                workerProtocolRows requests message
-              else
-                workerRuntimeRows requests (workerAbortDetail code stderr)
+          if code == 0 then match decodeEvalPropRows nonce requests transcript
+            Ok rows => rows
+            Err message => workerProtocolRows requests message
+          else
+            abortedEvalProps
+              medaka
+              target
+              requests
+              (workerAbortDetail code stderr)
+              (decodeEvalPropPrefix nonce requests transcript)
+
+-- [finished] is what the aborted child printed before it died, None when it
+-- never prepared. The first request after the finished rows ran when the child
+-- died; the ones behind it never started and run again.
+abortedEvalProps : String ->
+  String ->
+  List PropRequest ->
+  String ->
+  Option (List PropResult) ->
+  <IO> List PropResult
+abortedEvalProps _ _ requests detail None = workerRuntimeRows requests detail
+abortedEvalProps medaka target requests detail (Some finished) =
+  match drop (length finished) requests
+    [] => workerRuntimeRows requests detail
+    culprit :: later =>
+      finished
+        ++ workerRuntimeRows [culprit] detail
+        ++ superviseEvalProps medaka target later
 
 workerAbortDetail : Int -> String -> String
 workerAbortDetail code stderr =
@@ -3714,39 +3739,42 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
     match prepared
       (Some message, _, _) => evalWorkerDie (gateFail exempt target message)
       (None, work, _) =>
-        let rows =
-          runEvalRequestRows
-            (forcePrepared runtimeSrc coreSrc work)
-            None
-            target
-            tsrc
-            userDecls
-            requests
-        emitEvalPropRows nonce rows
+        runEvalRequestRows
+          nonce
+          (forcePrepared runtimeSrc coreSrc work)
+          None
+          target
+          tsrc
+          userDecls
+          requests
+        emitEvalPropEnd nonce
   else
     -- No gate here: the parent refused an ill-typed target before spawning
     -- this worker (`driveAll`).
-    let rows =
-      let (pair, diags) =
-        prepareSingleDiags runtimeDecls coreDecls target roots userDecls
-      runEvalRequestRows pair (Some diags) target tsrc userDecls requests
-    emitEvalPropRows nonce rows
+    let (pair, diags) =
+      prepareSingleDiags runtimeDecls coreDecls target roots userDecls
+    runEvalRequestRows nonce pair (Some diags) target tsrc userDecls requests
+    emitEvalPropEnd nonce
 
 -- `held` is the diagnostics of the elaboration that built the pair, when that
 -- elaboration had the input a helper baseline needs (`helperElabDiags`); None
--- makes helper validation drive its own baseline.
-runEvalRequestRows : TestPair ->
+-- makes helper validation drive its own baseline. Every row reaches stdout
+-- through [nonce]'s framing, one at a time as it is known.
+runEvalRequestRows : String ->
+  TestPair ->
   Option (List (String, TcDiag)) ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
-  <IO> List PropResult
-runEvalRequestRows (TestPairErr message) _ _ _ _ requests =
-  workerRuntimeRows
-    requests
-    "interpreter property worker could not prepare properties: \{message}"
-runEvalRequestRows (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
+  <IO> Unit
+runEvalRequestRows nonce (TestPairErr message) _ _ _ _ requests =
+  emitEvalPropRows
+    nonce
+    (workerRuntimeRows
+      requests
+      "interpreter property worker could not prepare properties: \{message}")
+runEvalRequestRows nonce (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
   let root = rootPlanModuleId rawM target
   let modules = planModules rawCoreM coreM rawM modsM
   match (planPropRequestsTimed
@@ -3754,15 +3782,19 @@ runEvalRequestRows (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held tar
     modules
     requests
     (elaboratedRootProps modsM userDecls))
-    Err err => preparedResults (map (preparedPlanError "eval" err) requests)
+    Err err =>
+      emitEvalPropRows
+        nonce
+        (preparedResults (map (preparedPlanError "eval" err) requests))
     Ok (planEnv, rows) =>
       match customPlansReachable planEnv (preparedPlans rows)
-        [] => runEvalPreparedRows planEnv [] rows tsrc coreM modsM factsM
+        [] => runEvalPreparedRows nonce planEnv [] rows tsrc coreM modsM factsM
         _ =>
           let baseline = match held
             Some diags => diags
             None => helperElabDiags runtimeM rawCoreM rawM
           runValidatedEvalRequests
+            nonce
             (validateHelperPlans
               planEnv
               baseline
@@ -3775,21 +3807,24 @@ runEvalRequestRows (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held tar
             userDecls
             requests
 
-runValidatedEvalRequests : HelperValidation ->
+runValidatedEvalRequests : String ->
+  HelperValidation ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
-  <IO> List PropResult
-runValidatedEvalRequests (HelperValidation pair helpers rejected protocol) target tsrc userDecls requests =
+  <IO> Unit
+runValidatedEvalRequests nonce (HelperValidation pair helpers rejected protocol) target tsrc userDecls requests =
   match protocol
     Some message =>
-      runEvalProtocolRequests pair message target tsrc userDecls requests
+      runEvalProtocolRequests nonce pair message target tsrc userDecls requests
     None => match pair
       TestPairErr message =>
-        workerRuntimeRows
-          requests
-          "interpreter property helpers could not prepare: \{message}"
+        emitEvalPropRows
+          nonce
+          (workerRuntimeRows
+            requests
+            "interpreter property helpers could not prepare: \{message}")
       TestPair _runtimeM rawCoreM coreM rawM modsM factsM =>
         let root = rootPlanModuleId rawM target
         let modules = planModules rawCoreM coreM rawM modsM
@@ -3799,9 +3834,12 @@ runValidatedEvalRequests (HelperValidation pair helpers rejected protocol) targe
           requests
           (elaboratedRootProps modsM userDecls))
           Err err =>
-            preparedResults (map (preparedPlanError "eval" err) requests)
+            emitEvalPropRows
+              nonce
+              (preparedResults (map (preparedPlanError "eval" err) requests))
           Ok (planEnv, rows) =>
             runEvalPreparedRows
+              nonce
               planEnv
               helpers
               (rejectPreparedHelpers planEnv "eval" rejected rows)
@@ -3810,18 +3848,21 @@ runValidatedEvalRequests (HelperValidation pair helpers rejected protocol) targe
               modsM
               factsM
 
-runEvalProtocolRequests : TestPair ->
+runEvalProtocolRequests : String ->
+  TestPair ->
   String ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
-  <IO> List PropResult
-runEvalProtocolRequests (TestPairErr message) _ _ _ _ requests =
-  workerRuntimeRows
-    requests
-    "interpreter property helpers could not prepare: \{message}"
-runEvalProtocolRequests (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) message target tsrc userDecls requests =
+  <IO> Unit
+runEvalProtocolRequests nonce (TestPairErr message) _ _ _ _ requests =
+  emitEvalPropRows
+    nonce
+    (workerRuntimeRows
+      requests
+      "interpreter property helpers could not prepare: \{message}")
+runEvalProtocolRequests nonce (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) message target tsrc userDecls requests =
   let root = rootPlanModuleId rawM target
   let modules = planModules rawCoreM coreM rawM modsM
   match (planPropRequestsTimed
@@ -3829,9 +3870,13 @@ runEvalProtocolRequests (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) me
     modules
     requests
     (elaboratedRootProps modsM userDecls))
-    Err err => preparedResults (map (preparedPlanError "eval" err) requests)
+    Err err =>
+      emitEvalPropRows
+        nonce
+        (preparedResults (map (preparedPlanError "eval" err) requests))
     Ok (planEnv, rows) =>
       runEvalPreparedRows
+        nonce
         planEnv
         []
         (rejectPreparedProtocolCustom planEnv "eval" message rows)
@@ -3840,26 +3885,31 @@ runEvalProtocolRequests (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) me
         modsM
         factsM
 
-runEvalPreparedRows : PlanEnv ->
+-- The marker goes out once the root environment exists and before the first
+-- law runs; each row follows as its law finishes.
+runEvalPreparedRows : String ->
+  PlanEnv ->
   List PropHelper ->
   List PreparedPropRequest ->
   String ->
   List Decl ->
   List (String, List Decl) ->
   ProgramFacts ->
-  <IO> List PropResult
-runEvalPreparedRows env helpers rows tsrc coreM modsM factsM = withRootEvalEnv
+  <IO> Unit
+runEvalPreparedRows nonce env helpers rows tsrc coreM modsM factsM = withRootEvalEnv
   factsM
   coreM
   modsM
   (evalEnv =>
-    runPreparedPropRequestsResults
+    emitEvalPropPrepared nonce
+    streamPreparedPropRequests
       env
       helpers
       rows
       (propLineTests tsrc)
       evalEnv
-      (coreM ++ flatMap snd modsM))
+      (coreM ++ flatMap snd modsM)
+      (emitEvalPropRow nonce))
 
 -- [consume] over the root environment of [coreM] and [modsM], inside the bracket
 -- of [facts], the facts of the elaboration that produced them.
@@ -5616,9 +5666,9 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "runMergedNativeArms" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "CustomPlan" true) (mem "GenPlan" false) (mem "PlanEnv" false) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "customPlansReachable" false) (mem "planErrorText" false))))
-(DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false) (mem "runAllPlannedPropRequestsResults" false) (mem "preparePlannedPropRequests" false) (mem "runPreparedPropRequestsResults" false) (mem "PreparedPropRequest" true) (mem "PropHelper" true) (mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" true) (mem "filterProps" false) (mem "filterPropsByName" false) (mem "propResultName" false) (mem "propResultPassed" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false) (mem "propResultFailureKind" false) (mem "propSeedValue" false))))
+(DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false) (mem "runAllPlannedPropRequestsResults" false) (mem "preparePlannedPropRequests" false) (mem "runPreparedPropRequestsResults" false) (mem "streamPreparedPropRequests" false) (mem "PreparedPropRequest" true) (mem "PropHelper" true) (mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" true) (mem "filterProps" false) (mem "filterPropsByName" false) (mem "propResultName" false) (mem "propResultPassed" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false) (mem "propResultFailureKind" false) (mem "propSeedValue" false))))
 (DUse false (UseGroup ("tools" "prop_helpers") ((mem "PropHelpers" true) (mem "propHelpersForPlans" false))))
-(DUse false (UseGroup ("tools" "eval_props") ((mem "emitEvalPropRows" false) (mem "decodeEvalPropRows" false) (mem "propResultJson" false) (mem "propFailureKindJson" false) (mem "startEvalPropWorker" false) (mem "takeEvalPropBootstrap" false))))
+(DUse false (UseGroup ("tools" "eval_props") ((mem "emitEvalPropPrepared" false) (mem "emitEvalPropRow" false) (mem "emitEvalPropRows" false) (mem "emitEvalPropEnd" false) (mem "decodeEvalPropRows" false) (mem "decodeEvalPropPrefix" false) (mem "propResultJson" false) (mem "propFailureKindJson" false) (mem "startEvalPropWorker" false) (mem "takeEvalPropBootstrap" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "firstNonEmptyLine" false) (mem "testSeedRef" false) (mem "seedEnvArgs" false) (mem "runUnderSeed" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "PinIndex" false) (mem "PinKind" true) (mem "TestExpectedFailure" true) (mem "TestPin" false) (mem "buildPinIndex" false) (mem "pinFromIndex" false) (mem "validatePinNames" false))))
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
@@ -5633,7 +5683,7 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "replaceAll" false) (mem "trimAscii" false) (mem "split" false))))
-(DUse false (UseGroup ("list") ((mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
@@ -5990,7 +6040,10 @@ testFilesReport _ _ acc = acc
 (DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (ELit (LString "medaka")))))
 (DTypeSig false "superviseEvalProps" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))
 (DFunDef false "superviseEvalProps" (PWild PWild (PList)) (EListLit))
-(DFunDef false "superviseEvalProps" ((PVar "medaka") (PVar "target") (PVar "requests")) (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EListLit (ELit (LString "test")) (ELit (LString "--props-worker"))) (EApp (EApp (EVar "workerPositionals") (EVar "target")) (EVar "requests")))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EBinOp "++" (EListLit (EVar "medaka")) (EVar "argv"))) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter property worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "workerErr"))) () (EBlock (DoLet false false (PVar "stderr") (EApp (EVar "forwardStageLines") (EVar "workerErr"))) (DoExpr (EMatch (EApp (EVar "takeEvalPropBootstrap") (EVar "stdout")) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr"))))) (arm (PCon "Ok" (PTuple (PVar "nonce") (PVar "transcript"))) () (EMatch (EApp (EApp (EApp (EVar "decodeEvalPropRows") (EVar "nonce")) (EVar "requests")) (EVar "transcript")) (arm (PCon "Ok" (PVar "rows")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EVar "rows") (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr"))))) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr")))))))))))))))
+(DFunDef false "superviseEvalProps" ((PVar "medaka") (PVar "target") (PVar "requests")) (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EListLit (ELit (LString "test")) (ELit (LString "--props-worker"))) (EApp (EApp (EVar "workerPositionals") (EVar "target")) (EVar "requests")))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EBinOp "++" (EListLit (EVar "medaka")) (EVar "argv"))) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter property worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "workerErr"))) () (EBlock (DoLet false false (PVar "stderr") (EApp (EVar "forwardStageLines") (EVar "workerErr"))) (DoExpr (EMatch (EApp (EVar "takeEvalPropBootstrap") (EVar "stdout")) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr"))))) (arm (PCon "Ok" (PTuple (PVar "nonce") (PVar "transcript"))) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EMatch (EApp (EApp (EApp (EVar "decodeEvalPropRows") (EVar "nonce")) (EVar "requests")) (EVar "transcript")) (arm (PCon "Ok" (PVar "rows")) () (EVar "rows")) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")))) (EApp (EApp (EApp (EApp (EApp (EVar "abortedEvalProps") (EVar "medaka")) (EVar "target")) (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr"))) (EApp (EApp (EApp (EVar "decodeEvalPropPrefix") (EVar "nonce")) (EVar "requests")) (EVar "transcript")))))))))))))
+(DTypeSig false "abortedEvalProps" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropResult"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
+(DFunDef false "abortedEvalProps" (PWild PWild (PVar "requests") (PVar "detail") (PCon "None")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EVar "detail")))
+(DFunDef false "abortedEvalProps" ((PVar "medaka") (PVar "target") (PVar "requests") (PVar "detail") (PCon "Some" (PVar "finished"))) (EMatch (EApp (EApp (EVar "drop") (EApp (EVar "length") (EVar "finished"))) (EVar "requests")) (arm (PList) () (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EVar "detail"))) (arm (PCons (PVar "culprit") (PVar "later")) () (EBinOp "++" (EBinOp "++" (EVar "finished") (EApp (EApp (EVar "workerRuntimeRows") (EListLit (EVar "culprit"))) (EVar "detail"))) (EApp (EApp (EApp (EVar "superviseEvalProps") (EVar "medaka")) (EVar "target")) (EVar "later"))))))
 (DTypeSig false "workerAbortDetail" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "workerAbortDetail" ((PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "firstNonEmptyLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property worker batch aborted (exit ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " — ")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ""))))))))
 (DTypeSig false "workerPositionals" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -6009,17 +6062,17 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --props-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))
 (DTypeSig false "runEvalPropsWorkerSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "runEvalPropsWorkerSource" ((PVar "target") (PVar "nonce") (PVar "requests") (PVar "prelude") (PVar "tsrc") (PVar "userDecls")) (EBlock (DoLet false false (PVar "runtimeSrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "prelude"))) (DoLet false false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (DoLet false false (PVar "roots") (EBinOp "++" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target"))) (EListLit (EVar "stdlibDir")))) (DoLet false false (PVar "exempt") (EApp (EApp (EApp (EVar "typecheckExempt") (EVar "target")) (EVar "userDecls")) (EVar "tsrc"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EVar "userDecls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "multiRequestOf") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "target")) (EVar "roots")) (EVar "exempt")))) (DoExpr (EMatch (EVar "prepared") (arm (PTuple (PCon "Some" (PVar "message")) PWild PWild) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EApp (EVar "gateFail") (EVar "exempt")) (EVar "target")) (EVar "message")))) (arm (PTuple (PCon "None") (PVar "work") PWild) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EApp (EApp (EApp (EVar "forcePrepared") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "work"))) (EVar "None")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (DoExpr (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EVar "rows")))))))) (EBlock (DoLet false false (PVar "rows") (EBlock (DoLet false false (PTuple (PVar "pair") (PVar "diags")) (EApp (EApp (EApp (EApp (EApp (EVar "prepareSingleDiags") (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "target")) (EVar "roots")) (EVar "userDecls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "pair")) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))))) (DoExpr (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EVar "rows"))))))))
-(DTypeSig false "runEvalRequestRows" (TyFun (TyCon "TestPair") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runEvalRequestRows" ((PCon "TestPairErr" (PVar "message")) PWild PWild PWild PWild (PVar "requests")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property worker could not prepare properties: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))
-(DFunDef false "runEvalRequestRows" ((PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "held") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests")))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EApp (EVar "preparedPlans") (EVar "rows"))) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "planEnv")) (EListLit)) (EVar "rows")) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM"))) (arm PWild () (EBlock (DoLet false false (PVar "baseline") (EMatch (EVar "held") (arm (PCon "Some" (PVar "diags")) () (EVar "diags")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "helperElabDiags") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedEvalRequests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "baseline")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EApp (EVar "preparedPlans") (EVar "rows")))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests")))))))))))
-(DTypeSig false "runValidatedEvalRequests" (TyFun (TyCon "HelperValidation") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "runValidatedEvalRequests" ((PCon "HelperValidation" (PVar "pair") (PVar "helpers") (PVar "rejected") (PVar "protocol")) (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EMatch (EVar "protocol") (arm (PCon "Some" (PVar "message")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalProtocolRequests") (EVar "pair")) (EVar "message")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (arm (PCon "None") () (EMatch (EVar "pair") (arm (PCon "TestPairErr" (PVar "message")) () (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property helpers could not prepare: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests")))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "planEnv")) (EVar "helpers")) (EApp (EApp (EApp (EApp (EVar "rejectPreparedHelpers") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "rejected")) (EVar "rows"))) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM")))))))))))
-(DTypeSig false "runEvalProtocolRequests" (TyFun (TyCon "TestPair") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runEvalProtocolRequests" ((PCon "TestPairErr" (PVar "message")) PWild PWild PWild PWild (PVar "requests")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property helpers could not prepare: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))
-(DFunDef false "runEvalProtocolRequests" ((PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "message") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests")))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "planEnv")) (EListLit)) (EApp (EApp (EApp (EApp (EVar "rejectPreparedProtocolCustom") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "message")) (EVar "rows"))) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM")))))))
-(DTypeSig false "runEvalPreparedRows" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))
-(DFunDef false "runEvalPreparedRows" ((PVar "env") (PVar "helpers") (PVar "rows") (PVar "tsrc") (PVar "coreM") (PVar "modsM") (PVar "factsM")) (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modsM")))))))
+(DFunDef false "runEvalPropsWorkerSource" ((PVar "target") (PVar "nonce") (PVar "requests") (PVar "prelude") (PVar "tsrc") (PVar "userDecls")) (EBlock (DoLet false false (PVar "runtimeSrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "prelude"))) (DoLet false false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (DoLet false false (PVar "roots") (EBinOp "++" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target"))) (EListLit (EVar "stdlibDir")))) (DoLet false false (PVar "exempt") (EApp (EApp (EApp (EVar "typecheckExempt") (EVar "target")) (EVar "userDecls")) (EVar "tsrc"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EVar "userDecls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "multiRequestOf") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "target")) (EVar "roots")) (EVar "exempt")))) (DoExpr (EMatch (EVar "prepared") (arm (PTuple (PCon "Some" (PVar "message")) PWild PWild) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EApp (EVar "gateFail") (EVar "exempt")) (EVar "target")) (EVar "message")))) (arm (PTuple (PCon "None") (PVar "work") PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EApp (EApp (EVar "forcePrepared") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "work"))) (EVar "None")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "pair") (PVar "diags")) (EApp (EApp (EApp (EApp (EApp (EVar "prepareSingleDiags") (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "target")) (EVar "roots")) (EVar "userDecls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EVar "pair")) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce"))))))))
+(DTypeSig false "runEvalRequestRows" (TyFun (TyCon "String") (TyFun (TyCon "TestPair") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))))))
+(DFunDef false "runEvalRequestRows" ((PVar "nonce") (PCon "TestPairErr" (PVar "message")) PWild PWild PWild PWild (PVar "requests")) (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property worker could not prepare properties: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))))
+(DFunDef false "runEvalRequestRows" ((PVar "nonce") (PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "held") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests"))))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EApp (EVar "preparedPlans") (EVar "rows"))) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EListLit)) (EVar "rows")) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM"))) (arm PWild () (EBlock (DoLet false false (PVar "baseline") (EMatch (EVar "held") (arm (PCon "Some" (PVar "diags")) () (EVar "diags")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "helperElabDiags") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedEvalRequests") (EVar "nonce")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "baseline")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EApp (EVar "preparedPlans") (EVar "rows")))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests")))))))))))
+(DTypeSig false "runValidatedEvalRequests" (TyFun (TyCon "String") (TyFun (TyCon "HelperValidation") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit")))))))))
+(DFunDef false "runValidatedEvalRequests" ((PVar "nonce") (PCon "HelperValidation" (PVar "pair") (PVar "helpers") (PVar "rejected") (PVar "protocol")) (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EMatch (EVar "protocol") (arm (PCon "Some" (PVar "message")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalProtocolRequests") (EVar "nonce")) (EVar "pair")) (EVar "message")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (arm (PCon "None") () (EMatch (EVar "pair") (arm (PCon "TestPairErr" (PVar "message")) () (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property helpers could not prepare: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))) (arm (PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests"))))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EVar "helpers")) (EApp (EApp (EApp (EApp (EVar "rejectPreparedHelpers") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "rejected")) (EVar "rows"))) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM")))))))))))
+(DTypeSig false "runEvalProtocolRequests" (TyFun (TyCon "String") (TyFun (TyCon "TestPair") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))))))
+(DFunDef false "runEvalProtocolRequests" ((PVar "nonce") (PCon "TestPairErr" (PVar "message")) PWild PWild PWild PWild (PVar "requests")) (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property helpers could not prepare: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))))
+(DFunDef false "runEvalProtocolRequests" ((PVar "nonce") (PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "message") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests"))))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EListLit)) (EApp (EApp (EApp (EApp (EVar "rejectPreparedProtocolCustom") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "message")) (EVar "rows"))) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM")))))))
+(DTypeSig false "runEvalPreparedRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyEffect ("IO") None (TyCon "Unit")))))))))))
+(DFunDef false "runEvalPreparedRows" ((PVar "nonce") (PVar "env") (PVar "helpers") (PVar "rows") (PVar "tsrc") (PVar "coreM") (PVar "modsM") (PVar "factsM")) (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EBlock (DoExpr (EApp (EVar "emitEvalPropPrepared") (EVar "nonce"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "streamPreparedPropRequests") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modsM")))) (EApp (EVar "emitEvalPropRow") (EVar "nonce"))))))))
 (DTypeSig false "withRootEvalEnv" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyRow ("IO") None))) (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a")))))))
 (DFunDef false "withRootEvalEnv" ((PVar "facts") (PVar "coreM") (PVar "modsM") (PVar "consume")) (EApp (EVar "consume") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEvalEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EVar "coreM")) (EVar "modsM"))))
 (DTypeSig false "propsReportEnginesPlain" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))))))
@@ -6356,9 +6409,9 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("tools" "native_props") ((mem "runNativePlannedPropRequests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "NativePropLeaf" false) (mem "runMergedNativeArms" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "CustomPlan" true) (mem "GenPlan" false) (mem "PlanEnv" false) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "customPlansReachable" false) (mem "planErrorText" false))))
-(DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false) (mem "runAllPlannedPropRequestsResults" false) (mem "preparePlannedPropRequests" false) (mem "runPreparedPropRequestsResults" false) (mem "PreparedPropRequest" true) (mem "PropHelper" true) (mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" true) (mem "filterProps" false) (mem "filterPropsByName" false) (mem "propResultName" false) (mem "propResultPassed" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false) (mem "propResultFailureKind" false) (mem "propSeedValue" false))))
+(DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false) (mem "runAllPlannedPropRequestsResults" false) (mem "preparePlannedPropRequests" false) (mem "runPreparedPropRequestsResults" false) (mem "streamPreparedPropRequests" false) (mem "PreparedPropRequest" true) (mem "PropHelper" true) (mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" true) (mem "filterProps" false) (mem "filterPropsByName" false) (mem "propResultName" false) (mem "propResultPassed" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false) (mem "propResultFailureKind" false) (mem "propSeedValue" false))))
 (DUse false (UseGroup ("tools" "prop_helpers") ((mem "PropHelpers" true) (mem "propHelpersForPlans" false))))
-(DUse false (UseGroup ("tools" "eval_props") ((mem "emitEvalPropRows" false) (mem "decodeEvalPropRows" false) (mem "propResultJson" false) (mem "propFailureKindJson" false) (mem "startEvalPropWorker" false) (mem "takeEvalPropBootstrap" false))))
+(DUse false (UseGroup ("tools" "eval_props") ((mem "emitEvalPropPrepared" false) (mem "emitEvalPropRow" false) (mem "emitEvalPropRows" false) (mem "emitEvalPropEnd" false) (mem "decodeEvalPropRows" false) (mem "decodeEvalPropPrefix" false) (mem "propResultJson" false) (mem "propFailureKindJson" false) (mem "startEvalPropWorker" false) (mem "takeEvalPropBootstrap" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "firstNonEmptyLine" false) (mem "testSeedRef" false) (mem "seedEnvArgs" false) (mem "runUnderSeed" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "PinIndex" false) (mem "PinKind" true) (mem "TestExpectedFailure" true) (mem "TestPin" false) (mem "buildPinIndex" false) (mem "pinFromIndex" false) (mem "validatePinNames" false))))
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
@@ -6373,7 +6426,7 @@ testFilesReport _ _ acc = acc
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "replaceAll" false) (mem "trimAscii" false) (mem "split" false))))
-(DUse false (UseGroup ("list") ((mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "tcDiagGoalKey" false))))
@@ -6730,7 +6783,10 @@ testFilesReport _ _ acc = acc
 (DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (ELit (LString "medaka")))))
 (DTypeSig false "superviseEvalProps" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))
 (DFunDef false "superviseEvalProps" (PWild PWild (PList)) (EListLit))
-(DFunDef false "superviseEvalProps" ((PVar "medaka") (PVar "target") (PVar "requests")) (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EListLit (ELit (LString "test")) (ELit (LString "--props-worker"))) (EApp (EApp (EVar "workerPositionals") (EVar "target")) (EVar "requests")))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EBinOp "++" (EListLit (EVar "medaka")) (EVar "argv"))) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter property worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "workerErr"))) () (EBlock (DoLet false false (PVar "stderr") (EApp (EVar "forwardStageLines") (EVar "workerErr"))) (DoExpr (EMatch (EApp (EVar "takeEvalPropBootstrap") (EVar "stdout")) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr"))))) (arm (PCon "Ok" (PTuple (PVar "nonce") (PVar "transcript"))) () (EMatch (EApp (EApp (EApp (EVar "decodeEvalPropRows") (EVar "nonce")) (EVar "requests")) (EVar "transcript")) (arm (PCon "Ok" (PVar "rows")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EVar "rows") (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr"))))) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr")))))))))))))))
+(DFunDef false "superviseEvalProps" ((PVar "medaka") (PVar "target") (PVar "requests")) (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EListLit (ELit (LString "test")) (ELit (LString "--props-worker"))) (EApp (EApp (EVar "workerPositionals") (EVar "target")) (EVar "requests")))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EBinOp "++" (EListLit (EVar "medaka")) (EVar "argv"))) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter property worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "workerErr"))) () (EBlock (DoLet false false (PVar "stderr") (EApp (EVar "forwardStageLines") (EVar "workerErr"))) (DoExpr (EMatch (EApp (EVar "takeEvalPropBootstrap") (EVar "stdout")) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr"))))) (arm (PCon "Ok" (PTuple (PVar "nonce") (PVar "transcript"))) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EMatch (EApp (EApp (EApp (EVar "decodeEvalPropRows") (EVar "nonce")) (EVar "requests")) (EVar "transcript")) (arm (PCon "Ok" (PVar "rows")) () (EVar "rows")) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")))) (EApp (EApp (EApp (EApp (EApp (EVar "abortedEvalProps") (EVar "medaka")) (EVar "target")) (EVar "requests")) (EApp (EApp (EVar "workerAbortDetail") (EVar "code")) (EVar "stderr"))) (EApp (EApp (EApp (EVar "decodeEvalPropPrefix") (EVar "nonce")) (EVar "requests")) (EVar "transcript")))))))))))))
+(DTypeSig false "abortedEvalProps" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropResult"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
+(DFunDef false "abortedEvalProps" (PWild PWild (PVar "requests") (PVar "detail") (PCon "None")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EVar "detail")))
+(DFunDef false "abortedEvalProps" ((PVar "medaka") (PVar "target") (PVar "requests") (PVar "detail") (PCon "Some" (PVar "finished"))) (EMatch (EApp (EApp (EVar "drop") (EApp (EMethodRef "length") (EVar "finished"))) (EVar "requests")) (arm (PList) () (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EVar "detail"))) (arm (PCons (PVar "culprit") (PVar "later")) () (EBinOp "++" (EBinOp "++" (EVar "finished") (EApp (EApp (EVar "workerRuntimeRows") (EListLit (EVar "culprit"))) (EVar "detail"))) (EApp (EApp (EApp (EVar "superviseEvalProps") (EVar "medaka")) (EVar "target")) (EVar "later"))))))
 (DTypeSig false "workerAbortDetail" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "workerAbortDetail" ((PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "firstNonEmptyLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property worker batch aborted (exit ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " — ")) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ""))))))))
 (DTypeSig false "workerPositionals" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -6749,17 +6805,17 @@ testFilesReport _ _ acc = acc
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --props-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))
 (DTypeSig false "runEvalPropsWorkerSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "runEvalPropsWorkerSource" ((PVar "target") (PVar "nonce") (PVar "requests") (PVar "prelude") (PVar "tsrc") (PVar "userDecls")) (EBlock (DoLet false false (PVar "runtimeSrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "prelude"))) (DoLet false false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (DoLet false false (PVar "roots") (EBinOp "++" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target"))) (EListLit (EVar "stdlibDir")))) (DoLet false false (PVar "exempt") (EApp (EApp (EApp (EVar "typecheckExempt") (EVar "target")) (EVar "userDecls")) (EVar "tsrc"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EVar "userDecls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "multiRequestOf") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "target")) (EVar "roots")) (EVar "exempt")))) (DoExpr (EMatch (EVar "prepared") (arm (PTuple (PCon "Some" (PVar "message")) PWild PWild) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EApp (EVar "gateFail") (EVar "exempt")) (EVar "target")) (EVar "message")))) (arm (PTuple (PCon "None") (PVar "work") PWild) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EApp (EApp (EApp (EVar "forcePrepared") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "work"))) (EVar "None")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (DoExpr (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EVar "rows")))))))) (EBlock (DoLet false false (PVar "rows") (EBlock (DoLet false false (PTuple (PVar "pair") (PVar "diags")) (EApp (EApp (EApp (EApp (EApp (EVar "prepareSingleDiags") (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "target")) (EVar "roots")) (EVar "userDecls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "pair")) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))))) (DoExpr (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EVar "rows"))))))))
-(DTypeSig false "runEvalRequestRows" (TyFun (TyCon "TestPair") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runEvalRequestRows" ((PCon "TestPairErr" (PVar "message")) PWild PWild PWild PWild (PVar "requests")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property worker could not prepare properties: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))
-(DFunDef false "runEvalRequestRows" ((PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "held") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests")))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EApp (EVar "preparedPlans") (EVar "rows"))) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "planEnv")) (EListLit)) (EVar "rows")) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM"))) (arm PWild () (EBlock (DoLet false false (PVar "baseline") (EMatch (EVar "held") (arm (PCon "Some" (PVar "diags")) () (EVar "diags")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "helperElabDiags") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedEvalRequests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "baseline")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EApp (EVar "preparedPlans") (EVar "rows")))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests")))))))))))
-(DTypeSig false "runValidatedEvalRequests" (TyFun (TyCon "HelperValidation") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "runValidatedEvalRequests" ((PCon "HelperValidation" (PVar "pair") (PVar "helpers") (PVar "rejected") (PVar "protocol")) (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EMatch (EVar "protocol") (arm (PCon "Some" (PVar "message")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalProtocolRequests") (EVar "pair")) (EVar "message")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (arm (PCon "None") () (EMatch (EVar "pair") (arm (PCon "TestPairErr" (PVar "message")) () (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property helpers could not prepare: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests")))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "planEnv")) (EVar "helpers")) (EApp (EApp (EApp (EApp (EVar "rejectPreparedHelpers") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "rejected")) (EVar "rows"))) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM")))))))))))
-(DTypeSig false "runEvalProtocolRequests" (TyFun (TyCon "TestPair") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runEvalProtocolRequests" ((PCon "TestPairErr" (PVar "message")) PWild PWild PWild PWild (PVar "requests")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property helpers could not prepare: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))
-(DFunDef false "runEvalProtocolRequests" ((PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "message") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests")))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "planEnv")) (EListLit)) (EApp (EApp (EApp (EApp (EVar "rejectPreparedProtocolCustom") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "message")) (EVar "rows"))) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM")))))))
-(DTypeSig false "runEvalPreparedRows" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))
-(DFunDef false "runEvalPreparedRows" ((PVar "env") (PVar "helpers") (PVar "rows") (PVar "tsrc") (PVar "coreM") (PVar "modsM") (PVar "factsM")) (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modsM")))))))
+(DFunDef false "runEvalPropsWorkerSource" ((PVar "target") (PVar "nonce") (PVar "requests") (PVar "prelude") (PVar "tsrc") (PVar "userDecls")) (EBlock (DoLet false false (PVar "runtimeSrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "coreSrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "prelude"))) (DoLet false false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EVar "runtimeSrc"))) (DoLet false false (PVar "coreDecls") (EApp (EVar "desugaredPrelude") (EVar "coreSrc"))) (DoLet false false (PVar "roots") (EBinOp "++" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target"))) (EListLit (EVar "stdlibDir")))) (DoLet false false (PVar "exempt") (EApp (EApp (EApp (EVar "typecheckExempt") (EVar "target")) (EVar "userDecls")) (EVar "tsrc"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EVar "userDecls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "multiRequestOf") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "target")) (EVar "roots")) (EVar "exempt")))) (DoExpr (EMatch (EVar "prepared") (arm (PTuple (PCon "Some" (PVar "message")) PWild PWild) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EApp (EVar "gateFail") (EVar "exempt")) (EVar "target")) (EVar "message")))) (arm (PTuple (PCon "None") (PVar "work") PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EApp (EApp (EVar "forcePrepared") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "work"))) (EVar "None")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "pair") (PVar "diags")) (EApp (EApp (EApp (EApp (EApp (EVar "prepareSingleDiags") (EVar "runtimeDecls")) (EVar "coreDecls")) (EVar "target")) (EVar "roots")) (EVar "userDecls"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EVar "pair")) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce"))))))))
+(DTypeSig false "runEvalRequestRows" (TyFun (TyCon "String") (TyFun (TyCon "TestPair") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))))))
+(DFunDef false "runEvalRequestRows" ((PVar "nonce") (PCon "TestPairErr" (PVar "message")) PWild PWild PWild PWild (PVar "requests")) (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property worker could not prepare properties: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))))
+(DFunDef false "runEvalRequestRows" ((PVar "nonce") (PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "held") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests"))))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EApp (EVar "preparedPlans") (EVar "rows"))) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EListLit)) (EVar "rows")) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM"))) (arm PWild () (EBlock (DoLet false false (PVar "baseline") (EMatch (EVar "held") (arm (PCon "Some" (PVar "diags")) () (EVar "diags")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "helperElabDiags") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedEvalRequests") (EVar "nonce")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "baseline")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EApp (EVar "preparedPlans") (EVar "rows")))) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests")))))))))))
+(DTypeSig false "runValidatedEvalRequests" (TyFun (TyCon "String") (TyFun (TyCon "HelperValidation") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit")))))))))
+(DFunDef false "runValidatedEvalRequests" ((PVar "nonce") (PCon "HelperValidation" (PVar "pair") (PVar "helpers") (PVar "rejected") (PVar "protocol")) (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EMatch (EVar "protocol") (arm (PCon "Some" (PVar "message")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalProtocolRequests") (EVar "nonce")) (EVar "pair")) (EVar "message")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "requests"))) (arm (PCon "None") () (EMatch (EVar "pair") (arm (PCon "TestPairErr" (PVar "message")) () (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property helpers could not prepare: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))) (arm (PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests"))))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EVar "helpers")) (EApp (EApp (EApp (EApp (EVar "rejectPreparedHelpers") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "rejected")) (EVar "rows"))) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM")))))))))))
+(DTypeSig false "runEvalProtocolRequests" (TyFun (TyCon "String") (TyFun (TyCon "TestPair") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))))))
+(DFunDef false "runEvalProtocolRequests" ((PVar "nonce") (PCon "TestPairErr" (PVar "message")) PWild PWild PWild PWild (PVar "requests")) (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property helpers could not prepare: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))))
+(DFunDef false "runEvalProtocolRequests" ((PVar "nonce") (PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "message") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "requests")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (ELit (LString "eval"))) (EVar "err"))) (EVar "requests"))))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EListLit)) (EApp (EApp (EApp (EApp (EVar "rejectPreparedProtocolCustom") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "message")) (EVar "rows"))) (EVar "tsrc")) (EVar "coreM")) (EVar "modsM")) (EVar "factsM")))))))
+(DTypeSig false "runEvalPreparedRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyEffect ("IO") None (TyCon "Unit")))))))))))
+(DFunDef false "runEvalPreparedRows" ((PVar "nonce") (PVar "env") (PVar "helpers") (PVar "rows") (PVar "tsrc") (PVar "coreM") (PVar "modsM") (PVar "factsM")) (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EBlock (DoExpr (EApp (EVar "emitEvalPropPrepared") (EVar "nonce"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "streamPreparedPropRequests") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modsM")))) (EApp (EVar "emitEvalPropRow") (EVar "nonce"))))))))
 (DTypeSig false "withRootEvalEnv" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyRow ("IO") None))) (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a")))))))
 (DFunDef false "withRootEvalEnv" ((PVar "facts") (PVar "coreM") (PVar "modsM") (PVar "consume")) (EApp (EVar "consume") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEvalEnvFacts") (EVar "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EVar "coreM")) (EVar "modsM"))))
 (DTypeSig false "propsReportEnginesPlain" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))))))
