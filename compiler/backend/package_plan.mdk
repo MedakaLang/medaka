@@ -4,7 +4,8 @@ import backend.global_plan.{initialisedModules, validateGlobalInit}
 import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), DeclFacts, implOwner, entryKey
+  CProgram(..), CBind(..), CClause(..), DeclFacts, implOwner, entryKey,
+  leadingDictParams
 }
 import types.symbol_origins.{SymbolOrigin(..)}
 import support.ordmap.{omLookup, omHasKey, omFromNames, omKeys, omEmpty}
@@ -23,6 +24,7 @@ public export data PackageBinding = PackageBinding {
   name : String,
   coreName : String,
   kind : PackageBindingKind,
+  dicts : Int,
 } deriving (Eq, Debug)
 
 -- One dictionary instance: the module that owns its impl, its instance key,
@@ -132,7 +134,16 @@ bindingRows facts ((CBind coreName clauses _ _) :: rest) rows =
           bindingRows
             facts
             rest
-            (M.set key (PackageBinding owner name coreName kind) rows)
+            (M.set
+              key
+              (PackageBinding owner name coreName kind (bindingDicts clauses))
+              rows)
+
+-- The leading `$dict` parameters of a binding's first clause: the dictionaries
+-- a caller supplies before the value arguments. A value has none.
+bindingDicts : List CClause -> Int
+bindingDicts ((CClause parameters _) :: _) = leadingDictParams parameters
+bindingDicts [] = 0
 
 bindingIdentity : String ->
   PackageBindingKind ->
