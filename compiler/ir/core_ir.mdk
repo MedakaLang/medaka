@@ -62,7 +62,7 @@ import frontend.ast.{
   noDeclLoc,
   noBinderId,
 }
-import support.ordmap.{OrdMap, omEmpty, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omInsert, omLookup}
 import ir.extern_types.{ExternDeclFact}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
 import support.util.{lenKey, reverseL, startsWith}
@@ -277,6 +277,14 @@ export
 entryKey : CImplEntry -> String
 entryKey (CImplEntry _ _ _ (CImplTagged _ key _ _ _ _ _)) = key
 entryKey (CImplEntry _ _ _ (CImplDefault _ _ key _ _ _ _)) = key
+
+-- The parameters an impl entry takes after its leading dictionaries: the arity
+-- a call at its route is stamped against, and the one a package records for it.
+export
+entryValueArity : CImplEntry -> Int
+entryValueArity entry =
+  let (pats, _) = entryParts entry
+  length pats - leadingDictParams pats
 
 -- Injective (`lenKey`): the routing identity two entries share only when they
 -- are one impl, exactly what an `RKey` route names.
@@ -504,10 +512,54 @@ public export data EntryFact = EntryFact {
   entryMainIsFloat : Bool,
 }
 
+-- A function or global value of a linked library, by its Core name: the module
+-- that owns it, its physical arity (dictionaries, then values; 0 for a global
+-- value) and how many of those parameters are leading dictionaries.
+public export data LinkedBinding = LinkedBinding {
+  lbName : String,
+  lbOwner : String,
+  lbArity : Int,
+  lbDicts : Int,
+} deriving (Eq, Debug)
+
+-- One method of a linked instance and the value parameters its entry takes
+-- after its leading dictionaries.
+public export data LinkedMethod = LinkedMethod {
+  lmMethod : String,
+  lmArity : Int,
+} deriving (Eq, Debug)
+
+-- A dictionary a linked library owns: its instance key, its interface word,
+-- the field counts of its dictionary `[hash | supers | slots | requires]`, and
+-- each method entry it holds.
+public export data LinkedInstance = LinkedInstance {
+  liKey : String,
+  liIface : String,
+  liSupers : Int,
+  liRequires : Int,
+  liSlots : Int,
+  liMethods : List LinkedMethod,
+} deriving (Eq, Debug)
+
+-- What a program lowered without a library's bodies reads of that library: the
+-- rows stand where the library's `CBind`s and impl entries would, for every
+-- reader that needs an arity, a dictionary count or an instance.  The program's
+-- own binding of the same name wins over a row.
+public export data LinkedRows = LinkedRows {
+  linkedBindings : List LinkedBinding,
+  linkedInstances : List LinkedInstance,
+} deriving (Eq, Debug)
+
+export
+noLinkedRows : LinkedRows
+noLinkedRows = LinkedRows { linkedBindings = [], linkedInstances = [] }
+
 -- `factInitOrder` is the typechecker's per-module initialisation order
 -- (`ProgramFacts.pfInitOrders`) in lowered Core names: one row per module, in
 -- drive order, each listing the module's value binds Core holds.  `None` means
 -- the program was not typechecked, so no order was carried.
+-- `factLinked` holds the rows of the libraries the program links instead of
+-- lowering (`noLinkedRows` when it lowered everything it runs).
 public export data DeclFacts = DeclFacts {
   factSymbolOrigins : Option CoreSymbolOrigins,
   factInitOrder : Option (List (String, List String)),
@@ -518,6 +570,7 @@ public export data DeclFacts = DeclFacts {
   factMethodResults : List MethodResultFact,
   factEntryOutcome : Option EntryFact,
   factExterns : OrdMap ExternDeclFact,
+  factLinked : LinkedRows,
 }
 
 export
@@ -532,7 +585,42 @@ noDeclFacts = DeclFacts {
   factEntryOutcome = None,
   factExterns = omEmpty,
   factManifests = [],
+  factLinked = noLinkedRows,
 }
+
+-- [facts] carrying [rows], with each linked instance's `requires` count and its
+-- interface's super count added to `factRequires` and `factSupers`, so every
+-- reader of those tables holds a dictionary of a linked instance to the same
+-- counts.  A key or word the program's own facts already count keeps its count.
+export
+withLinkedRows : LinkedRows -> DeclFacts -> DeclFacts
+withLinkedRows rows facts =
+  let requireCounts = omFromPairs facts.factRequires omEmpty
+  let superCounts = omFromPairs facts.factSupers omEmpty
+  { facts |
+    factLinked = rows,
+    factRequires =
+      facts.factRequires
+        ++ newPairs
+          requireCounts
+          (map
+            ((i : LinkedInstance) => (i.liKey, i.liRequires))
+            rows.linkedInstances),
+    factSupers =
+      facts.factSupers
+        ++ newPairs
+          superCounts
+          (map
+            ((i : LinkedInstance) => (i.liIface, i.liSupers))
+            rows.linkedInstances),
+  }
+
+-- The pairs of [rows] whose key neither [known] nor an earlier pair has.
+newPairs : OrdMap Int -> List (String, Int) -> List (String, Int)
+newPairs _ [] = []
+newPairs known ((k, n) :: rest) = match omLookup k known
+  Some _ => newPairs known rest
+  None => (k, n) :: newPairs (omInsert k n known) rest
 
 -- Whether the Core function [name] is the source `main` of some module, by its
 -- origin row: a `main` in any module is never initialised (spec rule I4).
@@ -664,6 +752,7 @@ withBinderRows rows (CProgram groups ctorArs ctorTypes impls mctx facts) = CProg
     factEntryOutcome = facts.factEntryOutcome,
     factExterns = facts.factExterns,
     factManifests = facts.factManifests,
+    factLinked = facts.factLinked,
   }
 
 -- Every binder id of [prog], in walk order.

@@ -21,8 +21,9 @@ import backend.wasm_demand.{validateWasmDemand}
 -- reads).  A known head's defined arity is the pattern count of the clause it
 -- names (a top-level or let-group binding, the entry an `RKey` route selects,
 -- the binding a `CDict` names, less the dictionaries the
--- occurrence supplies) or a constructor's field count; any other head is
--- dynamic.  An application with no arguments, or whose head is itself an
+-- occurrence supplies) or a constructor's field count, where a linked
+-- library's row (`DeclFacts.factLinked`) stands for a binding or an entry the
+-- program does not hold; any other head is dynamic.  An application with no arguments, or whose head is itself an
 -- application, is refused too: a spine is one node.  So are impl entries of
 -- one method and route word that take different value arities: they are the
 -- clauses of one define.
@@ -41,8 +42,9 @@ import backend.wasm_demand.{validateWasmDemand}
 -- The dispatch-evidence check: a `CMethod` or `CDict` occurrence must denote
 -- dictionaries its callee binds.  Every given dictionary a route names is bound
 -- where the occurrence sits; a projection reads a given; a head instance key has
--- an impl entry; a `CDict` of a top-level function supplies exactly the leading
--- `$dict` parameters that function takes, none of them `RNone`; no route is a
+-- an impl entry or a linked row; a `CDict` of a top-level or linked function
+-- supplies exactly the leading `$dict` parameters that function takes, none of
+-- them `RNone`; no route is a
 -- scalar tag; a dictionary built at the site from an instance carries exactly as
 -- many super and prerequisite dictionaries as the program's declaration facts
 -- give; and an occurrence answered by a dictionary names its interface.  A head
@@ -105,6 +107,8 @@ import ir.core_ir.{
   litRuntimeType,
   leadingDictParams,
   ifaceMethodArityKey,
+  LinkedRows(..),
+  LinkedBinding(..),
 }
 import types.runtime_types.{
   BinderRow(..),
@@ -901,7 +905,7 @@ walkProgram backend (prog@(CProgram groups ctors _ impls mctx facts)) =
       top
       env
       (omFromPairs mctx omEmpty)
-      (dictParamCounts groups omEmpty)
+      (dictParamCounts groups (linkedDictCounts facts.factLinked))
       EvFacts {
         efRequires = omFromPairs facts.factRequires omEmpty,
         efSupers = omFromPairs facts.factSupers omEmpty,
@@ -1131,11 +1135,22 @@ validateDispatchEvidence prog = match walkProgram LlvmBackend prog
   Walk _ _ _ _ _ _ bad _ => reverseL bad
 
 -- The leading `$dict` parameters of each top-level binding's first clause.
+-- [acc] already holds the linked library's counts, which a binding of the
+-- program's own replaces.
 dictParamCounts : List CBind -> OrdMap Int -> OrdMap Int
 dictParamCounts [] acc = acc
 dictParamCounts ((CBind name ((CClause pats _) :: _) _ _) :: rest) acc =
   dictParamCounts rest (omInsert name (leadingDictParams pats) acc)
 dictParamCounts (_ :: rest) acc = dictParamCounts rest acc
+
+-- Each linked library function's leading dictionary count, by Core name.
+linkedDictCounts : LinkedRows -> OrdMap Int
+linkedDictCounts linked =
+  omFromPairs
+    (map
+      ((row : LinkedBinding) => (row.lbName, row.lbDicts))
+      linked.linkedBindings)
+    omEmpty
 
 noteEvidence : Ctx -> CallScope -> CExpr -> Walk -> Walk
 noteEvidence (Ctx _ _ env _ dcounts facts binding bound) scope node (Walk seen found bad scalar calls ctxs evs results) =

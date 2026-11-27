@@ -1,13 +1,16 @@
 import backend.package_interface.{
   PackageInterface(..), encodeInterface, decodeInterface, interfaceDigest,
-  missingExports
+  missingExports, linkedRowsOfPackage
+}
+import ir.core_ir.{
+  LinkedRows(..), LinkedBinding(..), LinkedInstance(..), LinkedMethod(..)
 }
 import backend.package_identity.{PackageIdentity(..)}
 import backend.package_identity_sexp.{encodePackageIdentity, hash}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp}
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
-  PackageInstance(..)
+  PackageInstance(..), PackageMethod(..)
 }
 import backend.package_plan_test.{expected, instanceFixture}
 import backend.runtime_layout.{abiVersion}
@@ -83,12 +86,13 @@ withVersion version p = match parseSExp (encodeInterface p)
     Ok (renderSExp (SList [tag, SAtom (hash (renderSExp edited)), edited]))
   _ => Err "the encoded interface has an unexpected shape"
 
-test "a text of the format before binding rows carried dictionaries is refused" = expectAll
+test "a text of a format before method rows carried their arity is refused" = expectAll
   [
     refused "incompatible format" (withVersion "1" fixture),
+    refused "incompatible format" (withVersion "2" fixture),
     expectOkThen
       (back => expectEqual fixture.plan back.plan)
-      (flatMap decodeInterface (withVersion "2" fixture)),
+      (flatMap decodeInterface (withVersion "3" fixture)),
   ]
 
 test "the fixture exercises every row kind of the plan" = expectAll [
@@ -158,6 +162,15 @@ test "the digest moves with every part of the interface" =
             },
           ),
           (
+            "method arity",
+            withPlan { fixturePlan |
+              methods =
+                map
+                  ((m : PackageMethod) => { m | pmArity = m.pmArity + 1 })
+                  fixturePlan.methods,
+            },
+          ),
+          (
             "instance supers",
             firstInstance ((i : PackageInstance) => { i |
               supers = i.supers + 1,
@@ -212,3 +225,22 @@ test "missingExports names each absent or mismatched row once" =
     one [("a", "answer", 0)] "a.answer",
     one [("a", "seed", 1)] "a.seed",
   ]
+
+test "linked rows carry each binding's arity and dictionaries and each instance's method arities" =
+  let methods = [LinkedMethod "m" 1, LinkedMethod "n" 1]
+  expectEqual
+    LinkedRows {
+      linkedBindings = [
+        LinkedBinding "a_answer" "a" 1 0,
+        LinkedBinding "a_hidden" "a" 1 0,
+        LinkedBinding "a_seed" "a" 0 0,
+        LinkedBinding "b_answer" "b" 2 1,
+        LinkedBinding "b_value" "b" 0 0,
+      ],
+      linkedInstances = [
+        LinkedInstance "I@A" "I" 1 0 2 methods,
+        LinkedInstance "I@U" "I" 1 0 2 methods,
+        LinkedInstance "I@W" "I" 1 1 2 methods,
+      ],
+    }
+    (linkedRowsOfPackage fixture)

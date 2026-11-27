@@ -1,6 +1,8 @@
 import backend.bc_emit.{
-  emitObject, emitProgramObject, emitProgramObjectWithNatives
+  emitObject, emitProgramObject, emitProgramObjectWithNatives,
+  emitProgramObjectLinked
 }
+import backend.bc_native_exports.{linkedNativeSelections}
 import backend.bc_emit_state.{
   EmitFault(..), newState, literal, orderedConstants, sourceSite
 }
@@ -22,19 +24,24 @@ import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, mapProg}
 import support.util.{fallthroughName}
-import frontend.ast.{Decl, Expr(..), Lit(..), Loc(..), Route(..), Addr(..)}
-import ir.core_ir_lower.{lowerProgramEmitWith}
+import frontend.ast.{
+  Decl(..), Ty(..), Expr(..), Lit(..), Loc(..), Route(..), Addr(..)
+}
+import ir.core_ir_lower.{lowerProgramEmitWith, lowerProgramEmitLinked}
 import ir.core_ir.{
   CProgram(..), CBind(..), CExpr(..), CStmt(..), MethodEvidence, CallSite(..),
-  CallMode(..), siteSentinelName
+  CallMode(..), siteSentinelName, CClause(..), entryKey, entryMethod,
+  LinkedRows(..), LinkedBinding(..), LinkedInstance(..), LinkedMethod(..)
 }
 import ir.core_walk.{rewriteProgram}
 import string.{join, contains}
+import list.{sort}
 import map as M
 import test.{
   Expectation, expectAll, expectEqual, expectTrue, expectFalse,
-  expectErrContains, fail
+  expectErrContains, expectOk, expectOkThen, expectSatisfies, fail
 }
+import ir.core_pass.{defaultPassConfig}
 
 compile : String -> Result EmitFault BytecodeObject
 compile = compileWith (cp => cp)
@@ -1648,3 +1655,155 @@ isTrap (Instruction opcode _) = opcode == 27
 isTrapAt : Int -> Instruction -> Bool
 isTrapAt site (instruction@(Instruction _ operands)) =
   isTrap instruction && operands == [site]
+
+-- A library linked instead of lowered: `say`, `greeting` and every impl are its
+-- bodies, which a linked program never holds. The interfaces stay, as a
+-- declaration-only library module keeps them.  A method's argument is a typed
+-- binding, not a bare literal: without a prelude, `shout 1` elaborates to the
+-- `Shout (List a)` instance.
+linkedLibrary : String
+linkedLibrary =
+  """
+interface Shout a where
+  shout : a -> String
+  loud : a -> String
+  loud x = shout x
+interface Combine a where
+  combine : a -> a -> a
+impl Shout Int where
+  shout n = "int"
+impl Shout (List a) requires Shout a where
+  shout xs = "list"
+impl Combine Int where
+  combine a b = a + b
+say : Shout a => a -> String
+say x = shout x
+greeting : String
+greeting = "hi"
+"""
+
+-- The package rows of `linkedLibrary`.
+libraryRows : LinkedRows
+libraryRows =
+  let shoutMethods = [LinkedMethod "shout" 1, LinkedMethod "loud" 1]
+  LinkedRows {
+    linkedBindings = [
+      LinkedBinding "say" "sample" 2 1,
+      LinkedBinding "greeting" "sample" 0 0,
+    ],
+    linkedInstances = [
+      LinkedInstance "sample::Shout|Int|" "sample::Shout" 0 0 2 shoutMethods,
+      LinkedInstance
+        "sample::Shout|(List a)|"
+        "sample::Shout"
+        0
+        1
+        2
+        shoutMethods,
+      LinkedInstance "sample::Combine|Int|" "sample::Combine" 0 0 1 [
+        LinkedMethod "combine" 2,
+      ],
+    ],
+  }
+
+libraryBody : Decl -> Bool
+libraryBody (DAttrib _ d) = libraryBody d
+libraryBody (DFunDef _ name _ _ _ _) = elem name ["say", "greeting"]
+libraryBody (DTypeSig _ name _ _) = elem name ["say", "greeting"]
+libraryBody (DImpl { tys = [TyCon { tyConName = "Box" }] }) = False
+libraryBody (DImpl { ... }) = True
+libraryBody _ = False
+
+-- [user] after `linkedLibrary`, elaborated whole and lowered against [rows]
+-- with every library body dropped. The user's own type is `Box`.
+linkedProgram : LinkedRows -> String -> CProgram
+linkedProgram rows user =
+  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] [] (
+    "sample",
+    desugar (parse (linkedLibrary ++ user)),
+  )
+  lowerProgramEmitLinked
+    rows
+    defaultPassConfig
+    { facts | pfInitOrders = None }
+    (filter (d => not (libraryBody d)) decls)
+
+linkedEmit : CProgram -> Result EmitFault BytecodeObject
+linkedEmit (cp@(CProgram _ _ _ _ _ facts)) =
+  emitProgramObjectLinked
+    (linkedNativeSelections facts.factLinked cp)
+    RawUnchecked
+    "sample"
+    cp
+    (buildEmitPlan VmBackend PreludeFreeRuntime cp)
+
+withLinkedObject : String -> (BytecodeObject -> Expectation) -> Expectation
+withLinkedObject user check =
+  expectOkThen check (linkedEmit (linkedProgram libraryRows user))
+
+hasReference : Reference -> BytecodeObject -> Expectation
+hasReference wanted object =
+  expectSatisfies
+    "holds \{debug wanted}"
+    (elem wanted)
+    (object : BytecodeObject).references
+
+test "a linked library function called with a dictionary is a native reference" = withLinkedObject
+  "main = say 1\n"
+  (object => expectAll [
+    hasReference (NativeFunction "sample" "say" 2) object,
+    hasReference
+      (DictionaryReference "sample::Shout" "sample::Shout|Int|" 0 0 2)
+      object,
+  ])
+
+test "a method at a linked instance validates against the instance's row" =
+  withLinkedObject
+    "two : Int\ntwo = 2\nmain = shout two\n"
+    (hasReference
+      (DictionaryReference "sample::Shout" "sample::Shout|Int|" 0 0 2))
+
+test "a linked instance built at a site takes its requirements from the row" =
+  withLinkedObject
+    "main = say [1]\n"
+    (hasReference
+      (DictionaryReference "sample::Shout" "sample::Shout|(List a)|" 0 1 2))
+
+test "a partial application of a linked method is eta-expanded to the row's arity" =
+  let cp =
+    linkedProgram
+      libraryRows
+      "addTwo : Int -> Int\naddTwo = combine 2\nmain = addTwo 1\n"
+  let (CProgram binds _ _ _ _ _) = cp
+  let addTwo = filter ((CBind name _ _ _) => name == "addTwo") binds
+  expectAll [
+    expectEqual
+      [1]
+      (map
+        (b => match b
+          CBind _ ((CClause pats _) :: _) _ _ => length pats
+          CBind _ [] _ _ => 0)
+        addTwo),
+    expectOk (linkedEmit cp),
+  ]
+
+test "an inherited default of a linked instance is not lowered, a program's own still is" =
+  let cp =
+    linkedProgram
+      libraryRows
+      "data Box = Box\nimpl Shout Box where\n  shout b = \"box\"\ntwo : Int\ntwo = 2\nmain = loud two ++ loud Box\n"
+  let (CProgram _ _ _ impls _ _) = cp
+  expectAll [
+    expectEqual
+      [
+        ("loud", "sample::Shout|sample.Box|"),
+        ("shout", "sample::Shout|sample.Box|"),
+      ]
+      (sort (map (e => (entryMethod e, entryKey e)) impls)),
+    expectOk (linkedEmit cp),
+  ]
+
+test "a linked library value is read through a global import" =
+  withLinkedObject
+    "main = greeting\n"
+    (hasReference (GlobalImport "sample" "greeting"))

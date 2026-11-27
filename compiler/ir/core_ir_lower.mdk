@@ -121,6 +121,13 @@ import ir.core_ir.{
   BinderSite(..),
   obviousRuntimeType,
   withBinderRows,
+  LinkedRows(..),
+  LinkedBinding(..),
+  LinkedInstance(..),
+  LinkedMethod(..),
+  noLinkedRows,
+  withLinkedRows,
+  entryValueArity,
 }
 import frontend.desugar.{mapProg, freshBinderId}
 import types.runtime_types.{
@@ -1068,9 +1075,10 @@ lowerProgramWithFactsConfigured config facts prog =
       pcFieldOrders = [],
       pcNoInline = [],
       pcWholeProgram = False,
+      pcLinked = noLinkedRows,
     }
     interpPasses
-    (lowerProgramWith facts None [] prog)
+    (lowerProgramWith facts None [] noLinkedRows prog)
 
 -- Lowering after an elaboration, against the table it published.  Refuses (panics)
 -- when none was published instead of silently lowering every inherited default away.
@@ -1097,20 +1105,23 @@ lowerTypedProgramConfigured config facts prog =
       pcFieldOrders = [],
       pcNoInline = [],
       pcWholeProgram = False,
+      pcLinked = noLinkedRows,
     }
     interpPasses
-    (lowerProgramWith facts (Some dispositions) [] prog)
+    (lowerProgramWith facts (Some dispositions) [] noLinkedRows prog)
 
 -- [dispositions] is the typechecker's table for [prog] (`None` for an untyped
 -- probe; see `lowerProgramWithFacts`).  Refutable lets are still one-arm decisions here
 -- (`letDecision`); each public lowering decides which of them to keep, and ends
--- with `finishPasses`.
+-- with `finishPasses`.  An instance [linked] names is the library's, so none of
+-- its inherited defaults is lowered here.
 lowerProgramWith : ProgramFacts ->
   Option DispositionTable ->
   List (String, String, String) ->
+  LinkedRows ->
   List Decl ->
   CProgram
-lowerProgramWith facts dispositions pins prog =
+lowerProgramWith facts dispositions pins linked prog =
   let origins = originsFor facts prog
   let groups = lowerGroupsRaw facts prog
   let ctorTypes = buildCtorToType prog
@@ -1121,6 +1132,7 @@ lowerProgramWith facts dispositions pins prog =
       (instanceReqCounts prog)
       (declaredMethodArities prog)
       dispositions
+      (linkedInstanceKeys linked)
       prog
   let symbols = projectOrigins origins groups ctorTypes impls
   stampImplSymbols
@@ -1357,7 +1369,30 @@ lowerProgramEmitConfigured : PassConfig ->
   List (String, String, String) ->
   List Decl ->
   PassRun
-lowerProgramEmitConfigured = lowerProgramEmitPasses emitPasses
+lowerProgramEmitConfigured config =
+  lowerProgramEmitPasses emitPasses config noLinkedRows
+
+-- The emitting lowering of a program that links the libraries [linked]
+-- describes instead of lowering them: the program's declarations hold no
+-- library function or impl body, and every reader of an arity, a dictionary
+-- count or an instance reads [linked] beside the program's own rows
+-- (`DeclFacts.factLinked`).  The program is never the whole program, so no
+-- whole-program pass runs.  A fault panics naming its pass.
+export
+lowerProgramEmitLinked : LinkedRows ->
+  PassConfig ->
+  ProgramFacts ->
+  List Decl ->
+  CProgram
+lowerProgramEmitLinked linked config facts prog =
+  programOrPanic
+    (lowerProgramEmitPasses
+      emitPasses
+      { config | wholeProgram = False }
+      linked
+      facts
+      []
+      prog)
 
 -- Reporting uses the same selector at the same pipeline position; only the
 -- invocation-local result sink differs. No report state enters the Core IR.
@@ -1376,17 +1411,24 @@ lowerProgramEmitReported config facts pins prog =
     report := text
     out
   let run =
-    lowerProgramEmitPasses (emitPassesWith specialize) config facts pins prog
+    lowerProgramEmitPasses
+      (emitPassesWith specialize)
+      config
+      noLinkedRows
+      facts
+      pins
+      prog
   (run, !report)
 
 lowerProgramEmitPasses : List (CorePass PassCtx) ->
   PassConfig ->
+  LinkedRows ->
   ProgramFacts ->
   List (String, String, String) ->
   List Decl ->
   PassRun
-lowerProgramEmitPasses passes config facts pins prog =
-  let sited = siteTrapCalls facts prog
+lowerProgramEmitPasses passes config linked facts pins prog =
+  let sited = siteTrapCalls facts linked prog
   let dispositions = facts.pfDispositions
   -- An emitting lowering is untyped exactly when no elaboration published the
   -- disposition table it lowered against (`lowerProgramWith`).
@@ -1403,23 +1445,26 @@ lowerProgramEmitPasses passes config facts pins prog =
       pcFieldOrders = declaredRecordFieldOrders prog,
       pcNoInline = noInlineFnNames prog ++ config.noInline,
       pcWholeProgram = config.wholeProgram,
+      pcLinked = linked,
     }
     passes
-    (lowerProgramWith facts dispositions pins sited)
+    (lowerProgramWith facts dispositions pins linked sited)
 
 -- The declaration facts an emitting lowering publishes (see `DeclFacts`): every
--- instance's `requires` count, and the super count of each of their interfaces.
+-- instance's `requires` count, and the super count of each of their interfaces,
+-- the linked library's instances among them (`withLinkedRows`).
 -- Without a published table an interface has no supers, as the emitters lay a
 -- dictionary out (`llvm_emit.superCountOf`).
 emitDeclFacts : ProgramFacts ->
   List Decl ->
   Option CoreSymbolOrigins ->
+  LinkedRows ->
   DeclFacts
-emitDeclFacts facts decls symbols =
+emitDeclFacts facts decls symbols linked =
   let reqs = instanceReqCounts decls
   let table = optionOr emptyDispositionTable facts.pfDispositions
   let words = omKeys (omFromNames (map ifaceWordOfKey (omKeys reqs)) omEmpty)
-  DeclFacts {
+  withLinkedRows linked DeclFacts {
     factSymbolOrigins = symbols,
     factInitOrder = map (lowerInitOrders symbols) facts.pfInitOrders,
     factRequires = map (k => (k, optionOr 0 (omLookup k reqs))) (omKeys reqs),
@@ -1429,6 +1474,7 @@ emitDeclFacts facts decls symbols =
     factEntryOutcome = entryFact facts,
     factExterns = omEmpty,
     factManifests = facts.pfManifests,
+    factLinked = noLinkedRows,
   }
 
 -- The carried initialisation order in Core names: each module's source names
@@ -1629,8 +1675,8 @@ cprogramCtorTypes (CProgram _ _ ctorTypes _ _ _) = ctorTypes
 
 -- What a pass list reads besides the program: the facts, the declarations as
 -- given and as the site-trap rewrite left them, the lowering mode, the
--- declared field order of each record, and the top-level functions a
--- `@noinline` attribute marks.
+-- declared field order of each record, the top-level functions a
+-- `@noinline` attribute marks, and the rows of the libraries the program links.
 data PassCtx = PassCtx {
   pcFacts : ProgramFacts,
   pcDecls : List Decl,
@@ -1639,6 +1685,7 @@ data PassCtx = PassCtx {
   pcFieldOrders : List (String, List String),
   pcNoInline : List String,
   pcWholeProgram : Bool,
+  pcLinked : LinkedRows,
 }
 
 namedPass : String -> (PassCtx -> CProgram -> CProgram) -> CorePass PassCtx
@@ -1669,7 +1716,11 @@ emitPassesWith specialize =
   [
       namedPass "decl-facts" (c p =>
         withDeclFacts
-          (emitDeclFacts c.pcFacts c.pcSited (cprogramSymbolOrigins p))
+          (emitDeclFacts
+            c.pcFacts
+            c.pcSited
+            (cprogramSymbolOrigins p)
+            c.pcLinked)
           p),
       namedPass "record-patterns" (c p =>
         rewriteProgramRecPats c.pcFieldOrders p),
@@ -1739,7 +1790,9 @@ finishPasses = [
 
 -- A program's defined arities: each top-level binding's clause pattern count,
 -- each constructor's field count, each impl entry's value arity by method and
--- route word (`entryArityKey`), and each method's least entry value arity.
+-- route word (`entryArityKey`), and each method's least entry value arity.  A
+-- linked library's rows (`DeclFacts.factLinked`) stand for its bindings and
+-- entries; the program's own binding of a name wins.
 public export data ArityEnv =
   ArityEnv (OrdMap Int) (OrdMap Int) (OrdMap Int) (OrdMap Int)
 
@@ -1750,12 +1803,43 @@ export type CallScope = OrdMap (Option Int)
 
 export
 programArities : CProgram -> ArityEnv
-programArities (CProgram groups ctors _ impls _ _) =
+programArities (CProgram groups ctors _ impls _ facts) =
+  let linked = facts.factLinked
   ArityEnv
-    (omFromPairs (map bindArityRow groups) omEmpty)
+    (omFromPairs
+      (map bindArityRow groups)
+      (omFromPairs (map linkedArityRow linked.linkedBindings) omEmpty))
     (omFromPairs ctors omEmpty)
-    (omFromPairs (map entryArityRow impls) omEmpty)
-    (leastEntryArities impls omEmpty)
+    (omFromPairs
+      (map entryArityRow impls)
+      (omFromPairs (flatMap linkedEntryRows linked.linkedInstances) omEmpty))
+    (leastEntryArities
+      impls
+      (fold leastLinkedArity omEmpty linked.linkedInstances))
+
+linkedArityRow : LinkedBinding -> (String, Int)
+linkedArityRow row = (row.lbName, row.lbArity)
+
+-- Each method of a linked instance by its group key (`entryArityKey`), with
+-- its value arity.
+linkedEntryRows : LinkedInstance -> List (String, Int)
+linkedEntryRows inst =
+  map
+    ((m : LinkedMethod) => (entryArityKey m.lmMethod inst.liKey, m.lmArity))
+    inst.liMethods
+
+leastLinkedArity : OrdMap Int -> LinkedInstance -> OrdMap Int
+leastLinkedArity acc inst =
+  fold
+    (least (m : LinkedMethod) =>
+      omInsert
+        m.lmMethod
+        (match omLookup m.lmMethod least
+          Some k => min k m.lmArity
+          None => m.lmArity)
+        least)
+    acc
+    inst.liMethods
 
 bindArityRow : CBind -> (String, Int)
 bindArityRow (CBind name clauses _ _) = (name, clausesArity clauses)
@@ -1767,10 +1851,8 @@ clausesArity [] = 0
 -- An entry's group key (`entryArityKey`) and value arity.
 export
 entryArityRow : CImplEntry -> (String, Int)
-entryArityRow (CImplEntry m _ _ (CImplTagged _ key _ _ _ pats _)) =
-  (entryArityKey m key, valueArity pats)
-entryArityRow (CImplEntry m _ _ (CImplDefault _ _ key _ _ pats _)) =
-  (entryArityKey m key, valueArity pats)
+entryArityRow ent =
+  (entryArityKey (implEntryMethodName ent) (entryKey ent), entryValueArity ent)
 
 entryArityKey : String -> String -> String
 entryArityKey method key = lenKey method ++ key
@@ -2323,10 +2405,19 @@ tailField (CField k o e) = CField k o (tailExpr False e)
 -- and `xs[i]` the impl's site-carrying twin, `arrayIndexAt <site> xs i`.  The
 -- site is the start of the application, where `medaka run` reports it, as a
 -- `siteSentinelName` literal the emitter packs.  Only a site with a file is
--- rewritten, so a build whose driver stamps no files lowers as before.
-siteTrapCalls : ProgramFacts -> List Decl -> List Decl
-siteTrapCalls facts prog =
-  let twins = indexTwins (topFunNames prog omEmpty)
+-- rewritten, so a build whose driver stamps no files lowers as before.  A twin
+-- a linked library defines (a row of [linked]) counts as defined.
+siteTrapCalls : ProgramFacts -> LinkedRows -> List Decl -> List Decl
+siteTrapCalls facts linked prog =
+  let linkedNames =
+    omFromNames
+      (map ((row : LinkedBinding) => row.lbName) linked.linkedBindings)
+      omEmpty
+  let twins =
+    indexTwins
+      (omFromNames
+        (filter (n => omHasKey n linkedNames) indexTwinNames)
+        (topFunNames prog omEmpty))
   map (siteTrapDecl facts twins) prog
 
 -- The Core IR cannot tell the `panic` or `panicAt` extern from a local of the
@@ -3161,19 +3252,35 @@ lowerImplsWithFacts : ProgramFacts ->
 lowerImplsWithFacts facts disp reqCounts arities dispositions prog =
   map
     (refoldImpl noLetCheck)
-    (lowerImplsRaw facts disp reqCounts arities dispositions prog)
+    (lowerImplsRaw facts disp reqCounts arities dispositions omEmpty prog)
 
+-- [linked] holds the instance keys a linked library owns: an interface lowers no
+-- inherited default for them, since the library's own entry is linked instead.
 lowerImplsRaw : ProgramFacts ->
   List ((String, String, String), List Int) ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
+  OrdMap Unit ->
   List Decl ->
   List CImplEntry
-lowerImplsRaw facts disp reqCounts arities dispositions prog =
+lowerImplsRaw facts disp reqCounts arities dispositions linked prog =
   flatMap
-    (lowerDeclImpl facts (positionsIndex disp) reqCounts arities dispositions)
+    (lowerDeclImpl
+      facts
+      (positionsIndex disp)
+      reqCounts
+      arities
+      dispositions
+      linked)
     prog
+
+-- The instance keys of [linked], as a set.
+linkedInstanceKeys : LinkedRows -> OrdMap Unit
+linkedInstanceKeys linked =
+  omFromNames
+    (map ((i : LinkedInstance) => i.liKey) linked.linkedInstances)
+    omEmpty
 
 -- `disp` re-keyed once per program: `lookupPositions` scans it per impl method and per
 -- interface default, and an interface's own rows grow with its method count.  Keys are
@@ -3220,9 +3327,10 @@ lowerDeclImpl : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
+  OrdMap Unit ->
   Decl ->
   List CImplEntry
-lowerDeclImpl facts disp reqCounts arities dt decl0 = go decl0
+lowerDeclImpl facts disp reqCounts arities dt linked decl0 = go decl0
   where
     -- #1037: an attribute is metadata: it must never change which impls exist.  A
     -- decl attribute parses to `DAttrib attrs <decl>` (parser.parseAttrib wraps ANY
@@ -3248,7 +3356,15 @@ lowerDeclImpl facts disp reqCounts arities dt decl0 = go decl0
       match dt
         Some t =>
           flatMap
-            (lowerInheritedDefault facts disp reqCounts arities t o ifaceName)
+            (lowerInheritedDefault
+              facts
+              disp
+              reqCounts
+              arities
+              t
+              linked
+              o
+              ifaceName)
             methods
         None => []
     go _ = []
@@ -3290,12 +3406,13 @@ lowerInheritedDefault : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   DispositionTable ->
+  OrdMap Unit ->
   TyConOrigin ->
   String ->
   IfaceMethod ->
   List CImplEntry
-lowerInheritedDefault _ _ _ _ _ _ _ (IfaceMethod _ _ None _) = []
-lowerInheritedDefault facts disp reqCounts arities dt o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
+lowerInheritedDefault _ _ _ _ _ _ _ _ (IfaceMethod _ _ None _) = []
+lowerInheritedDefault facts disp reqCounts arities dt linked o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
   flatMap
     (c => match c
       FunClause pats body =>
@@ -3305,6 +3422,7 @@ lowerInheritedDefault facts disp reqCounts arities dt o ifaceName (IfaceMethod m
           reqCounts
           arities
           dt
+          linked
           o
           ifaceName
           mname
@@ -3317,57 +3435,65 @@ lowerDefaultClause : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   DispositionTable ->
+  OrdMap Unit ->
   TyConOrigin ->
   String ->
   String ->
   List Pat ->
   Expr ->
   List CImplEntry
-lowerDefaultClause facts disp reqCounts arities dt o ifaceName mname pats body =
+lowerDefaultClause facts disp reqCounts arities dt linked o ifaceName mname pats body =
   let ifaceWord = ifaceWordOf o ifaceName
-  let positions = positionsOf disp (ifaceIdentity o ifaceName) ifaceName mname
-  let nMethodDicts = leadingDictParams pats
-  let receiver = "$dict_\{mname}_\{intToString nMethodDicts}"
-  let clauses =
-    lowerErasedClause
-      facts
-      (map eraseBytePat (drop nMethodDicts pats ++ lamParams body))
-      (underLam body)
-  let spec =
-    shape => DefaultRow {
-      drSelf = defaultReceiverDict mname,
-      drReceiver = receiver,
-      drIface = ifaceWord,
-      drWord = shape.isWord,
-      drSupers = receiverFields receiver 0 (ifaceSuperCount ifaceWord dt),
-      drReqs =
-        receiverFields
-          receiver
-          (ifaceSuperCount ifaceWord dt)
-          (optionOr 0 (omLookup shape.isWord reqCounts)),
-    }
-  flatMap
-    (clause =>
-      let params =
-        take nMethodDicts pats
-          ++ [PVar receiver (Loc "" 0 0 0 0) noBinderId]
-          ++ fst clause
-      map
-        (shape =>
-          CImplEntry
-            mname
-            (tyvarsInArgs shape.isTys)
-            (declaredArityOr arities ifaceWord mname params)
-            (CImplDefault
-              ifaceWord
-              (optionOr noneHeadTag (headTyconHead shape.isTys))
-              shape.isWord
-              noImplSym
-              positions
-              params
-              (specializeRow (spec shape) (snd clause))))
-        (inheritorsOf ifaceWord mname dt))
-    clauses
+  let heirs =
+    filter
+      (shape => not (omHasKey shape.isWord linked))
+      (inheritorsOf ifaceWord mname dt)
+  if isEmptyL heirs then
+    []
+  else
+    let positions = positionsOf disp (ifaceIdentity o ifaceName) ifaceName mname
+    let nMethodDicts = leadingDictParams pats
+    let receiver = "$dict_\{mname}_\{intToString nMethodDicts}"
+    let clauses =
+      lowerErasedClause
+        facts
+        (map eraseBytePat (drop nMethodDicts pats ++ lamParams body))
+        (underLam body)
+    let spec =
+      shape => DefaultRow {
+        drSelf = defaultReceiverDict mname,
+        drReceiver = receiver,
+        drIface = ifaceWord,
+        drWord = shape.isWord,
+        drSupers = receiverFields receiver 0 (ifaceSuperCount ifaceWord dt),
+        drReqs =
+          receiverFields
+            receiver
+            (ifaceSuperCount ifaceWord dt)
+            (optionOr 0 (omLookup shape.isWord reqCounts)),
+      }
+    flatMap
+      (clause =>
+        let params =
+          take nMethodDicts pats
+            ++ [PVar receiver (Loc "" 0 0 0 0) noBinderId]
+            ++ fst clause
+        map
+          (shape =>
+            CImplEntry
+              mname
+              (tyvarsInArgs shape.isTys)
+              (declaredArityOr arities ifaceWord mname params)
+              (CImplDefault
+                ifaceWord
+                (optionOr noneHeadTag (headTyconHead shape.isTys))
+                shape.isWord
+                noImplSym
+                positions
+                params
+                (specializeRow (spec shape) (snd clause))))
+          heirs)
+      clauses
 
 -- A lambda's value parameters and lowered body.  Its parameters holding
 -- or-patterns are tested by a decision whose miss is a non-exhaustive match: a

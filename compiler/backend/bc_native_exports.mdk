@@ -14,7 +14,7 @@ import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
   CImplEntry(..), CProgram(..), CStmt(..), CallMode(..), CallSite(..),
   DeclFacts, MethodEvidence(..), entryKey, entryMethod, entryParts, implOwner,
-  isModuleMain, originModule, originOf
+  isModuleMain, originModule, originOf, LinkedRows(..), LinkedBinding(..)
 }
 import ir.core_walk.{foldExpr}
 import map as M
@@ -73,6 +73,29 @@ partitionNativeBindings moduleName facts binds names = start ()
           let owner = if origin == "" then moduleName else origin
           let native = NativeSelection name owner frame.argumentCount
           go rest selected (M.delete name remaining) locals (native :: natives)
+
+-- The native references a program that links [rows] reserves: each linked
+-- function or value its bindings or impl entries name, unless a binding of the
+-- program's own has that name.
+export
+linkedNativeSelections : LinkedRows -> CProgram -> List NativeSelection
+linkedNativeSelections rows (CProgram binds _ _ impls _ _) =
+  let own = Elems.fromList (map ((CBind name _ _ _) => name) binds)
+  let named =
+    Elems.fromList
+      (flatMap ((CBind _ clauses _ _) => clausesRefs clauses) binds
+        ++ flatMap
+          (entry =>
+            let (pats, body) = entryParts entry
+            clausesRefs [CClause pats body])
+          impls)
+  flatMap
+    ((row : LinkedBinding) =>
+      if Elems.has row.lbName named && not (Elems.has row.lbName own) then
+        [NativeSelection row.lbName row.lbOwner row.lbArity]
+      else
+        [])
+    rows.linkedBindings
 
 -- What the object keeps of [program] once the library bodies that never run in
 -- bytecode are dropped: each binding of [linked] (called through the package's
