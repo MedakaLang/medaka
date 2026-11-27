@@ -853,6 +853,9 @@ loadedSourceOf path = omLookup path (!loadedSourcesRef).sources
 loadedHomeOf : String -> Option (String, String)
 loadedHomeOf key = omLookup key (!loadedSourcesRef).homes
 
+-- A module as the loader hands it over: its id, its path and its declarations.
+export type LoadedDecls = (String, String, List Decl)
+
 -- The load returned `acc`: keep only the records of its modules, so what an
 -- earlier load left behind is released while a later read of this graph still
 -- finds every module.  A failed load settles nothing, because its caller keeps

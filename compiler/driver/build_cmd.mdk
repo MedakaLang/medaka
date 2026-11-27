@@ -28,9 +28,6 @@ import support.path.{hostText}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr}
 import string.{words, contains, startsWith, endsWith, split, trimAscii, lines}
-import types.tc_types.{DriveInputs(..)}
-import types.interface_frame.{InterfaceFault(..)}
-import types.prelude_decls.{PreludeDecls(..), PreludeTree(..)}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{linkVmRuntime}

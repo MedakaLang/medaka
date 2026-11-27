@@ -58,6 +58,7 @@ import support.sexp_value.{
   SExp(..), SexpError(..), atomBool, atomInt, expectAtom, parseSExp, renderSExp
 }
 import types.effect_rows.{Atom}
+import types.interface_frame as F
 import types.interface_frame.{
   InterfaceFault(..), framedFilePrefix, openFramed, openFramedPrefix, sha256Hex,
   verifyDigest
@@ -98,6 +99,11 @@ moduleFormatVersion = 9
 
 fileTag : String
 fileTag = "medaka-module"
+
+-- Whether [text] opens as a module interface file, whatever its format version.
+export
+isModuleFile : String -> Bool
+isModuleFile text = S.startsWith "(\{fileTag} " text
 
 -- ── writing ─────────────────────────────────────────────────────────────────
 
@@ -529,10 +535,6 @@ placeEntry : (Int, Int) -> IndexEntry -> ((Int, Int), IndexEntry)
 placeEntry (n, offset) e =
   ((n + 1, offset + e.ieLength), { e | ieOrdinal = n, ieOffset = offset })
 
-refusal : String -> String -> Result InterfaceFault a
-refusal path what =
-  Err (Malformed SexpError { seOffset = 0, sePath = path, seWhat = what })
-
 -- The file's text after the index must be as long as the entries say, which
 -- refuses a torn or extended file before any section is hashed.
 checkLength : List IndexEntry -> String -> Result InterfaceFault Unit
@@ -540,7 +542,7 @@ checkLength entries rest =
   let want = sum (map (e => e.ieLength) entries)
   let have = S.byteLength rest
   if want /= have then
-    refusal
+    F.refuse
       "file"
       "the index lists \{want} byte(s) of sections, the file holds \{have}"
   else
@@ -556,14 +558,31 @@ readSection receiver rest e =
   let path = "file/\{e.ieOrdinal}"
   let text = stringSliceBytes e.ieOffset (e.ieOffset + e.ieLength) rest
   if sha256Hex text /= e.ieDigest then
-    refusal path "the section does not match its digest"
+    F.refuse path "the section does not match its digest"
   else do
     node <- mapErr Malformed (parseSExp text)
     section <- mapErr Malformed (decSection receiver path node)
     if map joinKey section.msJoins /= map joinKey e.ieJoins then
-      refusal path "the section's joins are not the index's"
+      F.refuse path "the section's joins are not the index's"
     else
       Ok section
+
+-- The writer's high-water, the index's entries and the text after the index,
+-- once [gate] has found the header's key fresh and the index matches its digest.
+openGated : (FileKey -> Option String) ->
+  String ->
+  Result InterfaceFault (Int, List IndexEntry, String)
+openGated gate text = do
+  (fields, digest, prefix, rest) <- openFramedPrefix
+    fileTag
+    moduleFormatVersion
+    headerFieldCount
+    text
+  (key, high, count) <- mapErr Malformed (readHeaderFields fields)
+  _ <- stale (gate key)
+  _ <- verifyDigest digest prefix
+  entries <- mapErr Malformed (readIndex count prefix)
+  Ok (high, entries, rest)
 
 -- The writer's high-water and the file's sections, read over the receiver's
 -- in-process [receiver] key, once [gate] has found the header's key fresh.  The
@@ -576,15 +595,7 @@ decodeModuleFileGated : (FileKey -> Option String) ->
   String ->
   Result InterfaceFault (Int, List ModuleSection)
 decodeModuleFileGated gate receiver text = do
-  (fields, digest, prefix, rest) <- openFramedPrefix
-    fileTag
-    moduleFormatVersion
-    headerFieldCount
-    text
-  (key, high, count) <- mapErr Malformed (readHeaderFields fields)
-  _ <- stale (gate key)
-  _ <- verifyDigest digest prefix
-  entries <- mapErr Malformed (readIndex count prefix)
+  (high, entries, rest) <- openGated gate text
   _ <- checkLength entries rest
   sections <- traverse (readSection receiver rest) entries
   Ok (high, sections)
@@ -601,15 +612,7 @@ decodeModuleSectionGated : (FileKey -> Option String) ->
   String ->
   Result InterfaceFault (Int, Option ModuleInterface)
 decodeModuleSectionGated gate holds receiver text = do
-  (fields, digest, prefix, rest) <- openFramedPrefix
-    fileTag
-    moduleFormatVersion
-    headerFieldCount
-    text
-  (key, high, count) <- mapErr Malformed (readHeaderFields fields)
-  _ <- stale (gate key)
-  _ <- verifyDigest digest prefix
-  entries <- mapErr Malformed (readIndex count prefix)
+  (high, entries, rest) <- openGated gate text
   match find (e => holds e.ieJoins) entries
     None => Ok (high, None)
     Some e => do

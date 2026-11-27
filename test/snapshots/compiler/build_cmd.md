@@ -1,5 +1,5 @@
 # META
-source_lines=2404
+source_lines=2401
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -32,9 +32,6 @@ import support.path.{hostText}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr}
 import string.{words, contains, startsWith, endsWith, split, trimAscii, lines}
-import types.tc_types.{DriveInputs(..)}
-import types.interface_frame.{InterfaceFault(..)}
-import types.prelude_decls.{PreludeDecls(..), PreludeTree(..)}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{linkVmRuntime}
@@ -2412,9 +2409,6 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
-(DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true))))
-(DUse false (UseGroup ("types" "prelude_decls") ((mem "PreludeDecls" true) (mem "PreludeTree" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))
@@ -2704,9 +2698,6 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
-(DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true))))
-(DUse false (UseGroup ("types" "prelude_decls") ((mem "PreludeDecls" true) (mem "PreludeTree" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))

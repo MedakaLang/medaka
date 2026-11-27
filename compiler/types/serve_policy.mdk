@@ -45,8 +45,32 @@ public export data ServeOps = ServeOps {
   soUnboundIds : Mono -> List Int,
 }
 
--- A diagnostics drive's per-module payload (`graphModuleWorker`).
-export type DiagsPayload = (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView)
+-- A diagnostics drive's per-module payload (`graphModuleWorker`): the module's
+-- marked tree (empty on a drive that keeps none), its published schemes, its
+-- errors and warnings, and its invocation view when it is in the capture set.
+public export data DiagsPayload = DiagsPayload {
+  dpMarked : List Decl,
+  dpSchemes : List (String, PubScheme),
+  dpErrs : List TcDiag,
+  dpWarns : List TcDiag,
+  dpView : Option InvocationView,
+}
+
+-- A `DiagsPayload` from its five parts, in field order.
+export
+diagsPayload : List Decl ->
+  List (String, PubScheme) ->
+  List TcDiag ->
+  List TcDiag ->
+  Option InvocationView ->
+  DiagsPayload
+diagsPayload marked schemes errs warns view = DiagsPayload {
+  dpMarked = marked,
+  dpSchemes = schemes,
+  dpErrs = errs,
+  dpWarns = warns,
+  dpView = view,
+}
 
 -- The serve policy's state: whether the drive serves trees, whether it records,
 -- the source keys of the modules still to come, the graph key, the interface rows
@@ -169,16 +193,17 @@ serveStep st mid prog prev =
           ServeHit
             own
             (if isSubject prev mid then privateBindingsOf mi else [])
-            (
-              servedTrees st prev mi,
-              schemes,
-              errs,
-              warns,
-              if omHasKey mid st.ssCapture then
-                Some (readInvocationView mi.miInvocationView)
-              else
-                None,
-            )
+            DiagsPayload {
+              dpMarked = servedTrees st prev mi,
+              dpSchemes = schemes,
+              dpErrs = errs,
+              dpWarns = warns,
+              dpView =
+                if omHasKey mid st.ssCapture then
+                  Some (readInvocationView mi.miInvocationView)
+                else
+                  None,
+            }
             (diagsServe (servedState next mid mi))
         None =>
           let before = captureModuleRows prev.mcGraph
@@ -367,18 +392,18 @@ recordChecked st key before mctx own private done =
   let drained = withModDiags (st.ssOps.soDrain mctx) done
   match drained
     [] => (drained, diagsServe st)
-    (mid, (marked, schemes, errs, warns, _)) :: older =>
-      let published = freezeRows schemes
+    (mid, payload) :: older =>
+      let published = freezeRows payload.dpSchemes
       let trees =
         if st.ssTrees then
-          Some (freezeModuleTrees mid marked published before mctx)
+          Some (freezeModuleTrees mid payload.dpMarked published before mctx)
         else
           None
       let mi =
         freezeModuleInterface
           key
           (freshModuleSerial ())
-          (mid, (published, errs, warns))
+          (mid, (published, payload.dpErrs, payload.dpWarns))
           own
           private
           before
@@ -388,16 +413,14 @@ recordChecked st key before mctx own private done =
       (
         (
             mid,
-            (
-              marked,
-              published,
-              errs,
-              warns,
-              if omHasKey mid st.ssCapture then
-                Some (readInvocationView mi.miInvocationView)
-              else
-                None,
-            ),
+            { payload |
+              dpSchemes = published,
+              dpView =
+                if omHasKey mid st.ssCapture then
+                  Some (readInvocationView mi.miInvocationView)
+                else
+                  None,
+            },
           )
           :: older,
         diagsServe (rowFrozen st mid mi),
@@ -411,8 +434,8 @@ withModDiags : (List ModDiags -> List ModDiags) ->
 withModDiags f done = map withMarked (zipL done (f (map payloadRow done)))
 
 payloadRow : (String, DiagsPayload) -> ModDiags
-payloadRow (mid, (_, schemes, errs, warns, _)) = (mid, (schemes, errs, warns))
+payloadRow (mid, p) = (mid, (p.dpSchemes, p.dpErrs, p.dpWarns))
 
 withMarked : ((String, DiagsPayload), ModDiags) -> (String, DiagsPayload)
-withMarked ((mid, (marked, _, _, _, view)), (_, (schemes, errs, warns))) =
-  (mid, (marked, schemes, errs, warns, view))
+withMarked ((mid, p), (_, (schemes, errs, warns))) =
+  (mid, { p | dpSchemes = schemes, dpErrs = errs, dpWarns = warns })
