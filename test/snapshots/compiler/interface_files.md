@@ -1,5 +1,5 @@
 # META
-source_lines=769
+source_lines=787
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -592,19 +592,36 @@ moduleFileVerdict key modulePath =
         None => FileLoaded
 
 -- How each of [modulePaths] (modules below the stdlib [root]) stands now, from
--- one load of their closures.  A module that does not load leaves its file
--- stale in its source.
+-- one load of their closures.  When that load fails, each path is loaded alone,
+-- so one module that does not load leaves only its own file stale in its source.
 export
 moduleFileVerdicts : PreludeInputs ->
   String ->
   List String ->
   <IO> List (String, FileVerdict)
 moduleFileVerdicts inputs root modulePaths =
+  match loadedVerdicts inputs root modulePaths
+    Some verdicts => verdicts
+    None => map (p => (p, aloneVerdict inputs root p)) modulePaths
+
+-- The verdicts of [modulePaths] from one load of their closures, if it succeeds.
+loadedVerdicts : PreludeInputs ->
+  String ->
+  List String ->
+  <IO> Option (List (String, FileVerdict))
+loadedVerdicts inputs root modulePaths =
   match loadModuleClosure root (filterMap (moduleIdUnder root) modulePaths)
-    Err _ => map (p => (p, FileStale "source")) modulePaths
+    Err _ => None
     Ok mods =>
       let keys = zip (map (m => m.lmId) mods) (moduleFileKeys inputs mods)
-      map (p => (p, verdictAmong keys root p)) modulePaths
+      Some (map (p => (p, verdictAmong keys root p)) modulePaths)
+
+-- The verdict of [path] from the load of its closure alone: stale in its source
+-- when that does not load.
+aloneVerdict : PreludeInputs -> String -> String -> <IO> FileVerdict
+aloneVerdict inputs root path = match loadedVerdicts inputs root [path]
+  Some [(_, verdict)] => verdict
+  _ => FileStale "source"
 
 verdictAmong : List (String, FileKey) -> String -> String -> <IO> FileVerdict
 verdictAmong keys root path = match moduleIdUnder root path
@@ -656,7 +673,8 @@ seedCheckFiles stop inputs owned loaded =
 -- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),
 -- each against the key it has now for the prelude texts of [inputs].  Returns
 -- each module's id and verdict, in load order; `MEDAKA_NO_INTERFACE` disables
--- every file.  The writer's variable high-water is raised on this process.
+-- every file.  The largest existential or pattern-authority id the files hold is
+-- raised to on this process (`tc_state.mdk:raiseHighWaterTo`).
 seedModuleFiles : PreludeInputs ->
   List String ->
   List (String, String, List Decl) ->
@@ -898,7 +916,11 @@ staleModule _ = None
 (DTypeSig true "moduleFileVerdict" (TyFun (TyCon "FileKey") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict")))))
 (DFunDef false "moduleFileVerdict" ((PVar "key") (PVar "modulePath")) (EMatch (EApp (EVar "readFile") (EApp (EVar "moduleInterfacePath") (EVar "modulePath"))) (arm (PCon "Err" PWild) () (EVar "FileMissing")) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "readModuleFileKey") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EApp (EVar "faultComponent") (EVar "fault")))) (arm (PCon "Ok" (PVar "stored")) () (EMatch (EApp (EApp (EVar "keyDifference") (EVar "key")) (EVar "stored")) (arm (PCon "Some" (PVar "component")) () (EApp (EVar "FileStale") (EVar "component"))) (arm (PCon "None") () (EVar "FileLoaded"))))))))
 (DTypeSig true "moduleFileVerdicts" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileVerdict"))))))))
-(DFunDef false "moduleFileVerdicts" ((PVar "inputs") (PVar "root") (PVar "modulePaths")) (EMatch (EApp (EApp (EVar "loadModuleClosure") (EVar "root")) (EApp (EApp (EVar "filterMap") (EApp (EVar "moduleIdUnder") (EVar "root"))) (EVar "modulePaths"))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EVar "FileStale") (ELit (LString "source")))))) (EVar "modulePaths"))) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "lmId"))) (EVar "mods"))) (EApp (EApp (EVar "moduleFileKeys") (EVar "inputs")) (EVar "mods")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EVar "verdictAmong") (EVar "keys")) (EVar "root")) (EVar "p"))))) (EVar "modulePaths")))))))
+(DFunDef false "moduleFileVerdicts" ((PVar "inputs") (PVar "root") (PVar "modulePaths")) (EMatch (EApp (EApp (EApp (EVar "loadedVerdicts") (EVar "inputs")) (EVar "root")) (EVar "modulePaths")) (arm (PCon "Some" (PVar "verdicts")) () (EVar "verdicts")) (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EVar "aloneVerdict") (EVar "inputs")) (EVar "root")) (EVar "p"))))) (EVar "modulePaths")))))
+(DTypeSig false "loadedVerdicts" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileVerdict")))))))))
+(DFunDef false "loadedVerdicts" ((PVar "inputs") (PVar "root") (PVar "modulePaths")) (EMatch (EApp (EApp (EVar "loadModuleClosure") (EVar "root")) (EApp (EApp (EVar "filterMap") (EApp (EVar "moduleIdUnder") (EVar "root"))) (EVar "modulePaths"))) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "lmId"))) (EVar "mods"))) (EApp (EApp (EVar "moduleFileKeys") (EVar "inputs")) (EVar "mods")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EVar "verdictAmong") (EVar "keys")) (EVar "root")) (EVar "p"))))) (EVar "modulePaths"))))))))
+(DTypeSig false "aloneVerdict" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
+(DFunDef false "aloneVerdict" ((PVar "inputs") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EApp (EVar "loadedVerdicts") (EVar "inputs")) (EVar "root")) (EListLit (EVar "path"))) (arm (PCon "Some" (PList (PTuple PWild (PVar "verdict")))) () (EVar "verdict")) (arm PWild () (EApp (EVar "FileStale") (ELit (LString "source"))))))
 (DTypeSig false "verdictAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
 (DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "moduleFileVerdict") (EVar "key")) (EVar "path")))))))
 (DTypeSig false "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))
@@ -1050,7 +1072,11 @@ staleModule _ = None
 (DTypeSig true "moduleFileVerdict" (TyFun (TyCon "FileKey") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict")))))
 (DFunDef false "moduleFileVerdict" ((PVar "key") (PVar "modulePath")) (EMatch (EApp (EVar "readFile") (EApp (EVar "moduleInterfacePath") (EVar "modulePath"))) (arm (PCon "Err" PWild) () (EVar "FileMissing")) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "readModuleFileKey") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EApp (EVar "faultComponent") (EVar "fault")))) (arm (PCon "Ok" (PVar "stored")) () (EMatch (EApp (EApp (EVar "keyDifference") (EVar "key")) (EVar "stored")) (arm (PCon "Some" (PVar "component")) () (EApp (EVar "FileStale") (EVar "component"))) (arm (PCon "None") () (EVar "FileLoaded"))))))))
 (DTypeSig true "moduleFileVerdicts" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileVerdict"))))))))
-(DFunDef false "moduleFileVerdicts" ((PVar "inputs") (PVar "root") (PVar "modulePaths")) (EMatch (EApp (EApp (EVar "loadModuleClosure") (EVar "root")) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "moduleIdUnder") (EVar "root"))) (EVar "modulePaths"))) (arm (PCon "Err" PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EVar "FileStale") (ELit (LString "source")))))) (EVar "modulePaths"))) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "lmId"))) (EVar "mods"))) (EApp (EApp (EVar "moduleFileKeys") (EVar "inputs")) (EVar "mods")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EVar "verdictAmong") (EVar "keys")) (EVar "root")) (EVar "p"))))) (EVar "modulePaths")))))))
+(DFunDef false "moduleFileVerdicts" ((PVar "inputs") (PVar "root") (PVar "modulePaths")) (EMatch (EApp (EApp (EApp (EVar "loadedVerdicts") (EVar "inputs")) (EVar "root")) (EVar "modulePaths")) (arm (PCon "Some" (PVar "verdicts")) () (EVar "verdicts")) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EVar "aloneVerdict") (EVar "inputs")) (EVar "root")) (EVar "p"))))) (EVar "modulePaths")))))
+(DTypeSig false "loadedVerdicts" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileVerdict")))))))))
+(DFunDef false "loadedVerdicts" ((PVar "inputs") (PVar "root") (PVar "modulePaths")) (EMatch (EApp (EApp (EVar "loadModuleClosure") (EVar "root")) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "moduleIdUnder") (EVar "root"))) (EVar "modulePaths"))) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "lmId"))) (EVar "mods"))) (EApp (EApp (EVar "moduleFileKeys") (EVar "inputs")) (EVar "mods")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EVar "verdictAmong") (EVar "keys")) (EVar "root")) (EVar "p"))))) (EVar "modulePaths"))))))))
+(DTypeSig false "aloneVerdict" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
+(DFunDef false "aloneVerdict" ((PVar "inputs") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EApp (EVar "loadedVerdicts") (EVar "inputs")) (EVar "root")) (EListLit (EVar "path"))) (arm (PCon "Some" (PList (PTuple PWild (PVar "verdict")))) () (EVar "verdict")) (arm PWild () (EApp (EVar "FileStale") (ELit (LString "source"))))))
 (DTypeSig false "verdictAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
 (DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "moduleFileVerdict") (EVar "key")) (EVar "path")))))))
 (DTypeSig false "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))

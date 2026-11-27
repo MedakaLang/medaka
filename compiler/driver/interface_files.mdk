@@ -588,19 +588,36 @@ moduleFileVerdict key modulePath =
         None => FileLoaded
 
 -- How each of [modulePaths] (modules below the stdlib [root]) stands now, from
--- one load of their closures.  A module that does not load leaves its file
--- stale in its source.
+-- one load of their closures.  When that load fails, each path is loaded alone,
+-- so one module that does not load leaves only its own file stale in its source.
 export
 moduleFileVerdicts : PreludeInputs ->
   String ->
   List String ->
   <IO> List (String, FileVerdict)
 moduleFileVerdicts inputs root modulePaths =
+  match loadedVerdicts inputs root modulePaths
+    Some verdicts => verdicts
+    None => map (p => (p, aloneVerdict inputs root p)) modulePaths
+
+-- The verdicts of [modulePaths] from one load of their closures, if it succeeds.
+loadedVerdicts : PreludeInputs ->
+  String ->
+  List String ->
+  <IO> Option (List (String, FileVerdict))
+loadedVerdicts inputs root modulePaths =
   match loadModuleClosure root (filterMap (moduleIdUnder root) modulePaths)
-    Err _ => map (p => (p, FileStale "source")) modulePaths
+    Err _ => None
     Ok mods =>
       let keys = zip (map (m => m.lmId) mods) (moduleFileKeys inputs mods)
-      map (p => (p, verdictAmong keys root p)) modulePaths
+      Some (map (p => (p, verdictAmong keys root p)) modulePaths)
+
+-- The verdict of [path] from the load of its closure alone: stale in its source
+-- when that does not load.
+aloneVerdict : PreludeInputs -> String -> String -> <IO> FileVerdict
+aloneVerdict inputs root path = match loadedVerdicts inputs root [path]
+  Some [(_, verdict)] => verdict
+  _ => FileStale "source"
 
 verdictAmong : List (String, FileKey) -> String -> String -> <IO> FileVerdict
 verdictAmong keys root path = match moduleIdUnder root path
@@ -652,7 +669,8 @@ seedCheckFiles stop inputs owned loaded =
 -- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),
 -- each against the key it has now for the prelude texts of [inputs].  Returns
 -- each module's id and verdict, in load order; `MEDAKA_NO_INTERFACE` disables
--- every file.  The writer's variable high-water is raised on this process.
+-- every file.  The largest existential or pattern-authority id the files hold is
+-- raised to on this process (`tc_state.mdk:raiseHighWaterTo`).
 seedModuleFiles : PreludeInputs ->
   List String ->
   List (String, String, List Decl) ->
