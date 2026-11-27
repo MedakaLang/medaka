@@ -321,14 +321,14 @@ not utf-8: EILSEQ"
 # The read-side twin of declared_bound, written with externs wasm lowers: nested
 # bounds, a helper, a delayed and a stored callback, mode independence, and a
 # bound re-entered by non-tail recursion.
-confine_case declared_bound_read . "read: Err cfg/link/a.txt $outside [\"cfg/*\"]
-helper: Err cfg/link/a.txt $outside [\"cfg/*\"]
+confine_case declared_bound_read . "read: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+helper: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 inner: Ok
-outer: Err cfg/link/a.txt $outside [\"cfg/*\"]
-delay: Err cfg/link/a.txt $outside [\"cfg/*\"]
-packed: Err cfg/link/a.txt $outside [\"cfg/*\"]
+outer: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+delay: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+packed: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 read under write: Ok
-write under write: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
+write under write: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
 write under read: Ok
 3
 restored: Ok"
@@ -338,25 +338,25 @@ restored: Ok"
 # field, a combinator over the index, and the standard library's `Async`.  An
 # unsigned `main` is bounded by the row it is inferred at, so a row with an open
 # tail, which states no closed bound of its own, is held to the manifest's.
-confine_case effect_index_bound . "boxed: Err cfg/link/a.txt $outside [\"cfg/*\"]
-boxed later: Err cfg/link/a.txt $outside [\"cfg/*\"]
-stored: Err cfg/link/a.txt $outside [\"cfg/*\"]
-held: Err cfg/link/a.txt $outside [\"cfg/*\"]
-async: Err cfg/link/a.txt $outside [\"cfg/*\"]
-combined: Err cfg/link/a.txt $outside [\"cfg/*\"]
-open arrow: Err cfg/link/a.txt $outside [\"cfg/*\"]
-open index: Err cfg/link/a.txt $outside [\"cfg/*\"]
+confine_case effect_index_bound . "boxed: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+boxed later: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+stored: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+held: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+async: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+combined: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+open arrow: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+open index: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 inside: Ok"
-confine_case declared_bound . "direct: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
-dotdot: Err cfg/link/../stolen.txt $outside [\"cfg/link/*\"]
-helper: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
-alias: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
-read: Err cfg/link/a.txt $outside [\"cfg/*\"]
+confine_case declared_bound . "direct: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+dotdot: Err ENOTCAPABLE: cfg/link/../stolen.txt $outside [\"cfg/link/*\"]
+helper: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+alias: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+read: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 inside: Ok
-delay: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
-delay alias: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
-packed: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
-method: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
+delay: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+delay alias: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+packed: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+method: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
 union: Ok
 explicit link: Ok
 restored: Ok"
@@ -366,50 +366,50 @@ confine_case bounded_recursion . "True" native
 # confines it in (rename both paths, the source first), and a bound a wide row cannot lift.
 confine_case fs_family . "list cfg: Ok [a.txt, dangling, link, out, sub]
 list sub: Ok []
-list up: Err cfg/../outdir $outside [\"cfg/*\"]
-list link: Err cfg/link $outside [\"cfg/*\"]
+list up: Err ENOTCAPABLE: cfg/../outdir $outside [\"cfg/*\"]
+list link: Err ENOTCAPABLE: cfg/link $outside [\"cfg/*\"]
 list absent: Err (host)
 list file: Err (host)
 stat file: Ok size=7 isDir=False isFile=True
 stat dir: Ok size=- isDir=True isFile=False
 stat inside link: Ok size=7 isDir=False isFile=True
-stat up: Err cfg/../secret.txt $outside [\"cfg/*\"]
-stat link out: Err cfg/out $outside [\"cfg/*\"]
+stat up: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+stat link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
 stat absent: Err (host)
 write new: Ok
 write inside: Ok
-write up: Err cfg/../new.txt $outside [\"cfg/*\"]
-write link out: Err cfg/out $outside [\"cfg/*\"]
-write dangling: Err cfg/dangling $outside [\"cfg/*\"]
+write up: Err ENOTCAPABLE: cfg/../new.txt $outside [\"cfg/*\"]
+write link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
+write dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 write dir: Err (host)
 move: Ok
 move back: Ok
 move over: Ok
 move absent: Err (host)
-move dst out: Err cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
-move src out: Err cfg/../secret.txt $outside [\"cfg/*\"]
-move both out: Err cfg/../secret.txt $outside [\"cfg/*\"]
+move dst out: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
+move src out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+move both out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 move symlink: Ok
 move across: Ok
 move across back: Ok
-move across wrong way: Err outdir/../secret.txt $outside [\"outdir/*\"]
+move across wrong way: Err ENOTCAPABLE: outdir/../secret.txt $outside [\"outdir/*\"]
 after: Ok [b.txt, out]
-bound move: Err cfg/link/a.txt $outside [\"cfg/*\"]
-bound write: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
-bound list: Err cfg/link/ $outside [\"cfg/*\"]
-bound stat: Err cfg/link/a.txt $outside [\"cfg/*\"]"
+bound move: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+bound write: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+bound list: Err ENOTCAPABLE: cfg/link/ $outside [\"cfg/*\"]
+bound stat: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]"
 # appendFile: the write mode of writeFile, the bound through a wide row, and an OS error.
 confine_case append_file . "inside: Ok
 inside read: Ok granted+x
 new: Ok
 new read: Ok +x
 sub: Ok
-up: Err cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
-link out: Err cfg/out $outside [\"cfg/*\"]
-dangling: Err cfg/dangling $outside [\"cfg/*\"]
+up: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
+link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
+dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 dir: Err (host)
 absent dir: Err (host)
-bound append: Err cfg/link/stolen.txt $outside [\"cfg/*\"]"
+bound append: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
 # makeDir confines in entry mode: a link as the last component is the entry, which
 # exists already, so it is never made through.
 confine_case make_dir . "make new: Ok
@@ -417,65 +417,65 @@ make inside new: Ok
 make new again: Err (host)
 make existing: Err (host)
 make file: Err (host)
-make up: Err cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
+make up: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
 make link: Err (host)
 make link out: Err (host)
 make dangling: Err (host)
 make absent parent: Err (host)
-make through link: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
-bound make: Err cfg/link/stolen.txt $outside [\"cfg/*\"]"
+make through link: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+bound make: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
 # removeFile and removeDir confine in entry mode: a link as the last component is the
 # entry (removed, or ENOTDIR for rmdir), and a link before it is followed.
 confine_case remove_file . "remove a: Ok
 remove a again: Err (host)
-remove up: Err cfg/../secret.txt $outside [\"cfg/*\"]
+remove up: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 remove link: Ok
 remove dangling: Ok
 remove dir: Err (host)
 remove absent dir: Err (host)
-remove through link: Err cfg/link/a.txt $outside [\"cfg/*\"]
-bound remove: Err cfg/link/stolen.txt $outside [\"cfg/*\"]"
+remove through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+bound remove: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
 confine_case remove_dir . "remove sub: Ok
 remove sub again: Err (host)
 remove file: Err (host)
 remove link: Err (host)
-remove up: Err cfg/../outdir $outside [\"cfg/*\"]
+remove up: Err ENOTCAPABLE: cfg/../outdir $outside [\"cfg/*\"]
 remove absent: Err (host)
-remove through link: Err cfg/link/sub $outside [\"cfg/*\"]
-bound remove: Err cfg/link/sub $outside [\"cfg/*\"]"
+remove through link: Err ENOTCAPABLE: cfg/link/sub $outside [\"cfg/*\"]
+bound remove: Err ENOTCAPABLE: cfg/link/sub $outside [\"cfg/*\"]"
 # fsync follows its last component, as writeFile does, and flushes a directory too.
 confine_case fsync . "flush file: Ok
 flush dir: Ok
-flush up: Err cfg/../secret.txt $outside [\"cfg/*\"]
-flush link out: Err cfg/out $outside [\"cfg/*\"]
-flush dangling: Err cfg/dangling $outside [\"cfg/*\"]
+flush up: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+flush link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
+flush dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 flush absent: Err (host)
-flush through link: Err cfg/link/a.txt $outside [\"cfg/*\"]
-bound flush: Err cfg/link/stolen.txt $outside [\"cfg/*\"]"
+flush through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+bound flush: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
 # fileMode follows its last component, as statFile does; the bits themselves are the
 # umask's, so a success prints only that they lie in 0 to 4095.
 confine_case file_mode . "mode file: Ok in range
 mode dir: Ok in range
 mode inside link: Ok in range
-mode up: Err cfg/../secret.txt $outside [\"cfg/*\"]
-mode link out: Err cfg/out $outside [\"cfg/*\"]
-mode dangling: Err cfg/dangling $outside [\"cfg/*\"]
+mode up: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+mode link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
+mode dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 mode absent: Err (host)
-mode through link: Err cfg/link/a.txt $outside [\"cfg/*\"]
-bound mode: Err cfg/link/stolen.txt $outside [\"cfg/*\"]"
+mode through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+bound mode: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
 # writeFileMode writes as writeFile does, and leaves the file at exactly the mode given.
 confine_case write_file_mode . "new: Ok
 new mode: Ok 384
 overwrite: Ok
 overwrite mode: Ok 420
 inside sub: Ok
-up: Err cfg/../new2.txt $outside [\"cfg/*\"]
-link out: Err cfg/out $outside [\"cfg/*\"]
-dangling: Err cfg/dangling $outside [\"cfg/*\"]
+up: Err ENOTCAPABLE: cfg/../new2.txt $outside [\"cfg/*\"]
+link out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
+dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
 dir: Err (host)
 absent dir: Err (host)
-through link: Err cfg/link/a.txt $outside [\"cfg/*\"]
-bound write: Err cfg/link/stolen.txt $outside [\"cfg/*\"]"
+through link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+bound write: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]"
 confine_case user_file_labels . "Ok granted
 Ok ()"
 confine_case grant_bound_joins . "Ok ()
@@ -503,29 +503,29 @@ for fixture in nested_value nested_widen aggregate_widen compose recursive_aggre
 done
 confine_case paths . "dotdot first: Ok
 dotdot middle in: Ok
-dotdot middle out: Err cfg/sub/../../secret.txt $outside [\"cfg/*\"]
-dotdot last out: Err cfg/../secret.txt $outside [\"cfg/*\"]
-symlink out: Err cfg/out $outside [\"cfg/*\"]
+dotdot middle out: Err ENOTCAPABLE: cfg/sub/../../secret.txt $outside [\"cfg/*\"]
+dotdot last out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+symlink out: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
 symlink in: Ok
 new file: Ok
 new file read: Ok
 new dir: Ok
-new file out: Err cfg/../new.txt $outside [\"cfg/*\"]
-dangling: Err cfg/dangling $outside [\"cfg/*\"]
-dotdot in absent tail: Err cfg/nodir/../../x.txt $outside [\"cfg/*\"]
-remove outside link: Err cfg/../inlink $outside [\"cfg/*\"]
+new file out: Err ENOTCAPABLE: cfg/../new.txt $outside [\"cfg/*\"]
+dangling: Err ENOTCAPABLE: cfg/dangling $outside [\"cfg/*\"]
+dotdot in absent tail: Err ENOTCAPABLE: cfg/nodir/../../x.txt $outside [\"cfg/*\"]
+remove outside link: Err ENOTCAPABLE: cfg/../inlink $outside [\"cfg/*\"]
 remove inside link: Ok
-rename dst out: Err cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
-rename src out: Err cfg/../secret.txt $outside [\"cfg/*\"]
+rename dst out: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
+rename src out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 rename inside: Ok
 absolute in: Ok
-absolute out: Err /dev/../etc/passwd $outside [\"/dev/*\"]
+absolute out: Err ENOTCAPABLE: /dev/../etc/passwd $outside [\"/dev/*\"]
 absent element in: Err (host)
-absent element out: Err nowhere/../secret.txt $outside [\"nowhere/*\"]
+absent element out: Err ENOTCAPABLE: nowhere/../secret.txt $outside [\"nowhere/*\"]
 element symlink in: Ok
-element symlink out: Err link/../secret.txt $outside [\"link/*\"]
+element symlink out: Err ENOTCAPABLE: link/../secret.txt $outside [\"link/*\"]
 element dotdot in: Ok
-element dotdot out: Err cfg/sub/../../secret.txt $outside [\"cfg/sub/../*\"]"
+element dotdot out: Err ENOTCAPABLE: cfg/sub/../../secret.txt $outside [\"cfg/sub/../*\"]"
 # A path with an embedded NUL is judged as the prefix the operating system opens:
 # a dangling link named before the NUL is refused, never written through, so
 # newsecret.txt (cfg/dangling's absent target) stays absent.
@@ -540,24 +540,24 @@ read link out nul: Refused
 inside nul: Ok
 read inside nul: Ok
 read back: Ok"
-confine_case shapes . "handle: Err cfg/../secret.txt $outside [\"cfg/*\"]
-wrapper: Err cfg/../secret.txt $outside [\"cfg/*\"]
-isDir: Err cfg/../outdir $outside [\"cfg/*\"]
-app: Err cfg/../secret.txt $outside [\"cfg/*\"]
-list: Err cfg/../secret.txt $outside [\"cfg/*\"]
-ref: Err cfg/../secret.txt $outside [\"cfg/*\"]
-local: Err cfg/../secret.txt $outside [\"cfg/*\"]
-delay: Err cfg/../secret.txt $outside [\"cfg/*\"]
+confine_case shapes . "handle: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+wrapper: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+isDir: Err ENOTCAPABLE: cfg/../outdir $outside [\"cfg/*\"]
+app: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+list: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+ref: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+local: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+delay: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 existential: Ok
-method: Err cfg/../secret.txt $outside [\"cfg/*\"]
-poly: Err cfg/../secret.txt $outside [\"cfg/*\"]
-partial method: Err cfg/../secret.txt $outside [\"cfg/*\"]
-partial write: Err cfg/../pwned.txt $outside [\"cfg/*\"]"
+method: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+poly: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+partial method: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+partial write: Err ENOTCAPABLE: cfg/../pwned.txt $outside [\"cfg/*\"]"
 confine_case cwd other "Ok (other granted)
-Err (cfg/../../cfg/a.txt $outside [\"cfg/*\"])"
+Err (ENOTCAPABLE: cfg/../../cfg/a.txt $outside [\"cfg/*\"])"
 confine_case join . "Ok (top secret)
 Ok granted
-Err (outdir/../secret.txt $outside [\"cfg/a.txt\", \"outdir/*\"])"
+Err (ENOTCAPABLE: outdir/../secret.txt $outside [\"cfg/a.txt\", \"outdir/*\"])"
 confine_case exists_panic . "True" panic
 confine_case canonicalize_panic . "True" panic
 # canonicalizePath answers the same absolute path on every engine: `.` dropped,
@@ -594,7 +594,7 @@ canon_case
 # interpreter's confinePath (compiler/eval/eval.mdk) compares canonicalizePath's
 # U+FFFD text instead and admits the escape, so `run` is not an engine here.
 confine_case lossy_names lossy/w "inside: Ok granted
-escape: Err g/../w/s/secret.txt $outside [\"g/*\"]
+escape: Err ENOTCAPABLE: g/../w/s/secret.txt $outside [\"g/*\"]
 True
 True" native
 # A binding's grants follow its identity, never its spelling: a helper named like
@@ -602,35 +602,35 @@ True" native
 # head index named like a method's binder, an imported redeclaration of a file
 # extern, and a method whose type ends in a function alias are each confined.
 confine_case names . "append in: Ok
-append out: Err cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
+append out: Err ENOTCAPABLE: cfg/../outdir/stolen.txt $outside [\"cfg/*\"]
 sub in: Ok
-sub out: Err cfg/../secret.txt $outside [\"cfg/*\"]
+sub out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 log in: Ok
-log out: Err cfg/../pwned.txt $outside [\"cfg/*\"]"
+log out: Err ENOTCAPABLE: cfg/../pwned.txt $outside [\"cfg/*\"]"
 confine_case dependency_method/main . "2
 Ok granted
-Err cfg/../secret.txt $outside [\"cfg/*\"]"
+Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
 confine_case ffi_stat/main . "4
 isFile in: Ok
-isFile out: Err cfg/../secret.txt $outside [\"cfg/*\"]
-isDir out: Err cfg/../outdir $outside [\"cfg/*\"]
-fileSize out: Err cfg/../secret.txt $outside [\"cfg/*\"]"
+isFile out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+isDir out: Err ENOTCAPABLE: cfg/../outdir $outside [\"cfg/*\"]
+fileSize out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
 confine_case indexed_head . "load in: Ok
-load out: Err cfg/../secret.txt $outside [\"cfg/*\"]
+load out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 copy in: Ok
-copy src out: Err cfg/../secret.txt $outside [\"cfg/*\"]
-copy dst out: Err outdir/../pwned.txt $outside [\"outdir/*\"]"
+copy src out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+copy dst out: Err ENOTCAPABLE: outdir/../pwned.txt $outside [\"outdir/*\"]"
 confine_case redeclared_extern/main . "Ok granted
-Err cfg/../secret.txt $outside [\"cfg/*\"]"
+Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
 confine_case method_named_readfile/main . "2
 Ok [\"granted\"]
-Err cfg/../secret.txt $outside [\"cfg/*\"]"
+Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
 confine_case alias_method . "in: Ok granted
-out: Err cfg/../secret.txt $outside [\"cfg/*\"]"
+out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
 # A pattern-ranging binder (`Authority FileWrite*`) extended in a body is
 # granted the call site's pattern, and a name climbing out of it is refused.
 confine_case pattern_binder . "in: Ok
-out: Err data/../pwned.txt $outside [\"data/*\"]"
+out: Err ENOTCAPABLE: data/../pwned.txt $outside [\"data/*\"]"
 # A `..` in a path's constant part is refused before any grant exists: a `..`
 # after a named component is never within a narrower bound, so a `data/*` bound
 # does not cover a write under `data/../`, and the program does not check.
@@ -677,8 +677,8 @@ deep_case() {
     bad "confine_deep_cwd" "expected [$1], run printed [$out_run], build printed [$out_build], wasm printed [$out_wasm]"
   fi
 }
-deep_case "Err (cfg/a.txt $outside [\"cfg/*\"])
-Err (cfg/../secret.txt $outside [\"cfg/*\"])"
+deep_case "Err (ENOTCAPABLE: cfg/a.txt $outside [\"cfg/*\"])
+Err (ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"])"
 
 # ── stdin ────────────────────────────────────────────────────────────────────
 # The four readers share one buffer on native and on wasmgc/node, so the same
