@@ -1,4 +1,4 @@
-import support.cli_targets.{hostText}
+import support.path.{hostText}
 import frontend.source_sites.{stampModulePaths}
 import backend.native_call_plan.{nativeCalls, NativeCall}
 import map as M

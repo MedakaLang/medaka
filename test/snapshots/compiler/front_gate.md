@@ -1,8 +1,8 @@
 # META
-source_lines=529
+source_lines=528
 stages=DESUGAR,MARK
 # SOURCE
-import support.cli_targets.{hostText}
+import support.path.{hostText, dirOf}
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- compiler/driver/front_gate.mdk — the front-end error renderers the CLI verbs
@@ -64,7 +64,6 @@ import driver.loader.{
   findImportLoc,
   availableModulesHint,
 }
-import support.path.{dirOf}
 import support.util.{joinNl, splitLast}
 import support.stage_count.{stageExit}
 import tools.target_check.{foldTargetDiags}
@@ -533,7 +532,7 @@ fileWithNotes key notes (JObject members) = match toList members
 fileWithNotes _ _ _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "parseDiagnosticToDiag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
@@ -544,7 +543,6 @@ fileWithNotes _ _ _ = None
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "internalGuardFor" false) (mem "moduleTrusted" false) (mem "resolveModulesErrorsByFile" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckJson" true) (mem "Diag" true) (mem "DiagId" true) (mem "Severity" true) (mem "cjDiagnostic" false) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "emitOverrideNotes" false) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "siblingPairsOf" false) (mem "relDiagPath" false) (mem "hintResErrorPairs" false) (mem "mainEntryError" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliSrc" false) (mem "ppMainEntryError" false) (mem "ppResolveErrorsByFile" false) (mem "srcLinesArr" false) (mem "stdlibExportsReader" false) (mem "surfaceErrors" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "OverrideNote" false) (mem "loadErrorSite" false) (mem "dropPathTriple" false) (mem "entrySearchRoots" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "modIdToPath" false) (mem "projectTrustedMods" false) (mem "readSource" false) (mem "unknownModuleIdOf" false) (mem "findImportLoc" false) (mem "availableModulesHint" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitLast" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false))))
@@ -620,7 +618,7 @@ fileWithNotes _ _ _ = None
 (DFunDef false "fileWithNotes" (PWild PWild PWild) (EVar "None"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "parseDiagnosticToDiag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
@@ -631,7 +629,6 @@ fileWithNotes _ _ _ = None
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "internalGuardFor" false) (mem "moduleTrusted" false) (mem "resolveModulesErrorsByFile" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckJson" true) (mem "Diag" true) (mem "DiagId" true) (mem "Severity" true) (mem "cjDiagnostic" false) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "emitOverrideNotes" false) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "siblingPairsOf" false) (mem "relDiagPath" false) (mem "hintResErrorPairs" false) (mem "mainEntryError" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliSrc" false) (mem "ppMainEntryError" false) (mem "ppResolveErrorsByFile" false) (mem "srcLinesArr" false) (mem "stdlibExportsReader" false) (mem "surfaceErrors" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "OverrideNote" false) (mem "loadErrorSite" false) (mem "dropPathTriple" false) (mem "entrySearchRoots" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "modIdToPath" false) (mem "projectTrustedMods" false) (mem "readSource" false) (mem "unknownModuleIdOf" false) (mem "findImportLoc" false) (mem "availableModulesHint" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitLast" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false))))

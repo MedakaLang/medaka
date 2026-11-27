@@ -81,7 +81,9 @@ import support.util.{
 import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
-import support.path.{baseOf, chopExt, dirOf, joinPath, canonicalOrSelf}
+import support.path.{
+  baseOf, chopExt, dirOf, joinPath, canonicalOrSelf, hostText
+}
 import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
   perfEnabled,
@@ -315,7 +317,7 @@ import tools.lint_cmd.{
   LintRun(..),
   inactiveInternalRuleUse,
 }
-import support.cli_targets.{lintTargetExists, expandLintTarget, hostText}
+import support.cli_targets.{lintTargetExists, expandLintTarget}
 import tools.check_policy.{
   runCheckPolicy,
   PolicyArgs(..),

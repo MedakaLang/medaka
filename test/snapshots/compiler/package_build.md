@@ -1,12 +1,12 @@
 # META
-source_lines=278
+source_lines=277
 stages=DESUGAR,MARK
 # SOURCE
 -- A library package, lowered and emitted from its modules alone: no entry, no
 -- reach filter, no source DCE, the whole-program passes off, no program `main`.
 -- `vm_run.mdk` owns the same lowering for one program.
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, canonicalOrSelf}
 import frontend.ast.{Decl, externDecls}
 import frontend.desugar.{desugarIn}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -46,7 +46,6 @@ import ir.core_ir_lower.{
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
 import list.{indexed, last}
-import support.path.{canonicalOrSelf}
 import string.{join, startsWith, stripPrefix, toChars, isAlphaNum}
 
 -- The package's native module text, with its `mdk_pkg` record, and the interface
@@ -282,7 +281,7 @@ isPlain : Char -> Bool
 isPlain c = isAlphaNum c || c == '_' || c == '.'
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "externDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
@@ -305,7 +304,6 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" true) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "packageModules" false) (mem "stdlibFingerprint" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false))))
-(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "isAlphaNum" false))))
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -335,7 +333,7 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DFunDef false "isPlain" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "externDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
@@ -358,7 +356,6 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" true) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "packageModules" false) (mem "stdlibFingerprint" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false))))
-(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "isAlphaNum" false))))
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))

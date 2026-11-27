@@ -20,7 +20,7 @@
 -- (`inertCalls`: `eval.eval`'s `pSetAbortReport` takes both strings and does
 -- nothing, because a guest program must not rewrite the host's abort report).
 
-import support.cli_targets.{hostText}
+import support.path.{hostText}
 import backend.extern_catalog.{
   Disposition(..),
   catalogRows,

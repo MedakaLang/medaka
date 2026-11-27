@@ -30,7 +30,7 @@ stages=DESUGAR,MARK
 -- matching and the run fails closed with the key it looked for — the loud half
 -- of the invariant above, not a wrong answer.
 
-import support.cli_targets.{hostText}
+import support.path.{hostText}
 import driver.diagnostics.{Diag(..), diagIdText, Severity(..)}
 import tools.lint.{Finding(..), applyFindingDeny}
 import support.util.{
@@ -416,7 +416,7 @@ exemptRulesFor (LintExempt cwd rows) target =
     [] => []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" true) (mem "applyFindingDeny" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "listLen" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "reverseL" false))))
@@ -508,7 +508,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "exemptRulesFor" ((PCon "LintExempt" (PVar "cwd") (PVar "rows")) (PVar "target")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "baselineKeyOf") (EVar "cwd")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EBinOp "==" (EFieldAccess (EVar "r") "exemptFile") (EVar "key")))) (EVar "rows")) (arm (PCons (PVar "r") PWild) () (EFieldAccess (EVar "r") "exemptRules")) (arm (PList) () (EListLit))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("tools" "lint") ((mem "Finding" true) (mem "applyFindingDeny" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "listLen" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "reverseL" false))))

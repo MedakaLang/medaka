@@ -1,4 +1,4 @@
-import support.cli_targets.{hostText}
+import support.path.{hostText, dirOf}
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- compiler/driver/front_gate.mdk — the front-end error renderers the CLI verbs
@@ -60,7 +60,6 @@ import driver.loader.{
   findImportLoc,
   availableModulesHint,
 }
-import support.path.{dirOf}
 import support.util.{joinNl, splitLast}
 import support.stage_count.{stageExit}
 import tools.target_check.{foldTargetDiags}

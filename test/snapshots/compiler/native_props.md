@@ -1,12 +1,12 @@
 # META
-source_lines=2335
+source_lines=2334
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
 -- lets the driver (below) judge the printed Bool transcript.  A probe never
 -- prints a pass/fail label of its own.
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, joinPath, baseOf, dirOf, canonicalOrSelf}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
   Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
@@ -23,7 +23,6 @@ import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
   targetSearchRoots
 }
-import support.path.{joinPath, baseOf, dirOf, canonicalOrSelf}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}
@@ -2339,13 +2338,12 @@ paramName : PropParam -> String
 paramName (PropParam n _ _ _) = n
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "qualifiedLocal" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "runBuildNativeRoots" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "envOr" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
@@ -2922,13 +2920,12 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "paramName" ((PCon "PropParam" (PVar "n") PWild PWild PWild)) (EVar "n"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "qualifiedLocal" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "runBuildNativeRoots" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "envOr" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))

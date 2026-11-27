@@ -26,7 +26,7 @@
    timing report — provided once, natively, instead of re-hand-rolled per gate.
    See the `gate run` section below. -}
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, dirOf, baseOf, joinPath, canonicalOrSelf}
 import json.{
   Json(..),
   jArray,
@@ -43,7 +43,6 @@ import driver.loader.{
   moduleFileOf,
   readDeps,
 }
-import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf}
 import path.{normalize}
 import fs.{mkdirAll}
 import io.{runCommandOk}

@@ -40,7 +40,7 @@
 -- never dropped, never counted as passing.  "This didn't run" must never look
 -- like "this passed".
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, joinPath, baseOf, dirOf}
 import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
 import driver.build_cmd.{
   ppBuildReport,
@@ -55,7 +55,6 @@ import driver.build_cmd.{
   envOr,
 }
 import driver.loader.{entrySearchRoots}
-import support.path.{joinPath, baseOf, dirOf}
 import support.util.{joinNl, splitNl}
 import tools.doctest.{ExResult(..)}
 import tools.probe_transcript.{

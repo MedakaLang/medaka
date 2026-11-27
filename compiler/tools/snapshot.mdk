@@ -1,4 +1,4 @@
-import support.cli_targets.{hostText}
+import support.path.{hostText, chopExt, baseOf}
 import types.program_facts.{withSymbolOrigins}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -218,7 +218,6 @@ import support.util.{
   reverseL,
   filterList,
 }
-import support.path.{chopExt, baseOf}
 import driver.profile_select.{carryProjectProfile}
 import regex.{Regex, mustCompile, isFullMatch}
 import string.{

@@ -1,5 +1,5 @@
 # META
-source_lines=115
+source_lines=114
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/support/pinned_paths.mdk — the one reader of `test/pinned_paths.txt`.
@@ -25,9 +25,8 @@ stages=DESUGAR,MARK
 --
 -- No argv and no verb names live here; flag vocabulary stays with each verb.
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, dirOf, canonicalOrSelf}
 import string.{lines, stripPrefix, trim}
-import support.path.{dirOf, canonicalOrSelf}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
 export
@@ -119,9 +118,8 @@ unresolvedMessage target =
   "cannot resolve \{target}, so whether it is listed in \{pinnedListPath} is unknown and it was not rewritten."
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DTypeSig true "pinnedListPath" (TyCon "String"))
 (DFunDef false "pinnedListPath" () (ELit (LString "test/pinned_paths.txt")))
@@ -153,9 +151,8 @@ unresolvedMessage target =
 (DFunDef false "unresolvedMessage" ((PVar "target")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot resolve ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ", so whether it is listed in "))) (EApp (EVar "$core.display") (EVar "pinnedListPath"))) (ELit (LString " is unknown and it was not rewritten."))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DTypeSig true "pinnedListPath" (TyCon "String"))
 (DFunDef false "pinnedListPath" () (ELit (LString "test/pinned_paths.txt")))

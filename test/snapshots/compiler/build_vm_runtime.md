@@ -1,8 +1,8 @@
 # META
-source_lines=124
+source_lines=123
 stages=DESUGAR,MARK
 # SOURCE
-import support.cli_targets.{hostText}
+import support.path.{hostText, joinPath, chopExt}
 import io.{runCommandOk}
 import crypto.sha256_fast.{sha256Fast}
 import bytes.{encodeUtf8}
@@ -10,7 +10,6 @@ import hex as Hex
 import list.{sort}
 import string.{endsWith, lines, trimAscii}
 import temp.{createFileIn}
-import support.path.{joinPath, chopExt}
 
 sourceFiles : String -> <IO> Result String (List String)
 sourceFiles directory = do
@@ -128,7 +127,7 @@ linkVmRuntime cc runtime flags cache temporary = do
       ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "chopExt" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
@@ -136,7 +135,6 @@ linkVmRuntime cc runtime flags cache temporary = do
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "lines" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "chopExt" false))))
 (DTypeSig false "sourceFiles" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "sourceFiles" ((PVar "directory")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "listDir") (EVar "directory")))) (ELam ((PVar "files")) (ELet false (PVar "sources") (EApp (EVar "sort") (EApp (EApp (EVar "filter") (EApp (EVar "endsWith") (ELit (LString ".c")))) (EVar "files"))) (EIf (EApp (EVar "isEmpty") (EVar "sources")) (EApp (EVar "Err") (ELit (LString "VM runtime has no C sources"))) (EApp (EVar "Ok") (EVar "sources")))))))
 (DTypeSig false "inputText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
@@ -158,7 +156,7 @@ linkVmRuntime cc runtime flags cache temporary = do
 (DFunDef false "linkVmRuntime" ((PVar "cc") (PVar "runtime") (PVar "flags") (PVar "cache") (PVar "temporary")) (ELet false (PVar "directory") (EApp (EApp (EVar "joinPath") (EVar "runtime")) (ELit (LString "vm"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sourceFiles") (EVar "directory"))) (ELam ((PVar "sources")) (ELet false (PVar "destination") (EIf (EBinOp "==" (EVar "cache") (ELit (LString ""))) (ELit (LString "")) (EMatch (EApp (EApp (EApp (EVar "cacheKey") (EVar "cc")) (EVar "runtime")) (EVar "flags")) (arm (PCon "Ok" (PVar "key")) () (EApp (EApp (EVar "joinPath") (EVar "cache")) (EBinOp "++" (EBinOp "++" (ELit (LString "vm-")) (EVar "key")) (ELit (LString ".a"))))) (arm (PCon "Err" PWild) () (ELit (LString ""))))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "destination") (ELit (LString ""))) (EApp (EVar "fileExists") (EVar "destination"))) (EApp (EApp (EVar "archiveValid") (EVar "destination")) (EVar "sources"))) (EApp (EVar "Ok") (EListLit (EVar "destination"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "compileSources") (EVar "cc")) (EVar "directory")) (EVar "flags")) (EVar "temporary")) (EVar "sources"))) (ELam ((PVar "objects")) (ELet false (PVar "archive") (EApp (EApp (EVar "joinPath") (EVar "temporary")) (ELit (LString "vm.a"))) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "fileExists") (EVar "archive")) (EApp (EVar "removeFile") (EVar "archive")) (EApp (EVar "Ok") (ELit LUnit)))) (ELam (PWild) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "ar"))) (EBinOp "++" (EListLit (ELit (LString "rcs")) (EVar "archive")) (EVar "objects"))) (arm (PCon "Err" PWild) () (EApp (EVar "Ok") (EVar "objects"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EListLit (EIf (EBinOp "==" (EVar "destination") (ELit (LString ""))) (EVar "archive") (EApp (EApp (EApp (EVar "publishArchive") (EVar "cache")) (EVar "destination")) (EVar "archive"))))))))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "chopExt" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
@@ -166,7 +164,6 @@ linkVmRuntime cc runtime flags cache temporary = do
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "lines" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "chopExt" false))))
 (DTypeSig false "sourceFiles" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "sourceFiles" ((PVar "directory")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "listDir") (EVar "directory")))) (ELam ((PVar "files")) (ELet false (PVar "sources") (EApp (EVar "sort") (EApp (EApp (EMethodRef "filter") (EApp (EVar "endsWith") (ELit (LString ".c")))) (EVar "files"))) (EIf (EApp (EMethodRef "isEmpty") (EVar "sources")) (EApp (EVar "Err") (ELit (LString "VM runtime has no C sources"))) (EApp (EVar "Ok") (EVar "sources")))))))
 (DTypeSig false "inputText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))

@@ -1,15 +1,14 @@
 # META
-source_lines=103
+source_lines=102
 stages=DESUGAR,MARK
 # SOURCE
 -- Filesystem context for the typed known-red ledger. The pure schema lives in
 -- tools.test_pins; this module chooses one project, canonicalizes both sides
 -- of every path comparison, and refuses rows whose file no longer exists.
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, dirOf, joinPath, canonicalOrSelf}
 import driver.loader.{findProjectRoot}
 import fs.{isFile}
-import support.path.{dirOf, joinPath, canonicalOrSelf}
 import support.util.{contains, filterList}
 import tools.test_pins.{TestPin, parsePins}
 import string.{drop, startsWith}
@@ -107,10 +106,9 @@ validatePinFiles root (pin :: rest) = do
     Ok True => validatePinFiles root rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("fs") ((mem "isFile" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TestPin" false) (mem "parsePins" false))))
 (DUse false (UseGroup ("string") ((mem "drop" false) (mem "startsWith" false))))
@@ -130,10 +128,9 @@ validatePinFiles root (pin :: rest) = do
 (DFunDef false "validatePinFiles" ((PVar "root") (PCons (PVar "pin") (PVar "rest"))) (ELet false (PVar "raw") (EApp (EApp (EVar "joinPath") (EVar "root")) (EFieldAccess (EVar "pin") "pinFile")) (ELet false (PVar "resolved") (EApp (EVar "canonicalOrSelf") (EVar "raw")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "relativeToRoot") (EVar "root")) (EVar "resolved"))) (ELam ((PVar "canonicalFile")) (EIf (EBinOp "/=" (EVar "canonicalFile") (EFieldAccess (EVar "pin") "pinFile")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka-test-pins.toml: referenced file '")) (EApp (EVar "$core.display") (EFieldAccess (EVar "pin") "pinFile"))) (ELit (LString "' is not its canonical project-relative path ('"))) (EApp (EVar "$core.display") (EVar "canonicalFile"))) (ELit (LString "')")))) (EMatch (EApp (EVar "isFile") (EVar "resolved")) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka-test-pins.toml: referenced file '")) (EApp (EVar "$core.display") (EFieldAccess (EVar "pin") "pinFile"))) (ELit (LString "' does not exist"))))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka-test-pins.toml: referenced file '")) (EApp (EVar "$core.display") (EFieldAccess (EVar "pin") "pinFile"))) (ELit (LString "' is not a regular file"))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "validatePinFiles") (EVar "root")) (EVar "rest"))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("fs") ((mem "isFile" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TestPin" false) (mem "parsePins" false))))
 (DUse false (UseGroup ("string") ((mem "drop" false) (mem "startsWith" false))))

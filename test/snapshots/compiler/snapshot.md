@@ -1,8 +1,8 @@
 # META
-source_lines=1513
+source_lines=1512
 stages=DESUGAR,MARK
 # SOURCE
-import support.cli_targets.{hostText}
+import support.path.{hostText, chopExt, baseOf}
 import types.program_facts.{withSymbolOrigins}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -222,7 +222,6 @@ import support.util.{
   reverseL,
   filterList,
 }
-import support.path.{chopExt, baseOf}
 import driver.profile_select.{carryProjectProfile}
 import regex.{Regex, mustCompile, isFullMatch}
 import string.{
@@ -1517,7 +1516,7 @@ mapUnit f (x :: rest) =
   mapUnit f rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "chopExt" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
@@ -1549,7 +1548,6 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "defectCode" false) (mem "defectMessage" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "reverseL" false) (mem "filterList" false))))
-(DUse false (UseGroup ("support" "path") ((mem "chopExt" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpper" false))))
@@ -1846,7 +1844,7 @@ mapUnit f (x :: rest) =
 (DFunDef false "mapUnit" ((PVar "f") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoLet false false PWild (EApp (EVar "f") (EVar "x"))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "f")) (EVar "rest")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "cli_targets") ((mem "hostText" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "chopExt" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withSymbolOrigins" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
@@ -1878,7 +1876,6 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "defectCode" false) (mem "defectMessage" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false) (mem "reverseL" false) (mem "filterList" false))))
-(DUse false (UseGroup ("support" "path") ((mem "chopExt" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isFullMatch" false))))
 (DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpper" false))))

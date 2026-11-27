@@ -13,7 +13,7 @@
    the source follows `--`, no submodule is updated, no hook runs and nothing
    prompts. -}
 
-import support.cli_targets.{hostText}
+import support.path.{hostText, baseOf, dirOf, canonicalOrSelf}
 import driver.loader.{
   LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
 }
@@ -22,7 +22,6 @@ import driver.package_graph.{
 }
 import list.{partition, zip}
 import string.{trimAscii}
-import support.path.{baseOf, dirOf, canonicalOrSelf}
 
 -- Fetch every git entry the project of [target] needs, [stdlibDir] being the
 -- stdlib root the project is judged against.  [target] is a file or directory
