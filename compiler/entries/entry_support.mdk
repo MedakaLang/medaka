@@ -981,8 +981,7 @@ siteBaseOf entry = do
   siteBaseUnder root (manifestSiteRoot root)
 
 siteBaseUnder : String -> Option String -> <IO> Option String
-siteBaseUnder _ None = None
-siteBaseUnder root (Some rel) = Some (canonicalOrSelf (joinPath root rel))
+siteBaseUnder root rel = map (r => canonicalOrSelf (joinPath root r)) rel
 
 sitePath : Option String -> String -> <IO> String
 sitePath None path = path

@@ -1,5 +1,5 @@
 # META
-source_lines=3034
+source_lines=3031
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{sitePackable}
@@ -2329,6 +2329,11 @@ intOpFunc : String -> (String, Int)
 intOpFunc "neg" = ("mdk_int_neg", 2)
 intOpFunc op = ("mdk_int_" ++ op, 3)
 
+-- The types a helper that returns `Ok`/`Err` over one string uses once each.
+resultStrUses : List (WasmSymbol, Int)
+resultStrUses =
+  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+
 -- Counts include signatures, locals and instructions, so repeated uses cannot
 -- disappear behind a set-valued dependency. These rows never read rendered text.
 helperNamedUses : WasmDemandPlan -> String -> List (WasmSymbol, Int)
@@ -2382,11 +2387,9 @@ helperNamedUses _ "ioReadFileLines" = [
   (WasmType "str", 7),
   (WasmType "u8arr", 14),
 ]
-helperNamedUses _ "ioFetchTextLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+helperNamedUses _ "ioFetchTextLines" = resultStrUses
 helperNamedUses _ "ioFileExistsLines" = [(WasmType "str", 1)]
-helperNamedUses _ "ioCanonicalizeLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+helperNamedUses _ "ioCanonicalizeLines" = resultStrUses
 helperNamedUses _ "ioWriteFileLines" = [
   (WasmType "C_Err", 1),
   (WasmType "C_Ok", 1),
@@ -2415,18 +2418,12 @@ helperNamedUses _ "ioStatFileLines" = [
   (WasmType "float", 1),
   (WasmType "str", 1),
 ]
-helperNamedUses _ "ioCreatePrivateEntryLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioMakeDirLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioRemoveFileLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioRemoveDirLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioFsyncLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
-helperNamedUses _ "ioFileModeLines" =
-  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
+helperNamedUses _ "ioCreatePrivateEntryLines" = resultStrUses
+helperNamedUses _ "ioMakeDirLines" = resultStrUses
+helperNamedUses _ "ioRemoveFileLines" = resultStrUses
+helperNamedUses _ "ioRemoveDirLines" = resultStrUses
+helperNamedUses _ "ioFsyncLines" = resultStrUses
+helperNamedUses _ "ioFileModeLines" = resultStrUses
 helperNamedUses _ "ioWriteFileModeLines" = [
   (WasmType "C_Err", 1),
   (WasmType "C_Ok", 1),
@@ -3602,6 +3599,8 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DTypeSig false "intOpFunc" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "intOpFunc" ((PLit (LString "neg"))) (ETuple (ELit (LString "mdk_int_neg")) (ELit (LInt 2))))
 (DFunDef false "intOpFunc" ((PVar "op")) (ETuple (EBinOp "++" (ELit (LString "mdk_int_")) (EVar "op")) (ELit (LInt 3))))
+(DTypeSig false "resultStrUses" (TyApp (TyCon "List") (TyTuple (TyCon "WasmSymbol") (TyCon "Int"))))
+(DFunDef false "resultStrUses" () (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DTypeSig false "helperNamedUses" (TyFun (TyCon "WasmDemandPlan") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "WasmSymbol") (TyCon "Int"))))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "closApplyLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "argarr"))) (ELit (LInt 23))) (ETuple (EApp (EVar "WasmType") (ELit (LString "clos"))) (ELit (LInt 9))) (ETuple (EApp (EVar "WasmType") (ELit (LString "codety"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "boxint"))) (ELit (LInt 3)))))
@@ -3629,20 +3628,20 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioResultLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 4)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRefusedPanicLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioReadFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 7))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 14)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFetchTextLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFetchTextLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFileExistsLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCanonicalizeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCanonicalizeLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioWriteFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioAppendFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRenameLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioListDirLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 6)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioStatFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Tup4"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCreatePrivateEntryLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioMakeDirLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRemoveFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRemoveDirLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFsyncLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFileModeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCreatePrivateEntryLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioMakeDirLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRemoveFileLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRemoveDirLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFsyncLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFileModeLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioWriteFileModeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioGetEnvLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioReadLineLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1)))))
@@ -4534,6 +4533,8 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DTypeSig false "intOpFunc" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "intOpFunc" ((PLit (LString "neg"))) (ETuple (ELit (LString "mdk_int_neg")) (ELit (LInt 2))))
 (DFunDef false "intOpFunc" ((PVar "op")) (ETuple (EBinOp "++" (ELit (LString "mdk_int_")) (EVar "op")) (ELit (LInt 3))))
+(DTypeSig false "resultStrUses" (TyApp (TyCon "List") (TyTuple (TyCon "WasmSymbol") (TyCon "Int"))))
+(DFunDef false "resultStrUses" () (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DTypeSig false "helperNamedUses" (TyFun (TyCon "WasmDemandPlan") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "WasmSymbol") (TyCon "Int"))))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "closApplyLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "argarr"))) (ELit (LInt 23))) (ETuple (EApp (EVar "WasmType") (ELit (LString "clos"))) (ELit (LInt 9))) (ETuple (EApp (EVar "WasmType") (ELit (LString "codety"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "boxint"))) (ELit (LInt 3)))))
@@ -4561,20 +4562,20 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioResultLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 4)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRefusedPanicLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioReadFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 7))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 14)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFetchTextLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFetchTextLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFileExistsLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCanonicalizeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCanonicalizeLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioWriteFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioAppendFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRenameLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioListDirLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 6)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioStatFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Tup4"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCreatePrivateEntryLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioMakeDirLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRemoveFileLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRemoveDirLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFsyncLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFileModeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCreatePrivateEntryLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioMakeDirLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRemoveFileLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRemoveDirLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFsyncLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioFileModeLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioWriteFileModeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioGetEnvLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioReadLineLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1)))))
