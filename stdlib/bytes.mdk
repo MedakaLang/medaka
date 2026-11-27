@@ -736,6 +736,10 @@ foldedEqGo a b i n =
     if x == y then foldedEqGo a b (i + 1) n else False
 
 asciiFoldByte : Int -> Int
+-- Spelled apart from asciiFold in string.mdk and lowerCode in
+-- sqlite/lib/sqlite.mdk: no module exports the fold, and an identical body
+-- trips rule-duplicate-body at the sqlite site, which this file cannot
+-- suppress.
 asciiFoldByte c = if c < 65 || c > 90 then c else c + 32
 
 -- The prelude's compound fold, `acc * 33 + hash byte`, one `derivedHashStep`

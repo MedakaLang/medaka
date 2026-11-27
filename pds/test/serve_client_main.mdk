@@ -57,7 +57,7 @@ hexOf x = Hex.encode x
 -- | Lowercase hex text of a non-negative `Int`, no leading zeros (a valid
 -- HTTP chunk-size line).
 toHexString : Int -> String
-toHexString n = option "" (text => text) (fromIntRadix 16 n)
+toHexString n = optionOr "" (fromIntRadix 16 n)
 
 statusOf : String -> Result String Int
 statusOf statusLine = match split " " statusLine

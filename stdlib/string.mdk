@@ -107,17 +107,10 @@ isPunct c = charIsPunct c
    Some 15 -}
 export
 fromDigit : Char -> Option Int
-fromDigit c = digitVal (charCode c)
+fromDigit c = digitValueIn 16 (charCode c)
 
 -- > fromDigit 'z'
 -- None
-
-digitVal : Int -> Option Int
-digitVal n
-  | n >= 48 && n <= 57 = Some (n - 48)
-  | n >= 97 && n <= 102 = Some (n - 87)
-  | n >= 65 && n <= 70 = Some (n - 55)
-  | otherwise = None
 
 {- | The lowercase hexadecimal digit for a value from `0` to `15`, or `None`
    outside that range. The inverse of `fromDigit`.
@@ -346,20 +339,22 @@ radixAccumulate radix s start n = go start 0
   where
     go i acc
       | i >= n = Some acc
-      | otherwise =
-        let d = radixDigitValue (stringCodepointAtByte s i / 8)
-        if d < 0 || d >= radix || acc < (intMinBound + d) / radix then
-          None
-        else
-          go (i + 1) (acc * radix - d)
+      | otherwise = match digitValueIn radix (stringCodepointAtByte s i / 8)
+        Some d =>
+          if acc < (intMinBound + d) / radix then
+            None
+          else
+            go (i + 1) (acc * radix - d)
+        None => None
 
--- The digit value of an ASCII code in base 36, or `-1` for any other code.
-radixDigitValue : Int -> Int
-radixDigitValue c
-  | c >= 48 && c <= 57 = c - 48
-  | c >= 97 && c <= 122 = c - 87
-  | c >= 65 && c <= 90 = c - 55
-  | otherwise = 0 - 1
+-- The value of the ASCII code as a digit in `base` (at most 36), or `None` when
+-- the code is not a digit of that base.
+digitValueIn : Int -> Int -> Option Int
+digitValueIn base c
+  | c >= 48 && c <= 57 && c - 48 < base = Some (c - 48)
+  | c >= 97 && c <= 122 && c - 87 < base = Some (c - 87)
+  | c >= 65 && c <= 90 && c - 55 < base = Some (c - 55)
+  | otherwise = None
 
 {- | The floating-point number written in `s`, or `None` when `s` is not
    one.
@@ -753,8 +748,8 @@ equalsIgnoreCaseAscii a b =
 -- > equalsIgnoreCaseAscii "[" "{"
 -- False
 
--- Walks both strings a codepoint at a time from byte 0 to `n`. Codepoints that fold
--- equal have the same width, so one offset serves both strings.
+-- Walks both strings a codepoint at a time from byte 0 to `n`. Codepoints that
+-- fold equal have the same width, so one offset serves both strings.
 foldedEqualFrom : String -> String -> Int -> Bool
 foldedEqualFrom a b n = go 0
   where
@@ -769,6 +764,9 @@ foldedEqualFrom a b n = go 0
           False
 
 asciiFold : Int -> Int
+-- Spelled apart from lowerCode in sqlite/lib/sqlite.mdk and asciiFoldByte in
+-- bytes.mdk: no module exports the fold, and an identical body trips
+-- rule-duplicate-body at the sqlite site, which this file cannot suppress.
 asciiFold c = c + (if c >= 65 && c <= 90 then 32 else 0)
 
 {- | The string with its first character in uppercase.

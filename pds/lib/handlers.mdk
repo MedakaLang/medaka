@@ -510,8 +510,8 @@ requireConfiguredRepo store = match storeRepo store
    `XX.LCS.MIT.EDU` and `SRI-NIC.ARPA` as valid handles
    (`pds/test/vectors/interop_handle_valid.txt` lines 2-4), and those name the
    same account as their lowercase spellings. `validateHandle` admits only
-   ASCII, which is exactly the range `equalsIgnoreCaseAscii` folds (issue
-   #417), so the fold is total here. DIDs are NOT folded — a DID is
+   ASCII, which is exactly the range `equalsIgnoreCaseAscii` folds, so the
+   fold is total here. DIDs are NOT folded — a DID is
    case-SENSITIVE (a `did:key` identifier is base58, where case carries bits). -}
 sameHandle : String -> String -> Bool
 sameHandle left right = equalsIgnoreCaseAscii left right

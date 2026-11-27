@@ -1,5 +1,5 @@
 # META
-source_lines=1375
+source_lines=1373
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -111,17 +111,10 @@ isPunct c = charIsPunct c
    Some 15 -}
 export
 fromDigit : Char -> Option Int
-fromDigit c = digitVal (charCode c)
+fromDigit c = digitValueIn 16 (charCode c)
 
 -- > fromDigit 'z'
 -- None
-
-digitVal : Int -> Option Int
-digitVal n
-  | n >= 48 && n <= 57 = Some (n - 48)
-  | n >= 97 && n <= 102 = Some (n - 87)
-  | n >= 65 && n <= 70 = Some (n - 55)
-  | otherwise = None
 
 {- | The lowercase hexadecimal digit for a value from `0` to `15`, or `None`
    outside that range. The inverse of `fromDigit`.
@@ -350,20 +343,22 @@ radixAccumulate radix s start n = go start 0
   where
     go i acc
       | i >= n = Some acc
-      | otherwise =
-        let d = radixDigitValue (stringCodepointAtByte s i / 8)
-        if d < 0 || d >= radix || acc < (intMinBound + d) / radix then
-          None
-        else
-          go (i + 1) (acc * radix - d)
+      | otherwise = match digitValueIn radix (stringCodepointAtByte s i / 8)
+        Some d =>
+          if acc < (intMinBound + d) / radix then
+            None
+          else
+            go (i + 1) (acc * radix - d)
+        None => None
 
--- The digit value of an ASCII code in base 36, or `-1` for any other code.
-radixDigitValue : Int -> Int
-radixDigitValue c
-  | c >= 48 && c <= 57 = c - 48
-  | c >= 97 && c <= 122 = c - 87
-  | c >= 65 && c <= 90 = c - 55
-  | otherwise = 0 - 1
+-- The value of the ASCII code as a digit in `base` (at most 36), or `None` when
+-- the code is not a digit of that base.
+digitValueIn : Int -> Int -> Option Int
+digitValueIn base c
+  | c >= 48 && c <= 57 && c - 48 < base = Some (c - 48)
+  | c >= 97 && c <= 122 && c - 87 < base = Some (c - 87)
+  | c >= 65 && c <= 90 && c - 55 < base = Some (c - 55)
+  | otherwise = None
 
 {- | The floating-point number written in `s`, or `None` when `s` is not
    one.
@@ -757,8 +752,8 @@ equalsIgnoreCaseAscii a b =
 -- > equalsIgnoreCaseAscii "[" "{"
 -- False
 
--- Walks both strings a codepoint at a time from byte 0 to `n`. Codepoints that fold
--- equal have the same width, so one offset serves both strings.
+-- Walks both strings a codepoint at a time from byte 0 to `n`. Codepoints that
+-- fold equal have the same width, so one offset serves both strings.
 foldedEqualFrom : String -> String -> Int -> Bool
 foldedEqualFrom a b n = go 0
   where
@@ -773,6 +768,9 @@ foldedEqualFrom a b n = go 0
           False
 
 asciiFold : Int -> Int
+-- Spelled apart from lowerCode in sqlite/lib/sqlite.mdk and asciiFoldByte in
+-- bytes.mdk: no module exports the fold, and an identical body trips
+-- rule-duplicate-body at the sqlite site, which this file cannot suppress.
 asciiFold c = c + (if c >= 65 && c <= 90 then 32 else 0)
 
 {- | The string with its first character in uppercase.
@@ -1395,9 +1393,7 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig true "isPunct" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isPunct" ((PVar "c")) (EApp (EVar "charIsPunct") (EVar "c")))
 (DTypeSig true "fromDigit" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "fromDigit" ((PVar "c")) (EApp (EVar "digitVal") (EApp (EVar "charCode") (EVar "c"))))
-(DTypeSig false "digitVal" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "digitVal" ((PVar "n")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 102)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 87)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 70)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 55)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "fromDigit" ((PVar "c")) (EApp (EApp (EVar "digitValueIn") (ELit (LInt 16))) (EApp (EVar "charCode") (EVar "c"))))
 (DTypeSig true "toDigit" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Char"))))
 (DFunDef false "toDigit" ((PVar "n")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 0))) (EBinOp "<=" (EVar "n") (ELit (LInt 9)))) (EApp (EVar "charFromCode") (EBinOp "+" (EVar "n") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 10))) (EBinOp "<=" (EVar "n") (ELit (LInt 15)))) (EApp (EVar "charFromCode") (EBinOp "+" (EVar "n") (ELit (LInt 87)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "fromChar" (TyFun (TyCon "Char") (TyCon "String")))
@@ -1425,9 +1421,9 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig true "toIntRadix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "toIntRadix" ((PVar "radix") (PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "radix") (ELit (LInt 2))) (EBinOp ">" (EVar "radix") (ELit (LInt 36)))) (EBinOp "==" (EVar "n") (ELit (LInt 0)))) (EVar "None") (EBlock (DoLet false false (PVar "negative") (EBinOp "==" (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (ELit (LInt 0))) (ELit (LInt 8))) (ELit (LInt 45)))) (DoLet false false (PVar "start") (EIf (EVar "negative") (ELit (LInt 1)) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "start") (EVar "n")) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "radixAccumulate") (EVar "radix")) (EVar "s")) (EVar "start")) (EVar "n"))) (ELam ((PVar "acc")) (EIf (EVar "negative") (EApp (EVar "Some") (EVar "acc")) (EIf (EBinOp "==" (EVar "acc") (EVar "intMinBound")) (EVar "None") (EApp (EVar "Some") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))))))
 (DTypeSig false "radixAccumulate" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
-(DFunDef false "radixAccumulate" ((PVar "radix") (PVar "s") (PVar "start") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Some") (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "d") (EApp (EVar "radixDigitValue") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i")) (ELit (LInt 8))))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "d") (ELit (LInt 0))) (EBinOp ">=" (EVar "d") (EVar "radix"))) (EBinOp "<" (EVar "acc") (EBinOp "/" (EBinOp "+" (EVar "intMinBound") (EVar "d")) (EVar "radix")))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (EVar "radix")) (EVar "d")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "start")) (ELit (LInt 0)))))
-(DTypeSig false "radixDigitValue" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "radixDigitValue" ((PVar "c")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 48))) (EBinOp "<=" (EVar "c") (ELit (LInt 57)))) (EBinOp "-" (EVar "c") (ELit (LInt 48))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 97))) (EBinOp "<=" (EVar "c") (ELit (LInt 122)))) (EBinOp "-" (EVar "c") (ELit (LInt 87))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (EBinOp "-" (EVar "c") (ELit (LInt 55))) (EIf (EVar "otherwise") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "radixAccumulate" ((PVar "radix") (PVar "s") (PVar "start") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Some") (EVar "acc")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "digitValueIn") (EVar "radix")) (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i")) (ELit (LInt 8)))) (arm (PCon "Some" (PVar "d")) () (EIf (EBinOp "<" (EVar "acc") (EBinOp "/" (EBinOp "+" (EVar "intMinBound") (EVar "d")) (EVar "radix"))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (EVar "radix")) (EVar "d"))))) (arm (PCon "None") () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "start")) (ELit (LInt 0)))))
+(DTypeSig false "digitValueIn" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "digitValueIn" ((PVar "base") (PVar "c")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 48))) (EBinOp "<=" (EVar "c") (ELit (LInt 57)))) (EBinOp "<" (EBinOp "-" (EVar "c") (ELit (LInt 48))) (EVar "base"))) (EApp (EVar "Some") (EBinOp "-" (EVar "c") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 97))) (EBinOp "<=" (EVar "c") (ELit (LInt 122)))) (EBinOp "<" (EBinOp "-" (EVar "c") (ELit (LInt 87))) (EVar "base"))) (EApp (EVar "Some") (EBinOp "-" (EVar "c") (ELit (LInt 87)))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (EBinOp "<" (EBinOp "-" (EVar "c") (ELit (LInt 55))) (EVar "base"))) (EApp (EVar "Some") (EBinOp "-" (EVar "c") (ELit (LInt 55)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "toFloat" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Float"))))
 (DFunDef false "toFloat" ((PVar "s")) (EApp (EVar "stringToFloat") (EVar "s")))
 (DTypeSig true "toFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
@@ -1629,9 +1625,7 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig true "isPunct" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isPunct" ((PVar "c")) (EApp (EVar "charIsPunct") (EVar "c")))
 (DTypeSig true "fromDigit" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "fromDigit" ((PVar "c")) (EApp (EVar "digitVal") (EApp (EVar "charCode") (EVar "c"))))
-(DTypeSig false "digitVal" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "digitVal" ((PVar "n")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 102)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 87)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 70)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 55)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "fromDigit" ((PVar "c")) (EApp (EApp (EVar "digitValueIn") (ELit (LInt 16))) (EApp (EVar "charCode") (EVar "c"))))
 (DTypeSig true "toDigit" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Char"))))
 (DFunDef false "toDigit" ((PVar "n")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 0))) (EBinOp "<=" (EVar "n") (ELit (LInt 9)))) (EApp (EVar "charFromCode") (EBinOp "+" (EVar "n") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 10))) (EBinOp "<=" (EVar "n") (ELit (LInt 15)))) (EApp (EVar "charFromCode") (EBinOp "+" (EVar "n") (ELit (LInt 87)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "fromChar" (TyFun (TyCon "Char") (TyCon "String")))
@@ -1659,9 +1653,9 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig true "toIntRadix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "toIntRadix" ((PVar "radix") (PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "s"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "radix") (ELit (LInt 2))) (EBinOp ">" (EVar "radix") (ELit (LInt 36)))) (EBinOp "==" (EVar "n") (ELit (LInt 0)))) (EVar "None") (EBlock (DoLet false false (PVar "negative") (EBinOp "==" (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (ELit (LInt 0))) (ELit (LInt 8))) (ELit (LInt 45)))) (DoLet false false (PVar "start") (EIf (EVar "negative") (ELit (LInt 1)) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "start") (EVar "n")) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "radixAccumulate") (EVar "radix")) (EVar "s")) (EVar "start")) (EVar "n"))) (ELam ((PVar "acc")) (EIf (EVar "negative") (EApp (EVar "Some") (EVar "acc")) (EIf (EBinOp "==" (EVar "acc") (EVar "intMinBound")) (EVar "None") (EApp (EVar "Some") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))))))
 (DTypeSig false "radixAccumulate" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
-(DFunDef false "radixAccumulate" ((PVar "radix") (PVar "s") (PVar "start") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Some") (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "d") (EApp (EVar "radixDigitValue") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i")) (ELit (LInt 8))))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "d") (ELit (LInt 0))) (EBinOp ">=" (EVar "d") (EVar "radix"))) (EBinOp "<" (EVar "acc") (EBinOp "/" (EBinOp "+" (EVar "intMinBound") (EVar "d")) (EVar "radix")))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (EVar "radix")) (EVar "d")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "start")) (ELit (LInt 0)))))
-(DTypeSig false "radixDigitValue" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "radixDigitValue" ((PVar "c")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 48))) (EBinOp "<=" (EVar "c") (ELit (LInt 57)))) (EBinOp "-" (EVar "c") (ELit (LInt 48))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 97))) (EBinOp "<=" (EVar "c") (ELit (LInt 122)))) (EBinOp "-" (EVar "c") (ELit (LInt 87))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (EBinOp "-" (EVar "c") (ELit (LInt 55))) (EIf (EVar "otherwise") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "radixAccumulate" ((PVar "radix") (PVar "s") (PVar "start") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Some") (EVar "acc")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "digitValueIn") (EVar "radix")) (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i")) (ELit (LInt 8)))) (arm (PCon "Some" (PVar "d")) () (EIf (EBinOp "<" (EVar "acc") (EBinOp "/" (EBinOp "+" (EVar "intMinBound") (EVar "d")) (EVar "radix"))) (EVar "None") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (EVar "radix")) (EVar "d"))))) (arm (PCon "None") () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "start")) (ELit (LInt 0)))))
+(DTypeSig false "digitValueIn" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "digitValueIn" ((PVar "base") (PVar "c")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 48))) (EBinOp "<=" (EVar "c") (ELit (LInt 57)))) (EBinOp "<" (EBinOp "-" (EVar "c") (ELit (LInt 48))) (EVar "base"))) (EApp (EVar "Some") (EBinOp "-" (EVar "c") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 97))) (EBinOp "<=" (EVar "c") (ELit (LInt 122)))) (EBinOp "<" (EBinOp "-" (EVar "c") (ELit (LInt 87))) (EVar "base"))) (EApp (EVar "Some") (EBinOp "-" (EVar "c") (ELit (LInt 87)))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (EBinOp "<" (EBinOp "-" (EVar "c") (ELit (LInt 55))) (EVar "base"))) (EApp (EVar "Some") (EBinOp "-" (EVar "c") (ELit (LInt 55)))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig true "toFloat" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Float"))))
 (DFunDef false "toFloat" ((PVar "s")) (EApp (EVar "stringToFloat") (EVar "s")))
 (DTypeSig true "toFixed" (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyCon "String"))))
