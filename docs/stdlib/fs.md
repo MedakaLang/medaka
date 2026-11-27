@@ -14,7 +14,10 @@ fixtures: `fixtureFiles` (recursive), `fixtureFilesIn` (one level), and
 `fixtureDirs`.
 
 Every operation returns `Result String a`, with the host's error message
-in `Err`.
+in `Err`. A message may open with an error token, `E` and then upper-case
+letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
+reads it. A message that names a path (`editFile`, `copyTree`, `walkDir`,
+`walkFiles`) keeps the token first: `"ENOENT: <path>: …"`.
 
 `medaka run`, `medaka test` and a built program touch the real filesystem.
 Only `medaka test --engines eval` and `medaka repl` do not bind the file
@@ -114,12 +117,12 @@ Copies the directory `src` to a new directory `dst`, every regular file
 and every directory under it, empty ones included. Other entries (named
 pipes, sockets, devices) are left out.
 
-An empty `src` or `dst` is `Err "copyTree: empty path"` and nothing is
-written. `dst` must not exist, of any kind, a dangling symbolic link
-included: if it does the result is `Err "<dst>: already exists"` and
-nothing is written. A `src` that is a
-file is `Err "<src>: not a directory"`, and one that cannot be examined is
-`Err "<src>: <e>"`. The missing parents of `dst` are created, as by
+An empty `src` or `dst` is `Err "ENOENT: copyTree: empty path"` and nothing
+is written. `dst` must not exist, of any kind, a dangling symbolic link
+included: if it does the result is `Err "EEXIST: <dst>: already exists"`
+and nothing is written. A `src` that is a
+file is `Err "ENOTDIR: <src>: not a directory"`, and one that cannot be
+examined is `Err "<src>: <e>"`. The missing parents of `dst` are created, as by
 `mkdirAll`. All of `src` is listed before the first write, so a `src`
 that cannot be walked writes nothing, and a `dst` inside `src` copies
 `src` as it was. Each file is copied by `copyFile`. The first step that
@@ -133,7 +136,27 @@ source, so an executable bit is lost; read a source's mode with
 
 ```medaka
 > copyTree "stdlib/no-such-copytree-doctest-dir" "/no-such-copytree-doctest-dst"
-Err "stdlib/no-such-copytree-doctest-dir: No such file or directory"
+Err "ENOENT: stdlib/no-such-copytree-doctest-dir: No such file or directory"
+```
+
+### `errCode`
+
+```
+errCode : String -> String
+errCode e
+```
+
+The error token that opens `e`, or `""` when none does.
+
+A token is the text before the first `": "` when it is an `E` followed by
+one or more of `A-Z`, `0-9` and `_`. A message from outside this library
+that happens to begin with such a word is read as a token too.
+
+```medaka
+> errCode "ENOENT: No such file or directory"
+"ENOENT"
+> errCode "No such file or directory"
+""
 ```
 
 ### `replaceDurably`
@@ -161,7 +184,7 @@ directory in its own parent; `mkdirAllDurably` covers that.
 
 ```medaka
 > replaceDurably "stdlib/no-such-doctest-dir/r.tmp" "stdlib/no-such-doctest-dir/r" "v1"
-Err "No such file or directory"
+Err "ENOENT: No such file or directory"
 ```
 
 ### `mkdirAll`
@@ -199,7 +222,7 @@ mean flushing the parent on every call.
 > mkdirAllDurably "/dev/null"
 Ok ()
 > mkdirAllDurably "/dev/null/sub"
-Err "Not a directory"
+Err "ENOTDIR: Not a directory"
 ```
 
 ### `walkDir`
@@ -213,7 +236,8 @@ Every path under a directory, files and subdirectories both, depth
 first.
 
 Each result is the full path, joined onto `root`. `Err` on the first
-directory that cannot be read or entry that cannot be examined.
+directory that cannot be read or entry that cannot be examined; a failure
+below `root` names the entry as `"<entry>: <e>"`.
 
 ### `walkFiles`
 
@@ -234,7 +258,7 @@ the path that failed, as `"<path>: <e>"`.
 
 ```medaka
 > walkFiles "stdlib/no-such-walk-doctest-dir"
-Err "stdlib/no-such-walk-doctest-dir: No such file or directory"
+Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"
 ```
 
 ### `walkFilesSkipping`
@@ -252,7 +276,7 @@ predicate that holds for it still walks it.
 
 ```medaka
 > walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
-Err "stdlib/no-such-walk-doctest-dir: No such file or directory"
+Err "ENOENT: stdlib/no-such-walk-doctest-dir: No such file or directory"
 ```
 
 ### `glob`
@@ -283,7 +307,7 @@ among all the files (or directories) under the prefix.
 
 ```medaka
 > glob "stdlib/no-such-glob-doctest-dir/*.mdk"
-Err "stdlib/no-such-glob-doctest-dir: No such file or directory"
+Err "ENOENT: stdlib/no-such-glob-doctest-dir: No such file or directory"
 > glob "no-such-glob-doctest-file"
 Ok []
 ```
@@ -305,7 +329,7 @@ iterating over nothing. Every result is a path under `root`.
 
 ```medaka
 > fixtureFiles "stdlib/no-such-fixture-doctest-dir"
-Err "No such file or directory"
+Err "ENOENT: No such file or directory"
 > map (all (contains "/effect_set_fixtures/")) (fixtureFiles "test/effect_set_fixtures")
 Ok True
 ```
@@ -327,7 +351,7 @@ joined with a file's name.
 
 ```medaka
 > fixtureFilesIn "stdlib/no-such-fixture-doctest-dir"
-Err "No such file or directory"
+Err "ENOENT: No such file or directory"
 ```
 
 ### `fixtureDirs`
@@ -346,7 +370,7 @@ Every result is a path under `root`.
 
 ```medaka
 > fixtureDirs "stdlib/no-such-fixture-doctest-dir"
-Err "No such file or directory"
+Err "ENOENT: No such file or directory"
 > map (all (contains "/import_order_fixtures/")) (fixtureDirs "test/import_order_fixtures")
 Ok True
 ```

@@ -633,6 +633,6 @@ that does not exist yet, is a `Fail` naming the path.
 
 ```medaka
 > expectGolden "stdlib/no-such-golden-doctest-fixture.golden" "hello"
-Fail "expected golden stdlib/no-such-golden-doctest-fixture.golden: No such file or directory" "" "hello"
+Fail "expected golden stdlib/no-such-golden-doctest-fixture.golden: ENOENT: No such file or directory" "" "hello"
 ```
 
