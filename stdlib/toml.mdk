@@ -23,11 +23,10 @@
 import list.{reverse}
 import map.{Map(..), get, insertWith}
 import string.{
-  lines, toInt, startsWith, drop, indexOf, contains, trimAscii, fromDigit,
-  toDigit, padLeft
+  lines, toInt, startsWith, endsWith, take, drop, indexOf, contains, trimAscii,
+  fromDigit, toDigit, padLeft
 }
 import core.{Display}
-import regex.{Regex, mustCompile, find as reFind}
 
 -- # The document
 
@@ -405,26 +404,27 @@ parseKvScalar tok key
 -- lint-disable-next-line rule-clone-type
 data Header = HTable String | HArrayTable String
 
-arrayTableRe : Regex
-arrayTableRe = mustCompile "^\\[\\[(.+)\\]\\]$"
-
-tableRe : Regex
-tableRe = mustCompile "^\\[(.+)\\]$"
-
--- The single group of `re`'s match on `s`, trimmed.
-headerName : Regex -> String -> Option String
-headerName re s = do
-  m <- reFind re s
-  match m.groups
-    (Some g) :: [] => Some (trimAscii g.text)
-    _ => None
+-- The text between the `open` and `close` brackets that wrap `s`, trimmed.
+-- None unless `s` starts with `open` and ends with `close`.
+-- It needs at least one character between them: a bare `[]` names nothing,
+-- so it is not a header.
+bracketed : String -> String -> String -> Option String
+bracketed open close s
+  | stringLength s <= stringLength open + stringLength close = None
+  | startsWith open s && endsWith close s =
+    Some
+      (s
+        |> take (stringLength s - stringLength close)
+        |> drop (stringLength open)
+        |> trimAscii)
+  | otherwise = None
 
 -- Detect a section header and classify it, or return None.
 -- `[[t]]` is checked first: it also satisfies the `[t]` shape.
 parseHeader : String -> Option Header
-parseHeader s = match headerName arrayTableRe s
+parseHeader s = match bracketed "[[" "]]" s
   Some name => Some (HArrayTable name)
-  None => map HTable (headerName tableRe s)
+  None => map HTable (bracketed "[" "]" s)
 
 -- Qualify a key relative to the current section.  Every section qualifies;
 -- `[package]` is not special.

@@ -1007,14 +1007,18 @@ modulePath : Option String ->
   <IO> (String, String)
 modulePath base (mid, path, _) = (mid, sitePath base path)
 
--- The canonical `site-root` directory of [entry]'s project, if it names one.
+-- The canonical `site-root` directory of [entry]'s project, if it names one.  A
+-- `site-root` that cannot be read ends the process with its reason.
 siteBaseOf : String -> <IO> Option String
 siteBaseOf entry = do
   root <- findProjectRoot (dirOf entry)
   siteBaseUnder root (manifestSiteRoot root)
 
-siteBaseUnder : String -> Option String -> <IO> Option String
-siteBaseUnder root rel = map (r => canonicalOrSelf (joinPath root r)) rel
+siteBaseUnder : String -> Result String (Option String) -> <IO> Option String
+siteBaseUnder root (Ok rel) = map (r => canonicalOrSelf (joinPath root r)) rel
+siteBaseUnder _ (Err why) =
+  failWith "error: \{why}"
+  None
 
 sitePath : Option String -> String -> <IO> String
 sitePath None path = path

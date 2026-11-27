@@ -1,5 +1,5 @@
 # META
-source_lines=539
+source_lines=543
 stages=DESUGAR,MARK
 # SOURCE
 {- add_cmd.mdk: `medaka add <url>[@<ref>]`, the one verb that writes a git
@@ -10,7 +10,7 @@ stages=DESUGAR,MARK
    configuration of the working directory's repository rewrites the URL.  That
    one entry is fetched from the URL even when the cache holds it, and it is
    named by its package's `[package] name`, which `add` refuses when it is not
-   a dependency name, holds a `'` or is a reserved word.  A lock held over the
+   a dependency name or is a reserved word.  A lock held over the
    manifest (a directory `medaka.toml.lock` that only one `add` can make) is
    refused before any of that.  Then, holding the lock, the line is written by
    the graph's editor and judged by the graph, the project's cache is filled
@@ -33,11 +33,11 @@ import driver.package_graph.{
   DepChange(..),
   DepEdit(..),
   DepEditFault(..),
-  DepLine(..),
   NewDep(..),
   PackageError(..),
   allowedTransport,
   badValue,
+  faultSites,
   findManifestDir,
   isCommitId,
   isName,
@@ -47,7 +47,7 @@ import driver.package_graph.{
 import frontend.parser.{parseResult}
 import tools.fetch_cmd.{fetchEntry, isNotFetched, remoteRefs, runFetch}
 import args.{ArgSpec, spec, withStrictDash}
-import list.{lookup}
+import list.{findMap, lookup}
 import string.{
   contains,
   indexOf,
@@ -56,9 +56,11 @@ import string.{
   startsWith,
   stripPrefix,
   toChars,
+  trimAscii,
   unwords,
 }
 import support.char.{isHexDigit}
+import support.manifest.{ManifestLine(..), linesOfKey, readManifestAt}
 import support.path.{canonicalOrSelf, dirOf, hostText}
 import temp.{createFileIn}
 
@@ -78,7 +80,7 @@ addHelpText = stringConcat [
   "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n",
   "fetched from <url> even when the cache holds it, so a URL that does not serve\n",
   "it is refused. A dependency already on that name is moved to the new commit.\n",
-  "A package whose name is not a dependency name, holds a `'` or is a reserved\n",
+  "A package whose name is not a dependency name or is a reserved\n",
   "word is refused, and the line is left for you to write under a name you choose.\n\n",
   "While it writes and fills the cache, `add` holds the directory\n",
   "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n",
@@ -261,13 +263,12 @@ addCommit stdlibDir dir url commit = match fetchEntry url commit
         None => write stdlibDir dir key "git+\{url}#\{commit}"
       None => refuse (unnamed entry url commit)
 
--- Why a name the graph accepts is one `add` will not write, if it is: a `'`,
--- which TOML does not allow in a bare key, or a reserved word, which no
--- `import <name>.x` can spell.  A name the graph refuses is the editor's.
+-- Why a name the graph accepts is one `add` will not write, if it is: a
+-- reserved word, which no `import <name>.x` can spell.  A name the graph
+-- refuses is the editor's.
 unusable : String -> Option String
 unusable key
   | not (isName key) = None
-  | contains "'" key = Some "is not a TOML bare key (it holds a `'`)"
   | isErr (parseResult "import \{key}.x") =
     Some
       "is a reserved word of the language, so `import \{key}.x` cannot be written"
@@ -279,15 +280,29 @@ byHand : String -> String -> String -> String
 byHand why url commit =
   "\{why}. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+\{url}#\{commit}\""
 
--- What `add` says of a package it cannot name.
+-- What `add` says of a package it cannot name: a manifest's `name` line the
+-- reader refuses is named, since the package does have a name line.
 unnamed : String -> String -> String -> <IO> String
 unnamed entry url commit =
   let why =
     if fileExists "\{entry}/medaka.toml" then
-      "its medaka.toml has no `[package] name`"
+      let refused = match refusedName (optionOr [] (readManifestAt entry))
+        Some (n, text) =>
+          " (line \{intToString n}, `\{trimAscii text}`, is not read)"
+        None => ""
+      "its medaka.toml has no `[package] name` line the reader reads\{refused}; a `name` line must be `name = \"<name>\"`, in double quotes"
     else
       "it has no medaka.toml"
   "the package at \{url} cannot be named: \{why}. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+\{url}#\{commit}\""
+
+-- The number and text of the first `name` line of `[package]` that the reader
+-- refuses, if there is one.
+refusedName : List ManifestLine -> Option (Int, String)
+refusedName ls = findMap refusedLine (linesOfKey (== "package") "name" ls)
+
+refusedLine : ManifestLine -> Option (Int, String)
+refusedLine (RefusedLine n text _ _) = Some (n, text)
+refusedLine _ = None
 
 -- Write `[key] = "[value]"` into the project's manifest and fill the cache.
 -- The manifest is read, edited, written, judged, the cache filled and the graph
@@ -385,7 +400,7 @@ faulted _ _ file _ (DuplicateKey ls) =
 faulted _ _ _ _ BadValue = complain (unwritable "the URL")
 faulted _ _ _ key BadKey =
   complain
-    "the package's name `\{key}` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)"
+    "the package's name `\{key}` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)"
 faulted _ _ file key (TailAfterValue n t) =
   complain
     "the line of `\{key}` in \{file}:\{intToString n} has text after its value (`\{t}`); delete it or correct the line, then run medaka add again"
@@ -454,18 +469,7 @@ rejects wasClean manifest n err =
 
 -- Whether [err] is at line [n] of [manifest].
 atLine : String -> Int -> PackageError -> Bool
-atLine manifest n err =
-  any (l => l.dlManifest == manifest && l.dlLine == n) (linesOf err)
-
-linesOf : PackageError -> List DepLine
-linesOf (TwoRoots a b) = [a, b]
-linesOf (ShadowingName l _) = [l]
-linesOf (MissingDirectory l) = [l]
-linesOf (NotADirectory l) = [l]
-linesOf (BadForm l _) = [l]
-linesOf (NotFetched l) = [l]
-linesOf (NoCacheDirectory l) = [l]
-linesOf (LeavesEntry l _) = [l]
+atLine manifest n err = any (== (manifest, n)) (faultSites err)
 
 -- Put [before], the manifest as it was read, back over [edit]'s text, and say
 -- what the graph found.
@@ -544,17 +548,18 @@ syncDir dir = match fsync dir
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "DepLine" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "fetchEntry" false) (mem "isNotFetched" false) (mem "remoteRefs" false) (mem "runFetch" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
-(DUse false (UseGroup ("list") ((mem "lookup" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "replaceAll" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "unwords" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "replaceAll" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "trimAscii" false) (mem "unwords" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "linesOfKey" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false) (mem "hostText" false))))
 (DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
 (DTypeSig true "addHelpText" (TyCon "String"))
-(DFunDef false "addHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka add — Pin a git dependency in the project's medaka.toml and fetch it\n\n")) (ELit (LString "Usage:\n  medaka add <url>[@<ref>]\n\n")) (ELit (LString "  <url>  an https://, ssh:// or file:// repository (a leading `git+` is accepted)\n")) (ELit (LString "  <ref>  HEAD (the default), a branch, a tag, refs/heads/<name>, refs/tags/<name>,\n")) (ELit (LString "         or a full 40-digit commit\n\n")) (ELit (LString "Writes `<name> = \"git+<url>#<commit>\"` under `[dependencies]` of the\n")) (ELit (LString "medaka.toml at or above the working directory, <name> being the package's own\n")) (ELit (LString "`[package] name`, and fetches the commit and what it needs, as `medaka fetch`\n")) (ELit (LString "does. A branch or tag is looked up in the repository and written as the commit\n")) (ELit (LString "it names; an annotated tag names the commit it tags. A ref written in full,\n")) (ELit (LString "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n")) (ELit (LString "fetched from <url> even when the cache holds it, so a URL that does not serve\n")) (ELit (LString "it is refused. A dependency already on that name is moved to the new commit.\n")) (ELit (LString "A package whose name is not a dependency name, holds a `'` or is a reserved\n")) (ELit (LString "word is refused, and the line is left for you to write under a name you choose.\n\n")) (ELit (LString "While it writes and fills the cache, `add` holds the directory\n")) (ELit (LString "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n")) (ELit (LString "touches the network, until it is given back. An `add` killed by a signal can\n")) (ELit (LString "leave that directory (remove it with rmdir) and a .fetch@... directory under\n")) (ELit (LString "the cache's pkg/ (both are safe to remove). The manifest is put back as it\n")) (ELit (LString "was when the project's graph finds a fault at the line, or when the project\n")) (ELit (LString "had no fault before and has one after, as the graph reads it once the cache\n")) (ELit (LString "is filled (a dependency not fetched yet is no fault).\n")) (ELit (LString "Exit 0 when the project has no fault left, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts.\n")))))
+(DFunDef false "addHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka add — Pin a git dependency in the project's medaka.toml and fetch it\n\n")) (ELit (LString "Usage:\n  medaka add <url>[@<ref>]\n\n")) (ELit (LString "  <url>  an https://, ssh:// or file:// repository (a leading `git+` is accepted)\n")) (ELit (LString "  <ref>  HEAD (the default), a branch, a tag, refs/heads/<name>, refs/tags/<name>,\n")) (ELit (LString "         or a full 40-digit commit\n\n")) (ELit (LString "Writes `<name> = \"git+<url>#<commit>\"` under `[dependencies]` of the\n")) (ELit (LString "medaka.toml at or above the working directory, <name> being the package's own\n")) (ELit (LString "`[package] name`, and fetches the commit and what it needs, as `medaka fetch`\n")) (ELit (LString "does. A branch or tag is looked up in the repository and written as the commit\n")) (ELit (LString "it names; an annotated tag names the commit it tags. A ref written in full,\n")) (ELit (LString "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n")) (ELit (LString "fetched from <url> even when the cache holds it, so a URL that does not serve\n")) (ELit (LString "it is refused. A dependency already on that name is moved to the new commit.\n")) (ELit (LString "A package whose name is not a dependency name or is a reserved\n")) (ELit (LString "word is refused, and the line is left for you to write under a name you choose.\n\n")) (ELit (LString "While it writes and fills the cache, `add` holds the directory\n")) (ELit (LString "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n")) (ELit (LString "touches the network, until it is given back. An `add` killed by a signal can\n")) (ELit (LString "leave that directory (remove it with rmdir) and a .fetch@... directory under\n")) (ELit (LString "the cache's pkg/ (both are safe to remove). The manifest is put back as it\n")) (ELit (LString "was when the project's graph finds a fault at the line, or when the project\n")) (ELit (LString "had no fault before and has one after, as the graph reads it once the cache\n")) (ELit (LString "is filled (a dependency not fetched yet is no fault).\n")) (ELit (LString "Exit 0 when the project has no fault left, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts.\n")))))
 (DTypeSig true "addArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "addArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "add"))) (EListLit))))
 (DTypeSig false "usageLine" (TyCon "String"))
@@ -599,11 +604,16 @@ syncDir dir = match fsync dir
 (DTypeSig false "addCommit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int")))))))
 (DFunDef false "addCommit" ((PVar "stdlibDir") (PVar "dir") (PVar "url") (PVar "commit")) (EMatch (EApp (EApp (EVar "fetchEntry") (EVar "url")) (EVar "commit")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not fetch object ")) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "entry")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " at "))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ""))))) (DoExpr (EMatch (EApp (EVar "readPackageName") (EVar "entry")) (arm (PCon "Some" (PVar "key")) () (EMatch (EApp (EVar "unusable") (EVar "key")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "byHand") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package's name `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (EVar "url")) (EVar "commit")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "write") (EVar "stdlibDir")) (EVar "dir")) (EVar "key")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "git+")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ""))))))) (arm (PCon "None") () (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "unnamed") (EVar "entry")) (EVar "url")) (EVar "commit"))))))))))
 (DTypeSig false "unusable" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "unusable" ((PVar "key")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EVar "None") (EIf (EApp (EApp (EVar "contains") (ELit (LString "'"))) (EVar "key")) (EApp (EVar "Some") (ELit (LString "is not a TOML bare key (it holds a `'`)"))) (EIf (EApp (EVar "isErr") (EApp (EVar "parseResult") (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".x"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "is a reserved word of the language, so `import ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".x` cannot be written")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "unusable" ((PVar "key")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EVar "None") (EIf (EApp (EVar "isErr") (EApp (EVar "parseResult") (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".x"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "is a reserved word of the language, so `import ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".x` cannot be written")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "byHand" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "byHand" ((PVar "why") (PVar "url") (PVar "commit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))
 (DTypeSig false "unnamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "unnamed" ((PVar "entry") (PVar "url") (PVar "commit")) (EBlock (DoLet false false (PVar "why") (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/medaka.toml")))) (ELit (LString "its medaka.toml has no `[package] name`")) (ELit (LString "it has no medaka.toml")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package at ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " cannot be named: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))))
+(DFunDef false "unnamed" ((PVar "entry") (PVar "url") (PVar "commit")) (EBlock (DoLet false false (PVar "why") (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/medaka.toml")))) (EBlock (DoLet false false (PVar "refused") (EMatch (EApp (EVar "refusedName") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "entry")))) (arm (PCon "Some" (PTuple (PVar "n") (PVar "text"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ", `"))) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EVar "text")))) (ELit (LString "`, is not read)")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "its medaka.toml has no `[package] name` line the reader reads")) (EApp (EVar "$core.display") (EVar "refused"))) (ELit (LString "; a `name` line must be `name = \"<name>\"`, in double quotes"))))) (ELit (LString "it has no medaka.toml")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package at ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " cannot be named: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))))
+(DTypeSig false "refusedName" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "refusedName" ((PVar "ls")) (EApp (EApp (EVar "findMap") (EVar "refusedLine")) (EApp (EApp (EApp (EVar "linesOfKey") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "name"))) (EVar "ls"))))
+(DTypeSig false "refusedLine" (TyFun (TyCon "ManifestLine") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "refusedLine" ((PCon "RefusedLine" (PVar "n") (PVar "text") PWild PWild)) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "text"))))
+(DFunDef false "refusedLine" (PWild) (EVar "None"))
 (DTypeSig false "write" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int")))))))
 (DFunDef false "write" ((PVar "stdlibDir") (PVar "dir") (PVar "key") (PVar "value")) (EBlock (DoLet false false (PVar "file") (EApp (EVar "manifestOf") (EVar "dir"))) (DoLet false false (PVar "lock") (EApp (EVar "lockOf") (EVar "file"))) (DoExpr (EMatch (EApp (EVar "makeDir") (EVar "lock")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "lockHeld") (EVar "file")) (EVar "lock")) (EVar "why")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "code") (EApp (EApp (EApp (EApp (EApp (EVar "edited") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "key")) (EVar "value"))) (DoExpr (EApp (EVar "unlock") (EVar "lock"))) (DoExpr (EVar "code"))))))))
 (DTypeSig false "manifestOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -628,7 +638,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "faulted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEditFault") (TyEffect ("IO") None (TyCon "Unit"))))))))
 (DFunDef false "faulted" (PWild PWild (PVar "file") PWild (PCon "DuplicateKey" (PVar "ls"))) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a dependency is declared twice in ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " (lines "))) (EApp (EVar "$core.display") (EApp (EVar "unwords") (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "ls"))))) (ELit (LString "): keep one")))))
 (DFunDef false "faulted" (PWild PWild PWild PWild (PCon "BadValue")) (EApp (EVar "complain") (EApp (EVar "unwritable") (ELit (LString "the URL")))))
-(DFunDef false "faulted" (PWild PWild PWild (PVar "key") (PCon "BadKey")) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (ELit (LString "the package's name `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)")))))
+(DFunDef false "faulted" (PWild PWild PWild (PVar "key") (PCon "BadKey")) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (ELit (LString "the package's name `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)")))))
 (DFunDef false "faulted" (PWild PWild (PVar "file") (PVar "key") (PCon "TailAfterValue" (PVar "n") (PVar "t"))) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the line of `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` in "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " has text after its value (`"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`); delete it or correct the line, then run medaka add again")))))
 (DFunDef false "faulted" ((PVar "stdlibDir") (PVar "dir") (PVar "file") PWild (PCon "ReaderFault")) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "faultsOf") (EVar "stdlibDir")) (EVar "dir")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " has a dependency line the reader refuses; `medaka check` names it"))))))) (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "medaka add: nothing was written"))))))
 (DTypeSig false "judgeEntry" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -644,16 +654,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "rejects" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool"))))))
 (DFunDef false "rejects" ((PVar "wasClean") (PVar "manifest") (PVar "n") (PVar "err")) (EBinOp "||" (EApp (EApp (EApp (EVar "atLine") (EVar "manifest")) (EVar "n")) (EVar "err")) (EBinOp "&&" (EVar "wasClean") (EApp (EVar "not") (EApp (EVar "isNotFetched") (EVar "err"))))))
 (DTypeSig false "atLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool")))))
-(DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EVar "any") (ELam ((PVar "l")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "l") "dlManifest") (EVar "manifest")) (EBinOp "==" (EFieldAccess (EVar "l") "dlLine") (EVar "n"))))) (EApp (EVar "linesOf") (EVar "err"))))
-(DTypeSig false "linesOf" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "DepLine"))))
-(DFunDef false "linesOf" ((PCon "TwoRoots" (PVar "a") (PVar "b"))) (EListLit (EVar "a") (EVar "b")))
-(DFunDef false "linesOf" ((PCon "ShadowingName" (PVar "l") PWild)) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "MissingDirectory" (PVar "l"))) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "NotADirectory" (PVar "l"))) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "BadForm" (PVar "l") PWild)) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "NotFetched" (PVar "l"))) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "NoCacheDirectory" (PVar "l"))) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "LeavesEntry" (PVar "l") PWild)) (EListLit (EVar "l")))
+(DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ETuple (EVar "manifest") (EVar "n"))))) (EApp (EVar "faultSites") (EVar "err"))))
 (DTypeSig false "takenBack" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "takenBack" ((PVar "file") (PVar "before") (PVar "edit") (PVar "e")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EVar "withoutNotFetched") (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "restored") (EVar "file")) (EVar "before")) (EVar "edit")))))
 (DTypeSig false "restored" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -679,17 +680,18 @@ syncDir dir = match fsync dir
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "DepLine" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepChange" true) (mem "DepEdit" true) (mem "DepEditFault" true) (mem "NewDep" true) (mem "PackageError" true) (mem "allowedTransport" false) (mem "badValue" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "isCommitId" false) (mem "isName" false) (mem "readPackageName" false) (mem "setDependencyLine" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "fetchEntry" false) (mem "isNotFetched" false) (mem "remoteRefs" false) (mem "runFetch" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
-(DUse false (UseGroup ("list") ((mem "lookup" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "replaceAll" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "unwords" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "replaceAll" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "trimAscii" false) (mem "unwords" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "linesOfKey" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false) (mem "hostText" false))))
 (DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
 (DTypeSig true "addHelpText" (TyCon "String"))
-(DFunDef false "addHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka add — Pin a git dependency in the project's medaka.toml and fetch it\n\n")) (ELit (LString "Usage:\n  medaka add <url>[@<ref>]\n\n")) (ELit (LString "  <url>  an https://, ssh:// or file:// repository (a leading `git+` is accepted)\n")) (ELit (LString "  <ref>  HEAD (the default), a branch, a tag, refs/heads/<name>, refs/tags/<name>,\n")) (ELit (LString "         or a full 40-digit commit\n\n")) (ELit (LString "Writes `<name> = \"git+<url>#<commit>\"` under `[dependencies]` of the\n")) (ELit (LString "medaka.toml at or above the working directory, <name> being the package's own\n")) (ELit (LString "`[package] name`, and fetches the commit and what it needs, as `medaka fetch`\n")) (ELit (LString "does. A branch or tag is looked up in the repository and written as the commit\n")) (ELit (LString "it names; an annotated tag names the commit it tags. A ref written in full,\n")) (ELit (LString "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n")) (ELit (LString "fetched from <url> even when the cache holds it, so a URL that does not serve\n")) (ELit (LString "it is refused. A dependency already on that name is moved to the new commit.\n")) (ELit (LString "A package whose name is not a dependency name, holds a `'` or is a reserved\n")) (ELit (LString "word is refused, and the line is left for you to write under a name you choose.\n\n")) (ELit (LString "While it writes and fills the cache, `add` holds the directory\n")) (ELit (LString "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n")) (ELit (LString "touches the network, until it is given back. An `add` killed by a signal can\n")) (ELit (LString "leave that directory (remove it with rmdir) and a .fetch@... directory under\n")) (ELit (LString "the cache's pkg/ (both are safe to remove). The manifest is put back as it\n")) (ELit (LString "was when the project's graph finds a fault at the line, or when the project\n")) (ELit (LString "had no fault before and has one after, as the graph reads it once the cache\n")) (ELit (LString "is filled (a dependency not fetched yet is no fault).\n")) (ELit (LString "Exit 0 when the project has no fault left, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts.\n")))))
+(DFunDef false "addHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka add — Pin a git dependency in the project's medaka.toml and fetch it\n\n")) (ELit (LString "Usage:\n  medaka add <url>[@<ref>]\n\n")) (ELit (LString "  <url>  an https://, ssh:// or file:// repository (a leading `git+` is accepted)\n")) (ELit (LString "  <ref>  HEAD (the default), a branch, a tag, refs/heads/<name>, refs/tags/<name>,\n")) (ELit (LString "         or a full 40-digit commit\n\n")) (ELit (LString "Writes `<name> = \"git+<url>#<commit>\"` under `[dependencies]` of the\n")) (ELit (LString "medaka.toml at or above the working directory, <name> being the package's own\n")) (ELit (LString "`[package] name`, and fetches the commit and what it needs, as `medaka fetch`\n")) (ELit (LString "does. A branch or tag is looked up in the repository and written as the commit\n")) (ELit (LString "it names; an annotated tag names the commit it tags. A ref written in full,\n")) (ELit (LString "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n")) (ELit (LString "fetched from <url> even when the cache holds it, so a URL that does not serve\n")) (ELit (LString "it is refused. A dependency already on that name is moved to the new commit.\n")) (ELit (LString "A package whose name is not a dependency name or is a reserved\n")) (ELit (LString "word is refused, and the line is left for you to write under a name you choose.\n\n")) (ELit (LString "While it writes and fills the cache, `add` holds the directory\n")) (ELit (LString "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n")) (ELit (LString "touches the network, until it is given back. An `add` killed by a signal can\n")) (ELit (LString "leave that directory (remove it with rmdir) and a .fetch@... directory under\n")) (ELit (LString "the cache's pkg/ (both are safe to remove). The manifest is put back as it\n")) (ELit (LString "was when the project's graph finds a fault at the line, or when the project\n")) (ELit (LString "had no fault before and has one after, as the graph reads it once the cache\n")) (ELit (LString "is filled (a dependency not fetched yet is no fault).\n")) (ELit (LString "Exit 0 when the project has no fault left, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts.\n")))))
 (DTypeSig true "addArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "addArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "add"))) (EListLit))))
 (DTypeSig false "usageLine" (TyCon "String"))
@@ -734,11 +736,16 @@ syncDir dir = match fsync dir
 (DTypeSig false "addCommit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int")))))))
 (DFunDef false "addCommit" ((PVar "stdlibDir") (PVar "dir") (PVar "url") (PVar "commit")) (EMatch (EApp (EApp (EVar "fetchEntry") (EVar "url")) (EVar "commit")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not fetch object ")) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "entry")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " at "))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ""))))) (DoExpr (EMatch (EApp (EVar "readPackageName") (EVar "entry")) (arm (PCon "Some" (PVar "key")) () (EMatch (EApp (EVar "unusable") (EVar "key")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "byHand") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package's name `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (EVar "url")) (EVar "commit")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "write") (EVar "stdlibDir")) (EVar "dir")) (EVar "key")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "git+")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString ""))))))) (arm (PCon "None") () (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "unnamed") (EVar "entry")) (EVar "url")) (EVar "commit"))))))))))
 (DTypeSig false "unusable" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "unusable" ((PVar "key")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EVar "None") (EIf (EApp (EApp (EVar "contains") (ELit (LString "'"))) (EVar "key")) (EApp (EVar "Some") (ELit (LString "is not a TOML bare key (it holds a `'`)"))) (EIf (EApp (EVar "isErr") (EApp (EVar "parseResult") (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".x"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "is a reserved word of the language, so `import ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".x` cannot be written")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "unusable" ((PVar "key")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EVar "None") (EIf (EApp (EVar "isErr") (EApp (EVar "parseResult") (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".x"))))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "is a reserved word of the language, so `import ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".x` cannot be written")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "byHand" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "byHand" ((PVar "why") (PVar "url") (PVar "commit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))
 (DTypeSig false "unnamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "unnamed" ((PVar "entry") (PVar "url") (PVar "commit")) (EBlock (DoLet false false (PVar "why") (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/medaka.toml")))) (ELit (LString "its medaka.toml has no `[package] name`")) (ELit (LString "it has no medaka.toml")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package at ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " cannot be named: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))))
+(DFunDef false "unnamed" ((PVar "entry") (PVar "url") (PVar "commit")) (EBlock (DoLet false false (PVar "why") (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/medaka.toml")))) (EBlock (DoLet false false (PVar "refused") (EMatch (EApp (EVar "refusedName") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "entry")))) (arm (PCon "Some" (PTuple (PVar "n") (PVar "text"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ", `"))) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EVar "text")))) (ELit (LString "`, is not read)")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "its medaka.toml has no `[package] name` line the reader reads")) (EApp (EVar "$core.display") (EVar "refused"))) (ELit (LString "; a `name` line must be `name = \"<name>\"`, in double quotes"))))) (ELit (LString "it has no medaka.toml")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package at ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " cannot be named: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))))
+(DTypeSig false "refusedName" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "refusedName" ((PVar "ls")) (EApp (EApp (EVar "findMap") (EVar "refusedLine")) (EApp (EApp (EApp (EVar "linesOfKey") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "name"))) (EVar "ls"))))
+(DTypeSig false "refusedLine" (TyFun (TyCon "ManifestLine") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "refusedLine" ((PCon "RefusedLine" (PVar "n") (PVar "text") PWild PWild)) (EApp (EVar "Some") (ETuple (EVar "n") (EVar "text"))))
+(DFunDef false "refusedLine" (PWild) (EVar "None"))
 (DTypeSig false "write" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Int")))))))
 (DFunDef false "write" ((PVar "stdlibDir") (PVar "dir") (PVar "key") (PVar "value")) (EBlock (DoLet false false (PVar "file") (EApp (EVar "manifestOf") (EVar "dir"))) (DoLet false false (PVar "lock") (EApp (EVar "lockOf") (EVar "file"))) (DoExpr (EMatch (EApp (EVar "makeDir") (EVar "lock")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "lockHeld") (EVar "file")) (EVar "lock")) (EVar "why")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "code") (EApp (EApp (EApp (EApp (EApp (EVar "edited") (EVar "stdlibDir")) (EVar "dir")) (EVar "file")) (EVar "key")) (EVar "value"))) (DoExpr (EApp (EVar "unlock") (EVar "lock"))) (DoExpr (EVar "code"))))))))
 (DTypeSig false "manifestOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -763,7 +770,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "faulted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEditFault") (TyEffect ("IO") None (TyCon "Unit"))))))))
 (DFunDef false "faulted" (PWild PWild (PVar "file") PWild (PCon "DuplicateKey" (PVar "ls"))) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a dependency is declared twice in ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " (lines "))) (EApp (EVar "$core.display") (EApp (EVar "unwords") (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "ls"))))) (ELit (LString "): keep one")))))
 (DFunDef false "faulted" (PWild PWild PWild PWild (PCon "BadValue")) (EApp (EVar "complain") (EApp (EVar "unwritable") (ELit (LString "the URL")))))
-(DFunDef false "faulted" (PWild PWild PWild (PVar "key") (PCon "BadKey")) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (ELit (LString "the package's name `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)")))))
+(DFunDef false "faulted" (PWild PWild PWild (PVar "key") (PCon "BadKey")) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (ELit (LString "the package's name `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)")))))
 (DFunDef false "faulted" (PWild PWild (PVar "file") (PVar "key") (PCon "TailAfterValue" (PVar "n") (PVar "t"))) (EApp (EVar "complain") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the line of `")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` in "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " has text after its value (`"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`); delete it or correct the line, then run medaka add again")))))
 (DFunDef false "faulted" ((PVar "stdlibDir") (PVar "dir") (PVar "file") PWild (PCon "ReaderFault")) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "faultsOf") (EVar "stdlibDir")) (EVar "dir")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "None") () (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka add: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " has a dependency line the reader refuses; `medaka check` names it"))))))) (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "medaka add: nothing was written"))))))
 (DTypeSig false "judgeEntry" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -779,16 +786,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "rejects" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool"))))))
 (DFunDef false "rejects" ((PVar "wasClean") (PVar "manifest") (PVar "n") (PVar "err")) (EBinOp "||" (EApp (EApp (EApp (EVar "atLine") (EVar "manifest")) (EVar "n")) (EVar "err")) (EBinOp "&&" (EVar "wasClean") (EApp (EVar "not") (EApp (EVar "isNotFetched") (EVar "err"))))))
 (DTypeSig false "atLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PackageError") (TyCon "Bool")))))
-(DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EDictApp "any") (ELam ((PVar "l")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "l") "dlManifest") (EVar "manifest")) (EBinOp "==" (EFieldAccess (EVar "l") "dlLine") (EVar "n"))))) (EApp (EVar "linesOf") (EVar "err"))))
-(DTypeSig false "linesOf" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "DepLine"))))
-(DFunDef false "linesOf" ((PCon "TwoRoots" (PVar "a") (PVar "b"))) (EListLit (EVar "a") (EVar "b")))
-(DFunDef false "linesOf" ((PCon "ShadowingName" (PVar "l") PWild)) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "MissingDirectory" (PVar "l"))) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "NotADirectory" (PVar "l"))) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "BadForm" (PVar "l") PWild)) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "NotFetched" (PVar "l"))) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "NoCacheDirectory" (PVar "l"))) (EListLit (EVar "l")))
-(DFunDef false "linesOf" ((PCon "LeavesEntry" (PVar "l") PWild)) (EListLit (EVar "l")))
+(DFunDef false "atLine" ((PVar "manifest") (PVar "n") (PVar "err")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ETuple (EVar "manifest") (EVar "n"))))) (EApp (EVar "faultSites") (EVar "err"))))
 (DTypeSig false "takenBack" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "takenBack" ((PVar "file") (PVar "before") (PVar "edit") (PVar "e")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "loadErrorMessage") (EApp (EVar "withoutNotFetched") (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EVar "restored") (EVar "file")) (EVar "before")) (EVar "edit")))))
 (DTypeSig false "restored" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepEdit") (TyEffect ("IO") None (TyCon "Unit"))))))

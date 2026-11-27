@@ -1,12 +1,25 @@
 -- Sibling test module for `compiler/tools/add_cmd.mdk`.
 --
 -- The argument's split into a URL and a ref, and the ref's resolution over a
--- remote's advertised refs, which are plain data here.  What `add` writes to
--- a manifest and the `git` it runs are `test/cross_project_deps_test.mdk`'s.
+-- remote's advertised refs, which are plain data here; a manifest `add` will
+-- not edit, and the refusal of a package it cannot name, over scratch files.
+-- What `add` writes to a manifest and the `git` it runs are
+-- `test/cross_project_deps_test.mdk`'s.
 
-import test.{expectEach, expectEqual, expectErrContains, expectTrue}
+import test.{
+  Expectation(..),
+  expectEach,
+  expectEqual,
+  expectErrContains,
+  expectTextContainsAll,
+  expectTrue,
+}
+import test_process.{withScratchDir}
+import fs.{mkdirAll}
 import string.{contains}
-import tools.add_cmd.{resolveRef, shellWord, splitArg, staleLock, unusable}
+import tools.add_cmd.{
+  edited, resolveRef, shellWord, splitArg, staleLock, unnamed, unusable
+}
 
 sha1 : String
 sha1 = "1111111111111111111111111111111111111111"
@@ -151,8 +164,8 @@ test "the refusal of a URL that cannot be written says why" =
     Err why => expectTrue (contains "quote, a backslash or a control" why)
     Ok _ => expectEqual "refused" "accepted"
 
-test "a name add will not write is a quote or a reserved word" = expectEach [
-  ("an apostrophe", expectTrue (isSome (unusable "foo'"))),
+test "a name add will not write is a reserved word" = expectEach [
+  ("an apostrophe, left to the editor", expectEqual None (unusable "foo'")),
   ("let", expectTrue (isSome (unusable "let"))),
   ("import", expectTrue (isSome (unusable "import"))),
   ("mut", expectTrue (isSome (unusable "mut"))),
@@ -271,3 +284,70 @@ test "a branch and a tag of one name at two commits are both named" =
   match resolveRef url "both" refs
     Err why => expectEqual [True, True] [contains sha1 why, contains sha2 why]
     Ok _ => expectEqual "refused" "accepted"
+
+-- A project at [dir]/app whose manifest is [text], beside the packages
+-- `json5` and `evil`: what `add`'s edit of `json5` to the path `../json5`
+-- exits with, and the manifest after it.
+editOf : String -> String -> <IO> Result String (Int, String)
+editOf dir text = do
+  _ <- mkdirAll "\{dir}/json5"
+  _ <- mkdirAll "\{dir}/evil"
+  _ <- mkdirAll "\{dir}/app"
+  let file = "\{dir}/app/medaka.toml"
+  _ <- writeFile file text
+  let code = edited "stdlib" "\{dir}/app" file "json5" "../json5"
+  after <- readFile file
+  Ok (code, after)
+
+-- The edit exits 1 and leaves the manifest [text] byte for byte.
+untouched : String -> <IO> Expectation
+untouched text = withScratchDir (dir => match editOf dir text
+  Err e => Fail e "a written project" "none"
+  Ok got => expectEqual (1, text) got)
+
+test "a line of the key that opens a multi-line string is not replaced" = expectEach
+  [
+    (
+      "a literal string",
+      untouched
+        "[package]\nname = \"app\"\n[dependencies]\njson5 = '''\nevil = \"../evil\" # '''\n",
+    ),
+    (
+      "a basic string",
+      untouched
+        "[package]\nname = \"app\"\n[dependencies]\njson5 = \"\"\"\nevil = \"../evil\" # \"\"\"\n",
+    ),
+  ]
+
+-- What `add` says of the package at [dir]/pkg whose manifest is [text].
+unnamedOf : String -> String -> <IO> Result String String
+unnamedOf dir text = do
+  _ <- mkdirAll "\{dir}/pkg"
+  _ <- writeFile "\{dir}/pkg/medaka.toml" text
+  Ok (unnamed "\{dir}/pkg" "file:///r/pkg" "c0ffee")
+
+test "a package with no name line the reader reads says why, and names a refused line" = expectEach
+  [
+    (
+      "a single-quoted name",
+      withScratchDir (dir => match unnamedOf dir "[package]\nname = 'json5'\n"
+        Err e => Fail e "a written manifest" "none"
+        Ok said =>
+          expectTextContainsAll
+            [
+              "cannot be named: its medaka.toml has no `[package] name` line the reader reads (line 2, `name = 'json5'`, is not read); a `name` line must be `name = \"<name>\"`, in double quotes. Nothing was written",
+            ]
+            said),
+    ),
+    (
+      "no name line",
+      withScratchDir (dir => match unnamedOf dir "[package]\nversion = \"1\"\n"
+        Err e => Fail e "a written manifest" "none"
+        Ok said =>
+          expectTextContainsAll
+            [
+              "cannot be named: its medaka.toml has no `[package] name` line the reader reads; a `name` line must be `name = \"<name>\"`, in double quotes. Nothing was written",
+            ]
+            said),
+    ),
+  ]

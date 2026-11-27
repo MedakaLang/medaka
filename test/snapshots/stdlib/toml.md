@@ -27,11 +27,10 @@ stages=DESUGAR,MARK
 import list.{reverse}
 import map.{Map(..), get, insertWith}
 import string.{
-  lines, toInt, startsWith, drop, indexOf, contains, trimAscii, fromDigit,
-  toDigit, padLeft
+  lines, toInt, startsWith, endsWith, take, drop, indexOf, contains, trimAscii,
+  fromDigit, toDigit, padLeft
 }
 import core.{Display}
-import regex.{Regex, mustCompile, find as reFind}
 
 -- # The document
 
@@ -409,26 +408,27 @@ parseKvScalar tok key
 -- lint-disable-next-line rule-clone-type
 data Header = HTable String | HArrayTable String
 
-arrayTableRe : Regex
-arrayTableRe = mustCompile "^\\[\\[(.+)\\]\\]$"
-
-tableRe : Regex
-tableRe = mustCompile "^\\[(.+)\\]$"
-
--- The single group of `re`'s match on `s`, trimmed.
-headerName : Regex -> String -> Option String
-headerName re s = do
-  m <- reFind re s
-  match m.groups
-    (Some g) :: [] => Some (trimAscii g.text)
-    _ => None
+-- The text between the `open` and `close` brackets that wrap `s`, trimmed.
+-- None unless `s` starts with `open` and ends with `close`.
+-- It needs at least one character between them: a bare `[]` names nothing,
+-- so it is not a header.
+bracketed : String -> String -> String -> Option String
+bracketed open close s
+  | stringLength s <= stringLength open + stringLength close = None
+  | startsWith open s && endsWith close s =
+    Some
+      (s
+        |> take (stringLength s - stringLength close)
+        |> drop (stringLength open)
+        |> trimAscii)
+  | otherwise = None
 
 -- Detect a section header and classify it, or return None.
 -- `[[t]]` is checked first: it also satisfies the `[t]` shape.
 parseHeader : String -> Option Header
-parseHeader s = match headerName arrayTableRe s
+parseHeader s = match bracketed "[[" "]]" s
   Some name => Some (HArrayTable name)
-  None => map HTable (headerName tableRe s)
+  None => map HTable (bracketed "[" "]" s)
 
 -- Qualify a key relative to the current section.  Every section qualifies;
 -- `[package]` is not special.
@@ -1046,9 +1046,8 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("map") ((mem "Map" true) (mem "get" false) (mem "insertWith" false))))
-(DUse false (UseGroup ("string") ((mem "lines" false) (mem "toInt" false) (mem "startsWith" false) (mem "drop" false) (mem "indexOf" false) (mem "contains" false) (mem "trimAscii" false) (mem "fromDigit" false) (mem "toDigit" false) (mem "padLeft" false))))
+(DUse false (UseGroup ("string") ((mem "lines" false) (mem "toInt" false) (mem "startsWith" false) (mem "endsWith" false) (mem "take" false) (mem "drop" false) (mem "indexOf" false) (mem "contains" false) (mem "trimAscii" false) (mem "fromDigit" false) (mem "toDigit" false) (mem "padLeft" false))))
 (DUse false (UseGroup ("core") ((mem "Display" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind"))))
 (DData Public "TomlValue" () ((variant "TString" (ConPos (TyCon "String"))) (variant "TArray" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "TInt" (ConPos (TyCon "Int"))) (variant "TBool" (ConPos (TyCon "Bool")))) ())
 (DData Public "Toml" () ((variant "Toml" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue")))))) ())
 (DTypeSig false "stripComment" (TyFun (TyCon "String") (TyCon "String")))
@@ -1110,14 +1109,10 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "parseKvScalar" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "TomlValue"))))))
 (DFunDef false "parseKvScalar" ((PVar "tok") (PVar "key")) (EIf (EBinOp "==" (EVar "tok") (ELit (LString "true"))) (EApp (EVar "Ok") (ETuple (EVar "key") (EApp (EVar "TBool") (EVar "True")))) (EIf (EBinOp "==" (EVar "tok") (ELit (LString "false"))) (EApp (EVar "Ok") (ETuple (EVar "key") (EApp (EVar "TBool") (EVar "False")))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "toInt") (EVar "tok")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (ETuple (EVar "key") (EApp (EVar "TInt") (EVar "n"))))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "unsupported value for key '")) (EVar "key") (ELit (LString "': ")) (EVar "tok") (ELit (LString " (expected a quoted string, a string array, an integer, or true/false)"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DData Private "Header" () ((variant "HTable" (ConPos (TyCon "String"))) (variant "HArrayTable" (ConPos (TyCon "String")))) ())
-(DTypeSig false "arrayTableRe" (TyCon "Regex"))
-(DFunDef false "arrayTableRe" () (EApp (EVar "mustCompile") (ELit (LString "^\\[\\[(.+)\\]\\]$"))))
-(DTypeSig false "tableRe" (TyCon "Regex"))
-(DFunDef false "tableRe" () (EApp (EVar "mustCompile") (ELit (LString "^\\[(.+)\\]$"))))
-(DTypeSig false "headerName" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "headerName" ((PVar "re") (PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "g")) (PList)) () (EApp (EVar "Some") (EApp (EVar "trimAscii") (EFieldAccess (EVar "g") "text")))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "bracketed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "bracketed" ((PVar "open") (PVar "close") (PVar "s")) (EIf (EBinOp "<=" (EApp (EVar "stringLength") (EVar "s")) (EBinOp "+" (EApp (EVar "stringLength") (EVar "open")) (EApp (EVar "stringLength") (EVar "close")))) (EVar "None") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "open")) (EVar "s")) (EApp (EApp (EVar "endsWith") (EVar "close")) (EVar "s"))) (EApp (EVar "Some") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "s") (EApp (EVar "take") (EBinOp "-" (EApp (EVar "stringLength") (EVar "s")) (EApp (EVar "stringLength") (EVar "close"))))) (EApp (EVar "drop") (EApp (EVar "stringLength") (EVar "open")))) (EVar "trimAscii"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "parseHeader" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Header"))))
-(DFunDef false "parseHeader" ((PVar "s")) (EMatch (EApp (EApp (EVar "headerName") (EVar "arrayTableRe")) (EVar "s")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "Some") (EApp (EVar "HArrayTable") (EVar "name")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EVar "HTable")) (EApp (EApp (EVar "headerName") (EVar "tableRe")) (EVar "s"))))))
+(DFunDef false "parseHeader" ((PVar "s")) (EMatch (EApp (EApp (EApp (EVar "bracketed") (ELit (LString "[["))) (ELit (LString "]]"))) (EVar "s")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "Some") (EApp (EVar "HArrayTable") (EVar "name")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EVar "HTable")) (EApp (EApp (EApp (EVar "bracketed") (ELit (LString "["))) (ELit (LString "]"))) (EVar "s"))))))
 (DTypeSig false "qualifyKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "qualifyKey" ((PVar "section") (PVar "key")) (EIf (EBinOp "==" (EVar "section") (ELit (LString ""))) (EVar "key") (EIf (EVar "otherwise") (EApp (EVar "stringConcat") (EListLit (EVar "section") (ELit (LString ".")) (EVar "key"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "seenCount" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int"))))
@@ -1251,9 +1246,8 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("map") ((mem "Map" true) (mem "get" false) (mem "insertWith" false))))
-(DUse false (UseGroup ("string") ((mem "lines" false) (mem "toInt" false) (mem "startsWith" false) (mem "drop" false) (mem "indexOf" false) (mem "contains" false) (mem "trimAscii" false) (mem "fromDigit" false) (mem "toDigit" false) (mem "padLeft" false))))
+(DUse false (UseGroup ("string") ((mem "lines" false) (mem "toInt" false) (mem "startsWith" false) (mem "endsWith" false) (mem "take" false) (mem "drop" false) (mem "indexOf" false) (mem "contains" false) (mem "trimAscii" false) (mem "fromDigit" false) (mem "toDigit" false) (mem "padLeft" false))))
 (DUse false (UseGroup ("core") ((mem "Display" false))))
-(DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind"))))
 (DData Public "TomlValue" () ((variant "TString" (ConPos (TyCon "String"))) (variant "TArray" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "TInt" (ConPos (TyCon "Int"))) (variant "TBool" (ConPos (TyCon "Bool")))) ())
 (DData Public "Toml" () ((variant "Toml" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue")))))) ())
 (DTypeSig false "stripComment" (TyFun (TyCon "String") (TyCon "String")))
@@ -1315,14 +1309,10 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "parseKvScalar" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "TomlValue"))))))
 (DFunDef false "parseKvScalar" ((PVar "tok") (PVar "key")) (EIf (EBinOp "==" (EVar "tok") (ELit (LString "true"))) (EApp (EVar "Ok") (ETuple (EVar "key") (EApp (EVar "TBool") (EVar "True")))) (EIf (EBinOp "==" (EVar "tok") (ELit (LString "false"))) (EApp (EVar "Ok") (ETuple (EVar "key") (EApp (EVar "TBool") (EVar "False")))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "toInt") (EVar "tok")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "Ok") (ETuple (EVar "key") (EApp (EVar "TInt") (EVar "n"))))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "unsupported value for key '")) (EVar "key") (ELit (LString "': ")) (EVar "tok") (ELit (LString " (expected a quoted string, a string array, an integer, or true/false)"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DData Private "Header" () ((variant "HTable" (ConPos (TyCon "String"))) (variant "HArrayTable" (ConPos (TyCon "String")))) ())
-(DTypeSig false "arrayTableRe" (TyCon "Regex"))
-(DFunDef false "arrayTableRe" () (EApp (EVar "mustCompile") (ELit (LString "^\\[\\[(.+)\\]\\]$"))))
-(DTypeSig false "tableRe" (TyCon "Regex"))
-(DFunDef false "tableRe" () (EApp (EVar "mustCompile") (ELit (LString "^\\[(.+)\\]$"))))
-(DTypeSig false "headerName" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "headerName" ((PVar "re") (PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "g")) (PList)) () (EApp (EVar "Some") (EApp (EVar "trimAscii") (EFieldAccess (EVar "g") "text")))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "bracketed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "bracketed" ((PVar "open") (PVar "close") (PVar "s")) (EIf (EBinOp "<=" (EApp (EVar "stringLength") (EVar "s")) (EBinOp "+" (EApp (EVar "stringLength") (EVar "open")) (EApp (EVar "stringLength") (EVar "close")))) (EVar "None") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "open")) (EVar "s")) (EApp (EApp (EVar "endsWith") (EVar "close")) (EVar "s"))) (EApp (EVar "Some") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "s") (EApp (EVar "take") (EBinOp "-" (EApp (EVar "stringLength") (EVar "s")) (EApp (EVar "stringLength") (EVar "close"))))) (EApp (EVar "drop") (EApp (EVar "stringLength") (EVar "open")))) (EVar "trimAscii"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "parseHeader" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Header"))))
-(DFunDef false "parseHeader" ((PVar "s")) (EMatch (EApp (EApp (EVar "headerName") (EVar "arrayTableRe")) (EVar "s")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "Some") (EApp (EVar "HArrayTable") (EVar "name")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EVar "HTable")) (EApp (EApp (EVar "headerName") (EVar "tableRe")) (EVar "s"))))))
+(DFunDef false "parseHeader" ((PVar "s")) (EMatch (EApp (EApp (EApp (EVar "bracketed") (ELit (LString "[["))) (ELit (LString "]]"))) (EVar "s")) (arm (PCon "Some" (PVar "name")) () (EApp (EVar "Some") (EApp (EVar "HArrayTable") (EVar "name")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EVar "HTable")) (EApp (EApp (EApp (EVar "bracketed") (ELit (LString "["))) (ELit (LString "]"))) (EVar "s"))))))
 (DTypeSig false "qualifyKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "qualifyKey" ((PVar "section") (PVar "key")) (EIf (EBinOp "==" (EVar "section") (ELit (LString ""))) (EVar "key") (EIf (EVar "otherwise") (EApp (EVar "stringConcat") (EListLit (EVar "section") (ELit (LString ".")) (EVar "key"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "seenCount" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int"))))
