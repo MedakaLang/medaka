@@ -299,6 +299,87 @@ project in the build, and `alpha` and `beta` both use it. The rule is the same f
 dependencies: two requirements for one name at two commits are refused before anything
 is fetched, and the application chooses by declaring the name.
 
+### A package inside a project
+
+A directory that holds a `medaka.toml` is a package, wherever it lies, and a file
+belongs to the package whose directory is nearest above it. A project that keeps a
+package in one of its own directories treats it like any other dependency: it
+declares the package by path and imports it by name. The import is never allowed to
+reach into the package through the project's own directory.
+
+Take a project `outer` with a package `app` inside it:
+
+```
+outer/
+├── medaka.toml
+├── main.mdk
+└── app/
+    ├── medaka.toml
+    └── apponly.mdk
+```
+
+The two manifests are `[package]` sections with `name = "outer"` and `name = "app"`,
+and `outer` declares nothing. `main.mdk` imports a module of the inner package:
+
+```medaka-nocheck: one module of a multi-project example; it imports from a package the single-file checker cannot see
+import app.apponly as P
+
+main : <IO> Unit
+main = println P.secret
+```
+
+`apponly.mdk` is a file of `app`, not of `outer`, so the import is refused, at the
+import, with the line to add:
+
+```
+$ cd outer
+$ medaka check main.mdk
+error: main.mdk:1:0: import `app.apponly` in main.mdk: ./app/apponly.mdk belongs to package `app` (./app), not to `outer`. Add `app = "./app"` under `[dependencies]` in ./medaka.toml.
+  |
+1 | import app.apponly as P
+  | ^
+```
+
+Add that line to `outer/medaka.toml`:
+
+```toml
+[package]
+name = "outer"
+
+[dependencies]
+app = "./app"
+```
+
+and `medaka run main.mdk` prints `app-private`. The key in the line is the package's own
+`[package] name`, which is also the key `medaka add` writes, so the line the message
+suggests and the line `add` would write are the same.
+
+A declared package has one spelling of its imports. A different project, also named
+`app`, declares `gamma = "./vendor/gamma"` for a package that lives in its own
+directory `vendor/gamma`. `import gamma.core` reads that package's `core` module, and
+`import vendor.gamma.core` would read the same file by passing the package's root on
+the way. That spelling is refused, and the message names the declared one:
+
+```
+$ cd app
+$ medaka check main.mdk
+error: main.mdk:1:0: import `vendor.gamma.core` in main.mdk: ./vendor/gamma/core.mdk belongs to package `gamma` (./vendor/gamma), not to `app`. `app` declares it as `gamma`: write `import gamma.core`.
+  |
+1 | import vendor.gamma.core as V
+  | ^
+```
+
+Writing `import gamma.core` instead loads the program. The same rule applies inside a
+dependency: a package nested in a dependency's directory is not that dependency's, and
+the fault is reported in the dependency's file, with the line to add to the dependency's
+manifest.
+
+Because a package inside the project is a dependency like any other, a key may be the
+name of the directory the package is in, which is the layout a workspace uses. With
+`sub = "./sub"` under `[dependencies]` and a module `sub/x.mdk`, `import sub.x` reads
+that module and `medaka run main.mdk` prints `sub-x`. The key does not collide with the
+directory, because the directory is the dependency.
+
 ## Git dependencies
 
 A dependency does not have to sit beside the application. It can live in a git
