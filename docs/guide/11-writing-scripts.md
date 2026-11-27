@@ -526,7 +526,7 @@ ababab
 6
 True
 Err "ENOENT: No such file or directory"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: no-such-dir: No such file or directory"
 ```
 
 ### Floats and integers

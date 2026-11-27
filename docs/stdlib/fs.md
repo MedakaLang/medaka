@@ -101,8 +101,10 @@ editFile path f
 
 Rewrites the file at `path` with the result of `f` applied to its text.
 
-`Err` from `f` writes nothing and is returned as `Err "<path>: <e>"`, as
-is a failure to read or to write. The file is written only when the new text differs
+`Err` from `f` writes nothing and is returned as `Err "<path>: <e>"`,
+whatever `e` begins with. A failure to read or to write is `Err
+"<TOKEN>: <path>: <message>"`, or `Err "<path>: <message>"` when the host
+text has no token. The file is written only when the new text differs
 from what was read, so an unchanged edit leaves the modification time
 alone. The write is a plain `writeFile`, not a durable replace.
 
@@ -120,15 +122,16 @@ pipes, sockets, devices) are left out.
 An empty `src` or `dst` is `Err "ENOENT: copyTree: empty path"` and nothing
 is written. `dst` must not exist, of any kind, a dangling symbolic link
 included: if it does the result is `Err "EEXIST: <dst>: already exists"`
-and nothing is written. A `src` that is a
-file is `Err "ENOTDIR: <src>: not a directory"`, and one that cannot be
-examined is `Err "<src>: <e>"`. The missing parents of `dst` are created, as by
-`mkdirAll`. All of `src` is listed before the first write, so a `src`
-that cannot be walked writes nothing, and a `dst` inside `src` copies
-`src` as it was. Each file is copied by `copyFile`. The first step that
-fails stops the copy, returns its `Err` naming the path it was copying or
-creating as `"<path>: <e>"`, and leaves what was already copied. Symbolic
-links are followed, as `walkFiles` does.
+and nothing is written. A `src` that is a file is
+`Err "ENOTDIR: <src>: not a directory"`, and one that cannot be examined
+is `Err "<TOKEN>: <src>: <message>"`. The missing parents of `dst` are
+created, as by `mkdirAll`. All of `src` is listed before the first write,
+so a `src` that cannot be walked writes nothing, and a `dst` inside `src`
+copies `src` as it was. Each file is copied by `copyFile`. The first step
+that fails stops the copy, returns its `Err` naming the path it was
+copying or creating as `"<TOKEN>: <path>: <message>"` (`"<path>:
+<message>"` when the host text has no token), and leaves what was already
+copied. Symbolic links are followed, as `walkFiles` does.
 
 Files and directories take the default mode, not the mode of their
 source, so an executable bit is lost; read a source's mode with
@@ -236,8 +239,9 @@ Every path under a directory, files and subdirectories both, depth
 first.
 
 Each result is the full path, joined onto `root`. `Err` on the first
-directory that cannot be read or entry that cannot be examined; a failure
-below `root` names the entry as `"<entry>: <e>"`.
+directory that cannot be read or entry that cannot be examined. The `Err`
+names the path that failed, as `"<TOKEN>: <path>: <message>"`, or
+`"<path>: <message>"` when the host text has no token.
 
 ### `walkFiles`
 
@@ -254,7 +258,8 @@ directory that cannot be read or entry that cannot be examined. The order
 does not depend on the host's `listDir` order, so the result is stable.
 Symbolic links are followed through `stat`, as `walkDir` does, so a link
 to a directory is walked and a link loop reports an `Err`. An `Err` names
-the path that failed, as `"<path>: <e>"`.
+the path that failed, as `"<TOKEN>: <path>: <message>"`, or
+`"<path>: <message>"` when the host text has no token.
 
 ```medaka
 > walkFiles "stdlib/no-such-walk-doctest-dir"
@@ -273,6 +278,7 @@ walkFilesSkipping skip root
 The path the predicate sees is the one `walkFiles` would report for that
 directory, joined onto `root`. `root` itself is never tested, so a
 predicate that holds for it still walks it.
+An `Err` has the shape `walkFiles` gives it.
 
 ```medaka
 > walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"
@@ -329,7 +335,7 @@ iterating over nothing. Every result is a path under `root`.
 
 ```medaka
 > fixtureFiles "stdlib/no-such-fixture-doctest-dir"
-Err "ENOENT: No such file or directory"
+Err "ENOENT: stdlib/no-such-fixture-doctest-dir: No such file or directory"
 > map (all (contains "/effect_set_fixtures/")) (fixtureFiles "test/effect_set_fixtures")
 Ok True
 ```
