@@ -385,14 +385,19 @@ runs:
         fi
         echo "artifact provenance OK: emitter stamp matches this checkout ($stamped)"
 
-    # stdlib/core.mdki, core.mdke and core.mdkd are gitignored and not shipped in the
-    # artifact: each is a pure function of stdlib/core.mdk, so re-deriving them here
-    # (a core check, a tree-arm elaboration and a desugar of core) is never stale,
-    # whereas a shipped copy would have to be trusted like the stamp.
-    - name: Write stdlib/core.mdki, core.mdke and core.mdkd (derived from this checkout)
+    # stdlib/core.mdki, core.mdke and core.mdkd, and the <module>.mdki of every other
+    # stdlib module, are gitignored and not shipped in the artifact: each is a pure
+    # function of its module's sources (and of core's, for a module), so re-deriving
+    # them here (a core check, a tree-arm elaboration and a desugar of core, then one
+    # drive over the other modules) is never stale, whereas a shipped copy would have
+    # to be trusted like the stamp.
+    - name: Write the stdlib interface files (derived from this checkout)
       if: inputs.binary == 'artifact'
       shell: bash
       run: |
         set -eu
         ./medaka interface write stdlib/core.mdk
         ./medaka interface verify stdlib/core.mdk
+        mods="$(find stdlib -name '*.mdk' ! -name '*_test.mdk' ! -name core.mdk ! -name runtime.mdk)"
+        ./medaka interface write $mods
+        ./medaka interface verify $mods

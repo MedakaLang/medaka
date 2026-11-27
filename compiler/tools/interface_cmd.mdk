@@ -1,5 +1,7 @@
 {- interface_cmd.mdk: `medaka interface write|show|verify`, the driver for the
-   prelude interface file (`<module>.mdki`, the format of `types.interface_sexp`).
+   prelude interface file (`<module>.mdki`, the format of `types.interface_sexp`)
+   and for the interface file of every other stdlib module (`<module>.mdki`, the
+   format of `types.module_interface_sexp`).
 
    `write` is the prelude's judge: it type-checks the module on the
    diagnostics arm under each named target profile, and only a module that
@@ -9,29 +11,47 @@
    desugared declarations those trees came from (`<module>.mdkd`, the format
    of `types.prelude_decls`).  `show` prints a file's header and what it
    holds.  `verify` compares the key each file was written under with the key
-   its module has now. -}
+   its module has now.
+
+   A module other than the prelude is checked with the others of one `write` in
+   one drive per profile; its file is the interface the drive recorded for it,
+   under the key of its import closure.  It leaves no `.mdke` or `.mdkd`. -}
 
 import args.{
   ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parseArgs, flag,
   flagValues, unknownFlagMessage
 }
 import io.{runCommandOk}
-import list.{zip}
+import list.{zip, nub}
 import map.{entries}
 import string as S
 import driver.build_cmd.{readPreludeFile}
 import driver.interface_files.{
-  PreludeInputs(..), preludeInterfaceKey, faultComponent
+  PreludeInputs(..), preludeInterfaceKey, faultComponent, FileVerdict(..),
+  LoadedModule(..), Probe(..), moduleInterfacePath, stdlibRootOf, moduleIdUnder,
+  withProbe, loadModuleClosure, moduleFileKeys, moduleFileVerdicts
 }
-import driver.diagnostics.{analyzeFrom, ppDiagCliSrc, diagIsError}
+import driver.diagnostic_value.{Diag}
+import driver.diagnostics.{
+  analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery, ppDiagCliSrc,
+  diagIsError
+}
 import driver.front_gate.{cliStdlibExports}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parser.{parseLocated}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
 import support.path.{dirOf, baseName, joinPath}
 import support.stage_count.{stageExit}
-import support.util.{joinNl, joinWith}
+import support.util.{joinNl, joinWith, lookupAssoc}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_frame.{KeyGate}
+import types.module_interface.{
+  FileKey(..), ModuleInterface(..), ModuleKey(..), currentModuleInterfaces,
+  retainModuleInterfaces
+}
+import types.module_interface_sexp.{
+  ModuleSection(..), encodeModuleFile, decodeModuleFileGated, readModuleFileKey
+}
 import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), encodeInterface,
   readInterface, readInterfaceGated, renderFault, mergeSections
@@ -57,24 +77,37 @@ import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 export
 interfaceHelpText : String
 interfaceHelpText = stringConcat [
-  "medaka interface — Write, show and verify the prelude interface file\n",
+  "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n",
   "\n",
   "Usage:\n",
-  "  medaka interface write  <module.mdk> [--target <profile>]...\n",
+  "  medaka interface write  <module.mdk>... [--target <profile>]...\n",
   "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n",
-  "  medaka interface verify <module.mdk>\n",
+  "  medaka interface verify <module.mdk>...\n",
   "\n",
-  "  write   type-checks the module (the prelude's core, with runtime.mdk beside\n",
-  "          it) under each --target profile and writes <module>.mdki beside it.\n",
-  "          Without --target the profiles are the full IO join and\n",
-  "          wasmgc/browser-worker.  It also writes <module>.mdke, the module\n",
-  "          elaborated once with no user module, and <module>.mdkd, the\n",
-  "          desugared declarations of runtime.mdk and the module.  A module\n",
-  "          with a type error leaves no file.\n",
-  "  show    prints the header and every published row of a .mdki, or the\n",
-  "          header and counts of a .mdke or .mdkd.\n",
+  "  write   type-checks each module under each --target profile and writes\n",
+  "          <module>.mdki beside it.  Without --target the profiles are the full\n",
+  "          IO join and wasmgc/browser-worker.\n",
+  "          The prelude's core.mdk is checked with runtime.mdk beside it; it\n",
+  "          also gets <module>.mdke, the module elaborated once with no user\n",
+  "          module, and <module>.mdkd, the desugared declarations of\n",
+  "          runtime.mdk and the module.  A core with a type error leaves no\n",
+  "          file.\n",
+  "          Any other module is checked with the others of the same command, one\n",
+  "          drive per profile, below the stdlib directory that holds runtime.mdk\n",
+  "          and core.mdk.  Its file holds one section per distinct interface,\n",
+  "          each listing the joins it is valid under, and is keyed by the\n",
+  "          module's import closure.  A module that does not check under a\n",
+  "          profile leaves no section for it; a module that checks under none,\n",
+  "          or whose import does not, leaves no file, its diagnostics are\n",
+  "          printed and the command exits 1.  The other modules named are\n",
+  "          still written.\n",
+  "  show    prints the header and every published row of a prelude .mdki, the\n",
+  "          header and counts of a module's .mdki, or of a .mdke or .mdkd.\n",
   "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n",
-  "          `fresh`, which needs all three files fresh.\n",
+  "          `fresh`.  The prelude needs all three files fresh; any other module\n",
+  "          one file, whose header names the component that differs (module,\n",
+  "          source, imports, prelude, compiler or format).  With several\n",
+  "          modules each line is `<module.mdk>: <verdict>`.\n",
   "\n",
   "  -h, --help  prints this help.\n",
 ]
@@ -308,6 +341,245 @@ writeCmd modulePath targets
         putStrLn "wrote \{elabPath modulePath}"
         putStrLn "wrote \{declsPath modulePath}"
 
+-- ── write: the modules other than the prelude ───────────────────────────────
+
+isCore : String -> Bool
+isCore path = baseName path == "core.mdk"
+
+-- The stdlib directory every module of [paths] lies below, the one holding the
+-- prelude texts that its modules are checked and keyed under.
+rootOfAll : List String -> <IO> Result String String
+rootOfAll paths = do
+  roots <- traverse rootOfOne paths
+  match roots
+    [] => Err "no module was named"
+    r :: rest =>
+      if all (== r) rest then
+        Ok r
+      else
+        Err
+          "the modules lie below different stdlib directories (each stdlib directory holds runtime.mdk and core.mdk)"
+
+rootOfOne : String -> <IO> Result String String
+rootOfOne path = match stdlibRootOf path
+  Some root => Ok root
+  None =>
+    Err
+      "`\{path}` lies below no stdlib directory (one holding runtime.mdk and core.mdk)"
+
+-- The module id of [path] under [root]: an error for a source file that is not
+-- below it.
+idOfOne : String -> String -> Result String String
+idOfOne root path = match moduleIdUnder root path
+  Some mid => Ok mid
+  None => Err "`\{path}` is not below `\{root}`"
+
+-- One profile's drive over the modules: the IO joins the profile judges under,
+-- the interface recorded for each module that checked, and each module's errors
+-- by its source path.
+data ProfileRun = ProfileRun {
+  prJoins : List (List Atom),
+  prInterfaces : List ModuleInterface,
+  prErrors : List (String, List Diag),
+}
+
+-- The modules of [probe] checked as one program on the diagnostics arm under
+-- [profile].  The process module cache is emptied first, so every module is
+-- checked under the profile, and read after.  The joins are those the prelude's
+-- own check added to the process cache in this drive.
+driveModules : PreludeInputs -> Probe -> Option TargetProfile -> <IO> ProfileRun
+driveModules inputs probe profile =
+  let saved = !selectedProfile
+  selectedProfile := profile
+  retainModuleInterfaces []
+  let seen = map joinView (flatMap fst (currentPreludeInterface ()))
+  let (_, buckets) =
+    analyzeProjectKeyed
+      (cliStdlibExports inputs.pnStdlibDir)
+      (openQuery
+        (freshLoad
+          (_ => None)
+          probe.pbEntry
+          probe.pbRoots
+          inputs.pnRuntimeSrc
+          inputs.pnCoreSrc))
+  selectedProfile := saved
+  ProfileRun {
+    prJoins =
+      filter
+        (j => not (elem (joinView j) seen))
+        (flatMap fst (currentPreludeInterface ())),
+    prInterfaces = currentModuleInterfaces (),
+    prErrors = filter (b => not (isEmpty (snd b))) (map errorsOf buckets),
+  }
+
+errorsOf : (String, List Diag) -> (String, List Diag)
+errorsOf (path, diags) = (path, filter diagIsError diags)
+
+-- The ids of the modules that have an error in [run], and every module that
+-- imports one, directly or not: such a module checked beside a broken import.
+taintedIds : List LoadedModule -> ProfileRun -> OrdMap Unit
+taintedIds mods run =
+  let broken = omFromNames (map fst run.prErrors) omEmpty
+  fold
+    (acc m =>
+      if omHasKey m.lmPath broken || any (i => omHasKey i acc) m.lmImports then
+        omInsert m.lmId () acc
+      else
+        acc)
+    omEmpty
+    mods
+
+-- The interface of [m] under each run it checked cleanly in, with that run's
+-- joins.
+cleanSections : List LoadedModule ->
+  List ProfileRun ->
+  LoadedModule ->
+  List (List (List Atom), ModuleInterface)
+cleanSections mods runs m =
+  flatMap
+    (run =>
+      if omHasKey m.lmId (taintedIds mods run) then
+        []
+      else
+        map
+          (mi => (run.prJoins, mi))
+          (filter (mi => mi.miKey.mkModule == m.lmId) run.prInterfaces))
+    runs
+
+-- [sections] with those that encode alike under [key] made one, listing every
+-- join of them (P3-D7: a section is addressed by its content).
+mergedSections : FileKey ->
+  List (List (List Atom), ModuleInterface) ->
+  List ModuleSection
+mergedSections key sections =
+  map snd (fold (acc s => placeSection key s acc) [] sections)
+
+placeSection : FileKey ->
+  (List (List Atom), ModuleInterface) ->
+  List (String, ModuleSection) ->
+  List (String, ModuleSection)
+placeSection key (joins, mi) acc =
+  let body =
+    encodeModuleFile key 0 [ModuleSection { msJoins = [], msInterface = mi }]
+  match find (e => fst e == body) acc
+    Some _ =>
+      map
+        (e =>
+          if fst e == body then
+            (
+              body,
+              ModuleSection {
+                msJoins = (snd e).msJoins ++ joins,
+                msInterface = (snd e).msInterface,
+              },
+            )
+          else
+            e)
+        acc
+    None => acc ++ [(body, ModuleSection { msJoins = joins, msInterface = mi })]
+
+-- The highest type or effect variable id the sections hold, which a reader
+-- raises its counters to.
+highWaterOf : List ModuleSection -> Int
+highWaterOf sections =
+  fold
+    max
+    0
+    (flatMap
+      (s => s.msInterface.miExistentials ++ s.msInterface.miPatternAuth)
+      sections)
+
+-- What [m] failed with in every run: its own errors, rendered, else the fact
+-- that nothing was recorded for it.
+failureLines : List ProfileRun -> LoadedModule -> List String
+failureLines runs m =
+  let own =
+    nub
+      (flatMap
+        (run =>
+          flatMap
+            (b => map (ppDiagCliSrc m.lmSource m.lmPath) (snd b))
+            (filter (b => fst b == m.lmPath) run.prErrors))
+        runs)
+  if isEmpty own then
+    [
+      "medaka interface write: `\{m.lmPath}` was not written: a module it imports does not check, or the check left no interface for it",
+    ]
+  else
+    own
+
+-- The files of every module of [paths] that checked, written one by one: a module
+-- that did not check leaves no file, and the others are still written.  Each
+-- module's result is whether its file was written, in the order of [paths]
+-- without repeats.
+writtenModules : List String -> List String -> <IO> Result String (List Bool)
+writtenModules paths targets = do
+  (inputs, mods, runs, asked) <- buildRuns paths targets
+  let keys = zip (map (m => m.lmId) mods) (moduleFileKeys inputs mods)
+  Ok
+    (map
+      (mid => match find (m => m.lmId == mid) mods
+        Some m => writeModule keys mods runs m
+        None => False)
+      (nub asked))
+
+-- `writtenModules` for the verb: it exits 1 unless every module was written.
+writeModules : List String -> List String -> <IO> Unit
+writeModules paths targets = match writtenModules paths targets
+  Err e => failWith e
+  Ok done => if all (ok => ok) done then () else stageExit 1
+
+-- The prelude texts, the loaded modules, each profile's drive and the ids asked
+-- for, over one load and one drive per profile.
+buildRuns : List String ->
+  List String ->
+  <IO> Result String (PreludeInputs, List LoadedModule, List ProfileRun, List String)
+buildRuns paths targets = do
+  root <- rootOfAll paths
+  ids <- traverse (idOfOne root) paths
+  runtimeSrc <- readPreludeFile (runtimePathOf (joinPath root "core.mdk"))
+  coreSrc <- readPreludeFile (joinPath root "core.mdk")
+  profiles <- traverse profileOfTarget (if isEmpty targets then
+    defaultTargets
+  else
+    targets)
+  let inputs = inputsOf (joinPath root "core.mdk") runtimeSrc coreSrc
+  mods <- loadModuleClosure root ids
+  runs <- withProbe root ids (probe => map (driveModules inputs probe) profiles)
+  Ok (inputs, mods, runs, ids)
+
+writeModule : List (String, FileKey) ->
+  List LoadedModule ->
+  List ProfileRun ->
+  LoadedModule ->
+  <IO> Bool
+writeModule keys mods runs m = match lookupKey m.lmId keys
+  None => reportFailure runs m
+  Some key =>
+    let sections = mergedSections key (cleanSections mods runs m)
+    if isEmpty sections then
+      reportFailure runs m
+    else
+      let target = moduleInterfacePath m.lmPath
+      match (writeAllAtomically [
+        (target, encodeModuleFile key (highWaterOf sections) sections),
+      ])
+        Err e =>
+          ePutStrLn "medaka interface write: \{e}"
+          False
+        Ok _ =>
+          putStrLn "wrote \{target}"
+          True
+
+lookupKey : String -> List (String, FileKey) -> Option FileKey
+lookupKey mid keys = map snd (find (k => fst k == mid) keys)
+
+reportFailure : List ProfileRun -> LoadedModule -> <IO> Bool
+reportFailure runs m =
+  each ePutStrLn (failureLines runs m)
+  False
+
 -- ── show ────────────────────────────────────────────────────────────────────
 
 joinView : List Atom -> String
@@ -404,10 +676,66 @@ showElabFile path = match readFile path
 showFile : String -> <IO> Unit
 showFile path = match readFile path
   Err e => failWith "medaka interface show: cannot read `\{path}`: \{e}"
-  Ok text => match readInterface text
-    Err fault =>
-      failWith "medaka interface show: `\{path}`: \{renderFault fault}"
-    Ok (f, digest) => putStrLn (joinNl (showLines digest f))
+  Ok text =>
+    if S.startsWith "(medaka-module " text then
+      showModuleFile path text
+    else match readInterface text
+      Err fault =>
+        failWith "medaka interface show: `\{path}`: \{renderFault fault}"
+      Ok (f, digest) => putStrLn (joinNl (showLines digest f))
+
+-- The header of a module's file and the counts of each of its sections.
+moduleShowLines : String -> FileKey -> Int -> List ModuleSection -> List String
+moduleShowLines digest key high sections =
+  let total = length sections
+  [
+      "format \{key.fkFormat}",
+      "module \{key.fkModule}",
+      "source sha256 \{key.fkSource}",
+    ]
+    ++ map (i => "import \{fst i} sha256 \{snd i}") key.fkImports
+    ++ map (d => "prelude sha256 \{d}") key.fkPrelude
+    ++ [
+      "compiler \{key.fkCompiler}",
+      "high-water \{high}",
+      "sections \{total}",
+      "digest \{digest}",
+    ]
+    ++ flatMap
+      (p => moduleSectionLines (fst p) total (snd p))
+      (zip [1..=total] sections)
+
+moduleSectionLines : Int -> Int -> ModuleSection -> List String
+moduleSectionLines n total s =
+  let mi = s.msInterface
+  ["section \{n} of \{total}"]
+    ++ map (j => "  join \{joinView j}") s.msJoins
+    ++ [
+      "  exports \{length mi.miExports}",
+      "  data types \{length mi.miDataCtors}",
+      "  binders \{length mi.miBinders}",
+      "  method grants \{length mi.miMethodGrants}",
+      "  sticky diagnostics \{length mi.miSticky}",
+    ]
+
+-- A module's file, read under the key it claims for itself, so its show is
+-- what the file says and not a verdict against the module's sources now.
+showModuleFile : String -> String -> <IO> Unit
+showModuleFile path text = match readModuleFileKey text
+  Err fault => failWith "medaka interface show: `\{path}`: \{renderFault fault}"
+  Ok key =>
+    let receiver = ModuleKey {
+      mkModule = key.fkModule,
+      mkSource = "",
+      mkImports = [],
+      mkGraph = "",
+    }
+    match decodeModuleFileGated (_ => None) receiver text
+      Err fault =>
+        failWith "medaka interface show: `\{path}`: \{renderFault fault}"
+      Ok (high, sections) =>
+        putStrLn
+          (joinNl (moduleShowLines (framedDigestOf text) key high sections))
 
 -- ── verify ──────────────────────────────────────────────────────────────────
 
@@ -477,13 +805,50 @@ verdictOf modulePath = match interfaceVerdictOf modulePath
     Stale component => Stale "elaborated trees (.mdke) \{component}"
   other => other
 
-verifyCmd : String -> <IO> Unit
-verifyCmd modulePath =
-  let verdict = verdictOf modulePath
-  putStrLn (verdictText verdict)
-  match verdict
-    Fresh => ()
-    _ => stageExit 1
+-- The verdict a module's file stands in.
+verdictOfModule : FileVerdict -> Verdict
+verdictOfModule FileMissing = Missing
+verdictOfModule (FileStale component) = Stale component
+verdictOfModule _ = Fresh
+
+-- The verdict of each of [paths], in order: the prelude's by its three files,
+-- every other module's by its one file against the key of its closure.
+verdictsOf : List String -> <IO> Result String (List (String, Verdict))
+verdictsOf paths =
+  let others = filter (p => not (isCore p)) paths
+  match others
+    [] => Ok (map (p => (p, verdictOf p)) paths)
+    _ => do
+      root <- rootOfAll others
+      runtimeSrc <- readFile (joinPath root "runtime.mdk")
+      coreSrc <- readFile (joinPath root "core.mdk")
+      let inputs = inputsOf (joinPath root "core.mdk") runtimeSrc coreSrc
+      let moduleVerdicts = moduleFileVerdicts inputs root others
+      Ok
+        (map
+          (p =>
+            if isCore p then
+              (p, verdictOf p)
+            else match lookupAssoc p moduleVerdicts
+              Some v => (p, verdictOfModule v)
+              None => (p, Missing))
+          paths)
+
+verifyCmd : List String -> <IO> Unit
+verifyCmd paths = match verdictsOf paths
+  Err e => failWith "medaka interface verify: \{e}"
+  Ok verdicts =>
+    each (v => putStrLn (verdictLine paths v)) verdicts
+    if all (v => isFresh (snd v)) verdicts then () else stageExit 1
+
+-- One module prints its verdict alone; several print it after the module.
+verdictLine : List String -> (String, Verdict) -> String
+verdictLine [_] (_, verdict) = verdictText verdict
+verdictLine _ (path, verdict) = "\{path}: \{verdictText verdict}"
+
+isFresh : Verdict -> Bool
+isFresh Fresh = True
+isFresh _ = False
 
 -- ── dispatch ────────────────────────────────────────────────────────────────
 
@@ -503,6 +868,18 @@ oneModule sp argv run = match parseArgs sp argv
       [] => failWith "usage: \{sp.verb} <path>"
       _ :: extra :: _ => failWith (unknownFlagMessage sp extra)
 
+verifyArgs : List String -> <IO> Unit
+verifyArgs argv = match parseArgs (plainSpec "interface verify") argv
+  Err m => failWith m
+  Ok a =>
+    if flag "--help" a then
+      printHelp ()
+    else match a.positionals
+      [] => failWith "usage: medaka interface verify <module.mdk>..."
+      paths => verifyCmd paths
+
+-- The prelude's core is written first, as the process's first drive, whatever
+-- the order of the arguments; the other modules follow in one drive per profile.
 writeArgs : List String -> <IO> Unit
 writeArgs argv = match parseArgs writeSpec argv
   Err m => failWith m
@@ -510,23 +887,26 @@ writeArgs argv = match parseArgs writeSpec argv
     if flag "--help" a then
       printHelp ()
     else match a.positionals
-      [path] => writeCmd path (flagValues "--target" a)
       [] =>
         failWith
-          "usage: medaka interface write <module.mdk> [--target <profile>]..."
-      _ :: extra :: _ => failWith (unknownFlagMessage writeSpec extra)
+          "usage: medaka interface write <module.mdk>... [--target <profile>]..."
+      paths =>
+        let targets = flagValues "--target" a
+        each (p => writeCmd p targets) (filter isCore paths)
+        match filter (p => not (isCore p)) paths
+          [] => ()
+          others => writeModules others targets
 
 {- | `medaka interface <write|show|verify> …`. -}
 export
 runInterfaceCmd : List String -> <IO> Unit
 runInterfaceCmd [] =
   failWith
-    "usage: medaka interface write|verify <module.mdk>, medaka interface show <file.mdki>"
+    "usage: medaka interface write|verify <module.mdk>..., medaka interface show <file.mdki>"
 runInterfaceCmd ("write" :: rest) = writeArgs rest
 runInterfaceCmd ("show" :: rest) =
   oneModule (plainSpec "interface show") rest showCmd
-runInterfaceCmd ("verify" :: rest) =
-  oneModule (plainSpec "interface verify") rest verifyCmd
+runInterfaceCmd ("verify" :: rest) = verifyArgs rest
 runInterfaceCmd (sub :: _) =
   failWith
     "medaka interface: unknown subcommand '\{sub}' (expected: write, show, verify)"

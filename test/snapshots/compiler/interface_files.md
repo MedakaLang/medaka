@@ -1,13 +1,22 @@
 # META
-source_lines=413
+source_lines=597
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
 -- its stdlib modules, their verdicts and stale lines, and the caches they seed.
 
-import list.{take}
-import support.path.{joinPath}
-import support.util.{lookupAssoc, envOr}
+import list.{take, zip}
+import string as S
+import support.path.{joinPath, dirOf, stripMdk}
+import support.ordmap.{OrdMap, omEmpty, omLookup}
+import support.util.{lookupAssoc, envOr, dedup, joinNl}
+import driver.loader.{loadProgramFilesLocatedCachedSourcesE, loadErrorMessage}
+import io.{runCommandOk}
+import frontend.visibility.{useModuleIds}
+import types.module_interface.{FileKey(..), fileKeysOf}
+import types.module_interface_sexp.{
+  moduleFormatVersion, readModuleFileKey, keyDifference
+}
 import frontend.desugar_cache.{
   desugaredPrelude, preludeGeneration, registerPreludeDecls
 }
@@ -415,11 +424,193 @@ keyedInputs key inputs = { inputs | diPreludeKey = Some key }
 export
 checkPreludeElab : PreludeInputs -> <IO> FileVerdict
 checkPreludeElab inputs = fst (readPreludeTrees False inputs)
+
+-- ---- a stdlib module's interface file ----
+-- `<module>.mdki` beside a stdlib module other than the prelude holds the
+-- module's checked interface under the `FileKey` of its import closure
+-- (`types.module_interface`, `types.module_interface_sexp`): the module's id, its
+-- source digest, its imports' key digests, the two prelude digests and the
+-- compiler.  The key is computed from a load of the module's closure alone.
+
+-- The interface file of the module source at [modulePath].
+export
+moduleInterfacePath : String -> String
+moduleInterfacePath modulePath = modulePath ++ "i"
+
+-- The nearest directory at or above the one holding [modulePath] that holds the
+-- prelude texts: the stdlib root that module's id is relative to.
+export
+stdlibRootOf : String -> <IO> Option String
+stdlibRootOf modulePath = climbToRoot 8 (dirOf modulePath)
+
+climbToRoot : Int -> String -> <IO> Option String
+climbToRoot fuel dir
+  | fuel <= 0 || dir == "" || dir == "." = None
+  | holdsPrelude dir = Some dir
+  | otherwise = climbToRoot (fuel - 1) (dirOf dir)
+
+holdsPrelude : String -> <IO> Bool
+holdsPrelude dir = match (
+  readFile (joinPath dir "runtime.mdk"),
+  readFile (joinPath dir "core.mdk"),
+)
+  (Ok _, Ok _) => True
+  _ => False
+
+-- The module id of [modulePath] under [root]: its path below the root, without
+-- the extension, with `.` for `/`.
+export
+moduleIdUnder : String -> String -> Option String
+moduleIdUnder root modulePath =
+  let below = "\{root}/"
+  if S.startsWith below modulePath then
+    Some (S.replace "/" "." (stripMdk (S.drop (S.byteLength below) modulePath)))
+  else
+    None
+
+-- One module of a load: its id, path and source text, and the ids it imports
+-- directly, each once.
+public export data LoadedModule = LoadedModule {
+  lmId : String,
+  lmPath : String,
+  lmSource : String,
+  lmImports : List String,
+}
+
+-- The program through which the modules [ids] are loaded and checked together
+-- imports each one once.
+probeText : List String -> String
+probeText ids =
+  let imports =
+    map
+      (p => "import \{snd p} as P\{intToString (fst p)}")
+      (zip [1..=length ids] ids)
+  joinNl (imports ++ ["main = 1 + 2", ""])
+
+-- The entry file of such a program and the roots it loads from, a scratch
+-- directory first and the stdlib after it, as a program of its own directory
+-- loads.  The directory holds nothing else, so no module of the working
+-- directory stands for a stdlib one.
+public export data Probe = Probe { pbEntry : String, pbRoots : List String }
+
+-- [body] over the probe of [ids] below [root], the scratch directory removed
+-- after it.
+export
+withProbe : String -> List String -> (Probe -> <IO> a) -> <IO> Result String a
+withProbe root ids body = match runCommandOk "mktemp" ["-d"]
+  Err e => Err "cannot make a scratch directory: \{e}"
+  Ok (out, _) =>
+    let dir = S.trim out
+    let entry = joinPath dir "probe.mdk"
+    match writeFile entry (probeText ids)
+      Err e =>
+        bestEffort "the scratch directory is empty" (removeDir dir)
+        Err "cannot write `\{entry}`: \{e}"
+      Ok _ =>
+        let result = body Probe { pbEntry = entry, pbRoots = [dir, root] }
+        bestEffort
+          "the entry is absent only if the body removed it"
+          (removeFile entry)
+        bestEffort
+          "the directory is empty once the entry is removed"
+          (removeDir dir)
+        Ok result
+
+-- The modules [ids] reach below [root], in load order, each with its source; the
+-- probe entry is not among them.
+export
+loadModuleClosure : String ->
+  List String ->
+  <IO> Result String (List LoadedModule)
+loadModuleClosure root ids = do
+  loaded <- withProbe root ids (probe => loadProbe probe)
+  loaded
+
+loadProbe : Probe -> <IO> Result String (List LoadedModule)
+loadProbe probe =
+  let (result, sources) =
+    loadProgramFilesLocatedCachedSourcesE
+      (Ref omEmpty)
+      (_ => None)
+      probe.pbEntry
+      probe.pbRoots
+  match result
+    Err e => Err (loadErrorMessage e)
+    Ok mods =>
+      Ok
+        (filter
+          (m => m.lmPath /= probe.pbEntry)
+          (map (loadedFrom sources) mods))
+
+loadedFrom : OrdMap String -> (String, String, List Decl) -> LoadedModule
+loadedFrom sources (mid, path, decls) = LoadedModule {
+  lmId = mid,
+  lmPath = path,
+  lmSource = optionOr "" (omLookup path sources),
+  lmImports = dedup (useModuleIds decls),
+}
+
+-- The file key each of [mods] is written under by the running compiler, in the
+-- order of [mods] (a load order), for the prelude texts of [inputs].
+export
+moduleFileKeys : PreludeInputs -> List LoadedModule -> List FileKey
+moduleFileKeys inputs mods =
+  fileKeysOf
+    sha256Hex
+    moduleFormatVersion
+    [
+      preludeSourceHash inputs.pnRuntimeSrc,
+      preludeSourceHash inputs.pnCoreSrc,
+    ]
+    inputs.pnCompiler
+    (map (m => (m.lmId, m.lmSource, m.lmImports)) mods)
+
+-- How the file at [modulePath] stands against [key], the key the module has now.
+-- The header alone is read, so a fresh header over a torn body reads as fresh.
+export
+moduleFileVerdict : FileKey -> String -> <IO> FileVerdict
+moduleFileVerdict key modulePath =
+  match readFile (moduleInterfacePath modulePath)
+    Err _ => FileMissing
+    Ok text => match readModuleFileKey text
+      Err fault => FileStale (faultComponent fault)
+      Ok stored => match keyDifference key stored
+        Some component => FileStale component
+        None => FileLoaded
+
+-- How each of [modulePaths] (modules below the stdlib [root]) stands now, from
+-- one load of their closures.  A module that does not load leaves its file
+-- stale in its source.
+export
+moduleFileVerdicts : PreludeInputs ->
+  String ->
+  List String ->
+  <IO> List (String, FileVerdict)
+moduleFileVerdicts inputs root modulePaths =
+  match loadModuleClosure root (filterMap (moduleIdUnder root) modulePaths)
+    Err _ => map (p => (p, FileStale "source")) modulePaths
+    Ok mods =>
+      let keys = zip (map (m => m.lmId) mods) (moduleFileKeys inputs mods)
+      map (p => (p, verdictAmong keys root p)) modulePaths
+
+verdictAmong : List (String, FileKey) -> String -> String -> <IO> FileVerdict
+verdictAmong keys root path = match moduleIdUnder root path
+  None => FileStale "source"
+  Some mid => match lookupAssoc mid keys
+    None => FileStale "source"
+    Some key => moduleFileVerdict key path
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "take" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "zip" false))))
+(DUse false (UseAlias ("string") "S"))
+(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
+(DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "fileKeysOf" false))))
+(DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "readModuleFileKey" false) (mem "keyDifference" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false) (mem "registerPreludeDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "reserveBinderOrdinals" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -503,11 +694,48 @@ checkPreludeElab inputs = fst (readPreludeTrees False inputs)
 (DFunDef false "keyedInputs" ((PVar "key") (PVar "inputs")) (ERecordUpdate (EVar "inputs") ((fa "diPreludeKey" (EApp (EVar "Some") (EVar "key"))))))
 (DTypeSig true "checkPreludeElab" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "FileVerdict"))))
 (DFunDef false "checkPreludeElab" ((PVar "inputs")) (EApp (EVar "fst") (EApp (EApp (EVar "readPreludeTrees") (EVar "False")) (EVar "inputs"))))
+(DTypeSig true "moduleInterfacePath" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "moduleInterfacePath" ((PVar "modulePath")) (EBinOp "++" (EVar "modulePath") (ELit (LString "i"))))
+(DTypeSig true "stdlibRootOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stdlibRootOf" ((PVar "modulePath")) (EApp (EApp (EVar "climbToRoot") (ELit (LInt 8))) (EApp (EVar "dirOf") (EVar "modulePath"))))
+(DTypeSig false "climbToRoot" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "climbToRoot" ((PVar "fuel") (PVar "dir")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<=" (EVar "fuel") (ELit (LInt 0))) (EBinOp "==" (EVar "dir") (ELit (LString "")))) (EBinOp "==" (EVar "dir") (ELit (LString ".")))) (EVar "None") (EIf (EApp (EVar "holdsPrelude") (EVar "dir")) (EApp (EVar "Some") (EVar "dir")) (EIf (EVar "otherwise") (EApp (EApp (EVar "climbToRoot") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EApp (EVar "dirOf") (EVar "dir"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "holdsPrelude" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "holdsPrelude" ((PVar "dir")) (EMatch (ETuple (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runtime.mdk")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "core.mdk"))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig true "moduleIdUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "moduleIdUnder" ((PVar "root") (PVar "modulePath")) (EBlock (DoLet false false (PVar "below") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "S.startsWith") (EVar "below")) (EVar "modulePath")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "/"))) (ELit (LString "."))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "S.drop") (EApp (EVar "S.byteLength") (EVar "below"))) (EVar "modulePath"))))) (EVar "None")))))
+(DData Public "LoadedModule" () ((variant "LoadedModule" (ConNamed (field "lmId" (TyCon "String")) (field "lmPath" (TyCon "String")) (field "lmSource" (TyCon "String")) (field "lmImports" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "probeText" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "probeText" ((PVar "ids")) (EBlock (DoLet false false (PVar "imports") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "p")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "p"))))) (ELit (LString ""))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 1)) (EApp (EVar "length") (EVar "ids")) true)) (EVar "ids")))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EVar "imports") (EListLit (ELit (LString "main = 1 + 2")) (ELit (LString ""))))))))
+(DData Public "Probe" () ((variant "Probe" (ConNamed (field "pbEntry" (TyCon "String")) (field "pbRoots" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig true "withProbe" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Probe") (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
+(DFunDef false "withProbe" ((PVar "root") (PVar "ids") (PVar "body")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot make a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "dir") (EApp (EVar "S.trim") (EVar "out"))) (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "probe.mdk")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EVar "probeText") (EVar "ids"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the scratch directory is empty"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "body") (ERecordCreate "Probe" ((fa "pbEntry" (EVar "entry")) (fa "pbRoots" (EListLit (EVar "dir") (EVar "root"))))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the entry is absent only if the body removed it"))) (EApp (EVar "removeFile") (EVar "entry")))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the directory is empty once the entry is removed"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EVar "Ok") (EVar "result")))))))))))
+(DTypeSig true "loadModuleClosure" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LoadedModule")))))))
+(DFunDef false "loadModuleClosure" ((PVar "root") (PVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "withProbe") (EVar "root")) (EVar "ids")) (ELam ((PVar "probe")) (EApp (EVar "loadProbe") (EVar "probe"))))) (ELam ((PVar "loaded")) (EVar "loaded"))))
+(DTypeSig false "loadProbe" (TyFun (TyCon "Probe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LoadedModule"))))))
+(DFunDef false "loadProbe" ((PVar "probe")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesE") (EApp (EVar "Ref") (EVar "omEmpty"))) (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "probe") "pbEntry")) (EFieldAccess (EVar "probe") "pbRoots"))) (DoExpr (EMatch (EVar "result") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "Ok" (PVar "mods")) () (EApp (EVar "Ok") (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "/=" (EFieldAccess (EVar "m") "lmPath") (EFieldAccess (EVar "probe") "pbEntry")))) (EApp (EApp (EVar "map") (EApp (EVar "loadedFrom") (EVar "sources"))) (EVar "mods")))))))))
+(DTypeSig false "loadedFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "LoadedModule"))))
+(DFunDef false "loadedFrom" ((PVar "sources") (PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (ERecordCreate "LoadedModule" ((fa "lmId" (EVar "mid")) (fa "lmPath" (EVar "path")) (fa "lmSource" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (fa "lmImports" (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))))
+(DTypeSig true "moduleFileKeys" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyApp (TyCon "List") (TyCon "FileKey")))))
+(DFunDef false "moduleFileKeys" ((PVar "inputs") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "fileKeysOf") (EVar "sha256Hex")) (EVar "moduleFormatVersion")) (EListLit (EApp (EVar "preludeSourceHash") (EFieldAccess (EVar "inputs") "pnRuntimeSrc")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EVar "inputs") "pnCoreSrc")))) (EFieldAccess (EVar "inputs") "pnCompiler")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "lmId") (EFieldAccess (EVar "m") "lmSource") (EFieldAccess (EVar "m") "lmImports")))) (EVar "mods"))))
+(DTypeSig true "moduleFileVerdict" (TyFun (TyCon "FileKey") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict")))))
+(DFunDef false "moduleFileVerdict" ((PVar "key") (PVar "modulePath")) (EMatch (EApp (EVar "readFile") (EApp (EVar "moduleInterfacePath") (EVar "modulePath"))) (arm (PCon "Err" PWild) () (EVar "FileMissing")) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "readModuleFileKey") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EApp (EVar "faultComponent") (EVar "fault")))) (arm (PCon "Ok" (PVar "stored")) () (EMatch (EApp (EApp (EVar "keyDifference") (EVar "key")) (EVar "stored")) (arm (PCon "Some" (PVar "component")) () (EApp (EVar "FileStale") (EVar "component"))) (arm (PCon "None") () (EVar "FileLoaded"))))))))
+(DTypeSig true "moduleFileVerdicts" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileVerdict"))))))))
+(DFunDef false "moduleFileVerdicts" ((PVar "inputs") (PVar "root") (PVar "modulePaths")) (EMatch (EApp (EApp (EVar "loadModuleClosure") (EVar "root")) (EApp (EApp (EVar "filterMap") (EApp (EVar "moduleIdUnder") (EVar "root"))) (EVar "modulePaths"))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EVar "FileStale") (ELit (LString "source")))))) (EVar "modulePaths"))) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "lmId"))) (EVar "mods"))) (EApp (EApp (EVar "moduleFileKeys") (EVar "inputs")) (EVar "mods")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EVar "verdictAmong") (EVar "keys")) (EVar "root")) (EVar "p"))))) (EVar "modulePaths")))))))
+(DTypeSig false "verdictAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
+(DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "moduleFileVerdict") (EVar "key")) (EVar "path")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "take" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "zip" false))))
+(DUse false (UseAlias ("string") "S"))
+(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
+(DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "fileKeysOf" false))))
+(DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "readModuleFileKey" false) (mem "keyDifference" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false) (mem "registerPreludeDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "reserveBinderOrdinals" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -591,3 +819,33 @@ checkPreludeElab inputs = fst (readPreludeTrees False inputs)
 (DFunDef false "keyedInputs" ((PVar "key") (PVar "inputs")) (ERecordUpdate (EVar "inputs") ((fa "diPreludeKey" (EApp (EVar "Some") (EVar "key"))))))
 (DTypeSig true "checkPreludeElab" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "FileVerdict"))))
 (DFunDef false "checkPreludeElab" ((PVar "inputs")) (EApp (EVar "fst") (EApp (EApp (EVar "readPreludeTrees") (EVar "False")) (EVar "inputs"))))
+(DTypeSig true "moduleInterfacePath" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "moduleInterfacePath" ((PVar "modulePath")) (EBinOp "++" (EVar "modulePath") (ELit (LString "i"))))
+(DTypeSig true "stdlibRootOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stdlibRootOf" ((PVar "modulePath")) (EApp (EApp (EVar "climbToRoot") (ELit (LInt 8))) (EApp (EVar "dirOf") (EVar "modulePath"))))
+(DTypeSig false "climbToRoot" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "climbToRoot" ((PVar "fuel") (PVar "dir")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<=" (EVar "fuel") (ELit (LInt 0))) (EBinOp "==" (EVar "dir") (ELit (LString "")))) (EBinOp "==" (EVar "dir") (ELit (LString ".")))) (EVar "None") (EIf (EApp (EVar "holdsPrelude") (EVar "dir")) (EApp (EVar "Some") (EVar "dir")) (EIf (EVar "otherwise") (EApp (EApp (EVar "climbToRoot") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EApp (EVar "dirOf") (EVar "dir"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "holdsPrelude" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "holdsPrelude" ((PVar "dir")) (EMatch (ETuple (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runtime.mdk")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "core.mdk"))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig true "moduleIdUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "moduleIdUnder" ((PVar "root") (PVar "modulePath")) (EBlock (DoLet false false (PVar "below") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "S.startsWith") (EVar "below")) (EVar "modulePath")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "/"))) (ELit (LString "."))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "S.drop") (EApp (EVar "S.byteLength") (EVar "below"))) (EVar "modulePath"))))) (EVar "None")))))
+(DData Public "LoadedModule" () ((variant "LoadedModule" (ConNamed (field "lmId" (TyCon "String")) (field "lmPath" (TyCon "String")) (field "lmSource" (TyCon "String")) (field "lmImports" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "probeText" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
+(DFunDef false "probeText" ((PVar "ids")) (EBlock (DoLet false false (PVar "imports") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "p")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "p"))))) (ELit (LString ""))))) (EApp (EApp (EVar "zip") (ERangeList (ELit (LInt 1)) (EApp (EMethodRef "length") (EVar "ids")) true)) (EVar "ids")))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EVar "imports") (EListLit (ELit (LString "main = 1 + 2")) (ELit (LString ""))))))))
+(DData Public "Probe" () ((variant "Probe" (ConNamed (field "pbEntry" (TyCon "String")) (field "pbRoots" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig true "withProbe" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Probe") (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))))))
+(DFunDef false "withProbe" ((PVar "root") (PVar "ids") (PVar "body")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot make a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "dir") (EApp (EVar "S.trim") (EVar "out"))) (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "probe.mdk")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EVar "probeText") (EVar "ids"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the scratch directory is empty"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "body") (ERecordCreate "Probe" ((fa "pbEntry" (EVar "entry")) (fa "pbRoots" (EListLit (EVar "dir") (EVar "root"))))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the entry is absent only if the body removed it"))) (EApp (EVar "removeFile") (EVar "entry")))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the directory is empty once the entry is removed"))) (EApp (EVar "removeDir") (EVar "dir")))) (DoExpr (EApp (EVar "Ok") (EVar "result")))))))))))
+(DTypeSig true "loadModuleClosure" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LoadedModule")))))))
+(DFunDef false "loadModuleClosure" ((PVar "root") (PVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "withProbe") (EVar "root")) (EVar "ids")) (ELam ((PVar "probe")) (EApp (EVar "loadProbe") (EVar "probe"))))) (ELam ((PVar "loaded")) (EVar "loaded"))))
+(DTypeSig false "loadProbe" (TyFun (TyCon "Probe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LoadedModule"))))))
+(DFunDef false "loadProbe" ((PVar "probe")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesE") (EApp (EVar "Ref") (EVar "omEmpty"))) (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "probe") "pbEntry")) (EFieldAccess (EVar "probe") "pbRoots"))) (DoExpr (EMatch (EVar "result") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "Ok" (PVar "mods")) () (EApp (EVar "Ok") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "/=" (EFieldAccess (EVar "m") "lmPath") (EFieldAccess (EVar "probe") "pbEntry")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "loadedFrom") (EVar "sources"))) (EVar "mods")))))))))
+(DTypeSig false "loadedFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "LoadedModule"))))
+(DFunDef false "loadedFrom" ((PVar "sources") (PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (ERecordCreate "LoadedModule" ((fa "lmId" (EVar "mid")) (fa "lmPath" (EVar "path")) (fa "lmSource" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (fa "lmImports" (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls")))))))
+(DTypeSig true "moduleFileKeys" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyApp (TyCon "List") (TyCon "FileKey")))))
+(DFunDef false "moduleFileKeys" ((PVar "inputs") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "fileKeysOf") (EVar "sha256Hex")) (EVar "moduleFormatVersion")) (EListLit (EApp (EVar "preludeSourceHash") (EFieldAccess (EVar "inputs") "pnRuntimeSrc")) (EApp (EVar "preludeSourceHash") (EFieldAccess (EVar "inputs") "pnCoreSrc")))) (EFieldAccess (EVar "inputs") "pnCompiler")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EFieldAccess (EVar "m") "lmId") (EFieldAccess (EVar "m") "lmSource") (EFieldAccess (EVar "m") "lmImports")))) (EVar "mods"))))
+(DTypeSig true "moduleFileVerdict" (TyFun (TyCon "FileKey") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict")))))
+(DFunDef false "moduleFileVerdict" ((PVar "key") (PVar "modulePath")) (EMatch (EApp (EVar "readFile") (EApp (EVar "moduleInterfacePath") (EVar "modulePath"))) (arm (PCon "Err" PWild) () (EVar "FileMissing")) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EVar "readModuleFileKey") (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EApp (EVar "faultComponent") (EVar "fault")))) (arm (PCon "Ok" (PVar "stored")) () (EMatch (EApp (EApp (EVar "keyDifference") (EVar "key")) (EVar "stored")) (arm (PCon "Some" (PVar "component")) () (EApp (EVar "FileStale") (EVar "component"))) (arm (PCon "None") () (EVar "FileLoaded"))))))))
+(DTypeSig true "moduleFileVerdicts" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileVerdict"))))))))
+(DFunDef false "moduleFileVerdicts" ((PVar "inputs") (PVar "root") (PVar "modulePaths")) (EMatch (EApp (EApp (EVar "loadModuleClosure") (EVar "root")) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "moduleIdUnder") (EVar "root"))) (EVar "modulePaths"))) (arm (PCon "Err" PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EVar "FileStale") (ELit (LString "source")))))) (EVar "modulePaths"))) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "lmId"))) (EVar "mods"))) (EApp (EApp (EVar "moduleFileKeys") (EVar "inputs")) (EVar "mods")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EApp (EVar "verdictAmong") (EVar "keys")) (EVar "root")) (EVar "p"))))) (EVar "modulePaths")))))))
+(DTypeSig false "verdictAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
+(DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "moduleFileVerdict") (EVar "key")) (EVar "path")))))))
