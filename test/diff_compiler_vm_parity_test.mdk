@@ -86,8 +86,9 @@ linkedFloor = 200
 rejectedFloor : Int
 rejectedFloor = 39
 
+-- `linked` counts the package rows the program's user code names.
 crossedFloor : Int
-crossedFloor = 195
+crossedFloor = 185
 
 ownFloor : Int
 ownFloor = 16
@@ -275,12 +276,19 @@ gradeLedgered row eval vm report = match report
   Some r =>
     if r.reportPath /= "linked" then
       ledgerBroken row "the VM's report is `\{describeReport r}`"
+    else if isNone r.reportLowered then
+      ledgerBroken row noLoweringProblem
     else match hangProblem (vmMayHang row.class) eval vm
       Some problem => ledgerBroken row problem
       None => match classProblem row eval vm
         None => RowLedgered report
         Some problem => ledgerBroken row problem
   None => ledgerBroken row "the VM wrote no link report"
+
+-- A linked report must say how the program was lowered (`lowered=user` or
+-- `lowered=whole:<class>`).
+noLoweringProblem : String
+noLoweringProblem = "the VM's linked report names no lowering"
 
 -- The grade of one program from its two runs and the VM's report, [row] being
 -- its ledger row.
@@ -291,6 +299,8 @@ grade None eval vm report = match (hangProblem False eval vm, report)
   (None, Some r) =>
     if r.reportPath /= "linked" then
       RowBroken "the VM's report is `\{describeReport r}`, not path=linked"
+    else if isNone r.reportLowered then
+      RowBroken noLoweringProblem
     else match agreement eval vm
       [] => RowLinked r
       problem :: _ => RowBroken problem
@@ -548,12 +558,25 @@ gradedExpectation _ = pass
 -- The count line, which heads every failure message (a passing test prints
 -- nothing the runner shows): the corpora's programs, how many linked, were rejected alike
 -- and are ledgered; the fixtures directory's; and how many programs crossed the
--- boundary (the package linked a row), imported an instance of it, and the most
--- library impl and slot frames any report holds.
+-- boundary (the package linked a row), imported an instance of it, the most
+-- library impl and slot frames any report holds, and how many were lowered
+-- each way.
 summary : List (Program, Graded) -> List (Program, Graded) -> String
 summary corpus own =
   let reports = reportsOf (corpus ++ own)
-  "vm parity: corpus programs \{length corpus} / linked \{countKind isLinked corpus} / rejected \{countKind isRejected corpus} / ledgered \{countKind isLedgered corpus} / fixtures-dir programs \{length own} (linked \{countKind isLinked own}, ledgered \{countKind isLedgered own}) / crossed the boundary (linked>=1) \{crossedBoundary reports} / instances>=1 \{count (r => r.reportInstances > 0) reports} / library frames max \{fold (m r => max m r.reportFrames) 0 reports}"
+  "vm parity: corpus programs \{length corpus} / linked \{countKind isLinked corpus} / rejected \{countKind isRejected corpus} / ledgered \{countKind isLedgered corpus} / fixtures-dir programs \{length own} (linked \{countKind isLinked own}, ledgered \{countKind isLedgered own}) / crossed the boundary (linked>=1) \{crossedBoundary reports} / instances>=1 \{count (r => r.reportInstances > 0) reports} / library frames max \{fold (m r => max m r.reportFrames) 0 reports} / lowered \{loweringCounts reports}"
+
+-- Each lowering the linked [reports] name with how many name it, in name
+-- order: `user 210, whole:kept 2`.
+loweringCounts : List LinkReport -> String
+loweringCounts reports =
+  let named =
+    flatMap
+      (r => match r.reportLowered
+        Some how => [how]
+        None => [])
+      reports
+  join ", " (map (how => "\{how} \{count (== how) named}") (nub (sort named)))
 
 paritySweep : String -> <Exec, IO, FileRead> Expectation
 paritySweep scratch = match (
@@ -597,10 +620,14 @@ killed : String -> Capture
 killed out = Capture alarmExit out "" True
 
 linkedReport : LinkReport
-linkedReport = LinkReport "linked" 3 1 0 None
+linkedReport = LinkReport "linked" 3 1 0 None (Some "user")
 
 closedReport : LinkReport
-closedReport = LinkReport "closed" 0 0 0 (Some "forced")
+closedReport = LinkReport "closed" 0 0 0 (Some "forced") None
+
+-- A linked report from a binary that names no lowering.
+unlowered : LinkReport
+unlowered = { linkedReport | reportLowered = None }
 
 expectBroken : String -> Graded -> Expectation
 expectBroken needle (RowBroken problem) = expectTextContainsAll [needle] problem
@@ -645,6 +672,21 @@ test "a pair of runs differing in one stream grades as a problem naming that str
     ),
   ]
 
+test "a linked report names its lowering and a reason never does" = expectAll [
+  expectEqual
+    (Some (Some "whole:kept"))
+    (map
+      (r => r.reportLowered)
+      (parseLinkReport
+        "path=linked linked=2 instances=0 libraryFrames=0 lowered=whole:kept\n")),
+  expectEqual
+    (Some None)
+    (map
+      (r => r.reportLowered)
+      (parseLinkReport
+        "path=refused linked=0 instances=0 libraryFrames=0 reason=no lowered=user")),
+]
+
 test "a run off the linked path, with no report, or killed never grades as linked" =
   let base = capture 0 "out\n" ""
   let failed = capture 1 "" "error: rejected\n"
@@ -656,6 +698,10 @@ test "a run off the linked path, with no report, or killed never grades as linke
     (
       "no report, ran",
       expectBroken "no link report" (grade None base base None),
+    ),
+    (
+      "linked, no lowering named",
+      expectBroken "names no lowering" (grade None base base (Some unlowered)),
     ),
     ("rejected alike", expectRowRejected (grade None failed failed None)),
     (
