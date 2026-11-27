@@ -1,17 +1,20 @@
 # META
-source_lines=127
+source_lines=182
 stages=DESUGAR,MARK
 # SOURCE
 -- Helpers the tests of the module interface cache share (`module_interface_test`,
--- `module_interface_sexp_test`, `typecheck_test`): a keyed drive over named
--- sources, the fixture chain leaf, mid, entry, and the rendering of a report.
+-- `module_interface_sexp_test`, `typecheck_test`, `interface_files_test`,
+-- `interface_cmd_test`): a keyed drive over named sources, the fixture chain leaf,
+-- mid, entry, the rendering of a report, and the scratch stdlib and spawned
+-- binary the file-writing tests run against.
+import test_process.{underRoot, medakaBin}
 import support.diag_codes.{codeText}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl}
 import types.publish.{ModDiags, TcDiag(..), TcReport(..), ppPubScheme}
-import types.tc_types.{DriveOutputs(..), GraphCtx}
+import types.tc_types.{DriveOutputs(..), GraphCtx, StepKeys(..)}
 import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, checkModulesChainReportForGraph}
 
@@ -36,7 +39,7 @@ keyedDrive seed chainKey runtime core mods =
     defaultDriveInputs
     noValueMain
     chainKey
-    (stepKeys mods)
+    (Recording (stepKeys mods))
     (resolveGraph
       (keyedWalk runtime core (seed, seed + 1))
       (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
@@ -67,7 +70,7 @@ graphOf _ =
       defaultDriveInputs
       noValueMain
       ""
-      [None]
+      (Recording [None])
       (resolveGraph (openWalk
         []
         (desugar (parse "data Option a = None | Some a"))) [
@@ -129,21 +132,74 @@ renderRow (mid, (schemes, errs, warns)) =
 export
 diagCode : TcDiag -> String
 diagCode (TcDiag code _ _ _ _ _) = codeText code
+
+-- The real prelude texts, runtime.mdk and core.mdk, written into the existing
+-- directory [dir] and returned as read.
+export
+stagePrelude : String -> <IO> Result String (String, String)
+stagePrelude dir = do
+  runtimeSrc <- readFile (underRoot "stdlib/runtime.mdk")
+  coreSrc <- readFile (underRoot "stdlib/core.mdk")
+  _ <- writeFile "\{dir}/runtime.mdk" runtimeSrc
+  _ <- writeFile "\{dir}/core.mdk" coreSrc
+  Ok (runtimeSrc, coreSrc)
+
+-- A stdlib module exporting `twice`.
+export
+twiceSrc : String
+twiceSrc = """
+  export
+  twice : Int -> Int
+  twice n = n + n
+  """
+
+-- A stdlib module importing `twice` from the module [twiceModule] and exporting
+-- `quad`.
+export
+quadSrcOver : String -> String
+quadSrcOver twiceModule =
+  "import \{twiceModule}.{twice}\n\n"
+    ++ """
+      export
+      quad : Int -> Int
+      quad n = twice (twice n)
+      """
+
+-- `env` arguments running the built binary [verb] under the scratch MEDAKA_ROOT
+-- [root] with [env] set, after clearing the switches a test's own run may carry.
+export
+underCheckRoot : String ->
+  List String ->
+  List String ->
+  <Env "MEDAKA_ROOT", Env "MEDAKA"> List String
+underCheckRoot root env verb =
+  [
+      "-u",
+      "MEDAKA_PERF",
+      "MEDAKA_ROOT=\{root}",
+      "MEDAKA_STRICT=",
+      "MEDAKA_NO_INTERFACE=",
+      "MEDAKA_STAGE_COUNTS=",
+    ]
+    ++ env
+    ++ [medakaBin ()]
+    ++ verb
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("test_process") ((mem "underRoot" false) (mem "medakaBin" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "TcDiag" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "GraphCtx" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "GraphCtx" false) (mem "StepKeys" true))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "keyedWalk" false) (mem "openWalk" false) (mem "resolveGraph" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkModulesChainReportForGraph" false))))
 (DTypeSig true "noValueMain" (TyCon "Bool"))
 (DFunDef false "noValueMain" () (EVar "False"))
 (DTypeSig true "keyedDrive" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))))
-(DFunDef false "keyedDrive" ((PVar "seed") (PVar "chainKey") (PVar "runtime") (PVar "core") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EVar "chainKey")) (EApp (EVar "stepKeys") (EVar "mods"))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EApp (EVar "keyedWalk") (EVar "runtime")) (EVar "core")) (ETuple (EVar "seed") (EBinOp "+" (EVar "seed") (ELit (LInt 1)))))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EApp (EVar "snd") (EVar "m"))))))) (EVar "mods")))))
+(DFunDef false "keyedDrive" ((PVar "seed") (PVar "chainKey") (PVar "runtime") (PVar "core") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EVar "chainKey")) (EApp (EVar "Recording") (EApp (EVar "stepKeys") (EVar "mods")))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EApp (EVar "keyedWalk") (EVar "runtime")) (EVar "core")) (ETuple (EVar "seed") (EBinOp "+" (EVar "seed") (ELit (LInt 1)))))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EApp (EVar "snd") (EVar "m"))))))) (EVar "mods")))))
 (DTypeSig true "bareDrive" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))
 (DFunDef false "bareDrive" ((PVar "seed") (PVar "chainKey") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "keyedDrive") (EVar "seed")) (EVar "chainKey")) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString ""))))) (EVar "mods")))
 (DTypeSig true "stepKeys" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -151,7 +207,7 @@ diagCode (TcDiag code _ _ _ _ _) = codeText code
 (DFunDef false "stepKeys" ((PList PWild)) (EListLit (EVar "None")))
 (DFunDef false "stepKeys" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "::" (EApp (EVar "Some") (EApp (EVar "snd") (EVar "m"))) (EApp (EVar "stepKeys") (EVar "rest"))))
 (DTypeSig true "graphOf" (TyFun (TyCon "Unit") (TyCon "GraphCtx")))
-(DFunDef false "graphOf" (PWild) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (ELit (LString ""))) (EListLit (EVar "None"))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString "data Option a = None | Some a")))))) (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (ELit (LString "export data Q = Q Int"))))))))))
+(DFunDef false "graphOf" (PWild) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (ELit (LString ""))) (EApp (EVar "Recording") (EListLit (EVar "None")))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString "data Option a = None | Some a")))))) (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (ELit (LString "export data Q = Q Int"))))))))))
 (DTypeSig true "leafSrc" (TyCon "String"))
 (DFunDef false "leafSrc" () (EApp (EVar "joinNl") (EListLit (ELit (LString "export data Box a = Box a | Empty")) (ELit (LString "export wrap x = Box x")) (ELit (LString "export unwrap : Box Int -> Int")) (ELit (LString "unwrap b = match b")) (ELit (LString "  Box n => n")) (ELit (LString "  Empty => 0")))))
 (DTypeSig true "midSrc" (TyFun (TyCon "String") (TyCon "String")))
@@ -166,21 +222,30 @@ diagCode (TcDiag code _ _ _ _ _) = codeText code
 (DFunDef false "renderRow" ((PTuple (PVar "mid") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "s")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EVar "snd") (EVar "s"))))) (ELit (LString ""))))) (EVar "schemes")) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " error "))) (EApp (EVar "$core.display") (EApp (EVar "diagCode") (EVar "d")))) (ELit (LString ""))))) (EVar "errs"))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " warning "))) (EApp (EVar "$core.display") (EApp (EVar "diagCode") (EVar "d")))) (ELit (LString ""))))) (EVar "warns"))))
 (DTypeSig true "diagCode" (TyFun (TyCon "TcDiag") (TyCon "String")))
 (DFunDef false "diagCode" ((PCon "TcDiag" (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EVar "codeText") (EVar "code")))
+(DTypeSig true "stagePrelude" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "stagePrelude" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/runtime.mdk"))))) (ELam ((PVar "runtimeSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/core.mdk"))))) (ELam ((PVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/runtime.mdk")))) (EVar "runtimeSrc"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/core.mdk")))) (EVar "coreSrc"))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "runtimeSrc") (EVar "coreSrc"))))))))))))
+(DTypeSig true "twiceSrc" (TyCon "String"))
+(DFunDef false "twiceSrc" () (ELit (LString "export\ntwice : Int -> Int\ntwice n = n + n\n")))
+(DTypeSig true "quadSrcOver" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "quadSrcOver" ((PVar "twiceModule")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "twiceModule"))) (ELit (LString ".{twice}\n\n"))) (ELit (LString "export\nquad : Int -> Int\nquad n = twice (twice n)\n"))))
+(DTypeSig true "underCheckRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA")) None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "underCheckRoot" ((PVar "root") (PVar "env") (PVar "verb")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-u")) (ELit (LString "MEDAKA_PERF")) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))) (ELit (LString "MEDAKA_STRICT=")) (ELit (LString "MEDAKA_NO_INTERFACE=")) (ELit (LString "MEDAKA_STAGE_COUNTS="))) (EVar "env")) (EListLit (EApp (EVar "medakaBin") (ELit LUnit)))) (EVar "verb")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("test_process") ((mem "underRoot" false) (mem "medakaBin" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "TcDiag" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "GraphCtx" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "GraphCtx" false) (mem "StepKeys" true))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "keyedWalk" false) (mem "openWalk" false) (mem "resolveGraph" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkModulesChainReportForGraph" false))))
 (DTypeSig true "noValueMain" (TyCon "Bool"))
 (DFunDef false "noValueMain" () (EVar "False"))
 (DTypeSig true "keyedDrive" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))))
-(DFunDef false "keyedDrive" ((PVar "seed") (PVar "chainKey") (PVar "runtime") (PVar "core") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EVar "chainKey")) (EApp (EVar "stepKeys") (EVar "mods"))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EApp (EVar "keyedWalk") (EVar "runtime")) (EVar "core")) (ETuple (EVar "seed") (EBinOp "+" (EVar "seed") (ELit (LInt 1)))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EApp (EVar "snd") (EVar "m"))))))) (EVar "mods")))))
+(DFunDef false "keyedDrive" ((PVar "seed") (PVar "chainKey") (PVar "runtime") (PVar "core") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EVar "chainKey")) (EApp (EVar "Recording") (EApp (EVar "stepKeys") (EVar "mods")))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EApp (EVar "keyedWalk") (EVar "runtime")) (EVar "core")) (ETuple (EVar "seed") (EBinOp "+" (EVar "seed") (ELit (LInt 1)))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EApp (EVar "snd") (EVar "m"))))))) (EVar "mods")))))
 (DTypeSig true "bareDrive" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))
 (DFunDef false "bareDrive" ((PVar "seed") (PVar "chainKey") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "keyedDrive") (EVar "seed")) (EVar "chainKey")) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString ""))))) (EVar "mods")))
 (DTypeSig true "stepKeys" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -188,7 +253,7 @@ diagCode (TcDiag code _ _ _ _ _) = codeText code
 (DFunDef false "stepKeys" ((PList PWild)) (EListLit (EVar "None")))
 (DFunDef false "stepKeys" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "::" (EApp (EVar "Some") (EApp (EVar "snd") (EVar "m"))) (EApp (EVar "stepKeys") (EVar "rest"))))
 (DTypeSig true "graphOf" (TyFun (TyCon "Unit") (TyCon "GraphCtx")))
-(DFunDef false "graphOf" (PWild) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (ELit (LString ""))) (EListLit (EVar "None"))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString "data Option a = None | Some a")))))) (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (ELit (LString "export data Q = Q Int"))))))))))
+(DFunDef false "graphOf" (PWild) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (ELit (LString ""))) (EApp (EVar "Recording") (EListLit (EVar "None")))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString "data Option a = None | Some a")))))) (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (ELit (LString "export data Q = Q Int"))))))))))
 (DTypeSig true "leafSrc" (TyCon "String"))
 (DFunDef false "leafSrc" () (EApp (EVar "joinNl") (EListLit (ELit (LString "export data Box a = Box a | Empty")) (ELit (LString "export wrap x = Box x")) (ELit (LString "export unwrap : Box Int -> Int")) (ELit (LString "unwrap b = match b")) (ELit (LString "  Box n => n")) (ELit (LString "  Empty => 0")))))
 (DTypeSig true "midSrc" (TyFun (TyCon "String") (TyCon "String")))
@@ -203,3 +268,11 @@ diagCode (TcDiag code _ _ _ _ _) = codeText code
 (DFunDef false "renderRow" ((PTuple (PVar "mid") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "s")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EVar "snd") (EVar "s"))))) (ELit (LString ""))))) (EVar "schemes")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " error "))) (EApp (EVar "$core.display") (EApp (EVar "diagCode") (EVar "d")))) (ELit (LString ""))))) (EVar "errs"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " warning "))) (EApp (EVar "$core.display") (EApp (EVar "diagCode") (EVar "d")))) (ELit (LString ""))))) (EVar "warns"))))
 (DTypeSig true "diagCode" (TyFun (TyCon "TcDiag") (TyCon "String")))
 (DFunDef false "diagCode" ((PCon "TcDiag" (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EVar "codeText") (EVar "code")))
+(DTypeSig true "stagePrelude" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "stagePrelude" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/runtime.mdk"))))) (ELam ((PVar "runtimeSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/core.mdk"))))) (ELam ((PVar "coreSrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/runtime.mdk")))) (EVar "runtimeSrc"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/core.mdk")))) (EVar "coreSrc"))) (ELam (PWild) (EApp (EVar "Ok") (ETuple (EVar "runtimeSrc") (EVar "coreSrc"))))))))))))
+(DTypeSig true "twiceSrc" (TyCon "String"))
+(DFunDef false "twiceSrc" () (ELit (LString "export\ntwice : Int -> Int\ntwice n = n + n\n")))
+(DTypeSig true "quadSrcOver" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "quadSrcOver" ((PVar "twiceModule")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "twiceModule"))) (ELit (LString ".{twice}\n\n"))) (ELit (LString "export\nquad : Int -> Int\nquad n = twice (twice n)\n"))))
+(DTypeSig true "underCheckRoot" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ((atom "Env" "MEDAKA_ROOT") (atom "Env" "MEDAKA")) None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "underCheckRoot" ((PVar "root") (PVar "env") (PVar "verb")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-u")) (ELit (LString "MEDAKA_PERF")) (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))) (ELit (LString "MEDAKA_STRICT=")) (ELit (LString "MEDAKA_NO_INTERFACE=")) (ELit (LString "MEDAKA_STAGE_COUNTS="))) (EVar "env")) (EListLit (EApp (EVar "medakaBin") (ELit LUnit)))) (EVar "verb")))

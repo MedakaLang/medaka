@@ -17,14 +17,14 @@ import tools.target_parse.{targetDesugared}
 import driver.build_cmd.{
   ppBuildReport, makeTempDir, ScratchManifestError(..), scratchProbeManifest,
   cleanupTempDir, runBuildNativeRoots, probeBuildPaths, BuildOptions(..),
-  probeBuildOptions, envOr, defaultMedakaRoot
+  probeBuildOptions, defaultMedakaRoot
 }
 import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
   targetSearchRoots
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
-import support.util.{joinNl, joinWith, splitNl, listLen, reverseL}
+import support.util.{envOr, joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}
 import tools.probe_transcript.{
   runUnderSeed, Chunk(..), Section(..), chunksOf, decodeValue, endTag,
@@ -2342,10 +2342,10 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "qualifiedLocal" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "runBuildNativeRoots" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "envOr" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "runBuildNativeRoots" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false) (mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToLexableString" false) (mem "ppTy" false))))
@@ -2924,10 +2924,10 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "qualifiedLocal" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "runBuildNativeRoots" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "envOr" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "runBuildNativeRoots" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false) (mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToLexableString" false) (mem "ppTy" false))))

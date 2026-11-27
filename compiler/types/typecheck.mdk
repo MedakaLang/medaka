@@ -151,9 +151,7 @@ import types.tc_types.{
 }
 import map as IdMap
 
-import types.evidence.{
-  ScopeId(..),
-}
+import types.evidence.{ScopeId(..)}
 import types.scopes.{
   ScopeOwner(..),
 }
@@ -289,7 +287,8 @@ import types.runtime_types.{
 }
 import types.program_facts.{ProgramFacts, factsOfElab}
 import types.serve_policy.{
-  ServeOps(..), serveStateOf, diagsServe, treeServe, isSubject
+  DiagsPayload(..), ServeOps(..), StepKeys, diagsPayload, serveStateOf,
+  diagsServe, treeServe, isSubject
 }
 import types.prelude_interface.{
   PreludeInterface,
@@ -2127,7 +2126,7 @@ graphModuleWorker : OrdMap Unit ->
   OracleAcc ->
   List Decl ->
   List Decl ->
-  (ModuleBindings, (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView), ModuleCtx)
+  (ModuleBindings, DiagsPayload, ModuleCtx)
 graphModuleWorker capture sel prev mid seed oracleAcc accAll prog =
   let implDecls = accAll ++ prog
   let (schemes, marked, errs, warns, mctx) =
@@ -2149,7 +2148,7 @@ graphModuleWorker capture sel prev mid seed oracleAcc accAll prog =
       Some mctx.mcCells.invocationViewRef.value
     else
       None
-  (schemes, (tree, published, errs, warns, view), mctx)
+  (schemes, diagsPayload tree published errs warns view, mctx)
 
 -- collect: keeps the worker's marked tree and its `(schemes, errs, warns)` payload
 -- per module in load order, and on the DIAGS selection's TERMINAL module records
@@ -2186,22 +2185,22 @@ graphCollect : GraphCtx ->
   GraphOut ->
   ModulePlace ->
   String ->
-  (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView) ->
+  DiagsPayload ->
   (List (String, List Decl), List ModDiags, List (String, InvocationView)) ->
   (List (String, List Decl), List ModDiags, List (String, InvocationView))
-graphCollect gctx sel place mid (marked, schemes, errs, warns, view) (markedRest, diagsRest, views) =
+graphCollect gctx sel place mid payload (markedRest, diagsRest, views) =
   match sel
-    GOutDiags => setMainSchemeIfEntry gctx place schemes
+    GOutDiags => setMainSchemeIfEntry gctx place payload.dpSchemes
     GOutTrees => ()
   -- The DIAGS selection keeps no tree: its `driveGraphK` arm returns
   -- `gdModules = []`, and its worker puts none in the payload (`graphModuleWorker`).
   let markedOut = match sel
     GOutDiags => markedRest
-    GOutTrees => (mid, marked) :: markedRest
+    GOutTrees => (mid, payload.dpMarked) :: markedRest
   (
     markedOut,
-    (mid, (schemes, errs, warns)) :: diagsRest,
-    option views (v => (mid, v) :: views) view,
+    (mid, (payload.dpSchemes, payload.dpErrs, payload.dpWarns)) :: diagsRest,
+    option views (v => (mid, v) :: views) payload.dpView,
   )
 
 -- the `(errs, warns)` projection of one full per-module entry, for the exported
@@ -2269,7 +2268,7 @@ chainFullKey rk ck chainKey = "\{intToString rk},\{intToString ck}\n\{chainKey}"
 export
 checkModulesDiagsChain : DriveInputs ->
   String ->
-  List (Option String) ->
+  StepKeys ->
   ResolvedProgram ->
   List ModDiags
 checkModulesDiagsChain inputs chainKey stepKeys resolved =
@@ -2280,7 +2279,7 @@ checkModulesDiagsChain inputs chainKey stepKeys resolved =
 checkModulesDiagsChainFor : DriveInputs ->
   Bool ->
   String ->
-  List (Option String) ->
+  StepKeys ->
   ResolvedProgram ->
   List ModDiags
 checkModulesDiagsChainFor inputs valueMain chainKey stepKeys resolved =
@@ -2298,7 +2297,7 @@ export
 checkModulesChainReportFor : DriveInputs ->
   Bool ->
   String ->
-  List (Option String) ->
+  StepKeys ->
   ResolvedProgram ->
   (TcReport, DriveOutputs)
 checkModulesChainReportFor inputs valueMain chainKey stepKeys resolved =
@@ -2315,7 +2314,7 @@ checkModulesChainReportFor inputs valueMain chainKey stepKeys resolved =
 chainArgs : DriveInputs ->
   Bool ->
   String ->
-  List (Option String) ->
+  StepKeys ->
   ResolvedProgram ->
   DriveArgs
 chainArgs inputs valueMain chainKey stepKeys resolved =
@@ -2337,7 +2336,7 @@ driveArgs : DriveInputs ->
   Bool ->
   Option String ->
   Option (Int, Int) ->
-  Option (String, List (Option String)) ->
+  Option (String, StepKeys) ->
   ResolvedProgram ->
   DriveArgs
 driveArgs inputs valueMain executes preludeKey keyed resolved =
@@ -2370,9 +2369,9 @@ stampedGraph inputs resolved =
 -- The chain key of a drive under the prelude key [preludeKey]: one source key per
 -- module in [stepKeys]; none when the prelude is unkeyed.
 chainKeyed : String ->
-  List (Option String) ->
+  StepKeys ->
   Option (Int, Int) ->
-  Option (String, List (Option String))
+  Option (String, StepKeys)
 chainKeyed chainKey stepKeys =
   map ((rk, ck) => (chainFullKey rk ck chainKey, stepKeys))
 
@@ -2382,7 +2381,7 @@ export
 checkModulesChainReportForGraph : DriveInputs ->
   Bool ->
   String ->
-  List (Option String) ->
+  StepKeys ->
   ResolvedProgram ->
   ((TcReport, DriveOutputs), GraphCtx)
 checkModulesChainReportForGraph inputs valueMain chainKey stepKeys resolved =
@@ -3354,7 +3353,7 @@ export
 elaborateModulesChainReport : DriveInputs ->
   Bool ->
   String ->
-  List (Option String) ->
+  StepKeys ->
   ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
 elaborateModulesChainReport inputs valueMain chainKey stepKeys resolved =

@@ -1,0 +1,5 @@
+import crypto.sha256 as T
+import cr.sha256 as S
+
+main : <IO> Unit
+main = println "linked"

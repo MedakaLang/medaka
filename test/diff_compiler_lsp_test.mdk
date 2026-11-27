@@ -150,7 +150,14 @@ import json.{
 import list.{nub, reverse, somes, sort}
 import path.{basename}
 import string.{contains, join, lines, startsWith, trim, unlines}
-import test.{fail, pass, expectEach, expectEqual, expectTextContainsAll}
+import test.{
+  Expectation,
+  fail,
+  pass,
+  expectEach,
+  expectEqual,
+  expectTextContainsAll,
+}
 import test_process.{medakaBin, medakaRoot, withScratchDir}
 
 -- # Framing
@@ -1807,6 +1814,37 @@ test "a requirement the root manifest replaced is published on the manifest that
           ("the buffer stays clean", expectEqual 0 (length (onUri objs uri))),
         ])
 
+-- The checks of a row whose fault is in a module other than the open buffer:
+-- no process error, one diagnostic on [moduleUri] and one on [uri], the
+-- buffer's `R-MODULE-LOAD`, and the same message on both; [more] are the row's
+-- own.
+expectFaultOnBoth : String ->
+  String ->
+  List String ->
+  List Json ->
+  List (String, Expectation) ->
+  Expectation
+expectFaultOnBoth uri moduleUri errors objs more =
+  expectEach
+    ([
+        ("process", expectEqual [] errors),
+        ("module count", expectEqual 1 (length (onUri objs moduleUri))),
+        ("buffer count", expectEqual 1 (length (onUri objs uri))),
+        (
+          "buffer code",
+          expectEqual
+            [Some (JString "R-MODULE-LOAD")]
+            (map (get "code") (onUri objs uri)),
+        ),
+        (
+          "same message on both",
+          expectEqual
+            (map (strField "message") (onUri objs moduleUri))
+            (map (strField "message") (onUri objs uri)),
+        ),
+      ]
+      ++ more)
+
 -- `alpha`, a dependency, imports a module only `app`, its dependent, has.
 upwardProject : String -> <FileWrite, IO> Result String Unit
 upwardProject dir = do
@@ -1838,29 +1876,69 @@ test "an import fault in a dependency's module is published on the open buffer t
       ]
       match decodeFrames out
         Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          ("module count", expectEqual 1 (length (onUri objs moduleUri))),
-          ("buffer count", expectEqual 1 (length (onUri objs uri))),
+        Ok objs => expectFaultOnBoth uri moduleUri errors objs [
           (
             "buffer at the start",
             expectEqual
               [Some (coordRange 0 0 0)]
               (map (get "range") (onUri objs uri)),
           ),
-          (
-            "buffer code",
-            expectEqual
-              [Some (JString "R-MODULE-LOAD")]
-              (map (get "code") (onUri objs uri)),
-          ),
-          (
-            "same message on both",
-            expectEqual
-              (map (strField "message") (onUri objs moduleUri))
-              (map (strField "message") (onUri objs uri)),
-          ),
         ])
+
+-- The entry of the project below: `d`'s `api`, imported by its name.
+nestedMain : String
+nestedMain = """import d.api as A
+
+main = println A.val
+"""
+
+-- `app` depends on `d`; `d/api.mdk` imports `inner.y` by its directory, and
+-- `inner` is a package nested in `d`, not a module of `d`.
+nestedDepProject : String -> <FileWrite, IO> Result String Unit
+nestedDepProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+    ),
+    ("main.mdk", nestedMain),
+  ]
+  _ <- layOut "\{dir}/d" [
+    ("medaka.toml", "[package]\nname = \"d\"\n"),
+    (
+      "api.mdk",
+      """import inner.y as Y
+
+export
+val : String
+val = Y.val
+""",
+    ),
+  ]
+  layOut "\{dir}/d/inner" [
+    ("medaka.toml", "[package]\nname = \"inner\"\n"),
+    (
+      "y.mdk",
+      """export
+val : String
+val = "inner"
+""",
+    ),
+  ]
+
+test "an import fault in a package nested in a dependency is published on the entry buffer too" = withScratchDir
+  (dir => match nestedDepProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let moduleUri = "file://\{dir}/app/../d/api.mdk"
+      let (errors, out) = drive [
+        didOpenMsg uri nestedMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectFaultOnBoth uri moduleUri errors objs [])
 
 -- A project whose manifest names a directory that does not exist.
 packageFaultProject : String -> <FileWrite, IO> Result String Unit

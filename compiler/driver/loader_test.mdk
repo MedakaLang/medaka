@@ -10,15 +10,22 @@
 import test.{Expectation(..), expectEach, expectEqual, expectTrue}
 import test_process.{withScratchDir}
 import fs.{mkdirAll}
-import list.{get, nub, sort, take}
-import string.{stripPrefix}
+import io.{runVerb}
+import list.{get, last, nub, nubBy, sort, take}
+import string.{split, stripPrefix}
 import driver.loader.{
   contextRootOf,
+  slashToDot,
   siblingSubjectId,
   loadErrorMessage,
   loadProgramFilesE,
   modulesText,
+  ImportNotes(..),
   LoadError(..),
+  OtherRemedy(..),
+  keyAccepted,
+  noImportNotes,
+  otherRemedy,
   lineValueIsTrue,
   scanLintInternal,
   scanSiteRoot,
@@ -34,8 +41,8 @@ import driver.package_graph.{
   resolveImport,
 }
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
-import support.path.{dirOf, relativeBetween, canonicalOrSelf}
-import support.util.{contains, joinWith, sortUniqS, startsWith}
+import support.path.{dirOf, relativeBetween, stripMdk, canonicalOrSelf}
+import support.util.{contains, joinWith, orElseOpt, sortUniqS, startsWith}
 
 proj : String
 proj = "test/loader_sibling_fixtures/proj"
@@ -247,79 +254,93 @@ byMask (x :: xs) mask =
 -- A generated declaration: the declaring package, the name, the package
 -- named.  The project declares only `a` and `d`, so `foo` and `src` are
 -- names only a dependency declares.
-mintDecl : (Int, Int, Int) -> (String, String, String)
+data MintDecl = MintDecl {
+  mdDeclarer : String,
+  mdName : String,
+  mdTarget : String,
+}
+
+mintDecl : (Int, Int, Int) -> MintDecl
 mintDecl (declarer, name, target) =
   let from = pickOf ("proj" :: mintPackages) declarer
   let names = if from == "proj" then ["a", "d"] else ["foo", "src", "d"]
-  (from, pickOf names name, pickOf mintPackages target)
+  MintDecl {
+    mdDeclarer = from,
+    mdName = pickOf names name,
+    mdTarget = pickOf mintPackages target,
+  }
 
 -- How a declaration spells its package's root: some through `lib/..`, so one
 -- root has two spellings.
-declSpelling : String -> (String, String, String) -> String
-declSpelling dir (_, name, target) =
-  if name == "d" || name == "src" then
-    "\{dir}/lib/../\{target}"
+declSpelling : String -> MintDecl -> String
+declSpelling dir d =
+  if d.mdName == "d" || d.mdName == "src" then
+    "\{dir}/lib/../\{d.mdTarget}"
   else
-    "\{dir}/\{target}"
+    "\{dir}/\{d.mdTarget}"
 
-manifestOf : String -> List (String, String, String) -> String -> String
+manifestOf : String -> List MintDecl -> String -> String
 manifestOf dir decls declarer =
   let lines =
-    map
-      (d => match d
-        (_, name, _) => "\{name} = \"\{declSpelling dir d}\"")
-      (filter (d => declarerOf d == declarer) decls)
+    decls
+      |> filter (d => d.mdDeclarer == declarer)
+      |> map (d => "\{d.mdName} = \"\{declSpelling dir d}\"")
   stringJoin "\n" ("[dependencies]" :: lines) ++ "\n"
 
-declarerOf : (String, String, String) -> String
-declarerOf (declarer, _, _) = declarer
+-- The declarations the package [from] makes, every one of them.
+declsOf : List MintDecl -> String -> List MintDecl
+declsOf decls from = filter (d => d.mdDeclarer == from) decls
 
--- The packages a load whose entry is in `proj` can cross into: `proj`, then
--- every package a package already reached declares.
-reachedPackages : List (String, String, String) -> List String -> List String
-reachedPackages decls seen =
-  let next =
-    sortUniqS
-      (seen
-        ++ map
-          (d => match d
-            (_, _, target) => target)
-          (filter (d => contains (declarerOf d) seen) decls))
-  if length next == length seen then seen else reachedPackages decls next
+-- The packages a load whose entry is in `proj` can cross into: the packages
+-- of [seen], then every package that [step] gives for a package already
+-- reached.
+reachedVia : (String -> List MintDecl) -> List String -> List String
+reachedVia step seen =
+  let next = sortUniqS (seen ++ map (d => d.mdTarget) (flatMap step seen))
+  if length next == length seen then seen else reachedVia step next
 
 -- Every root an import can resolve a file under, as (directory relative to
 -- the scratch directory, the root as the walk spells it): the search roots,
 -- and each reached package under each spelling of each name declared for it.
-reachRoots : String ->
-  List String ->
-  List (String, String, String) ->
-  List (String, String)
+reachRoots : String -> List String -> List MintDecl -> List (String, String)
 reachRoots dir roots decls =
-  let reached = reachedPackages decls ["proj"]
+  let reached = reachedVia (declsOf decls) ["proj"]
   map (r => (optionOr r (stripPrefix "\{dir}/" r), r)) roots
     ++ map
-      (d => match d
-        (_, _, target) => (target, declSpelling dir d))
-      (filter (d => contains (declarerOf d) reached) decls)
+      (d => (d.mdTarget, declSpelling dir d))
+      (filter (d => contains d.mdDeclarer reached) decls)
 
 -- Write the files and the manifests, then answer `check dir`; the directory
 -- is removed afterwards.
 onMintTree : List String ->
-  List (String, String, String) ->
+  List MintDecl ->
   (String -> <IO> Bool) ->
   <Exec, IO, FileRead, FileWrite> Bool
 onMintTree files decls check =
+  onTree files decls (sortUniqS (map (d => d.mdDeclarer) decls)) [] check
+
+-- The same with a manifest in each of [manifestDirs], which hold the
+-- declarations of their package, and each of [links]: (from, to) is a link
+-- `<from>/ln` to the directory `<to>`.
+onTree : List String ->
+  List MintDecl ->
+  List String ->
+  List (String, String) ->
+  (String -> <IO> Bool) ->
+  <Exec, IO, FileRead, FileWrite> Bool
+onTree files decls manifestDirs links check =
   let result = withScratchDir (dir =>
-    let declarers = sortUniqS (map declarerOf decls)
     let made =
       map (r => mkdirAll r) (mintRoots dir)
-        ++ map (p => mkdirAll "\{dir}/\{p}") mintPackages
+        ++ map (p => mkdirAll "\{dir}/\{p}") (mintPackages ++ manifestDirs)
         ++ map (f => mkdirAll (dirOf "\{dir}/\{f}")) files
+        ++ map ((_, to) => mkdirAll "\{dir}/\{to}") links
     let written =
       map (f => writeFile "\{dir}/\{f}" "") files
         ++ map
           (p => writeFile "\{dir}/\{p}/medaka.toml" (manifestOf dir decls p))
-          declarers
+          manifestDirs
+        ++ map (linkUnder dir) links
     if all isOk (made ++ written) then
       expectTrue (check dir)
     else
@@ -328,14 +349,18 @@ onMintTree files decls check =
     Pass _ _ => True
     _ => False
 
+-- The link `<from>/ln` below [dir], to the directory `<to>` there.
+linkUnder : String -> (String, String) -> <Exec> Result String Unit
+linkUnder dir (from, to) =
+  match runVerb "ln" ["-s", "\{dir}/\{to}", "\{dir}/\{from}/ln"]
+    Ok (0, _, _) => Ok ()
+    Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
+    Err e => Err e
+
 -- The id each root that holds `file` mints for it, as if an import had
 -- resolved there: one per import spelling that reaches the file.  `[]` for a
 -- file no import reaches.
-idsVia : List String ->
-  List (String, String, String) ->
-  String ->
-  String ->
-  <IO> List ModuleId
+idsVia : List String -> List MintDecl -> String -> String -> <IO> List ModuleId
 idsVia roots decls dir file =
   let scope = mintScopeOf (readDeps "\{dir}/proj") roots
   map
@@ -391,6 +416,350 @@ test "two dependencies declared under one name for two roots do not share a key"
   expectTrue
     (mintHolds [(96, 0, 4)] [(0, 0, 0), (0, 1, 1), (1, 0, 3), (2, 0, 2)])
 
+-- ── the extent of a package, over the same trees ─────────────────────────────
+--
+-- The mint's trees, with a manifest in `proj`, in every declaring package and
+-- in each of `extentManifestDirs` a mask picks: a directory holding a
+-- manifest is a package of its own, reached by the load or not.  From the
+-- context of every root a load resolves a module under, in both root orders,
+-- every spelling of every file resolves as the first root holding its file
+-- says: to that file when it lies in that root's package, else to
+-- `OtherPackage` and the root of the package it lies in, and never to a later
+-- root.  The package root a file lies past is found here without the
+-- implementation, by walking up from the file towards the root it was found
+-- under, to the nearest dependency root of the load, stdlib root or manifest
+-- directory; the roots of the entry's package are one package, so one of
+-- them bounds only a search from a root outside it.  Each generated link
+-- `<from>/ln`, in a package directory, leads to a directory of some package,
+-- and a file reached through it lies in the package whose root is nearest
+-- above its real path, when that is not the package of the root it was found
+-- under.  The model reads a real path by putting the link's target in place
+-- of the link, never from the file system.  Paths in the model are relative
+-- to the scratch directory.  The property checks `resolveImport` alone; it
+-- runs no load.
+
+extentManifestDirs : List String
+extentManifestDirs =
+  ["proj/foo", "proj/a", "lib", "dA/sub", "proj/vendor/d", "dB"]
+
+-- The package directories a link is made in, and the directories it leads
+-- to: the interior of a dependency, of a package nested in one, of a
+-- dependency inside the project, of the stdlib and of a package nested in the
+-- project, that package's root, and a directory of the entry's package.
+extentLinkFroms : List String
+extentLinkFroms = ["proj", "dA", "proj/vendor/d", "dB", "lib"]
+
+extentLinkTargets : List String
+extentLinkTargets = [
+  "dA/a", "dA/sub/a", "proj/vendor/d/src", "std/a", "proj/foo/a", "proj/foo",
+  "dB/src", "proj/src/a"
+]
+
+-- The links generated pairs name, one per package directory: its first pair.
+extentLinks : List (Int, Int) -> List (String, String)
+extentLinks pairs =
+  nubBy
+    (l1 l2 => fst l1 == fst l2)
+    (map
+      ((from, to) => (pickOf extentLinkFroms from, pickOf extentLinkTargets to))
+      pairs)
+
+-- [path] with the link it passes, if any, replaced by the link's target.  A
+-- target holds no link, so one replacement reaches the real path.
+realOf : List (String, String) -> String -> String
+realOf [] path = path
+realOf ((from, to) :: rest) path =
+  if path == "\{from}/ln" then
+    to
+  else match stripPrefix "\{from}/ln/" path
+    Some below => "\{to}/\{below}"
+    None => realOf rest path
+
+-- [files], and each of them as a link to a directory above it spells it.
+linkedFiles : List (String, String) -> List String -> List String
+linkedFiles links files =
+  files
+    ++ flatMap
+      ((from, to) =>
+        flatMap
+          (f =>
+            map
+              (below => "\{from}/ln/\{below}")
+              (toList (stripPrefix "\{to}/" f)))
+          files)
+      links
+
+-- The roots of the entry's package.
+entryRels : List String
+entryRels = ["proj/src", "proj", "lib"]
+
+-- The declaration [from] means [name] by: the entry's first line for it, when
+-- there is one, else [from]'s own first line.
+effectiveDecl : List MintDecl -> String -> String -> Option MintDecl
+effectiveDecl decls from name =
+  let declares who d = d.mdDeclarer == who && d.mdName == name
+  orElseOpt (find (declares "proj") decls) (find (declares from) decls)
+
+-- The effective declarations of the package [from].
+effectiveDecls : List MintDecl -> String -> List MintDecl
+effectiveDecls decls from =
+  declsOf decls from
+    |> map (d => d.mdName)
+    |> sortUniqS
+    |> flatMap (name => toList (effectiveDecl decls from name))
+
+-- The nearest package root at or above the directory [d] and below the root
+-- [root] that holds it: a dependency root the load reaches, the stdlib or a
+-- manifest directory, but not a root of the entry's package when [root] is one.
+-- A directory spelled through a link is judged by its target.
+boundaryAt : List String ->
+  List String ->
+  List (String, String) ->
+  String ->
+  String ->
+  Option String
+boundaryAt manifests deps links root d0 = go d0
+  where
+    go d =
+      let real = realOf links d
+      if d == root || d == "." then
+        None
+      else if (contains real deps || real == "std" || contains real manifests)
+        && not (contains real entryRels && contains root entryRels) then
+        Some d
+      else
+        go (dirOf d)
+
+-- The nearest package root at or above the directory [d]: a dependency root
+-- the load reaches, the stdlib, a manifest directory or a root of the entry's
+-- package.
+packageAt : List String -> List String -> String -> Option String
+packageAt manifests deps d0 = go d0
+  where
+    go d =
+      if d == "." then
+        None
+      else if contains d deps
+        || d == "std"
+        || contains d manifests
+        || contains d entryRels then
+        Some d
+      else
+        go (dirOf d)
+
+-- The package the file [path], found under [root] through a link, lies in by
+-- its real path, when that is a package other than [root]'s.
+linkedPackageAt : List String ->
+  List String ->
+  List (String, String) ->
+  String ->
+  String ->
+  Option String
+linkedPackageAt manifests deps links root path =
+  let real = realOf links path
+  let own = packageAt manifests deps root
+  let samePackage pkg = match own
+    Some o => pkg == o || contains pkg entryRels && contains o entryRels
+    None => False
+  if real == path then
+    None
+  else
+    flatMap
+      (pkg => if samePackage pkg then None else Some pkg)
+      (packageAt manifests deps (dirOf real))
+
+-- The package other than [root]'s that the file [path], found under [root],
+-- lies in: by its spelling, else by its real path.
+foreignPackageAt : List String ->
+  List String ->
+  List (String, String) ->
+  String ->
+  String ->
+  Option String
+foreignPackageAt manifests deps links root path =
+  match boundaryAt manifests deps links root (dirOf path)
+    Some boundary => Some boundary
+    None => linkedPackageAt manifests deps links root path
+
+-- The files [segs] spell from the context of the root [r] in a load whose
+-- roots are [order], in the order resolution tries them: below the package a
+-- declared first segment names, else below each search root.
+candidates : List MintDecl ->
+  List String ->
+  String ->
+  List String ->
+  List (String, List String)
+candidates decls order r segs =
+  let declarer = if contains r entryRels then "proj" else r
+  let names = if r == "std" then [] else effectiveDecls decls declarer
+  match segs
+    [] => []
+    seg0 :: rest => match find (d => d.mdName == seg0) names
+      Some d => if isEmpty rest then [] else [(d.mdTarget, rest)]
+      None =>
+        let roots =
+          if contains r entryRels then
+            r :: order
+          else if r == "std" then
+            ["std"]
+          else
+            [r, "std"]
+        map (root => (root, segs)) roots
+
+-- What [spelling] resolves to from the context of the root [r]: the first
+-- candidate file that exists, and the package other than its root's that it
+-- lies in, if there is one.
+expectedOf : List String ->
+  List String ->
+  List String ->
+  List MintDecl ->
+  List (String, String) ->
+  List String ->
+  String ->
+  String ->
+  Option (String, Option String)
+expectedOf files manifests deps decls links order r spelling =
+  let paths =
+    map
+      ((root, segs) => (root, "\{root}/\{joinWith "/" segs}.mdk"))
+      (candidates decls order r (split "." spelling))
+  map
+    ((root, path) => (path, foreignPackageAt manifests deps links root path))
+    (find ((_, path) => contains path files) paths)
+
+samePath : String -> String -> String -> <IO> Bool
+samePath dir rel spelled =
+  canonicalOrSelf spelled == canonicalOrSelf "\{dir}/\{rel}"
+
+-- [actual] is what [expected] says it is.
+resolvesAs : String ->
+  Option (String, Option String) ->
+  ImportTarget ->
+  <IO> Bool
+resolvesAs dir (Some (path, None)) (Found file _) = samePath dir path file
+resolvesAs dir (Some (path, Some pkg)) (OtherPackage file boundary) =
+  samePath dir path file && samePath dir pkg boundary
+resolvesAs _ (Some _) _ = False
+resolvesAs _ None (Found _ _) = False
+resolvesAs _ None (OtherPackage _ _) = False
+resolvesAs _ None _ = True
+
+-- Every spelling of [file] below a root of the load or a declared package.
+spellingsOf : List String -> List MintDecl -> String -> List String
+spellingsOf roots decls file =
+  let below root =
+    map
+      (rest => slashToDot (stripMdk rest))
+      (toList (stripPrefix "\{root}/" file))
+  flatMap below roots
+    ++ flatMap (d => map (s => "\{d.mdName}.\{s}") (below d.mdTarget)) decls
+
+-- Whether every spelling of every one of [files] (as `linkedFiles` gives
+-- them) resolves as the model says from every context, or `None` when the
+-- package graph rejects the tree, which leaves no context to resolve from.
+extentHoldsUnder : List String ->
+  List String ->
+  List MintDecl ->
+  List (String, String) ->
+  String ->
+  List String ->
+  <IO> Option Bool
+extentHoldsUnder files manifests decls links dir roots =
+  match packageGraphOf "\{dir}/proj/src/main.mdk" roots
+    Err _ => None
+    Ok g =>
+      let order = map (r => optionOr r (stripPrefix "\{dir}/" r)) roots
+      let reached = reachedVia (effectiveDecls decls) ["proj"]
+      let deps = filter (/= "proj") reached
+      let contexts =
+        map (r => (r, "\{dir}/\{r}")) (entryRels ++ ["std"])
+          ++ map
+            (d => (d.mdTarget, declSpelling dir d))
+            (flatMap (effectiveDecls decls) reached)
+      let spellings =
+        sortUniqS
+          (flatMap (spellingsOf (entryRels ++ deps ++ ["std"]) decls) files)
+      Some
+        (all
+          ((r, spelled) =>
+            let ctx = contextOf g spelled
+            all
+              (s =>
+                resolvesAs
+                  dir
+                  (expectedOf files manifests deps decls links order r s)
+                  (resolveImport ctx s))
+              spellings)
+          contexts)
+
+-- Whether the trees of [tree], [declared], [mask] and [links] resolve as the
+-- model says in both root orders, each order's outcome being judged by
+-- [accepts].  The fixed rows accept `Some True` only; the property also
+-- accepts `None`, a tree the package graph rejects, which leaves nothing to
+-- resolve.
+extentHolds : (Option Bool -> Bool) ->
+  List (Int, Int, Int) ->
+  List (Int, Int, Int) ->
+  Int ->
+  List (Int, Int) ->
+  <Exec, IO, FileRead, FileWrite> Bool
+extentHolds accepts tree declared mask linkPairs =
+  let written = sortUniqS (flatMap mintFiles tree)
+  let decls = map mintDecl declared
+  let links = extentLinks linkPairs
+  let files = linkedFiles links written
+  let manifests =
+    sortUniqS
+      ("proj"
+        :: map (d => d.mdDeclarer) decls
+          ++ byMask extentManifestDirs ((mask % 64 + 64) % 64))
+  onTree written decls manifests links (dir =>
+    accepts (extentHoldsUnder files manifests decls links dir (mintRoots dir))
+      && accepts
+        (extentHoldsUnder
+          files
+          manifests
+          decls
+          links
+          dir
+          (mintRootsReordered dir)))
+
+prop "from every context, resolveImport answers each spelling as a model of the package roots does, links included" (tree : List (Int, Int, Int)) (declared : List (Int, Int, Int)) (mask : Int) (links : List (Int, Int)) =
+  extentHolds (/= Some False) tree declared mask links
+
+-- Fixed layouts.  `proj/foo` holds a manifest, and `proj/foo/x.mdk` is
+-- spelled `foo.x` from the project.
+test "a module of an undeclared package nested in the project is that package's" =
+  expectTrue (extentHolds (== Some True) [(1, 4, 4), (128, 0, 1)] [] 1 [])
+
+-- `proj` declares `d = proj/vendor/d`; `vendor.d.x` passes its root.
+test "a dependency inside the project is reached by its name only" =
+  expectTrue
+    (extentHolds (== Some True) [(32, 0, 4), (1, 0, 4)] [(0, 1, 2)] 0 [])
+
+-- `proj` declares `a = dA`, `dA/sub` holds a manifest, and `dA/sub/x.mdk` is
+-- spelled `sub.x` from `dA` and `a.sub.x` from the project.
+test "a package nested in a dependency is not the dependency's" =
+  expectTrue
+    (extentHolds (== Some True) [(64, 0, 4), (8, 0, 4)] [(0, 0, 0)] 8 [])
+
+-- `proj/foo` holds a manifest, and `proj/ln` links to `proj/foo/a`, so
+-- `ln.x` from the project is `proj/foo/a/x.mdk`, a file of `proj/foo`.
+test "a link from the project into a package nested in it is that package's" =
+  expectTrue (extentHolds (== Some True) [(128, 2, 4)] [] 1 [(0, 4)])
+
+-- `proj` declares `a = dA`, and `proj/ln` links to `dA/a`.
+test "a link from the project into a dependency's interior is the dependency's" =
+  expectTrue (extentHolds (== Some True) [(8, 2, 4)] [(0, 0, 0)] 0 [(0, 0)])
+
+-- `proj/ln` links to `std/a`, a directory of the stdlib.
+test "a link from the project into the stdlib is the stdlib's" =
+  expectTrue (extentHolds (== Some True) [(4, 2, 4)] [] 0 [(0, 3)])
+
+-- `lib/ln` links to `proj/src/a`: both are roots of the entry's package.
+test "a link between two roots of the entry's package stays in it" =
+  expectTrue (extentHolds (== Some True) [(256, 2, 4)] [] 0 [(4, 7)])
+
 -- ── the modules of a package, as an error lists them ─────────────────────────
 
 test "a package's modules are listed in full up to twenty" =
@@ -440,3 +809,157 @@ test "a trailing comment on a foreign library value is not part of its directory
           ("plain", "\{dir}/x"),
         ]
         (readForeignLibs dir))
+
+-- ── the step a fault of a file of another package names ─────────────────────
+
+-- The message of an import of `inner.y` from the package `app` that reaches a
+-- file of the package `inner`, whose step is [remedy].
+otherPackageText : OtherRemedy -> String
+otherPackageText remedy =
+  let notes = { noImportNotes |
+    inImporter = Some "app",
+    inOwner = Some "inner",
+    inManifest = Some "./medaka.toml",
+    inPath = Some "../c/pkg/j5/abc/inner",
+    inRemedy = remedy,
+  }
+  let target = OtherPackage "/c/pkg/j5/abc/inner/y.mdk" "/c/pkg/j5/abc/inner"
+  loadErrorMessage (LoadImport "j5.inner.y" "app/viaj5.mdk" target None notes)
+
+test "a package inside a fetched copy that no manifest names is not offered as a path" =
+  expectEqual
+    "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `inner` is inside a fetched copy of a package; a path into the cache is not a line to commit. Depend on `inner` from its own source."
+    (otherPackageText (FetchedBoundary None))
+
+test "a package whose name is a key is added under that key, and any other under a key of the importer's choice" = expectEach
+  [
+    (
+      "a key",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. Add `inner = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml."
+        (otherPackageText AddLine),
+    ),
+    (
+      "no key",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. Declare it under a key of your choice: `<key> = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml, then write `import <key>.y`."
+        (otherPackageText ChooseKey),
+    ),
+  ]
+
+-- A key a manifest at `app` may declare the package at `inner` under is one
+-- import segment that shadows no module or directory of `app` or of the
+-- stdlib.
+test "a package's name is offered as a key only when a manifest takes it" = withScratchDir
+  (dir => match mkdirAll "\{dir}/inner"
+    Err e => Fail e "a made directory" "none"
+    Ok _ =>
+      let accepts name = keyAccepted (Some "stdlib") dir "" "\{dir}/inner" name
+      expectEach [
+        ("a plain name", expectTrue (accepts "inner")),
+        ("a name with a hyphen", expectTrue (not (accepts "my-app"))),
+        ("a keyword", expectTrue (not (accepts "let"))),
+        ("a name with a leading digit", expectTrue (not (accepts "2d"))),
+        ("a stdlib module", expectTrue (not (accepts "list"))),
+        ("a stdlib module of the prelude", expectTrue (not (accepts "core"))),
+        ("a stdlib directory", expectTrue (not (accepts "crypto"))),
+      ])
+
+-- The root package's top-level entries shadow a key as the declaring package's
+-- do, though the declaring package is another.
+test "a name that shadows a top-level entry of the root package is no key" = withScratchDir
+  (dir => needs (writeTree dir [
+    ("root/foo/z.mdk", ""),
+    ("root/bar.mdk", ""),
+  ]) (_ =>
+    let accepts name =
+      keyAccepted (Some "stdlib") dir "\{dir}/root" "\{dir}/inner" name
+    expectEach [
+      ("a directory of the root package", expectTrue (not (accepts "foo"))),
+      ("a module of the root package", expectTrue (not (accepts "bar"))),
+      ("a name the root package lacks", expectTrue (accepts "baz")),
+    ]))
+
+-- Writes each (path, text) of [files] below [dir], making its directory.
+writeTree : String -> List (String, String) -> <IO> Result String Unit
+writeTree dir files =
+  let made = map (f => mkdirAll (dirOf "\{dir}/\{fst f}")) files
+  let written = map (f => writeFile "\{dir}/\{fst f}" (snd f)) files
+  match find isErr (made ++ written)
+    Some (Err e) => Err e
+    _ => Ok ()
+
+remedyKind : OtherRemedy -> String
+remedyKind AddLine = "add a line"
+remedyKind ChooseKey = "choose a key"
+remedyKind _ = "other"
+
+-- The step offered for the package at [boundary], named by its last segment,
+-- to the module of the package at [dir] that the load of `app/main.mdk` under
+-- [base] reaches under [root].
+remedyFor : String -> String -> String -> String -> <IO> String
+remedyFor base root dir boundary =
+  match packageGraphOf "\{base}/app/main.mdk" ["\{base}/app", "stdlib"]
+    Err _ => "a rejected tree"
+    Ok g =>
+      remedyKind
+        (otherRemedy
+          (Some "stdlib")
+          g
+          root
+          dir
+          boundary
+          (optionOr "" (last (split "/" boundary))))
+
+needs : Result String a -> (a -> <IO> Expectation) -> <IO> Expectation
+needs (Err e) _ = Fail e "a written tree" "none"
+needs (Ok a) k = k a
+
+-- An importer in the dependency `d`, whose nested package `foo` is named as a
+-- top-level directory of the root package `app`, is offered a key of its
+-- choice; the nested package `bar` is offered a line.
+test "a dependency's nested package named like a directory of the root package is offered a key of the importer's choice" = withScratchDir
+  (dir => needs (writeTree dir [
+    ("app/medaka.toml", "[dependencies]\nd = \"../d\"\n"),
+    ("app/foo/z.mdk", ""),
+    ("app/main.mdk", ""),
+    ("d/medaka.toml", ""),
+    ("d/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
+    ("d/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
+  ]) (_ =>
+    let d = "\{dir}/app/../d"
+    expectEach [
+      (
+        "named like a directory of the root package",
+        expectEqual "choose a key" (remedyFor dir d d "\{d}/foo"),
+      ),
+      (
+        "named like nothing there",
+        expectEqual "add a line" (remedyFor dir d d "\{d}/bar"),
+      ),
+    ]))
+
+-- A key the importer's manifest declares already, for another directory, is
+-- no key for a nested package: the line would be declared twice.
+test "a nested package named like a key the importer declares is offered a key of the importer's choice" = withScratchDir
+  (dir => needs (writeTree dir [
+    (
+      "app/medaka.toml",
+      "[dependencies]\nfoo = \"../other\"\n",
+    ),
+    ("app/main.mdk", ""),
+    ("app/sub/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
+    ("app/sub/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
+    ("other/medaka.toml", "[package]\nname = \"other\"\n"),
+  ]) (_ =>
+    let app = "\{dir}/app"
+    expectEach [
+      (
+        "named like a declared key",
+        expectEqual "choose a key" (remedyFor dir app app "\{app}/sub/foo"),
+      ),
+      (
+        "named like no declared key",
+        expectEqual "add a line" (remedyFor dir app app "\{app}/sub/bar"),
+      ),
+    ]))

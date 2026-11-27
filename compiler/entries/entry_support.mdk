@@ -53,7 +53,7 @@ import frontend.resolve.{
   resolvedModules,
   resolvedRuntime,
 }
-import driver.build_cmd.{
+import driver.interface_files.{
   loadPreludeElab,
   loadPreludeInterface,
   preludeCompilerEnv,

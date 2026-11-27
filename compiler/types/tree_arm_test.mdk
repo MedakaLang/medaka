@@ -7,6 +7,7 @@ import types.capability_manifest.{CapabilityManifest}
 -- them.  Its `where` locals are spelled like core's own (`go`, `concatRev`),
 -- `go` is a constrained local abstraction, and it dispatches `compare` at
 -- `Float`, which reaches the private `core.compareNaN` and `core.floatSignBit`.
+import types.tc_types.{StepKeys(..)}
 import test.{
   Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail,
   labelFail, pass
@@ -23,7 +24,7 @@ import support.util.{joinNl, splitOnChar}
 import list.{reverse}
 import map.{entries}
 import frontend.desugar_cache.{preludeGeneration}
-import driver.build_cmd.{
+import driver.interface_files.{
   FileVerdict(..), loadPreludeElab, loadPreludeInterface, shippedInputs
 }
 import eval.eval.{evalModulesOutputFacts}
@@ -237,7 +238,7 @@ test "shipped trees retain core's owning abstract constructor basis" =
       defaultDriveInputs
       False
       "shipped-owner"
-      []
+      (Recording [])
       (resolveGraph (keyedWalk [] core (9980, 9981)) [])
   match (cold.trChecked, onlyCore.trChecked)
     (Some c, Some basis) => match basis.cpTrees

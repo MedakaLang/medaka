@@ -1,5 +1,6 @@
 -- Binding effects are observed through production group inference, not a
 -- synthetic row helper. No standard library is needed by these tiny programs.
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{expectAll, expectEach, expectEqual, expectNotEqual, expectTrue}
 import frontend.ast.{Loc(..)}
@@ -523,7 +524,7 @@ moduleErrorsChain sources =
     checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph
         (openWalk [] (desugar (parseLocated effectPrelude)))
         (map
@@ -537,7 +538,7 @@ keyedModuleErrors key sources =
     checkModulesDiagsChain
       defaultDriveInputs
       "effect-bindings-supplier-tag:\{key}"
-      [Some "provider-v1", Some "relay-v1", None]
+      (Recording [Some "provider-v1", Some "relay-v1", None])
       (resolveGraph
         (keyedWalk [] (desugar (parseLocated effectPrelude)) (1812, 1813))
         (map
@@ -562,7 +563,7 @@ moduleErrorDiags provider entry =
     checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph (openWalk [] (desugar (parseLocated effectPrelude))) [
         ("provider", desugar (parseLocated provider)),
         ("entry", desugar (parseLocated entry)),
@@ -671,7 +672,7 @@ main = pick 1 "x"
   let diags =
     flatMap
       moduleErrorsIn
-      (checkModulesDiagsChain defaultDriveInputs "" [] resolved)
+      (checkModulesDiagsChain defaultDriveInputs "" (Recording []) resolved)
   expectEach [
     (
       "resolve names pick",

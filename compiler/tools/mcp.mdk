@@ -122,7 +122,7 @@ import tools.lint.{
   StdlibIndex,
 }
 import tools.test_cmd.{runTestGradedReportParts, TestReportError(..)}
-import driver.build_cmd.{lastPreludeStaleLine}
+import driver.interface_files.{lastPreludeStaleLine}
 import driver.profile_select.{carryProjectProfile}
 import types.target_profile.{selectedProfile}
 import tools.doctest.{

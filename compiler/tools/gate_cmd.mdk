@@ -36,7 +36,7 @@ import json.{
   get as jsonGet,
   asInt as jsonAsInt,
 }
-import driver.build_cmd.{envOr, defaultMedakaRoot}
+import driver.build_cmd.{defaultMedakaRoot}
 import driver.loader.{
   entrySearchRoots,
   findProjectRootOrSelf,
@@ -86,6 +86,7 @@ import tools.gate_pack.{
   timeoutFor,
 }
 import support.util.{
+  envOr,
   anyList,
   contains,
   endsWith,

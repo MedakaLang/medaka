@@ -1,13 +1,16 @@
 -- Helpers the tests of the module interface cache share (`module_interface_test`,
--- `module_interface_sexp_test`, `typecheck_test`): a keyed drive over named
--- sources, the fixture chain leaf, mid, entry, and the rendering of a report.
+-- `module_interface_sexp_test`, `typecheck_test`, `interface_files_test`,
+-- `interface_cmd_test`): a keyed drive over named sources, the fixture chain leaf,
+-- mid, entry, the rendering of a report, and the scratch stdlib and spawned
+-- binary the file-writing tests run against.
+import test_process.{underRoot, medakaBin}
 import support.diag_codes.{codeText}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl}
 import types.publish.{ModDiags, TcDiag(..), TcReport(..), ppPubScheme}
-import types.tc_types.{DriveOutputs(..), GraphCtx}
+import types.tc_types.{DriveOutputs(..), GraphCtx, StepKeys(..)}
 import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, checkModulesChainReportForGraph}
 
@@ -32,7 +35,7 @@ keyedDrive seed chainKey runtime core mods =
     defaultDriveInputs
     noValueMain
     chainKey
-    (stepKeys mods)
+    (Recording (stepKeys mods))
     (resolveGraph
       (keyedWalk runtime core (seed, seed + 1))
       (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
@@ -63,7 +66,7 @@ graphOf _ =
       defaultDriveInputs
       noValueMain
       ""
-      [None]
+      (Recording [None])
       (resolveGraph (openWalk
         []
         (desugar (parse "data Option a = None | Some a"))) [
@@ -125,3 +128,55 @@ renderRow (mid, (schemes, errs, warns)) =
 export
 diagCode : TcDiag -> String
 diagCode (TcDiag code _ _ _ _ _) = codeText code
+
+-- The real prelude texts, runtime.mdk and core.mdk, written into the existing
+-- directory [dir] and returned as read.
+export
+stagePrelude : String -> <IO> Result String (String, String)
+stagePrelude dir = do
+  runtimeSrc <- readFile (underRoot "stdlib/runtime.mdk")
+  coreSrc <- readFile (underRoot "stdlib/core.mdk")
+  _ <- writeFile "\{dir}/runtime.mdk" runtimeSrc
+  _ <- writeFile "\{dir}/core.mdk" coreSrc
+  Ok (runtimeSrc, coreSrc)
+
+-- A stdlib module exporting `twice`.
+export
+twiceSrc : String
+twiceSrc = """
+  export
+  twice : Int -> Int
+  twice n = n + n
+  """
+
+-- A stdlib module importing `twice` from the module [twiceModule] and exporting
+-- `quad`.
+export
+quadSrcOver : String -> String
+quadSrcOver twiceModule =
+  "import \{twiceModule}.{twice}\n\n"
+    ++ """
+      export
+      quad : Int -> Int
+      quad n = twice (twice n)
+      """
+
+-- `env` arguments running the built binary [verb] under the scratch MEDAKA_ROOT
+-- [root] with [env] set, after clearing the switches a test's own run may carry.
+export
+underCheckRoot : String ->
+  List String ->
+  List String ->
+  <Env "MEDAKA_ROOT", Env "MEDAKA"> List String
+underCheckRoot root env verb =
+  [
+      "-u",
+      "MEDAKA_PERF",
+      "MEDAKA_ROOT=\{root}",
+      "MEDAKA_STRICT=",
+      "MEDAKA_NO_INTERFACE=",
+      "MEDAKA_STAGE_COUNTS=",
+    ]
+    ++ env
+    ++ [medakaBin ()]
+    ++ verb

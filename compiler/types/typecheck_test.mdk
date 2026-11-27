@@ -2,6 +2,7 @@
 -- Every scope id is projected while its request graph is still live.  Tests
 -- compare immutable module/owner labels across requests, never raw ordinals.
 
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation,
@@ -2127,7 +2128,7 @@ chainDiagsGraph inputs preludeKey chainKey stepKeys runtimeDecls coreDecls modul
       inputs
       noValueMain
       chainKey
-      stepKeys
+      (Recording stepKeys)
       (resolveGraph
         { openWalk runtimeDecls coreDecls | rwPreludeKey = preludeKey }
         modules)
@@ -3391,7 +3392,7 @@ ioJoinCheck name sources =
     (checkModulesDiagsChain
       (inputsUnder name)
       ""
-      []
+      (Recording [])
       (resolveGraph
         (openWalk [] (desugar (parseLocated ioJoinPrelude)))
         (map (s => (fst s, desugar (parseLocated (snd s)))) sources)))
@@ -3437,7 +3438,7 @@ main = add "a" NoDisp
       (checkModulesDiagsChain
         defaultDriveInputs
         ""
-        []
+        (Recording [])
         (resolveGraph (openWalk [] core) [
           ("lib", desugar (parseLocated lib)),
           ("entry", desugar (parseLocated entry)),
@@ -3612,7 +3613,7 @@ ioJoinKeyedCheck name =
     (checkModulesDiagsChain
       (inputsUnder name)
       "io-join-profile-key"
-      [Some "lib-v1", None]
+      (Recording [Some "lib-v1", None])
       (resolveGraph (keyedWalk [] (desugar (parseLocated ioJoinPrelude)) (
         4032,
         4033,
@@ -3671,7 +3672,7 @@ preludeOutcome prelude sources =
       (checkModulesDiagsChain
         defaultDriveInputs
         ""
-        []
+        (Recording [])
         (resolveGraph (openWalk [] core) modules))
   if isEmptyL codes then
     let elab =
@@ -5848,7 +5849,7 @@ importedReturnObserved reverseOrder =
       (traced sink)
       False
       ""
-      []
+      (Recording [])
       (resolveGraph
         (openWalk [] (desugar (parse numericPreludeSource)))
         (map (item => (fst item, desugar (parseLocated (snd item)))) sources))
@@ -5924,7 +5925,7 @@ cachedMethodReturnObserved entrySource =
       (traced sink)
       False
       "method-return-identity-cache"
-      [Some "stable-method-return-prefix-v1", None]
+      (Recording [Some "stable-method-return-prefix-v1", None])
       (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
         991,
         997,
@@ -6047,7 +6048,7 @@ returnMemoObservedGraph prefixSource entrySource stepKey =
       defaultDriveInputs
       noValueMain
       "method-return-request-fence"
-      [Some stepKey, None]
+      (Recording [Some stepKey, None])
       (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
         1091,
         1093,
@@ -6458,7 +6459,7 @@ accDriveServed chainKey prefixSource entrySource stepKey =
       defaultDriveInputs
       False
       chainKey
-      [Some stepKey, None]
+      (Recording [Some stepKey, None])
       (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
         4053,
         4055,
@@ -6786,7 +6787,7 @@ main = g mkW
     checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph (openWalk [] (desugar (parseLocated ""))) [
         ("m", desugar (parseLocated providerSource)),
         ("main", desugar (parseLocated importerSource)),

@@ -7,6 +7,7 @@
 -- resolver diagnostic, not this layer's: the conversion keeps it as an opaque constructor
 -- and pushes nothing.  The closed model types of `tc_mono_test` give the property its inputs.
 
+import types.tc_types.{StepKeys(..)}
 import test.{
   Expectation,
   expectAll,
@@ -389,7 +390,7 @@ moduleErrors core modules =
     (checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph
         (openWalk [] (desugar (parseLocated core)))
         (map (m => (fst m, desugar (parseLocated (snd m)))) modules)))

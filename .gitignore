@@ -60,6 +60,8 @@ __pycache__/
 # build_native_medaka.sh output: the prelude interface derived from stdlib/core.mdk by
 # `medaka interface write`; regenerable on every build, never checked in.
 /stdlib/*.mdki
+# The same verb writes one such file per other stdlib module, nested modules included.
+/stdlib/**/*.mdki
 # The same call also writes the module's elaborated trees beside it.
 /stdlib/*.mdke
 # And the desugared declarations those trees were elaborated from.

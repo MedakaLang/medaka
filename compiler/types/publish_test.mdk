@@ -1,4 +1,5 @@
 import support.diag_codes.{DiagCode(..)}
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import types.module_interface_test.{ownerAtoms}
 import list.{take, drop}
@@ -151,7 +152,7 @@ test "requested pure and missing differ and missing withholds checked publicatio
       }
       False
       ""
-      []
+      (Recording [])
       (resolveGraph (openWalk [] []) [("", desugar (parseLocated "main = ()"))])
   let (pureReport, pureOutputs) = run "main"
   let (missingReport, missingOutputs) = run "nosuch"
@@ -265,7 +266,7 @@ test "changed requests publish after warm prefix replay and profile changes" =
       inputs
       False
       "manifest-publication"
-      [Some "dep", None]
+      (Recording [Some "dep", None])
       (resolveGraph (keyedWalk [] [] (9910, 9911)) modules)
   let (_, cold) = run requestInputs
   let (_, warm) = run { requestInputs |
@@ -456,14 +457,14 @@ main = Done ()
       inputs
       True
       "async-manifest"
-      [Some "async-driver", None]
+      (Recording [Some "async-driver", None])
       (resolveGraph (keyedWalk [] entryOutcomePrelude (9920, 9921)) modules)
   let (missingReport, _) =
     checkModulesChainReportFor
       { inputs | diExecutedMainDriver = None }
       True
       "async-manifest"
-      [Some "async-driver", None]
+      (Recording [Some "async-driver", None])
       (resolveGraph (keyedWalk [] entryOutcomePrelude (9920, 9921)) modules)
   let host = manifestRequest "entry" "main" HostInvocation
   let executed = manifestRequest "entry" "main" ExecutedMain
@@ -843,7 +844,7 @@ weakChainSteps held =
         defaultDriveInputs
         False
         "acc-weak-\{held}"
-        [Some src, None]
+        (Recording [Some src, None])
         (resolveGraph (keyedWalk [] [] (4053, 4056)) [
           ("weak_a", desugar (parseLocated src)),
           ("weak_main", desugar (parseLocated mainSrc)),
@@ -893,12 +894,12 @@ instErrorsSalted salt key withImpl =
     checkModulesDiagsChain
       defaultDriveInputs
       key
-      [
+      (Recording [
         Some (salt ++ instIface),
         Some (salt ++ instUse),
         Some (salt ++ bSrc),
         None,
-      ]
+      ])
       (resolveGraph (keyedWalk [] (desugar (parse "")) (4266, 4267)) [
         ("i", desugar (parseLocated instIface)),
         ("a", desugar (parseLocated instUse)),
@@ -960,12 +961,12 @@ markDriveSalted salt key constrained =
       defaultDriveInputs
       False
       key
-      [
+      (Recording [
         Some (salt ++ instIface),
         Some (salt ++ markA),
         Some (salt ++ bSrc),
         None,
-      ]
+      ])
       (resolveGraph (keyedWalk [] (desugar (parse "")) (4266, 4267)) [
         ("i", desugar (parseLocated instIface)),
         ("a", desugar (parseLocated markA)),
@@ -997,7 +998,7 @@ replayDrive key entrySrc =
       defaultDriveInputs
       False
       key
-      [Some instIface, Some instUse, Some bSrc, None]
+      (Recording [Some instIface, Some instUse, Some bSrc, None])
       (resolveGraph (keyedWalk [] (desugar (parse "")) (4266, 4267)) [
         ("i", desugar (parseLocated instIface)),
         ("a", desugar (parseLocated instUse)),
@@ -1548,7 +1549,7 @@ ownDrive owned =
       (driveInputsFor None False owned)
       False
       "own-chain"
-      [Some "m-step", None]
+      (Recording [Some "m-step", None])
       (resolveGraph (keyedWalk (desugar (parse ownRuntime)) (desugar
         (parse numericPreludeSource)) (
         4337,
@@ -1623,7 +1624,7 @@ test "exact owner retains private callback fields across both graph selections" 
           inputs
           False
           ""
-          []
+          (Recording [])
           (resolveGraph (openWalk [] []) mods)
       (isSome report.trChecked, ownerAtoms outputs)
   let abstract = [("dep", boxOwner "export" "Clock"), ("entry", boxImporter)]
@@ -1694,7 +1695,7 @@ test "request-independent prefix views replay A B A and invalidate by source and
         { inputs | diManifestRequests = selectors }
         False
         "owner-cache"
-        [Some key, None]
+        (Recording [Some key, None])
         (resolveGraph (keyedWalk [] [] (9950, 9951)) [
           ("dep", boxOwner visibility "Clock"),
           ("entry", suffix),
@@ -1764,7 +1765,7 @@ test "core declaration basis preserves its abstract constructor ownership on col
       inputs
       False
       "core-owner"
-      [None]
+      (Recording [None])
       (resolveGraph (keyedWalk [] core (9952, 9953)) [("entry", importer)])
   let (coldReport, cold) = run ()
   let (warmReport, warm) = run ()

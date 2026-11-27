@@ -44,7 +44,7 @@ True
 False
 ```
 
-Instances: `Eq`, [`Ord`](#ord-option-a), `Debug`, `Display`, `Hashable`, `Mappable`, `Applicative`, `Thenable`, `Alternative`, `Foldable`, `Traversable`, [`Arbitrary`](#arbitrary-option-a)
+Instances: `Eq`, [`Ord`](#ord-option-a), [`Semigroup`](#semigroup-option-a), `Monoid`, `Debug`, `Display`, `Hashable`, `Mappable`, `Applicative`, `Thenable`, `Alternative`, `Foldable`, `Traversable`, [`Arbitrary`](#arbitrary-option-a)
 
 ### `Result`
 
@@ -66,7 +66,7 @@ True
 False
 ```
 
-Instances: `Eq`, [`Ord`](#ord-result-e-a), `Debug`, `Display`, `Hashable`, `Mappable`, `Applicative`, `Thenable`, `Bimappable`, `Foldable`, `Traversable`
+Instances: `Eq`, [`Ord`](#ord-result-e-a), `Debug`, `Display`, `Hashable`, `Mappable`, `Applicative`, `Thenable`, `Bimappable`, `Foldable`, `Traversable`, [`Arbitrary`](#arbitrary-result-e-a)
 
 ## Sockets
 
@@ -1658,10 +1658,10 @@ it; nothing in the standard library produces one.
 - `Bool`: `Eq`, `Debug`, `Display`, `Hashable`, [`Bounded`](#bounded-bool), `Arbitrary`, `Generic`
 - `Char`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, [`Bounded`](#bounded-char), `Arbitrary`, `Generic`
 - `Unit`: `Eq`, `Debug`, `Display`, `Hashable`, `Generic`
-- `(a, b)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`
-- `(a, b, c)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`
-- `(a, b, c, d)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`
-- `(a, b, c, d, e)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`
+- `(a, b)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, [`Arbitrary`](#arbitrary-a-b)
+- `(a, b, c)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Arbitrary`
+- `(a, b, c, d)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Arbitrary`
+- `(a, b, c, d, e)`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Arbitrary`
 - `__tuple2__`: [`Bimappable`](#bimappable-__tuple2__)
 
 ### `Ord Float`
@@ -1699,6 +1699,14 @@ impl Ord (Result e a) requires Ord e, Ord a
 ```
 
 `Err` sorts before `Ok`; like constructors compare by their payloads.
+
+### `Semigroup (Option a)`
+
+```
+impl Semigroup (Option a) requires Semigroup a
+```
+
+Lifts `append` over `Some`; `None` is the identity on either side.
 
 ### `Bounded Int`
 
@@ -1786,4 +1794,21 @@ impl Arbitrary (Option a) requires Arbitrary a
 ```
 
 Half the draws are `None`. A `Some` shrinks to `None`.
+
+### `Arbitrary (Result e a)`
+
+```
+impl Arbitrary (Result e a) requires Arbitrary e, Arbitrary a
+```
+
+Half the draws are `Err`.
+
+### `Arbitrary (a, b)`
+
+```
+impl Arbitrary (a, b) requires Arbitrary a, Arbitrary b
+```
+
+Components are drawn left to right. Shrinks one component at a time,
+leftmost first.
 

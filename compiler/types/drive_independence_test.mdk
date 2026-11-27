@@ -1,6 +1,7 @@
 -- A drive starts from its inputs and the process's interners alone: what an earlier
 -- drive in the same process left behind (type-error flag and list, admitted methods,
 -- match oracle and warnings, a location) is not visible to the next one.
+import types.tc_types.{StepKeys(..)}
 import test.{expectEqual}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
@@ -119,7 +120,7 @@ diagsGraph key ms =
       defaultDriveInputs
       False
       ""
-      (map (_ => None) ms)
+      (Recording (map (_ => None) ms))
       (resolveGraph { openWalk [] (prelude ()) | rwPreludeKey = key } (mods ms))
   (flatMap ((mid, (_, errs, _)) => map (_ => mid) errs) r.trDiagnostics, gctx)
 

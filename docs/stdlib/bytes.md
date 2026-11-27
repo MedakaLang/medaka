@@ -36,7 +36,7 @@ walks the bytes, `==` included, fails with `E-STACK-OVERFLOW` on a byte
 string longer than about 25,000 bytes. Compiled programs have no such
 limit.
 
-### `Bytes`
+## `Bytes`
 
 ```
 newtype Bytes = Bytes ByteBlock
@@ -534,6 +534,25 @@ The byte strings joined end to end, in one new byte string.
 [|1, 2, 3|]
 > decodeUtf8 (concat [encodeUtf8 "hé", encodeUtf8 "llo"])
 Some "héllo"
+```
+
+### `equalsIgnoreCaseAscii`
+
+```
+equalsIgnoreCaseAscii : Bytes -> Bytes -> Bool
+```
+
+Whether two byte strings are the same except for the case of ASCII
+letters.
+
+A byte of `0x80` or above matches only itself. Neither byte string is
+copied.
+
+```medaka
+> equalsIgnoreCaseAscii (encodeUtf8 "Content-Length") (encodeUtf8 "content-length")
+True
+> equalsIgnoreCaseAscii (encodeUtf8 "a") (encodeUtf8 "ab")
+False
 ```
 
 ## Text

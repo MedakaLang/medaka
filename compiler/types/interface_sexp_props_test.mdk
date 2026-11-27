@@ -1,4 +1,5 @@
 import types.invocation_basis.{readInvocationView}
+import types.tc_types.{StepKeys(..)}
 import types.tc_types.{InvocationView(..)}
 -- Property rows for the interface file codec: a truncated file is refused
 -- rather than half-read, no flipped byte decodes to a different file (the
@@ -84,7 +85,7 @@ driveUnder n grants (runtimeDecls, coreDecls) userSrc =
       inputs
       False
       ""
-      []
+      (Recording [])
       (resolveGraph (keyedWalk runtimeDecls coreDecls (6401, n)) [
         ("m", desugarIn "m" (parseLocated userSrc)),
       ])

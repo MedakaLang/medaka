@@ -18,9 +18,11 @@ read.
 - **A doc comment is a `{- | ... -}` block, or a run of `-- |` lines, directly
   above a declaration.** Only marked comments render. An unmarked `--`
   comment is a note to maintainers and never reaches the reference, wherever
-  it sits. Put a note directly above the doc block, not under it: `medaka
+  it sits. Put a note above the doc block with a blank line between them,
+  never touching it: a `-- |` line starts a doc only on the first row of its
+  comment run, so a touching note drops the doc. Not under it either: `medaka
   test` reads comment lines directly under an example as its expected
-  output, and a note separated from the block by a blank line becomes the
+  output, and a note after the block, past a blank line, becomes the
   declaration's only comment, which hides the doc.
 - **A module header is a `{- | ... -}` block at the top of the file.** Its
   first sentence is the module's one-line summary in the library index.

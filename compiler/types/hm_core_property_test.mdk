@@ -6,6 +6,7 @@
 -- no rows, effects, authority or predicate context, so none of #2555's four
 -- recorded deviations is asserted or contradicted here.
 
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
@@ -524,7 +525,7 @@ schemeOf name source =
     checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph (openWalk [] prelude) [
         ("law", desugar (parseLocated source)),
       ])

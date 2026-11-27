@@ -1,4 +1,5 @@
 import types.invocation_basis.{publishInvocationView}
+import types.tc_types.{StepKeys(..)}
 import types.interface_sexp.{invocationViewSExp}
 import support.sexp_value.{renderSExp}
 import types.invocation_basis.{readInvocationView}
@@ -304,7 +305,7 @@ driveWith key (runtimeDecls, coreDecls) =
       defaultDriveInputs
       False
       ""
-      []
+      (Recording [])
       (resolveGraph
         { openWalk runtimeDecls coreDecls | rwPreludeKey = key }
         [("m", desugarIn "m" (parseLocated "x = 1"))]))

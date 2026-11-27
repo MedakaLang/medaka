@@ -17,16 +17,16 @@ bindingGrantArity : DriveOutputs -> String -> Scheme -> Int
 bindsName : Option (Map String Unit) -> String -> Bool
 buildDispositions : GraphCtx -> DeclEnvs -> DispositionTable
 captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
-chainArgs : DriveInputs -> Bool -> String -> List (Option String) -> ResolvedProgram -> DriveArgs
+chainArgs : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> DriveArgs
 chainFullKey : Int -> Int -> String -> String
-chainKeyed : String -> List (Option String) -> Option (Int, Int) -> Option (String, List (Option String))
+chainKeyed : String -> StepKeys -> Option (Int, Int) -> Option (String, StepKeys)
 checkCoreMemoized : ModuleCtx -> Option (Int, Int) -> List Decl -> List Decl -> List (String, Scheme) -> (ModuleBindings, List (String, PubScheme), ModuleCtx)
 checkModules : DriveInputs -> ResolvedProgram -> List (String, List (String, PubScheme))
 checkModulesAllLines : DriveInputs -> ResolvedProgram -> String
-checkModulesChainReportFor : DriveInputs -> Bool -> String -> List (Option String) -> ResolvedProgram -> (TcReport, DriveOutputs)
-checkModulesChainReportForGraph : DriveInputs -> Bool -> String -> List (Option String) -> ResolvedProgram -> ((TcReport, DriveOutputs), GraphCtx)
-checkModulesDiagsChain : DriveInputs -> String -> List (Option String) -> ResolvedProgram -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag))
-checkModulesDiagsChainFor : DriveInputs -> Bool -> String -> List (Option String) -> ResolvedProgram -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag))
+checkModulesChainReportFor : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> (TcReport, DriveOutputs)
+checkModulesChainReportForGraph : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> ((TcReport, DriveOutputs), GraphCtx)
+checkModulesDiagsChain : DriveInputs -> String -> StepKeys -> ResolvedProgram -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag))
+checkModulesDiagsChainFor : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag))
 checkModulesEntryFromDiags : List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> (List (String, PubScheme), List TcDiag, List TcDiag)
 checkModulesEntryFull : DriveInputs -> ResolvedProgram -> (List (String, PubScheme), List TcDiag, List TcDiag)
 checkModulesEntryFullK : DriveInputs -> Option (Int, Int) -> ResolvedProgram -> (List (String, PubScheme), List TcDiag, List TcDiag)
@@ -74,7 +74,7 @@ dispositionRowsOfImpl : ImplEnv -> ImplRow -> ClassEnv -> List (InstanceShape, S
 dispositionRowsOfImpls : ImplEnv -> List ImplRow -> ClassEnv -> List (InstanceShape, String, MethodDisposition)
 dispositionRowsOfMethods : InstId -> IfaceRef -> List String -> List String -> List String -> List MethodDisposition
 dispositionSlotsOfImpls : List ImplRow -> ClassEnv -> List (InstId, IfaceRef, String)
-driveArgs : DriveInputs -> Bool -> Option String -> Option (Int, Int) -> Option (String, List (Option String)) -> ResolvedProgram -> DriveArgs
+driveArgs : DriveInputs -> Bool -> Option String -> Option (Int, Int) -> Option (String, StepKeys) -> ResolvedProgram -> DriveArgs
 driveErrs : List DrainFinding -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List TcDiag
 driveGraphK : GraphOut -> DriveArgs -> GraphDrive
 driveInputsFor : Option TargetProfile -> Bool -> List String -> DriveInputs
@@ -82,7 +82,7 @@ dropModSchemes : (String, (List (String, PubScheme), List TcDiag, List TcDiag)) 
 elabDriveResult : GraphDrive -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
 elabTreesDrive : DriveArgs -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
 elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
-elaborateModulesChainReport : DriveInputs -> Bool -> String -> List (Option String) -> ResolvedProgram -> (ElabResult, TcReport, DriveOutputs)
+elaborateModulesChainReport : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> (ElabResult, TcReport, DriveOutputs)
 elaborateModulesReport : DriveInputs -> ResolvedProgram -> TcReport
 elaborateModulesWithReport : DriveInputs -> Bool -> Option String -> ResolvedProgram -> (ElabResult, TcReport, DriveOutputs)
 elaborateModulesWithSchemes : DriveInputs -> Bool -> ResolvedProgram -> (ElabResult, List (String, PubScheme), List (String, PubScheme))
@@ -96,8 +96,8 @@ externSchemes : ModuleCtx -> Map String TyConOrigin -> List Decl -> List (String
 findingsOnto : List DrainFinding -> (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> (String, (List (String, PubScheme), List TcDiag, List TcDiag))
 foldModules : FoldPlan a b -> Option (ModuleServe a) -> b -> List (String, List (String, ExportBinding)) -> OracleAcc -> List Decl -> ModuleCtx -> List (String, List Decl) -> (b, Option (ModuleServe a), ModuleCtx)
 freezeFrom : Int -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag))
-graphCollect : GraphCtx -> GraphOut -> ModulePlace -> String -> (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView) -> (List (String, List Decl), List (String, (List (String, PubScheme), List TcDiag, List TcDiag)), List (String, InvocationView)) -> (List (String, List Decl), List (String, (List (String, PubScheme), List TcDiag, List TcDiag)), List (String, InvocationView))
-graphModuleWorker : Map String Unit -> GraphOut -> ModuleCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> (ModuleBindings, (List Decl, List (String, PubScheme), List TcDiag, List TcDiag, Option InvocationView), ModuleCtx)
+graphCollect : GraphCtx -> GraphOut -> ModulePlace -> String -> DiagsPayload -> (List (String, List Decl), List (String, (List (String, PubScheme), List TcDiag, List TcDiag)), List (String, InvocationView)) -> (List (String, List Decl), List (String, (List (String, PubScheme), List TcDiag, List TcDiag)), List (String, InvocationView))
+graphModuleWorker : Map String Unit -> GraphOut -> ModuleCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> (ModuleBindings, DiagsPayload, ModuleCtx)
 graphPreamble : DriveInputs -> Map String (List (String, String)) -> GraphOut -> Option (Int, Int) -> List Decl -> List Decl -> List (String, List Decl) -> GraphPreamble
 hadMatchWarnings : DriveOutputs -> Bool
 hadTypeErrors : DriveOutputs -> Bool

@@ -158,9 +158,13 @@ default:
       fi
       echo "artifact provenance OK: emitter stamp matches this checkout ($stamped)"
       set +u
-    # core.mdki/.mdke/.mdkd are gitignored and derived, so re-derive rather than ship.
+    # core.mdki/.mdke/.mdkd and every other stdlib module's .mdki are gitignored and
+    # derived, so re-derive rather than ship.
     - ./medaka interface write stdlib/core.mdk
     - ./medaka interface verify stdlib/core.mdk
+    - mods="$(find stdlib -name '*.mdk' ! -name '*_test.mdk' ! -name core.mdk ! -name runtime.mdk)"
+    - ./medaka interface write $mods
+    - ./medaka interface verify $mods
 
 .binary:
   before_script:

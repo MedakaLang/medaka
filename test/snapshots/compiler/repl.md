@@ -42,7 +42,7 @@ import types.repr.{Mono(..), ppScheme, Scheme(..), normalize}
 import types.typecheck.{
   driveInputsFor, elaborateModulesWithSchemes, pubSchemes, tcMsg
 }
-import driver.build_cmd.{withHeldPrelude}
+import driver.interface_files.{withHeldPrelude}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
@@ -581,7 +581,7 @@ dispatchInput src =
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "ppResError" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "ppScheme" false) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "elaborateModulesWithSchemes" false) (mem "pubSchemes" false) (mem "tcMsg" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "withHeldPrelude" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "withHeldPrelude" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisionsPair" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
@@ -756,7 +756,7 @@ dispatchInput src =
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "ppResError" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "ppScheme" false) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "elaborateModulesWithSchemes" false) (mem "pubSchemes" false) (mem "tcMsg" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "withHeldPrelude" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "withHeldPrelude" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisionsPair" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))

@@ -1,6 +1,7 @@
 -- The anti-laundering matrix for named authorities: every negative beside its
 -- honest control, observed through production inference on tiny programs.
 -- The rows come from docs/ops/EFFECTS-REARCHITECTURE-HANDOFF.md.
+import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation,
@@ -546,7 +547,7 @@ moduleCodesOf prov body =
     (checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
         ("provider", desugar (parseLocated prov)),
         (
@@ -875,7 +876,7 @@ reexportCodes facade body =
     (checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
         (
           "eff",
@@ -1092,7 +1093,7 @@ residualModuleCodes body =
     (checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
         (
           "dirs",
@@ -1240,7 +1241,7 @@ libCodes body =
     (checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
         (
           "lib",
@@ -1302,7 +1303,7 @@ aliasResidualLine =
       (checkModulesDiagsChain
         defaultDriveInputs
         ""
-        []
+        (Recording [])
         (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
           (
             "dirs",
@@ -1918,7 +1919,7 @@ patternModuleCodes body =
     (checkModulesDiagsChain
       defaultDriveInputs
       ""
-      []
+      (Recording [])
       (resolveGraph (openWalk [] (desugar (parseLocated prelude))) [
         ("provider", desugar (parseLocated patternProvider)),
         (
