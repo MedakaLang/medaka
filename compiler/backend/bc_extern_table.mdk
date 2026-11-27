@@ -1,5 +1,5 @@
 import backend.native_call_plan.{
-  NativeCall, NativeArgument(..), NativeResult(..), nativeCalls
+  NativeCall, NativeArgument(..), NativeResult(..), inertCalls, nativeCalls
 }
 import list.{zip}
 import map as M
@@ -78,9 +78,14 @@ renderCall call =
       "  if (!mdk_vm_native_slice(args)) return 0;\n"
     else
       ""
+  -- An inert adapter checks its arguments and never calls the runtime.
   let body = match call.result
     ReturnWord => "  *result = \{invoke};\n  return 1;\n"
-    ReturnUnit => "  \{invoke};\n  *result = 1;\n  return 1;\n"
+    ReturnUnit =>
+      if elem call.key inertCalls then
+        "  *result = 1;\n  return 1;\n"
+      else
+        "  \{invoke};\n  *result = 1;\n  return 1;\n"
     ReturnNever => "  (void)result;\n  \{invoke};\n"
     TagInt =>
       "  return mdk_vm_native_tag(\{invoke}, \"\{call.shape.resultHead}\", result);\n"

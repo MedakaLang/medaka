@@ -1,0 +1,6 @@
+runs = Ref 0
+
+main =
+  runs := !runs + 1
+  println "tick"
+  if !runs < 2 then main else ()

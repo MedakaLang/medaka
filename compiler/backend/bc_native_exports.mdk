@@ -2,12 +2,19 @@ import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
 import backend.bc_frames.{layoutFunction}
 import backend.bc_object.{Reference(..)}
 import backend.package_plan.{bindingKind, PackageBindingKind(..)}
-import frontend.ast.{Pat(..), RecPatField(..), Route(..)}
+import frontend.ast.{
+  Addr(..),
+  Lit(..),
+  Pat(..),
+  RecPatField(..),
+  Route(..),
+  noDeclLoc,
+}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CGuard(..), CImplBody(..),
-  CImplEntry(..), CProgram(..), CStmt(..), DeclFacts, MethodEvidence(..),
-  entryKey, entryMethod, entryParts, implOwner, isModuleMain, originModule,
-  originOf
+  CImplEntry(..), CProgram(..), CStmt(..), CallMode(..), CallSite(..),
+  DeclFacts, MethodEvidence(..), entryKey, entryMethod, entryParts, implOwner,
+  isModuleMain, originModule, originOf
 }
 import ir.core_walk.{foldExpr}
 import map as M
@@ -15,6 +22,7 @@ import set as Elems
 import list.{reverse, partition}
 import string as S
 import support.ordmap.{omLookup}
+import types.extern_source.{runtimeExternSymbol}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 
 public export data NativeSelection = NativeSelection {
@@ -55,7 +63,7 @@ partitionNativeBindings moduleName facts binds names = start ()
       else do
         frame <- mapErr
           (faults => EmitFault name (display faults))
-          (layoutFunction clauses)
+          (layoutFunction noDeclLoc clauses)
         if not (isEmpty frame.captures) then
           Err (EmitFault name "native selection requires a closed binding")
         else if frame.argumentCount == 0 && isEntryPoint facts name then
@@ -65,6 +73,51 @@ partitionNativeBindings moduleName facts binds names = start ()
           let owner = if origin == "" then moduleName else origin
           let native = NativeSelection name owner frame.argumentCount
           go rest selected (M.delete name remaining) locals (native :: natives)
+
+-- What the object keeps of [program] once the library bodies that never run in
+-- bytecode are dropped: each binding of [linked] (called through the package's
+-- row, so never executed) keeps its name and parameters and returns a literal,
+-- and each binding of [dead] aborts naming itself, because a `Kept` or
+-- `Synthesized` library body the dead analysis does not walk may still call it.
+-- Nothing the dropped bodies mentioned is counted against the object (its extern
+-- references, in particular).
+export
+retainedProgram : List String -> List String -> CProgram -> CProgram
+retainedProgram linked dead (CProgram binds a b impls c facts) =
+  let linkedNames = Elems.fromList linked
+  let deadNames = Elems.fromList dead
+  let stubFor =
+    name =>
+      if Elems.has name deadNames then
+        Some (droppedTrap name)
+      else if Elems.has name linkedNames then
+        Some (_ => CLit (LInt 0))
+      else
+        None
+  let stub =
+    (bind@(CBind name clauses loc binder)) => match stubFor name
+      Some body =>
+        CBind
+          name
+          (map ((CClause pats _) => CClause pats (body pats)) clauses)
+          loc
+          binder
+      None => bind
+  CProgram (map stub binds) a b impls c facts
+
+-- The body of a dead binding's stub: the runtime's `panic`, naming the binding
+-- it replaces. A call in a clause with parameters is in tail position, which
+-- `core_validate` checks against the flag.
+droppedTrap : String -> List Pat -> CExpr
+droppedTrap name pats =
+  CApp
+    (CVar (runtimeExternSymbol "panic") AGlobal)
+    [
+      CLit
+        (LString
+          "library binding \{name} was dropped from the bytecode and reached"),
+    ]
+    (CallSite CallDynamic (not (isEmpty pats)))
 
 -- A selection of arity 0 is a global value the native half initialises: bytecode
 -- reads its cell through a `GlobalImport` and never builds a copy of it.
@@ -98,10 +151,12 @@ nativeNamesOwnedBy libs facts binds =
 -- What a program does with the library bindings its Core holds, against a
 -- package that exports some rows. [natives] are linked by reference; [refused]
 -- names each library binding the package lacks that code left in bytecode
--- calls; [held] counts the library bindings that stay in bytecode.
+-- calls; [deadNames] names the library bindings nothing retained calls and the
+-- package lacks; [held] counts the library bindings that stay in bytecode.
 public export data LibraryLinks = LibraryLinks {
   natives : List String,
   refused : List String,
+  deadNames : List String,
   held : HeldInBytecode,
 }
 
@@ -124,7 +179,7 @@ data LinkVerdict =
   | Synthesized
   | Specialised
   | Lifted
-  | Dead
+  | Dead String
   | Kept
   deriving (Eq)
 
@@ -148,14 +203,23 @@ classifyLibraryBindings libs missing (program@(CProgram binds _ _ _ _ facts)) =
   LibraryLinks {
     natives = natives,
     refused = refused,
+    deadNames = flatMap deadName verdicts,
     held = HeldInBytecode {
       synthesized = count (== Synthesized) verdicts,
       specialised = count (== Specialised) verdicts,
       lifted = count (== Lifted) verdicts,
-      dead = count (== Dead) verdicts,
+      dead = count isDead verdicts,
       kept = count (== Kept) verdicts,
     },
   }
+
+deadName : LinkVerdict -> List String
+deadName (Dead name) = [name]
+deadName _ = []
+
+isDead : LinkVerdict -> Bool
+isDead (Dead _) = True
+isDead _ = False
 
 -- The names linked by reference and the messages of the refused bindings.
 linkedAndRefused : List LinkVerdict -> (List String, List String)
@@ -193,7 +257,7 @@ libraryVerdict libs missing facts referrers (CBind name clauses _ _) =
           else match M.get name referrers
             Some referrer =>
               [Refused "\{S.join "; " defects}, referenced by \{referrer}"]
-            None => [Dead]
+            None => [Dead name]
     Some (GeneratedOrigin _ _) => match libraryCopy libs facts name
       Some "dictionary-worker" => [Specialised]
       Some _ => [Lifted]
@@ -238,7 +302,7 @@ libraryTypeNames libs (CProgram _ _ ctorTypes _ _ facts) =
         ctorTypes))
 
 acceptedShape : DeclFacts -> String -> List CClause -> Bool
-acceptedShape facts name clauses = match layoutFunction clauses
+acceptedShape facts name clauses = match layoutFunction noDeclLoc clauses
   Ok frame =>
     isEmpty frame.captures
       && not (frame.argumentCount == 0 && isEntryPoint facts name)
@@ -376,7 +440,7 @@ classifyBind libs facts (CBind name clauses _ _) =
     Some (ModuleOrigin mid _) =>
       if not (isLibrary libs mid) then
         []
-      else match layoutFunction clauses
+      else match layoutFunction noDeclLoc clauses
         Err _ => item "C6" "layout fault: \{name}"
         Ok frame =>
           if frame.argumentCount == 0 then

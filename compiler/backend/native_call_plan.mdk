@@ -120,6 +120,48 @@ nativeCallSpecs =
         ReturnWord,
       nativeSpec "removeDir" [PassWord, StringList] ReturnWord,
       nativeSpec "listDir" [PassWord, StringList] ReturnWord,
+      nativeSpec "fileOpenReadRaw" [PassWord, StringList] ReturnWord,
+      nativeSpec "fileOpenWriteRaw" [PassWord, StringList] ReturnWord,
+      nativeSpec
+        "fileReadRaw"
+        [PassWord, PassWord, PassWord, StringList]
+        ReturnWord,
+      nativeSpec
+        "fileWriteRaw"
+        [PassWord, PassWord, IntArray, StringList]
+        ReturnWord,
+      nativeSpec
+        "fileSeekReadRaw"
+        [PassWord, PassWord, PassWord, StringList]
+        ReturnWord,
+      nativeSpec
+        "fileSeekWriteRaw"
+        [PassWord, PassWord, PassWord, StringList]
+        ReturnWord,
+      nativeSpec "fileCloseReadRaw" [PassWord, PassWord, StringList] ReturnWord,
+      nativeSpec
+        "fileCloseWriteRaw"
+        [PassWord, PassWord, StringList]
+        ReturnWord,
+      nativeSpec
+        "writeFileMode"
+        [PassWord, PassWord, PassWord, StringList]
+        ReturnWord,
+      nativeSpec
+        "appendFileExceptStdout"
+        [PassWord, PassWord, StringList]
+        ReturnWord,
+      nativeSpec "fileMode" [PassWord, StringList] ReturnWord,
+      nativeSpec "canonicalizePath" [PassWord, StringList] ReturnWord,
+      nativeSpec "fsync" [PassWord, StringList] ReturnWord,
+      nativeSpec "hashFile" [PassWord, StringList] ReturnWord,
+      nativeSpec "buildFingerprint" [PassWord] ReturnWord,
+      nativeSpec "buildCommit" [PassWord] ReturnWord,
+      nativeSpec "buildDate" [PassWord] ReturnWord,
+      nativeSpec "allocBytes" [PassWord] ReturnWord,
+      nativeSpec "stashRunStdout" [PassWord] ReturnUnit,
+      nativeSpec "enableRunStdoutFlush" [PassWord] ReturnUnit,
+      nativeSpec "setAbortReport" [PassWord, PassWord] ReturnUnit,
       nativeSpec "charToStr" [PassWord] ReturnWord,
       nativeSpec "charFromCode" [PassWord] ReturnWord,
       nativeSpec "stringToChars" [PassWord] ReturnWord,
@@ -202,6 +244,12 @@ nativeCallSpecs =
       (name => nativeSpec name [UnboxFloat, UnboxFloat] BoxFloat)
       ["pow", "atan2", "hypot"]
 
+-- Calls the VM binds but never forwards to the runtime, as the evaluator binds
+-- them: a guest program must not rewrite the host's abort report.
+export
+inertCalls : List String
+inertCalls = ["setAbortReport"]
+
 export
 nativeArgumentType : NativeArgument -> AbiType
 nativeArgumentType UnboxFloat = AbiDouble
@@ -281,7 +329,8 @@ checkSpecs rows abi source specs = go empty specs
           Ok symbol
         CSymbol LlvmPerf symbol if spec.key == "wallTimeSec"
           || spec.key == "monotonicSec"
-          || spec.key == "sleepMs" => Ok symbol
+          || spec.key == "sleepMs"
+          || spec.key == "allocBytes" => Ok symbol
         CSymbol LlvmAbort symbol if spec.result == ReturnNever => Ok symbol
         CSymbol (LlvmStr | LlvmNum | LlvmArrLeaf | LlvmChar | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmFile | LlvmIo | LlvmHash | LlvmDebugLit | LlvmByteBlock | LlvmBit | LlvmRng) symbol =>
           Ok symbol

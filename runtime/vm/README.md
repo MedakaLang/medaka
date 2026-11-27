@@ -347,7 +347,7 @@ and `vmPackageInterface`, the interface text of the package the binary links (`m
 names a package through `mdk_vm_load_with_package` against `mdk_pkg`, and any other object
 closed. `medaka run --engine vm` (`tools/vm_run.mdk`) links a program against that package when
 it applies, falls back to the closed object when it does not (no package in the binary, other
-stdlib sources, a program module with a package module's id) and refuses when it applies but
+stdlib sources) and refuses when it applies but
 disagrees; `MEDAKA_VM_LINK=auto|require|closed` selects the policy and
 `MEDAKA_VM_LINK_REPORT=<file>` receives one `path=linked|closed|refused` line. A
 collector-scanned opaque `VmProgram` handle owns the loaded program after its

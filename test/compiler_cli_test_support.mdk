@@ -6,19 +6,28 @@
 
 import fs.{expectUnitCount, fixtureFiles}
 import io.{getEnvOr, runVerb}
-import list.{chunks, dropWhile, group, reverse, somes, sort, splitAt, takeWhile}
+import list.{
+  chunks, dropWhile, group, head, lookup, reverse, somes, sort, splitAt,
+  takeWhile
+}
 import path.{dirname, stem}
 import string.{
   contains,
+  drop,
   endsWith,
+  indexOf,
   join,
   lines,
   padRight,
+  split,
   startsWith,
+  stripPrefix,
   stripSuffix,
+  toInt,
   toLower,
   trim,
   unlines,
+  words,
 }
 import regex.{Regex, mustCompile, isMatch}
 import test_process.{
@@ -1075,3 +1084,71 @@ expectNoSymbols syms label text =
     (map
       (sym => ("\{label} has no \{sym}", expectFalse (contains sym text)))
       syms)
+
+-- The exit status `boundedVerbSeconds` reports for a spawn it killed at its
+-- bound: 128 + SIGALRM.
+export
+alarmExit : Int
+alarmExit = 142
+
+-- `<name>=<digits>` as a one-entry list, `[]` for any other word.
+export
+countField : String -> List (String, Int)
+countField word = match split "=" word
+  [name, digits] => match toInt digits
+    Some n => [(name, n)]
+    None => []
+  _ => []
+
+-- The value of `path=<value>` as a one-entry list, `[]` for any other word.
+export
+pathField : String -> List String
+pathField word = match stripPrefix "path=" word
+  Some value => [value]
+  None => []
+
+-- The text of the report file [report], None when the run wrote none.
+export
+readReport : String -> <FileRead> Result String (Option String)
+readReport report =
+  if fileExists report then do
+    text <- readFile report
+    Ok (Some text)
+  else
+    Ok None
+
+-- A VM link report (`MEDAKA_VM_LINK_REPORT`): `path=<linked|closed|refused>
+-- linked=<n> instances=<n> libraryFrames=<n>` and, off the linked path,
+-- ` reason=<why>`.
+public export data LinkReport = LinkReport {
+  reportPath : String,
+  reportLinked : Int,
+  reportInstances : Int,
+  reportFrames : Int,
+  reportReason : Option String,
+}
+
+-- The report in [text]; None when the path or any of the three counts is
+-- missing, so a truncated report is refused rather than read as zeros.
+export
+parseLinkReport : String -> Option LinkReport
+parseLinkReport text = do
+  let report = trim text
+  let fields = words report
+  reported <- head (flatMap pathField fields)
+  let counts = flatMap countField fields
+  linked <- lookup "linked" counts
+  instances <- lookup "instances" counts
+  frames <- lookup "libraryFrames" counts
+  Some
+    (LinkReport
+      reported
+      linked
+      instances
+      frames
+      (map (at => drop (at + 8) report) (indexOf " reason=" report)))
+
+-- Whether a ledger line is a row: not blank and not a comment.
+export
+isLedgerRow : String -> Bool
+isLedgerRow line = trim line /= "" && not (startsWith "#" (trim line))

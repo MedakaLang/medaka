@@ -1498,6 +1498,14 @@ test "(v) a dispatch node's evidence denotes dictionaries its callee binds" = ex
         (validateDispatchEvidence (evidenceProg (CDict "g" [RScalar "Int"]))),
     ),
     (
+      "a scalar route as a method's receiver dispatch is refused",
+      expectEqual
+        ["dispatch evidence: method show carries scalar route `Int` [in main]"]
+        (validateDispatchEvidence
+          (evidenceProg
+            (CMethod "show" (MethodEvidence "Show" 1 (RScalar "Int") [] [])))),
+    ),
+    (
       "a dictionary slot with no route is refused",
       expectEqual
         [
