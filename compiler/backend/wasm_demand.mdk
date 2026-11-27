@@ -2235,7 +2235,11 @@ helperManifestWith _ _ _ "osEntropyLines" =
 helperManifestWith _ _ _ "copyFileLines" =
   helperFunctions
     [("mdk_copy_file_io", 4)]
-    ["mdk_read_file_bytes_io", "mdk_write_file_bytes_io"]
+    [
+      "mdk_read_file_bytes_io",
+      "mdk_write_file_bytes_io",
+      "mdk_u8_to_str_lossy",
+    ]
 helperManifestWith _ _ _ "readFileBytesLines" =
   helperFunctions
     [("mdk_read_file_bytes_io", 2)]
@@ -2443,10 +2447,12 @@ helperNamedUses _ "writeFileBytesLines" = [
 ]
 helperNamedUses _ "osEntropyLines" = [(WasmType "arr", 3)]
 helperNamedUses _ "copyFileLines" = [
+  (WasmType "C_Err", 1),
   (WasmType "C_Ok", 2),
   (WasmType "T_Result", 2),
   (WasmType "arr", 1),
-  (WasmType "str", 2),
+  (WasmType "str", 3),
+  (WasmType "u8arr", 3),
 ]
 helperNamedUses _ "readFileBytesLines" = [
   (WasmType "C_Err", 1),
@@ -2585,7 +2591,7 @@ helperDependencies _ "jsffiResultStrLines" = ["utf8LossyRuntimeLines"]
 helperDependencies _ "osEntropyLines" = ["ioRefusedPanicLines"]
 helperDependencies _ "randomFloatRuntimeLines" = ["rngRuntimeLines"]
 helperDependencies _ "copyFileLines" =
-  ["readFileBytesLines", "writeFileBytesLines"]
+  ["readFileBytesLines", "utf8LossyRuntimeLines", "writeFileBytesLines"]
 helperDependencies _ "readFileBytesLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "siteRuntimeLines" =
@@ -2703,7 +2709,8 @@ helperTypes "jsffiArrayLines" = ["arr"]
 helperTypes "jsffiResultStrLines" = ["str", "u8arr"]
 helperTypes "osEntropyLines" = ["arr"]
 helperTypes "randomFloatRuntimeLines" = ["float"]
-helperTypes "copyFileLines" = ["C_Ok", "T_Result", "arr", "str"]
+helperTypes "copyFileLines" =
+  ["C_Err", "C_Ok", "T_Result", "arr", "str", "u8arr"]
 helperTypes "readFileBytesLines" = ["C_Err", "C_Ok", "arr", "str"]
 helperTypes "stderrRuntimeLines" = ["str", "u8arr"]
 helperTypes "strCodecRuntimeLines" = ["arr", "str", "u8arr"]

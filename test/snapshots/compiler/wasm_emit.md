@@ -1,5 +1,5 @@
 # META
-source_lines=11089
+source_lines=11084
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -275,6 +275,7 @@ import ir.core_ir.{
   siteSentinelName,
 }
 import list.{range, replicate, get, zip}
+import map.{values}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import backend.extern_catalog.{
   RuntimeExternDomain,
@@ -291,7 +292,6 @@ import support.ordmap.{
   omInsert,
   omLookup,
   omHasKey,
-  omKeys,
   omFromNames,
   omFromPairs,
   omMapValues,
@@ -10404,19 +10404,14 @@ w7ScopeClose emit outer =
 -- can pass `maxRefDepth` (a leaf operand of an array extern under nested matches
 -- reports no depth of its own), so the recorded depths bound the declarations too.
 w7LocalDecls : OrdMap Int -> Int -> List String
-w7LocalDecls used maxDepth = match omKeys used
-  [] => []
-  names =>
-    let usedBound = 1 + foldMaxI (flatMap (w7UsedDepth used) names)
+w7LocalDecls used maxDepth =
+  if omSize used == 0 then
+    []
+  else
+    let usedBound = 1 + foldMaxI (values used)
     flatMap
       (d => w7LocalsAtDepth used d)
       (range 0 (maxI (maxI maxDepth 1) usedBound))
-
--- the depth suffix recorded for the W7 local `name` (none if it was not recorded).
-w7UsedDepth : OrdMap Int -> String -> List Int
-w7UsedDepth used name = match omLookup name used
-  Some d => [d]
-  None => []
 
 w7LocalsAtDepth : OrdMap Int -> Int -> List String
 w7LocalsAtDepth used d =
@@ -11115,10 +11110,11 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "i31Bound" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "noDeclFacts" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "instanceWord" false) (mem "receiverEvidence" false) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "leadingDictParams" false) (mem "entryTag" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CField" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("list") ((mem "range" false) (mem "replicate" false) (mem "get" false) (mem "zip" false))))
+(DUse false (UseGroup ("map") ((mem "values" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmFamily" true) (mem "WasmUse" true) (mem "isWasmExternFamily" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "findingBinding" false) (mem "isUnprovidedOn" false) (mem "renderExternFinding" false) (mem "renderExternRefusal" false) (mem "unrefusedExternMessage" false) (mem "validateForEmission" false) (mem "coreDefectMessage" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false) (mem "omEmpty" false) (mem "omDelete" false) (mem "omSize" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false) (mem "omEmpty" false) (mem "omDelete" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "reverseL" false) (mem "contains" false) (mem "filterList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "maxI" false) (mem "startsWith" false) (mem "u64HalvesHex" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "ifaceWordOfKey" false) (mem "callModeFor" false) (mem "isPartialMode" false) (mem "definedArityOf" false) (mem "programArities" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "SelfRef" true) (mem "methodSelf" false) (mem "freeGivens" false) (mem "isCtorTail" false) (mem "isSelfSatApp" false) (mem "consTailArgs" false) (mem "ctorTailName" false) (mem "ctorTailIsCons" false) (mem "ctorTailLeadFields" false) (mem "ctorTailSelfIdx" false) (mem "DispGroup" true) (mem "dispRootOf" false) (mem "dispMembersOf" false) (mem "dispEntriesOf" false) (mem "dispGroupOf" false) (mem "dispSpineParts" false) (mem "dispIsSatRootCall" false) (mem "dropFirstN" false) (mem "flattenApp" false) (mem "clauseArityOf" false) (mem "clauseBodyOf" false) (mem "armBody" false) (mem "lastStmtExpr" false))))
@@ -12601,9 +12597,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "w7ScopeClose" (TyFun (TyCon "WasmEmit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "w7ScopeClose" ((PVar "emit") (PVar "outer")) (EBlock (DoLet false false (PVar "used") (EUnOp "!" (EFieldAccess (EVar "emit") "w7Used"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "emit") "w7Used")) (EVar "outer"))) (DoExpr (EVar "used"))))
 (DTypeSig false "w7LocalDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "w7LocalDecls" ((PVar "used") (PVar "maxDepth")) (EMatch (EApp (EVar "omKeys") (EVar "used")) (arm (PList) () (EListLit)) (arm (PVar "names") () (EBlock (DoLet false false (PVar "usedBound") (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "foldMaxI") (EApp (EApp (EVar "flatMap") (EApp (EVar "w7UsedDepth") (EVar "used"))) (EVar "names"))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "w7LocalsAtDepth") (EVar "used")) (EVar "d")))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EApp (EVar "maxI") (EApp (EApp (EVar "maxI") (EVar "maxDepth")) (ELit (LInt 1)))) (EVar "usedBound")))))))))
-(DTypeSig false "w7UsedDepth" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "w7UsedDepth" ((PVar "used") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "used")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "w7LocalDecls" ((PVar "used") (PVar "maxDepth")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "used")) (ELit (LInt 0))) (EListLit) (EBlock (DoLet false false (PVar "usedBound") (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "foldMaxI") (EApp (EVar "values") (EVar "used"))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "w7LocalsAtDepth") (EVar "used")) (EVar "d")))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EApp (EVar "maxI") (EApp (EApp (EVar "maxI") (EVar "maxDepth")) (ELit (LInt 1)))) (EVar "usedBound"))))))))
 (DTypeSig false "w7LocalsAtDepth" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "w7LocalsAtDepth" ((PVar "used") (PVar "d")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "family") (PVar "ty"))) (EBlock (DoLet false false (PVar "name") (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WSyntheticLocal") (EVar "family")) (EVar "d")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "used")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(local $")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString ")")))) (EListLit)))))) (EVar "w7LocalKinds")))
 (DTypeSig false "divrLocal" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -12873,10 +12867,11 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "i31Bound" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "noDeclFacts" false) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "instanceWord" false) (mem "receiverEvidence" false) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "leadingDictParams" false) (mem "entryTag" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "CField" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("list") ((mem "range" false) (mem "replicate" false) (mem "get" false) (mem "zip" false))))
+(DUse false (UseGroup ("map") ((mem "values" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmFamily" true) (mem "WasmUse" true) (mem "isWasmExternFamily" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "findingBinding" false) (mem "isUnprovidedOn" false) (mem "renderExternFinding" false) (mem "renderExternRefusal" false) (mem "unrefusedExternMessage" false) (mem "validateForEmission" false) (mem "coreDefectMessage" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false) (mem "omEmpty" false) (mem "omDelete" false) (mem "omSize" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false) (mem "omEmpty" false) (mem "omDelete" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "reverseL" false) (mem "contains" false) (mem "filterList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "maxI" false) (mem "startsWith" false) (mem "u64HalvesHex" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "ifaceWordOfKey" false) (mem "callModeFor" false) (mem "isPartialMode" false) (mem "definedArityOf" false) (mem "programArities" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "SelfRef" true) (mem "methodSelf" false) (mem "freeGivens" false) (mem "isCtorTail" false) (mem "isSelfSatApp" false) (mem "consTailArgs" false) (mem "ctorTailName" false) (mem "ctorTailIsCons" false) (mem "ctorTailLeadFields" false) (mem "ctorTailSelfIdx" false) (mem "DispGroup" true) (mem "dispRootOf" false) (mem "dispMembersOf" false) (mem "dispEntriesOf" false) (mem "dispGroupOf" false) (mem "dispSpineParts" false) (mem "dispIsSatRootCall" false) (mem "dropFirstN" false) (mem "flattenApp" false) (mem "clauseArityOf" false) (mem "clauseBodyOf" false) (mem "armBody" false) (mem "lastStmtExpr" false))))
@@ -14359,9 +14354,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "w7ScopeClose" (TyFun (TyCon "WasmEmit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "w7ScopeClose" ((PVar "emit") (PVar "outer")) (EBlock (DoLet false false (PVar "used") (EUnOp "!" (EFieldAccess (EVar "emit") "w7Used"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "emit") "w7Used")) (EVar "outer"))) (DoExpr (EVar "used"))))
 (DTypeSig false "w7LocalDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "w7LocalDecls" ((PVar "used") (PVar "maxDepth")) (EMatch (EApp (EVar "omKeys") (EVar "used")) (arm (PList) () (EListLit)) (arm (PVar "names") () (EBlock (DoLet false false (PVar "usedBound") (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "foldMaxI") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "w7UsedDepth") (EVar "used"))) (EVar "names"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "w7LocalsAtDepth") (EVar "used")) (EVar "d")))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EApp (EVar "maxI") (EApp (EApp (EVar "maxI") (EVar "maxDepth")) (ELit (LInt 1)))) (EVar "usedBound")))))))))
-(DTypeSig false "w7UsedDepth" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "w7UsedDepth" ((PVar "used") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "used")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "w7LocalDecls" ((PVar "used") (PVar "maxDepth")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "used")) (ELit (LInt 0))) (EListLit) (EBlock (DoLet false false (PVar "usedBound") (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "foldMaxI") (EApp (EVar "values") (EVar "used"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "w7LocalsAtDepth") (EVar "used")) (EVar "d")))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EApp (EVar "maxI") (EApp (EApp (EVar "maxI") (EVar "maxDepth")) (ELit (LInt 1)))) (EVar "usedBound"))))))))
 (DTypeSig false "w7LocalsAtDepth" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "w7LocalsAtDepth" ((PVar "used") (PVar "d")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "family") (PVar "ty"))) (EBlock (DoLet false false (PVar "name") (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WSyntheticLocal") (EVar "family")) (EVar "d")))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "used")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(local $")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString ")")))) (EListLit)))))) (EVar "w7LocalKinds")))
 (DTypeSig false "divrLocal" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyCon "String"))))

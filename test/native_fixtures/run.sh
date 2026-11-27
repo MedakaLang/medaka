@@ -540,7 +540,13 @@ up after nul: Err (host)
 read link out nul: Err (host)
 inside nul: Err (host)
 read inside nul: Err (host)
-read back: Err (host)"
+read back: Err (host)
+copy absent src, nul dst: EINVAL
+copy outside src, nul dst: EINVAL
+copy inside src, nul dst: EINVAL
+rename absent src, nul dst: EINVAL
+rename outside src, nul dst: EINVAL
+rename inside src, nul dst: EINVAL"
 confine_case shapes . "handle: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 wrapper: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 isDir: Err ENOTCAPABLE: cfg/../outdir $outside [\"cfg/*\"]

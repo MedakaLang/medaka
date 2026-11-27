@@ -3122,8 +3122,21 @@ copyFileLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
 copyFileLines callW _tailW = [
+  "  ;; copyFile : src path -> dst path -> src grant -> dst grant -> Result String Unit.",
+  "  ;; A NUL in the destination is refused with the host's EINVAL text before the source is",
+  "  ;; granted or read, the order every other engine takes; a NUL in the source is refused",
+  "  ;; by the host at the read.",
   "  (func $mdk_copy_file_io (param $src (ref $str)) (param $dst (ref $str)) (param $gs (ref eq)) (param $gd (ref eq)) (result (ref eq))",
-  "    (local $r (ref eq))",
+  "    (local $r (ref eq)) (local $b (ref $u8arr)) (local $i i32) (local $n i32)",
+  "    (local.set $b (struct.get $str $bytes (local.get $dst)))",
+  "    (local.set $n (array.len (local.get $b)))",
+  "    (local.set $i (i32.const 0))",
+  "    (block $d (loop $l",
+  "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
+  "      (if (i32.eqz (array.get_u $u8arr (local.get $b) (local.get $i)))",
+  "        (then (return (struct.new $C_Err (i32.const 1) (\{callW "mdk_u8_to_str_lossy" 1}",
+  "          (array.new_fixed $u8arr 20 (i32.const 69) (i32.const 73) (i32.const 78) (i32.const 86) (i32.const 65) (i32.const 76) (i32.const 58) (i32.const 32) (i32.const 105) (i32.const 110) (i32.const 118) (i32.const 97) (i32.const 108) (i32.const 105) (i32.const 100) (i32.const 32) (i32.const 112) (i32.const 97) (i32.const 116) (i32.const 104)))))))",
+  "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.set $r (\{callW "mdk_read_file_bytes_io" 2} (local.get $src) (local.get $gs)))",
   "    (if (result (ref eq)) (i32.eqz (struct.get $T_Result 0 (ref.cast (ref $T_Result) (local.get $r))))",
   "      (then (\{callW "mdk_write_file_bytes_io" 3} (local.get $dst) (ref.cast (ref $arr) (struct.get $C_Ok 1 (ref.cast (ref $C_Ok) (local.get $r)))) (local.get $gd)))",

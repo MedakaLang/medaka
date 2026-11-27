@@ -462,22 +462,25 @@ checkedRels () = match stdlibRels ()
   Ok [] => Err "no stdlib modules found, refusing to pass on 0 checked"
   Ok rels => Ok rels
 
--- Each test block runs the generator itself, so `--filter` can run either alone.
-driftRows : String -> <Exec, IO, FileRead> Expectation
-driftRows scratch = match checkedRels ()
+-- Generates into scratch, then checks the entries `entriesOf` derives from the
+-- checked module paths.  Each test block runs the generator itself, so
+-- `--filter` can run either alone.
+generatedRows : (String -> List String -> <FileRead, IO> List (String, Expectation)) ->
+  String ->
+  <Exec, IO, FileRead> Expectation
+generatedRows entriesOf scratch = match checkedRels ()
   Err e => fail e
   Ok rels => match generate scratch rels
     Err e => fail e
-    Ok _ => expectEach (fileEntries scratch (namesOf (map moduleIdOf rels)))
+    Ok _ => expectEach (entriesOf scratch rels)
 
-proseRows : String -> <Exec, IO, FileRead> Expectation
-proseRows scratch = match checkedRels ()
-  Err e => fail e
-  Ok rels => match generate scratch rels
-    Err e => fail e
-    Ok _ => expectEach (visibilityEntries scratch (map moduleIdOf rels))
-
-test "regenerated stdlib pages match docs/stdlib" = withScratchDir driftRows
+test "regenerated stdlib pages match docs/stdlib" = withScratchDir (generatedRows driftEntries)
 
 test "every prose name on a regenerated stdlib page is visible" =
-  withScratchDir proseRows
+  withScratchDir (generatedRows proseEntries)
+
+driftEntries : String -> List String -> <FileRead, IO> List (String, Expectation)
+driftEntries scratch rels = fileEntries scratch (namesOf (map moduleIdOf rels))
+
+proseEntries : String -> List String -> <FileRead, IO> List (String, Expectation)
+proseEntries scratch rels = visibilityEntries scratch (map moduleIdOf rels)

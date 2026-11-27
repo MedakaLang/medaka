@@ -286,7 +286,9 @@ narrowedWord : EvalEnv (Value a) -> Route -> Value a -> <a> String
 negFloatIEEE : Float -> Float
 noCandidateMatched : List (Value a) -> Option (Value a)
 noMainMsg : String
+nulMessage : String
 nulRefused : Confine -> Value a
+nulStreamErr : Value <IO>
 oneModuleFacts : ProgramFacts -> List Decl -> String -> ProgramFacts
 oneOrMulti : List (Value a) -> Value a
 oneOrMultiV : List (Value a) -> List (Value a) -> Value a
