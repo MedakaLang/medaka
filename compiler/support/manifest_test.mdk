@@ -1,22 +1,21 @@
 -- Sibling test module for `compiler/support/manifest.mdk` ([P-TEST-SIBLING]).
 --
--- The reader against `toml.parse` itself: over texts drawn from the manifest
--- forms the dependency scanner met and every header spelling, a text reads
--- with no refused line exactly when `toml.parse` reads it, the keys are
--- `toml.parse`'s, and the first refused line is where `toml.parse` fails.
+-- The reader against `toml.parse` itself: over texts drawn from the forms a
+-- manifest line takes and every header spelling, a text reads with no refused
+-- line exactly when `toml.parse` reads it, the keys are `toml.parse`'s, and the
+-- first refused line is where `toml.parse` fails.
 
-import test.{Expectation(..), expectEach, expectEqual}
+import test.{expectEach, expectEqual}
 import support.manifest.{
   ManifestLine(..), Opener(..), readManifestText, targetProfile
 }
 import toml.{Toml(..), TomlValue(..), parse}
 import list.{get, indexed, last, lookup, take}
-import string.{lines, stripPrefix}
-import support.util.{joinWith}
+import string.{join, lines, stripPrefix}
 
--- The lines a generated text is drawn from: the forms of
--- `probes/toml_forms.mdk`, one line each, the header spellings of
--- `probes/toml_headers.mdk`, and blank, comment and multi-line lines.
+-- The lines a generated text is drawn from: dependency, section and value
+-- forms, one line each, header spellings, and blank, comment and multi-line
+-- lines.
 pool : List String
 pool = [
   "[dependencies]",
@@ -89,16 +88,20 @@ pool = [
   "# a comment",
 ]
 
-pick : Int -> String
-pick n =
-  let k = length pool
-  optionOr "" (get ((n % k + k) % k) pool)
+-- The element of [xs] at [n] taken modulo its length, `""` for no element.
+export
+pickFrom : List String -> Int -> String
+pickFrom xs n =
+  let k = length xs
+  optionOr "" (get ((n % k + k) % k) xs)
 
 textOf : List Int -> String
-textOf raw = joinWith "\n" (map pick raw)
+textOf raw = join "\n" (map (pickFrom pool) raw)
 
 -- What `toml.parse` reads of [text], with the one byte order mark the reader
--- drops dropped.
+-- drops dropped.  The strip is written out here, not `withoutBom`'s, so that
+-- the property below checks the reader against an oracle that shares no code
+-- with it.
 tomlOf : String -> Result String Toml
 tomlOf text = parse (optionOr text (stripPrefix "﻿" text))
 
@@ -123,7 +126,7 @@ qualifiedKeys read =
 
 -- Whether `toml.parse` reads the first [n] lines of [text].
 readsUpTo : String -> Int -> Bool
-readsUpTo text n = isOk (tomlOf (joinWith "\n" (take n (lines text))))
+readsUpTo text n = lines text |> take n |> join "\n" |> tomlOf |> isOk
 
 prop "the reader refuses no line exactly when toml.parse reads the text" (raw : List Int) =
   let text = textOf raw
@@ -136,9 +139,7 @@ readable : List String
 readable = filter (l => isOk (parse l)) pool
 
 prop "the reader's keys are toml.parse's" (raw : List Int) =
-  let k = length readable
-  let text =
-    joinWith "\n" (map (n => optionOr "" (get ((n % k + k) % k) readable)) raw)
+  let text = join "\n" (map (pickFrom readable) raw)
   match tomlOf text
     Ok (Toml kvs) => qualifiedKeys (readManifestText text) == kvs
     Err _ => False
@@ -191,8 +192,8 @@ lineNumber (KeyLine n _ _ _ _) = n
 lineNumber (RefusedLine n _ _ _) = n
 
 prop "the reading stops at the first line that opens a value, and only there" (raw : List Int) =
-  let ls = map pick raw
-  let (stops, lastRead) = stopOf (joinWith "\n" ls)
+  let ls = map (pickFrom pool) raw
+  let (stops, lastRead) = stopOf (join "\n" ls)
   match firstOpener ls
     [] => isEmpty stops
     [(n, o)] => stops == [(n, o)] && lastRead == n

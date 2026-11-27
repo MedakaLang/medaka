@@ -2190,16 +2190,9 @@ test "forms: a byte order mark before the section header is skipped" =
   ]
 
 -- Keys of the package section that are called `dependencies` declare nothing.
-test "forms: a package key named dependencies is not a spelling of the dependencies" = withScratchDir
-  (dir =>
-    let manifest =
-      "[package]\nname = \"app\"\ndependencies = \"x\"\n\"dependencies\" = \"y\"\n\n[dependencies]\njson5 = \"../json5\"\n"
-    needs (formProjectOf dir manifest False) (entry =>
-      let env = fetchEnv "\{dir}/cache"
-      expectAll [
-        labelFail "run" (runPrints env entry "json5-dep"),
-        labelFail "build" (builtPrints env entry "json5-dep"),
-      ]))
+test "forms: a package key named dependencies is not a spelling of the dependencies" =
+  formRuns
+    "[package]\nname = \"app\"\ndependencies = \"x\"\n\"dependencies\" = \"y\"\n\n[dependencies]\njson5 = \"../json5\"\n"
 
 -- A line with no key, or with no `=`, names nothing, so only its form is
 -- faulted: the directory `<dir>/` that an empty name would "shadow" is not said.
@@ -2526,9 +2519,10 @@ docForms = [
 -- level two or three.
 docSection : String -> List String -> List String
 docSection heading ls =
-  takeWhile
-    (l => not (startsWith "## " l || startsWith "### " l))
-    (drop 1 (dropWhile (/= heading) ls))
+  ls
+    |> dropWhile (/= heading)
+    |> drop 1
+    |> takeWhile (l => not (startsWith "## " l || startsWith "### " l))
 
 -- The name in a comment line `<!-- fixture: [name] -->`.
 docFixtureOf : String -> String
@@ -2537,22 +2531,23 @@ docFixtureOf t =
   trim (optionOr inner (stripSuffix "-->" inner))
 
 -- The bare fenced blocks of [ls], each with the fixture the comment line above
--- it names, `""` when it has none.  A fence with a language, or a prose line
--- between the comment and the fence, does not count.
-docBlocks : String -> List String -> List (String, String)
+-- it names, `None` when it has none.  A fence with a language, or a prose line
+-- between the comment and the fence, does not count.  [named] is the fixture
+-- the last comment line named.
+docBlocks : Option String -> List String -> List (Option String, String)
 docBlocks _ [] = []
 docBlocks named (l :: rest) =
   let t = trim l
   if startsWith "<!-- fixture: " t then
-    docBlocks (docFixtureOf t) rest
+    docBlocks (Some (docFixtureOf t)) rest
   else if startsWith "```" t then
     let (body, after) = break (x => trim x == "```") rest
     let here = if t == "```" then [(named, trim (unlines body))] else []
-    here ++ docBlocks "" (drop 1 after)
+    here ++ docBlocks None (drop 1 after)
   else if t == "" then
     docBlocks named rest
   else
-    docBlocks "" rest
+    docBlocks None rest
 
 -- `medaka check` of [entry], in the project at [app], exits 1 and prints the
 -- block [text] as the page writes it.
@@ -2589,16 +2584,15 @@ docBlockRow fixture text = match stripPrefix "reader/" fixture
 -- Every bare block of [section] has a fixture and is printed by it, and the
 -- section holds at least one.
 docSectionRows : List String -> <Exec, IO> Expectation
-docSectionRows section = match docBlocks "" section
+docSectionRows section = match docBlocks None section
   [] => fail "the section holds no fenced message"
   blocks =>
     expectAll
       (map
-        ((fixture, text) =>
-          if fixture == "" then
+        ((fixture, text) => match fixture
+          None =>
             fail "a fenced message has no fixture comment above it: \{text}"
-          else
-            labelFail fixture (docBlockRow fixture text))
+          Some name => labelFail name (docBlockRow name text))
         blocks)
 
 test "docs: the messages MANIFEST.md quotes are what their fixtures print" =

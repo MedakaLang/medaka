@@ -57,8 +57,10 @@ import driver.package_graph.{
   contextOf,
   declaredContext,
   declaredNamesOf,
+  faultSites,
   findManifestDir,
   inDependency,
+  isDependenciesSection,
   joinPathL,
   packageCacheRoot,
   packageGraphOf,
@@ -77,9 +79,9 @@ import support.manifest.{
   Opener(..),
   controlIn,
   firstKey,
-  linesOfKey,
+  firstKeyWhere,
+  notAString,
   readManifestAt,
-  valueOfFirst,
 }
 import toml.{TomlValue(..)}
 import support.util.{
@@ -259,8 +261,9 @@ parentDir = dirOf
 --     parsec = "../parsec"
 --
 -- where each value is a path relative to the project root (the directory
--- holding the manifest) or a git source, `git+<url>#<commit>`.  The scanner
--- and the rules over the packages of a load are `driver/package_graph.mdk`'s.
+-- holding the manifest) or a git source, `git+<url>#<commit>`.  The lines of a
+-- manifest are read by `support/manifest.mdk`; the dependency lines and the
+-- rules over the packages of a load are `driver/package_graph.mdk`'s.
 
 -- `<root>/medaka.toml`'s declared (name, directory) pairs, a path joined onto
 -- [root] and left literal, a git source's directory its cache entry; [] if
@@ -307,11 +310,15 @@ collectLibs root ((KeyLine _ "foreign-libraries" k (TString v) _) :: rest) =
       map ((k, dir) :: _) (collectLibs root rest)
 collectLibs _root ((KeyLine _ "foreign-libraries" k _ _) :: _) =
   Err
-    "`\{k}` is not a string; write a search directory, such as `\{k} = \"vendor/lib\"`, or `\"\"` for none"
+    (notAString
+      k
+      "a search directory, such as `\{k} = \"vendor/lib\"`, or `\"\"` for none")
 collectLibs root (_ :: rest) = collectLibs root rest
 
--- read + parse `<root>/medaka.toml`'s [foreign-libraries]; [] if missing/none.
--- Returns (libName, searchDir) with searchDir == "" when none was given.
+-- The (libName, searchDir) pairs of `<root>/medaka.toml`'s [foreign-libraries],
+-- with searchDir == "" when none was given.  `Ok []` when the manifest is
+-- missing or has no such section; an `Err` naming the manifest when a value
+-- cannot name a directory (`collectLibs`).
 export
 readForeignLibs : String -> <IO> Result String (List (String, String))
 readForeignLibs root =
@@ -898,16 +905,10 @@ loadErrorSite _ _ = None
 -- in the message, and no span is given because the source of the manifest is not
 -- the one the diagnostic would be rendered against.
 faultManifest : List PackageError -> Option String
-faultManifest [] = None
-faultManifest ((TwoRoots a _) :: _) = Some a.dlManifest
-faultManifest ((ShadowingName l _) :: _) = Some l.dlManifest
-faultManifest ((MissingDirectory l) :: _) = Some l.dlManifest
-faultManifest ((NotADirectory l) :: _) = Some l.dlManifest
-faultManifest ((BadForm l _) :: _) = Some l.dlManifest
-faultManifest ((NotFetched l) :: _) = Some l.dlManifest
-faultManifest ((NoCacheDirectory l) :: _) = Some l.dlManifest
-faultManifest ((LeavesEntry l _) :: _) = Some l.dlManifest
-faultManifest ((UnreadLine u) :: _) = Some u.urManifest
+faultManifest errs = do
+  err <- head errs
+  (manifest, _) <- head (faultSites err)
+  Some manifest
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -1809,14 +1810,19 @@ manifestAllowsInternal root = scanAllowInternal (manifestLinesAt root)
 -- in-tree manifest write `[package]` -- and keying on either would silently
 -- ignore the key in the other.
 scanAllowInternal : List ManifestLine -> Bool
-scanAllowInternal ls = match firstOutsideDeps "allow-internal" ls
-  Some (TBool True) => True
-  _ => False
+scanAllowInternal ls = isTrueKey (firstOutsideDeps "allow-internal" ls)
+
+-- Whether a key's value is the boolean `true`: a missing key, a string, a
+-- number or a line the reader refused is not.
+isTrueKey : Option TomlValue -> Bool
+isTrueKey (Some (TBool True)) = True
+isTrueKey _ = False
 
 -- The value of the first line of [key] in a section other than
 -- `[dependencies]`, none when the reader refused that line.
 firstOutsideDeps : String -> List ManifestLine -> Option TomlValue
-firstOutsideDeps key ls = valueOfFirst (linesOfKey (/= "dependencies") key ls)
+firstOutsideDeps key =
+  firstKeyWhere (section => not (isDependenciesSection section)) key
 
 -- The directory a native build of the project at [root] writes its trap-site
 -- file names relative to: `site-root = "<dir>"` in `<root>/medaka.toml`, read
@@ -1839,8 +1845,7 @@ scanSiteRoot ls = match firstOutsideDeps "site-root" ls
     Some code => Err (controlCharText "site-root" code)
     None => Ok (Some dir)
   Some _ =>
-    Err
-      "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
+    Err (notAString "site-root" "a directory, such as `site-root = \"..\"`")
   None => Ok None
 
 -- Does the project rooted at `root` switch on the linter's internal-scope rules
@@ -1853,9 +1858,7 @@ manifestLintInternal : String -> <IO> Bool
 manifestLintInternal root = scanLintInternal (manifestLinesAt root)
 
 scanLintInternal : List ManifestLine -> Bool
-scanLintInternal ls = match firstKey "lint" "internal" ls
-  Some (TBool True) => True
-  _ => False
+scanLintInternal ls = isTrueKey (firstKey "lint" "internal" ls)
 
 -- A module is trusted when the root of its home is a trusted root, or
 -- when its file lies anywhere under `stdlibRoot`. The second arm is what
@@ -2199,17 +2202,13 @@ packageNotes entry errs = PackageNotes {
 }
 
 citedManifests : PackageError -> List String
-citedManifests (TwoRoots a b) = [a.dlManifest, b.dlManifest]
-citedManifests (ShadowingName l what) = match what.shOwner
-  RootPackage => [l.dlManifest, shadowedManifest what.shPath]
-  _ => [l.dlManifest]
-citedManifests (MissingDirectory l) = [l.dlManifest]
-citedManifests (NotADirectory l) = [l.dlManifest]
-citedManifests (BadForm l _) = [l.dlManifest]
-citedManifests (NotFetched l) = [l.dlManifest]
-citedManifests (NoCacheDirectory l) = [l.dlManifest]
-citedManifests (LeavesEntry l _) = [l.dlManifest]
-citedManifests (UnreadLine u) = [u.urManifest]
+citedManifests err =
+  let atFaults = map fst (faultSites err)
+  match err
+    ShadowingName _ what => match what.shOwner
+      RootPackage => atFaults ++ [shadowedManifest what.shPath]
+      _ => atFaults
+    _ => atFaults
 
 -- A requirement of a package that the root manifest replaced, worded for every
 -- surface that prints it: the manifest that holds the requirement and its

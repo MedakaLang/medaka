@@ -29,12 +29,11 @@ import driver.package_graph.{
   DepChange(..),
   DepEdit(..),
   DepEditFault(..),
-  DepLine(..),
   NewDep(..),
   PackageError(..),
-  Unread(..),
   allowedTransport,
   badValue,
+  faultSites,
   findManifestDir,
   isCommitId,
   isName,
@@ -466,22 +465,7 @@ rejects wasClean manifest n err =
 
 -- Whether [err] is at line [n] of [manifest].
 atLine : String -> Int -> PackageError -> Bool
-atLine manifest n err = any (== (manifest, n)) (sitesOf err)
-
--- The (manifest, line) of each line [err] is at.
-sitesOf : PackageError -> List (String, Int)
-sitesOf (TwoRoots a b) = [siteOf a, siteOf b]
-sitesOf (ShadowingName l _) = [siteOf l]
-sitesOf (MissingDirectory l) = [siteOf l]
-sitesOf (NotADirectory l) = [siteOf l]
-sitesOf (BadForm l _) = [siteOf l]
-sitesOf (NotFetched l) = [siteOf l]
-sitesOf (NoCacheDirectory l) = [siteOf l]
-sitesOf (LeavesEntry l _) = [siteOf l]
-sitesOf (UnreadLine u) = [(u.urManifest, u.urLine)]
-
-siteOf : DepLine -> (String, Int)
-siteOf l = (l.dlManifest, l.dlLine)
+atLine manifest n err = any (== (manifest, n)) (faultSites err)
 
 -- Put [before], the manifest as it was read, back over [edit]'s text, and say
 -- what the graph found.

@@ -1,6 +1,6 @@
 -- Sibling test module for `compiler/driver/package_graph.mdk` ([P-TEST-SIBLING]).
 --
--- The manifest scanner, resolution from a declared list over the fixture tree
+-- The dependency lines of a manifest, resolution from a declared list over the fixture tree
 -- `test/cross_project_fixtures/minilib`, and the decision over generated
 -- package trees: a tree is a list of requirements (requiring package, name,
 -- directory) over four packages, `/r` the entry's, three names and four
@@ -29,7 +29,6 @@ import driver.package_graph.{
   contextOf,
   decide,
   declaredContext,
-  depsOf,
   findManifestDir,
   gitCacheEntry,
   guessesName,
@@ -38,6 +37,7 @@ import driver.package_graph.{
   packageGraphOf,
   packageNameOf,
   parentSpelling,
+  partitionSaid,
   resolveImport,
   rootName,
   rootOverrides,
@@ -48,9 +48,10 @@ import driver.package_graph.{
 }
 import fs.{mkdirAll}
 import io.{runVerb}
-import list.{drop, get, take}
+import list.{drop, take}
 import string as Str
 import support.manifest.{readManifestText}
+import support.manifest_test.{pickFrom}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, reverseL, splitNl, sortUniqS}
@@ -61,7 +62,8 @@ import test_process.{withScratchDir}
 -- The `[dependencies]` lines of a manifest's text [src], whose directory is
 -- [dir], with git sources placed under the package cache [cache].
 depLinesOf : Option String -> String -> String -> List DepLine
-depLinesOf cache dir src = depsOf (scanDeps cache dir (readManifestText src))
+depLinesOf cache dir src =
+  fst (partitionSaid (scanDeps cache dir (readManifestText src)))
 
 -- (name, path, line) of each dependency line of [src].
 scanned : String -> List (String, String, Int)
@@ -732,11 +734,6 @@ targets = ["/p1", "/p2", "/p3", "/p4", "/g1", "/g2"]
 isGitTarget : String -> Bool
 isGitTarget dir = Str.startsWith "/g" dir
 
-pick : List String -> Int -> String
-pick xs n =
-  let k = length xs
-  optionOr "" (get ((n % k + k) % k) xs)
-
 -- One dependency line: the requiring package, the name, the directory.
 data Requirement = Requirement {
   rqFrom : String,
@@ -753,7 +750,10 @@ data Indices = Indices { ixFrom : Int, ixName : Int, ixDir : Int }
 
 requirement : Indices -> Requirement
 requirement i =
-  req (pick packages i.ixFrom) (pick names i.ixName) (pick targets i.ixDir)
+  req
+    (pickFrom packages i.ixFrom)
+    (pickFrom names i.ixName)
+    (pickFrom targets i.ixDir)
 
 -- The tree of [reqs], no git entry fetched.
 factsOf : List Requirement -> Facts
@@ -886,7 +886,7 @@ directoriesOf g n =
 data Choice = Choice { forA : Int, forB : Int, forC : Int }
 
 prop "a name the entry's manifest declares means its directory in every package" (raw : List Indices) (choice : Choice) =
-  let chosenDir i = pick (take 3 targets) i
+  let chosenDir i = pickFrom (take 3 targets) i
   let chosen = [
     req "/r" "a" (chosenDir choice.forA),
     req "/r" "b" (chosenDir choice.forB),
@@ -1352,9 +1352,9 @@ manifest raw = Str.concat (map manifestLine raw)
 
 manifestLine : Indices -> String
 manifestLine ix =
-  let name = pick names ix.ixName
-  let dir = pick ["../a", json5Git] ix.ixDir
-  pick
+  let name = pickFrom names ix.ixName
+  let dir = pickFrom ["../a", json5Git] ix.ixDir
+  pickFrom
     [
       "[dependencies]\n",
       "[package]\n",
@@ -1368,10 +1368,10 @@ manifestLine ix =
 
 -- The name and value the edit props write, by index.
 editKey : Int -> String
-editKey n = pick ["json5", "a", "b", "c"] n
+editKey n = pickFrom ["json5", "a", "b", "c"] n
 
 editValue : Int -> String
-editValue n = pick ["../a", "../b", json5Git] n
+editValue n = pickFrom ["../a", "../b", json5Git] n
 
 -- The dependency lines the reader reads from [text] for [key].
 linesFor : String -> String -> List DepLine

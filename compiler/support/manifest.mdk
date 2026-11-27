@@ -64,16 +64,27 @@ public export data ManifestLine =
    [HeaderLine 1 "package" False "[package]", KeyLine 2 "package" "name" (TString "app") "name = \"app\" # c"]
 
    > readManifestText "[package]\nnotes = \"\"\"\n[dependencies]\n\"\"\""
-   [HeaderLine 1 "package" False "[package]", RefusedLine 2 "notes = \"\"\"" "trailing content after value for key 'notes': \"" (Some (OpensString "notes"))] -}
+   [HeaderLine 1 "package" False "[package]", RefusedLine 2 "notes = \"\"\"" "trailing content after value for key 'notes': \"" (Some (OpensString "notes"))]
+
+   > readManifestText "[[gate]]\nk = 1\n[[gate]]\n[ ]\nk = true"
+   [HeaderLine 1 "gate.0" True "[[gate]]", KeyLine 2 "gate.0" "k" (TInt 1) "k = 1", HeaderLine 3 "gate.1" True "[[gate]]", HeaderLine 4 "" False "[ ]", KeyLine 5 "" "k" (TBool True) "k = true"]
+
+   > readManifestText "m = vendor\n\n# c\nk = 1"
+   [RefusedLine 1 "m = vendor" "unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)" None, KeyLine 4 "" "k" (TInt 1) "k = 1"] -}
 export
 readManifestText : String -> List ManifestLine
-readManifestText text =
-  readFrom 1 "" omEmpty (lines (optionOr text (stripPrefix "﻿" text)))
+readManifestText text = readFrom 1 "" omEmpty (lines (withoutBom text))
 
--- > readManifestText "[[gate]]\nk = 1\n[[gate]]\n[ ]\nk = true"
--- [HeaderLine 1 "gate.0" True "[[gate]]", KeyLine 2 "gate.0" "k" (TInt 1) "k = 1", HeaderLine 3 "gate.1" True "[[gate]]", HeaderLine 4 "" False "[ ]", KeyLine 5 "" "k" (TBool True) "k = true"]
--- > readManifestText "m = vendor\n\n# c\nk = 1"
--- [RefusedLine 1 "m = vendor" "unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)" None, KeyLine 4 "" "k" (TInt 1) "k = 1"]
+{- | [text] without the one byte order mark that may start it.
+
+   > withoutBom "\u{feff}[package]"
+   "[package]"
+
+   > withoutBom "[package]"
+   "[package]" -}
+export
+withoutBom : String -> String
+withoutBom text = optionOr text (stripPrefix "﻿" text)
 
 -- The lines from [n] on, in [section], with the count of `[[name]]` headers
 -- seen so far for each name.
@@ -119,20 +130,21 @@ headerReading : String -> Reading
 headerReading l =
   let once = probedKey "\{l}\nk = 0"
   let twice = probedKey "\{l}\n\{l}\nk = 0"
+  let name = optionOr "" once
   if once /= twice then
-    ArrayTable (optionOr once (stripSuffix ".0.k" once))
-  else if once /= "k" then
-    Table (optionOr once (stripSuffix ".k" once))
-  else if probedKey "[s]\n\{l}\nk = 0" == "k" then
+    ArrayTable (optionOr name (stripSuffix ".0.k" name))
+  else if once /= Some "k" then
+    Table (optionOr name (stripSuffix ".k" name))
+  else if probedKey "[s]\n\{l}\nk = 0" == Some "k" then
     Table ""
   else
     Blank
 
--- The first key of the document [text], qualified, or "" when it has none.
-probedKey : String -> String
+-- The first key of the document [text], qualified, or `None` when it has none.
+probedKey : String -> Option String
 probedKey text = match parse text
-  Ok (Toml ((k, _) :: _)) => k
-  _ => ""
+  Ok (Toml ((k, _) :: _)) => Some k
+  _ => None
 
 -- The value the refused line [line] opens, if it opens one: as TOML reads the
 -- line, its value starts on it and does not end on it.  That is a value that
@@ -261,6 +273,15 @@ readManifestAt dir =
 
 -- ── the target profile ──────────────────────────────────────────────────────
 
+{- | The fault of the key [key] holding a value that is not a string: [remedy]
+   says what to write, with an example.
+
+   > notAString "m" "a directory, such as `m = \"lib\"`"
+   "`m` is not a string; write a directory, such as `m = \"lib\"`" -}
+export
+notAString : String -> String -> String
+notAString key remedy = "`\{key}` is not a string; write \{remedy}"
+
 {- | `profile` from the `[target]` section of a manifest's lines, `Ok None`
    when the manifest states no `[target]` key at all, and `Err` with the reason
    when it states one but no profile can be read from it.  A target that cannot
@@ -284,31 +305,44 @@ readManifestAt dir =
    Ok None -}
 export
 targetProfile : List ManifestLine -> Result String (Option String)
-targetProfile ls = match filter (l => inTarget (keySection l)) ls
+targetProfile ls = match filter inTargetKey ls
   [] => Ok None
   stated => match firstKey "target" "profile" stated
     Some (TString p) => Ok (Some p)
     Some _ =>
       Err
-        "`profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`"
+        (notAString
+          "profile"
+          "a profile name, such as `profile = \"wasmgc/node\"`")
     None =>
       Err
         "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"
 
--- The section of a key line, `""` for any other line.
-keySection : ManifestLine -> String
-keySection (KeyLine _ section _ _ _) = section
-keySection _ = ""
-
--- Whether a section is `[target]` or one of its sub-tables.
-inTarget : String -> Bool
-inTarget section = section == "target" || startsWith "target." section
+-- Whether a line is a key of `[target]` or one of its sub-tables.
+inTargetKey : ManifestLine -> Bool
+inTargetKey (KeyLine _ section _ _ _) =
+  section == "target" || startsWith "target." section
+inTargetKey _ = False
 
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).
 export
 firstKey : String -> String -> List ManifestLine -> Option TomlValue
-firstKey section key ls = valueOfFirst (linesOfKey (== section) key ls)
+firstKey section key = firstKeyWhere (== section) key
+
+{- | The value of the first line of [key] in a section [inSection] holds, among
+   [ls]: `None` when there is none, or when the first is a line the reader
+   refused.  The first occurrence of a key decides, even when the reader refuses
+   it.
+
+   > firstKeyWhere (/= "dependencies") "k" (readManifestText "[dependencies]\nk = 1\n[p]\nk = 2")
+   Some (TInt 2) -}
+export
+firstKeyWhere : (String -> Bool) ->
+  String ->
+  List ManifestLine ->
+  Option TomlValue
+firstKeyWhere inSection key ls = valueOfFirst (linesOfKey inSection key ls)
 
 {- | The value of the first of [ls]: `None` when there is none, or when the
    first is a line the reader refused, which has no value.  The first
