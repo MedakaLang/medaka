@@ -26,7 +26,8 @@ import driver.loader.{
   keyAccepted,
   noImportNotes,
   otherRemedy,
-  lineValueIsTrue,
+  collectLibs,
+  scanAllowInternal,
   scanLintInternal,
   scanSiteRoot,
   mintScopeOf,
@@ -41,6 +42,7 @@ import driver.package_graph.{
   resolveImport,
 }
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
+import support.manifest.{readManifestText}
 import support.path.{dirOf, relativeBetween, stripMdk, canonicalOrSelf}
 import support.util.{contains, joinWith, orElseOpt, sortUniqS, startsWith}
 
@@ -166,38 +168,208 @@ test "a root named twice, relatively and absolutely, keeps the written spelling 
       (mods => sort (map ((_, path, _) => path) mods))
       (mapErr loadErrorMessage loaded))
 
-test "a trailing form feed or vertical tab on a manifest value is trimmed like any ASCII whitespace" =
-  let inLintSection = False
-  let outsideSection = False
-  expectEach [
+-- ── the key readers over a manifest's lines ────────────────────────────────
+
+-- `allow-internal` over the lines of a manifest text.
+allowsInternal : String -> Bool
+allowsInternal text = scanAllowInternal (readManifestText text)
+
+-- `site-root`, as a value or the reason it cannot be read.
+siteRootOf : String -> Result String (Option String)
+siteRootOf text = scanSiteRoot (readManifestText text)
+
+lintInternal : String -> Bool
+lintInternal text = scanLintInternal (readManifestText text)
+
+-- One row: whether [text] grants `allow-internal`, or switches on lint's
+-- internal scope.
+allowRow : String -> String -> Bool -> (String, Expectation)
+allowRow name text granted = (name, expectEqual granted (allowsInternal text))
+
+lintRow : String -> String -> Bool -> (String, Expectation)
+lintRow name text on = (name, expectEqual on (lintInternal text))
+
+-- The libraries of a manifest text, with the project root `r`.
+libsOf : String -> Result String (List (String, String))
+libsOf text = collectLibs "r" (readManifestText text)
+
+notString : Result String (Option String)
+notString =
+  Err
+    "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
+
+test "allow-internal is granted by the boolean true and by nothing else" = expectEach
+  [
+    allowRow "plain" "allow-internal = true" True,
+    allowRow "a comment after it" "allow-internal = true # c" True,
+    allowRow "a trailing form feed" "allow-internal = true\u{0c}" True,
+    allowRow "a trailing vertical tab" "allow-internal = true\u{0b}" True,
+    allowRow
+      "a spaced and commented header"
+      "[ package ] # c\nallow-internal = true"
+      True,
+    allowRow
+      "a byte order mark before the header"
+      "﻿[package]\nallow-internal = true"
+      True,
+    allowRow "a byte order mark before the key" "﻿allow-internal = true" True,
+    allowRow "a string" "allow-internal = \"true\"" False,
+    allowRow "an integer" "allow-internal = 1" False,
+    allowRow "false" "allow-internal = false" False,
+    allowRow "a line the reader refuses" "allow-internal = True" False,
+    allowRow "a quoted key" "\"allow-internal\" = true" False,
+    allowRow
+      "the first occurrence decides: false first"
+      "allow-internal = false\nallow-internal = true"
+      False,
+    allowRow
+      "the first occurrence decides: a string first"
+      "allow-internal = \"yes\"\n[package]\nallow-internal = true"
+      False,
+    allowRow
+      "a dependency named allow-internal is no opt-in"
+      "[dependencies]\nallow-internal = \"../x\""
+      False,
+    allowRow
+      "a key after a multi-line string is not read"
+      "[package]\ndescription = \"\"\"\nallow-internal = true\n\"\"\""
+      False,
+  ]
+
+test "site-root takes a string, and the first occurrence decides" = expectEach [
+  (
+    "before any header",
+    expectEqual (Ok (Some "src")) (siteRootOf "site-root = \"src\""),
+  ),
+  (
+    "a trailing form feed",
+    expectEqual (Ok (Some "src")) (siteRootOf "site-root = \"src\"\u{0c}"),
+  ),
+  (
+    "a spaced header and a comment",
+    expectEqual
+      (Ok (Some "src"))
+      (siteRootOf "[ package ] # c\nsite-root = \"src\" # c"),
+  ),
+  (
+    "a byte order mark",
+    expectEqual (Ok (Some "src")) (siteRootOf "﻿[package]\nsite-root = \"src\""),
+  ),
+  (
+    "an escape is decoded",
+    expectEqual (Ok (Some "a\"b")) (siteRootOf "site-root = \"a\\\"b\""),
+  ),
+  ("none", expectEqual (Ok None) (siteRootOf "[package]\nname = \"x\"")),
+  ("an integer is loud", expectEqual notString (siteRootOf "site-root = 5")),
+  ("a boolean is loud", expectEqual notString (siteRootOf "site-root = true")),
+  (
+    "an unquoted word is a line the reader refuses, no value",
+    expectEqual (Ok None) (siteRootOf "site-root = src"),
+  ),
+  (
+    "the first occurrence decides: a string first",
+    expectEqual (Ok (Some "a")) (siteRootOf "site-root = \"a\"\nsite-root = 5"),
+  ),
+  (
+    "the first occurrence decides: an integer first",
+    expectEqual notString (siteRootOf "site-root = 5\nsite-root = \"a\""),
+  ),
+  (
+    "a dependency named site-root is none",
+    expectEqual (Ok None) (siteRootOf "[dependencies]\nsite-root = \"../x\""),
+  ),
+]
+
+test "lint internal is read in [lint] only, from the boolean true" = expectEach
+  [
+    lintRow "plain" "[lint]\ninternal = true" True,
+    lintRow
+      "a spaced and commented header"
+      "[ lint ] # c\ninternal = true"
+      True,
+    lintRow "a trailing form feed" "[lint]\ninternal = true\u{0c}" True,
+    lintRow
+      "a comment after a form feed"
+      "[lint]\ninternal = true\u{0c}# c"
+      True,
+    lintRow
+      "a form feed before the equals sign"
+      "[lint]\ninternal\u{0c}= true"
+      True,
+    lintRow
+      "a byte order mark before the header"
+      "﻿[lint]\ninternal = true"
+      True,
+    lintRow "another section" "[package]\ninternal = true" False,
+    lintRow "no section" "internal = true" False,
+    lintRow "a string" "[lint]\ninternal = \"true\"" False,
+    lintRow "a line the reader refuses" "[lint]\ninternal = yes" False,
+    lintRow
+      "the first occurrence decides"
+      "[lint]\ninternal = false\ninternal = true"
+      False,
+    lintRow
+      "a key after a multi-line string is not read"
+      "[lint]\nnotes = \"\"\"\ninternal = true\n\"\"\""
+      False,
+  ]
+
+test "foreign libraries are the string keys of [foreign-libraries]" = expectEach
+  [
     (
-      "lineValueIsTrue FF",
-      expectTrue (lineValueIsTrue "internal = true\u{0c}"),
-    ),
-    (
-      "lineValueIsTrue VT",
-      expectTrue (lineValueIsTrue "internal = true\u{0b}"),
-    ),
-    (
-      "scanLintInternal FF",
-      expectTrue
-        (scanLintInternal inLintSection ["[lint]", "internal = true\u{0c}"]),
-    ),
-    (
-      "scanSiteRoot FF",
+      "a comment on the header",
       expectEqual
-        (Some "src")
-        (scanSiteRoot outsideSection ["site-root = \"src\"\u{0c}"]),
+        (Ok [("m", "")])
+        (libsOf "[foreign-libraries] # libm\nm = \"\""),
     ),
     (
-      "scanLintInternal value before an inline comment",
-      expectTrue
-        (scanLintInternal inLintSection ["[lint]", "internal = true\u{0c}# c"]),
+      "a spaced header",
+      expectEqual (Ok [("m", "")]) (libsOf "[ foreign-libraries ]\nm = \"\""),
     ),
     (
-      "scanLintInternal key side",
-      expectTrue
-        (scanLintInternal inLintSection ["[lint]", "internal\u{0c}= true"]),
+      "a byte order mark before the header",
+      expectEqual (Ok [("m", "")]) (libsOf "﻿[foreign-libraries]\nm = \"\""),
+    ),
+    (
+      "a directory is joined to the root",
+      expectEqual
+        (Ok [("m", ""), ("mylib", "r/vendor/lib")])
+        (libsOf "[foreign-libraries]\nm = \"\" # libm\nmylib = \"vendor/lib\""),
+    ),
+    (
+      "an absolute directory is kept",
+      expectEqual
+        (Ok [("m", "/opt/lib")])
+        (libsOf "[foreign-libraries]\nm = \"/opt/lib\""),
+    ),
+    (
+      "a line the reader refuses is no library, the rest are read",
+      expectEqual
+        (Ok [("k", "r/x")])
+        (libsOf "[foreign-libraries]\nbare = # none\nm = vendor\nk = \"x\""),
+    ),
+    (
+      "the section ends at the next header",
+      expectEqual
+        (Ok [("m", "")])
+        (libsOf "[foreign-libraries]\nm = \"\"\n[package]\nn = \"x\""),
+    ),
+    (
+      "a table below it is another section",
+      expectEqual (Ok []) (libsOf "[foreign-libraries.x]\nm = \"\""),
+    ),
+    (
+      "an integer is loud",
+      expectEqual
+        (Err
+          "`m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none")
+        (libsOf "[foreign-libraries]\nm = 5"),
+    ),
+    (
+      "a library after a multi-line string is not read",
+      expectEqual
+        (Ok [])
+        (libsOf "[foreign-libraries]\nn = \"\"\"\nm = \"\"\n\"\"\""),
     ),
   ]
 
@@ -802,12 +974,11 @@ test "a trailing comment on a foreign library value is not part of its directory
     Err e => Fail e "a written manifest" "none"
     Ok _ =>
       expectEqual
-        [
+        (Ok [
           ("m", ""),
           ("mylib", "\{dir}/vendor/lib"),
-          ("bare", ""),
           ("plain", "\{dir}/x"),
-        ]
+        ])
         (readForeignLibs dir))
 
 -- ── the step a fault of a file of another package names ─────────────────────

@@ -11,16 +11,16 @@
 
    `medaka.toml`'s field layout is the COMPILER's business, not the standard
    library's (I-1): a user reading `docs/stdlib/toml.md` should find a general
-   TOML reader, not four functions about a file format they may never write.
-   These accessors live here rather than in `stdlib/toml.mdk`, and must
-   not move back.
+   TOML reader, not a function about a file format they may never write.  The
+   target-profile accessor lives here rather than in `stdlib/toml.mdk`, and
+   must not move back.
 
-   The ruling that put them here is "manifest-schema accessors do not live in
-   a general TOML module", so this file stays correct whichever general module
-   supplies `Toml`/`getString`/`getArray` — `stdlib/toml.mdk` today, parsec
-   if #2240 retires it. -}
+   The ruling that put it here is "manifest-schema accessors do not live in a
+   general TOML module", so this file stays correct whichever general module
+   supplies `Toml` and `parse` — `stdlib/toml.mdk` today, parsec if #2240
+   retires it. -}
 
-import toml.{Toml(..), TomlValue(..), getString, getArray, parse}
+import toml.{Toml(..), TomlValue(..), parse}
 import list as L
 import string.{
   startsWith, lines, trimAscii, contains, drop, indexOf, stripPrefix,
@@ -198,106 +198,57 @@ readManifestAt dir =
   else
     None
 
--- ── accessors over a parsed document ────────────────────────────────────────
+-- ── the target profile ──────────────────────────────────────────────────────
 
-{- | `name` from a parsed `[package]` section, or `None` when it is absent.
+{- | `profile` from the `[target]` section of a manifest's lines, `Ok None`
+   when the manifest states no `[target]` key at all, and `Err` with the reason
+   when it states one but no profile can be read from it.  A target that cannot
+   be read is never treated as no target.  A line the reader refused is no key
+   of the section: the package graph faults it at its line, and this reader
+   adds no message of its own.
 
-   > packageName (okDoc "[package]\nname = \"my-project\"\nversion = \"0.1.0\"")
-   Some "my-project"
-
-   > packageName (okDoc "[package]\nversion = \"0.1.0\"")
-   None -}
-export
-packageName : Toml -> Option String
-packageName doc = getString "package.name" doc
-
-{- | `version` from a parsed `[package]` section, or `None` when it is absent.
-
-   > packageVersion (okDoc "[package]\nname = \"x\"\nversion = \"2.3.4\"")
-   Some "2.3.4"
-
-   > packageVersion (okDoc "[package]\nname = \"x\"")
-   None -}
-export
-packageVersion : Toml -> Option String
-packageVersion doc = getString "package.version" doc
-
-{- | `entry` from a parsed `[package]` section, or `None` when it is absent.
-
-   > packageEntry (okDoc "[package]\nname = \"x\"\nentry = \"src/main.mdk\"")
-   Some "src/main.mdk"
-
-   > packageEntry (okDoc "[package]\nname = \"x\"")
-   None -}
-export
-packageEntry : Toml -> Option String
-packageEntry doc = getString "package.entry" doc
-
-{- | `members` from a parsed `[workspace]` section, or `None` when there is no
-   `[workspace]` section.
-
-   > workspaceMembers (okDoc "[workspace]\nmembers = [\"pkgs/core\", \"pkgs/net\"]")
-   Some ["pkgs/core", "pkgs/net"]
-
-   > workspaceMembers (okDoc "[package]\nname = \"x\"")
-   None -}
-export
-workspaceMembers : Toml -> Option (List String)
-workspaceMembers doc = getArray "workspace.members" doc
-
-{- | `profile` from a parsed `[target]` section, `Ok None` when the manifest
-   states no `[target]` key at all, and `Err` with the reason when it states
-   one but no profile can be read from it.  A target that cannot be read is
-   never treated as no target.
-
-   > targetProfile (okDoc "[target]\nprofile = \"wasmgc/edge\"")
+   > targetProfile (readManifestText "[target]\nprofile = \"wasmgc/edge\"")
    Ok (Some "wasmgc/edge")
 
-   > targetProfile (okDoc "[package]\nname = \"x\"")
+   > targetProfile (readManifestText "[package]\nname = \"x\"")
    Ok None
 
-   > targetProfile (okDoc "[target]\nprofile = 42")
+   > targetProfile (readManifestText "[target]\nprofile = 42")
    Err "`profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`"
 
-   > targetProfile (okDoc "[target]\nprofil = \"wasmgc/node\"")
-   Err "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`" -}
+   > targetProfile (readManifestText "[target]\nprofil = \"wasmgc/node\"")
+   Err "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"
+
+   > targetProfile (readManifestText "[target]\nprofile = 'x'")
+   Ok None -}
 export
-targetProfile : Toml -> Result String (Option String)
-targetProfile (Toml kvs) =
-  match filter (kv => startsWith "target." (fst kv)) kvs
-    [] => Ok None
-    stated => match L.lookup "target.profile" stated
-      Some (TString p) => Ok (Some p)
-      Some _ =>
-        Err
-          "`profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`"
-      None =>
-        Err
-          "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"
+targetProfile : List ManifestLine -> Result String (Option String)
+targetProfile ls = match filter (l => inTarget (keySection l)) ls
+  [] => Ok None
+  stated => match firstKey "target" "profile" stated
+    Some (TString p) => Ok (Some p)
+    Some _ =>
+      Err
+        "`profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`"
+    None =>
+      Err
+        "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"
 
-{- | True if the manifest text has a `[target]` header line.  A manifest the
-   TOML subset reader rejects is only a `[target]` refusal when it states one;
-   otherwise its other readers (`allow-internal`, the loader's scanner) keep
-   their own verdicts on it.
+-- The section of a key line, `""` for any other line.
+keySection : ManifestLine -> String
+keySection (KeyLine _ section _ _ _) = section
+keySection _ = ""
 
-   > statesTargetSection "[package]\nname = \"x\"\n[target]\nprofile = \"a\""
-   True
+-- Whether a section is `[target]` or one of its sub-tables.
+inTarget : String -> Bool
+inTarget section = section == "target" || startsWith "target." section
 
-   > statesTargetSection "[package]\nname = \"x\"\nallow-internal = true-ish"
-   False
-
-   > statesTargetSection "[target.extra]\nk = 1"
-   True -}
+-- The value of the first key [key] under the header [section] among [ls].
 export
-statesTargetSection : String -> Bool
-statesTargetSection text =
-  any (l => startsWith "[target" (trimAscii l)) (lines text)
-
--- Doctest helper: parse a known-good TOML source.  A parse failure here would
--- be a bug in the fixture, not in the accessor under test, so it panics rather
--- than degrading the doctest to a `None` that looks like an absent key.
-okDoc : String -> Toml
-okDoc src = match parse src
-  Ok doc => doc
-  Err e =>
-    panic (stringConcat ["manifest doctest fixture failed to parse: ", e])
+firstKey : String -> String -> List ManifestLine -> Option TomlValue
+firstKey section key ls = go ls
+  where
+    go [] = None
+    go ((KeyLine _ s k v _) :: rest) =
+      if s == section && k == key then Some v else go rest
+    go (_ :: rest) = go rest

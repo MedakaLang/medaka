@@ -775,7 +775,6 @@ beforeComment t = match stringIndexOf "#" t
 -- A dependency value: the text of a quoted string up to its closing quote, or
 -- an unquoted value up to a comment.  Any `key = value` line of a manifest is
 -- read this way, so a `#` after the closing quote is a comment, not part of it.
-export
 depValue : String -> String
 depValue t =
   let raw = rawValAfterEq t
@@ -787,7 +786,6 @@ depValue t =
     Str.trimAscii (beforeComment raw)
 
 -- Surrounding ASCII double quotes stripped from a trimmed value, if present.
-export
 unquote : String -> String
 unquote s =
   let n = stringLength s
@@ -797,20 +795,12 @@ unquote s =
     s
 
 -- The trimmed text before the first `=`; "" if there is no `=`.
-export
 keyBeforeEq : String -> String
 keyBeforeEq line = match stringIndexOf "=" line
   Some i => Str.trimAscii (stringSlice 0 i line)
   None => ""
 
--- The trimmed and unquoted text after the first `=`; "" if there is no `=`.
-export
-valAfterEq : String -> String
-valAfterEq line = unquote (rawValAfterEq line)
-
--- The trimmed but still quoted text after the first `=`.  A scanner that reads
--- a boolean needs this form, so that a quoted string cannot pass for one.
-export
+-- The trimmed but still quoted text after the first `=`; "" if there is no `=`.
 rawValAfterEq : String -> String
 rawValAfterEq line = match stringIndexOf "=" line
   Some i => Str.trimAscii (stringSlice (i + 1) (stringLength line) line)
