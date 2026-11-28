@@ -7,7 +7,15 @@
 -- classes of its decision table, section 3.
 
 import test.{expectEach, expectEqual}
-import frontend.ast.{Decl(..), Loc(..), Ns(..)}
+import list.{take}
+import frontend.ast.{
+  Decl(..),
+  Ident,
+  Loc(..),
+  Ns(..),
+  TyConOrigin(..),
+  mkIdent,
+}
 import frontend.desugar.{desugar}
 import frontend.name_scope.{
   ImportedSurface(..),
@@ -15,11 +23,11 @@ import frontend.name_scope.{
   NameCollision(..),
   NameRung(..),
   NameScope,
-  NameTarget(..),
   bareBinding,
   bindingImporters,
   importedSurfaces,
   nameScopeOf,
+  namespaceBinding,
   nameScopeWith,
   ownCollisions,
   preludeNamesOf,
@@ -39,6 +47,21 @@ import support.ordmap.{OrdMap, omEmpty, omInsert}
 
 declsOf : String -> List Decl
 declsOf src = desugar (parseLocated src)
+
+-- The key the module under test is scoped as.
+mainKey : String
+mainKey = "main"
+
+-- The identity of the declaration [n] of the module keyed [m], as a value or as
+-- an interface method.
+valueId : String -> String -> Ident
+valueId = declId NsValue
+
+methodId : String -> String -> Ident
+methodId = declId NsMethod
+
+declId : Ns -> String -> String -> Ident
+declId ns m n = optionOrPanic "empty module key" (mkIdent ns (OriginModule m) n)
 
 preludeSrc : String
 preludeSrc =
@@ -77,7 +100,7 @@ surfacesOf known prog = flatMap (importedSurfaces surfaceOfModule) prog
 scopeOf : List (String, String) -> String -> NameScope
 scopeOf mods src =
   let prog = declsOf src
-  nameScopeOf prog (surfacesOf (knownOf mods) prog) prelude
+  nameScopeOf mainKey prog (surfacesOf (knownOf mods) prog) prelude
 
 -- A collision as (name, rungs, line of its span).
 collisionRows : NameScope -> List (String, (NameRung, NameRung), Int)
@@ -127,25 +150,25 @@ main = baz
     (
       "own",
       expectEqual
-        (Some (Bound RungOwn (TargetValue "" "baz")))
+        (Some (Bound RungOwn (valueId mainKey "baz")))
         (bareBinding scope "baz"),
     ),
     (
       "explicit",
       expectEqual
-        (Some (Bound RungExplicit (TargetValue "a" "foo")))
+        (Some (Bound RungExplicit (valueId "a" "foo")))
         (bareBinding scope "foo"),
     ),
     (
       "wildcard",
       expectEqual
-        (Some (Bound RungWild (TargetValue "b" "bar")))
+        (Some (Bound RungWild (valueId "b" "bar")))
         (bareBinding scope "bar"),
     ),
     (
       "prelude",
       expectEqual
-        (Some (Bound RungPrelude (TargetMethod "core" "length")))
+        (Some (Bound RungPrelude (methodId "core" "length")))
         (bareBinding scope "length"),
     ),
     ("unbound", expectEqual None (bareBinding scope "nothing")),
@@ -178,7 +201,7 @@ main = 0
     (
       "import m.* binds the method",
       expectEqual
-        (Some (Bound RungWild (TargetMethod "m" "sz")))
+        (Some (Bound RungWild (methodId "m" "sz")))
         (bareBinding (scopeOf [("m", sizedIfc)] """
 import m.*
 main = 0
@@ -209,18 +232,17 @@ main = 0
     (
       "two wildcards",
       expectEqual
-        (Some
-          (Ambiguous RungWild [TargetValue "a" "foo", TargetValue "b" "foo"]))
+        (Some (Ambiguous RungWild [valueId "a" "foo", valueId "b" "foo"]))
         (bareBinding two "foo"),
     ),
     (
       "importers in import order",
-      expectEqual ["a", "b"] (bindingImporters two "foo"),
+      expectEqual ["a", "b"] (bindingImporters two NsValue "foo"),
     ),
     (
       "one declaration, two paths",
       expectEqual
-        (Some (Bound RungWild (TargetValue "a" "foo")))
+        (Some (Bound RungWild (valueId "a" "foo")))
         (bareBinding one "foo"),
     ),
     (
@@ -228,8 +250,8 @@ main = 0
       expectEqual
         (Some
           (Ambiguous RungExplicit [
-            TargetValue "a" "foo",
-            TargetValue "b" "foo",
+            valueId "a" "foo",
+            valueId "b" "foo",
           ]))
         (bareBinding explicitTwo "foo"),
     ),
@@ -255,7 +277,7 @@ main = foo
     (
       "explicit answer",
       expectEqual
-        (Some (Bound RungOwn (TargetValue "" "foo")))
+        (Some (Bound RungOwn (valueId mainKey "foo")))
         (bareBinding explicit "foo"),
     ),
     (
@@ -265,13 +287,13 @@ main = foo
     (
       "wildcard answer",
       expectEqual
-        (Some (Bound RungOwn (TargetValue "" "foo")))
+        (Some (Bound RungOwn (valueId mainKey "foo")))
         (bareBinding wild "foo"),
     ),
     ("wildcard is silent", expectEqual [] (collisionRows wild)),
     (
       "the importer is not reported for an own answer",
-      expectEqual [] (bindingImporters explicit "foo"),
+      expectEqual [] (bindingImporters explicit NsValue "foo"),
     ),
   ]
 
@@ -289,13 +311,13 @@ main = 0
     (
       "method",
       expectEqual
-        (Some (Bound RungExplicit (TargetMethod "m" "sz")))
+        (Some (Bound RungExplicit (methodId "m" "sz")))
         (bareBinding scope "sz"),
     ),
     (
       "value",
       expectEqual
-        (Some (Bound RungExplicit (TargetValue "m" "helper")))
+        (Some (Bound RungExplicit (valueId "m" "helper")))
         (bareBinding scope "helper"),
     ),
   ]
@@ -317,7 +339,7 @@ foo = 2
     (
       "answer",
       expectEqual
-        (Some (Bound RungOwn (TargetValue "" "foo")))
+        (Some (Bound RungOwn (valueId mainKey "foo")))
         (bareBinding scope "foo"),
     ),
   ]
@@ -344,12 +366,57 @@ size n = n
       expectEqual
         (Some
           (Ambiguous RungOwn [
-            TargetMethod "" "size",
-            TargetValue "" "size",
+            methodId mainKey "size",
+            valueId mainKey "size",
           ]))
         (bareBinding scope "size"),
     ),
   ]
+
+test "N2: a module's own declarations are identities under the key the scope is told" =
+  let src = """
+interface Sized a where
+  size : a -> Int
+baz = 0
+main = baz
+"""
+  let prog = declsOf src
+  let under key = nameScopeOf key prog [] prelude
+  let scoped = under "lib.shapes"
+  expectEach [
+    (
+      "own value",
+      expectEqual
+        (Some (Bound RungOwn (valueId "lib.shapes" "baz")))
+        (bareBinding scoped "baz"),
+    ),
+    (
+      "own method",
+      expectEqual
+        (Some (Bound RungOwn (methodId "lib.shapes" "size")))
+        (bareBinding scoped "size"),
+    ),
+    (
+      "another key names another declaration",
+      expectEqual
+        (Some (Bound RungOwn (valueId "/a/shapes.mdk" "baz")))
+        (bareBinding (under "/a/shapes.mdk") "baz"),
+    ),
+  ]
+
+-- No identity carries the empty module key, so a row a surface says that key
+-- declares denotes no declaration, in the value ladder or in any namespace.
+test "a surface row declared under the empty module key binds nothing" =
+  let known = knownOf [("", spacesA ++ valueA)]
+  let prog = declsOf """
+import a.*
+main = 0
+"""
+  let surfaces = flatMap (importedSurfaces (_ => findExports "" known)) prog
+  let scope = nameScopeOf mainKey prog surfaces prelude
+  expectEqual
+    [None, None, None, None, None]
+    (bareBinding scope "foo" :: spaceAnswers scope)
 
 test "C8: an explicit import beats a wildcard of a different declaration, in either order" =
   let mods = [("a", valueA), ("b", valueB)]
@@ -367,13 +434,13 @@ main = 0
     (
       "explicit first",
       expectEqual
-        (Some (Bound RungExplicit (TargetValue "a" "foo")))
+        (Some (Bound RungExplicit (valueId "a" "foo")))
         (bareBinding first "foo"),
     ),
     (
       "wildcard first",
       expectEqual
-        (Some (Bound RungExplicit (TargetValue "a" "foo")))
+        (Some (Bound RungExplicit (valueId "a" "foo")))
         (bareBinding second "foo"),
     ),
     (
@@ -414,14 +481,14 @@ main = 0
       expectEqual
         (Some
           (Ambiguous RungExplicit [
-            TargetMethod "lib.pa" "mth",
-            TargetMethod "lib.pb" "mth",
+            methodId "lib.pa" "mth",
+            methodId "lib.pb" "mth",
           ]))
         (bareBinding scope "mth"),
     ),
     (
       "importers",
-      expectEqual ["lib.hub", "lib.hub"] (bindingImporters scope "mth"),
+      expectEqual ["lib.hub", "lib.hub"] (bindingImporters scope NsValue "mth"),
     ),
   ]
 
@@ -448,13 +515,13 @@ main = 0
     (
       "with its interface",
       expectEqual
-        (Some (Bound RungWild (TargetMethod "core" "filterMap")))
+        (Some (Bound RungWild (methodId "core" "filterMap")))
         (bareBinding withIface "filterMap"),
     ),
     (
       "without its interface",
       expectEqual
-        (Some (Bound RungWild (TargetMethod "core" "filterMap")))
+        (Some (Bound RungWild (methodId "core" "filterMap")))
         (bareBinding bare "filterMap"),
     ),
   ]
@@ -473,7 +540,7 @@ export import hub.{sz}
     (
       "member list, one hop",
       expectEqual
-        (Some (Bound RungExplicit (TargetMethod "m" "sz")))
+        (Some (Bound RungExplicit (methodId "m" "sz")))
         (bareBinding (scopeOf mods """
 import hub.{sz}
 main = 0
@@ -482,7 +549,7 @@ main = 0
     (
       "wildcard, one hop",
       expectEqual
-        (Some (Bound RungWild (TargetMethod "m" "sz")))
+        (Some (Bound RungWild (methodId "m" "sz")))
         (bareBinding (scopeOf mods """
 import hub.*
 main = 0
@@ -491,7 +558,7 @@ main = 0
     (
       "member list, two hops",
       expectEqual
-        (Some (Bound RungExplicit (TargetMethod "m" "sz")))
+        (Some (Bound RungExplicit (methodId "m" "sz")))
         (bareBinding (scopeOf mods """
 import hub2.{sz}
 main = 0
@@ -500,9 +567,10 @@ main = 0
   ]
 
 test "retained scopes keep their own prelude methods and values" =
-  let original = nameScopeOf [] [] prelude
+  let original = nameScopeOf mainKey [] [] prelude
   let other =
     nameScopeOf
+      mainKey
       []
       []
       (coreExports
@@ -517,25 +585,25 @@ otherValue = 1
     (
       "original method",
       expectEqual
-        (Some (Bound RungPrelude (TargetMethod "core" "length")))
+        (Some (Bound RungPrelude (methodId "core" "length")))
         (bareBinding original "length"),
     ),
     (
       "other value of the method's name",
       expectEqual
-        (Some (Bound RungPrelude (TargetValue "core" "length")))
+        (Some (Bound RungPrelude (valueId "core" "length")))
         (bareBinding other "length"),
     ),
     (
       "original method again",
       expectEqual
-        (Some (Bound RungPrelude (TargetMethod "core" "length")))
+        (Some (Bound RungPrelude (methodId "core" "length")))
         (bareBinding original "length"),
     ),
     (
       "original value",
       expectEqual
-        (Some (Bound RungPrelude (TargetValue "core" "optionOr")))
+        (Some (Bound RungPrelude (valueId "core" "optionOr")))
         (bareBinding original "optionOr"),
     ),
     (
@@ -549,14 +617,14 @@ otherValue = 1
   ]
 
 test "the first prelude origin answers even when later origins differ" =
-  let first = nameScopeOf [] [] { prelude |
+  let first = nameScopeOf mainKey [] [] { prelude |
     expValueOrigins = [
       ("alias", valueRow "core" "optionOr"),
       ("alias", valueRow "other" "value"),
       ("alias", valueRow "core" "optionOr"),
     ],
   }
-  let second = nameScopeOf [] [] { prelude |
+  let second = nameScopeOf mainKey [] [] { prelude |
     expValueOrigins = [
       ("alias", valueRow "other" "value"),
       ("alias", valueRow "core" "optionOr"),
@@ -566,13 +634,13 @@ test "the first prelude origin answers even when later origins differ" =
     (
       "core first",
       expectEqual
-        (Some (Bound RungPrelude (TargetValue "core" "optionOr")))
+        (Some (Bound RungPrelude (valueId "core" "optionOr")))
         (bareBinding first "alias"),
     ),
     (
       "other first",
       expectEqual
-        (Some (Bound RungPrelude (TargetValue "other" "value")))
+        (Some (Bound RungPrelude (valueId "other" "value")))
         (bareBinding second "alias"),
     ),
   ]
@@ -599,15 +667,15 @@ test "ownCollisions is the own-rung collisions of a scope with no imports" =
     ("one own clash", expectEqual 1 (length own)),
     (
       "as the full scope reports it",
-      expectEqual (collisionRows (nameScopeOf prog [] prelude)) own,
+      expectEqual (collisionRows (nameScopeOf mainKey prog [] prelude)) own,
     ),
   ]
 
 test "a scope against prebuilt prelude tables is the scope nameScopeOf builds" =
   let prog = declsOf clashSrc
   let surfaces = surfacesOf (knownOf [("a", valueA)]) prog
-  let direct = nameScopeOf prog surfaces prelude
-  let shared = nameScopeWith (preludeNamesOf prelude) prog surfaces
+  let direct = nameScopeOf mainKey prog surfaces prelude
+  let shared = nameScopeWith mainKey (preludeNamesOf prelude) prog surfaces
   expectEach [
     ("collisions", expectEqual (collisionRows direct) (collisionRows shared)),
     (
@@ -667,25 +735,25 @@ main = 0
       expectEqual
         (Some
           (Ambiguous RungQualified [
-            TargetValue "a" "foo",
-            TargetValue "b" "foo",
+            valueId "a" "foo",
+            valueId "b" "foo",
           ]))
         (qualifiedBinding two "A.foo"),
     ),
     (
       "importers of a dotted spelling",
-      expectEqual ["a", "b"] (bindingImporters two "A.foo"),
+      expectEqual ["a", "b"] (bindingImporters two NsValue "A.foo"),
     ),
     (
       "a name one surface binds",
       expectEqual
-        (Some (Bound RungQualified (TargetValue "b" "bar")))
+        (Some (Bound RungQualified (valueId "b" "bar")))
         (qualifiedBinding two "A.bar"),
     ),
     (
       "two surfaces, one declaration by two paths",
       expectEqual
-        (Some (Bound RungQualified (TargetValue "a" "foo")))
+        (Some (Bound RungQualified (valueId "a" "foo")))
         (qualifiedBinding samePaths "A.foo"),
     ),
     (
@@ -693,14 +761,14 @@ main = 0
       expectEqual
         (Some
           (Ambiguous RungQualified [
-            TargetValue "a" "foo",
-            TargetValue "b" "foo",
+            valueId "a" "foo",
+            valueId "b" "foo",
           ]))
         (qualifiedBinding three "A.foo"),
     ),
     (
       "importers of a dotted spelling: every import that binds it, one carrying a declaration another brought first",
-      expectEqual ["a", "ra", "b"] (bindingImporters three "A.foo"),
+      expectEqual ["a", "ra", "b"] (bindingImporters three NsValue "A.foo"),
     ),
     (
       "a name no surface binds",
@@ -728,7 +796,7 @@ main = 0
     (
       "a method module",
       expectEqual
-        (Some (Bound RungQualified (TargetMethod "m" "sz")))
+        (Some (Bound RungQualified (methodId "m" "sz")))
         (qualifiedBinding method "A.sz"),
     ),
     (
@@ -736,14 +804,14 @@ main = 0
       expectEqual
         (Some
           (Ambiguous RungQualified [
-            TargetValue "vsz" "sz",
-            TargetMethod "m" "sz",
+            valueId "vsz" "sz",
+            methodId "m" "sz",
           ]))
         (qualifiedBinding carried "H.sz"),
     ),
     (
       "both through the hub, one import",
-      expectEqual ["hub"] (bindingImporters carried "H.sz"),
+      expectEqual ["hub"] (bindingImporters carried NsValue "H.sz"),
     ),
   ]
 
@@ -760,7 +828,7 @@ import own as H
 main = 0
 """
   expectEqual
-    (Some (Bound RungQualified (TargetValue "own" "sz")))
+    (Some (Bound RungQualified (valueId "own" "sz")))
     (qualifiedBinding scope "H.sz")
 
 test "L8, L10(b): `import core as C` answers from the prelude's surface" =
@@ -772,13 +840,284 @@ main = 0
     (
       "a value",
       expectEqual
-        (Some (Bound RungQualified (TargetValue "core" "optionOr")))
+        (Some (Bound RungQualified (valueId "core" "optionOr")))
         (qualifiedBinding scope "C.optionOr"),
     ),
     (
       "a method",
       expectEqual
-        (Some (Bound RungQualified (TargetMethod "core" "filter")))
+        (Some (Bound RungQualified (methodId "core" "filter")))
         (qualifiedBinding scope "C.filter"),
     ),
   ]
+
+-- ── the constructor, type, interface and effect-label ladder ────────────────
+-- Expected answers are the namespace ladder: `importRung` states the import
+-- rungs and the label rule (every unaliased import is one rung, every import
+-- of a module installs its labels); the module's own declaration answering over
+-- every import without a collision, and the prelude being no rung, are the
+-- scope's own.
+
+-- One spelling of each of the four namespaces, declared differently by `a`
+-- and by `b`; `resolve_test.mdk`'s `spaceModules` declares the same two.
+spacesA : String
+spacesA =
+  """
+public export data T = Node Int
+export interface I x where
+  im : x -> Int
+export effect E
+"""
+
+spacesB : String
+spacesB =
+  """
+public export data T = Node String
+export interface I x where
+  jm : x -> Int
+export effect E
+"""
+
+-- The binding of each of the four spellings, in namespace order.
+spaceAnswers : NameScope -> List (Option NameBinding)
+spaceAnswers scope = [
+  namespaceBinding scope NsCtor "Node",
+  namespaceBinding scope NsType "T",
+  namespaceBinding scope NsIface "I",
+  namespaceBinding scope NsEffect "E",
+]
+
+-- Every one of the four spellings bound as [binding] makes of its namespace's
+-- identities in [mods].
+eachSpace : (List Ident -> NameBinding) ->
+  List String ->
+  List (Option NameBinding)
+eachSpace binding mods =
+  map
+    ((ns, n) => Some (binding (map (m => declId ns m n) mods)))
+    [(NsCtor, "Node"), (NsType, "T"), (NsIface, "I"), (NsEffect, "E")]
+
+boundIn : NameRung -> List Ident -> NameBinding
+boundIn rung [i] = Bound rung i
+boundIn rung ids = Ambiguous rung ids
+
+test "an explicit and a wildcard import bind the four namespaces at one rung" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB)]
+      """
+import a.{T(..), I, E}
+import b.*
+main = 0
+"""
+  expectEach [
+    (
+      "ambiguous in each namespace",
+      expectEqual
+        (eachSpace (Ambiguous RungImport) ["a", "b"])
+        (spaceAnswers scope),
+    ),
+    (
+      "brought by the importing modules, in import order",
+      expectEqual ["a", "b"] (bindingImporters scope NsCtor "Node"),
+    ),
+  ]
+
+test "one declaration reached by two paths is one binding in every namespace" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("hub", "export import a.*\n")]
+      """
+import a.*
+import hub.*
+main = 0
+"""
+  expectEqual (eachSpace (boundIn RungImport) ["a"]) (spaceAnswers scope)
+
+test "an own declaration answers over every import, with no collision" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB)]
+      """
+import a.{T(..), I, E}
+import b.*
+data T = Node Bool
+interface I x where
+  km : x -> Int
+effect E
+main = 0
+"""
+  expectEach [
+    (
+      "own in each namespace",
+      expectEqual (eachSpace (boundIn RungOwn) [mainKey]) (spaceAnswers scope),
+    ),
+    ("no collision", expectEqual [] (collisionRows scope)),
+    (
+      "brought by no import",
+      expectEqual [] (bindingImporters scope NsCtor "Node"),
+    ),
+  ]
+
+test "a label declared twice by the module is one declaration, with no collision" =
+  let scope = scopeOf [] """
+effect E
+effect E
+main = 0
+"""
+  expectEach [
+    (
+      "own",
+      expectEqual
+        (Some (Bound RungOwn (declId NsEffect mainKey "E")))
+        (namespaceBinding scope NsEffect "E"),
+    ),
+    ("no collision", expectEqual [] (collisionRows scope)),
+  ]
+
+test "the prelude is no rung of the four namespaces" =
+  let foldable = """
+export interface Foldable t where
+  len : t -> Int
+"""
+  expectEach [
+    (
+      "a prelude interface alone",
+      expectEqual
+        None
+        (namespaceBinding (scopeOf [] "main = 0\n") NsIface "Foldable"),
+    ),
+    (
+      "an import beside the prelude, `import core.*` written",
+      expectEqual
+        (Some (Bound RungImport (declId NsIface "m" "Foldable")))
+        (namespaceBinding
+          (scopeOf [("m", foldable)] """
+import core.*
+import m.*
+main = 0
+""")
+          NsIface
+          "Foldable"),
+    ),
+  ]
+
+test "a bare import binds no constructor, type or interface and installs its labels" =
+  let scope =
+    scopeOf [("a", spacesA), ("b", spacesB)] """
+import a
+import b
+main = 0
+"""
+  expectEach [
+    (
+      "the three name namespaces",
+      expectEqual [None, None, None] (take 3 (spaceAnswers scope)),
+    ),
+    (
+      "the labels",
+      expectEqual
+        (Some
+          (Ambiguous RungImport [
+            declId NsEffect "a" "E",
+            declId NsEffect "b" "E",
+          ]))
+        (namespaceBinding scope NsEffect "E"),
+    ),
+  ]
+
+test "a label is brought by its declaring module, a constructor by its importing one" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB), ("hub", "export import a.*\n")]
+      """
+import hub.*
+import b.*
+main = 0
+"""
+  expectEach [
+    ("label", expectEqual ["a", "b"] (bindingImporters scope NsEffect "E")),
+    (
+      "constructor",
+      expectEqual ["hub", "b"] (bindingImporters scope NsCtor "Node"),
+    ),
+  ]
+
+test "two declarations one hub re-exports are each brought by their declaring module" =
+  let scope =
+    scopeOf
+      [
+        ("p", "public export data T = Node Int\n"),
+        ("g", "public export data U = Node String\n"),
+        ("hub", """export import p.*
+export import g.*
+"""),
+      ]
+      """
+import hub.*
+main = 0
+"""
+  expectEach [
+    (
+      "ambiguous",
+      expectEqual
+        (Some
+          (Ambiguous RungImport [
+            declId NsCtor "p" "Node",
+            declId NsCtor "g" "Node",
+          ]))
+        (namespaceBinding scope NsCtor "Node"),
+    ),
+    (
+      "declaring modules",
+      expectEqual ["p", "g"] (bindingImporters scope NsCtor "Node"),
+    ),
+  ]
+
+test "L10: a module alias binds dotted constructor spellings and installs bare labels" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB)]
+      """
+import a as A
+import b as A
+main = 0
+"""
+  expectEach [
+    (
+      "dotted",
+      expectEqual
+        (Some
+          (Ambiguous RungQualified [
+            declId NsCtor "a" "Node",
+            declId NsCtor "b" "Node",
+          ]))
+        (namespaceBinding scope NsCtor "A.Node"),
+    ),
+    (
+      "no bare constructor",
+      expectEqual None (namespaceBinding scope NsCtor "Node"),
+    ),
+    (
+      "bare labels",
+      expectEqual
+        (Some
+          (Ambiguous RungImport [
+            declId NsEffect "a" "E",
+            declId NsEffect "b" "E",
+          ]))
+        (namespaceBinding scope NsEffect "E"),
+    ),
+  ]
+
+test "an attributed import binds no constructor, type, interface or label" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB)]
+      """
+import a.*
+@inline
+import b.*
+main = 0
+"""
+  expectEqual (eachSpace (boundIn RungImport) ["a"]) (spaceAnswers scope)

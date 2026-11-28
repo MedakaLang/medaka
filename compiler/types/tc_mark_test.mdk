@@ -546,3 +546,16 @@ import h as A
   expectEqual
     (AliasKeyAmbiguous methods ["h"])
     (aliasKeyFrom (unitScopesOf [] units) "user" "A.mth")
+
+test "L2: an alias key the module declares as an interface method is that method's identity" =
+  let units = [("own", parse """
+interface Loc a where
+  loc : a -> String
+""")]
+  let method =
+    optionOrPanic
+      "empty module key"
+      (mkIdent NsMethod (OriginModule "own") "loc")
+  expectEqual
+    (AliasKeyMethod method)
+    (aliasKeyFrom (unitScopesOf [] units) "own" "loc")

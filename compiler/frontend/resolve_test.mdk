@@ -1322,6 +1322,164 @@ test "the graph producer reports what resolveModulesToLines and each module fixt
         expectEach (map producerAgrees rows),
       ]
 
+-- The errors a graph of (id, source) modules resolves to, as s-expressions.
+graphSexps : List (String, String) -> List String
+graphSexps mods =
+  resolvedErrors
+      (resolveGraph
+        (openWalk [] [])
+        (map ((mid, src) => (mid, desugar (parse src))) mods))
+    |> map resErrorSexp
+
+-- One spelling of each of the four scope-answered namespaces beside values,
+-- declared differently by `a` and by `b`: the modules `name_scope_test.mdk`'s
+-- `spacesA` and `spacesB` declare, kept equal by hand because a test module
+-- imported by another loses its sibling view, so neither can import the other.
+spaceModules : List (String, String)
+spaceModules = [
+  (
+    "a",
+    """public export data T = Node Int
+export interface I x where
+  im : x -> Int
+export effect E
+""",
+  ),
+  (
+    "b",
+    """public export data T = Node String
+export interface I x where
+  jm : x -> Int
+export effect E
+""",
+  ),
+]
+
+-- Expected verdicts are the namespace ladder: `name_scope.importRung` states
+-- the import rungs (an explicit and a wildcard import are one rung) and that a
+-- bare import installs labels; that an own declaration answers silently, and
+-- that a label is reported by its declaring module, are the scope's own.
+test "a constructor, type, interface or label occurrence is decided by its namespace's ladder" =
+  let main src = graphSexps (spaceModules ++ [("main", src)])
+  expectEach [
+    (
+      "constructor and its type, explicit beside wildcard",
+      expectEqual
+        [
+          "(AmbiguousType \"T\" \"a\" \"b\")",
+          "(AmbiguousConstructor \"Node\" \"a\" \"b\")",
+        ]
+        (main """import a.{T(..)}
+import b.*
+
+f : T -> Int
+f (Node n) = n
+"""),
+    ),
+    (
+      "type, explicit beside wildcard",
+      expectEqual
+        ["(AmbiguousType \"T\" \"a\" \"b\")"]
+        (main """import a.{T}
+import b.*
+
+g : T -> Int
+g _ = 0
+"""),
+    ),
+    (
+      "interface, explicit beside wildcard",
+      expectEqual
+        ["(AmbiguousInterface \"I\" \"a\" \"b\")"]
+        (main """import a.{I}
+import b.*
+
+h : I x => x -> Int
+h _ = 0
+"""),
+    ),
+    (
+      "label, explicit beside wildcard",
+      expectEqual
+        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        (main """import a.{E}
+import b.*
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "label, two bare imports",
+      expectEqual
+        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        (main """import a
+import b
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "own constructor and type over both imports",
+      expectEqual
+        []
+        (main
+          """import a.{T(..)}
+import b.*
+
+data T = Node Int
+
+f : T -> Int
+f (Node n) = n
+"""),
+    ),
+    (
+      "own label over both imports",
+      expectEqual
+        []
+        (main
+          """import a.{E}
+import b.*
+
+effect E
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "a label declared twice by the module",
+      expectEqual
+        []
+        (main """effect E
+effect E
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "a label through a hub is reported by its declaring module",
+      expectEqual
+        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        (graphSexps
+          (spaceModules
+            ++ [
+              ("hub", "export import a.*\n"),
+              (
+                "main",
+                """import hub.*
+import b.*
+
+k : Int -> <E> Int
+k x = x
+""",
+              ),
+            ])),
+    ),
+  ]
+
 -- Three modules: `b` imports `a` and names an unbound value; `c` stands alone.
 restrictionGraph : List (String, List Decl)
 restrictionGraph = [

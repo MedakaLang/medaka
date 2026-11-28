@@ -523,7 +523,7 @@ pin drained on 2026-08-26.
 exists one stage earlier and is thrown away. `resolve.mdk` maintains a **constructor
 namespace distinct from the value namespace** — `ctorNames` (`:1294-1299`) folded into
 `ctorsM` (`:1420`, `:2442`), with cross-module constructor ambiguity already a first-class
-diagnostic (`isCtorAmbiguous:653`, `AmbiguousConstructor`, `ppResError:1914`). What
+diagnostic (`AmbiguousConstructor`, answered by `namespaceBinding` in `name_scope.mdk`, rendered by `ppResError`). What
 reaches `isCtorAppSpine` is a bare `EVar name`, or an `EVarId name id` whose `id` is a
 **binding** id stamped by `stampExpr` (`resolve.mdk:2940-2943`) for obligation keying —
 not a namespace tag. A-1 (#1110) is precisely "resolve-acquired qualified identity …
