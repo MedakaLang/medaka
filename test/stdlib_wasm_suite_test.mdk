@@ -236,8 +236,8 @@ roster = [
   ("u64", Runs 33),
   ("u8", Runs 30),
   ("validation", Runs 20),
-  ("vector", Runs 32),
-  ("vector_test", Runs 10),
+  ("vector", Runs 34),
+  ("vector_test", Runs 25),
 ]
 
 rosterNames : List String
