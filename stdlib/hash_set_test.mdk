@@ -1,11 +1,18 @@
--- Tests for the `Foldable` `foldUntil` in `stdlib/hash_set.mdk`.
+-- Tests for `stdlib/hash_set.mdk`: the `Foldable` `foldUntil`, and the
+-- operations that combine whole sets.
 --
--- The order a set visits its elements in is unspecified, so each row compares
--- against `toList` of the same set rather than against a fixed list.
+-- The order a set visits its elements in is unspecified, so the `foldUntil`
+-- rows compare against `toList` of the same set, and the other rows read a
+-- set through `sortedElems`, which orders the elements.
+-- The last rows run each new operation on 12,000 entries, the size the module
+-- promises to handle under `medaka run`.
 
 import hash_set as HS
+import list.{sort}
+import set as S
 import test.{
-  expectAtMost, expectEach, expectEqual, expectFalse, expectTrue, fail
+  Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectFalse,
+  expectTrue, fail
 }
 
 -- The most the allocation of a hit may grow by when the container grows from 10 to
@@ -76,3 +83,143 @@ test "any on a HashSet of 10,000 elements that misses returns False" =
 
 test "foldUntil on an empty HashSet is the seed" =
   expectEqual 7 (foldUntil (_ x => Break x) 7 (HS.fromList ([] : List Int)))
+
+-- # Reading a set
+
+sortedElems : HS.HashSet Int -> List Int
+sortedElems s = sort (toList s)
+
+firstSet : Unit -> HS.HashSet Int
+firstSet _ = HS.fromList [1, 2, 3]
+
+secondSet : Unit -> HS.HashSet Int
+secondSet _ = HS.fromList [2, 3, 4]
+
+-- Changes a set in all three ways: an addition and two deletions.
+scribble : HS.HashSet Int -> Unit
+scribble s =
+  HS.insertInPlace 100 s
+  HS.deleteInPlace 2 s
+  HS.deleteInPlace 1 s
+
+-- # Singleton
+
+test "singleton holds one element" =
+  expectEqual [4] (sortedElems (HS.singleton 4))
+
+test "two singletons of the same element share nothing" =
+  let a = HS.singleton 4
+  let b = HS.singleton 4
+  scribble a
+  expectEqual [4] (sortedElems b)
+
+-- # Set algebra
+
+test "union holds the elements of both sets" =
+  expectEqual [1, 2, 3, 4] (sortedElems (HS.union (firstSet ()) (secondSet ())))
+
+test "intersection holds the elements in both sets" =
+  expectEqual
+    [2, 3]
+    (sortedElems (HS.intersection (firstSet ()) (secondSet ())))
+
+test "difference holds the elements of the first set absent from the second" =
+  expectEqual [1] (sortedElems (HS.difference (firstSet ()) (secondSet ())))
+
+test "isSubsetOf is whether every element of the first set is in the second" = expectAll
+  [
+    expectTrue (HS.isSubsetOf (HS.fromList [2, 3]) (firstSet ())),
+    expectTrue (HS.isSubsetOf (firstSet ()) (firstSet ())),
+    expectTrue (HS.isSubsetOf (HS.fromList []) (firstSet ())),
+    expectFalse (HS.isSubsetOf (firstSet ()) (secondSet ())),
+    expectFalse (HS.isSubsetOf (firstSet ()) (HS.fromList [1, 2])),
+  ]
+
+-- Mutating either argument leaves the result alone, and mutating the result
+-- leaves both arguments alone.
+expectFreshBinary : (HS.HashSet Int -> HS.HashSet Int -> HS.HashSet Int) ->
+  Expectation
+expectFreshBinary op =
+  let a = firstSet ()
+  let b = secondSet ()
+  let r = op a b
+  let before = sortedElems r
+  scribble a
+  scribble b
+  let a2 = firstSet ()
+  let b2 = secondSet ()
+  let r2 = op a2 b2
+  scribble r2
+  expectAll [
+    expectEqual before (sortedElems r),
+    expectEqual (sortedElems (firstSet ())) (sortedElems a2),
+    expectEqual (sortedElems (secondSet ())) (sortedElems b2),
+  ]
+
+test "union shares no mutable cell with either argument" =
+  expectFreshBinary HS.union
+
+test "intersection shares no mutable cell with either argument" =
+  expectFreshBinary HS.intersection
+
+test "difference shares no mutable cell with either argument" =
+  expectFreshBinary HS.difference
+
+prop "union agrees with set.union" (xs : List Int) (ys : List Int) =
+  sortedElems (HS.union (HS.fromList xs) (HS.fromList ys))
+    == toList (S.union (S.fromList xs) (S.fromList ys))
+
+prop "intersection agrees with set.intersection" (xs : List Int) (ys : List Int) =
+  sortedElems (HS.intersection (HS.fromList xs) (HS.fromList ys))
+    == toList (S.intersection (S.fromList xs) (S.fromList ys))
+
+prop "difference agrees with set.difference" (xs : List Int) (ys : List Int) =
+  sortedElems (HS.difference (HS.fromList xs) (HS.fromList ys))
+    == toList (S.difference (S.fromList xs) (S.fromList ys))
+
+prop "isSubsetOf agrees with set.isSubsetOf" (xs : List Int) (ys : List Int) =
+  HS.isSubsetOf (HS.fromList xs) (HS.fromList ys)
+    == S.isSubsetOf (S.fromList xs) (S.fromList ys)
+
+prop "a union has each of its arguments as a subset" (xs : List Int) (ys : List Int) =
+  let a = HS.fromList xs
+  let b = HS.fromList ys
+  let u = HS.union a b
+  HS.isSubsetOf a u && HS.isSubsetOf b u
+
+-- # At 12,000 entries
+--
+-- `fromList` of 12,000 elements returns under `medaka run`; each new operation
+-- is held to the same size. The sets below pass several bucket-array
+-- doublings, so the rows cover the resize path as well as the operation.
+
+big : Int
+big = 12000
+
+bigSet : Int -> Int -> HS.HashSet Int
+bigSet lo hi = HS.fromList [lo..=hi]
+
+test "singleton at 12,000 elements returns a set of one element each time" =
+  let counted = fold (acc i => acc + HS.size (HS.singleton i)) 0 [1..=big]
+  expectEqual big counted
+
+test "union of two sets of 8,000 elements overlapping on a third of them" =
+  let u = HS.union (bigSet 1 (big / 3 * 2)) (bigSet (big / 3 + 1) big)
+  expectEqual (big, True) (HS.size u, HS.has big u)
+
+test "union of a set of 12,000 elements with itself" =
+  expectEqual big (HS.size (HS.union (bigSet 1 big) (bigSet 1 big)))
+
+test "intersection of two sets of 12,000 elements overlapping on half of them" =
+  let r = HS.intersection (bigSet 1 big) (bigSet (big / 2 + 1) (big + big / 2))
+  expectEqual (big / 2, True) (HS.size r, HS.has big r)
+
+test "difference of a set of 12,000 elements by half of them" =
+  let r = HS.difference (bigSet 1 big) (bigSet 1 (big / 2))
+  expectEqual (big / 2, True) (HS.size r, HS.has (big / 2 + 1) r)
+
+test "isSubsetOf of two sets of 12,000 elements" = expectAll [
+  expectTrue (HS.isSubsetOf (bigSet 1 (big / 2)) (bigSet 1 big)),
+  expectFalse (HS.isSubsetOf (bigSet 1 big) (bigSet 1 (big / 2))),
+  expectTrue (HS.isSubsetOf (bigSet 1 big) (bigSet 1 big)),
+]
