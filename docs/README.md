@@ -201,6 +201,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`grapheme_data.md`](stdlib/grapheme_data.md) | grapheme_data | — |
 | [`hash_map.md`](stdlib/hash_map.md) | hash_map | — |
 | [`hash_set.md`](stdlib/hash_set.md) | hash_set | — |
+| [`heap.md`](stdlib/heap.md) | heap | — |
 | [`hex.md`](stdlib/hex.md) | hex | — |
 | [`http.md`](stdlib/http.md) | http | — |
 | [`i32.md`](stdlib/i32.md) | i32 | — |
@@ -220,6 +221,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`percent.md`](stdlib/percent.md) | percent | — |
 | [`process.md`](stdlib/process.md) | process | — |
 | [`process_async.md`](stdlib/process_async.md) | process_async | — |
+| [`random.md`](stdlib/random.md) | random | — |
 | [`regex.md`](stdlib/regex.md) | regex | — |
 | [`runtime.md`](stdlib/runtime.md) | runtime | — |
 | [`seq.md`](stdlib/seq.md) | seq | — |

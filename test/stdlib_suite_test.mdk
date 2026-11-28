@@ -199,13 +199,12 @@ suites = [
   ("fs_test", (40, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
   ("grapheme_test", (8, EvalAndNative)),
-  ("hash_map", (24, EvalAndNative)),
-  ("hash_map_test", (4, EvalAndNative)),
-  ("hash_set", (13, EvalAndNative)),
-  ("hash_set_test", (4, EvalAndNative)),
-  -- `encodeBytes`/`decodeBytes` merged into `encode`/`decode` (S-codecs-
-  -- bytes), taking their doctests and prop with them; the floor fell from
-  -- 23 to the assertions the surviving names still carry.
+  ("hash_map", (32, EvalAndNative)),
+  ("hash_map_test", (54, EvalAndNative)),
+  ("hash_set", (19, EvalAndNative)),
+  ("hash_set_test", (26, EvalAndNative)),
+  ("heap", (14, EvalAndNative)),
+  ("heap_test", (36, EvalAndNative)),
   ("hex", (17, EvalAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
@@ -230,7 +229,12 @@ suites = [
   ("path", (34, EvalAndNative)),
   ("percent", (8, EvalAndNative)),
   ("percent_test", (9, EvalAndNative)),
+  ("random", (16, EvalAndNative)),
+  -- These rows read OS entropy (`osEntropyBytes`), which the interpreter's
+  -- capability policy does not bind, so the eval arm refuses the whole file.
+  ("random_secure_test", (6, NativeCapability)),
   ("random_state_test", (3, EvalAndNative)),
+  ("random_test", (26, EvalAndNative)),
   ("regex", (94, EvalAndNative)),
   ("regex_test", (10, EvalAndNative)),
   ("runtime", (4, NativeCapability)),
@@ -546,17 +550,22 @@ test "stdlib/grapheme.mdk executed >= 5 assertions" =
 test "stdlib/grapheme_test.mdk executed >= 8 assertions" =
   floorExpectation "grapheme_test"
 
-test "stdlib/hash_map.mdk executed >= 24 assertions" =
+test "stdlib/hash_map.mdk executed >= 32 assertions" =
   floorExpectation "hash_map"
 
-test "stdlib/hash_map_test.mdk executed >= 4 assertions" =
+test "stdlib/hash_map_test.mdk executed >= 54 assertions" =
   floorExpectation "hash_map_test"
 
-test "stdlib/hash_set.mdk executed >= 13 assertions" =
+test "stdlib/hash_set.mdk executed >= 19 assertions" =
   floorExpectation "hash_set"
 
-test "stdlib/hash_set_test.mdk executed >= 4 assertions" =
+test "stdlib/hash_set_test.mdk executed >= 26 assertions" =
   floorExpectation "hash_set_test"
+
+test "stdlib/heap.mdk executed >= 14 assertions" = floorExpectation "heap"
+
+test "stdlib/heap_test.mdk executed >= 36 assertions" =
+  floorExpectation "heap_test"
 
 test "stdlib/hex.mdk executed >= 17 assertions" = floorExpectation "hex"
 
@@ -607,8 +616,16 @@ test "stdlib/percent.mdk executed >= 8 assertions" = floorExpectation "percent"
 test "stdlib/percent_test.mdk executed >= 9 assertions" =
   floorExpectation "percent_test"
 
+test "stdlib/random.mdk executed >= 16 assertions" = floorExpectation "random"
+
+test "stdlib/random_secure_test.mdk executed >= 6 assertions" =
+  floorExpectation "random_secure_test"
+
 test "stdlib/random_state_test.mdk executed >= 3 assertions" =
   floorExpectation "random_state_test"
+
+test "stdlib/random_test.mdk executed >= 26 assertions" =
+  floorExpectation "random_test"
 
 test "stdlib/regex.mdk executed >= 94 assertions" = floorExpectation "regex"
 

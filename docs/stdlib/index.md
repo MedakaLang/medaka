@@ -473,13 +473,22 @@ A mutable hash table from keys to values.
 - [`HashMap`](hash_map.md#hashmap)
 - [`new`](hash_map.md#new)
 - [`fromList`](hash_map.md#fromlist)
+- [`singleton`](hash_map.md#singleton)
 - [`size`](hash_map.md#size)
 - [`isEmpty`](hash_map.md#isempty)
 - [`get`](hash_map.md#get)
 - [`has`](hash_map.md#has)
 - [`getOr`](hash_map.md#getor)
 - [`setInPlace`](hash_map.md#setinplace)
+- [`insertWithInPlace`](hash_map.md#insertwithinplace)
+- [`adjustInPlace`](hash_map.md#adjustinplace)
 - [`deleteInPlace`](hash_map.md#deleteinplace)
+- [`union`](hash_map.md#union)
+- [`unionWith`](hash_map.md#unionwith)
+- [`difference`](hash_map.md#difference)
+- [`intersectionWith`](hash_map.md#intersectionwith)
+- [`filterWithKey`](hash_map.md#filterwithkey)
+- [`mapWithKey`](hash_map.md#mapwithkey)
 - [`entries`](hash_map.md#entries)
 - [`keys`](hash_map.md#keys)
 - [`values`](hash_map.md#values)
@@ -491,10 +500,27 @@ A mutable set of distinct elements, keyed by hash.
 - [`HashSet`](hash_set.md#hashset)
 - [`new`](hash_set.md#new)
 - [`fromList`](hash_set.md#fromlist)
+- [`singleton`](hash_set.md#singleton)
 - [`size`](hash_set.md#size)
 - [`has`](hash_set.md#has)
 - [`insertInPlace`](hash_set.md#insertinplace)
 - [`deleteInPlace`](hash_set.md#deleteinplace)
+- [`union`](hash_set.md#union)
+- [`intersection`](hash_set.md#intersection)
+- [`difference`](hash_set.md#difference)
+- [`isSubsetOf`](hash_set.md#issubsetof)
+
+## [`heap`](heap.md)
+
+A persistent priority queue, smallest element first.
+
+- [`Heap`](heap.md#heap-1)
+- [`fromList`](heap.md#fromlist)
+- [`push`](heap.md#push)
+- [`pop`](heap.md#pop)
+- [`peek`](heap.md#peek)
+- [`merge`](heap.md#merge)
+- [`size`](heap.md#size)
 
 ## [`hex`](hex.md)
 
@@ -992,6 +1018,21 @@ Child processes under the async scheduler: reads, writes, waits and launches tha
 - [`startUntil`](process_async.md#startuntil)
 - [`StopResult`](process_async.md#stopresult)
 - [`terminateUntil`](process_async.md#terminateuntil)
+
+## [`random`](random.md)
+
+Random values: integers and floats in a range, choices, shuffles and samples from the seeded stream, and bytes from the operating system's entropy.
+
+- [`intBetween`](random.md#intbetween)
+- [`float`](random.md#float)
+- [`floatBetween`](random.md#floatbetween)
+- [`bool`](random.md#bool)
+- [`choice`](random.md#choice)
+- [`shuffle`](random.md#shuffle)
+- [`sample`](random.md#sample)
+- [`bytes`](random.md#bytes)
+- [`secureBytes`](random.md#securebytes)
+- [`secureToken`](random.md#securetoken)
 
 ## [`regex`](regex.md)
 
