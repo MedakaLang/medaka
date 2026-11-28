@@ -429,7 +429,7 @@ evidence argues against, with what replaces them and what prior reasoning is ans
 
 | Decision | Where | Evidence | Proposal |
 |---|---|---|---|
-| Native/wasm engines for `test`/`prop` deferred past 0.1.0 | #2299 | 191 gates blocked; pds five min/file and 26 hand-rolled native drivers (#2299's own "promote by demand" clause); §4.2's compensator false | pull the native `test` arm forward as wave 0; its "agreement is the engines gate's job" reason is right for wasm, which stays deferred |
+| Native/wasm engines for `test`/`prop` deferred past 0.1.0 | #2299 | 191 gates blocked; pds five min/file and 26 hand-rolled native drivers (#2299's own "promote by demand" clause); §4.2's compensator false | pull the native `test` arm forward as wave 0; its "agreement is the engines gate's job" reason is right for wasm, which stays deferred. The Wasm arm was promoted by demand on 2026-11-27 for the stdlib suites (MedakaLang/medaka#5421 (no gate runs the stdlib suites on Wasm)) as the opt-in `--engines wasm`. |
 | Migration rides #2182 opportunistically, no mass-migration sprint | #2298 | zero `kind = "native"` gates in five weeks; 174 new scripts; its own review's tiebreak unanswered (answered in §3) | explicit waves, each PR deleting a script |
 | `gate-budget` not required | CI-ARCHITECTURE §3.5 | was left non-required as "a separate, non-atomic ruleset edit, out of scope for this slice" — sequencing, not a decision against; green on main at the time | **done** (sprint cost-governor-on S4): required, with the uncosted-trailer consequence stated |
 | `stage_ir_scaling` merge-tier at full band | registry | 648 s alone on the pole; every arm deterministic; #2036's nightly-triage worry answered by keeping two shapes at merge | proxy + nightly full, with the two ledgered pins' move made explicit |
@@ -537,7 +537,9 @@ native arm is IO, subprocess, and speed, which G's row for this feature did not 
 weighed interpreter-only-ness carefully on other rows, so this is a framing difference,
 not a lapse). Containment is not part of the case: it is the runner's and lands under
 either engine. The keystone stands; wasm for `test`/`prop` stays deferred as G and #2299
-say.
+say. The Wasm arm was promoted by demand on 2026-11-27 for the stdlib suites, after
+Wasm-only stdlib defects kept reaching end reviews (MedakaLang/medaka#5421 (no gate runs the
+stdlib suites on Wasm)); it is the opt-in `--engines wasm`, and the default stays native alone.
 
 **Snapshot and promote** (TESTING-DESIGN §4.7): adopt insta/ppx_expect's split — a
 failing run writes a `foo.mdk.corrected` proposal and never mutates the source or the

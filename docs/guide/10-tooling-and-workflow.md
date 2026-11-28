@@ -119,7 +119,9 @@ test passed. The `main` at the bottom is there only so the file also runs with
 uses, and runs the doctests, properties and named tests through that binary,
 which is what the `[native]` on each line records. `--engines eval` runs them in
 the interpreter instead, and `--engines eval,native` runs them under both and
-fails if either engine fails. The interpreter starts faster, but it does not bind
+fails if either engine fails. `--engines wasm` builds them for WebAssembly and runs
+them under Node; it needs a Wasm emitter (`MEDAKA_WASM_EMITTER`), `wasm-tools` and
+`node`. The interpreter starts faster, but it does not bind
 file, environment or process primitives and has no tail-call elimination, so a
 test that passes natively can fail there.
 
