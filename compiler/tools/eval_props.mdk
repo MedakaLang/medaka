@@ -25,6 +25,7 @@ import support.util.{splitNl, joinNl, startsWith, anyList}
 import tools.probe_transcript.{
   Chunk(..),
   chunksOf,
+  endTag,
   mintNonce,
   noncedPrefix,
   sentinelLine,
@@ -75,9 +76,6 @@ sentinelBase = "@@__mdk_eval_props__@@"
 
 rowTag : Int -> String
 rowTag i = "row-\{intToString i}"
-
-endTag : String
-endTag = "END"
 
 preparedTag : String
 preparedTag = "prepared"

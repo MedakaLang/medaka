@@ -1,5 +1,5 @@
 # META
-source_lines=302
+source_lines=300
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/eval_props.mdk — nonce-framed property rows for the isolated
@@ -29,6 +29,7 @@ import support.util.{splitNl, joinNl, startsWith, anyList}
 import tools.probe_transcript.{
   Chunk(..),
   chunksOf,
+  endTag,
   mintNonce,
   noncedPrefix,
   sentinelLine,
@@ -79,9 +80,6 @@ sentinelBase = "@@__mdk_eval_props__@@"
 
 rowTag : Int -> String
 rowTag i = "row-\{intToString i}"
-
-endTag : String
-endTag = "END"
 
 preparedTag : String
 preparedTag = "prepared"
@@ -308,7 +306,7 @@ validateFailure _ _ =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "parse" false) (mem "stringify" false) (mem "get" false) (mem "asInt" false) (mem "asString" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitNl" false) (mem "joinNl" false) (mem "startsWith" false) (mem "anyList" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "endTag" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" false) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
 (DTypeSig false "bootstrapBase" (TyCon "String"))
 (DFunDef false "bootstrapBase" () (ELit (LString "@@__mdk_eval_props_bootstrap__@@ ")))
@@ -320,8 +318,6 @@ validateFailure _ _ =
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_eval_props__@@")))
 (DTypeSig false "rowTag" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "rowTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "row-")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
-(DTypeSig false "endTag" (TyCon "String"))
-(DFunDef false "endTag" () (ELit (LString "END")))
 (DTypeSig false "preparedTag" (TyCon "String"))
 (DFunDef false "preparedTag" () (ELit (LString "prepared")))
 (DTypeSig false "gapTag" (TyCon "String"))
@@ -410,7 +406,7 @@ validateFailure _ _ =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "parse" false) (mem "stringify" false) (mem "get" false) (mem "asInt" false) (mem "asString" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitNl" false) (mem "joinNl" false) (mem "startsWith" false) (mem "anyList" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "endTag" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" false) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
 (DTypeSig false "bootstrapBase" (TyCon "String"))
 (DFunDef false "bootstrapBase" () (ELit (LString "@@__mdk_eval_props_bootstrap__@@ ")))
@@ -422,8 +418,6 @@ validateFailure _ _ =
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_eval_props__@@")))
 (DTypeSig false "rowTag" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "rowTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "row-")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
-(DTypeSig false "endTag" (TyCon "String"))
-(DFunDef false "endTag" () (ELit (LString "END")))
 (DTypeSig false "preparedTag" (TyCon "String"))
 (DFunDef false "preparedTag" () (ELit (LString "prepared")))
 (DTypeSig false "gapTag" (TyCon "String"))
