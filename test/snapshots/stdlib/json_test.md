@@ -1,5 +1,5 @@
 # META
-source_lines=859
+source_lines=886
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the path, pretty-printing and line readers in `stdlib/json.mdk`,
@@ -21,7 +21,7 @@ import json.{
   stringify,
   stringifyLines,
 }
-import list.{replicate}
+import list.{replicate, reverse}
 import string.{join, repeat}
 import test.{
   Expectation,
@@ -320,6 +320,33 @@ test "parse accepts an object nested exactly 2048 deep" =
 
 test "parse accepts a mixed array and object nest exactly 2048 deep" =
   readsBack (nestedMixed 1024 "null")
+
+-- What `pretty 2` writes for `nestedArrays depth`: every non-empty level
+-- opens and closes on its own line, indented two spaces per level, and the
+-- empty innermost array stays inline.
+prettyNested : Int -> String
+prettyNested depth =
+  let levels = [0..=depth - 2]
+  stringConcat
+    (map (d => "[\n" ++ repeat (2 * (d + 1)) " ") levels
+      ++ ["[]"]
+      ++ map (d => "\n" ++ repeat (2 * d) " " ++ "]") (reverse levels))
+
+-- The whole 8 MiB text is graded by its length and its two ends: comparing it
+-- with `expectEqualText` takes the interpreter about a minute.
+test "pretty writes an array nested exactly 2048 deep" =
+  expectOkThen
+    (j =>
+      let want = prettyNested 2048
+      let got = pretty 2 j
+      expectAll [
+        expectEqual (stringLength want) (stringLength got),
+        expectEqualText (stringSlice 0 64 want) (stringSlice 0 64 got),
+        expectEqualText
+          (stringSlice (stringLength want - 64) (stringLength want) want)
+          (stringSlice (stringLength got - 64) (stringLength got) got),
+      ])
+    (parse (nestedArrays 2048))
 
 test "parse refuses an array nested 2049 deep" =
   expectEqual tooDeep (parse (nestedArrays 2049))
@@ -863,7 +890,7 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
   ]
 # DESUGAR
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asNumber" false) (mem "asObject" false) (mem "at" false) (mem "atPath" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
-(DUse false (UseGroup ("list") ((mem "replicate" false))))
+(DUse false (UseGroup ("list") ((mem "replicate" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "repeat" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectEqualText" false) (mem "expectErrContains" false) (mem "expectNotEqual" false) (mem "expectOkThen" false))))
 (DTypeSig false "sample" (TyCon "Json"))
@@ -920,6 +947,9 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse accepts an array nested exactly 2048 deep" (EApp (EVar "readsBack") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))))
 (DTest false "parse accepts an object nested exactly 2048 deep" (EApp (EVar "readsBack") (EApp (EVar "nestedObjects") (ELit (LInt 2048)))))
 (DTest false "parse accepts a mixed array and object nest exactly 2048 deep" (EApp (EVar "readsBack") (EApp (EApp (EVar "nestedMixed") (ELit (LInt 1024))) (ELit (LString "null")))))
+(DTypeSig false "prettyNested" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "prettyNested" ((PVar "depth")) (EBlock (DoLet false false (PVar "levels") (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "depth") (ELit (LInt 2))) true)) (DoExpr (EApp (EVar "stringConcat") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (ELit (LString "[\n")) (EApp (EApp (EVar "repeat") (EBinOp "*" (ELit (LInt 2)) (EBinOp "+" (EVar "d") (ELit (LInt 1))))) (ELit (LString " ")))))) (EVar "levels")) (EListLit (ELit (LString "[]")))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EVar "repeat") (EBinOp "*" (ELit (LInt 2)) (EVar "d"))) (ELit (LString " ")))) (ELit (LString "]"))))) (EApp (EVar "reverse") (EVar "levels"))))))))
+(DTest false "pretty writes an array nested exactly 2048 deep" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EBlock (DoLet false false (PVar "want") (EApp (EVar "prettyNested") (ELit (LInt 2048)))) (DoLet false false (PVar "got") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EVar "j"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "stringLength") (EVar "want"))) (EApp (EVar "stringLength") (EVar "got"))) (EApp (EApp (EVar "expectEqualText") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 64))) (EVar "want"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 64))) (EVar "got"))) (EApp (EApp (EVar "expectEqualText") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EApp (EVar "stringLength") (EVar "want")) (ELit (LInt 64)))) (EApp (EVar "stringLength") (EVar "want"))) (EVar "want"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EApp (EVar "stringLength") (EVar "got")) (ELit (LInt 64)))) (EApp (EVar "stringLength") (EVar "got"))) (EVar "got"))))))))) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 2048))))))
 (DTest false "parse refuses an array nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 2049))))))
 (DTest false "parse refuses an object nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 2049))))))
 (DTest false "parse refuses a mixed array and object nest 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "nestedMixed") (ELit (LInt 1024))) (ELit (LString "[null]"))))))
@@ -1057,7 +1087,7 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "equality compares an array and an object 2048 deep with 16 objects before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))))))
 # MARK
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asNumber" false) (mem "asObject" false) (mem "at" false) (mem "atPath" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
-(DUse false (UseGroup ("list") ((mem "replicate" false))))
+(DUse false (UseGroup ("list") ((mem "replicate" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "repeat" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectEqualText" false) (mem "expectErrContains" false) (mem "expectNotEqual" false) (mem "expectOkThen" false))))
 (DTypeSig false "sample" (TyCon "Json"))
@@ -1114,6 +1144,9 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse accepts an array nested exactly 2048 deep" (EApp (EVar "readsBack") (EApp (EVar "nestedArrays") (ELit (LInt 2048)))))
 (DTest false "parse accepts an object nested exactly 2048 deep" (EApp (EVar "readsBack") (EApp (EVar "nestedObjects") (ELit (LInt 2048)))))
 (DTest false "parse accepts a mixed array and object nest exactly 2048 deep" (EApp (EVar "readsBack") (EApp (EApp (EVar "nestedMixed") (ELit (LInt 1024))) (ELit (LString "null")))))
+(DTypeSig false "prettyNested" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "prettyNested" ((PVar "depth")) (EBlock (DoLet false false (PVar "levels") (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "depth") (ELit (LInt 2))) true)) (DoExpr (EApp (EVar "stringConcat") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (ELit (LString "[\n")) (EApp (EApp (EVar "repeat") (EBinOp "*" (ELit (LInt 2)) (EBinOp "+" (EVar "d") (ELit (LInt 1))))) (ELit (LString " ")))))) (EVar "levels")) (EListLit (ELit (LString "[]")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EVar "repeat") (EBinOp "*" (ELit (LInt 2)) (EVar "d"))) (ELit (LString " ")))) (ELit (LString "]"))))) (EApp (EVar "reverse") (EVar "levels"))))))))
+(DTest false "pretty writes an array nested exactly 2048 deep" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EBlock (DoLet false false (PVar "want") (EApp (EVar "prettyNested") (ELit (LInt 2048)))) (DoLet false false (PVar "got") (EApp (EApp (EVar "pretty") (ELit (LInt 2))) (EVar "j"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "stringLength") (EVar "want"))) (EApp (EVar "stringLength") (EVar "got"))) (EApp (EApp (EVar "expectEqualText") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 64))) (EVar "want"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 64))) (EVar "got"))) (EApp (EApp (EVar "expectEqualText") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EApp (EVar "stringLength") (EVar "want")) (ELit (LInt 64)))) (EApp (EVar "stringLength") (EVar "want"))) (EVar "want"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EApp (EVar "stringLength") (EVar "got")) (ELit (LInt 64)))) (EApp (EVar "stringLength") (EVar "got"))) (EVar "got"))))))))) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 2048))))))
 (DTest false "parse refuses an array nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedArrays") (ELit (LInt 2049))))))
 (DTest false "parse refuses an object nested 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EVar "nestedObjects") (ELit (LInt 2049))))))
 (DTest false "parse refuses a mixed array and object nest 2049 deep" (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "nestedMixed") (ELit (LInt 1024))) (ELit (LString "[null]"))))))

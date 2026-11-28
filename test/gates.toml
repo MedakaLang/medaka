@@ -4111,6 +4111,32 @@ corpus = ["docs/guide", "docs/advanced", "docs/stdlib"]
 toolchain = ["node>=24"]
 link = "production"
 
+# Every stdlib unit under `medaka test --engines wasm` (MedakaLang/medaka#5421).
+# It sits on a `wasm_arm = true` row because the `inlang` job that runs
+# test/stdlib_suite_test.mdk has no Wasm emitter and no node, and this gate
+# needs both (`wasm_emit_modules_main` is the emitter, `node>=24` the host).
+#
+# `shard` below is a GUESS, as every brand-new gate's must be ([W-SHARD-DERIVED],
+# #2178): it has no row in test/gate_cost_baseline.json yet, so `medaka gate
+# balance` HARD-REFUSES to place it until a CI run measures it, and
+# `ci-gen-drift` reds until the follow-up `medaka gate balance && make gen-ci`
+# commit. The balancer must keep it on a Node-bearing row.
+[[gate]]
+name = "stdlib_wasm_suite"
+area = "wasm"
+shard = "gates_8"
+project = "compiler"
+tiers = ["merge"]
+cost = "heavy"
+kind = "native"
+migration = "done"
+run = "test/stdlib_wasm_suite_test.mdk"
+oracles = ["wasm_emit_modules_main"]
+sources = ["stdlib/*.mdk", "stdlib/crypto/*.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/probe_backend.mdk", "compiler/tools/native_*.mdk", "compiler/tools/doctest.mdk", "compiler/driver/build_cmd.mdk", "compiler/backend/wasm_*.mdk", "test/wasm/run.js", "playground/medaka_host.mjs", "test/stdlib_wasm_suite_test.mdk", "test/compiler_cli_test_support.mdk"]
+corpus = []
+toolchain = ["clang", "wasm-tools", "node>=24"]
+link = "production"
+
 [[gate]]
 name = "pds/test/serve_e2e"
 area = "engines"
