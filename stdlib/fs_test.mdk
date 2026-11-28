@@ -42,7 +42,7 @@ readUnderCfg : String -> <FileRead "cfg/*"> Result String String
 readUnderCfg name = readFile ("cfg/" ++ name)
 
 -- `f.txt`, `bad.bin` (not UTF-8) and `full/inner`, a directory that is not empty.
-buildErrorFixtures : String -> <FileWrite> Result String Unit
+buildErrorFixtures : String -> <FileRead, FileWrite> Result String Unit
 buildErrorFixtures root = do
   () <- writeFile (joinPath root "f.txt") "x"
   () <- writeFileBytes (joinPath root "bad.bin") [|0x61, 0xc0, 0xae|]
@@ -68,7 +68,7 @@ test "mkdirAll of a directory that exists is Ok" =
 
 -- A nested tree: two directories under the root, one of them holding a
 -- directory of its own, several files in each.
-buildTree : String -> <FileWrite> Result String Unit
+buildTree : String -> <FileRead, FileWrite> Result String Unit
 buildTree root = do
   () <- mkdirAll (joinPath root "sub/deep")
   () <- mkdirAll (joinPath root "zed")
@@ -125,7 +125,7 @@ writeEmptyFiles dir n
     Ok _ => writeEmptyFiles dir (n - 1)
 
 -- `dirs` directories `d1`..`dn` of `files` empty files each under `root`.
-buildWide : String -> Int -> Int -> <FileWrite> Result String Unit
+buildWide : String -> Int -> Int -> <FileRead, FileWrite> Result String Unit
 buildWide root dirs0 files = go dirs0
   where
     go dirs
@@ -236,7 +236,7 @@ test "editFile on a missing file is an Err naming the path" = withScratchDir
 
 -- Files `a.txt`, `m.mdk`, `sub/b.txt`, `sub/x.mdk`, `sub/deep/d.mdk`,
 -- `zed/e.txt`, and an `empty/inner` directory holding no file.
-buildGlobTree : String -> <FileWrite> Result String Unit
+buildGlobTree : String -> <FileRead, FileWrite> Result String Unit
 buildGlobTree root = do
   () <- mkdirAll (joinPath root "sub/deep")
   () <- mkdirAll (joinPath root "zed")
@@ -383,7 +383,7 @@ test "walkFiles orders by whole path when a name sorts before the slash" = withS
         (Ok (rooted dir ["a b", "a-d", "a.c", "a/x"]))
         (walkFiles dir))
 
-buildTricky : String -> <FileWrite> Result String Unit
+buildTricky : String -> <FileRead, FileWrite> Result String Unit
 buildTricky dir = do
   () <- mkdirAll (joinPath dir "a")
   () <- writeFile (joinPath dir "a/x") ""
@@ -397,7 +397,7 @@ buildTricky dir = do
 -- Files `.env`, `a.mdk`, `.git/config`, `.git/objects/x`, `.git/.hidden/y`,
 -- `.venv/lib/z.mdk`, `sub/b.mdk`, `sub/inner/c.mdk`, `sub/inner/.hid`,
 -- `sub/.dot/d.mdk`, and the directory `empty/nested`, which holds no file.
-buildDotTree : String -> <FileWrite> Result String Unit
+buildDotTree : String -> <FileRead, FileWrite> Result String Unit
 buildDotTree root = do
   () <- mkdirAll (joinPath root ".git/objects")
   () <- mkdirAll (joinPath root ".git/.hidden")
