@@ -394,11 +394,10 @@ seedShippedInterface coreP rsrc csrc =
         loadPreludeInterface (shippedInputsFor (trimAscii fp) dir rsrc csrc)
       ()
 
--- Single module: one unguarded `frontEnd` run over the located parse (correct
+-- Single module: one unguarded `fileFront` run over the located parse (correct
 -- single-file type errors).  Clean ⇒ emit.
--- `loaded` is `run`'s ALREADY-LOADED module list, threaded through rather than
--- re-derived downstream (S2/#2442): the uncached `loadProgramE` had no memo of its own, so
--- the emit's resolve would otherwise re-read and re-parse every user module.
+-- `loaded` is `run`'s already-loaded module list; the emit's resolve takes the
+-- modules from it, so no user module is read or parsed a second time.
 analyzeSingle : Bool ->
   String ->
   String ->
