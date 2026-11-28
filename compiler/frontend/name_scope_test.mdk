@@ -852,10 +852,11 @@ main = 0
   ]
 
 -- ── the constructor, type, interface and effect-label ladder ────────────────
--- Expected answers are the namespace ladder `importRung` states: the module's
--- own declaration answers over every import without a collision, every
--- unaliased import is one rung, the prelude is no rung, and every import of a
--- module installs its labels.
+-- Expected answers are the namespace ladder: `importRung` states the import
+-- rungs and the label rule (every unaliased import is one rung, every import
+-- of a module installs its labels); the module's own declaration answering over
+-- every import without a collision, and the prelude being no rung, are the
+-- scope's own.
 
 -- One spelling of each of the four namespaces, declared differently by `a`
 -- and by `b`; `resolve_test.mdk`'s `spaceModules` declares the same two.

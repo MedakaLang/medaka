@@ -9,7 +9,7 @@ public export data Widget = MkA Int
 
 public export data Crate = Crate { crateSz : Int }
 
--- #1253: the CTOR-ONLY record spelling.  `MkBox` is a constructor and NOT a type
+-- The CTOR-ONLY record spelling.  `MkBox` is a constructor and NOT a type
 -- name, which is precisely why the type-namespace ambiguity (keyed by type names) is blind to it
 -- and why a record head that consults only the type peer stayed silent.
 public export data Box = MkBox { boxSz : Int }

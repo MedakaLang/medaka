@@ -1,4 +1,4 @@
--- CTOR occurrence 1/2 (#1253): a record PATTERN head whose spelling is a
+-- CTOR occurrence 1/2: a record PATTERN head whose spelling is a
 -- CONSTRUCTOR and not a type.  `data Box = MkBox { boxSz : Int }` declares a type
 -- `Box` and a variant `MkBox`; this head names `MkBox`, so the type namespace — keyed
 -- by TYPE names — is structurally unable to see it, and before #1319 unit 1 this

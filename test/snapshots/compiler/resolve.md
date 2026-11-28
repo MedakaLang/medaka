@@ -1,5 +1,5 @@
 # META
-source_lines=6594
+source_lines=6595
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1169,7 +1169,7 @@ checkVar cur env scope n
 -- edit-distance/Haskell-alias UnboundVariable suggestion.
 -- An alias-qualified reference (`Alias.name`) has no unqualified spelling of
 -- its own — it only ever reaches `checkVar` as a joined "\{alias}.\{name}"
--- string via `qualifiedLocal` (importedNamesMM's UseAlias arm) — so a SINGLE
+-- string via `qualifiedLocal` (`pathBoundNames`' `UseAlias` arm) — so a SINGLE
 -- dot reliably marks one.  When the bare suffix resolves via the prelude or
 -- another module but the qualified form doesn't, the aliased module simply
 -- doesn't define/re-export that name itself (#1287); that is a more specific
@@ -2159,11 +2159,12 @@ checkClauseBody env pats body =
 -- (#1211/#1219/#1225 each moved that file additively; so does this).
 --
 -- No `contains iface env.interfaces` guard is needed to keep this from
--- double-reporting alongside `UnknownInterface`: the scope's interface namespace and
--- `env.interfaces`' `iaIfaces` both narrow one import's `pathBoundNames` to its
--- module's exported interfaces through `filterNsInSetFor` (`frontend/visibility.mdk`
--- holds the one definition of each), so an ambiguous interface is necessarily in
--- scope and the two verdicts are mutually exclusive.
+-- double-reporting alongside `UnknownInterface`: the scope's interface
+-- namespace and `env.interfaces`' `iaIfaces` both narrow one import's
+-- `pathBoundNames` to its module's exported interfaces through
+-- `filterNsInSetFor` (`frontend/visibility.mdk` holds the one definition of
+-- each), so an ambiguous interface is necessarily in scope and the two
+-- verdicts are mutually exclusive.
 --
 -- An ambiguous head names no single interface, so its methods are not checked
 -- for membership: `ifaceMethodsOf` would answer for whichever same-named

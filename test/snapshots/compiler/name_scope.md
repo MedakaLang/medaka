@@ -459,8 +459,8 @@ surfaceBinds _ = []
 -- re-exported without its interface is still a method.  A row whose module is
 -- `""` denotes none, and this file's readers of other modules' rows (here,
 -- `labelBind`, `declBinds`) drop it.  No surface carries one: a surface is
--- reached through an import path, which never names `""`, and resolve refuses
--- a module keyed `""` that declares a value (`ownIdent`).
+-- reached through an import path, which never names `""`.  A module keyed `""`
+-- that declares anything, in any namespace, reaches `ownIdent`, which panics.
 classify : ValueDecl -> Option Ident
 classify d = match d.vdNs
   NsMethod => mkIdent NsMethod (OriginModule d.vdModule) d.vdName

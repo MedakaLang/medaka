@@ -1355,10 +1355,10 @@ export effect E
   ),
 ]
 
--- Expected verdicts are the namespace ladder (`name_scope.importRung`): an
--- explicit and a wildcard import are one rung, a bare import installs
--- labels, an own declaration answers silently, a label is reported by its
--- declaring module.
+-- Expected verdicts are the namespace ladder: `name_scope.importRung` states
+-- the import rungs (an explicit and a wildcard import are one rung) and that a
+-- bare import installs labels; that an own declaration answers silently, and
+-- that a label is reported by its declaring module, are the scope's own.
 test "a constructor, type, interface or label occurrence is decided by its namespace's ladder" =
   let main src = graphSexps (spaceModules ++ [("main", src)])
   expectEach [

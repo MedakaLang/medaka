@@ -509,8 +509,10 @@ expandMemberNames exp (m@(UseMember name True loc _))
     None => [(name, useMemberLocal m, loc)]
 
 -- ── what an import binds ───────────────────────────────────────────────────
--- Resolve's import fold and the module's scope (`frontend.name_scope`) both
--- read these, so a name the scope finds ambiguous is a name resolve bound.
+-- The one definition of the spellings an import binds, read by resolve's
+-- import fold and by the module's scope (`frontend.name_scope`).  The scope's
+-- value ladder (`surfaceBinds`) reads `expValues` and the member lists
+-- itself, and a few readers of the dotted-name rule keep their own copy.
 
 -- The name a single dotted import `import m.n` binds; a path of one component
 -- names a module and binds no name.
@@ -536,7 +538,10 @@ pathBoundNames (UseAlias _ a) exp = map (qualifiedLocal a) (wildBoundNames exp)
 -- What a wildcard or an alias binds.  The form never decides what a name
 -- means, so it is every namespace a member list can name: each
 -- exported value, type and interface, and each exported constructor but a
--- `newtype`'s.  A `newtype`'s constructor never leaves its module, and a
+-- `newtype`'s.  `expInterfaces` is load-bearing in all four interface
+-- occurrence positions, and its names also scope each import's interface
+-- METHOD list (`importedIfaceMethods` in `frontend/resolve.mdk`), so dropping
+-- it empties the interface methods a wildcard import brings.  A `newtype`'s constructor never leaves its module, and a
 -- wildcard names no member to refuse it at, so it is left out silently, as an
 -- abstract type's constructors are by never being exported.
 wildBoundNames : ModuleExports -> List String
