@@ -163,6 +163,11 @@ import frontend.visibility.{
   ExportView(..),
   directUnder,
   carriedPaths,
+  pathBoundNames,
+  singleImportName,
+  useBaseName,
+  filterNsInSetFor,
+  originsByName,
 }
 import frontend.name_scope.{
   ImportedSurface(..),
@@ -837,7 +842,7 @@ ambiguousCtorErrors env n loc = match aliasShadowedCtorMod env n
 --
 -- TYPE FIRST because it is the more specific reading of a head that IS a type name;
 -- the constructor peer is the fallback that reaches the constructor-only spelling
--- the type namespace is structurally unable to see (#1253).
+-- the type namespace is structurally unable to see.
 ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
 ambiguousHeadErrors env n loc = match ambiguousTypeErrors env n loc
   [] => ambiguousCtorErrors env n loc
@@ -1288,9 +1293,9 @@ ambigMods env n = match env.bareScope
 
 -- The modules that brought the two or more declarations the imports bind [n]
 -- to in [ns], a constructor, type, interface or effect-label namespace, when
--- they bind it ambiguously (#674, #1110).  Each namespace is answered apart, so
--- an interface and a type of one spelling, which one file may declare, never
--- contest each other (`test/references_fixtures/iface_ty_collide`, #1044).
+-- they bind it ambiguously.  Each namespace is answered apart, so an interface
+-- and a type of one spelling, which one file may declare, never contest each
+-- other (`test/references_fixtures/iface_ty_collide`).
 importAmbiguity : Env -> Ns -> String -> Option (List String)
 importAmbiguity env ns n = do
   s <- env.bareScope
@@ -1300,7 +1305,7 @@ importAmbiguity env ns n = do
 
 -- The modules a constructor occurrence [n] is contested between: the imports
 -- that bind it ambiguously, else the post-strip collision its spelling strips
--- onto (#1287).
+-- onto, a table apart from the scope until it keys on `Ident` (#1319).
 ctorAmbiguity : Env -> String -> Option (List String)
 ctorAmbiguity env n = match importAmbiguity env NsCtor n
   Some mods => Some mods
@@ -2151,9 +2156,10 @@ checkClauseBody env pats body =
 --
 -- No `contains iface env.interfaces` guard is needed to keep this from
 -- double-reporting alongside `UnknownInterface`: the scope's interface namespace and
--- `env.interfaces`' `iaIfaces` are filtered from the SAME `expInterfaces` over the
--- same names an import binds, so an ambiguous interface is necessarily in scope
--- and the two verdicts are mutually exclusive by construction.
+-- `env.interfaces`' `iaIfaces` both narrow one import's `pathBoundNames` to its
+-- module's exported interfaces through `filterNsInSetFor` (`frontend/visibility.mdk`
+-- holds the one definition of each), so an ambiguous interface is necessarily in
+-- scope and the two verdicts are mutually exclusive.
 --
 -- An ambiguous head names no single interface, so its methods are not checked
 -- for membership: `ifaceMethodsOf` would answer for whichever same-named
@@ -3462,29 +3468,7 @@ singleFileImportErrors (_ :: rest) = singleFileImportErrors rest
 -- interface, threaded into the next module's `known` set by the driver.
 -- ══════════════════════════════════════════════════════════════════════════
 
--- ── alias-aware namespace narrowing (#1287) ────────────────────────────────
--- `import m as A` binds every name m exports as `A.name` (`importedNamesMM`), so
--- a consumer narrowing those names to ONE export namespace cannot test them
--- against m's BARE export list directly — a dotted name matches nothing there.
--- This tests the UNALIASED base and keeps the dotted spelling, which is the
--- name every later scope, diagnostic and ambiguity set has to agree on.  Under
--- every other import form the base IS the name, so it is exactly `filterInSet`
--- there.
-filterNsInSetFor : UsePath -> OrdMap Unit -> List String -> List String
-filterNsInSetFor path domain names =
-  filterList (n => omHasKey (useBaseName path n) domain) names
-
--- The spelling the ALIASED MODULE knows a name by: `A.Leaf` → `Leaf` under
--- `import m as A`, the name itself under every other form.  A prefix that is not
--- THIS path's alias is left alone, so a neighbouring import's alias can never
--- shorten a name this path binds.
-useBaseName : UsePath -> String -> String
-useBaseName (UseAlias _ a) n = match splitOnChar '.' n
-  [p, base] if p == a => base
-  _ => n
-useBaseName _ n = n
-
--- The inverse: the spelling THIS FILE knows an exported name by.
+-- The spelling THIS FILE knows an exported name by, `useBaseName`'s inverse.
 useLocalName : UsePath -> String -> String
 useLocalName (UseAlias _ a) n = qualifiedLocal a n
 useLocalName _ n = n
@@ -3505,68 +3489,28 @@ usePathLocsOf ((DUse _ path loc) :: rest) = (path, loc) :: usePathLocsOf rest
 usePathLocsOf (_ :: rest) = usePathLocsOf rest
 
 -- ── imported_names + expand_member ─────────────────────────────────────────
--- Names a use-path brings into scope, plus the privacy / abstract-ctor errors.
+-- Names a use-path brings into scope (`pathBoundNames`), plus the privacy and
+-- abstract-constructor errors.  The namespaces of an alias-qualified name are
+-- told apart downstream by its spelling, which the grammar separates: a
+-- qualified value is a field access, whose field is lowercase; a qualified
+-- type, constructor or interface is `Upper.Upper`.  Every consumer that narrows
+-- the names to one export namespace (`realImport`'s `ia*` fields,
+-- `importNamesIn`) does it through `filterNsInSetFor`, so an alias-qualified
+-- name takes part in the use-time ambiguity checks under the spelling the
+-- author wrote.
 importedNamesMM : UsePath -> ModuleExports -> (List String, List ResError)
-importedNamesMM (UseName ns) exp =
-  if listLen ns > 1 then
-    let nm = lastOf ns
-    ([nm], pubErr exp nm)
-  else
-    ([], [])
-importedNamesMM (UseGroup _ members) exp =
-  let expanded = flatMap (expandMemberNames exp) members
-  let names = map localOfExpanded expanded
-  let expandErrs = flatMap (expandMemberErrs exp) members
-  (names, expandErrs ++ flatMap (pubErrExpanded exp) expanded)
--- `.*` binds every namespace the selective member list can name, so the import
--- FORM never decides what a name means (#1251).  `expInterfaces` is load-bearing
--- in all four interface occurrence positions — a `=>` predicate, an `impl` head,
--- an impl `requires` and a superinterface — and also carries the interface's
--- METHOD list, since `importedIfaceMethods` scopes each path's methods by the
--- interface names THAT PATH binds.  Effect labels are absent because they are not
--- gated on this list at all: `importedEffects` installs every label a module
--- exports on ANY import of it.
---
--- #1311: `.*` silently excludes a private newtype's ctor from `expCtors` —
--- same silent treatment a VisAbstract data type's ctors already get here (they
--- are simply never IN `expCtors` to begin with).  No diagnostic on a wildcard
--- import: the user never named the ctor, so there is no import member to
--- locate a refusal on — same reasoning `.*` already applies to abstract data.
-importedNamesMM (UseWild _) exp = (
-  exp.expValues
-    ++ exp.expTypes
-    ++ exp.expInterfaces
-    ++ filterList
-      (c => not (contains c (map fst exp.expNewtypeCtors)))
-      exp.expCtors,
-  [],
-)
--- `import m as A` binds every name m exports — values, types, constructors and
--- interfaces — as `A.name`, and nothing unqualified (#2412, #1287).  The
--- namespaces are told apart downstream by the spelling of the right-hand side,
--- which the grammar separates: a qualified value is a field access, whose field
--- is lowercase; a qualified type, constructor or interface is `Upper.Upper`.
---
--- A newtype's ctor is excluded, exactly as the `UseWild` arm above excludes
--- it: `expNewtypeCtors` is module-private by construction (#1311), and an alias
--- is a spelling, never a widening of what m exports.
---
--- Every namespace-narrowing consumer (`realImport`'s five `ia*` fields,
--- `importNamesIn`) narrows `names` through `filterNsInSetFor`,
--- which compares each name's unaliased base against the bare export list and
--- keeps the dotted spelling.  So an alias-qualified name does participate in the
--- use-time ambiguity machinery, under the name the author wrote.
-importedNamesMM (UseAlias _ a) exp = (
-  map
-    (qualifiedLocal a)
-    (exp.expValues
-      ++ exp.expTypes
-      ++ exp.expInterfaces
-      ++ filterList
-        (c => not (contains c (map fst exp.expNewtypeCtors)))
-        exp.expCtors),
-  [],
-)
+importedNamesMM path exp = (pathBoundNames path exp, importNameErrors path exp)
+
+-- A wildcard or an alias names no member, so only a dotted name and a member
+-- list can name a private or withheld export.
+importNameErrors : UsePath -> ModuleExports -> List ResError
+importNameErrors (UseName ns) exp = match singleImportName ns
+  Some n => pubErr exp n
+  None => []
+importNameErrors (UseGroup _ members) exp =
+  flatMap (expandMemberErrs exp) members
+    ++ flatMap (pubErrExpanded exp) (flatMap (expandMemberNames exp) members)
+importNameErrors _ _ = []
 
 pubErr : ModuleExports -> String -> List ResError
 pubErr exp n =
@@ -3584,9 +3528,6 @@ pubErrLoc exp (n, loc) =
     []
   else
     [PrivateNameAccess n exp.modId (Some loc) (suggestExportName exp n)]
-
-localOfExpanded : (String, String, Loc) -> String
-localOfExpanded (_, local, _) = local
 
 -- privacy is checked against the ORIGIN name, with the member's own Loc.
 pubErrExpanded : ModuleExports -> (String, String, Loc) -> List ResError
@@ -3653,20 +3594,6 @@ collectImports : OrdMap ModuleExports -> List Decl -> ImportAdds
 collectImports known prog = foldImports known (usePathLocsOf prog)
 
 -- ── use-time ambiguity (MAP-SET-AMBIGUITY-DESIGN.md) ───────────────────────
--- Register one (name, mid) into a name→[mid] MAP, deduping mids (mids kept in
--- append order).  #925/#926: this was a `List (String, List String)` assoc rescanned
--- per name (`addProvenance rest` rebuilds the spine to find the key) → O(names^2) per
--- module → CUBIC ALLOC over an `export import m.*` re-export chain (each module's
--- provenance grows with depth).  An OrdMap keyed by name makes each insert O(log n).
--- Byte-identical: `omLookup`/`omInsert` preserve exactly the (name → append-ordered,
--- deduped mids) association the old assoc built; only the map's key ORDER differs from
--- insertion order, and provenance is consumed ONLY by `lookupAssoc`, which is
--- order-independent.
-addProvenance : OrdMap (List String) -> String -> String -> OrdMap (List String)
-addProvenance prov n mid = match omLookup n prov
-  None => omInsert n [mid] prov
-  Some mids =>
-    if contains mid mids then prov else omInsert n (mids ++ [mid]) prov
 
 -- Provenance keyed by DECLARATION: each import contributes (local name,
 -- declaration key) pairs, and an import is recorded against a name only when it
@@ -3749,11 +3676,11 @@ keepAmbiguous sameMod ((n, mids) :: rest)
 -- constructor at exit 0.
 --
 -- Only the stripped spellings are entered, never the bare name they strip onto.
--- A bare occurrence is decided by the module's scope (`importAmbiguity`), where an
--- alias import binds no bare spelling: `import mb as B` alongside `import ma.{T(..)}` must
--- leave a bare `Node` meaning ma's, exactly as it did before aliases reached
--- constructors, because nothing strips mb's into the table unless `B.Node` is
--- written -- and if it is written, it is that occurrence that is rejected.
+-- A bare occurrence is decided by the module's scope (`importAmbiguity`), where
+-- an alias import binds no bare spelling: `import mb as B` alongside
+-- `import ma.{T(..)}` must leave a bare `Node` meaning ma's, because nothing
+-- strips mb's into the table unless `B.Node` is written -- and if it is
+-- written, it is that occurrence that is rejected.
 -- Only an alias import strips a spelling, so a module that writes none has no
 -- such collision.
 strippedCtorAmbiguity : OrdMap ModuleExports ->
@@ -3965,10 +3892,10 @@ abstractlyExportedTypes exp = exp.expAbstractData
 
 -- ── the names an import binds, by declaration ──────────────────────────────
 -- What the post-strip constructor collision, the alias-shadow peer, an import's
--- interface methods and the exhaustiveness oracle's declarations read: the names each non-`core` import
--- binds in one export namespace, with the declarations they denote.  The bare
--- and alias-qualified ambiguity of every namespace is the module's scope's
--- (`frontend/name_scope.mdk`).
+-- interface methods and the exhaustiveness oracle's declarations read: the
+-- names each non-`core` import binds in one export namespace, with the
+-- declarations they denote.  The bare and alias-qualified ambiguity of every
+-- namespace is the module's scope's (`frontend/name_scope.mdk`).
 
 -- The names one non-core import contributes to ONE export namespace (re-export
 -- safe), read through the namespace's member set.
@@ -4029,19 +3956,12 @@ importNameOrigins setOf originNs known path =
   match findExports (useModId path) known
     None => []
     Some exp =>
-      let origins = originsByName omEmpty (exportsIn originNs exp)
+      let origins = originsByName (exportsIn originNs exp)
       map
         (n =>
           let base = useBaseName path n
           (n, base, optionOr [exp.modId] (omLookup base origins)))
         (importNamesIn setOf known path)
-
--- name → its distinct declaring modules, in first-occurrence order.
-originsByName : OrdMap (List String) ->
-  List (String, String) ->
-  OrdMap (List String)
-originsByName acc [] = acc
-originsByName acc ((n, m) :: rest) = originsByName (addProvenance acc n m) rest
 
 unmergedDecl : (String -> String) ->
   (String, String, List String) ->

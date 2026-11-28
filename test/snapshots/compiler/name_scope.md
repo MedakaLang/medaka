@@ -1,5 +1,5 @@
 # META
-source_lines=782
+source_lines=744
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value, interface method, constructor, type, interface
@@ -32,11 +32,9 @@ import frontend.ast.{
   Loc(..),
   Ns(..),
   TyConOrigin(..),
-  UseMember(..),
   UsePath(..),
   identModule,
   mkIdent,
-  qualifiedLocal,
   useMemberLoc,
   useMemberLocal,
   useMemberOrigin,
@@ -46,17 +44,20 @@ import frontend.visibility.{
   ModuleExports,
   ValueDecl(..),
   directUnder,
-  expandMemberNames,
+  filterNsInSetFor,
   nsCtors,
   nsEffects,
   nsInterfaces,
   nsTypes,
+  originsByName,
+  pathBoundNames,
+  singleImportName,
+  useBaseName,
   useModId,
   valueDeclsByName,
 }
-import list.{last}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
-import support.util.{dedup, listLen, orElseOpt, reverseL, splitOnChar}
+import support.util.{dedup, orElseOpt, reverseL, splitOnChar}
 
 -- The rungs a module-level binding can come from, innermost first, and the
 -- source of an alias-qualified binding.
@@ -265,7 +266,8 @@ scopeCollisions scope = scope.scCollisions
 -- spelling `A.n` by every import aliased `A` whose surface binds `n`, once
 -- each.  A constructor, type or interface was brought by its importing module,
 -- or by its declaring module when the importing module re-exports two
--- declarations of the name; an effect label by its declaring module.
+-- declarations of the name; an effect label by its declaring module.  No field
+-- is scoped, so a field name answers empty.
 export
 bindingImporters : NameScope -> Ns -> String -> List String
 bindingImporters scope NsValue n = valueImporters scope n
@@ -445,9 +447,9 @@ surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
       flatMap
         (m => bindAt (useMemberLocal m) (useMemberOrigin m) (useMemberLoc m))
         members
-    UseName ns => match (listLen ns > 1, last ns)
-      (True, Some n) => bindAt n n useLoc
-      _ => []
+    UseName ns => match singleImportName ns
+      Some n => bindAt n n useLoc
+      None => []
     UseWild _ => flatMap (v => bindAt v v useLoc) (dedup exp.expValues)
     UseAlias _ _ => []
 surfaceBinds _ = []
@@ -455,7 +457,10 @@ surfaceBinds _ = []
 -- The identity a declaration row denotes, by the namespace its declaring module
 -- gave it: the surface that carries the row is not consulted, so a method
 -- re-exported without its interface is still a method.  A row whose module is
--- `""` denotes none.
+-- `""` denotes none, and this file's readers of other modules' rows (here,
+-- `labelBind`, `declBinds`) drop it.  No surface carries one: a surface is
+-- reached through an import path, which never names `""`, and resolve refuses
+-- a module keyed `""` that declares a value (`ownIdent`).
 classify : ValueDecl -> Option Ident
 classify d = match d.vdNs
   NsMethod => mkIdent NsMethod (OriginModule d.vdModule) d.vdName
@@ -565,8 +570,8 @@ spaceTablesOf scope = match !scope.scSpaces
     scope.scSpaces := Some tables
     tables
 
--- An import of a module other than `core`, with the spellings it binds in the
--- type, constructor and interface namespaces before each narrows them.
+-- An import of a module other than `core`, with every spelling it binds
+-- (`pathBoundNames`) before each namespace narrows them.
 data SpaceImport = SpaceImport {
   siPath : UsePath,
   siLoc : Loc,
@@ -594,7 +599,7 @@ spaceImport (ImportedSurface (DUse _ path loc) exp) =
       siPath = path,
       siLoc = loc,
       siExports = exp,
-      siSpellings = importedSpellings path exp,
+      siSpellings = pathBoundNames path exp,
     }
 spaceImport _ = None
 
@@ -677,10 +682,10 @@ declBinds : Ns ->
   SpaceImport ->
   List ImportBind
 declBinds ns members origins imp =
-  let declarers = declarersOf origins
+  let declarers = originsByName origins
   let exp = imp.siExports
   let bindOf n =
-    let base = aliasBase imp.siPath n
+    let base = useBaseName imp.siPath n
     ImportBind {
       ibName = n,
       ibRung = importRung ns imp.siPath,
@@ -691,50 +696,7 @@ declBinds ns members origins imp =
       ibLoc = imp.siLoc,
       ibModule = useModId imp.siPath,
     }
-  map
-    bindOf
-    (filter (n => omHasKey (aliasBase imp.siPath n) members) imp.siSpellings)
-
--- Each name's distinct declaring modules, in first-row order.
-declarersOf : List (String, String) -> OrdMap (List String)
-declarersOf rows =
-  fold
-    (m (n, d) => match omLookup n m
-      Some ds => if any (== d) ds then m else omInsert n (ds ++ [d]) m
-      None => omInsert n [d] m)
-    omEmpty
-    rows
-
--- Every local spelling one import binds as a type, constructor or interface
--- name, before a namespace narrows it to the names exported there.  A spelling
--- the module exports as a type and as a constructor is narrowed into both.
-importedSpellings : UsePath -> ModuleExports -> List String
-importedSpellings (UseName ns) _ = match (listLen ns > 1, last ns)
-  (True, Some n) => [n]
-  _ => []
-importedSpellings (UseGroup _ members) exp =
-  map ((_, local, _) => local) (flatMap (expandMemberNames exp) members)
-importedSpellings (UseWild _) exp = exportedSpellings exp
-importedSpellings (UseAlias _ a) exp =
-  map (qualifiedLocal a) (exportedSpellings exp)
-
--- A wildcard or an alias binds every exported type and interface and every
--- exported constructor but a `newtype`'s, which never leaves its module.
-exportedSpellings : ModuleExports -> List String
-exportedSpellings exp =
-  exp.expTypes
-    ++ exp.expInterfaces
-    ++ filter
-      (c => not (any (p => fst p == c) exp.expNewtypeCtors))
-      exp.expCtors
-
--- The name the module an import names exports [n] under: `T` for `A.T` under
--- `import m as A`, [n] itself under every other form.
-aliasBase : UsePath -> String -> String
-aliasBase (UseAlias _ a) n = match splitOnChar '.' n
-  [p, base] => if p == a then base else n
-  _ => n
-aliasBase _ n = n
+  map bindOf (filterNsInSetFor imp.siPath members imp.siSpellings)
 
 -- ── alias-qualified spellings ──────────────────────────────────────────────
 
@@ -786,11 +748,10 @@ preludeBindings prelude =
     prelude.expValueOrigins
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "identModule" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberLoc" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "ModuleExports" false) (mem "ValueDecl" true) (mem "directUnder" false) (mem "expandMemberNames" false) (mem "nsCtors" false) (mem "nsEffects" false) (mem "nsInterfaces" false) (mem "nsTypes" false) (mem "useModId" false) (mem "valueDeclsByName" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "identModule" false) (mem "mkIdent" false) (mem "useMemberLoc" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "ModuleExports" false) (mem "ValueDecl" true) (mem "directUnder" false) (mem "filterNsInSetFor" false) (mem "nsCtors" false) (mem "nsEffects" false) (mem "nsInterfaces" false) (mem "nsTypes" false) (mem "originsByName" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "useModId" false) (mem "valueDeclsByName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
 (DData Public "NameRung" () ((variant "RungOwn" (ConPos)) (variant "RungExplicit" (ConPos)) (variant "RungWild" (ConPos)) (variant "RungImport" (ConPos)) (variant "RungPrelude" (ConPos)) (variant "RungQualified" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "NameRung")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RungOwn") (PCon "RungOwn")) () (EVar "True")) (arm (PTuple (PCon "RungExplicit") (PCon "RungExplicit")) () (EVar "True")) (arm (PTuple (PCon "RungWild") (PCon "RungWild")) () (EVar "True")) (arm (PTuple (PCon "RungImport") (PCon "RungImport")) () (EVar "True")) (arm (PTuple (PCon "RungPrelude") (PCon "RungPrelude")) () (EVar "True")) (arm (PTuple (PCon "RungQualified") (PCon "RungQualified")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "NameRung")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RungOwn") () (ELit (LString "RungOwn"))) (arm (PCon "RungExplicit") () (ELit (LString "RungExplicit"))) (arm (PCon "RungWild") () (ELit (LString "RungWild"))) (arm (PCon "RungImport") () (ELit (LString "RungImport"))) (arm (PCon "RungPrelude") () (ELit (LString "RungPrelude"))) (arm (PCon "RungQualified") () (ELit (LString "RungQualified")))))))
@@ -873,7 +834,7 @@ preludeBindings prelude =
 (DTypeSig false "surfaceBinds" (TyFun (TyCon "ImportedSurface") (TyApp (TyCon "List") (TyCon "ImportBind"))))
 (DFunDef false "surfaceBinds" ((PCon "ImportedSurface" (PCon "DAttrib" PWild (PVar "d")) (PVar "exp"))) (EApp (EVar "surfaceBinds") (EApp (EApp (EVar "ImportedSurface") (EVar "d")) (EVar "exp"))))
 (DFunDef false "surfaceBinds" ((PCon "ImportedSurface" (PCon "DUse" PWild (PCon "UseAlias" PWild PWild) PWild) PWild)) (EListLit))
-(DFunDef false "surfaceBinds" ((PCon "ImportedSurface" (PCon "DUse" PWild (PVar "path") (PVar "useLoc")) (PVar "exp"))) (EBlock (DoLet false false (PVar "decls") (EApp (EVar "valueDeclsByName") (EVar "exp"))) (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "rung") (EApp (EApp (EVar "importRung") (EVar "NsValue")) (EVar "path"))) (DoLet false true (PVar "bindAt") (ELam ((PVar "local")) (ELam ((PVar "origin")) (ELam ((PVar "loc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "origin")) (EVar "decls")) (arm (PCon "Some" (PVar "ds")) () (EMatch (EApp (EApp (EVar "filterMap") (EVar "classify")) (EVar "ds")) (arm (PList) () (EListLit)) (arm (PVar "ts") () (EListLit (ERecordCreate "ImportBind" ((fa "ibName" (EVar "local")) (fa "ibRung" (EVar "rung")) (fa "ibTargets" (EVar "ts")) (fa "ibLoc" (EVar "loc")) (fa "ibModule" (EVar "mid")))))))) (arm (PCon "None") () (EListLit))))))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "bindAt") (EApp (EVar "useMemberLocal") (EVar "m"))) (EApp (EVar "useMemberOrigin") (EVar "m"))) (EApp (EVar "useMemberLoc") (EVar "m"))))) (EVar "members"))) (arm (PCon "UseName" (PVar "ns")) () (EMatch (ETuple (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "last") (EVar "ns"))) (arm (PTuple (PCon "True") (PCon "Some" (PVar "n"))) () (EApp (EApp (EApp (EVar "bindAt") (EVar "n")) (EVar "n")) (EVar "useLoc"))) (arm PWild () (EListLit)))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "bindAt") (EVar "v")) (EVar "v")) (EVar "useLoc")))) (EApp (EVar "dedup") (EFieldAccess (EVar "exp") "expValues")))) (arm (PCon "UseAlias" PWild PWild) () (EListLit))))))
+(DFunDef false "surfaceBinds" ((PCon "ImportedSurface" (PCon "DUse" PWild (PVar "path") (PVar "useLoc")) (PVar "exp"))) (EBlock (DoLet false false (PVar "decls") (EApp (EVar "valueDeclsByName") (EVar "exp"))) (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "rung") (EApp (EApp (EVar "importRung") (EVar "NsValue")) (EVar "path"))) (DoLet false true (PVar "bindAt") (ELam ((PVar "local")) (ELam ((PVar "origin")) (ELam ((PVar "loc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "origin")) (EVar "decls")) (arm (PCon "Some" (PVar "ds")) () (EMatch (EApp (EApp (EVar "filterMap") (EVar "classify")) (EVar "ds")) (arm (PList) () (EListLit)) (arm (PVar "ts") () (EListLit (ERecordCreate "ImportBind" ((fa "ibName" (EVar "local")) (fa "ibRung" (EVar "rung")) (fa "ibTargets" (EVar "ts")) (fa "ibLoc" (EVar "loc")) (fa "ibModule" (EVar "mid")))))))) (arm (PCon "None") () (EListLit))))))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "bindAt") (EApp (EVar "useMemberLocal") (EVar "m"))) (EApp (EVar "useMemberOrigin") (EVar "m"))) (EApp (EVar "useMemberLoc") (EVar "m"))))) (EVar "members"))) (arm (PCon "UseName" (PVar "ns")) () (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "n")) () (EApp (EApp (EApp (EVar "bindAt") (EVar "n")) (EVar "n")) (EVar "useLoc"))) (arm (PCon "None") () (EListLit)))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "bindAt") (EVar "v")) (EVar "v")) (EVar "useLoc")))) (EApp (EVar "dedup") (EFieldAccess (EVar "exp") "expValues")))) (arm (PCon "UseAlias" PWild PWild) () (EListLit))))))
 (DFunDef false "surfaceBinds" (PWild) (EListLit))
 (DTypeSig false "classify" (TyFun (TyCon "ValueDecl") (TyApp (TyCon "Option") (TyCon "Ident"))))
 (DFunDef false "classify" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "vdNs") (arm (PCon "NsMethod") () (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EVar "OriginModule") (EFieldAccess (EVar "d") "vdModule"))) (EFieldAccess (EVar "d") "vdName"))) (arm PWild () (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EFieldAccess (EVar "d") "vdModule"))) (EFieldAccess (EVar "d") "vdName")))))
@@ -915,7 +876,7 @@ preludeBindings prelude =
 (DTypeSig false "spaceTables" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "ImportedSurface")) (TyApp (TyCon "List") (TyTuple (TyCon "Ns") (TyApp (TyCon "OrdMap") (TyCon "SpaceRow"))))))))
 (DFunDef false "spaceTables" ((PVar "key") (PVar "prog") (PVar "surfaces")) (EBlock (DoLet false false (PVar "imports") (EApp (EApp (EVar "filterMap") (EVar "spaceImport")) (EVar "surfaces"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "ns")) (ETuple (EVar "ns") (EApp (EApp (EApp (EApp (EVar "spaceTable") (EVar "key")) (EVar "ns")) (EVar "prog")) (EVar "imports"))))) (EVar "spaces")))))
 (DTypeSig false "spaceImport" (TyFun (TyCon "ImportedSurface") (TyApp (TyCon "Option") (TyCon "SpaceImport"))))
-(DFunDef false "spaceImport" ((PCon "ImportedSurface" (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "exp"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "SpaceImport" ((fa "siPath" (EVar "path")) (fa "siLoc" (EVar "loc")) (fa "siExports" (EVar "exp")) (fa "siSpellings" (EApp (EApp (EVar "importedSpellings") (EVar "path")) (EVar "exp"))))))))
+(DFunDef false "spaceImport" ((PCon "ImportedSurface" (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "exp"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "SpaceImport" ((fa "siPath" (EVar "path")) (fa "siLoc" (EVar "loc")) (fa "siExports" (EVar "exp")) (fa "siSpellings" (EApp (EApp (EVar "pathBoundNames") (EVar "path")) (EVar "exp"))))))))
 (DFunDef false "spaceImport" (PWild) (EVar "None"))
 (DTypeSig false "spaceTable" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SpaceImport")) (TyApp (TyCon "OrdMap") (TyCon "SpaceRow")))))))
 (DFunDef false "spaceTable" ((PVar "key") (PVar "ns") (PVar "prog") (PVar "imports")) (EBlock (DoLet false false (PVar "binds") (EApp (EApp (EVar "flatMap") (EApp (EVar "spaceBinds") (EVar "ns"))) (EVar "imports"))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EVar "fold") (EVar "addMerged")) (EApp (EApp (EApp (EVar "fold") (EVar "addSingle")) (EVar "omEmpty")) (EVar "binds"))) (EVar "binds"))) (DoLet false true (PVar "ownRow") (ELam ((PVar "n")) (ERecordCreate "SpaceRow" ((fa "srRung" (EVar "RungOwn")) (fa "srBrought" (EListLit (ERecordCreate "Brought" ((fa "brTarget" (EApp (EApp (EApp (EVar "ownIdent") (EVar "key")) (EVar "ns")) (EVar "n"))) (fa "brModule" (EVar "key")))))))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ownRow") (EVar "n"))) (EVar "m")))) (EVar "imported")) (EApp (EApp (EVar "ownSpaceNames") (EVar "ns")) (EVar "prog"))))))
@@ -941,19 +902,7 @@ preludeBindings prelude =
 (DFunDef false "labelBind" ((PVar "imp") (PVar "label") (PCon "Some" (PVar "t"))) (EListLit (ERecordCreate "ImportBind" ((fa "ibName" (EVar "label")) (fa "ibRung" (EApp (EApp (EVar "importRung") (EVar "NsEffect")) (EFieldAccess (EVar "imp") "siPath"))) (fa "ibTargets" (EListLit (EVar "t"))) (fa "ibLoc" (EFieldAccess (EVar "imp") "siLoc")) (fa "ibModule" (EApp (EVar "identModule") (EVar "t")))))))
 (DFunDef false "labelBind" (PWild PWild (PCon "None")) (EListLit))
 (DTypeSig false "declBinds" (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "SpaceImport") (TyApp (TyCon "List") (TyCon "ImportBind")))))))
-(DFunDef false "declBinds" ((PVar "ns") (PVar "members") (PVar "origins") (PVar "imp")) (EBlock (DoLet false false (PVar "declarers") (EApp (EVar "declarersOf") (EVar "origins"))) (DoLet false false (PVar "exp") (EFieldAccess (EVar "imp") "siExports")) (DoLet false true (PVar "bindOf") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "aliasBase") (EFieldAccess (EVar "imp") "siPath")) (EVar "n"))) (DoExpr (ERecordCreate "ImportBind" ((fa "ibName" (EVar "n")) (fa "ibRung" (EApp (EApp (EVar "importRung") (EVar "ns")) (EFieldAccess (EVar "imp") "siPath"))) (fa "ibTargets" (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "ns")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "base")))) (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "declarers"))))) (fa "ibLoc" (EFieldAccess (EVar "imp") "siLoc")) (fa "ibModule" (EApp (EVar "useModId") (EFieldAccess (EVar "imp") "siPath"))))))))) (DoExpr (EApp (EApp (EVar "map") (EVar "bindOf")) (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "aliasBase") (EFieldAccess (EVar "imp") "siPath")) (EVar "n"))) (EVar "members")))) (EFieldAccess (EVar "imp") "siSpellings"))))))
-(DTypeSig false "declarersOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "declarersOf" ((PVar "rows")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "n") (PVar "d"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "m")) (arm (PCon "Some" (PVar "ds")) () (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "d")))) (EVar "ds")) (EVar "m") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "ds") (EListLit (EVar "d")))) (EVar "m")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EListLit (EVar "d"))) (EVar "m")))))) (EVar "omEmpty")) (EVar "rows")))
-(DTypeSig false "importedSpellings" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "importedSpellings" ((PCon "UseName" (PVar "ns")) PWild) (EMatch (ETuple (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "last") (EVar "ns"))) (arm (PTuple (PCon "True") (PCon "Some" (PVar "n"))) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))
-(DFunDef false "importedSpellings" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "local") PWild)) (EVar "local"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members"))))
-(DFunDef false "importedSpellings" ((PCon "UseWild" PWild) (PVar "exp")) (EApp (EVar "exportedSpellings") (EVar "exp")))
-(DFunDef false "importedSpellings" ((PCon "UseAlias" PWild (PVar "a")) (PVar "exp")) (EApp (EApp (EVar "map") (EApp (EVar "qualifiedLocal") (EVar "a"))) (EApp (EVar "exportedSpellings") (EVar "exp"))))
-(DTypeSig false "exportedSpellings" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "exportedSpellings" ((PVar "exp")) (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expTypes") (EFieldAccess (EVar "exp") "expInterfaces")) (EApp (EApp (EVar "filter") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "fst") (EVar "p")) (EVar "c")))) (EFieldAccess (EVar "exp") "expNewtypeCtors"))))) (EFieldAccess (EVar "exp") "expCtors"))))
-(DTypeSig false "aliasBase" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "aliasBase" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "p") (PVar "base")) () (EIf (EBinOp "==" (EVar "p") (EVar "a")) (EVar "base") (EVar "n"))) (arm PWild () (EVar "n"))))
-(DFunDef false "aliasBase" (PWild (PVar "n")) (EVar "n"))
+(DFunDef false "declBinds" ((PVar "ns") (PVar "members") (PVar "origins") (PVar "imp")) (EBlock (DoLet false false (PVar "declarers") (EApp (EVar "originsByName") (EVar "origins"))) (DoLet false false (PVar "exp") (EFieldAccess (EVar "imp") "siExports")) (DoLet false true (PVar "bindOf") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EFieldAccess (EVar "imp") "siPath")) (EVar "n"))) (DoExpr (ERecordCreate "ImportBind" ((fa "ibName" (EVar "n")) (fa "ibRung" (EApp (EApp (EVar "importRung") (EVar "ns")) (EFieldAccess (EVar "imp") "siPath"))) (fa "ibTargets" (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "ns")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "base")))) (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "declarers"))))) (fa "ibLoc" (EFieldAccess (EVar "imp") "siLoc")) (fa "ibModule" (EApp (EVar "useModId") (EFieldAccess (EVar "imp") "siPath"))))))))) (DoExpr (EApp (EApp (EVar "map") (EVar "bindOf")) (EApp (EApp (EApp (EVar "filterNsInSetFor") (EFieldAccess (EVar "imp") "siPath")) (EVar "members")) (EFieldAccess (EVar "imp") "siSpellings"))))))
 (DTypeSig false "insertAlias" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "AliasSurface"))) (TyFun (TyCon "ImportedSurface") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "AliasSurface"))))))
 (DFunDef false "insertAlias" ((PVar "m") (PCon "ImportedSurface" (PCon "DAttrib" PWild (PVar "d")) (PVar "exp"))) (EApp (EApp (EVar "insertAlias") (EVar "m")) (EApp (EApp (EVar "ImportedSurface") (EVar "d")) (EVar "exp"))))
 (DFunDef false "insertAlias" ((PVar "m") (PCon "ImportedSurface" (PCon "DUse" PWild (PAs "path" (PCon "UseAlias" PWild (PVar "a"))) PWild) (PVar "exp"))) (EBlock (DoLet false false (PVar "surface") (ERecordCreate "AliasSurface" ((fa "asModule" (EApp (EVar "useModId") (EVar "path"))) (fa "asDecls" (EApp (EVar "valueDeclsByName") (EVar "exp")))))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "a")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "a")) (EVar "m"))) (EListLit (EVar "surface")))) (EVar "m")))))
@@ -964,11 +913,10 @@ preludeBindings prelude =
 (DFunDef false "preludeBindings" ((PVar "prelude")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "n") (PVar "d"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "m")) (EVar "m") (EMatch (EApp (EVar "classify") (EVar "d")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EApp (EVar "Bound") (EVar "RungPrelude")) (EVar "i"))) (EVar "m"))) (arm (PCon "None") () (EVar "m")))))) (EVar "omEmpty")) (EFieldAccess (EVar "prelude") "expValueOrigins")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "identModule" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberLoc" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "ModuleExports" false) (mem "ValueDecl" true) (mem "directUnder" false) (mem "expandMemberNames" false) (mem "nsCtors" false) (mem "nsEffects" false) (mem "nsInterfaces" false) (mem "nsTypes" false) (mem "useModId" false) (mem "valueDeclsByName" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "identModule" false) (mem "mkIdent" false) (mem "useMemberLoc" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "ModuleExports" false) (mem "ValueDecl" true) (mem "directUnder" false) (mem "filterNsInSetFor" false) (mem "nsCtors" false) (mem "nsEffects" false) (mem "nsInterfaces" false) (mem "nsTypes" false) (mem "originsByName" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "useModId" false) (mem "valueDeclsByName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "splitOnChar" false))))
 (DData Public "NameRung" () ((variant "RungOwn" (ConPos)) (variant "RungExplicit" (ConPos)) (variant "RungWild" (ConPos)) (variant "RungImport" (ConPos)) (variant "RungPrelude" (ConPos)) (variant "RungQualified" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "NameRung")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RungOwn") (PCon "RungOwn")) () (EVar "True")) (arm (PTuple (PCon "RungExplicit") (PCon "RungExplicit")) () (EVar "True")) (arm (PTuple (PCon "RungWild") (PCon "RungWild")) () (EVar "True")) (arm (PTuple (PCon "RungImport") (PCon "RungImport")) () (EVar "True")) (arm (PTuple (PCon "RungPrelude") (PCon "RungPrelude")) () (EVar "True")) (arm (PTuple (PCon "RungQualified") (PCon "RungQualified")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "NameRung")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RungOwn") () (ELit (LString "RungOwn"))) (arm (PCon "RungExplicit") () (ELit (LString "RungExplicit"))) (arm (PCon "RungWild") () (ELit (LString "RungWild"))) (arm (PCon "RungImport") () (ELit (LString "RungImport"))) (arm (PCon "RungPrelude") () (ELit (LString "RungPrelude"))) (arm (PCon "RungQualified") () (ELit (LString "RungQualified")))))))
@@ -1051,7 +999,7 @@ preludeBindings prelude =
 (DTypeSig false "surfaceBinds" (TyFun (TyCon "ImportedSurface") (TyApp (TyCon "List") (TyCon "ImportBind"))))
 (DFunDef false "surfaceBinds" ((PCon "ImportedSurface" (PCon "DAttrib" PWild (PVar "d")) (PVar "exp"))) (EApp (EVar "surfaceBinds") (EApp (EApp (EVar "ImportedSurface") (EVar "d")) (EVar "exp"))))
 (DFunDef false "surfaceBinds" ((PCon "ImportedSurface" (PCon "DUse" PWild (PCon "UseAlias" PWild PWild) PWild) PWild)) (EListLit))
-(DFunDef false "surfaceBinds" ((PCon "ImportedSurface" (PCon "DUse" PWild (PVar "path") (PVar "useLoc")) (PVar "exp"))) (EBlock (DoLet false false (PVar "decls") (EApp (EVar "valueDeclsByName") (EVar "exp"))) (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "rung") (EApp (EApp (EVar "importRung") (EVar "NsValue")) (EVar "path"))) (DoLet false true (PVar "bindAt") (ELam ((PVar "local")) (ELam ((PVar "origin")) (ELam ((PVar "loc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "origin")) (EVar "decls")) (arm (PCon "Some" (PVar "ds")) () (EMatch (EApp (EApp (EMethodRef "filterMap") (EVar "classify")) (EVar "ds")) (arm (PList) () (EListLit)) (arm (PVar "ts") () (EListLit (ERecordCreate "ImportBind" ((fa "ibName" (EVar "local")) (fa "ibRung" (EVar "rung")) (fa "ibTargets" (EVar "ts")) (fa "ibLoc" (EVar "loc")) (fa "ibModule" (EVar "mid")))))))) (arm (PCon "None") () (EListLit))))))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "bindAt") (EApp (EVar "useMemberLocal") (EVar "m"))) (EApp (EVar "useMemberOrigin") (EVar "m"))) (EApp (EVar "useMemberLoc") (EVar "m"))))) (EVar "members"))) (arm (PCon "UseName" (PVar "ns")) () (EMatch (ETuple (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "last") (EVar "ns"))) (arm (PTuple (PCon "True") (PCon "Some" (PVar "n"))) () (EApp (EApp (EApp (EVar "bindAt") (EVar "n")) (EVar "n")) (EVar "useLoc"))) (arm PWild () (EListLit)))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "bindAt") (EVar "v")) (EVar "v")) (EVar "useLoc")))) (EApp (EVar "dedup") (EFieldAccess (EVar "exp") "expValues")))) (arm (PCon "UseAlias" PWild PWild) () (EListLit))))))
+(DFunDef false "surfaceBinds" ((PCon "ImportedSurface" (PCon "DUse" PWild (PVar "path") (PVar "useLoc")) (PVar "exp"))) (EBlock (DoLet false false (PVar "decls") (EApp (EVar "valueDeclsByName") (EVar "exp"))) (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoLet false false (PVar "rung") (EApp (EApp (EVar "importRung") (EVar "NsValue")) (EVar "path"))) (DoLet false true (PVar "bindAt") (ELam ((PVar "local")) (ELam ((PVar "origin")) (ELam ((PVar "loc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "origin")) (EVar "decls")) (arm (PCon "Some" (PVar "ds")) () (EMatch (EApp (EApp (EMethodRef "filterMap") (EVar "classify")) (EVar "ds")) (arm (PList) () (EListLit)) (arm (PVar "ts") () (EListLit (ERecordCreate "ImportBind" ((fa "ibName" (EVar "local")) (fa "ibRung" (EVar "rung")) (fa "ibTargets" (EVar "ts")) (fa "ibLoc" (EVar "loc")) (fa "ibModule" (EVar "mid")))))))) (arm (PCon "None") () (EListLit))))))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "bindAt") (EApp (EVar "useMemberLocal") (EVar "m"))) (EApp (EVar "useMemberOrigin") (EVar "m"))) (EApp (EVar "useMemberLoc") (EVar "m"))))) (EVar "members"))) (arm (PCon "UseName" (PVar "ns")) () (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "n")) () (EApp (EApp (EApp (EVar "bindAt") (EVar "n")) (EVar "n")) (EVar "useLoc"))) (arm (PCon "None") () (EListLit)))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "bindAt") (EVar "v")) (EVar "v")) (EVar "useLoc")))) (EApp (EVar "dedup") (EFieldAccess (EVar "exp") "expValues")))) (arm (PCon "UseAlias" PWild PWild) () (EListLit))))))
 (DFunDef false "surfaceBinds" (PWild) (EListLit))
 (DTypeSig false "classify" (TyFun (TyCon "ValueDecl") (TyApp (TyCon "Option") (TyCon "Ident"))))
 (DFunDef false "classify" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "vdNs") (arm (PCon "NsMethod") () (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EVar "OriginModule") (EFieldAccess (EVar "d") "vdModule"))) (EFieldAccess (EVar "d") "vdName"))) (arm PWild () (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EFieldAccess (EVar "d") "vdModule"))) (EFieldAccess (EVar "d") "vdName")))))
@@ -1093,7 +1041,7 @@ preludeBindings prelude =
 (DTypeSig false "spaceTables" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "ImportedSurface")) (TyApp (TyCon "List") (TyTuple (TyCon "Ns") (TyApp (TyCon "OrdMap") (TyCon "SpaceRow"))))))))
 (DFunDef false "spaceTables" ((PVar "key") (PVar "prog") (PVar "surfaces")) (EBlock (DoLet false false (PVar "imports") (EApp (EApp (EMethodRef "filterMap") (EVar "spaceImport")) (EVar "surfaces"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "ns")) (ETuple (EVar "ns") (EApp (EApp (EApp (EApp (EVar "spaceTable") (EVar "key")) (EVar "ns")) (EVar "prog")) (EVar "imports"))))) (EVar "spaces")))))
 (DTypeSig false "spaceImport" (TyFun (TyCon "ImportedSurface") (TyApp (TyCon "Option") (TyCon "SpaceImport"))))
-(DFunDef false "spaceImport" ((PCon "ImportedSurface" (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "exp"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "SpaceImport" ((fa "siPath" (EVar "path")) (fa "siLoc" (EVar "loc")) (fa "siExports" (EVar "exp")) (fa "siSpellings" (EApp (EApp (EVar "importedSpellings") (EVar "path")) (EVar "exp"))))))))
+(DFunDef false "spaceImport" ((PCon "ImportedSurface" (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "exp"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "SpaceImport" ((fa "siPath" (EVar "path")) (fa "siLoc" (EVar "loc")) (fa "siExports" (EVar "exp")) (fa "siSpellings" (EApp (EApp (EVar "pathBoundNames") (EVar "path")) (EVar "exp"))))))))
 (DFunDef false "spaceImport" (PWild) (EVar "None"))
 (DTypeSig false "spaceTable" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SpaceImport")) (TyApp (TyCon "OrdMap") (TyCon "SpaceRow")))))))
 (DFunDef false "spaceTable" ((PVar "key") (PVar "ns") (PVar "prog") (PVar "imports")) (EBlock (DoLet false false (PVar "binds") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "spaceBinds") (EVar "ns"))) (EVar "imports"))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EMethodRef "fold") (EVar "addMerged")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "addSingle")) (EVar "omEmpty")) (EVar "binds"))) (EVar "binds"))) (DoLet false true (PVar "ownRow") (ELam ((PVar "n")) (ERecordCreate "SpaceRow" ((fa "srRung" (EVar "RungOwn")) (fa "srBrought" (EListLit (ERecordCreate "Brought" ((fa "brTarget" (EApp (EApp (EApp (EVar "ownIdent") (EVar "key")) (EVar "ns")) (EVar "n"))) (fa "brModule" (EVar "key")))))))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ownRow") (EVar "n"))) (EVar "m")))) (EVar "imported")) (EApp (EApp (EVar "ownSpaceNames") (EVar "ns")) (EVar "prog"))))))
@@ -1119,19 +1067,7 @@ preludeBindings prelude =
 (DFunDef false "labelBind" ((PVar "imp") (PVar "label") (PCon "Some" (PVar "t"))) (EListLit (ERecordCreate "ImportBind" ((fa "ibName" (EVar "label")) (fa "ibRung" (EApp (EApp (EVar "importRung") (EVar "NsEffect")) (EFieldAccess (EVar "imp") "siPath"))) (fa "ibTargets" (EListLit (EVar "t"))) (fa "ibLoc" (EFieldAccess (EVar "imp") "siLoc")) (fa "ibModule" (EApp (EVar "identModule") (EVar "t")))))))
 (DFunDef false "labelBind" (PWild PWild (PCon "None")) (EListLit))
 (DTypeSig false "declBinds" (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "SpaceImport") (TyApp (TyCon "List") (TyCon "ImportBind")))))))
-(DFunDef false "declBinds" ((PVar "ns") (PVar "members") (PVar "origins") (PVar "imp")) (EBlock (DoLet false false (PVar "declarers") (EApp (EVar "declarersOf") (EVar "origins"))) (DoLet false false (PVar "exp") (EFieldAccess (EVar "imp") "siExports")) (DoLet false true (PVar "bindOf") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "aliasBase") (EFieldAccess (EVar "imp") "siPath")) (EVar "n"))) (DoExpr (ERecordCreate "ImportBind" ((fa "ibName" (EVar "n")) (fa "ibRung" (EApp (EApp (EVar "importRung") (EVar "ns")) (EFieldAccess (EVar "imp") "siPath"))) (fa "ibTargets" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "ns")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "base")))) (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "declarers"))))) (fa "ibLoc" (EFieldAccess (EVar "imp") "siLoc")) (fa "ibModule" (EApp (EVar "useModId") (EFieldAccess (EVar "imp") "siPath"))))))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "bindOf")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "aliasBase") (EFieldAccess (EVar "imp") "siPath")) (EVar "n"))) (EVar "members")))) (EFieldAccess (EVar "imp") "siSpellings"))))))
-(DTypeSig false "declarersOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "declarersOf" ((PVar "rows")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "n") (PVar "d"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "m")) (arm (PCon "Some" (PVar "ds")) () (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "d")))) (EVar "ds")) (EVar "m") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "ds") (EListLit (EVar "d")))) (EVar "m")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EListLit (EVar "d"))) (EVar "m")))))) (EVar "omEmpty")) (EVar "rows")))
-(DTypeSig false "importedSpellings" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "importedSpellings" ((PCon "UseName" (PVar "ns")) PWild) (EMatch (ETuple (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "last") (EVar "ns"))) (arm (PTuple (PCon "True") (PCon "Some" (PVar "n"))) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))
-(DFunDef false "importedSpellings" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "local") PWild)) (EVar "local"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members"))))
-(DFunDef false "importedSpellings" ((PCon "UseWild" PWild) (PVar "exp")) (EApp (EVar "exportedSpellings") (EVar "exp")))
-(DFunDef false "importedSpellings" ((PCon "UseAlias" PWild (PVar "a")) (PVar "exp")) (EApp (EApp (EMethodRef "map") (EApp (EVar "qualifiedLocal") (EVar "a"))) (EApp (EVar "exportedSpellings") (EVar "exp"))))
-(DTypeSig false "exportedSpellings" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "exportedSpellings" ((PVar "exp")) (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expTypes") (EFieldAccess (EVar "exp") "expInterfaces")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "fst") (EVar "p")) (EVar "c")))) (EFieldAccess (EVar "exp") "expNewtypeCtors"))))) (EFieldAccess (EVar "exp") "expCtors"))))
-(DTypeSig false "aliasBase" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "aliasBase" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "p") (PVar "base")) () (EIf (EBinOp "==" (EVar "p") (EVar "a")) (EVar "base") (EVar "n"))) (arm PWild () (EVar "n"))))
-(DFunDef false "aliasBase" (PWild (PVar "n")) (EVar "n"))
+(DFunDef false "declBinds" ((PVar "ns") (PVar "members") (PVar "origins") (PVar "imp")) (EBlock (DoLet false false (PVar "declarers") (EApp (EVar "originsByName") (EVar "origins"))) (DoLet false false (PVar "exp") (EFieldAccess (EVar "imp") "siExports")) (DoLet false true (PVar "bindOf") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EFieldAccess (EVar "imp") "siPath")) (EVar "n"))) (DoExpr (ERecordCreate "ImportBind" ((fa "ibName" (EVar "n")) (fa "ibRung" (EApp (EApp (EVar "importRung") (EVar "ns")) (EFieldAccess (EVar "imp") "siPath"))) (fa "ibTargets" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "ns")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "base")))) (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "declarers"))))) (fa "ibLoc" (EFieldAccess (EVar "imp") "siLoc")) (fa "ibModule" (EApp (EVar "useModId") (EFieldAccess (EVar "imp") "siPath"))))))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "bindOf")) (EApp (EApp (EApp (EVar "filterNsInSetFor") (EFieldAccess (EVar "imp") "siPath")) (EVar "members")) (EFieldAccess (EVar "imp") "siSpellings"))))))
 (DTypeSig false "insertAlias" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "AliasSurface"))) (TyFun (TyCon "ImportedSurface") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "AliasSurface"))))))
 (DFunDef false "insertAlias" ((PVar "m") (PCon "ImportedSurface" (PCon "DAttrib" PWild (PVar "d")) (PVar "exp"))) (EApp (EApp (EVar "insertAlias") (EVar "m")) (EApp (EApp (EVar "ImportedSurface") (EVar "d")) (EVar "exp"))))
 (DFunDef false "insertAlias" ((PVar "m") (PCon "ImportedSurface" (PCon "DUse" PWild (PAs "path" (PCon "UseAlias" PWild (PVar "a"))) PWild) (PVar "exp"))) (EBlock (DoLet false false (PVar "surface") (ERecordCreate "AliasSurface" ((fa "asModule" (EApp (EVar "useModId") (EVar "path"))) (fa "asDecls" (EApp (EVar "valueDeclsByName") (EVar "exp")))))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "a")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "a")) (EVar "m"))) (EListLit (EVar "surface")))) (EVar "m")))))

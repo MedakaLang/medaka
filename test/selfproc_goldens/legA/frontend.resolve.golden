@@ -4,7 +4,6 @@ addDeclProvenance : (Map String (List String), Map String Unit) -> String -> Lis
 addIfaceMethods : String -> List String -> Map String String -> Map String String
 addMergedOrigins : (String -> String) -> (Map String (List String), Map String Unit) -> List (String, String, List String) -> (Map String (List String), Map String Unit)
 addOriginsProvenance : (Map String (List String), Map String Unit) -> String -> String -> List String -> (Map String (List String), Map String Unit)
-addProvenance : Map String (List String) -> String -> String -> Map String (List String)
 aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
 aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtors : Map String ModuleExports -> List Decl -> List (String, String)
@@ -156,7 +155,6 @@ fillDeclOrigin : String -> TyConOrigin -> TyConOrigin
 fillIfaceOccOrigin : Map String TyConOrigin -> String -> String -> TyConOrigin -> TyConOrigin
 filterIfaceMethods : Map String Unit -> List (String, List String) -> List (String, List String)
 filterKeepOpen : List String -> List String -> List String
-filterNsInSetFor : UsePath -> Map String Unit -> List String -> List String
 filterOutNamesIn : List String -> (ResError -> String) -> List ResError -> List ResError
 findDups : List String -> List String -> List String
 findDupsGo : Map String Unit -> List String -> List String
@@ -191,6 +189,7 @@ implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
 implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
 importAmbiguity : Env -> Ns -> String -> Option (List String)
 importChoices : String -> List String -> String
+importNameErrors : UsePath -> ModuleExports -> List ResError
 importNameOrigins : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> UsePath -> List (String, String, List String)
 importNamesIn : (ModuleExports -> Map String Unit) -> Map String ModuleExports -> UsePath -> List String
 importOwnNameErrors : NameScope -> List ResError
@@ -238,7 +237,6 @@ letBinders : List LetBind -> List (String, BinderId)
 locKey : Option Loc -> String
 localBinding : Env -> Scope -> String -> Bool
 localMember : String -> String -> String
-localOfExpanded : (String, String, Loc) -> String
 lookupValue : Env -> Scope -> String -> Bool
 mapConstraintOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Constraint -> Constraint
 mapIfaceOccDeclLocal : (String -> String -> TyConOrigin -> TyConOrigin) -> Decl -> Decl
@@ -270,7 +268,6 @@ originName : (String, String, List String) -> String
 originOfTyName : Map String TyConOrigin -> String -> TyConOrigin
 originTraceEnabled : Ref Bool
 originTraceLog : Ref (List (String, List Decl))
-originsByName : Map String (List String) -> List (String, String) -> Map String (List String)
 originsUnder : ExportView -> Map String (List (String, String)) -> String -> List Decl -> List (String, String)
 orphanSigError : Map String Unit -> List String -> (String, Option Loc) -> List ResError
 orphanSignatureErrors : List Decl -> List ResError
@@ -462,7 +459,6 @@ unqualStmts : AliasCtx -> List DoStmt -> List DoStmt
 unqualSuper : AliasCtx -> Super -> Super
 untagOriginKey : String -> String
 untaggedOriginKeys : List (String, String) -> List String
-useBaseName : UsePath -> String -> String
 useImportNames : UsePath -> List String
 useLocalName : UsePath -> String -> String
 useMemberBinding : UseMember -> (String, String)

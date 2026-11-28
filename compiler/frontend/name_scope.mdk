@@ -28,11 +28,9 @@ import frontend.ast.{
   Loc(..),
   Ns(..),
   TyConOrigin(..),
-  UseMember(..),
   UsePath(..),
   identModule,
   mkIdent,
-  qualifiedLocal,
   useMemberLoc,
   useMemberLocal,
   useMemberOrigin,
@@ -42,17 +40,20 @@ import frontend.visibility.{
   ModuleExports,
   ValueDecl(..),
   directUnder,
-  expandMemberNames,
+  filterNsInSetFor,
   nsCtors,
   nsEffects,
   nsInterfaces,
   nsTypes,
+  originsByName,
+  pathBoundNames,
+  singleImportName,
+  useBaseName,
   useModId,
   valueDeclsByName,
 }
-import list.{last}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
-import support.util.{dedup, listLen, orElseOpt, reverseL, splitOnChar}
+import support.util.{dedup, orElseOpt, reverseL, splitOnChar}
 
 -- The rungs a module-level binding can come from, innermost first, and the
 -- source of an alias-qualified binding.
@@ -261,7 +262,8 @@ scopeCollisions scope = scope.scCollisions
 -- spelling `A.n` by every import aliased `A` whose surface binds `n`, once
 -- each.  A constructor, type or interface was brought by its importing module,
 -- or by its declaring module when the importing module re-exports two
--- declarations of the name; an effect label by its declaring module.
+-- declarations of the name; an effect label by its declaring module.  No field
+-- is scoped, so a field name answers empty.
 export
 bindingImporters : NameScope -> Ns -> String -> List String
 bindingImporters scope NsValue n = valueImporters scope n
@@ -441,9 +443,9 @@ surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
       flatMap
         (m => bindAt (useMemberLocal m) (useMemberOrigin m) (useMemberLoc m))
         members
-    UseName ns => match (listLen ns > 1, last ns)
-      (True, Some n) => bindAt n n useLoc
-      _ => []
+    UseName ns => match singleImportName ns
+      Some n => bindAt n n useLoc
+      None => []
     UseWild _ => flatMap (v => bindAt v v useLoc) (dedup exp.expValues)
     UseAlias _ _ => []
 surfaceBinds _ = []
@@ -451,7 +453,10 @@ surfaceBinds _ = []
 -- The identity a declaration row denotes, by the namespace its declaring module
 -- gave it: the surface that carries the row is not consulted, so a method
 -- re-exported without its interface is still a method.  A row whose module is
--- `""` denotes none.
+-- `""` denotes none, and this file's readers of other modules' rows (here,
+-- `labelBind`, `declBinds`) drop it.  No surface carries one: a surface is
+-- reached through an import path, which never names `""`, and resolve refuses
+-- a module keyed `""` that declares a value (`ownIdent`).
 classify : ValueDecl -> Option Ident
 classify d = match d.vdNs
   NsMethod => mkIdent NsMethod (OriginModule d.vdModule) d.vdName
@@ -561,8 +566,8 @@ spaceTablesOf scope = match !scope.scSpaces
     scope.scSpaces := Some tables
     tables
 
--- An import of a module other than `core`, with the spellings it binds in the
--- type, constructor and interface namespaces before each narrows them.
+-- An import of a module other than `core`, with every spelling it binds
+-- (`pathBoundNames`) before each namespace narrows them.
 data SpaceImport = SpaceImport {
   siPath : UsePath,
   siLoc : Loc,
@@ -590,7 +595,7 @@ spaceImport (ImportedSurface (DUse _ path loc) exp) =
       siPath = path,
       siLoc = loc,
       siExports = exp,
-      siSpellings = importedSpellings path exp,
+      siSpellings = pathBoundNames path exp,
     }
 spaceImport _ = None
 
@@ -673,10 +678,10 @@ declBinds : Ns ->
   SpaceImport ->
   List ImportBind
 declBinds ns members origins imp =
-  let declarers = declarersOf origins
+  let declarers = originsByName origins
   let exp = imp.siExports
   let bindOf n =
-    let base = aliasBase imp.siPath n
+    let base = useBaseName imp.siPath n
     ImportBind {
       ibName = n,
       ibRung = importRung ns imp.siPath,
@@ -687,50 +692,7 @@ declBinds ns members origins imp =
       ibLoc = imp.siLoc,
       ibModule = useModId imp.siPath,
     }
-  map
-    bindOf
-    (filter (n => omHasKey (aliasBase imp.siPath n) members) imp.siSpellings)
-
--- Each name's distinct declaring modules, in first-row order.
-declarersOf : List (String, String) -> OrdMap (List String)
-declarersOf rows =
-  fold
-    (m (n, d) => match omLookup n m
-      Some ds => if any (== d) ds then m else omInsert n (ds ++ [d]) m
-      None => omInsert n [d] m)
-    omEmpty
-    rows
-
--- Every local spelling one import binds as a type, constructor or interface
--- name, before a namespace narrows it to the names exported there.  A spelling
--- the module exports as a type and as a constructor is narrowed into both.
-importedSpellings : UsePath -> ModuleExports -> List String
-importedSpellings (UseName ns) _ = match (listLen ns > 1, last ns)
-  (True, Some n) => [n]
-  _ => []
-importedSpellings (UseGroup _ members) exp =
-  map ((_, local, _) => local) (flatMap (expandMemberNames exp) members)
-importedSpellings (UseWild _) exp = exportedSpellings exp
-importedSpellings (UseAlias _ a) exp =
-  map (qualifiedLocal a) (exportedSpellings exp)
-
--- A wildcard or an alias binds every exported type and interface and every
--- exported constructor but a `newtype`'s, which never leaves its module.
-exportedSpellings : ModuleExports -> List String
-exportedSpellings exp =
-  exp.expTypes
-    ++ exp.expInterfaces
-    ++ filter
-      (c => not (any (p => fst p == c) exp.expNewtypeCtors))
-      exp.expCtors
-
--- The name the module an import names exports [n] under: `T` for `A.T` under
--- `import m as A`, [n] itself under every other form.
-aliasBase : UsePath -> String -> String
-aliasBase (UseAlias _ a) n = match splitOnChar '.' n
-  [p, base] => if p == a then base else n
-  _ => n
-aliasBase _ n = n
+  map bindOf (filterNsInSetFor imp.siPath members imp.siSpellings)
 
 -- ── alias-qualified spellings ──────────────────────────────────────────────
 
