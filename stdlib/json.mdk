@@ -87,6 +87,11 @@ charOfCode k = optionOr ' ' (charFromCode k)
 -- and `wideFinish` re-enters it from a driver whose call depth is the log of
 -- the number of chunks, as `string.repeat` does. The first chunk runs before
 -- the driver is entered, so a short input costs a nested value no extra frame.
+-- A level's loop over its elements is two loops: a run of elements that hold
+-- no bracket, which returns where it stops, and a step that descends into the
+-- bracket from its own frame. A driver's depth grows with the chunks it has
+-- run, so a descent from inside a run would pay that depth at every level; a
+-- descent from the step costs the same frames at any width.
 -- `Result` would read as success and failure, which a `WideMore` is not.
 -- lint-disable-next-line rule-clone-type
 data WideStep s r = WideMore s | WideDone r
@@ -102,6 +107,19 @@ itemChunk () = 32
 
 -- One chunk's result for the width loops below, by the state each resumes from.
 type PieceStep = WideStep (Int, List String) (List String)
+
+-- A run's answer is the index it stopped at and the pieces so far.
+type RunStep = WideStep (Int, List String) (Int, List String)
+
+-- Where a run of elements or members read from text stopped: at the closing
+-- bracket (with the index after it) or at a value that opens a bracket (with
+-- its index). A member run names the key of that member: `None` is the
+-- closing brace.
+data ElemEnd = ElemClosed | ElemOpens
+
+type ElemRunStep = WideStep (Int, List Json) (Result String (ElemEnd, Int, List Json))
+
+type MemberRunStep = WideStep (Int, List (String, Json)) (Result String (Option String, Int, List (String, Json)))
 
 type StrStep = WideStep (Int, List Char) (Result String (String, Int))
 
@@ -229,49 +247,87 @@ stringifyInto (JFloat f) acc = renderFloat f :: acc
 stringifyInto (JString s) acc = escapeString s :: acc
 stringifyInto (JArray arr) acc =
   let pieces =
-    wideFinish
-      (arrayPiecesStep arr)
-      (arrayPiecesInto arr 0 ("[" :: acc) (itemChunk ()))
+    wideFinish (arrayLevelStep arr) (arrayLevelStep arr (0, "[" :: acc))
   "]" :: pieces
 stringifyInto (JObject pairs) acc =
   let pieces =
-    wideFinish
-      (objectPiecesStep pairs)
-      (objectPiecesInto pairs 0 ("{" :: acc) (itemChunk ()))
+    wideFinish (objectLevelStep pairs) (objectLevelStep pairs (0, "{" :: acc))
   "}" :: pieces
 
--- Elements from index `i` on, with a `,` before every element but the first.
-arrayPiecesInto : Array Json -> Int -> List String -> Int -> PieceStep
-arrayPiecesInto arr i acc k
-  | i >= arrayLength arr = WideDone acc
+-- Whether descending into the value opens a bracket, the one step that costs
+-- a level of frames. An empty array or object costs none.
+isNested : Json -> Bool
+isNested (JArray arr) = arrayLength arr > 0
+isNested (JObject pairs) = arrayLength pairs > 0
+isNested _ = False
+
+-- The pieces ahead of an element or member: a `,` before all but the first.
+commaBefore : Int -> List String -> List String
+commaBefore i acc = if i == 0 then acc else "," :: acc
+
+-- One step of an array's elements from index `i`: a run of elements that hold
+-- no bracket, then the element that does, descended into from this frame.
+arrayLevelStep : Array Json -> (Int, List String) -> PieceStep
+arrayLevelStep arr (i, acc) = match arrayRun arr i acc
+  (j, run) =>
+    if j >= arrayLength arr then
+      WideDone run
+    else
+      WideMore (j + 1, stringifyInto (arrayGetUnsafe j arr) (commaBefore j run))
+
+arrayRun : Array Json -> Int -> List String -> (Int, List String)
+arrayRun arr i acc =
+  wideFinish (arrayRunStep arr) (arrayRunGo arr i acc (itemChunk ()))
+
+arrayRunStep : Array Json -> (Int, List String) -> RunStep
+arrayRunStep arr (i, acc) = arrayRunGo arr i acc (itemChunk ())
+
+arrayRunGo : Array Json -> Int -> List String -> Int -> RunStep
+arrayRunGo arr i acc k
+  | i >= arrayLength arr || isNested (arrayGetUnsafe i arr) = WideDone (i, acc)
   | k == 0 = WideMore (i, acc)
   | otherwise =
-    let sep = if i == 0 then acc else "," :: acc
-    arrayPiecesInto
+    arrayRunGo
       arr
       (i + 1)
-      (stringifyInto (arrayGetUnsafe i arr) sep)
+      (stringifyInto (arrayGetUnsafe i arr) (commaBefore i acc))
       (k - 1)
 
-arrayPiecesStep : Array Json -> (Int, List String) -> PieceStep
-arrayPiecesStep arr (i, acc) = arrayPiecesInto arr i acc (itemChunk ())
+objectLevelStep : Array (String, Json) -> (Int, List String) -> PieceStep
+objectLevelStep pairs (i, acc) = match objectRun pairs i acc
+  (j, run) =>
+    if j >= arrayLength pairs then
+      WideDone run
+    else
+      let p = arrayGetUnsafe j pairs
+      WideMore (
+        j + 1,
+        stringifyInto (snd p) (memberKey (fst p) (commaBefore j run)),
+      )
 
-objectPiecesInto : Array (String, Json) ->
-  Int ->
-  List String ->
-  Int ->
-  PieceStep
-objectPiecesInto pairs i acc k
-  | i >= arrayLength pairs = WideDone acc
+objectRun : Array (String, Json) -> Int -> List String -> (Int, List String)
+objectRun pairs i acc =
+  wideFinish (objectRunStep pairs) (objectRunGo pairs i acc (itemChunk ()))
+
+objectRunStep : Array (String, Json) -> (Int, List String) -> RunStep
+objectRunStep pairs (i, acc) = objectRunGo pairs i acc (itemChunk ())
+
+objectRunGo : Array (String, Json) -> Int -> List String -> Int -> RunStep
+objectRunGo pairs i acc k
+  | i >= arrayLength pairs
+    || isNested (snd (arrayGetUnsafe i pairs)) = WideDone (i, acc)
   | k == 0 = WideMore (i, acc)
   | otherwise =
     let p = arrayGetUnsafe i pairs
-    let sep = if i == 0 then acc else "," :: acc
-    let keyed = ":" :: escapeString (fst p) :: sep
-    objectPiecesInto pairs (i + 1) (stringifyInto (snd p) keyed) (k - 1)
+    objectRunGo
+      pairs
+      (i + 1)
+      (stringifyInto (snd p) (memberKey (fst p) (commaBefore i acc)))
+      (k - 1)
 
-objectPiecesStep : Array (String, Json) -> (Int, List String) -> PieceStep
-objectPiecesStep pairs (i, acc) = objectPiecesInto pairs i acc (itemChunk ())
+-- The pieces of a member's key and its `:`, ahead of its value.
+memberKey : String -> List String -> List String
+memberKey key acc = ":" :: escapeString key :: acc
 
 {- | The value as compact JSON text, with no whitespace between tokens.
 
@@ -574,30 +630,63 @@ parseArrayAt arr d j
   | j < arrayLength arr && arrayGetUnsafe j arr == ']' =
     Ok (JArray (arrayFromList []), j + 1)
   | otherwise = do
-    (xs, k) <- wideFinish
-      (parseElemsStep arr d)
-      (parseElems arr d j [] (itemChunk ()))
+    (xs, k) <- wideFinish (parseElemsStep arr d) (parseElemsStep arr d (j, []))
     Ok (JArray (arrayFromList (reverseWide xs)), k)
 
 -- The elements read so far, last first, and the index after the closing `]`.
--- A chunk stops after `k` elements with the state to resume from.
-parseElems : Array Char -> Int -> Int -> List Json -> Int -> ElemStep
-parseElems arr d i acc k = match parseValue arr d i
-  Err why => WideDone (Err why)
-  Ok (v, j) => parseElemsCont arr d (skipWs arr j) (v :: acc) k
-
+-- One step reads a run of elements that open no bracket, then the element
+-- that does, from this frame.
 parseElemsStep : Array Char -> Int -> (Int, List Json) -> ElemStep
-parseElemsStep arr d (i, acc) = parseElems arr d i acc (itemChunk ())
+parseElemsStep arr d (i, acc) = match parseElemsRun arr d i acc
+  Err why => WideDone (Err why)
+  Ok (ElemClosed, k, run) => WideDone (Ok (run, k))
+  Ok (ElemOpens, j, run) => match parseValueAt arr d j
+    Err why => WideDone (Err why)
+    Ok (v, m) => parseElemsAfter arr (skipWs arr m) (v :: run)
 
-parseElemsCont : Array Char -> Int -> Int -> List Json -> Int -> ElemStep
-parseElemsCont arr d k acc budget
+-- The element ends at `k`: another follows, or the array closes.
+parseElemsAfter : Array Char -> Int -> List Json -> ElemStep
+parseElemsAfter arr k acc
+  | k >= arrayLength arr = WideDone (Err "unterminated array")
+  | arrayGetUnsafe k arr == ',' = WideMore (k + 1, acc)
+  | arrayGetUnsafe k arr == ']' = WideDone (Ok (acc, k + 1))
+  | otherwise = WideDone (Err "expected ',' or ']' in array")
+
+-- The run stops where an element opens a bracket, or at the closing `]`.
+parseElemsRun : Array Char ->
+  Int ->
+  Int ->
+  List Json ->
+  Result String (ElemEnd, Int, List Json)
+parseElemsRun arr d i acc =
+  wideFinish (parseRunStep arr d) (parseRunGo arr d i acc (itemChunk ()))
+
+parseRunStep : Array Char -> Int -> (Int, List Json) -> ElemRunStep
+parseRunStep arr d (i, acc) = parseRunGo arr d i acc (itemChunk ())
+
+opensBracket : Array Char -> Int -> Bool
+opensBracket arr j =
+  j < arrayLength arr
+    && (arrayGetUnsafe j arr == '[' || arrayGetUnsafe j arr == '{')
+
+parseRunGo : Array Char -> Int -> Int -> List Json -> Int -> ElemRunStep
+parseRunGo arr d i acc k =
+  let j = skipWs arr i
+  if opensBracket arr j then
+    WideDone (Ok (ElemOpens, j, acc))
+  else match parseValueAt arr d j
+    Err why => WideDone (Err why)
+    Ok (v, m) => parseRunCont arr d (skipWs arr m) (v :: acc) k
+
+parseRunCont : Array Char -> Int -> Int -> List Json -> Int -> ElemRunStep
+parseRunCont arr d k acc budget
   | k >= arrayLength arr = WideDone (Err "unterminated array")
   | arrayGetUnsafe k arr == ',' =
     if budget == 0 then
       WideMore (k + 1, acc)
     else
-      parseElems arr d (k + 1) acc (budget - 1)
-  | arrayGetUnsafe k arr == ']' = WideDone (Ok (acc, k + 1))
+      parseRunGo arr d (k + 1) acc (budget - 1)
+  | arrayGetUnsafe k arr == ']' = WideDone (Ok (ElemClosed, k + 1, acc))
   | otherwise = WideDone (Err "expected ',' or ']' in array")
 
 parseObject : Array Char -> Int -> Int -> Result String (Json, Int)
@@ -610,27 +699,52 @@ parseObjectAt arr d j
   | otherwise = do
     (ms, k) <- wideFinish
       (parseMembersStep arr d)
-      (parseMembers arr d j [] (itemChunk ()))
+      (parseMembersStep arr d (j, []))
     Ok (JObject (arrayFromList (reverseWide ms)), k)
 
 -- The members read so far, last first, and the index after the closing `}`.
-parseMembers : Array Char ->
+-- One step reads a run of members whose value opens no bracket, then the
+-- member that does, from this frame.
+parseMembersStep : Array Char -> Int -> (Int, List (String, Json)) -> MemberStep
+parseMembersStep arr d (i, acc) = match parseMembersRun arr d i acc
+  Err why => WideDone (Err why)
+  Ok (None, k, run) => WideDone (Ok (run, k))
+  Ok (Some key, j, run) => match parseValueAt arr d j
+    Err why => WideDone (Err why)
+    Ok (v, m) => parseMembersAfter arr (skipWs arr m) ((key, v) :: run)
+
+-- The member ends at `m`: another follows, or the object closes.
+parseMembersAfter : Array Char -> Int -> List (String, Json) -> MemberStep
+parseMembersAfter arr m acc
+  | m >= arrayLength arr = WideDone (Err "unterminated object")
+  | arrayGetUnsafe m arr == ',' = WideMore (m + 1, acc)
+  | arrayGetUnsafe m arr == '}' = WideDone (Ok (acc, m + 1))
+  | otherwise = WideDone (Err "expected ',' or '}' in object")
+
+-- The run stops where a member's value opens a bracket, or at the closing `}`.
+parseMembersRun : Array Char ->
   Int ->
   Int ->
   List (String, Json) ->
-  Int ->
-  MemberStep
-parseMembers arr d i acc k = parseMemberStart arr d (skipWs arr i) acc k
+  Result String (Option String, Int, List (String, Json))
+parseMembersRun arr d i acc =
+  wideFinish
+    (parseMemberRunStep arr d)
+    (parseMemberStart arr d (skipWs arr i) acc (itemChunk ()))
 
-parseMembersStep : Array Char -> Int -> (Int, List (String, Json)) -> MemberStep
-parseMembersStep arr d (i, acc) = parseMembers arr d i acc (itemChunk ())
+parseMemberRunStep : Array Char ->
+  Int ->
+  (Int, List (String, Json)) ->
+  MemberRunStep
+parseMemberRunStep arr d (i, acc) =
+  parseMemberStart arr d (skipWs arr i) acc (itemChunk ())
 
 parseMemberStart : Array Char ->
   Int ->
   Int ->
   List (String, Json) ->
   Int ->
-  MemberStep
+  MemberRunStep
 parseMemberStart arr d j acc budget
   | j >= arrayLength arr = WideDone (Err "unterminated object")
   | arrayGetUnsafe j arr == '"' = match parseStr arr (j + 1)
@@ -644,12 +758,17 @@ parseAfterKey : Array Char ->
   String ->
   List (String, Json) ->
   Int ->
-  MemberStep
+  MemberRunStep
 parseAfterKey arr d k key acc budget
   | k >= arrayLength arr = WideDone (Err "unterminated object")
-  | arrayGetUnsafe k arr == ':' = match parseValue arr d (k + 1)
-    Err why => WideDone (Err why)
-    Ok (v, m) => parseMemberCont arr d (skipWs arr m) ((key, v) :: acc) budget
+  | arrayGetUnsafe k arr == ':' =
+    let v = skipWs arr (k + 1)
+    if opensBracket arr v then
+      WideDone (Ok (Some key, v, acc))
+    else match parseValueAt arr d v
+      Err why => WideDone (Err why)
+      Ok (val, m) =>
+        parseMemberCont arr d (skipWs arr m) ((key, val) :: acc) budget
   | otherwise = WideDone (Err "expected ':' after object key")
 
 parseMemberCont : Array Char ->
@@ -657,15 +776,15 @@ parseMemberCont : Array Char ->
   Int ->
   List (String, Json) ->
   Int ->
-  MemberStep
+  MemberRunStep
 parseMemberCont arr d m acc budget
   | m >= arrayLength arr = WideDone (Err "unterminated object")
   | arrayGetUnsafe m arr == ',' =
     if budget == 0 then
       WideMore (m + 1, acc)
     else
-      parseMembers arr d (m + 1) acc (budget - 1)
-  | arrayGetUnsafe m arr == '}' = WideDone (Ok (acc, m + 1))
+      parseMemberStart arr d (skipWs arr (m + 1)) acc (budget - 1)
+  | arrayGetUnsafe m arr == '}' = WideDone (Ok (None, m + 1, acc))
   | otherwise = WideDone (Err "expected ',' or '}' in object")
 
 -- Value dispatch. `d` is the number of enclosing `[` and `{` around the value
@@ -995,7 +1114,7 @@ prettyArray : Int -> Int -> Array Json -> List String -> List String
 prettyArray n level arr acc
   | arrayLength arr == 0 = "[]" :: acc
   | otherwise =
-    let first = prettyElemsGo n (level + 1) arr 0 ("[" :: acc) (itemChunk ())
+    let first = prettyElemsStep n (level + 1) arr (0, "[" :: acc)
     let pieces = wideFinish (prettyElemsStep n (level + 1) arr) first
     "]" :: newlineAt n level :: pieces
 
@@ -1003,53 +1122,83 @@ prettyObject : Int -> Int -> Array (String, Json) -> List String -> List String
 prettyObject n level pairs acc
   | arrayLength pairs == 0 = "{}" :: acc
   | otherwise =
-    let first =
-      prettyMembersGo n (level + 1) pairs 0 ("{" :: acc) (itemChunk ())
+    let first = prettyMembersStep n (level + 1) pairs (0, "{" :: acc)
     let pieces = wideFinish (prettyMembersStep n (level + 1) pairs) first
     "}" :: newlineAt n level :: pieces
 
-prettyElemsGo : Int ->
+-- As `arrayLevelStep`: a run of elements that hold no bracket, then the
+-- element that does, descended into from this frame.
+-- Bound: depth, not width: under node's default stack `pretty` on the Wasm target returns at about 2230 levels of nested arrays and about 2110 of nested objects, and `maxNesting` is 2048.
+prettyElemsStep : Int -> Int -> Array Json -> (Int, List String) -> PieceStep
+prettyElemsStep n level arr (i, acc) = match prettyElemsRun n level arr i acc
+  (j, run) =>
+    if j >= arrayLength arr then
+      WideDone run
+    else
+      WideMore (
+        j + 1,
+        prettyInto n level (arrayGetUnsafe j arr) (elemHead n level j run),
+      )
+
+prettyElemsRun : Int ->
   Int ->
   Array Json ->
   Int ->
   List String ->
-  Int ->
-  PieceStep
--- Bound: depth, not width: a where-local go (closed over n, level, arr) overflows the Wasm stack at about 1415 levels of nested arrays under node's default stack, this top-level form at about 2150, and `maxNesting` is 2048.
--- lint-disable-next-line rule-threaded-invariant
-prettyElemsGo n level arr i acc k
-  | i >= arrayLength arr = WideDone acc
-  | k == 0 = WideMore (i, acc)
-  | otherwise =
-    let next =
-      prettyInto n level (arrayGetUnsafe i arr) (elemHead n level i acc)
-    prettyElemsGo n level arr (i + 1) next (k - 1)
+  (Int, List String)
+prettyElemsRun n level arr i0 a0 = wideFinish step (go i0 a0 (itemChunk ()))
+  where
+    step (i, acc) = go i acc (itemChunk ())
+    go i acc k
+      | i >= arrayLength arr || isNested (arrayGetUnsafe i arr) =
+        WideDone (i, acc)
+      | k == 0 = WideMore (i, acc)
+      | otherwise =
+        let next =
+          prettyInto n level (arrayGetUnsafe i arr) (elemHead n level i acc)
+        go (i + 1) next (k - 1)
 
 -- The pieces ahead of an element: the separator and the indentation.
 elemHead : Int -> Int -> Int -> List String -> List String
 elemHead n level i acc =
   newlineAt n level :: (if i == 0 then acc else "," :: acc)
 
-prettyElemsStep : Int -> Int -> Array Json -> (Int, List String) -> PieceStep
-prettyElemsStep n level arr (i, acc) =
-  prettyElemsGo n level arr i acc (itemChunk ())
+-- As `objectLevelStep`.
+-- Bound: the same as `prettyElemsStep`.
+prettyMembersStep : Int ->
+  Int ->
+  Array (String, Json) ->
+  (Int, List String) ->
+  PieceStep
+prettyMembersStep n level pairs (i, acc) =
+  match prettyMembersRun n level pairs i acc
+    (j, run) =>
+      if j >= arrayLength pairs then
+        WideDone run
+      else
+        let p = arrayGetUnsafe j pairs
+        WideMore (
+          j + 1,
+          prettyInto n level (snd p) (memberHead n level (fst p) j run),
+        )
 
-prettyMembersGo : Int ->
+prettyMembersRun : Int ->
   Int ->
   Array (String, Json) ->
   Int ->
   List String ->
-  Int ->
-  PieceStep
--- Bound: depth, not width: a where-local go (closed over n, level, arr) overflows the Wasm stack at about 1415 levels of nested arrays under node's default stack, this top-level form at about 2150, and `maxNesting` is 2048.
--- lint-disable-next-line rule-threaded-invariant
-prettyMembersGo n level pairs i acc k
-  | i >= arrayLength pairs = WideDone acc
-  | k == 0 = WideMore (i, acc)
-  | otherwise =
-    let p = arrayGetUnsafe i pairs
-    let next = prettyInto n level (snd p) (memberHead n level (fst p) i acc)
-    prettyMembersGo n level pairs (i + 1) next (k - 1)
+  (Int, List String)
+prettyMembersRun n level kvs i0 a0 = wideFinish step (go i0 a0 (itemChunk ()))
+  where
+    step (i, acc) = go i acc (itemChunk ())
+    go i acc k
+      | i >= arrayLength kvs
+        || isNested (snd (arrayGetUnsafe i kvs)) = WideDone (i, acc)
+      | k == 0 = WideMore (i, acc)
+      | otherwise =
+        let p = arrayGetUnsafe i kvs
+        let next = prettyInto n level (snd p) (memberHead n level (fst p) i acc)
+        go (i + 1) next (k - 1)
 
 -- The pieces ahead of a member's value: the separator, the indented key and `: `.
 memberHead : Int -> Int -> String -> Int -> List String -> List String
@@ -1058,14 +1207,6 @@ memberHead n level key i acc =
     :: escapeString key
     :: newlineAt n level
     :: (if i == 0 then acc else "," :: acc)
-
-prettyMembersStep : Int ->
-  Int ->
-  Array (String, Json) ->
-  (Int, List String) ->
-  PieceStep
-prettyMembersStep n level pairs (i, acc) =
-  prettyMembersGo n level pairs i acc (itemChunk ())
 
 {- | The value as JSON text spread over lines, indented `n` spaces per level.
 
@@ -1178,21 +1319,54 @@ stringifyLinesGo js acc k
 -- ── Instances ───────────────────────────────────────────────────────────
 
 arrEqJson : Array Json -> Array Json -> Int -> Bool
-arrEqJson a b i0 = wideFinish step (go i0 (itemChunk ()))
+arrEqJson a b i0 = wideFinish level (level i0)
+  where
+    level i = match arrEqRun a b i
+      None => WideDone False
+      Some j =>
+        if j >= arrayLength a then
+          WideDone True
+        else if eq (arrayGetUnsafe j a) (arrayGetUnsafe j b) then
+          WideMore (j + 1)
+        else
+          WideDone False
+
+-- The index the first elements that hold no bracket are equal up to, or
+-- `None` when two of them differ.
+arrEqRun : Array Json -> Array Json -> Int -> Option Int
+arrEqRun a b i0 = wideFinish step (go i0 (itemChunk ()))
   where
     step i = go i (itemChunk ())
     go i k
-      | i >= arrayLength a = WideDone True
+      | i >= arrayLength a || isNested (arrayGetUnsafe i a) = WideDone (Some i)
       | k == 0 = WideMore i
       | eq (arrayGetUnsafe i a) (arrayGetUnsafe i b) = go (i + 1) (k - 1)
-      | otherwise = WideDone False
+      | otherwise = WideDone None
 
 objEqJson : Array (String, Json) -> Array (String, Json) -> Int -> Bool
-objEqJson a b i0 = wideFinish step (go i0 (itemChunk ()))
+objEqJson a b i0 = wideFinish level (level i0)
+  where
+    level i = match objEqRun a b i
+      None => WideDone False
+      Some j =>
+        if j >= arrayLength a then
+          WideDone True
+        else
+          let pa = arrayGetUnsafe j a
+          let pb = arrayGetUnsafe j b
+          if fst pa == fst pb && eq (snd pa) (snd pb) then
+            WideMore (j + 1)
+          else
+            WideDone False
+
+-- As `arrEqRun`, over members whose value holds no bracket.
+objEqRun : Array (String, Json) -> Array (String, Json) -> Int -> Option Int
+objEqRun a b i0 = wideFinish step (go i0 (itemChunk ()))
   where
     step i = go i (itemChunk ())
     go i k
-      | i >= arrayLength a = WideDone True
+      | i >= arrayLength a || isNested (snd (arrayGetUnsafe i a)) =
+        WideDone (Some i)
       | k == 0 = WideMore i
       | otherwise =
         let pa = arrayGetUnsafe i a
@@ -1200,7 +1374,7 @@ objEqJson a b i0 = wideFinish step (go i0 (itemChunk ()))
         if fst pa == fst pb && eq (snd pa) (snd pb) then
           go (i + 1) (k - 1)
         else
-          WideDone False
+          WideDone None
 
 {- | Values are equal when they have the same structure. Objects compare
    member by member in order, so the same members in a different order are
