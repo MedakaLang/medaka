@@ -1,5 +1,5 @@
 # META
-source_lines=300
+source_lines=303
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/eval_props.mdk — nonce-framed property rows for the isolated
@@ -12,7 +12,10 @@ stages=DESUGAR,MARK
 --
 -- The child prints one `prepared` marker once preparation is over and before
 -- the first law runs, then each row the moment it is known, each followed by a
--- `gap` sentinel that takes whatever the next law prints, then `END`. A child
+-- `row-end` sentinel, then `END`. The sentinel terminates the row: a chunk
+-- counts as complete only when another sentinel follows it, so without it the
+-- last row a child finished before an abort would read as cut off. A law's own
+-- stdout never reaches this transcript. A child
 -- that exits 0 must have printed every row and `END`; `decodeEvalPropRows`
 -- reads exactly that, so a truncated transcript is a protocol error. A child
 -- that exits nonzero was aborted by a panic, and only then does the parent read
@@ -84,8 +87,8 @@ rowTag i = "row-\{intToString i}"
 preparedTag : String
 preparedTag = "prepared"
 
-gapTag : String
-gapTag = "gap"
+rowEndTag : String
+rowEndTag = "row-end"
 
 -- Preparation is over; no law has run.
 export
@@ -101,7 +104,7 @@ emitEvalPropRow nonce i row = do
   let prefix = noncedPrefix sentinelBase nonce
   let _ = putStrLn (sentinelLine prefix (rowTag i))
   let _ = putStrLn (stringify (propResultJson row))
-  let _ = putStrLn (sentinelLine prefix gapTag)
+  let _ = putStrLn (sentinelLine prefix rowEndTag)
   flushStdout ()
 
 export
@@ -159,7 +162,7 @@ propFailureKindText PropTypeError = "type"
 -- Decode only an exact complete inventory. The parent knows every requested
 -- name, seed and case budget before it starts the child, so accepting a
 -- prefix or an unexpected row would turn a child abort into a false pass. The
--- marker and the gaps carry no rows; their content is target output.
+-- marker and the row terminators carry no rows.
 export
 decodeEvalPropRows : String ->
   List PropRequest ->
@@ -196,12 +199,12 @@ prefixRows (request :: rest) ((Chunk tag lines True) :: chunks) i
     Err _ => []
 prefixRows _ _ _ = []
 
--- The marker and every gap, whose content is whatever the target printed.
+-- The marker and every row terminator: chunks that carry no row.
 dropFraming : List Chunk -> List Chunk
 dropFraming chunks = filter (chunk => not (isFraming chunk)) chunks
 
 isFraming : Chunk -> Bool
-isFraming (Chunk tag _ _) = tag == preparedTag || tag == gapTag
+isFraming (Chunk tag _ _) = tag == preparedTag || tag == rowEndTag
 
 expectedTags : Int -> List PropRequest -> List String
 expectedTags _ [] = [endTag]
@@ -320,12 +323,12 @@ validateFailure _ _ =
 (DFunDef false "rowTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "row-")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig false "preparedTag" (TyCon "String"))
 (DFunDef false "preparedTag" () (ELit (LString "prepared")))
-(DTypeSig false "gapTag" (TyCon "String"))
-(DFunDef false "gapTag" () (ELit (LString "gap")))
+(DTypeSig false "rowEndTag" (TyCon "String"))
+(DFunDef false "rowEndTag" () (ELit (LString "row-end")))
 (DTypeSig true "emitEvalPropPrepared" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitEvalPropPrepared" ((PVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "preparedTag"))) (EApp (EVar "flushStdout") (ELit LUnit))))
 (DTypeSig true "emitEvalPropRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "emitEvalPropRow" ((PVar "nonce") (PVar "i") (PVar "row")) (ELet false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EApp (EVar "rowTag") (EVar "i")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EVar "stringify") (EApp (EVar "propResultJson") (EVar "row")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EVar "gapTag"))) (EApp (EVar "flushStdout") (ELit LUnit)))))))
+(DFunDef false "emitEvalPropRow" ((PVar "nonce") (PVar "i") (PVar "row")) (ELet false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EApp (EVar "rowTag") (EVar "i")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EVar "stringify") (EApp (EVar "propResultJson") (EVar "row")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EVar "rowEndTag"))) (EApp (EVar "flushStdout") (ELit LUnit)))))))
 (DTypeSig true "emitEvalPropEnd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitEvalPropEnd" ((PVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "endTag"))) (EApp (EVar "flushStdout") (ELit LUnit))))
 (DTypeSig true "emitEvalPropRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -359,7 +362,7 @@ validateFailure _ _ =
 (DTypeSig false "dropFraming" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyApp (TyCon "List") (TyCon "Chunk"))))
 (DFunDef false "dropFraming" ((PVar "chunks")) (EApp (EApp (EVar "filter") (ELam ((PVar "chunk")) (EApp (EVar "not") (EApp (EVar "isFraming") (EVar "chunk"))))) (EVar "chunks")))
 (DTypeSig false "isFraming" (TyFun (TyCon "Chunk") (TyCon "Bool")))
-(DFunDef false "isFraming" ((PCon "Chunk" (PVar "tag") PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "tag") (EVar "preparedTag")) (EBinOp "==" (EVar "tag") (EVar "gapTag"))))
+(DFunDef false "isFraming" ((PCon "Chunk" (PVar "tag") PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "tag") (EVar "preparedTag")) (EBinOp "==" (EVar "tag") (EVar "rowEndTag"))))
 (DTypeSig false "expectedTags" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "expectedTags" (PWild (PList)) (EListLit (EVar "endTag")))
 (DFunDef false "expectedTags" ((PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EVar "rowTag") (EVar "i")) (EApp (EApp (EVar "expectedTags") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
@@ -420,12 +423,12 @@ validateFailure _ _ =
 (DFunDef false "rowTag" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "row-")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig false "preparedTag" (TyCon "String"))
 (DFunDef false "preparedTag" () (ELit (LString "prepared")))
-(DTypeSig false "gapTag" (TyCon "String"))
-(DFunDef false "gapTag" () (ELit (LString "gap")))
+(DTypeSig false "rowEndTag" (TyCon "String"))
+(DFunDef false "rowEndTag" () (ELit (LString "row-end")))
 (DTypeSig true "emitEvalPropPrepared" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitEvalPropPrepared" ((PVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "preparedTag"))) (EApp (EVar "flushStdout") (ELit LUnit))))
 (DTypeSig true "emitEvalPropRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "emitEvalPropRow" ((PVar "nonce") (PVar "i") (PVar "row")) (ELet false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EApp (EVar "rowTag") (EVar "i")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EVar "stringify") (EApp (EVar "propResultJson") (EVar "row")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EVar "gapTag"))) (EApp (EVar "flushStdout") (ELit LUnit)))))))
+(DFunDef false "emitEvalPropRow" ((PVar "nonce") (PVar "i") (PVar "row")) (ELet false (PVar "prefix") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EApp (EVar "rowTag") (EVar "i")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EVar "stringify") (EApp (EVar "propResultJson") (EVar "row")))) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EVar "prefix")) (EVar "rowEndTag"))) (EApp (EVar "flushStdout") (ELit LUnit)))))))
 (DTypeSig true "emitEvalPropEnd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitEvalPropEnd" ((PVar "nonce")) (ELet false PWild (EApp (EVar "putStrLn") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "endTag"))) (EApp (EVar "flushStdout") (ELit LUnit))))
 (DTypeSig true "emitEvalPropRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -459,7 +462,7 @@ validateFailure _ _ =
 (DTypeSig false "dropFraming" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyApp (TyCon "List") (TyCon "Chunk"))))
 (DFunDef false "dropFraming" ((PVar "chunks")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "chunk")) (EApp (EVar "not") (EApp (EVar "isFraming") (EVar "chunk"))))) (EVar "chunks")))
 (DTypeSig false "isFraming" (TyFun (TyCon "Chunk") (TyCon "Bool")))
-(DFunDef false "isFraming" ((PCon "Chunk" (PVar "tag") PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "tag") (EVar "preparedTag")) (EBinOp "==" (EVar "tag") (EVar "gapTag"))))
+(DFunDef false "isFraming" ((PCon "Chunk" (PVar "tag") PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "tag") (EVar "preparedTag")) (EBinOp "==" (EVar "tag") (EVar "rowEndTag"))))
 (DTypeSig false "expectedTags" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "expectedTags" (PWild (PList)) (EListLit (EVar "endTag")))
 (DFunDef false "expectedTags" ((PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EVar "rowTag") (EVar "i")) (EApp (EApp (EVar "expectedTags") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))

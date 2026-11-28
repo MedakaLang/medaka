@@ -1279,7 +1279,7 @@ prepareRequests env all ((request@(PropRequest name seed cases)) :: rest) props 
             name
             PropErroredResult
             (Some PropProtocolError)
-            "property request is ambiguous: the root module declares '{name}' more than once"
+            "property request is ambiguous: the root module declares '\{name}' more than once"
             seed
             cases)
   row :: prepareRequests env all rest props
@@ -1313,7 +1313,7 @@ streamPreparedPropRequests : PlanEnv ->
   (Int -> PropResult -> <e> Unit) ->
   <e> Unit
 streamPreparedPropRequests planEnv helpers rows propLines evalEnv runtimeDecls onRow =
-  let finished =
+  let _ =
     runPreparedRows
       (buildGenEnvWithHelpers runtimeDecls planEnv helpers)
       0
@@ -1321,8 +1321,7 @@ streamPreparedPropRequests planEnv helpers rows propLines evalEnv runtimeDecls o
       propLines
       evalEnv
       onRow
-  match finished
-    _ => ()
+  ()
 
 runPreparedRows : GenEnv ->
   Int ->
@@ -1339,18 +1338,15 @@ runPreparedRows genEnv i ((PreparedResult result) :: rest) propLines evalEnv onR
   result :: runPreparedRows genEnv (i + 1) rest propLines evalEnv onRow
 runPreparedRows genEnv i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params body) plans) :: rest) propLines evalEnv onRow =
   seedPropRng seed
-  let result = match helperFailure genEnv evalEnv plans
-    Some detail => runtimeResult name seed cases detail
-    None =>
-      beginCustomPropStream seed
-      propResultOf
-        (genEnvPlan genEnv)
-        plans
-        cases
-        seed
-        (lineOfPropName name propLines)
-        name
-        (findFailurePlanned genEnv evalEnv params plans body cases 1)
+  let result = runPlannedProp
+    genEnv
+    evalEnv
+    plans
+    name
+    seed
+    cases
+    propLines
+    (_ => findFailurePlanned genEnv evalEnv params plans body cases 1)
   onRow i result
   result :: runPreparedRows genEnv (i + 1) rest propLines evalEnv onRow
 runPreparedRows genEnv i (_ :: rest) propLines evalEnv onRow =
@@ -1447,7 +1443,7 @@ duplicateRequest name seed cases =
     name
     PropErroredResult
     (Some PropProtocolError)
-    "property request names '{name}' more than once"
+    "property request names '\{name}' more than once"
     seed
     cases
 
@@ -1475,18 +1471,15 @@ runPropRequest (request@(PropRequest name seed cases)) propLines genEnv _ rootEn
       [DProp _ _ params body] =>
         match planPropParams (genEnvPlan genEnv) name params
           Err e => capabilityResult name seed cases e
-          Ok plans => match helperFailure genEnv rootEnv plans
-            Some detail => runtimeResult name seed cases detail
-            None =>
-              beginCustomPropStream seed
-              propResultOf
-                (genEnvPlan genEnv)
-                plans
-                cases
-                seed
-                (lineOfPropName name propLines)
-                name
-                (findFailure genEnv rootEnv params body cases 1)
+          Ok plans => runPlannedProp
+            genEnv
+            rootEnv
+            plans
+            name
+            seed
+            cases
+            propLines
+            (_ => findFailure genEnv rootEnv params body cases 1)
       _ => missingRequest request
   else if listLen matches == 0 then
     missingRequest request
@@ -1532,18 +1525,15 @@ runEachResult cases propLines genEnv evalEnv rootEnv ((DProp _ name params body)
   let seedAtStart = !propRngStateRef
   (match planPropParams (genEnvPlan genEnv) name params
       Err e => capabilityResult name seedAtStart cases e
-      Ok plans => match helperFailure genEnv rootEnv plans
-        Some detail => runtimeResult name seedAtStart cases detail
-        None =>
-          beginCustomPropStream seedAtStart
-          propResultOf
-            (genEnvPlan genEnv)
-            plans
-            cases
-            seedAtStart
-            (lineOfPropName name propLines)
-            name
-            (findFailure genEnv rootEnv params body cases 1))
+      Ok plans => runPlannedProp
+        genEnv
+        rootEnv
+        plans
+        name
+        seedAtStart
+        cases
+        propLines
+        (_ => findFailure genEnv rootEnv params body cases 1))
     :: runEachResult cases propLines genEnv evalEnv rootEnv rest
 runEachResult cases propLines genEnv evalEnv rootEnv (_ :: rest) =
   runEachResult cases propLines genEnv evalEnv rootEnv rest
@@ -1584,6 +1574,32 @@ runtimeResult name seed cases detail =
     detail
     seed
     cases
+-- Runs one planned prop: an unusable helper binding is the row, otherwise
+-- [finder] runs after the custom stream is seeded, so the draws it makes start
+-- from [seed].
+runPlannedProp : GenEnv ->
+  EvalEnv (Value e) ->
+  List GenPlan ->
+  String ->
+  Int ->
+  Int ->
+  List (String, Int) ->
+  (Unit -> <e> PropOutcome (Value e)) ->
+  <e> PropResult
+runPlannedProp genEnv env plans name seed cases propLines finder =
+  match helperFailure genEnv env plans
+    Some detail => runtimeResult name seed cases detail
+    None =>
+      beginCustomPropStream seed
+      propResultOf
+        (genEnvPlan genEnv)
+        plans
+        cases
+        seed
+        (lineOfPropName name propLines)
+        name
+        (finder ())
+
 propResultOf : PlanEnv ->
   List GenPlan ->
   Int ->
