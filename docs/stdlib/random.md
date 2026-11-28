@@ -4,12 +4,13 @@ Random values: integers and floats in a range, choices, shuffles and
 samples from the seeded stream, and bytes from the operating system's
 entropy.
 
-Every function but `secureBytes` and `secureToken` draws from the seeded stream that
-`setSeed`, `randomState` and `restoreRandomState` control: the same seed
-gives the same values on every engine, and without a seed each run draws a
-different stream. The seeded stream is not for secrets. `secureBytes` and `secureToken` read the operating system's
-entropy instead, which a seed never reaches and which they never draw
-from the seeded stream.
+Every function but `secureBytes` and `secureToken` draws from the seeded
+stream that `setSeed`, `randomState` and `restoreRandomState` control: the
+same seed gives the same values on every engine, and without a seed each
+run draws a different stream. The seeded stream is not for secrets.
+`secureBytes` and `secureToken` read the operating system's entropy
+instead, which a seed never reaches and which they never draw from the
+seeded stream.
 
 A range that holds no value (`lo >= hi`, or a `Float` bound that is not
 finite) answers its lower bound without drawing, and a count of zero or
@@ -47,8 +48,8 @@ the seeded stream. This is not the prelude's `randomFloat`, whose range is
 `[-1, 1)`.
 
 ```medaka
-> let x = float () in x >= 0.0 && x < 1.0
-True
+> (_ => float ()) (setSeed 42)
+0.7248717246943267
 ```
 
 ## `floatBetween`
@@ -66,8 +67,8 @@ answers `lo` and draws nothing. A range wider than the largest finite
 ```medaka
 > floatBetween 2.5 2.5
 2.5
-> let x = floatBetween 1.0 2.0 in x >= 1.0 && x < 2.0
-True
+> (_ => floatBetween 1.0 2.0) (setSeed 42)
+1.7248717246943266
 ```
 
 ## `bool`
@@ -79,7 +80,7 @@ bool : Unit -> <Rand> Bool
 A fair coin, drawn from the seeded stream.
 
 ```medaka
-> (_ => bool ()) (setSeed 42) == (_ => bool ()) (setSeed 42)
+> (_ => bool ()) (setSeed 42)
 True
 ```
 
@@ -148,8 +149,8 @@ reads the operating system's entropy instead. `n <= 0` gives empty
 `Bytes`.
 
 ```medaka
-> (_ => bytes 4) (setSeed 7) == (_ => bytes 4) (setSeed 7)
-True
+> (_ => bytes 4) (setSeed 7)
+Bytes "d71c02cb"
 ```
 
 ## `secureBytes`
@@ -165,8 +166,8 @@ does not move `randomState`. Nothing branches on the bytes. `n <= 0` gives
 empty `Bytes`. Panics when the host's entropy source fails.
 
 ```medaka
-> secureBytes 0 == bytes 0
-True
+> secureBytes 0
+Bytes ""
 ```
 
 ## `secureToken`
