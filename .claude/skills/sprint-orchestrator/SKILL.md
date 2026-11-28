@@ -259,6 +259,10 @@ The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
 - **Merge by the reported SHA**, never by branch name; verify a "landed on
   main" claim with `git merge-base --is-ancestor <sha> origin/main`.
 - **Never background a build you then abandon.**
+- **A "Not probed" / "Not covered" line that names something runnable** (a probe, a caller
+  class, a gate by name), in a slice report or an end review, **is run, or struck with a
+  one-line reason, before the next step** (accepting the report, opening the MR). Writing it
+  down as a RECORD item is not a third option.
 - **Issue filing and PR writes are yours alone** — no dispatched agent
   touches `gh` write operations; they draft, you file.
 - **Status to Val**: short, outcome-first, at phase boundaries or when
