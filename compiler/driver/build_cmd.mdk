@@ -1052,12 +1052,17 @@ runBuildNativeRoots : BuildPaths ->
   BuildOptions ->
   <IO> Result BuildReport BuildReport
 runBuildNativeRoots paths tmpDir options =
-  -- The callers are `medaka test`'s native engines: the project profile gates
-  -- the test verb's own typecheck, and these synthesized entries are an engine
-  -- detail that runs under no profile, so the child is handed none.
+  underNoProfile (_ => runBuildNativeRootsGo paths tmpDir options None)
+
+-- Run [build] with no target profile selected, then restore the selection.  The
+-- callers are `medaka test`'s compiled engines: the project profile gates the
+-- test verb's own typecheck, and the synthesized probe entries they build are
+-- an engine detail that runs under no profile, so the child is handed none.
+underNoProfile : (Unit -> <IO> a) -> <IO> a
+underNoProfile build =
   let held = !selectedProfile
   selectedProfile := None
-  let res = runBuildNativeRootsGo paths tmpDir options None
+  let res = build ()
   selectedProfile := held
   res
 
@@ -1268,11 +1273,7 @@ runBuildWasmRoots : BuildPaths ->
   BuildOptions ->
   <IO> Result BuildReport BuildReport
 runBuildWasmRoots paths tmpDir options =
-  let held = !selectedProfile
-  selectedProfile := None
-  let res = runBuildWasmRootsGo paths tmpDir options None
-  selectedProfile := held
-  res
+  underNoProfile (_ => runBuildWasmRootsGo paths tmpDir options None)
 
 -- The front-end gate runs in the wasm emitter child, so an unset or missing
 -- `MEDAKA_WASM_EMITTER`, or a missing `wasm-tools`, is reported before any
@@ -1307,15 +1308,11 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
   if isSome edgeOutErr then
     buildErr (optionOr "" edgeOutErr)
   else if wasmEmitter == "" then
-    buildErr
-      "error: --target wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to its path"
+    buildErr ("error: " ++ wasmEmitterUnset "--target wasm")
   else if not (fileExists wasmEmitter) then
-    buildErr
-      "error: MEDAKA_WASM_EMITTER points to a missing binary: \{wasmEmitter}; build it with `sh test/wasm/build_wasm_oracle.sh`"
+    buildErr ("error: " ++ wasmEmitterMissing wasmEmitter)
   else match probeWasmTools ()
-    None =>
-      buildErr
-        "error: wasm-tools not found on PATH; install it with `cargo install wasm-tools`"
+    None => buildErr "error: wasm-tools not found on PATH; \{wasmToolsRemedy}"
     Some _ =>
       let (emitProg, emitArgs) =
         if options.boStrictEmit then
@@ -1382,11 +1379,33 @@ forwardEmitterStderr quiet err =
 -- Probe `wasm-tools` up front (the wasm analogue of the implicit clang
 -- requirement).  `wasm-tools --version` exits 0 iff the tool is reachable.
 probeWasmTools : Unit -> <IO> Option Unit
-probeWasmTools _ = match runCommand "wasm-tools" ["--version"]
-  -- fail-open-by-design: any non-clean version check reports "missing"
-  -- (None), same as a spawn failure — the caller reports the tool absent.
-  Ok (0, _, _) => Some ()
-  _ => None
+probeWasmTools _ = if toolReachable "wasm-tools" then Some () else None
+
+-- Whether `<tool> --version` exits 0.
+-- fail-open-by-design: any non-clean version check reports the tool absent, the
+-- same as a spawn failure.
+export
+toolReachable : String -> <IO> Bool
+toolReachable tool = match runCommand tool ["--version"]
+  Ok (0, _, _) => True
+  _ => False
+
+-- The sentences a missing wasm emitter or `wasm-tools` earns.  `medaka build`
+-- and `medaka test --engines wasm` name the verb differently and share the
+-- rest, so each caller supplies its own stem.
+export
+wasmEmitterUnset : String -> String
+wasmEmitterUnset verb =
+  "\{verb} needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to its path"
+
+export
+wasmEmitterMissing : String -> String
+wasmEmitterMissing path =
+  "MEDAKA_WASM_EMITTER points to a missing binary: \{path}; build it with `sh test/wasm/build_wasm_oracle.sh`"
+
+export
+wasmToolsRemedy : String
+wasmToolsRemedy = "install it with `cargo install wasm-tools`"
 
 -- STEP 2 (wasm): assemble the WAT to a .wasm with `wasm-tools parse`, then GC-
 -- validate it with `wasm-tools validate`.  Surfaces each tool's own stderr on

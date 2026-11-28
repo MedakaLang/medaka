@@ -33,11 +33,10 @@ import driver.build_cmd.{
   probeBuildPaths,
   BuildOptions(..),
   probeBuildOptions,
-  defaultMedakaRoot,
 }
 import driver.loader.{entrySearchRoots}
 import support.path.{joinPath, baseOf, dirOf}
-import support.util.{envOr, anyList, joinNl, splitNl, startsWith, listLen}
+import support.util.{anyList, joinNl, splitNl, startsWith, listLen}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import tools.probe_backend.{ProbeBackend, buildProbe, runProbe}
 import tools.probe_transcript.{
@@ -143,7 +142,7 @@ mergedPropLeaf backend held target tsrc userDecls fixed _ _ modules requests =
   match !held
     Some _ => runNativePlannedPropRequests backend target tsrc modules requests
     None =>
-      let plan = planNativePropRequests target tsrc modules requests
+      let plan = planNativePropRequests backend target tsrc modules requests
       match nativePropsSettled plan
         Some rows => rows
         None =>
@@ -345,8 +344,8 @@ runSections backend target tsrc userDecls nonce outPath k (arm :: arms) (section
       sections
 runSections _ _ _ _ _ _ _ _ _ = []
 
--- The probe's own spawns read MEDAKA and MEDAKA_ROOT from its environment, so
--- it gets the environment prefix every per-arm probe gets, plus the selector.
+-- The probe gets the environment every per-arm probe gets, plus the selector.
+-- Only the root, `medaka` and the probe's path are read from the build paths.
 runSection : ProbeBackend ->
   String ->
   String ->
@@ -358,20 +357,11 @@ runSection : ProbeBackend ->
   String ->
   <IO> ArmOut
 runSection backend target tsrc userDecls nonce outPath k arm prefix =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-  match (runProbe
-    backend
-    [
-      "MEDAKA_ROOT=" ++ root,
-      "MEDAKA=" ++ envOr "MEDAKA" (joinPath root "medaka"),
-      "MEDAKA_EMITTER="
-        ++ envOr "MEDAKA_EMITTER" (joinPath root "medaka_emitter"),
-      "\{selectorVar nonce}=\{sectionKey k}",
-    ]
-    outPath)
+  let paths = probeBuildPaths target outPath
+  match runProbe backend paths ["\{selectorVar nonce}=\{sectionKey k}"]
     Ok (code, out, errOut) =>
       if anyList (startsWith prefix) (splitNl out) then
-        armDecode nonce arm code out errOut
+        armDecode backend nonce arm code out errOut
       else
         armAlone backend target tsrc userDecls arm
     Err _ => armAlone backend target tsrc userDecls arm
@@ -382,17 +372,17 @@ armSection nonce (DocArm examples synthResults) =
 armSection nonce (TestArm first tests) = testSection nonce first tests
 armSection nonce (PropArm plan modules) = propSection nonce modules plan
 
-armDecode : String -> Arm -> Int -> String -> String -> ArmOut
-armDecode nonce (DocArm examples synthResults) code out errOut =
+armDecode : ProbeBackend -> String -> Arm -> Int -> String -> String -> ArmOut
+armDecode backend nonce (DocArm examples synthResults) code out errOut =
   DocOut
     (buildDetailsFrom
-      (doctestRendered nonce examples synthResults code out errOut)
+      (doctestRendered backend nonce examples synthResults code out errOut)
       synthResults
       examples)
-armDecode nonce (TestArm first tests) code out errOut =
-  TestOut (testResultsFromRun nonce first tests code out errOut)
-armDecode nonce (PropArm plan _) code out errOut =
-  PropOut (propResultsFromRun nonce plan code out errOut)
+armDecode backend nonce (TestArm first tests) code out errOut =
+  TestOut (testResultsFromRun backend nonce first tests code out errOut)
+armDecode backend nonce (PropArm plan _) code out errOut =
+  PropOut (propResultsFromRun backend nonce plan code out errOut)
 
 -- The arm on its own probe, exactly as its engine runs it outside a merge.
 armAlone : ProbeBackend -> String -> String -> List Decl -> Arm -> <IO> ArmOut

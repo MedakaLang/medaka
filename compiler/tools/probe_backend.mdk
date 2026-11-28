@@ -16,9 +16,13 @@ import driver.build_cmd.{
   defaultMedakaRoot,
   runBuildNativeRoots,
   runBuildWasmRoots,
+  toolReachable,
+  wasmEmitterMissing,
+  wasmEmitterUnset,
+  wasmToolsRemedy,
 }
 import tools.probe_transcript.{runUnderSeed}
-import tools.doctest.{Engine(..)}
+import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
 import support.util.{envOr}
 
@@ -31,6 +35,17 @@ probeBackendOf : Engine -> Option ProbeBackend
 probeBackendOf EngInterp = None
 probeBackendOf EngNative = Some NativeProbe
 probeBackendOf EngWasm = Some WasmProbe
+
+-- The engine a backend serves; [probeBackendOf]'s inverse.
+probeEngine : ProbeBackend -> Engine
+probeEngine NativeProbe = EngNative
+probeEngine WasmProbe = EngWasm
+
+-- The word a row's text and engine tag use for the backend that produced it
+-- ("native" or "wasm"), the one `medaka test` prints beside the row.
+export
+probeLabel : ProbeBackend -> String
+probeLabel backend = engineName (probeEngine backend)
 
 -- Build the probe entry `paths.bpInput` to `paths.bpOut` in the scratch dir
 -- [tmpDir].
@@ -45,19 +60,30 @@ buildProbe NativeProbe paths tmpDir options =
 buildProbe WasmProbe paths tmpDir options =
   runBuildWasmRoots paths tmpDir options
 
--- Run the built probe [out] with the environment [assignments] and the run's
--- seed.
+-- Run the probe built to `paths.bpOut` with the run's seed, the environment the
+-- probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
 export
 runProbe : ProbeBackend ->
+  BuildPaths ->
   List String ->
-  String ->
   <IO> Result String (Int, String, String)
-runProbe backend assignments out =
-  runUnderSeed (probeRunArgv backend (probeRoot ()) assignments out)
+runProbe backend paths extra =
+  let env = probeEnv paths
+  runUnderSeed (probeRunArgv backend paths.bpRoot (env ++ extra) paths.bpOut)
+
+-- The probe's own spawns (`test_process.medakaBin`) read `MEDAKA`,
+-- `MEDAKA_ROOT` and `MEDAKA_EMITTER` from its environment; an unset emitter
+-- resolves to `<root>/medaka_emitter`.
+probeEnv : BuildPaths -> <IO> List String
+probeEnv paths = [
+  "MEDAKA_ROOT=" ++ paths.bpRoot,
+  "MEDAKA=" ++ paths.bpMedaka,
+  "MEDAKA_EMITTER="
+    ++ envOr "MEDAKA_EMITTER" (joinPath paths.bpRoot "medaka_emitter"),
+]
 
 -- The `env` argument list after the seed assignment: the assignments, then the
 -- command.  [root] is the medaka checkout the wasm host script is read from.
-export
 probeRunArgv : ProbeBackend -> String -> List String -> String -> List String
 probeRunArgv NativeProbe _ assignments out = assignments ++ [out]
 probeRunArgv WasmProbe root assignments out =
@@ -69,8 +95,8 @@ probeBuiltHow : ProbeBackend -> String
 probeBuiltHow NativeProbe = "natively"
 probeBuiltHow WasmProbe = "for wasmgc/node"
 
--- Every tool the backend needs, checked before any build.  The native backend's
--- tools are reported by the build itself, as they always were.
+-- Every tool the backend needs, checked before any build.  The native build
+-- reports its own missing tools.
 export
 probeBackendReady : ProbeBackend -> <IO> Result String Unit
 probeBackendReady NativeProbe = Ok ()
@@ -78,17 +104,18 @@ probeBackendReady WasmProbe =
   let emitter = envOr "MEDAKA_WASM_EMITTER" ""
   let script = wasmHostScript (probeRoot ())
   wasmReadiness WasmPieces {
-    wpEmitter = emitter,
-    wpEmitterFound = emitter /= "" && fileExists emitter,
-    wpWasmTools = toolAnswers "wasm-tools",
-    wpNode = toolAnswers "node",
+    wpEmitter = if emitter == "" then None else Some emitter,
+    wpEmitterFound = fileExists emitter,
+    wpWasmTools = toolReachable "wasm-tools",
+    wpNode = toolReachable "node",
     wpScript = script,
     wpScriptFound = fileExists script,
   }
 
--- What the wasm backend found on this machine.
+-- What the wasm backend found on this machine.  [wpEmitter] is the
+-- `MEDAKA_WASM_EMITTER` path, `None` when it is unset.
 data WasmPieces = WasmPieces {
-  wpEmitter : String,
+  wpEmitter : Option String,
   wpEmitterFound : Bool,
   wpWasmTools : Bool,
   wpNode : Bool,
@@ -98,18 +125,21 @@ data WasmPieces = WasmPieces {
 
 -- The first missing piece, as the sentence that says how to supply it.
 wasmReadiness : WasmPieces -> Result String Unit
-wasmReadiness pieces
-  | pieces.wpEmitter == "" =
-    Err
-      "--engines wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to its path"
-  | not pieces.wpEmitterFound =
-    Err
-      "MEDAKA_WASM_EMITTER points to a missing binary: \{pieces.wpEmitter}; build it with `sh test/wasm/build_wasm_oracle.sh`"
+wasmReadiness pieces = match pieces.wpEmitter
+  None => Err (wasmEmitterUnset "--engines wasm")
+  Some emitter =>
+    if not pieces.wpEmitterFound then
+      Err (wasmEmitterMissing emitter)
+    else
+      wasmToolsReadiness pieces
+
+wasmToolsReadiness : WasmPieces -> Result String Unit
+wasmToolsReadiness pieces
   | not pieces.wpWasmTools =
-    Err
-      "--engines wasm needs wasm-tools on PATH; install it with `cargo install wasm-tools`"
+    Err "--engines wasm needs wasm-tools on PATH; \{wasmToolsRemedy}"
   | not pieces.wpNode =
-    Err "--engines wasm runs each probe under node, which is not on PATH"
+    Err
+      "--engines wasm runs each probe under node, which is not on PATH; install Node 24 or later"
   | not pieces.wpScriptFound =
     Err
       "--engines wasm needs the wasm host script \{pieces.wpScript}; set MEDAKA_ROOT to a medaka checkout"
@@ -120,9 +150,3 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 
 probeRoot : Unit -> <IO> String
 probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-
--- fail-open-by-design: any non-clean version check reports the tool absent.
-toolAnswers : String -> <IO> Bool
-toolAnswers tool = match runCommand tool ["--version"]
-  Ok (0, _, _) => True
-  _ => False

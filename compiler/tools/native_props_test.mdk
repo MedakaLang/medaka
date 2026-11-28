@@ -19,8 +19,9 @@ import tools.probe_transcript.{
 }
 import tools.prop_runner.{
   PropRequest(..), propResultName, propResultSeed, propResultCases,
-  propResultDetail, propResultPassed, propResultStatus, propResultFailureKind,
-  PropResult, PropStatus(..), PropFailureKind(..), filterProps
+  propResultDetail, propResultEngine, propResultPassed, propResultStatus,
+  propResultFailureKind, PropResult, PropStatus(..), PropFailureKind(..),
+  filterProps
 }
 
 test "probe namespaces avoid occupied bindings and aliases without rewriting source" = expectAll
@@ -180,6 +181,23 @@ test "completed malformed transcript fields are protocol errors before truncatio
     expectEqual
       (map (_ => ("shape", -91, 23)) [0..=5])
       (map replayMetadata (protocolRows ++ [malformedDetail, incomplete])),
+  ]
+
+test "a row names the backend that built the probe" =
+  let request = PropRequest "shape" 1 1
+  let badSeed = [Chunk "0.seed" ["unterminated"] True]
+  let rowOn = backend => classifyOn backend goodTranscript "unused" request 0
+  let badOn = backend => classifyOn backend badSeed "unused" request 0
+  expectAll [
+    expectEqual
+      ["native", "wasm"]
+      (map (b => propResultEngine (rowOn b)) [NativeProbe, WasmProbe]),
+    expectEqual
+      "native property runner: malformed replay seed in native transcript"
+      (propResultDetail (badOn NativeProbe)),
+    expectEqual
+      "wasm property runner: malformed replay seed in wasm transcript"
+      (propResultDetail (badOn WasmProbe)),
   ]
 
 test "native transcripts distinguish successful laws and false laws at wide seeds" =
@@ -378,7 +396,12 @@ pathKeyedPlan : Result String String -> NativePropPlan
 pathKeyedPlan spelling =
   let spellings = omInsert pathKeyed spelling omEmpty
   let requests = [PropRequest "shape" 1 1]
-  plannedRequests spellings pathKeyedSource pathKeyedModules requests
+  plannedRequests
+    NativeProbe
+    spellings
+    pathKeyedSource
+    pathKeyedModules
+    requests
 
 test "a module keyed by its path is imported by the spelling that reaches it" =
   let plan = pathKeyedPlan (Ok "list")
@@ -577,7 +600,16 @@ classifyNativeTranscript : List Chunk ->
   Int ->
   PropResult
 classifyNativeTranscript chunks note request i =
-  classifyNativeFields (indexNativeChunks chunks omEmpty) note request i
+  classifyOn NativeProbe chunks note request i
+
+classifyOn : ProbeBackend ->
+  List Chunk ->
+  String ->
+  PropRequest ->
+  Int ->
+  PropResult
+classifyOn backend chunks note request i =
+  classifyNativeFields backend (indexNativeChunks chunks omEmpty) note request i
 
 -- Expose the rendered probe without compiling it so the registry shape can be
 -- checked directly.  The execution path above and this renderer share the
