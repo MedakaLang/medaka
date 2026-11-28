@@ -396,20 +396,48 @@ test "mangleCtorCollisions renames only ctors declared by two units" = expectAll
               ]))))),
   ]
 
-test "mangleCtorCollisions exempts Pass and Fail" =
-  expectEqual
-    ["Pass"]
-    (ctorNames
-      (declsOf
-        "bmod"
-        (snd
-          (mangleCtorCollisions
-            []
-            []
-            (parseUnits [
-              ("amod", "public export data A = Pass\n"),
-              ("bmod", "public export data B = Pass\n"),
-            ])))))
+test "mangleCtorCollisions renames a user Pass and keeps the test module's" = expectAll
+  [
+    expectEqual
+      ["m626d6f64__Pass"]
+      (ctorNames
+        (declsOf
+          "bmod"
+          (snd
+            (mangleCtorCollisions
+              []
+              []
+              (parseUnits [
+                ("amod", "public export data A = Pass\n"),
+                ("bmod", "public export data B = Pass\n"),
+              ]))))),
+    expectEqual
+      ["Pass", "Fail"]
+      (ctorNames
+        (declsOf
+          "test"
+          (snd
+            (mangleCtorCollisions
+              []
+              []
+              (parseUnits [
+                ("test", "public export data E = Pass | Fail\n"),
+                ("bmod", "public export data B = Pass | Fail\n"),
+              ]))))),
+    expectEqual
+      ["m626d6f64__Pass", "m626d6f64__Fail"]
+      (ctorNames
+        (declsOf
+          "bmod"
+          (snd
+            (mangleCtorCollisions
+              []
+              []
+              (parseUnits [
+                ("test", "public export data E = Pass | Fail\n"),
+                ("bmod", "public export data B = Pass | Fail\n"),
+              ]))))),
+  ]
 
 -- Evaluate the flattened output so a captured imported function changes the
 -- observable value rather than merely changing a synthesized spelling.

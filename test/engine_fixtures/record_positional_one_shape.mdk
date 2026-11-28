@@ -1,7 +1,7 @@
 -- A value of a named-field constructor behaves the same however it was built,
 -- by positional application or by a record literal: `==` through a derived and a
 -- hand-written `Eq`, field access, record and variant update, a record pattern
--- naming some fields, and `debug` (MedakaLang/medaka#3479).
+-- naming some fields, and `debug`.
 data BoxW = BoxW { w : Int } deriving (Eq)
 
 data BoxP = BoxP Int deriving (Eq)
