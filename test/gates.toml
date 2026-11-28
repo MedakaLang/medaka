@@ -308,7 +308,7 @@ link = "production"
 [[gate]]
 name = "lsp_harness"
 area = "tools"
-shard = "gates_3"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -556,7 +556,7 @@ link = "production"
 [[gate]]
 name = "pds/test/car_vectors"
 area = "engines"
-shard = "gates_3"
+shard = "gates_8"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -1185,7 +1185,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/writer_oracle"
 area = "engines"
-shard = "gates_8"
+shard = "gates_6"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1209,7 +1209,7 @@ link = "production"
 [[gate]]
 name = "sqlite3/test/db_open"
 area = "engines"
-shard = "gates_7"
+shard = "gates_8"
 project = "sqlite3"
 tiers = ["merge"]
 cost = "cheap"
@@ -1754,7 +1754,7 @@ link = "production"
 [[gate]]
 name = "target_fixtures"
 area = "types"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1770,7 +1770,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_check"
 area = "types"
-shard = "gates_8"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2077,7 +2077,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_error_quality_baseline"
 area = "diagnostics"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2157,7 +2157,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_fmt_roundtrip"
 area = "frontend"
-shard = "gates_3"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2349,7 +2349,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_lint_cache"
 area = "tools"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2609,7 +2609,7 @@ link = "production"
 [[gate]]
 name = "wasm_jsffi"
 area = "wasm"
-shard = "gates_8"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2729,7 +2729,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_preflight_base"
 area = "infra"
-shard = "gates_7"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3085,7 +3085,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_wasm_single_traversal"
 area = "wasm"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -3197,7 +3197,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_tmc_parity"
 area = "backend"
-shard = "gates_3"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -3213,7 +3213,7 @@ link = "production"
 [[gate]]
 name = "wasm_host_profile_agreement"
 area = "wasm"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3229,7 +3229,7 @@ link = "production"
 [[gate]]
 name = "wasm_host_probes"
 area = "wasm"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -4115,16 +4115,11 @@ link = "production"
 # It sits on a `wasm_arm = true` row because the `inlang` job that runs
 # test/stdlib_suite_test.mdk has no Wasm emitter and no node, and this gate
 # needs both (`wasm_emit_modules_main` is the emitter, `node>=24` the host).
-#
-# `shard` below is a GUESS, as every brand-new gate's must be ([W-SHARD-DERIVED],
-# #2178): it has no row in test/gate_cost_baseline.json yet, so `medaka gate
-# balance` HARD-REFUSES to place it until a CI run measures it, and
-# `ci-gen-drift` reds until the follow-up `medaka gate balance && make gen-ci`
-# commit. The balancer must keep it on a Node-bearing row.
+# The balancer must keep it on a Node-bearing row.
 [[gate]]
 name = "stdlib_wasm_suite"
 area = "wasm"
-shard = "gates_8"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
