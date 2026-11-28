@@ -218,7 +218,7 @@ escapeString s =
       (escapeGo arr (arrayLength arr - 1) ["\""] charChunk)
   stringConcat ("\"" :: pieces)
 
--- # Writing arrays and objects
+-- Writing arrays and objects.
 --
 -- `stringify`, `pretty` and `==` walk nested arrays and objects without
 -- recursion, as `parse` reads them: the containers still open are a list,
