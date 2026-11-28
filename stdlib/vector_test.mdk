@@ -1,11 +1,14 @@
--- Tests for `insertAtInPlace`, `removeAtInPlace` and the `Foldable` `foldUntil`
--- in `stdlib/vector.mdk`.
+-- Tests for `insertAtInPlace`, `removeAtInPlace`, the `Foldable` `foldUntil`
+-- and the `Ord` and `Hashable` instances in `stdlib/vector.mdk`.
 --
 -- The reference answers are written on lists, apart from the vector, so the
 -- shifts are checked element for element rather than only by round trip.
 
 import test.{expectEqual}
 import vector.{fromList, insertAtInPlace, push, removeAtInPlace}
+import vector as V
+import map as M
+import hash_map as H
 
 -- # The reference reading
 
@@ -93,3 +96,113 @@ test "foldUntil on a Vector that breaks at the first element visits exactly one"
 
 test "foldUntil on an empty Vector is the seed" =
   expectEqual 7 (foldUntil (_ x => Break x) 7 (fromList ([] : List Int)))
+
+-- # Ord
+--
+-- The 100,000-element rows build with `fromArray` because `fromList` and `==`
+-- on vectors that large overflow `medaka run`; equality at that size is
+-- asserted through `compare`.
+
+big : Int
+big = 100000
+
+ones : Int -> V.Vector Int
+ones n = V.fromArray (arrayMake n 1)
+
+lastIs2 : V.Vector Int
+lastIs2 = V.fromArray (arrayMakeWith big (i => if i == big - 1 then 2 else 1))
+
+test "compare of equal vectors of 100000 is Eq" =
+  expectEqual Eq (compare (ones big) (ones big))
+
+test "compare of 100000 that differ at the last element" =
+  expectEqual (Lt, Gt) (compare (ones big) lastIs2, compare lastIs2 (ones big))
+
+test "a prefix of 99999 sorts first" =
+  expectEqual
+    (Lt, Gt)
+    (compare (ones (big - 1)) (ones big), compare (ones big) (ones (big - 1)))
+
+test "lt, gt, lte and gte at 100000" =
+  expectEqual
+    [True, False, True, False, False, True, False, True]
+    [
+      lt (ones big) lastIs2,
+      gt (ones big) lastIs2,
+      lte (ones big) lastIs2,
+      gte (ones big) lastIs2,
+      lt lastIs2 (ones big),
+      gt lastIs2 (ones big),
+      lte lastIs2 (ones big),
+      gte lastIs2 (ones big),
+    ]
+
+test "min and max at 100000" =
+  let lo = ones big
+  let hi = lastIs2
+  expectEqual
+    (Eq, Eq, Eq, Eq)
+    (
+      compare (min lo hi) lo,
+      compare (max lo hi) hi,
+      compare (min hi lo) lo,
+      compare (max hi lo) hi,
+    )
+
+test "compare orders vectors lexicographically with a prefix first" =
+  expectEqual
+    [Lt, Lt, Gt, Eq]
+    [
+      compare (fromList [1, 2]) (fromList [1, 2, 0]),
+      compare (fromList [1, 2, 9]) (fromList [1, 3]),
+      compare (fromList [2]) (fromList [1, 9, 9]),
+      compare (fromList ([] : List Int)) (fromList []),
+    ]
+
+test "equal vectors of different capacity compare Eq" =
+  let a = fromList [1, 2, 3]
+  let b = fromList [1, 2]
+  push 3 b
+  expectEqual (3, 4, Eq) (V.capacity a, V.capacity b, compare a b)
+
+test "a Map keyed by vectors lists its keys in lexicographic order" =
+  let m = M.fromList [
+    (fromList [2], "c"),
+    (fromList [1, 5], "b"),
+    (fromList [1], "a"),
+  ]
+  expectEqual [[1], [1, 5], [2]] (map toList (M.keys m))
+
+prop "compare on vectors is compare on their element lists" (xs : List Int) (ys : List Int) =
+  compare (fromList xs) (fromList ys) == compare xs ys
+
+prop "compare on vectors is Eq exactly when they are equal" (xs : List Int) (ys : List Int) =
+  compare (fromList xs) (fromList ys) == Eq == (fromList xs == fromList ys)
+
+-- # Hashable
+
+test "a vector of 100000 ones hashes like the array of them" =
+  expectEqual (-617461124665846624) (hash (ones big))
+
+test "a vector hashes to the fold acc * 33 + hash x from 0" =
+  expectEqual
+    (180884623740, 180884623740)
+    (hash (fromList [1, 2, 3]), hash [1, 2, 3])
+
+test "equal vectors of different capacity hash equally" =
+  let a : V.Vector Int = fromList [1, 2, 3]
+  let b = fromList [1, 2]
+  push 3 b
+  expectEqual (3, 4, True) (V.capacity a, V.capacity b, hash a == hash b)
+
+test "a HashMap keyed by vectors finds an equal vector built another way" =
+  let m = H.new ()
+  H.setInPlace (fromList [1, 2, 3]) "x" m
+  H.setInPlace (fromList [3, 2, 1]) "y" m
+  let probe = fromList [1]
+  push 2 probe
+  push 3 probe
+  expectEqual (Some "x", None) (H.get probe m, H.get (fromList [1, 2]) m)
+
+prop "a vector hashes as the list and the array of its elements do" (xs : List Int) =
+  hash (fromList xs) == hash xs && hash (fromList xs) == hash (arrayFromList xs)

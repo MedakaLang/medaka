@@ -23,10 +23,12 @@ running doctests in stdlib/vector.mdk
   ok   stdlib/vector.mdk:379: sum (fromList [1, 2, 3, 4])
   ok   stdlib/vector.mdk:389: length (fromList [9, 8, 7])
   ok   stdlib/vector.mdk:395: eq (fromList [1, 2, 3]) (fromList [1, 2, 3])
-  ok   stdlib/vector.mdk:402: debug (fromList [1, 2, 3])
-  ok   stdlib/vector.mdk:410: display (fromList ["a", "b"])
+  ok   stdlib/vector.mdk:409: compare (fromList [1, 2]) (fromList [1, 2, 0])
+  ok   stdlib/vector.mdk:443: hash (fromList [1, 2, 3]) == hash [1, 2, 3]
+  ok   stdlib/vector.mdk:464: debug (fromList [1, 2, 3])
+  ok   stdlib/vector.mdk:472: display (fromList ["a", "b"])
 
-stdlib/vector.mdk: 26/26 passed
+stdlib/vector.mdk: 28/28 passed
 Testing "sortInPlace agrees with an independent insertion sortInPlace" [eval] ... OK (100 tests passed)
 Testing "sortInPlace is idempotent" [eval] ... OK (100 tests passed)
 Testing "sortInPlaceBy is stable on ties" [eval] ... OK (100 tests passed)

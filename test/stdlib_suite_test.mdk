@@ -264,8 +264,8 @@ suites = [
   ("u64", (33, EvalAndNative)),
   ("u8", (29, EvalAndNative)),
   ("validation", (20, EvalAndNative)),
-  ("vector", (32, EvalAndNative)),
-  ("vector_test", (10, EvalAndNative)),
+  ("vector", (34, EvalAndNative)),
+  ("vector_test", (25, EvalAndNative)),
 ]
 
 rosterNames : List String
@@ -690,9 +690,9 @@ test "stdlib/u8.mdk executed >= 29 assertions" = floorExpectation "u8"
 test "stdlib/validation.mdk executed >= 20 assertions" =
   floorExpectation "validation"
 
-test "stdlib/vector.mdk executed >= 32 assertions" = floorExpectation "vector"
+test "stdlib/vector.mdk executed >= 34 assertions" = floorExpectation "vector"
 
-test "stdlib/vector_test.mdk executed >= 10 assertions" =
+test "stdlib/vector_test.mdk executed >= 25 assertions" =
   floorExpectation "vector_test"
 
 -- # The zero-assertion pins
