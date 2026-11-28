@@ -35,7 +35,7 @@ import tools.prop_plan.{
   PlanVisibility(..), planErrorText, buildPlanEnvModules, planFor, planDef,
   instantiateCtor, typeKeyWord, ctorWeights, listLengthBound, listBoundDecays,
   listLenMax, optionWeights, resultWeights, maxGenDepth, SoftWeight(..),
-  softCtorWeights, intMin, intMax, structuralRngModulus,
+  softCtorWeights, builtinOrigin, intMin, intMax, structuralRngModulus,
   structuralRngMultiplier, structuralRngIncrement, structuralRngMixMultiplier1,
   structuralRngMixMultiplier2, structuralRngWordModulus, structuralRngWordHalf,
   ShrinkAction(..), shrinkActions, IntShrinkStep(..), intShrinkSteps
@@ -899,8 +899,8 @@ carrierSourceTy nonce modules carrier =
 -- writes it: the probe's typechecker does not unify the aliased spelling of a
 -- prelude type with the bare one.
 qualifyCarrierTy : String -> List PlanModule -> Ty -> (Ty, Bool)
-qualifyCarrierTy _ _ (ty@(TyCon { tyConOrigin = (OriginModule "core") })) =
-  (ty, False)
+qualifyCarrierTy _ _ (ty@(TyCon { tyConOrigin = o }))
+  | builtinOrigin o = (ty, False)
 qualifyCarrierTy nonce modules (ty@(TyCon { tyConName, tyConOrigin = (OriginModule owner) })) =
   match moduleAlias nonce modules owner
     Some alias => (TyCon { ty | tyConName = "\{alias}.\{tyConName}" }, True)

@@ -1,5 +1,5 @@
 # META
-source_lines=747
+source_lines=746
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the list and array rendering and string indexing in
@@ -12,6 +12,7 @@ stages=DESUGAR,MARK
 import test.{expectEqual, expectTrue, expectFalse, expectAll, Expectation}
 import array as A
 import map.{Map}
+import list.{lookup}
 import string.{repeat}
 
 -- # Debug and Display of lists
@@ -602,9 +603,9 @@ test "debug of Some around 100000 characters with a space only at the end parent
     expectEqual "Some ([x" (stringSlice 0 8 text),
   ]
 
--- # The top-level-space scan against the recursion it replaced
+-- # The top-level-space scan against a per-character reference
 
--- Copy of the one-frame-per-character scan, kept to compare against.
+-- One frame per character, the oracle for the chunked scan.
 baseHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Bool
 -- Bound: the copy keeps the replaced function's exact shape, so a where-local `go` would compare a different program.
 -- lint-disable-next-line rule-threaded-invariant
@@ -679,19 +680,17 @@ prop "the chunked scan agrees with the one-frame-per-character scan" (xs : List 
   let s = stringConcat (map pieceAt xs)
   newScan s == baseScan s
 
-test "the chunked scan agrees with the base scan on 400 pseudo-random strings" =
+test "the chunked scan agrees with the base scan on pseudo-random strings" =
   let disagreeing = filter (s => newScan s /= baseScan s) randomScanStrings
   let hits = filter newScan randomScanStrings
   expectAll [
-    expectEqual 0 (length disagreeing),
+    expectEqual [] disagreeing,
     expectTrue (length hits > 20),
     expectTrue (length hits < 380),
   ]
 
 markAt : Int -> List (Int, String) -> String
-markAt i marks = match find (m => fst m == i) marks
-  Some (_, piece) => piece
-  None => "a"
+markAt i marks = optionOr "a" (lookup i marks)
 
 placed : Int -> List (Int, String) -> String
 placed len marks = stringConcat (map (i => markAt i marks) [0..=len - 1])
@@ -734,7 +733,7 @@ test "a top-level space at a chunk boundary is found by both scans" =
     filter
       (c => newScan (fst c) /= snd c || baseScan (fst c) /= snd c)
       bareCases
-  expectAll [expectEqual 0 (length wrong), expectTrue (length bareCases > 30)]
+  expectAll [expectEqual [] wrong, expectTrue (length bareCases > 30)]
 
 test "a bracket closing at a chunk boundary decides the scan like the base" =
   let wrong =
@@ -742,7 +741,7 @@ test "a bracket closing at a chunk boundary decides the scan like the base" =
       (c => newScan (fst c) /= snd c || baseScan (fst c) /= snd c)
       bracketedCases
   expectAll [
-    expectEqual 0 (length wrong),
+    expectEqual [] wrong,
     expectTrue (length bracketedCases > 50),
   ]
 
@@ -754,6 +753,7 @@ test "strings of 255 to 513 characters with no space and no bracket scan to Fals
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "Expectation" false))))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false))))
 (DTest false "debug of an empty list" (EApp (EApp (EVar "expectEqual") (ELit (LString "[]"))) (EApp (EVar "debug") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DTest false "debug of a one-element list has no separator" (EApp (EApp (EVar "expectEqual") (ELit (LString "[1]"))) (EApp (EVar "debug") (EListLit (ELit (LInt 1))))))
@@ -906,9 +906,9 @@ test "strings of 255 to 513 characters with no space and no bracket scan to Fals
 (DTypeSig false "randomScanStrings" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "randomScanStrings" () (EApp (EApp (EVar "flatMap") (ELam ((PVar "seed")) (EApp (EApp (EVar "map") (ELam ((PVar "len")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "lcgPieces") (EVar "seed")) (EVar "len"))))) (EVar "scanLengths")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true)))
 (DProp false "the chunked scan agrees with the one-frame-per-character scan" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "pieceAt")) (EVar "xs")))) (DoExpr (EBinOp "==" (EApp (EVar "newScan") (EVar "s")) (EApp (EVar "baseScan") (EVar "s"))))))
-(DTest false "the chunked scan agrees with the base scan on 400 pseudo-random strings" (EBlock (DoLet false false (PVar "disagreeing") (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "/=" (EApp (EVar "newScan") (EVar "s")) (EApp (EVar "baseScan") (EVar "s"))))) (EVar "randomScanStrings"))) (DoLet false false (PVar "hits") (EApp (EApp (EVar "filter") (EVar "newScan")) (EVar "randomScanStrings"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "length") (EVar "disagreeing"))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EVar "length") (EVar "hits")) (ELit (LInt 20)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EVar "length") (EVar "hits")) (ELit (LInt 380)))))))))
+(DTest false "the chunked scan agrees with the base scan on pseudo-random strings" (EBlock (DoLet false false (PVar "disagreeing") (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "/=" (EApp (EVar "newScan") (EVar "s")) (EApp (EVar "baseScan") (EVar "s"))))) (EVar "randomScanStrings"))) (DoLet false false (PVar "hits") (EApp (EApp (EVar "filter") (EVar "newScan")) (EVar "randomScanStrings"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "disagreeing")) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EVar "length") (EVar "hits")) (ELit (LInt 20)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EVar "length") (EVar "hits")) (ELit (LInt 380)))))))))
 (DTypeSig false "markAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "String"))))
-(DFunDef false "markAt" ((PVar "i") (PVar "marks")) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "m")) (EBinOp "==" (EApp (EVar "fst") (EVar "m")) (EVar "i")))) (EVar "marks")) (arm (PCon "Some" (PTuple PWild (PVar "piece"))) () (EVar "piece")) (arm (PCon "None") () (ELit (LString "a")))))
+(DFunDef false "markAt" ((PVar "i") (PVar "marks")) (EApp (EApp (EVar "optionOr") (ELit (LString "a"))) (EApp (EApp (EVar "lookup") (EVar "i")) (EVar "marks"))))
 (DTypeSig false "placed" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "String"))))
 (DFunDef false "placed" ((PVar "len") (PVar "marks")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "markAt") (EVar "i")) (EVar "marks")))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "len") (ELit (LInt 1))) true))))
 (DTypeSig false "boundaryLengths" (TyApp (TyCon "List") (TyCon "Int")))
@@ -919,14 +919,15 @@ test "strings of 255 to 513 characters with no space and no bracket scan to Fals
 (DFunDef false "bareCases" () (EApp (EApp (EVar "flatMap") (ELam ((PVar "len")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EIf (EBinOp "<" (EVar "p") (EVar "len")) (EListLit (ETuple (EApp (EApp (EVar "placed") (EVar "len")) (EListLit (ETuple (EVar "p") (ELit (LString " "))))) (EVar "True"))) (EListLit)))) (EVar "boundaryPositions")))) (EVar "boundaryLengths")))
 (DTypeSig false "bracketedCases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "bracketedCases" () (EApp (EApp (EVar "flatMap") (ELam ((PVar "len")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "q")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "len")) (EBinOp "<" (EVar "q") (EVar "len"))) (EBinOp "/=" (EVar "p") (EVar "q"))) (EListLit (ETuple (EApp (EApp (EVar "placed") (EVar "len")) (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "("))) (ETuple (EVar "q") (ELit (LString ")"))) (ETuple (EVar "p") (ELit (LString " "))))) (EBinOp ">" (EVar "p") (EVar "q")))) (EListLit)))) (EListLit (ELit (LInt 253)) (ELit (LInt 255)) (ELit (LInt 256)) (ELit (LInt 258)) (ELit (LInt 511)) (ELit (LInt 512)))))) (EListLit (ELit (LInt 254)) (ELit (LInt 255)) (ELit (LInt 256)) (ELit (LInt 257)) (ELit (LInt 510)) (ELit (LInt 511)) (ELit (LInt 512)))))) (EVar "boundaryLengths")))
-(DTest false "a top-level space at a chunk boundary is found by both scans" (EBlock (DoLet false false (PVar "wrong") (EApp (EApp (EVar "filter") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "newScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c"))) (EBinOp "/=" (EApp (EVar "baseScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c")))))) (EVar "bareCases"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "length") (EVar "wrong"))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EVar "length") (EVar "bareCases")) (ELit (LInt 30)))))))))
-(DTest false "a bracket closing at a chunk boundary decides the scan like the base" (EBlock (DoLet false false (PVar "wrong") (EApp (EApp (EVar "filter") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "newScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c"))) (EBinOp "/=" (EApp (EVar "baseScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c")))))) (EVar "bracketedCases"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "length") (EVar "wrong"))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EVar "length") (EVar "bracketedCases")) (ELit (LInt 50)))))))))
+(DTest false "a top-level space at a chunk boundary is found by both scans" (EBlock (DoLet false false (PVar "wrong") (EApp (EApp (EVar "filter") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "newScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c"))) (EBinOp "/=" (EApp (EVar "baseScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c")))))) (EVar "bareCases"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "wrong")) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EVar "length") (EVar "bareCases")) (ELit (LInt 30)))))))))
+(DTest false "a bracket closing at a chunk boundary decides the scan like the base" (EBlock (DoLet false false (PVar "wrong") (EApp (EApp (EVar "filter") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "newScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c"))) (EBinOp "/=" (EApp (EVar "baseScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c")))))) (EVar "bracketedCases"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "wrong")) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EVar "length") (EVar "bracketedCases")) (ELit (LInt 50)))))))))
 (DTest false "strings of 255 to 513 characters with no space and no bracket scan to False" (EBlock (DoLet false false (PVar "plain") (EApp (EApp (EVar "map") (ELam ((PVar "len")) (EApp (EApp (EVar "repeat") (EVar "len")) (ELit (LString "a"))))) (EVar "boundaryLengths"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (ELam (PWild) (EVar "False"))) (EVar "boundaryLengths"))) (EApp (EApp (EVar "map") (EVar "newScan")) (EVar "plain"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "Expectation" false))))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false))))
 (DTest false "debug of an empty list" (EApp (EApp (EVar "expectEqual") (ELit (LString "[]"))) (EApp (EMethodRef "debug") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DTest false "debug of a one-element list has no separator" (EApp (EApp (EVar "expectEqual") (ELit (LString "[1]"))) (EApp (EMethodRef "debug") (EListLit (ELit (LInt 1))))))
@@ -1079,9 +1080,9 @@ test "strings of 255 to 513 characters with no space and no bracket scan to Fals
 (DTypeSig false "randomScanStrings" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "randomScanStrings" () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "seed")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "len")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "lcgPieces") (EVar "seed")) (EVar "len"))))) (EVar "scanLengths")))) (ERangeList (ELit (LInt 1)) (ELit (LInt 40)) true)))
 (DProp false "the chunked scan agrees with the one-frame-per-character scan" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "pieceAt")) (EVar "xs")))) (DoExpr (EBinOp "==" (EApp (EVar "newScan") (EVar "s")) (EApp (EVar "baseScan") (EVar "s"))))))
-(DTest false "the chunked scan agrees with the base scan on 400 pseudo-random strings" (EBlock (DoLet false false (PVar "disagreeing") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "/=" (EApp (EVar "newScan") (EVar "s")) (EApp (EVar "baseScan") (EVar "s"))))) (EVar "randomScanStrings"))) (DoLet false false (PVar "hits") (EApp (EApp (EMethodRef "filter") (EVar "newScan")) (EVar "randomScanStrings"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "disagreeing"))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EMethodRef "length") (EVar "hits")) (ELit (LInt 20)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EMethodRef "length") (EVar "hits")) (ELit (LInt 380)))))))))
+(DTest false "the chunked scan agrees with the base scan on pseudo-random strings" (EBlock (DoLet false false (PVar "disagreeing") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "/=" (EApp (EVar "newScan") (EVar "s")) (EApp (EVar "baseScan") (EVar "s"))))) (EVar "randomScanStrings"))) (DoLet false false (PVar "hits") (EApp (EApp (EMethodRef "filter") (EVar "newScan")) (EVar "randomScanStrings"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "disagreeing")) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EMethodRef "length") (EVar "hits")) (ELit (LInt 20)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EMethodRef "length") (EVar "hits")) (ELit (LInt 380)))))))))
 (DTypeSig false "markAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "String"))))
-(DFunDef false "markAt" ((PVar "i") (PVar "marks")) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "m")) (EBinOp "==" (EApp (EVar "fst") (EVar "m")) (EVar "i")))) (EVar "marks")) (arm (PCon "Some" (PTuple PWild (PVar "piece"))) () (EVar "piece")) (arm (PCon "None") () (ELit (LString "a")))))
+(DFunDef false "markAt" ((PVar "i") (PVar "marks")) (EApp (EApp (EVar "optionOr") (ELit (LString "a"))) (EApp (EApp (EVar "lookup") (EVar "i")) (EVar "marks"))))
 (DTypeSig false "placed" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "String"))))
 (DFunDef false "placed" ((PVar "len") (PVar "marks")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "markAt") (EVar "i")) (EVar "marks")))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "len") (ELit (LInt 1))) true))))
 (DTypeSig false "boundaryLengths" (TyApp (TyCon "List") (TyCon "Int")))
@@ -1092,6 +1093,6 @@ test "strings of 255 to 513 characters with no space and no bracket scan to Fals
 (DFunDef false "bareCases" () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "len")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EIf (EBinOp "<" (EVar "p") (EVar "len")) (EListLit (ETuple (EApp (EApp (EVar "placed") (EVar "len")) (EListLit (ETuple (EVar "p") (ELit (LString " "))))) (EVar "True"))) (EListLit)))) (EVar "boundaryPositions")))) (EVar "boundaryLengths")))
 (DTypeSig false "bracketedCases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "bracketedCases" () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "len")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "q")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "len")) (EBinOp "<" (EVar "q") (EVar "len"))) (EBinOp "/=" (EVar "p") (EVar "q"))) (EListLit (ETuple (EApp (EApp (EVar "placed") (EVar "len")) (EListLit (ETuple (ELit (LInt 0)) (ELit (LString "("))) (ETuple (EVar "q") (ELit (LString ")"))) (ETuple (EVar "p") (ELit (LString " "))))) (EBinOp ">" (EVar "p") (EVar "q")))) (EListLit)))) (EListLit (ELit (LInt 253)) (ELit (LInt 255)) (ELit (LInt 256)) (ELit (LInt 258)) (ELit (LInt 511)) (ELit (LInt 512)))))) (EListLit (ELit (LInt 254)) (ELit (LInt 255)) (ELit (LInt 256)) (ELit (LInt 257)) (ELit (LInt 510)) (ELit (LInt 511)) (ELit (LInt 512)))))) (EVar "boundaryLengths")))
-(DTest false "a top-level space at a chunk boundary is found by both scans" (EBlock (DoLet false false (PVar "wrong") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "newScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c"))) (EBinOp "/=" (EApp (EVar "baseScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c")))))) (EVar "bareCases"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "wrong"))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EMethodRef "length") (EVar "bareCases")) (ELit (LInt 30)))))))))
-(DTest false "a bracket closing at a chunk boundary decides the scan like the base" (EBlock (DoLet false false (PVar "wrong") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "newScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c"))) (EBinOp "/=" (EApp (EVar "baseScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c")))))) (EVar "bracketedCases"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "wrong"))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EMethodRef "length") (EVar "bracketedCases")) (ELit (LInt 50)))))))))
+(DTest false "a top-level space at a chunk boundary is found by both scans" (EBlock (DoLet false false (PVar "wrong") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "newScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c"))) (EBinOp "/=" (EApp (EVar "baseScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c")))))) (EVar "bareCases"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "wrong")) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EMethodRef "length") (EVar "bareCases")) (ELit (LInt 30)))))))))
+(DTest false "a bracket closing at a chunk boundary decides the scan like the base" (EBlock (DoLet false false (PVar "wrong") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "/=" (EApp (EVar "newScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c"))) (EBinOp "/=" (EApp (EVar "baseScan") (EApp (EVar "fst") (EVar "c"))) (EApp (EVar "snd") (EVar "c")))))) (EVar "bracketedCases"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "wrong")) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EMethodRef "length") (EVar "bracketedCases")) (ELit (LInt 50)))))))))
 (DTest false "strings of 255 to 513 characters with no space and no bracket scan to False" (EBlock (DoLet false false (PVar "plain") (EApp (EApp (EMethodRef "map") (ELam ((PVar "len")) (EApp (EApp (EVar "repeat") (EVar "len")) (ELit (LString "a"))))) (EVar "boundaryLengths"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "False"))) (EVar "boundaryLengths"))) (EApp (EApp (EMethodRef "map") (EVar "newScan")) (EVar "plain"))))))

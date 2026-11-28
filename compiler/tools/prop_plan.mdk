@@ -465,6 +465,7 @@ planForGo env propName param ty0 = go ty0
       None => Err (PlanError propName param ty PEUnsupportedType "")
       Some key => planNominal env propName param key (planArgs ty)
 
+export
 builtinOrigin : TyConOrigin -> Bool
 builtinOrigin OriginBuiltin = True
 builtinOrigin (OriginModule "core") = True
