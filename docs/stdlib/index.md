@@ -496,6 +496,18 @@ A mutable set of distinct elements, keyed by hash.
 - [`insertInPlace`](hash_set.md#insertinplace)
 - [`deleteInPlace`](hash_set.md#deleteinplace)
 
+## [`heap`](heap.md)
+
+A persistent priority queue, smallest element first.
+
+- [`Heap`](heap.md#heap-1)
+- [`fromList`](heap.md#fromlist)
+- [`push`](heap.md#push)
+- [`pop`](heap.md#pop)
+- [`peek`](heap.md#peek)
+- [`merge`](heap.md#merge)
+- [`size`](heap.md#size)
+
 ## [`hex`](hex.md)
 
 Hexadecimal encoding and decoding.
