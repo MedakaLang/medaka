@@ -110,8 +110,8 @@ engineLabel EvalAndNative = "eval+native"
    a tautology.
 
    The floors are `summary.passed` counts, not source-text sums of
-   `prop`/`test`/doctest declarations. The two differ: `core` runs 138
-   assertions from 32 `prop` declarations and 106 doctest lines, and reading
+   `prop`/`test`/doctest declarations. The two differ: `core` runs 155
+   assertions from 36 `prop` declarations and 119 doctest lines, and reading
    the declarations alone commits a floor four times too low.
 
    `EvalAndNative` is the column every row carries unless something stops
@@ -132,10 +132,10 @@ engineLabel EvalAndNative = "eval+native"
 
    `core` is `Eval` and must stay `Eval`: `medaka test --native
    stdlib/core.mdk` skips its DOCTESTS with a loud named skip citing #1334,
-   which `test/diff_compiler_test_native.sh` asserts on. Its 32 `prop`
-   declarations do run under the native arm, and only its 106 doctest lines
-   are interpreter-only; the row is `Eval` because a native arm that ran 32
-   of the module's 138 assertions could not be compared with the eval arm's
+   which `test/diff_compiler_test_native.sh` asserts on. Its 36 `prop`
+   declarations do run under the native arm, and only its 119 doctest lines
+   are interpreter-only; the row is `Eval` because a native arm that ran 36
+   of the module's 155 assertions could not be compared with the eval arm's
    count at all.
 
    `async` is `Eval` for a reason that is a bug rather than a policy: its
@@ -157,8 +157,7 @@ suites : List (String, (Int, Engine))
 suites = [
   ("args", (44, EvalAndNative)),
   -- The Array interface impls and their doctest live in `core`, so their
-  -- assertions count there: array 53 + core 135 = 188 before the move,
-  -- array 52 + core 138 = 190 after it (one doctest moved, two props added).
+  -- assertions count there.
   ("array", (52, EvalAndNative)),
   ("async", (10, Eval)),
   ("async_test", (2, NativeCapability)),
