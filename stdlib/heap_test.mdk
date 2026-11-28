@@ -7,9 +7,10 @@
 -- rows build their inputs in chunks and consume results with `fold` and
 -- `size` rather than with core walks over the whole list.
 
-import list.{Down(..), drop, head, replicate, sort}
+import list.{Down(..), drop, head, replicate, sort, unfold}
 import test.{
-  expectAll, expectEqual, expectNone, expectNotEqual, expectSome, expectTrue
+  expectAll, expectEqual, expectFalse, expectNone, expectNotEqual, expectSome,
+  expectTrue
 }
 import heap.{Heap, fromList, merge, peek, pop, push, size}
 
@@ -17,9 +18,7 @@ import heap.{Heap, fromList, merge, peek, pop, push, size}
 
 -- The elements popped one at a time, in the order popped.
 drain : Heap Int -> List Int
-drain h = match pop h
-  None => []
-  Some (x, rest) => x :: drain rest
+drain = unfold pop
 
 -- The heap reached by pushing the elements one at a time.
 pushedAll : List Int -> Heap Int
@@ -297,8 +296,31 @@ test "toList, foldRight and length of 100000 elements" =
     expectEqual bigSum (foldRight (+) 0 ascending),
   ]
 
--- `debug` of 100000 elements is not run-safe, so these report whether two
--- heaps are equal as a word instead of rendering the heaps.
+test "foldUntil, foldMap, any, all and elem over 100000 elements" =
+  let mapped = arrayFromList (foldMap (x => [x]) scrambled)
+  expectAll [
+    expectEqual
+      3
+      (foldUntil
+        (n x => if x > 3 then Break n else Continue (n + 1))
+        0
+        descending),
+    expectEqual bigSum (foldUntil (acc x => Continue (acc + x)) 0 scrambled),
+    expectEqual big (arrayLength mapped),
+    expectEqual 1 mapped[0],
+    expectEqual big mapped[big - 1],
+    expectTrue (any (big == _) ascending),
+    expectFalse (any (big < _) ascending),
+    expectTrue (all (0 < _) scrambled),
+    expectFalse (all (big > _) scrambled),
+    expectTrue (elem big scrambled),
+    expectFalse (elem (big + 1) scrambled),
+  ]
+
+-- `expectTrue (a == b)` and `expectEqual True (a == b)` are rejected by
+-- `rule-test-bool-literal-equal` and `rule-test-equal-in-true`, and
+-- `expectEqual a b` would render two 100000-element heaps on a failure, so
+-- these report whether two heaps are equal as a word.
 sameness : Heap Int -> Heap Int -> String
 sameness a b = if a == b then "equal" else "different"
 

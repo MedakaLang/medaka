@@ -1,5 +1,5 @@
 # META
-source_lines=328
+source_lines=350
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/heap.mdk`.
@@ -11,9 +11,10 @@ stages=DESUGAR,MARK
 -- rows build their inputs in chunks and consume results with `fold` and
 -- `size` rather than with core walks over the whole list.
 
-import list.{Down(..), drop, head, replicate, sort}
+import list.{Down(..), drop, head, replicate, sort, unfold}
 import test.{
-  expectAll, expectEqual, expectNone, expectNotEqual, expectSome, expectTrue
+  expectAll, expectEqual, expectFalse, expectNone, expectNotEqual, expectSome,
+  expectTrue
 }
 import heap.{Heap, fromList, merge, peek, pop, push, size}
 
@@ -21,9 +22,7 @@ import heap.{Heap, fromList, merge, peek, pop, push, size}
 
 -- The elements popped one at a time, in the order popped.
 drain : Heap Int -> List Int
-drain h = match pop h
-  None => []
-  Some (x, rest) => x :: drain rest
+drain = unfold pop
 
 -- The heap reached by pushing the elements one at a time.
 pushedAll : List Int -> Heap Int
@@ -301,8 +300,31 @@ test "toList, foldRight and length of 100000 elements" =
     expectEqual bigSum (foldRight (+) 0 ascending),
   ]
 
--- `debug` of 100000 elements is not run-safe, so these report whether two
--- heaps are equal as a word instead of rendering the heaps.
+test "foldUntil, foldMap, any, all and elem over 100000 elements" =
+  let mapped = arrayFromList (foldMap (x => [x]) scrambled)
+  expectAll [
+    expectEqual
+      3
+      (foldUntil
+        (n x => if x > 3 then Break n else Continue (n + 1))
+        0
+        descending),
+    expectEqual bigSum (foldUntil (acc x => Continue (acc + x)) 0 scrambled),
+    expectEqual big (arrayLength mapped),
+    expectEqual 1 mapped[0],
+    expectEqual big mapped[big - 1],
+    expectTrue (any (big == _) ascending),
+    expectFalse (any (big < _) ascending),
+    expectTrue (all (0 < _) scrambled),
+    expectFalse (all (big > _) scrambled),
+    expectTrue (elem big scrambled),
+    expectFalse (elem (big + 1) scrambled),
+  ]
+
+-- `expectTrue (a == b)` and `expectEqual True (a == b)` are rejected by
+-- `rule-test-bool-literal-equal` and `rule-test-equal-in-true`, and
+-- `expectEqual a b` would render two 100000-element heaps on a failure, so
+-- these report whether two heaps are equal as a word.
 sameness : Heap Int -> Heap Int -> String
 sameness a b = if a == b then "equal" else "different"
 
@@ -332,11 +354,11 @@ test "a heap of Down of 100000 elements pops the largest first" =
   ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "Down" true) (mem "drop" false) (mem "head" false) (mem "replicate" false) (mem "sort" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectNotEqual" false) (mem "expectSome" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("list") ((mem "Down" true) (mem "drop" false) (mem "head" false) (mem "replicate" false) (mem "sort" false) (mem "unfold" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectNotEqual" false) (mem "expectSome" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("heap") ((mem "Heap" false) (mem "fromList" false) (mem "merge" false) (mem "peek" false) (mem "pop" false) (mem "push" false) (mem "size" false))))
 (DTypeSig false "drain" (TyFun (TyApp (TyCon "Heap") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "drain" ((PVar "h")) (EMatch (EApp (EVar "pop") (EVar "h")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "x") (PVar "rest"))) () (EBinOp "::" (EVar "x") (EApp (EVar "drain") (EVar "rest"))))))
+(DFunDef false "drain" () (EApp (EVar "unfold") (EVar "pop")))
 (DTypeSig false "pushedAll" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Heap") (TyCon "Int"))))
 (DFunDef false "pushedAll" ((PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "push") (EVar "x")) (EVar "acc")))) (EVar "empty")) (EVar "xs")))
 (DTest false "the empty heap has no smallest element" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectNone") (EApp (EVar "peek") (EAnnot (EVar "empty") (TyApp (TyCon "Heap") (TyCon "Int"))))) (EApp (EVar "expectNone") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "pop") (EAnnot (EVar "empty") (TyApp (TyCon "Heap") (TyCon "Int")))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "size") (EAnnot (EVar "empty") (TyApp (TyCon "Heap") (TyCon "Int"))))) (EApp (EVar "expectTrue") (EApp (EVar "isEmpty") (EAnnot (EVar "empty") (TyApp (TyCon "Heap") (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EAnnot (EVar "empty") (TyApp (TyCon "Heap") (TyCon "Int"))))))))
@@ -391,6 +413,7 @@ test "a heap of Down of 100000 elements pops the largest first" =
 (DTest false "pop from 100000 elements" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "pop") (EVar "scrambled")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EBinOp "-" (EVar "big") (ELit (LInt 1))))) (EApp (EApp (EVar "map") (EBinOp "<<" (EVar "size") (EVar "snd"))) (EApp (EVar "pop") (EVar "scrambled")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EVar "secondSmallest") (EVar "scrambled"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EVar "secondSmallest") (EVar "descending"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7)))) (EApp (EVar "secondSmallest") (EVar "allSeven"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "size") (EVar "scrambled"))))))
 (DTest false "merge of two heaps of 100000 elements" (EBlock (DoLet false false (PVar "both") (EApp (EApp (EVar "merge") (EVar "ascending")) (EVar "ascending"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "big"))) (EApp (EVar "size") (EVar "both"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EVar "peek") (EVar "both"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EVar "secondSmallest") (EVar "both"))) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "bigSum"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "both"))) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "big"))) (EApp (EVar "size") (EBinOp "++" (EVar "ascending") (EVar "scrambled")))))))))
 (DTest false "toList, foldRight and length of 100000 elements" (EBlock (DoLet false false (PVar "listed") (EApp (EVar "arrayFromList") (EApp (EVar "toList") (EVar "scrambled")))) (DoLet false false (PVar "backwards") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "::" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit)) (EVar "descending")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "length") (EVar "scrambled"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "arrayLength") (EVar "listed"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EApp (EVar "$core.index") (EVar "listed")) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EApp (EVar "$core.index") (EVar "listed")) (EBinOp "-" (EVar "big") (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "arrayLength") (EVar "backwards"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EApp (EVar "$core.index") (EVar "backwards")) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EApp (EVar "$core.index") (EVar "backwards")) (EBinOp "-" (EVar "big") (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EVar "bigSum")) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "ascending"))))))))
+(DTest false "foldUntil, foldMap, any, all and elem over 100000 elements" (EBlock (DoLet false false (PVar "mapped") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x")))) (EVar "scrambled")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EApp (EVar "foldUntil") (ELam ((PVar "n") (PVar "x")) (EIf (EBinOp ">" (EVar "x") (ELit (LInt 3))) (EApp (EVar "Break") (EVar "n")) (EApp (EVar "Continue") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (ELit (LInt 0))) (EVar "descending"))) (EApp (EApp (EVar "expectEqual") (EVar "bigSum")) (EApp (EApp (EApp (EVar "foldUntil") (ELam ((PVar "acc") (PVar "x")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x"))))) (ELit (LInt 0))) (EVar "scrambled"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "arrayLength") (EVar "mapped"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EApp (EVar "$core.index") (EVar "mapped")) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EApp (EVar "$core.index") (EVar "mapped")) (EBinOp "-" (EVar "big") (ELit (LInt 1))))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "big") (EVar "$sec$s")))) (EVar "ascending"))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "big") (EVar "$sec$s")))) (EVar "ascending"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (ELit (LInt 0)) (EVar "$sec$s")))) (EVar "scrambled"))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "big") (EVar "$sec$s")))) (EVar "scrambled"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "elem") (EVar "big")) (EVar "scrambled"))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "elem") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (EVar "scrambled"))))))))
 (DTypeSig false "sameness" (TyFun (TyApp (TyCon "Heap") (TyCon "Int")) (TyFun (TyApp (TyCon "Heap") (TyCon "Int")) (TyCon "String"))))
 (DFunDef false "sameness" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit (LString "equal")) (ELit (LString "different"))))
 (DTest false "equality of heaps of 100000 elements" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "ascending")) (EVar "descending"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "ascending")) (EVar "ascending"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "ascending")) (EApp (EApp (EVar "push") (ELit (LInt 1))) (EVar "descending")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "ascending")) (EApp (EVar "fromList") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EVar "i")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "allSeven")) (EVar "ascending"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EAnnot (EVar "empty") (TyApp (TyCon "Heap") (TyCon "Int")))) (EApp (EVar "fromList") (EListLit)))))))
@@ -398,11 +421,11 @@ test "a heap of Down of 100000 elements pops the largest first" =
 (DTest false "a heap of Down of 100000 elements pops the largest first" (EBlock (DoLet false false (PVar "h") (EApp (EVar "fromList") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EVar "Down") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "Down") (EVar "big")))) (EApp (EVar "peek") (EVar "h"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "size") (EVar "h"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "Down" true) (mem "drop" false) (mem "head" false) (mem "replicate" false) (mem "sort" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectNotEqual" false) (mem "expectSome" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("list") ((mem "Down" true) (mem "drop" false) (mem "head" false) (mem "replicate" false) (mem "sort" false) (mem "unfold" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectNotEqual" false) (mem "expectSome" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("heap") ((mem "Heap" false) (mem "fromList" false) (mem "merge" false) (mem "peek" false) (mem "pop" false) (mem "push" false) (mem "size" false))))
 (DTypeSig false "drain" (TyFun (TyApp (TyCon "Heap") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "drain" ((PVar "h")) (EMatch (EApp (EVar "pop") (EVar "h")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "x") (PVar "rest"))) () (EBinOp "::" (EVar "x") (EApp (EVar "drain") (EVar "rest"))))))
+(DFunDef false "drain" () (EApp (EVar "unfold") (EVar "pop")))
 (DTypeSig false "pushedAll" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Heap") (TyCon "Int"))))
 (DFunDef false "pushedAll" ((PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "push") (EVar "x")) (EVar "acc")))) (EMethodRef "empty")) (EVar "xs")))
 (DTest false "the empty heap has no smallest element" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectNone") (EApp (EVar "peek") (EAnnot (EMethodRef "empty") (TyApp (TyCon "Heap") (TyCon "Int"))))) (EApp (EVar "expectNone") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "pop") (EAnnot (EMethodRef "empty") (TyApp (TyCon "Heap") (TyCon "Int")))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "size") (EAnnot (EMethodRef "empty") (TyApp (TyCon "Heap") (TyCon "Int"))))) (EApp (EVar "expectTrue") (EApp (EMethodRef "isEmpty") (EAnnot (EMethodRef "empty") (TyApp (TyCon "Heap") (TyCon "Int"))))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EAnnot (EMethodRef "empty") (TyApp (TyCon "Heap") (TyCon "Int"))))))))
@@ -457,6 +480,7 @@ test "a heap of Down of 100000 elements pops the largest first" =
 (DTest false "pop from 100000 elements" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "pop") (EVar "scrambled")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EBinOp "-" (EVar "big") (ELit (LInt 1))))) (EApp (EApp (EMethodRef "map") (EBinOp "<<" (EVar "size") (EVar "snd"))) (EApp (EVar "pop") (EVar "scrambled")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EVar "secondSmallest") (EVar "scrambled"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EVar "secondSmallest") (EVar "descending"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7)))) (EApp (EVar "secondSmallest") (EVar "allSeven"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "size") (EVar "scrambled"))))))
 (DTest false "merge of two heaps of 100000 elements" (EBlock (DoLet false false (PVar "both") (EApp (EApp (EVar "merge") (EVar "ascending")) (EVar "ascending"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "big"))) (EApp (EVar "size") (EVar "both"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EVar "peek") (EVar "both"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EVar "secondSmallest") (EVar "both"))) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "bigSum"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "both"))) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "big"))) (EApp (EVar "size") (EBinOp "++" (EVar "ascending") (EVar "scrambled")))))))))
 (DTest false "toList, foldRight and length of 100000 elements" (EBlock (DoLet false false (PVar "listed") (EApp (EVar "arrayFromList") (EApp (EMethodRef "toList") (EVar "scrambled")))) (DoLet false false (PVar "backwards") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "::" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit)) (EVar "descending")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EMethodRef "length") (EVar "scrambled"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "arrayLength") (EVar "listed"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EApp (EVar "$core.index") (EVar "listed")) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EApp (EVar "$core.index") (EVar "listed")) (EBinOp "-" (EVar "big") (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "arrayLength") (EVar "backwards"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EApp (EVar "$core.index") (EVar "backwards")) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EApp (EVar "$core.index") (EVar "backwards")) (EBinOp "-" (EVar "big") (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EVar "bigSum")) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "ascending"))))))))
+(DTest false "foldUntil, foldMap, any, all and elem over 100000 elements" (EBlock (DoLet false false (PVar "mapped") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x")))) (EVar "scrambled")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam ((PVar "n") (PVar "x")) (EIf (EBinOp ">" (EVar "x") (ELit (LInt 3))) (EApp (EVar "Break") (EVar "n")) (EApp (EVar "Continue") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (ELit (LInt 0))) (EVar "descending"))) (EApp (EApp (EVar "expectEqual") (EVar "bigSum")) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam ((PVar "acc") (PVar "x")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x"))))) (ELit (LInt 0))) (EVar "scrambled"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "arrayLength") (EVar "mapped"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EApp (EVar "$core.index") (EVar "mapped")) (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EApp (EVar "$core.index") (EVar "mapped")) (EBinOp "-" (EVar "big") (ELit (LInt 1))))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "big") (EVar "$sec$s")))) (EVar "ascending"))) (EApp (EVar "expectFalse") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "big") (EVar "$sec$s")))) (EVar "ascending"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (ELit (LInt 0)) (EVar "$sec$s")))) (EVar "scrambled"))) (EApp (EVar "expectFalse") (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "big") (EVar "$sec$s")))) (EVar "scrambled"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "elem") (EVar "big")) (EVar "scrambled"))) (EApp (EVar "expectFalse") (EApp (EApp (EDictApp "elem") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (EVar "scrambled"))))))))
 (DTypeSig false "sameness" (TyFun (TyApp (TyCon "Heap") (TyCon "Int")) (TyFun (TyApp (TyCon "Heap") (TyCon "Int")) (TyCon "String"))))
 (DFunDef false "sameness" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit (LString "equal")) (ELit (LString "different"))))
 (DTest false "equality of heaps of 100000 elements" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "ascending")) (EVar "descending"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "ascending")) (EVar "ascending"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "ascending")) (EApp (EApp (EVar "push") (ELit (LInt 1))) (EVar "descending")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "ascending")) (EApp (EVar "fromList") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EVar "i")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "allSeven")) (EVar "ascending"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EAnnot (EMethodRef "empty") (TyApp (TyCon "Heap") (TyCon "Int")))) (EApp (EVar "fromList") (EListLit)))))))

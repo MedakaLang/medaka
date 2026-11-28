@@ -1,5 +1,5 @@
 # META
-source_lines=261
+source_lines=293
 stages=DESUGAR,MARK
 # SOURCE
 {- | A persistent priority queue, smallest element first.
@@ -54,8 +54,7 @@ mergeT cmp (t1@(Node _ x l1 r1)) (t2@(Node _ y l2 r2)) = match cmp x y
 
 -- The tree of `arr[lo..hi)`: split in half and merge the halves, so the
 -- depth is log n and the total work is O(n).
--- A where-local `go` over `arr` and `cmp` measured about 1.7x slower under
--- `medaka run` (3.2 s against 5.5 s at 100,000 elements).
+-- A where-local `go` closing over `arr` and `cmp` is slower under `medaka run`.
 build : (a -> a -> Ordering) -> Array a -> Int -> Int -> Tree a
 -- lint-disable-next-line rule-threaded-invariant
 build cmp arr lo hi
@@ -110,6 +109,25 @@ place cmp out (i, t) = match t
     arraySetUnsafe i x out
     (i + 1, mergeT cmp l r)
 
+-- The state of `foldUntil`'s walk: the accumulator and the tree still to
+-- visit, or the result once the step has broken.
+data Until b a = Going b (Tree a) | Stopped b
+
+-- One step of the ascending walk for `foldUntil`.
+untilStep : (a -> a -> Ordering) ->
+  (b -> a -> <e> ControlFlow b) ->
+  Until b a ->
+  <e> Until b a
+untilStep _ _ (Going z Leaf) = Stopped z
+untilStep cmp f (Going z (Node _ x l r)) = match f z x
+  Continue z' => Going z' (mergeT cmp l r)
+  Break result => Stopped result
+untilStep _ _ st = st
+
+isStopped : Until b a -> Bool
+isStopped (Stopped _) = True
+isStopped _ = False
+
 -- The right fold of the array, from its last position to its first.
 foldDescending : (a -> b -> <e> b) -> b -> Array a -> <e> b
 foldDescending f z arr =
@@ -130,28 +148,32 @@ piece : (a -> String) -> a -> List String -> List String
 piece show x [] = [show x]
 piece show x acc = show x :: ", " :: acc
 
--- One step of the lockstep walk over two heaps: compare the two roots and
--- continue with what is left of each.
+-- The state of the lockstep walk over two heaps: what is left of each tree,
+-- and whether every pair of elements so far was equal.
+data Lockstep a = Lockstep (Tree a) (Tree a) Bool
+
+-- One step of the lockstep walk: compare the two roots and continue with what
+-- is left of each.
 sameStep : (a -> a -> Ordering) ->
   (a -> a -> Ordering) ->
   (a -> a -> Bool) ->
-  (Tree a, Tree a, Bool) ->
-  (Tree a, Tree a, Bool)
-sameStep ca cb same (l, r, _) = match (l, r)
+  Lockstep a ->
+  Lockstep a
+sameStep ca cb same (Lockstep l r _) = match (l, r)
   (Node _ x l1 r1, Node _ y l2 r2) =>
-    (mergeT ca l1 r1, mergeT cb l2 r2, same x y)
-  _ => (Leaf, Leaf, False)
+    Lockstep (mergeT ca l1 r1) (mergeT cb l2 r2) (same x y)
+  _ => Lockstep Leaf Leaf False
 
-sameDone : (Tree a, Tree a, Bool) -> Bool
-sameDone (l, _, ok) = not ok || isLeaf l
+sameDone : Lockstep a -> Bool
+sameDone (Lockstep l _ ok) = not ok || isLeaf l
 
 -- Whether two heaps of equal size give equal elements at every position of
 -- their ascending walks. Stops at the first difference.
 sameAscending : (a -> a -> Bool) -> Heap a -> Heap a -> Bool
 sameAscending same (Heap ca _ ta) (Heap cb _ tb) =
-  let ended = loop sameDone (sameStep ca cb same) (ta, tb, True)
+  let ended = loop sameDone (sameStep ca cb same) (Lockstep ta tb True)
   match ended
-    (_, _, ok) => ok
+    Lockstep _ _ ok => ok
 
 {- | A heap holding the elements of a list, in `O(n)`.
 
@@ -212,8 +234,9 @@ export
 size : Heap a -> Int
 size (Heap _ n _) = n
 
-{- | `fold`, `foldRight` and `toList` visit the elements from smallest to
-   largest. `length` is `size`.
+{- | `fold` and `toList` visit the elements from smallest to largest, and
+   `foldRight` combines from the largest down. `foldUntil` walks upward and
+   stops at the first `Break`. `length` is `size`.
 
    > fold (acc x => acc * 10 + x) 0 (fromList [3, 1, 2])
    123
@@ -223,12 +246,21 @@ export impl Foldable Heap where
   fold f z (Heap cmp _ t) =
     fst (loop (st => isLeaf (snd st)) (foldStep cmp f) (z, t))
   foldRight f z h = foldDescending f z (ascendingArray h)
+  foldMap f h =
+    foldDescending (x acc => append (f x) acc) empty (ascendingArray h)
+  foldUntil f z (Heap cmp _ t) =
+    match loop isStopped (untilStep cmp f) (Going z t)
+      Going result _ => result
+      Stopped result => result
   toList h = foldDescending (::) [] (ascendingArray h)
   isEmpty h = size h == 0
   length h = size h
 
 {- | Two heaps are equal when they hold equal elements, whatever the shape of
-   their trees.
+   their trees. The comparison walks the two ascending sequences, so it
+   assumes the element type's `compare` agrees with `==`: with a coarser
+   `Ord`, such as a key-only priority, two heaps of the same elements can
+   compare unequal.
 
    > eq (push 1 (fromList [2, 3])) (fromList [3, 2, 1])
    True -}
@@ -289,6 +321,14 @@ export impl Monoid (Heap a) requires Ord a where
 (DFunDef false "ascendingArray" ((PCon "Heap" (PVar "cmp") (PVar "n") (PVar "t"))) (EMatch (EVar "t") (arm (PCon "Leaf") () (EApp (EVar "arrayFromList") (EListLit))) (arm (PCon "Node" PWild (PVar "first") PWild PWild) () (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "first"))) (DoLet false false (PVar "filled") (EApp (EApp (EApp (EVar "loop") (ELam ((PVar "st")) (EApp (EVar "isLeaf") (EApp (EVar "snd") (EVar "st"))))) (EApp (EApp (EVar "place") (EVar "cmp")) (EVar "out"))) (ETuple (ELit (LInt 0)) (EVar "t")))) (DoExpr (EMatch (EVar "filled") (arm (PTuple PWild PWild) () (EVar "out"))))))))
 (DTypeSig false "place" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "Tree") (TyVar "a"))) (TyTuple (TyCon "Int") (TyApp (TyCon "Tree") (TyVar "a")))))))
 (DFunDef false "place" ((PVar "cmp") (PVar "out") (PTuple (PVar "i") (PVar "t"))) (EMatch (EVar "t") (arm (PCon "Leaf") () (ETuple (EVar "i") (EVar "Leaf"))) (arm (PCon "Node" PWild (PVar "x") (PVar "l") (PVar "r")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "x")) (EVar "out"))) (DoExpr (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "mergeT") (EVar "cmp")) (EVar "l")) (EVar "r"))))))))
+(DData Private "Until" ("b" "a") ((variant "Going" (ConPos (TyVar "b") (TyApp (TyCon "Tree") (TyVar "a")))) (variant "Stopped" (ConPos (TyVar "b")))) ())
+(DTypeSig false "untilStep" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyApp (TyApp (TyCon "Until") (TyVar "b")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Until") (TyVar "b")) (TyVar "a")))))))
+(DFunDef false "untilStep" (PWild PWild (PCon "Going" (PVar "z") (PCon "Leaf"))) (EApp (EVar "Stopped") (EVar "z")))
+(DFunDef false "untilStep" ((PVar "cmp") (PVar "f") (PCon "Going" (PVar "z") (PCon "Node" PWild (PVar "x") (PVar "l") (PVar "r")))) (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EVar "x")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EVar "Going") (EVar "z'")) (EApp (EApp (EApp (EVar "mergeT") (EVar "cmp")) (EVar "l")) (EVar "r")))) (arm (PCon "Break" (PVar "result")) () (EApp (EVar "Stopped") (EVar "result")))))
+(DFunDef false "untilStep" (PWild PWild (PVar "st")) (EVar "st"))
+(DTypeSig false "isStopped" (TyFun (TyApp (TyApp (TyCon "Until") (TyVar "b")) (TyVar "a")) (TyCon "Bool")))
+(DFunDef false "isStopped" ((PCon "Stopped" PWild)) (EVar "True"))
+(DFunDef false "isStopped" (PWild) (EVar "False"))
 (DTypeSig false "foldDescending" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldDescending" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "loop") (ELam ((PVar "st")) (EBinOp "<" (EApp (EVar "snd") (EVar "st")) (ELit (LInt 0))))) (ELam ((PVar "st")) (ETuple (EApp (EApp (EVar "f") (EApp (EApp (EVar "$core.index") (EVar "arr")) (EApp (EVar "snd") (EVar "st")))) (EApp (EVar "fst") (EVar "st"))) (EBinOp "-" (EApp (EVar "snd") (EVar "st")) (ELit (LInt 1)))))) (ETuple (EVar "z") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))))))
 (DTypeSig false "render" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyCon "String"))))
@@ -296,12 +336,13 @@ export impl Monoid (Heap a) requires Ord a where
 (DTypeSig false "piece" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "piece" ((PVar "show") (PVar "x") (PList)) (EListLit (EApp (EVar "show") (EVar "x"))))
 (DFunDef false "piece" ((PVar "show") (PVar "x") (PVar "acc")) (EBinOp "::" (EApp (EVar "show") (EVar "x")) (EBinOp "::" (ELit (LString ", ")) (EVar "acc"))))
-(DTypeSig false "sameStep" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Bool"))) (TyFun (TyTuple (TyApp (TyCon "Tree") (TyVar "a")) (TyApp (TyCon "Tree") (TyVar "a")) (TyCon "Bool")) (TyTuple (TyApp (TyCon "Tree") (TyVar "a")) (TyApp (TyCon "Tree") (TyVar "a")) (TyCon "Bool")))))))
-(DFunDef false "sameStep" ((PVar "ca") (PVar "cb") (PVar "same") (PTuple (PVar "l") (PVar "r") PWild)) (EMatch (ETuple (EVar "l") (EVar "r")) (arm (PTuple (PCon "Node" PWild (PVar "x") (PVar "l1") (PVar "r1")) (PCon "Node" PWild (PVar "y") (PVar "l2") (PVar "r2"))) () (ETuple (EApp (EApp (EApp (EVar "mergeT") (EVar "ca")) (EVar "l1")) (EVar "r1")) (EApp (EApp (EApp (EVar "mergeT") (EVar "cb")) (EVar "l2")) (EVar "r2")) (EApp (EApp (EVar "same") (EVar "x")) (EVar "y")))) (arm PWild () (ETuple (EVar "Leaf") (EVar "Leaf") (EVar "False")))))
-(DTypeSig false "sameDone" (TyFun (TyTuple (TyApp (TyCon "Tree") (TyVar "a")) (TyApp (TyCon "Tree") (TyVar "a")) (TyCon "Bool")) (TyCon "Bool")))
-(DFunDef false "sameDone" ((PTuple (PVar "l") PWild (PVar "ok"))) (EBinOp "||" (EApp (EVar "not") (EVar "ok")) (EApp (EVar "isLeaf") (EVar "l"))))
+(DData Private "Lockstep" ("a") ((variant "Lockstep" (ConPos (TyApp (TyCon "Tree") (TyVar "a")) (TyApp (TyCon "Tree") (TyVar "a")) (TyCon "Bool")))) ())
+(DTypeSig false "sameStep" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Lockstep") (TyVar "a")) (TyApp (TyCon "Lockstep") (TyVar "a")))))))
+(DFunDef false "sameStep" ((PVar "ca") (PVar "cb") (PVar "same") (PCon "Lockstep" (PVar "l") (PVar "r") PWild)) (EMatch (ETuple (EVar "l") (EVar "r")) (arm (PTuple (PCon "Node" PWild (PVar "x") (PVar "l1") (PVar "r1")) (PCon "Node" PWild (PVar "y") (PVar "l2") (PVar "r2"))) () (EApp (EApp (EApp (EVar "Lockstep") (EApp (EApp (EApp (EVar "mergeT") (EVar "ca")) (EVar "l1")) (EVar "r1"))) (EApp (EApp (EApp (EVar "mergeT") (EVar "cb")) (EVar "l2")) (EVar "r2"))) (EApp (EApp (EVar "same") (EVar "x")) (EVar "y")))) (arm PWild () (EApp (EApp (EApp (EVar "Lockstep") (EVar "Leaf")) (EVar "Leaf")) (EVar "False")))))
+(DTypeSig false "sameDone" (TyFun (TyApp (TyCon "Lockstep") (TyVar "a")) (TyCon "Bool")))
+(DFunDef false "sameDone" ((PCon "Lockstep" (PVar "l") PWild (PVar "ok"))) (EBinOp "||" (EApp (EVar "not") (EVar "ok")) (EApp (EVar "isLeaf") (EVar "l"))))
 (DTypeSig false "sameAscending" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyCon "Bool")))))
-(DFunDef false "sameAscending" ((PVar "same") (PCon "Heap" (PVar "ca") PWild (PVar "ta")) (PCon "Heap" (PVar "cb") PWild (PVar "tb"))) (EBlock (DoLet false false (PVar "ended") (EApp (EApp (EApp (EVar "loop") (EVar "sameDone")) (EApp (EApp (EApp (EVar "sameStep") (EVar "ca")) (EVar "cb")) (EVar "same"))) (ETuple (EVar "ta") (EVar "tb") (EVar "True")))) (DoExpr (EMatch (EVar "ended") (arm (PTuple PWild PWild (PVar "ok")) () (EVar "ok"))))))
+(DFunDef false "sameAscending" ((PVar "same") (PCon "Heap" (PVar "ca") PWild (PVar "ta")) (PCon "Heap" (PVar "cb") PWild (PVar "tb"))) (EBlock (DoLet false false (PVar "ended") (EApp (EApp (EApp (EVar "loop") (EVar "sameDone")) (EApp (EApp (EApp (EVar "sameStep") (EVar "ca")) (EVar "cb")) (EVar "same"))) (EApp (EApp (EApp (EVar "Lockstep") (EVar "ta")) (EVar "tb")) (EVar "True")))) (DoExpr (EMatch (EVar "ended") (arm (PCon "Lockstep" PWild PWild (PVar "ok")) () (EVar "ok"))))))
 (DTypeSig true "fromList" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Heap") (TyVar "a")))))
 (DFunDef false "fromList" ((PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoExpr (EApp (EApp (EApp (EVar "Heap") (EVar "compare")) (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "build") (EVar "compare")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr")))))))
 (DTypeSig true "push" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyApp (TyCon "Heap") (TyVar "a"))))))
@@ -314,7 +355,7 @@ export impl Monoid (Heap a) requires Ord a where
 (DFunDef false "merge" ((PCon "Heap" PWild (PVar "n1") (PVar "t1")) (PCon "Heap" PWild (PVar "n2") (PVar "t2"))) (EApp (EApp (EApp (EVar "Heap") (EVar "compare")) (EBinOp "+" (EVar "n1") (EVar "n2"))) (EApp (EApp (EApp (EVar "mergeT") (EVar "compare")) (EVar "t1")) (EVar "t2"))))
 (DTypeSig true "size" (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "size" ((PCon "Heap" PWild (PVar "n") PWild)) (EVar "n"))
-(DImpl true "Foldable" ((TyCon "Heap")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "Heap" (PVar "cmp") PWild (PVar "t"))) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "loop") (ELam ((PVar "st")) (EApp (EVar "isLeaf") (EApp (EVar "snd") (EVar "st"))))) (EApp (EApp (EVar "foldStep") (EVar "cmp")) (EVar "f"))) (ETuple (EVar "z") (EVar "t"))))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (EVar "f")) (EVar "z")) (EApp (EVar "ascendingArray") (EVar "h")))) (im "toList" ((PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "::" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit)) (EApp (EVar "ascendingArray") (EVar "h")))) (im "isEmpty" ((PVar "h")) (EBinOp "==" (EApp (EVar "size") (EVar "h")) (ELit (LInt 0)))) (im "length" ((PVar "h")) (EApp (EVar "size") (EVar "h")))))
+(DImpl true "Foldable" ((TyCon "Heap")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "Heap" (PVar "cmp") PWild (PVar "t"))) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "loop") (ELam ((PVar "st")) (EApp (EVar "isLeaf") (EApp (EVar "snd") (EVar "st"))))) (EApp (EApp (EVar "foldStep") (EVar "cmp")) (EVar "f"))) (ETuple (EVar "z") (EVar "t"))))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (EVar "f")) (EVar "z")) (EApp (EVar "ascendingArray") (EVar "h")))) (im "foldMap" ((PVar "f") (PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (ELam ((PVar "x") (PVar "acc")) (EApp (EApp (EVar "append") (EApp (EVar "f") (EVar "x"))) (EVar "acc")))) (EVar "empty")) (EApp (EVar "ascendingArray") (EVar "h")))) (im "foldUntil" ((PVar "f") (PVar "z") (PCon "Heap" (PVar "cmp") PWild (PVar "t"))) (EMatch (EApp (EApp (EApp (EVar "loop") (EVar "isStopped")) (EApp (EApp (EVar "untilStep") (EVar "cmp")) (EVar "f"))) (EApp (EApp (EVar "Going") (EVar "z")) (EVar "t"))) (arm (PCon "Going" (PVar "result") PWild) () (EVar "result")) (arm (PCon "Stopped" (PVar "result")) () (EVar "result")))) (im "toList" ((PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "::" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit)) (EApp (EVar "ascendingArray") (EVar "h")))) (im "isEmpty" ((PVar "h")) (EBinOp "==" (EApp (EVar "size") (EVar "h")) (ELit (LInt 0)))) (im "length" ((PVar "h")) (EApp (EVar "size") (EVar "h")))))
 (DImpl true "Eq" ((TyApp (TyCon "Heap") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "size") (EVar "a")) (EApp (EVar "size") (EVar "b"))) (EApp (EApp (EApp (EVar "sameAscending") (EVar "eq")) (EVar "a")) (EVar "b"))))))
 (DImpl true "Debug" ((TyApp (TyCon "Heap") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "h")) (EApp (EApp (EVar "render") (EVar "debug")) (EVar "h")))))
 (DImpl true "Display" ((TyApp (TyCon "Heap") (TyVar "a"))) ((req "Display" ((TyVar "a")))) ((im "display" ((PVar "h")) (EApp (EApp (EVar "render") (EVar "display")) (EVar "h")))))
@@ -346,6 +387,14 @@ export impl Monoid (Heap a) requires Ord a where
 (DFunDef false "ascendingArray" ((PCon "Heap" (PVar "cmp") (PVar "n") (PVar "t"))) (EMatch (EVar "t") (arm (PCon "Leaf") () (EApp (EVar "arrayFromList") (EListLit))) (arm (PCon "Node" PWild (PVar "first") PWild PWild) () (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "first"))) (DoLet false false (PVar "filled") (EApp (EApp (EApp (EVar "loop") (ELam ((PVar "st")) (EApp (EVar "isLeaf") (EApp (EVar "snd") (EVar "st"))))) (EApp (EApp (EVar "place") (EVar "cmp")) (EVar "out"))) (ETuple (ELit (LInt 0)) (EVar "t")))) (DoExpr (EMatch (EVar "filled") (arm (PTuple PWild PWild) () (EVar "out"))))))))
 (DTypeSig false "place" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "Tree") (TyVar "a"))) (TyTuple (TyCon "Int") (TyApp (TyCon "Tree") (TyVar "a")))))))
 (DFunDef false "place" ((PVar "cmp") (PVar "out") (PTuple (PVar "i") (PVar "t"))) (EMatch (EVar "t") (arm (PCon "Leaf") () (ETuple (EVar "i") (EVar "Leaf"))) (arm (PCon "Node" PWild (PVar "x") (PVar "l") (PVar "r")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "x")) (EVar "out"))) (DoExpr (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "mergeT") (EVar "cmp")) (EVar "l")) (EVar "r"))))))))
+(DData Private "Until" ("b" "a") ((variant "Going" (ConPos (TyVar "b") (TyApp (TyCon "Tree") (TyVar "a")))) (variant "Stopped" (ConPos (TyVar "b")))) ())
+(DTypeSig false "untilStep" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "ControlFlow") (TyVar "b"))))) (TyFun (TyApp (TyApp (TyCon "Until") (TyVar "b")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Until") (TyVar "b")) (TyVar "a")))))))
+(DFunDef false "untilStep" (PWild PWild (PCon "Going" (PVar "z") (PCon "Leaf"))) (EApp (EVar "Stopped") (EVar "z")))
+(DFunDef false "untilStep" ((PVar "cmp") (PVar "f") (PCon "Going" (PVar "z") (PCon "Node" PWild (PVar "x") (PVar "l") (PVar "r")))) (EMatch (EApp (EApp (EVar "f") (EVar "z")) (EVar "x")) (arm (PCon "Continue" (PVar "z'")) () (EApp (EApp (EVar "Going") (EVar "z'")) (EApp (EApp (EApp (EVar "mergeT") (EVar "cmp")) (EVar "l")) (EVar "r")))) (arm (PCon "Break" (PVar "result")) () (EApp (EVar "Stopped") (EVar "result")))))
+(DFunDef false "untilStep" (PWild PWild (PVar "st")) (EVar "st"))
+(DTypeSig false "isStopped" (TyFun (TyApp (TyApp (TyCon "Until") (TyVar "b")) (TyVar "a")) (TyCon "Bool")))
+(DFunDef false "isStopped" ((PCon "Stopped" PWild)) (EVar "True"))
+(DFunDef false "isStopped" (PWild) (EVar "False"))
 (DTypeSig false "foldDescending" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldDescending" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "loop") (ELam ((PVar "st")) (EBinOp "<" (EApp (EVar "snd") (EVar "st")) (ELit (LInt 0))))) (ELam ((PVar "st")) (ETuple (EApp (EApp (EVar "f") (EApp (EApp (EVar "$core.index") (EVar "arr")) (EApp (EVar "snd") (EVar "st")))) (EApp (EVar "fst") (EVar "st"))) (EBinOp "-" (EApp (EVar "snd") (EVar "st")) (ELit (LInt 1)))))) (ETuple (EVar "z") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))))))
 (DTypeSig false "render" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyCon "String"))))
@@ -353,12 +402,13 @@ export impl Monoid (Heap a) requires Ord a where
 (DTypeSig false "piece" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "piece" ((PVar "show") (PVar "x") (PList)) (EListLit (EApp (EVar "show") (EVar "x"))))
 (DFunDef false "piece" ((PVar "show") (PVar "x") (PVar "acc")) (EBinOp "::" (EApp (EVar "show") (EVar "x")) (EBinOp "::" (ELit (LString ", ")) (EVar "acc"))))
-(DTypeSig false "sameStep" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Bool"))) (TyFun (TyTuple (TyApp (TyCon "Tree") (TyVar "a")) (TyApp (TyCon "Tree") (TyVar "a")) (TyCon "Bool")) (TyTuple (TyApp (TyCon "Tree") (TyVar "a")) (TyApp (TyCon "Tree") (TyVar "a")) (TyCon "Bool")))))))
-(DFunDef false "sameStep" ((PVar "ca") (PVar "cb") (PVar "same") (PTuple (PVar "l") (PVar "r") PWild)) (EMatch (ETuple (EVar "l") (EVar "r")) (arm (PTuple (PCon "Node" PWild (PVar "x") (PVar "l1") (PVar "r1")) (PCon "Node" PWild (PVar "y") (PVar "l2") (PVar "r2"))) () (ETuple (EApp (EApp (EApp (EVar "mergeT") (EVar "ca")) (EVar "l1")) (EVar "r1")) (EApp (EApp (EApp (EVar "mergeT") (EVar "cb")) (EVar "l2")) (EVar "r2")) (EApp (EApp (EVar "same") (EVar "x")) (EVar "y")))) (arm PWild () (ETuple (EVar "Leaf") (EVar "Leaf") (EVar "False")))))
-(DTypeSig false "sameDone" (TyFun (TyTuple (TyApp (TyCon "Tree") (TyVar "a")) (TyApp (TyCon "Tree") (TyVar "a")) (TyCon "Bool")) (TyCon "Bool")))
-(DFunDef false "sameDone" ((PTuple (PVar "l") PWild (PVar "ok"))) (EBinOp "||" (EApp (EVar "not") (EVar "ok")) (EApp (EVar "isLeaf") (EVar "l"))))
+(DData Private "Lockstep" ("a") ((variant "Lockstep" (ConPos (TyApp (TyCon "Tree") (TyVar "a")) (TyApp (TyCon "Tree") (TyVar "a")) (TyCon "Bool")))) ())
+(DTypeSig false "sameStep" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Lockstep") (TyVar "a")) (TyApp (TyCon "Lockstep") (TyVar "a")))))))
+(DFunDef false "sameStep" ((PVar "ca") (PVar "cb") (PVar "same") (PCon "Lockstep" (PVar "l") (PVar "r") PWild)) (EMatch (ETuple (EVar "l") (EVar "r")) (arm (PTuple (PCon "Node" PWild (PVar "x") (PVar "l1") (PVar "r1")) (PCon "Node" PWild (PVar "y") (PVar "l2") (PVar "r2"))) () (EApp (EApp (EApp (EVar "Lockstep") (EApp (EApp (EApp (EVar "mergeT") (EVar "ca")) (EVar "l1")) (EVar "r1"))) (EApp (EApp (EApp (EVar "mergeT") (EVar "cb")) (EVar "l2")) (EVar "r2"))) (EApp (EApp (EVar "same") (EVar "x")) (EVar "y")))) (arm PWild () (EApp (EApp (EApp (EVar "Lockstep") (EVar "Leaf")) (EVar "Leaf")) (EVar "False")))))
+(DTypeSig false "sameDone" (TyFun (TyApp (TyCon "Lockstep") (TyVar "a")) (TyCon "Bool")))
+(DFunDef false "sameDone" ((PCon "Lockstep" (PVar "l") PWild (PVar "ok"))) (EBinOp "||" (EApp (EVar "not") (EVar "ok")) (EApp (EVar "isLeaf") (EVar "l"))))
 (DTypeSig false "sameAscending" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyCon "Bool")))))
-(DFunDef false "sameAscending" ((PVar "same") (PCon "Heap" (PVar "ca") PWild (PVar "ta")) (PCon "Heap" (PVar "cb") PWild (PVar "tb"))) (EBlock (DoLet false false (PVar "ended") (EApp (EApp (EApp (EVar "loop") (EVar "sameDone")) (EApp (EApp (EApp (EVar "sameStep") (EVar "ca")) (EVar "cb")) (EVar "same"))) (ETuple (EVar "ta") (EVar "tb") (EVar "True")))) (DoExpr (EMatch (EVar "ended") (arm (PTuple PWild PWild (PVar "ok")) () (EVar "ok"))))))
+(DFunDef false "sameAscending" ((PVar "same") (PCon "Heap" (PVar "ca") PWild (PVar "ta")) (PCon "Heap" (PVar "cb") PWild (PVar "tb"))) (EBlock (DoLet false false (PVar "ended") (EApp (EApp (EApp (EVar "loop") (EVar "sameDone")) (EApp (EApp (EApp (EVar "sameStep") (EVar "ca")) (EVar "cb")) (EVar "same"))) (EApp (EApp (EApp (EVar "Lockstep") (EVar "ta")) (EVar "tb")) (EVar "True")))) (DoExpr (EMatch (EVar "ended") (arm (PCon "Lockstep" PWild PWild (PVar "ok")) () (EVar "ok"))))))
 (DTypeSig true "fromList" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Heap") (TyVar "a")))))
 (DFunDef false "fromList" ((PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoExpr (EApp (EApp (EApp (EVar "Heap") (EMethodRef "compare")) (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "build") (EMethodRef "compare")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr")))))))
 (DTypeSig true "push" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyApp (TyCon "Heap") (TyVar "a"))))))
@@ -371,7 +421,7 @@ export impl Monoid (Heap a) requires Ord a where
 (DFunDef false "merge" ((PCon "Heap" PWild (PVar "n1") (PVar "t1")) (PCon "Heap" PWild (PVar "n2") (PVar "t2"))) (EApp (EApp (EApp (EVar "Heap") (EMethodRef "compare")) (EBinOp "+" (EVar "n1") (EVar "n2"))) (EApp (EApp (EApp (EVar "mergeT") (EMethodRef "compare")) (EVar "t1")) (EVar "t2"))))
 (DTypeSig true "size" (TyFun (TyApp (TyCon "Heap") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "size" ((PCon "Heap" PWild (PVar "n") PWild)) (EVar "n"))
-(DImpl true "Foldable" ((TyCon "Heap")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "Heap" (PVar "cmp") PWild (PVar "t"))) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "loop") (ELam ((PVar "st")) (EApp (EVar "isLeaf") (EApp (EVar "snd") (EVar "st"))))) (EApp (EApp (EVar "foldStep") (EVar "cmp")) (EVar "f"))) (ETuple (EVar "z") (EVar "t"))))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (EVar "f")) (EVar "z")) (EApp (EVar "ascendingArray") (EVar "h")))) (im "toList" ((PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "::" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit)) (EApp (EVar "ascendingArray") (EVar "h")))) (im "isEmpty" ((PVar "h")) (EBinOp "==" (EApp (EVar "size") (EVar "h")) (ELit (LInt 0)))) (im "length" ((PVar "h")) (EApp (EVar "size") (EVar "h")))))
+(DImpl true "Foldable" ((TyCon "Heap")) () ((im "fold" ((PVar "f") (PVar "z") (PCon "Heap" (PVar "cmp") PWild (PVar "t"))) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "loop") (ELam ((PVar "st")) (EApp (EVar "isLeaf") (EApp (EVar "snd") (EVar "st"))))) (EApp (EApp (EVar "foldStep") (EVar "cmp")) (EVar "f"))) (ETuple (EVar "z") (EVar "t"))))) (im "foldRight" ((PVar "f") (PVar "z") (PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (EVar "f")) (EVar "z")) (EApp (EVar "ascendingArray") (EVar "h")))) (im "foldMap" ((PVar "f") (PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (ELam ((PVar "x") (PVar "acc")) (EApp (EApp (EMethodRef "append") (EApp (EVar "f") (EVar "x"))) (EVar "acc")))) (EMethodRef "empty")) (EApp (EVar "ascendingArray") (EVar "h")))) (im "foldUntil" ((PVar "f") (PVar "z") (PCon "Heap" (PVar "cmp") PWild (PVar "t"))) (EMatch (EApp (EApp (EApp (EVar "loop") (EVar "isStopped")) (EApp (EApp (EVar "untilStep") (EVar "cmp")) (EVar "f"))) (EApp (EApp (EVar "Going") (EVar "z")) (EVar "t"))) (arm (PCon "Going" (PVar "result") PWild) () (EVar "result")) (arm (PCon "Stopped" (PVar "result")) () (EVar "result")))) (im "toList" ((PVar "h")) (EApp (EApp (EApp (EVar "foldDescending") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "::" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit)) (EApp (EVar "ascendingArray") (EVar "h")))) (im "isEmpty" ((PVar "h")) (EBinOp "==" (EApp (EVar "size") (EVar "h")) (ELit (LInt 0)))) (im "length" ((PVar "h")) (EApp (EVar "size") (EVar "h")))))
 (DImpl true "Eq" ((TyApp (TyCon "Heap") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "size") (EVar "a")) (EApp (EVar "size") (EVar "b"))) (EApp (EApp (EApp (EVar "sameAscending") (EMethodRef "eq")) (EVar "a")) (EVar "b"))))))
 (DImpl true "Debug" ((TyApp (TyCon "Heap") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "h")) (EApp (EApp (EVar "render") (EMethodRef "debug")) (EVar "h")))))
 (DImpl true "Display" ((TyApp (TyCon "Heap") (TyVar "a"))) ((req "Display" ((TyVar "a")))) ((im "display" ((PVar "h")) (EApp (EApp (EVar "render") (EMethodRef "display")) (EVar "h")))))

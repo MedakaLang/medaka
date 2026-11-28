@@ -116,8 +116,9 @@ The number of elements, in `O(1)`.
 impl Foldable Heap
 ```
 
-`fold`, `foldRight` and `toList` visit the elements from smallest to
-largest. `length` is `size`.
+`fold` and `toList` visit the elements from smallest to largest, and
+`foldRight` combines from the largest down. `foldUntil` walks upward and
+stops at the first `Break`. `length` is `size`.
 
 ```medaka
 > fold (acc x => acc * 10 + x) 0 (fromList [3, 1, 2])
@@ -133,7 +134,10 @@ impl Eq (Heap a) requires Eq a
 ```
 
 Two heaps are equal when they hold equal elements, whatever the shape of
-their trees.
+their trees. The comparison walks the two ascending sequences, so it
+assumes the element type's `compare` agrees with `==`: with a coarser
+`Ord`, such as a key-only priority, two heaps of the same elements can
+compare unequal.
 
 ```medaka
 > eq (push 1 (fromList [2, 3])) (fromList [3, 2, 1])
