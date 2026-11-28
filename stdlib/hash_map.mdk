@@ -1,10 +1,10 @@
 {- | A mutable hash table from keys to values.
 
    `HashMap k v` gives `O(1)` average lookup, insertion, and deletion. The
-   writing operations, `setInPlace` and `deleteInPlace`, change the table in
-   place and return `Unit`; every other operation reads it. Iteration order
-   is unspecified. Use `map` instead when you want an immutable value or
-   ordered keys.
+   writing operations, `setInPlace`, `deleteInPlace`, `insertWithInPlace`,
+   and `adjustInPlace`, change the table in place and return `Unit`; every
+   other operation reads it. Iteration order is unspecified. Use `map`
+   instead when you want an immutable value or ordered keys.
 
    Keys need `Eq` and `Hashable`, and the two must agree: equal keys must
    hash equally. `deriving (Hashable)` gives a key type an instance that
@@ -88,10 +88,7 @@ insertAll ((k, v) :: rest) m =
    Some 10 -}
 export
 singleton : (Eq k, Hashable k) => k -> v -> HashMap k v
-singleton key val =
-  let m = new ()
-  setInPlace key val m
-  m
+singleton key val = fromList [(key, val)]
 
 -- # Query
 
@@ -242,10 +239,9 @@ putRaw key val buckets count =
 
    When `key` is present the table keeps `f val old`, the new value first, as
    `map.insertWith` does; when it is absent the table keeps `val`. The table is
-   changed in place.
-
-   > let m = fromList [(1, 10)] in let _ = insertWithInPlace (new old => new * 100 + old) 1 7 m in get 1 m
-   Some 710 -}
+   changed in place. With `m` holding `1 => 10`, after
+   `insertWithInPlace (new old => new * 100 + old) 1 7 m` the call `get 1 m`
+   answers `Some 710`. -}
 export
 insertWithInPlace : (Eq k, Hashable k) =>
   (v -> v -> v) ->
@@ -259,10 +255,8 @@ insertWithInPlace f key val m = match get key m
 
 {- | Replaces the value at `key` with `f` of it, in place.
 
-   Nothing happens when the key is absent.
-
-   > let m = fromList [(1, 10)] in let _ = adjustInPlace (+ 1) 1 m in get 1 m
-   Some 11 -}
+   Nothing happens when the key is absent. With `m` holding `1 => 10`, after
+   `adjustInPlace (+ 1) 1 m` the call `get 1 m` answers `Some 11`. -}
 export
 adjustInPlace : (Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit
 adjustInPlace f key m = match get key m
@@ -304,7 +298,7 @@ deleteAt key arr idx count =
    2 -}
 export
 union : (Eq k, Hashable k) => HashMap k v -> HashMap k v -> HashMap k v
-union a b = unionWith (x _ => x) a b
+union a b = unionWith const a b
 
 {- | A new table holding the entries of both, where a shared key holds
    `f va vb`, the value from `a` first.
@@ -367,19 +361,17 @@ intersectEntries : (Eq k, Hashable k) =>
   List (k, v) ->
   HashMap k w ->
   List (k, x)
-intersectEntries f xs0 b = go xs0
-  where
-    go [] = []
-    go ((k, v) :: rest) = match get k b
-      Some w => (k, f v w) :: go rest
-      None => go rest
+intersectEntries f xs b =
+  filterMap ((k, v) => map (w => (k, f v w)) (get k b)) xs
 
 -- # Transformation
 
 {- | A new table holding the entries for which `p key val` is true.
 
    `p` runs once per entry, in an unspecified order, and may have effects.
-   The result shares nothing mutable with the argument.
+   The result shares nothing mutable with the argument. `p` sees the table as
+   it was when the call began; changes `p` makes to the argument reach the
+   argument only.
 
    > entries (filterWithKey (k _ => k > 1) (fromList [(1, 10), (2, 20)]))
    [(2, 20)] -}
@@ -389,15 +381,17 @@ filterWithKey : (Eq k, Hashable k) =>
   HashMap k v ->
   <e> HashMap k v
 filterWithKey p (HashMap buckets _) =
-  let arr = !buckets
-  let out = arrayMakeWith (arrayLength arr) (i =>
-    filter ((k, v) => p k v) (arrayGetUnsafe i arr))
+  let snapshot = arrayCopy !buckets
+  let out = arrayMakeWith (arrayLength snapshot) (i =>
+    filter ((k, v) => p k v) (arrayGetUnsafe i snapshot))
   HashMap (Ref out) (Ref (countEntries out))
 
 {- | A new table holding `f key val` at each key.
 
    `f` runs once per entry, in an unspecified order, and may have effects.
-   The result shares nothing mutable with the argument.
+   The result shares nothing mutable with the argument. `f` sees the table as
+   it was when the call began; changes `f` makes to the argument reach the
+   argument only.
 
    > entries (mapWithKey (k v => k + v) (fromList [(1, 10)]))
    [(1, 11)] -}
@@ -406,11 +400,11 @@ mapWithKey : (Eq k, Hashable k) =>
   (k -> v -> <e> w) ->
   HashMap k v ->
   <e> HashMap k w
-mapWithKey f (HashMap buckets count) =
-  let arr = !buckets
-  let out = arrayMakeWith (arrayLength arr) (i =>
-    map ((k, v) => (k, f k v)) (arrayGetUnsafe i arr))
-  HashMap (Ref out) (Ref !count)
+mapWithKey f (HashMap buckets _) =
+  let snapshot = arrayCopy !buckets
+  let out = arrayMakeWith (arrayLength snapshot) (i =>
+    map ((k, v) => (k, f k v)) (arrayGetUnsafe i snapshot))
+  HashMap (Ref out) (Ref (countEntries snapshot))
 
 countEntries : Array (List (k, v)) -> Int
 countEntries arr = go 0 0
@@ -577,7 +571,7 @@ prop "Display HashMap is layout-independent" (xs : List (Int, Int)) =
   display m == display (fromList (entries m))
     && display m == display (fromList (L.reverse (entries m)))
 
--- LAW: the fixed order is ASCENDING BY KEY, and `Display` agrees with `Eq` --
+-- LAW: the fixed order is ascending by key, and `Display` agrees with `Eq` --
 -- two tables that compare equal render identically.
 prop "Display HashMap agrees with Eq and lists keys ascending" (xs : List (Int, Int)) =
   let a = fromList xs

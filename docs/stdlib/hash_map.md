@@ -3,10 +3,10 @@
 A mutable hash table from keys to values.
 
 `HashMap k v` gives `O(1)` average lookup, insertion, and deletion. The
-writing operations, `setInPlace` and `deleteInPlace`, change the table in
-place and return `Unit`; every other operation reads it. Iteration order
-is unspecified. Use `map` instead when you want an immutable value or
-ordered keys.
+writing operations, `setInPlace`, `deleteInPlace`, `insertWithInPlace`,
+and `adjustInPlace`, change the table in place and return `Unit`; every
+other operation reads it. Iteration order is unspecified. Use `map`
+instead when you want an immutable value or ordered keys.
 
 Keys need `Eq` and `Hashable`, and the two must agree: equal keys must
 hash equally. `deriving (Hashable)` gives a key type an instance that
@@ -168,12 +168,9 @@ Stores `val` at `key`, combining with the value already there.
 
 When `key` is present the table keeps `f val old`, the new value first, as
 `map.insertWith` does; when it is absent the table keeps `val`. The table is
-changed in place.
-
-```medaka
-> let m = fromList [(1, 10)] in let _ = insertWithInPlace (new old => new * 100 + old) 1 7 m in get 1 m
-Some 710
-```
+changed in place. With `m` holding `1 => 10`, after
+`insertWithInPlace (new old => new * 100 + old) 1 7 m` the call `get 1 m`
+answers `Some 710`.
 
 ### `adjustInPlace`
 
@@ -184,12 +181,8 @@ adjustInPlace f key m
 
 Replaces the value at `key` with `f` of it, in place.
 
-Nothing happens when the key is absent.
-
-```medaka
-> let m = fromList [(1, 10)] in let _ = adjustInPlace (+ 1) 1 m in get 1 m
-Some 11
-```
+Nothing happens when the key is absent. With `m` holding `1 => 10`, after
+`adjustInPlace (+ 1) 1 m` the call `get 1 m` answers `Some 11`.
 
 ## Deletion
 
@@ -287,7 +280,9 @@ filterWithKey p _
 A new table holding the entries for which `p key val` is true.
 
 `p` runs once per entry, in an unspecified order, and may have effects.
-The result shares nothing mutable with the argument.
+The result shares nothing mutable with the argument. `p` sees the table as
+it was when the call began; changes `p` makes to the argument reach the
+argument only.
 
 ```medaka
 > entries (filterWithKey (k _ => k > 1) (fromList [(1, 10), (2, 20)]))
@@ -304,7 +299,9 @@ mapWithKey f _
 A new table holding `f key val` at each key.
 
 `f` runs once per entry, in an unspecified order, and may have effects.
-The result shares nothing mutable with the argument.
+The result shares nothing mutable with the argument. `f` sees the table as
+it was when the call began; changes `f` makes to the argument reach the
+argument only.
 
 ```medaka
 > entries (mapWithKey (k v => k + v) (fromList [(1, 10)]))

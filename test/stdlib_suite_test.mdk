@@ -199,8 +199,8 @@ suites = [
   ("fs_test", (40, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
   ("grapheme_test", (8, EvalAndNative)),
-  ("hash_map", (34, EvalAndNative)),
-  ("hash_map_test", (50, EvalAndNative)),
+  ("hash_map", (32, EvalAndNative)),
+  ("hash_map_test", (54, EvalAndNative)),
   ("hash_set", (19, EvalAndNative)),
   ("hash_set_test", (26, EvalAndNative)),
   ("heap", (14, EvalAndNative)),
@@ -550,10 +550,10 @@ test "stdlib/grapheme.mdk executed >= 5 assertions" =
 test "stdlib/grapheme_test.mdk executed >= 8 assertions" =
   floorExpectation "grapheme_test"
 
-test "stdlib/hash_map.mdk executed >= 34 assertions" =
+test "stdlib/hash_map.mdk executed >= 32 assertions" =
   floorExpectation "hash_map"
 
-test "stdlib/hash_map_test.mdk executed >= 50 assertions" =
+test "stdlib/hash_map_test.mdk executed >= 54 assertions" =
   floorExpectation "hash_map_test"
 
 test "stdlib/hash_set.mdk executed >= 19 assertions" =
