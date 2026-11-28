@@ -4,7 +4,7 @@
 -- This native engine compiles the module under test — with its doctest bindings
 -- appended — to a real native binary, runs it, and reports one rendered actual
 -- per example. `test_cmd.mdk` selects it when native doctest execution is
--- requested.
+-- requested.  It builds the probe for either backend (`tools/probe_backend.mdk`).
 --
 -- ── the contract ────────────────────────────────────────────────────────────
 -- This is an ENGINE behind `doctest.mdk`'s `buildDetailsFrom` seam (Stage 1),
@@ -51,15 +51,19 @@ import driver.build_cmd.{
   ScratchManifestError(..),
   scratchProbeManifest,
   cleanupTempDir,
-  runBuildNativeRoots,
   probeBuildPaths,
   BuildOptions(..),
   probeBuildOptions,
 }
 import driver.loader.{entrySearchRoots}
 import support.util.{envOr, joinNl, splitNl}
+import tools.probe_backend.{
+  ProbeBackend,
+  buildProbe,
+  probeBuiltHow,
+  runProbe,
+}
 import tools.probe_transcript.{
-  runUnderSeed,
   Chunk(..),
   Section(..),
   chunksOf,
@@ -161,27 +165,29 @@ dtHasFoldable (_ :: rest) = dtHasFoldable rest
 -- The build environment (repo root, `medaka`, `CC`) is read here rather than
 -- taken as parameters, mirroring `medaka build`'s own `runBuildPlainCmd`.
 export
-runNativeDoctests : String ->
+runNativeDoctests : ProbeBackend ->
+  String ->
   String ->
   List Decl ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> RunResult
-runNativeDoctests target tsrc userDecls examples synthResults =
+runNativeDoctests backend target tsrc userDecls examples synthResults =
   buildDetailsFrom
-    (nativeRendered target tsrc userDecls examples synthResults)
+    (nativeRendered backend target tsrc userDecls examples synthResults)
     synthResults
     examples
 
 -- The engine's obligation as data: Err = one whole-file failure, Ok = one
 -- rendered actual per example (positionally aligned with `examples`).
-nativeRendered : String ->
+nativeRendered : ProbeBackend ->
+  String ->
   String ->
   List Decl ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> Result String (List (Result String String))
-nativeRendered target tsrc userDecls examples synthResults =
+nativeRendered backend target tsrc userDecls examples synthResults =
   match nativeSkipReason target userDecls
     Some reason => Err reason
     None => match makeTempDir ()
@@ -195,7 +201,8 @@ nativeRendered target tsrc userDecls examples synthResults =
         -- `rendered` is bound (and so fully forced — Medaka is strict) BEFORE the
         -- teardown, so the probe binary still exists while it runs.  Same shape as
         -- `build_cmd.mdk`'s `runBuildNative`.
-        let rendered = runInTmp target tsrc examples synthResults tmpDir nonce
+        let rendered =
+          runInTmp backend target tsrc examples synthResults tmpDir nonce
         cleanupTempDir tmpDir
         rendered
 
@@ -237,14 +244,15 @@ nativeRendered target tsrc userDecls examples synthResults =
 scratchEntryName : String -> String
 scratchEntryName target = "dt_" ++ baseOf target
 
-runInTmp : String ->
+runInTmp : ProbeBackend ->
+  String ->
   String ->
   List Example ->
   List (Result String (List Decl)) ->
   String ->
   String ->
   <IO> Result String (List (Result String String))
-runInTmp target tsrc examples synthResults tmpDir nonce =
+runInTmp backend target tsrc examples synthResults tmpDir nonce =
   let entryPath = joinPath tmpDir (scratchEntryName target)
   let outPath = joinPath tmpDir "dt_probe"
   match (scratchProbeManifest
@@ -265,6 +273,7 @@ runInTmp target tsrc examples synthResults tmpDir nonce =
               "native doctest runner: could not write the probe source: \{hostText e}"
           Ok _ =>
             buildAndRun
+              backend
               target
               entryPath
               outPath
@@ -273,7 +282,8 @@ runInTmp target tsrc examples synthResults tmpDir nonce =
               synthResults
               nonce
 
-buildAndRun : String ->
+buildAndRun : ProbeBackend ->
+  String ->
   String ->
   String ->
   String ->
@@ -281,7 +291,7 @@ buildAndRun : String ->
   List (Result String (List Decl)) ->
   String ->
   <IO> Result String (List (Result String String))
-buildAndRun target entryPath outPath tmpDir examples synthResults nonce =
+buildAndRun backend target entryPath outPath tmpDir examples synthResults nonce =
   let paths = probeBuildPaths entryPath outPath
   let root = paths.bpRoot
   let medaka = paths.bpMedaka
@@ -297,10 +307,10 @@ buildAndRun target entryPath outPath tmpDir examples synthResults nonce =
     boExtraRoots = extraRoots,
     boRealTarget = Some target,
   }
-  match runBuildNativeRoots paths tmpDir options
+  match buildProbe backend paths tmpDir options
     Err rep =>
       Err
-        "native doctest runner: could not build \{target} natively\n\{ppBuildReport rep}"
+        "native doctest runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}"
     -- The report's notes are deliberately dropped on SUCCESS even though
     -- MEDAKA_KEEP_IR=1 can still force this runner to keep IR
     -- (effectiveKeepIr ORs the env var in regardless of the False passed
@@ -311,12 +321,14 @@ buildAndRun target entryPath outPath tmpDir examples synthResults nonce =
     -- MEDAKA_ROOT from its environment, so it gets the same env prefix the test
     -- and prop probes get; an unset MEDAKA resolves to $MEDAKA_ROOT/medaka, or
     -- ./medaka when MEDAKA_ROOT is unset too.
-    Ok _ => match runUnderSeed [
-      "MEDAKA_ROOT=" ++ root,
-      "MEDAKA=" ++ medaka,
-      "MEDAKA_EMITTER=" ++ emitter,
-      outPath,
-    ]
+    Ok _ => match (runProbe
+      backend
+      [
+        "MEDAKA_ROOT=" ++ root,
+        "MEDAKA=" ++ medaka,
+        "MEDAKA_EMITTER=" ++ emitter,
+      ]
+      outPath)
       Err e =>
         Err "native doctest runner: could not run the compiled probe: \{e}"
       Ok (code, out, errOut) =>

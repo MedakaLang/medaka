@@ -1,10 +1,11 @@
 # META
-source_lines=2391
+source_lines=2401
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
 -- lets the driver (below) judge the printed Bool transcript.  A probe never
--- prints a pass/fail label of its own.
+-- prints a pass/fail label of its own.  It builds the probe for either backend
+-- (`tools/probe_backend.mdk`).
 
 import support.path.{hostText, joinPath, baseOf, dirOf, canonicalOrSelf}
 import frontend.ast.{
@@ -16,8 +17,8 @@ import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetRaw}
 import driver.build_cmd.{
   ppBuildReport, makeTempDir, ScratchManifestError(..), scratchProbeManifest,
-  cleanupTempDir, runBuildNativeRoots, probeBuildPaths, BuildOptions(..),
-  probeBuildOptions, defaultMedakaRoot
+  cleanupTempDir, probeBuildPaths, BuildOptions(..), probeBuildOptions,
+  defaultMedakaRoot
 }
 import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
@@ -26,11 +27,12 @@ import driver.loader.{
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{envOr, joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}
+import tools.probe_backend.{ProbeBackend, buildProbe, probeBuiltHow, runProbe}
 import tools.probe_transcript.{
-  runUnderSeed, Chunk(..), Section(..), chunksOf, decodeValue, endTag,
-  firstNonEmptyLine, mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce,
-  renameUserMain, runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
-  sentinelLine, startTag, tagsInOrder, valuePrintExprWith
+  Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
+  mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, renameUserMain,
+  runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix, sentinelLine,
+  startTag, tagsInOrder, valuePrintExprWith
 }
 import tools.printer.{exprToLexableString, ppTy}
 import tools.prop_plan.{
@@ -69,13 +71,15 @@ expectedTags i (_ :: rest) =
 -- The command path supplies paired raw/runtime declarations so the native
 -- renderer can share identity-aware planning with the evaluator.
 export
-runNativePlannedPropRequests : String ->
+runNativePlannedPropRequests : ProbeBackend ->
+  String ->
   String ->
   List PlanModule ->
   List PropRequest ->
   <IO> List PropResult
-runNativePlannedPropRequests target tsrc modules requests =
+runNativePlannedPropRequests backend target tsrc modules requests =
   runNativePropPlan
+    backend
     target
     tsrc
     modules
@@ -133,17 +137,18 @@ nativePropsSettled (NativePropsToRun _ _ _ _) = None
 
 -- The plan run through this engine's own probe.
 export
-runNativePropPlan : String ->
+runNativePropPlan : ProbeBackend ->
+  String ->
   String ->
   List PlanModule ->
   NativePropPlan ->
   <IO> List PropResult
-runNativePropPlan _ _ _ (NativePropsSettled rows) = rows
-runNativePropPlan target tsrc modules (NativePropsToRun env spellings outcomes runnable) =
+runNativePropPlan _ _ _ _ (NativePropsSettled rows) = rows
+runNativePropPlan backend target tsrc modules (NativePropsToRun env spellings outcomes runnable) =
   plannedRowsFrom
     outcomes
     runnable
-    (nativeRenderedPlanned target tsrc spellings modules env runnable)
+    (nativeRenderedPlanned backend target tsrc spellings modules env runnable)
 
 plannedRowsFrom : List NativePlanOutcome ->
   List NativePlanOutcome ->
@@ -254,7 +259,7 @@ type ImportSpellings = OrdMap (Result String String)
 
 -- The spellings of the path-keyed modules among `modules`, resolved against
 -- the target's search roots and its project's dependencies.  The probe's load
--- (`runBuildNativeRoots`) puts its own directory, which holds only the probe
+-- (`buildProbe`) puts its own directory, which holds only the probe
 -- entry, before those roots and the compiler's source directory before the
 -- stdlib, and adds one dependency on the stdlib, so a spelling that reaches the
 -- file here reaches it in the probe, except the probe entry's own spelling
@@ -467,14 +472,15 @@ nativeFailure failure (_, r) =
     (propRequestSeed r)
     (propRequestCases r)
 
-nativeRenderedPlanned : String ->
+nativeRenderedPlanned : ProbeBackend ->
+  String ->
   String ->
   ImportSpellings ->
   List PlanModule ->
   PlanEnv ->
   List NativePlanOutcome ->
   <IO> Result NativeFailure (List PropResult)
-nativeRenderedPlanned target tsrc spellings modules env jobs =
+nativeRenderedPlanned backend target tsrc spellings modules env jobs =
   match makeTempDir ()
     Err e =>
       Err
@@ -483,11 +489,12 @@ nativeRenderedPlanned target tsrc spellings modules env jobs =
     Ok tmp =>
       let nonce = freshProbeNonce (mintNonce ()) propProbePrefixes tsrc
       let rendered =
-        runInTmpPlanned target tsrc spellings modules env jobs tmp nonce
+        runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce
       cleanupTempDir tmp
       rendered
 
-runInTmpPlanned : String ->
+runInTmpPlanned : ProbeBackend ->
+  String ->
   String ->
   ImportSpellings ->
   List PlanModule ->
@@ -496,7 +503,7 @@ runInTmpPlanned : String ->
   String ->
   String ->
   <IO> Result NativeFailure (List PropResult)
-runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
+runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce =
   let entry = joinPath tmp (scratchEntryName target)
   let out = joinPath tmp "prop_probe"
   match (scratchProbeManifest
@@ -524,16 +531,17 @@ runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
             Err
               (NativeBuildFailure
                 "native property runner: could not write the probe source: \{hostText e}")
-          Ok _ => buildAndRunPlanned target entry out tmp jobs nonce
+          Ok _ => buildAndRunPlanned backend target entry out tmp jobs nonce
 
-buildAndRunPlanned : String ->
+buildAndRunPlanned : ProbeBackend ->
+  String ->
   String ->
   String ->
   String ->
   List NativePlanOutcome ->
   String ->
   <IO> Result NativeFailure (List PropResult)
-buildAndRunPlanned target entry out tmp jobs nonce =
+buildAndRunPlanned backend target entry out tmp jobs nonce =
   let paths = probeBuildPaths entry out
   let root = paths.bpRoot
   let medaka = paths.bpMedaka
@@ -542,17 +550,19 @@ buildAndRunPlanned target entry out tmp jobs nonce =
     boExtraRoots = entrySearchRoots (dirOf target),
     boRealTarget = Some target,
   }
-  match runBuildNativeRoots paths tmp options
+  match buildProbe backend paths tmp options
     Err rep =>
       Err
         (NativeBuildFailure
-          "native property runner: could not build \{target} natively\n\{ppBuildReport rep}")
-    Ok _ => match runUnderSeed [
-      "MEDAKA_ROOT=" ++ root,
-      "MEDAKA=" ++ medaka,
-      "MEDAKA_EMITTER=" ++ emitter,
-      out,
-    ]
+          "native property runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}")
+    Ok _ => match (runProbe
+      backend
+      [
+        "MEDAKA_ROOT=" ++ root,
+        "MEDAKA=" ++ medaka,
+        "MEDAKA_EMITTER=" ++ emitter,
+      ]
+      out)
       Err e =>
         Err
           (NativeRuntimeFailure
@@ -2399,12 +2409,13 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "targetRaw" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "runBuildNativeRoots" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false) (mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuiltHow" false) (mem "runProbe" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToLexableString" false) (mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "builtinOrigin" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "filterProps" false) (mem "PropRequest" true) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
@@ -2419,8 +2430,8 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "expectedTags" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "expectedTags" (PWild (PList)) (EListLit (EVar "endTag")))
 (DFunDef false "expectedTags" ((PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "++" (EListLit (EApp (EVar "startTag") (EVar "i")) (EApp (EVar "seedTag") (EVar "i")) (EApp (EVar "boolTag") (EVar "i")) (EApp (EVar "detailTag") (EVar "i"))) (EApp (EApp (EVar "expectedTags") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
-(DTypeSig true "runNativePlannedPropRequests" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DFunDef false "runNativePlannedPropRequests" ((PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))))
+(DTypeSig true "runNativePlannedPropRequests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
+(DFunDef false "runNativePlannedPropRequests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))))
 (DData Abstract "NativePropPlan" () ((variant "NativePropsSettled" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")))) (variant "NativePropsToRun" (ConPos (TyCon "PlanEnv") (TyCon "ImportSpellings") (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyApp (TyCon "List") (TyCon "NativePlanOutcome"))))) ())
 (DTypeSig true "planNativePropRequests" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "NativePropPlan")))))))
 (DFunDef false "planNativePropRequests" ((PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "plannedRequests") (EApp (EApp (EVar "probeImportSpellings") (EVar "target")) (EVar "modules"))) (EVar "tsrc")) (EVar "modules")) (EVar "requests")))
@@ -2429,9 +2440,9 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig true "nativePropsSettled" (TyFun (TyCon "NativePropPlan") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropResult")))))
 (DFunDef false "nativePropsSettled" ((PCon "NativePropsSettled" (PVar "rows"))) (EApp (EVar "Some") (EVar "rows")))
 (DFunDef false "nativePropsSettled" ((PCon "NativePropsToRun" PWild PWild PWild PWild)) (EVar "None"))
-(DTypeSig true "runNativePropPlan" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativePropPlan") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DFunDef false "runNativePropPlan" (PWild PWild PWild (PCon "NativePropsSettled" (PVar "rows"))) (EVar "rows"))
-(DFunDef false "runNativePropPlan" ((PVar "target") (PVar "tsrc") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") (PVar "outcomes") (PVar "runnable"))) (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRenderedPlanned") (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "runnable"))))
+(DTypeSig true "runNativePropPlan" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativePropPlan") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
+(DFunDef false "runNativePropPlan" (PWild PWild PWild PWild (PCon "NativePropsSettled" (PVar "rows"))) (EVar "rows"))
+(DFunDef false "runNativePropPlan" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") (PVar "outcomes") (PVar "runnable"))) (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRenderedPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "runnable"))))
 (DTypeSig false "plannedRowsFrom" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))
 (DFunDef false "plannedRowsFrom" ((PVar "outcomes") (PVar "runnable") (PCon "Err" (PVar "failure"))) (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EApp (EApp (EVar "map") (EApp (EVar "nativePlannedFailure") (EVar "failure"))) (EVar "runnable"))))
 (DFunDef false "plannedRowsFrom" ((PVar "outcomes") PWild (PCon "Ok" (PVar "rows"))) (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EVar "rows")))
@@ -2516,12 +2527,12 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "nativeFailure" (TyFun (TyCon "NativeFailure") (TyFun (TyTuple (TyCon "Decl") (TyCon "PropRequest")) (TyCon "PropResult"))))
 (DFunDef false "nativeFailure" ((PVar "failure") (PTuple (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
 (DFunDef false "nativeFailure" ((PVar "failure") (PTuple PWild (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
-(DTypeSig false "nativeRenderedPlanned" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))))
-(DFunDef false "nativeRenderedPlanned" ((PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "tmp")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "propProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmpPlanned") (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")) (EVar "tmp")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmp"))) (DoExpr (EVar "rendered"))))))
-(DTypeSig false "runInTmpPlanned" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))
-(DFunDef false "runInTmpPlanned" ((PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs") (PVar "tmp") (PVar "nonce")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (EApp (EVar "scratchEntryName") (EVar "target")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "prop_probe")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_props"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EVar "fault")))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create the scratch manifest: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the scratch manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "writeCoreShim") (EVar "tmp")) (EVar "nonce")) (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedProbeSource") (EVar "nonce")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the probe source: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunPlanned") (EVar "target")) (EVar "entry")) (EVar "out")) (EVar "tmp")) (EVar "jobs")) (EVar "nonce")))))))))))))
-(DTypeSig false "buildAndRunPlanned" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))))
-(DFunDef false "buildAndRunPlanned" ((PVar "target") (PVar "entry") (PVar "out") (PVar "tmp") (PVar "jobs") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entry")) (EVar "out"))) (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "medaka") (EFieldAccess (EVar "paths") "bpMedaka")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_emitter"))))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target")))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runBuildNativeRoots") (EVar "paths")) (EVar "tmp")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " natively\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppBuildReport") (EVar "rep")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "runUnderSeed") (EListLit (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EVar "root")) (EBinOp "++" (ELit (LString "MEDAKA=")) (EVar "medaka")) (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EVar "emitter")) (EVar "out"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not run the compiled probe: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "stderr"))) () (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "nonce")) (EVar "jobs")) (EVar "code")) (EVar "stdout")) (EVar "stderr")))))))))
+(DTypeSig false "nativeRenderedPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))
+(DFunDef false "nativeRenderedPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "tmp")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "propProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmpPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")) (EVar "tmp")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmp"))) (DoExpr (EVar "rendered"))))))
+(DTypeSig false "runInTmpPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))
+(DFunDef false "runInTmpPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs") (PVar "tmp") (PVar "nonce")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (EApp (EVar "scratchEntryName") (EVar "target")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "prop_probe")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_props"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EVar "fault")))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create the scratch manifest: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the scratch manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "writeCoreShim") (EVar "tmp")) (EVar "nonce")) (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedProbeSource") (EVar "nonce")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the probe source: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunPlanned") (EVar "backend")) (EVar "target")) (EVar "entry")) (EVar "out")) (EVar "tmp")) (EVar "jobs")) (EVar "nonce")))))))))))))
+(DTypeSig false "buildAndRunPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))
+(DFunDef false "buildAndRunPlanned" ((PVar "backend") (PVar "target") (PVar "entry") (PVar "out") (PVar "tmp") (PVar "jobs") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entry")) (EVar "out"))) (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "medaka") (EFieldAccess (EVar "paths") "bpMedaka")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_emitter"))))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target")))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmp")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppBuildReport") (EVar "rep")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EListLit (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EVar "root")) (EBinOp "++" (ELit (LString "MEDAKA=")) (EVar "medaka")) (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EVar "emitter")))) (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not run the compiled probe: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "stderr"))) () (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "nonce")) (EVar "jobs")) (EVar "code")) (EVar "stdout")) (EVar "stderr")))))))))
 (DTypeSig false "plannedRendered" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "plannedRendered" ((PVar "nonce") (PVar "jobs") (PVar "code") (PVar "stdout") (PVar "stderr")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "plannedDeclRequests") (EVar "jobs"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "splitNl") (EVar "stdout")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (ELit (LInt 0))) (EVar "props"))) (EVar "chunks")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "chunks")) (EApp (EApp (EVar "abortNote") (EVar "code")) (EVar "stderr"))) (ELit (LInt 0))) (EVar "props"))) (EApp (EVar "Err") (EApp (EVar "NativeProtocolFailure") (ELit (LString "native property runner: the probe printed a forged or malformed transcript; no property result was trusted"))))))))
 (DTypeSig false "plannedDeclRequests" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest")))))
@@ -2997,12 +3008,13 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "targetRaw" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "runBuildNativeRoots" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "ppBuildReport" false) (mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false) (mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuiltHow" false) (mem "runProbe" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToLexableString" false) (mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "builtinOrigin" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "filterProps" false) (mem "PropRequest" true) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
@@ -3017,8 +3029,8 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "expectedTags" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "expectedTags" (PWild (PList)) (EListLit (EVar "endTag")))
 (DFunDef false "expectedTags" ((PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "++" (EListLit (EApp (EVar "startTag") (EVar "i")) (EApp (EVar "seedTag") (EVar "i")) (EApp (EVar "boolTag") (EVar "i")) (EApp (EVar "detailTag") (EVar "i"))) (EApp (EApp (EVar "expectedTags") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
-(DTypeSig true "runNativePlannedPropRequests" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DFunDef false "runNativePlannedPropRequests" ((PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))))
+(DTypeSig true "runNativePlannedPropRequests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
+(DFunDef false "runNativePlannedPropRequests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))))
 (DData Abstract "NativePropPlan" () ((variant "NativePropsSettled" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")))) (variant "NativePropsToRun" (ConPos (TyCon "PlanEnv") (TyCon "ImportSpellings") (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyApp (TyCon "List") (TyCon "NativePlanOutcome"))))) ())
 (DTypeSig true "planNativePropRequests" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "NativePropPlan")))))))
 (DFunDef false "planNativePropRequests" ((PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "plannedRequests") (EApp (EApp (EVar "probeImportSpellings") (EVar "target")) (EVar "modules"))) (EVar "tsrc")) (EVar "modules")) (EVar "requests")))
@@ -3027,9 +3039,9 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig true "nativePropsSettled" (TyFun (TyCon "NativePropPlan") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropResult")))))
 (DFunDef false "nativePropsSettled" ((PCon "NativePropsSettled" (PVar "rows"))) (EApp (EVar "Some") (EVar "rows")))
 (DFunDef false "nativePropsSettled" ((PCon "NativePropsToRun" PWild PWild PWild PWild)) (EVar "None"))
-(DTypeSig true "runNativePropPlan" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativePropPlan") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DFunDef false "runNativePropPlan" (PWild PWild PWild (PCon "NativePropsSettled" (PVar "rows"))) (EVar "rows"))
-(DFunDef false "runNativePropPlan" ((PVar "target") (PVar "tsrc") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") (PVar "outcomes") (PVar "runnable"))) (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRenderedPlanned") (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "runnable"))))
+(DTypeSig true "runNativePropPlan" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativePropPlan") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
+(DFunDef false "runNativePropPlan" (PWild PWild PWild PWild (PCon "NativePropsSettled" (PVar "rows"))) (EVar "rows"))
+(DFunDef false "runNativePropPlan" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") (PVar "outcomes") (PVar "runnable"))) (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRenderedPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "runnable"))))
 (DTypeSig false "plannedRowsFrom" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))
 (DFunDef false "plannedRowsFrom" ((PVar "outcomes") (PVar "runnable") (PCon "Err" (PVar "failure"))) (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EApp (EApp (EMethodRef "map") (EApp (EVar "nativePlannedFailure") (EVar "failure"))) (EVar "runnable"))))
 (DFunDef false "plannedRowsFrom" ((PVar "outcomes") PWild (PCon "Ok" (PVar "rows"))) (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EVar "rows")))
@@ -3114,12 +3126,12 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "nativeFailure" (TyFun (TyCon "NativeFailure") (TyFun (TyTuple (TyCon "Decl") (TyCon "PropRequest")) (TyCon "PropResult"))))
 (DFunDef false "nativeFailure" ((PVar "failure") (PTuple (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
 (DFunDef false "nativeFailure" ((PVar "failure") (PTuple PWild (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
-(DTypeSig false "nativeRenderedPlanned" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))))
-(DFunDef false "nativeRenderedPlanned" ((PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "tmp")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "propProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmpPlanned") (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")) (EVar "tmp")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmp"))) (DoExpr (EVar "rendered"))))))
-(DTypeSig false "runInTmpPlanned" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))
-(DFunDef false "runInTmpPlanned" ((PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs") (PVar "tmp") (PVar "nonce")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (EApp (EVar "scratchEntryName") (EVar "target")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "prop_probe")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_props"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EVar "fault")))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create the scratch manifest: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the scratch manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "writeCoreShim") (EVar "tmp")) (EVar "nonce")) (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedProbeSource") (EVar "nonce")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the probe source: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunPlanned") (EVar "target")) (EVar "entry")) (EVar "out")) (EVar "tmp")) (EVar "jobs")) (EVar "nonce")))))))))))))
-(DTypeSig false "buildAndRunPlanned" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))))
-(DFunDef false "buildAndRunPlanned" ((PVar "target") (PVar "entry") (PVar "out") (PVar "tmp") (PVar "jobs") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entry")) (EVar "out"))) (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "medaka") (EFieldAccess (EVar "paths") "bpMedaka")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_emitter"))))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target")))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runBuildNativeRoots") (EVar "paths")) (EVar "tmp")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " natively\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppBuildReport") (EVar "rep")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "runUnderSeed") (EListLit (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EVar "root")) (EBinOp "++" (ELit (LString "MEDAKA=")) (EVar "medaka")) (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EVar "emitter")) (EVar "out"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not run the compiled probe: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "stderr"))) () (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "nonce")) (EVar "jobs")) (EVar "code")) (EVar "stdout")) (EVar "stderr")))))))))
+(DTypeSig false "nativeRenderedPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))
+(DFunDef false "nativeRenderedPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "tmp")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "propProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmpPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")) (EVar "tmp")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmp"))) (DoExpr (EVar "rendered"))))))
+(DTypeSig false "runInTmpPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))
+(DFunDef false "runInTmpPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs") (PVar "tmp") (PVar "nonce")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (EApp (EVar "scratchEntryName") (EVar "target")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "prop_probe")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_props"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EVar "fault")))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create the scratch manifest: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the scratch manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "writeCoreShim") (EVar "tmp")) (EVar "nonce")) (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedProbeSource") (EVar "nonce")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the probe source: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunPlanned") (EVar "backend")) (EVar "target")) (EVar "entry")) (EVar "out")) (EVar "tmp")) (EVar "jobs")) (EVar "nonce")))))))))))))
+(DTypeSig false "buildAndRunPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))
+(DFunDef false "buildAndRunPlanned" ((PVar "backend") (PVar "target") (PVar "entry") (PVar "out") (PVar "tmp") (PVar "jobs") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entry")) (EVar "out"))) (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "medaka") (EFieldAccess (EVar "paths") "bpMedaka")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_emitter"))))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target")))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmp")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppBuildReport") (EVar "rep")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EListLit (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EVar "root")) (EBinOp "++" (ELit (LString "MEDAKA=")) (EVar "medaka")) (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EVar "emitter")))) (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not run the compiled probe: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "stderr"))) () (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "nonce")) (EVar "jobs")) (EVar "code")) (EVar "stdout")) (EVar "stderr")))))))))
 (DTypeSig false "plannedRendered" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "plannedRendered" ((PVar "nonce") (PVar "jobs") (PVar "code") (PVar "stdout") (PVar "stderr")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "plannedDeclRequests") (EVar "jobs"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "splitNl") (EVar "stdout")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (ELit (LInt 0))) (EVar "props"))) (EVar "chunks")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "chunks")) (EApp (EApp (EVar "abortNote") (EVar "code")) (EVar "stderr"))) (ELit (LInt 0))) (EVar "props"))) (EApp (EVar "Err") (EApp (EVar "NativeProtocolFailure") (ELit (LString "native property runner: the probe printed a forged or malformed transcript; no property result was trusted"))))))))
 (DTypeSig false "plannedDeclRequests" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest")))))

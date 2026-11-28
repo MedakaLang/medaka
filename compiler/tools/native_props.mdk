@@ -1,6 +1,7 @@
 -- Native property runner.  It deliberately compiles one probe per target, then
 -- lets the driver (below) judge the printed Bool transcript.  A probe never
--- prints a pass/fail label of its own.
+-- prints a pass/fail label of its own.  It builds the probe for either backend
+-- (`tools/probe_backend.mdk`).
 
 import support.path.{hostText, joinPath, baseOf, dirOf, canonicalOrSelf}
 import frontend.ast.{
@@ -12,8 +13,8 @@ import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetRaw}
 import driver.build_cmd.{
   ppBuildReport, makeTempDir, ScratchManifestError(..), scratchProbeManifest,
-  cleanupTempDir, runBuildNativeRoots, probeBuildPaths, BuildOptions(..),
-  probeBuildOptions, defaultMedakaRoot
+  cleanupTempDir, probeBuildPaths, BuildOptions(..), probeBuildOptions,
+  defaultMedakaRoot
 }
 import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
@@ -22,11 +23,12 @@ import driver.loader.{
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{envOr, joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}
+import tools.probe_backend.{ProbeBackend, buildProbe, probeBuiltHow, runProbe}
 import tools.probe_transcript.{
-  runUnderSeed, Chunk(..), Section(..), chunksOf, decodeValue, endTag,
-  firstNonEmptyLine, mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce,
-  renameUserMain, runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
-  sentinelLine, startTag, tagsInOrder, valuePrintExprWith
+  Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
+  mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, renameUserMain,
+  runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix, sentinelLine,
+  startTag, tagsInOrder, valuePrintExprWith
 }
 import tools.printer.{exprToLexableString, ppTy}
 import tools.prop_plan.{
@@ -65,13 +67,15 @@ expectedTags i (_ :: rest) =
 -- The command path supplies paired raw/runtime declarations so the native
 -- renderer can share identity-aware planning with the evaluator.
 export
-runNativePlannedPropRequests : String ->
+runNativePlannedPropRequests : ProbeBackend ->
+  String ->
   String ->
   List PlanModule ->
   List PropRequest ->
   <IO> List PropResult
-runNativePlannedPropRequests target tsrc modules requests =
+runNativePlannedPropRequests backend target tsrc modules requests =
   runNativePropPlan
+    backend
     target
     tsrc
     modules
@@ -129,17 +133,18 @@ nativePropsSettled (NativePropsToRun _ _ _ _) = None
 
 -- The plan run through this engine's own probe.
 export
-runNativePropPlan : String ->
+runNativePropPlan : ProbeBackend ->
+  String ->
   String ->
   List PlanModule ->
   NativePropPlan ->
   <IO> List PropResult
-runNativePropPlan _ _ _ (NativePropsSettled rows) = rows
-runNativePropPlan target tsrc modules (NativePropsToRun env spellings outcomes runnable) =
+runNativePropPlan _ _ _ _ (NativePropsSettled rows) = rows
+runNativePropPlan backend target tsrc modules (NativePropsToRun env spellings outcomes runnable) =
   plannedRowsFrom
     outcomes
     runnable
-    (nativeRenderedPlanned target tsrc spellings modules env runnable)
+    (nativeRenderedPlanned backend target tsrc spellings modules env runnable)
 
 plannedRowsFrom : List NativePlanOutcome ->
   List NativePlanOutcome ->
@@ -250,7 +255,7 @@ type ImportSpellings = OrdMap (Result String String)
 
 -- The spellings of the path-keyed modules among `modules`, resolved against
 -- the target's search roots and its project's dependencies.  The probe's load
--- (`runBuildNativeRoots`) puts its own directory, which holds only the probe
+-- (`buildProbe`) puts its own directory, which holds only the probe
 -- entry, before those roots and the compiler's source directory before the
 -- stdlib, and adds one dependency on the stdlib, so a spelling that reaches the
 -- file here reaches it in the probe, except the probe entry's own spelling
@@ -463,14 +468,15 @@ nativeFailure failure (_, r) =
     (propRequestSeed r)
     (propRequestCases r)
 
-nativeRenderedPlanned : String ->
+nativeRenderedPlanned : ProbeBackend ->
+  String ->
   String ->
   ImportSpellings ->
   List PlanModule ->
   PlanEnv ->
   List NativePlanOutcome ->
   <IO> Result NativeFailure (List PropResult)
-nativeRenderedPlanned target tsrc spellings modules env jobs =
+nativeRenderedPlanned backend target tsrc spellings modules env jobs =
   match makeTempDir ()
     Err e =>
       Err
@@ -479,11 +485,12 @@ nativeRenderedPlanned target tsrc spellings modules env jobs =
     Ok tmp =>
       let nonce = freshProbeNonce (mintNonce ()) propProbePrefixes tsrc
       let rendered =
-        runInTmpPlanned target tsrc spellings modules env jobs tmp nonce
+        runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce
       cleanupTempDir tmp
       rendered
 
-runInTmpPlanned : String ->
+runInTmpPlanned : ProbeBackend ->
+  String ->
   String ->
   ImportSpellings ->
   List PlanModule ->
@@ -492,7 +499,7 @@ runInTmpPlanned : String ->
   String ->
   String ->
   <IO> Result NativeFailure (List PropResult)
-runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
+runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce =
   let entry = joinPath tmp (scratchEntryName target)
   let out = joinPath tmp "prop_probe"
   match (scratchProbeManifest
@@ -520,16 +527,17 @@ runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
             Err
               (NativeBuildFailure
                 "native property runner: could not write the probe source: \{hostText e}")
-          Ok _ => buildAndRunPlanned target entry out tmp jobs nonce
+          Ok _ => buildAndRunPlanned backend target entry out tmp jobs nonce
 
-buildAndRunPlanned : String ->
+buildAndRunPlanned : ProbeBackend ->
+  String ->
   String ->
   String ->
   String ->
   List NativePlanOutcome ->
   String ->
   <IO> Result NativeFailure (List PropResult)
-buildAndRunPlanned target entry out tmp jobs nonce =
+buildAndRunPlanned backend target entry out tmp jobs nonce =
   let paths = probeBuildPaths entry out
   let root = paths.bpRoot
   let medaka = paths.bpMedaka
@@ -538,17 +546,19 @@ buildAndRunPlanned target entry out tmp jobs nonce =
     boExtraRoots = entrySearchRoots (dirOf target),
     boRealTarget = Some target,
   }
-  match runBuildNativeRoots paths tmp options
+  match buildProbe backend paths tmp options
     Err rep =>
       Err
         (NativeBuildFailure
-          "native property runner: could not build \{target} natively\n\{ppBuildReport rep}")
-    Ok _ => match runUnderSeed [
-      "MEDAKA_ROOT=" ++ root,
-      "MEDAKA=" ++ medaka,
-      "MEDAKA_EMITTER=" ++ emitter,
-      out,
-    ]
+          "native property runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}")
+    Ok _ => match (runProbe
+      backend
+      [
+        "MEDAKA_ROOT=" ++ root,
+        "MEDAKA=" ++ medaka,
+        "MEDAKA_EMITTER=" ++ emitter,
+      ]
+      out)
       Err e =>
         Err
           (NativeRuntimeFailure

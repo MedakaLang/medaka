@@ -4,11 +4,15 @@
 
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
-import tools.doctest.{Engine(..)}
+import tools.doctest.{Engine(..), RunResult(..), engineName}
 import tools.test_cmd.{
   treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
-  besideRuntime, abortEnvelopeTemplate
+  besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
+  armResultsFor
 }
+import tools.native_probe.{NativeArmResults(..)}
+import tools.probe_backend.{ProbeBackend(..)}
+import args.{parseArgs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import frontend.resolve.{openWalk, resolveGraph}
@@ -51,6 +55,53 @@ test "any interpreter engine reads the trees" = expectAll [
 
 test "a target with props reads the trees, even native-only" =
   expectFalse (treesUnread [EngNative] withProp)
+
+-- The engine names `medaka test` selects for [argv].
+enginesOf : List String -> Result String (List String)
+enginesOf argv = do
+  a <- parseArgs testArgSpec argv
+  map (map engineName) (parseTestEngines a)
+
+test "--engines takes wasm alone and beside the other engines" = expectAll [
+  expectEqual (enginesOf ["--engines", "wasm", "f.mdk"]) (Ok ["wasm"]),
+  expectEqual
+    (enginesOf ["--engines", "native,wasm", "f.mdk"])
+    (Ok ["native", "wasm"]),
+  expectEqual
+    (enginesOf ["--engines", "eval,native,wasm", "f.mdk"])
+    (Ok ["eval", "native", "wasm"]),
+]
+
+test "an unknown or empty engine list names the three known engines" = expectAll
+  [
+    expectEqual
+      (enginesOf ["--engines", "wasmgc", "f.mdk"])
+      (Err "unknown engine `wasmgc` (known: eval, native, wasm)"),
+    expectEqual
+      (enginesOf ["--engines", ",", "f.mdk"])
+      (Err "--engines requires at least one of: eval, native, wasm"),
+  ]
+
+test "--native is still the native engine alone, and refuses --engines" = expectAll
+  [
+    expectEqual (enginesOf ["--native", "f.mdk"]) (Ok ["native"]),
+    expectEqual (enginesOf ["f.mdk"]) (Ok ["native"]),
+    expectEqual
+      (enginesOf ["--native", "--engines", "wasm", "f.mdk"])
+      (Err
+        "--native and --engines are mutually exclusive; --native is shorthand for --engines native"),
+  ]
+
+nativeBuilt : Option NativeArmResults
+nativeBuilt =
+  Some (NativeArmResults NativeProbe (RunResult 0 0 0 0 []) [] [] [])
+
+test "a merged probe stands only for the engine whose backend built it" = expectAll
+  [
+    expectTrue (isSome (armResultsFor EngNative nativeBuilt)),
+    expectFalse (isSome (armResultsFor EngWasm nativeBuilt)),
+    expectFalse (isSome (armResultsFor EngInterp nativeBuilt)),
+  ]
 
 -- A program whose value reads a method occurrence's published evidence.
 methodProgram : List (String, List Decl)
