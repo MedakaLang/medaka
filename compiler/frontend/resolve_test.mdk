@@ -77,6 +77,7 @@ import frontend.ast.{
   TyConOrigin(..),
   mkIdent,
   patBinders,
+  injectIntoLast,
   Decl(..),
   Field(..),
   FunClause(..),
@@ -1427,14 +1428,6 @@ programView r = (
   map ((mid, es) => (mid, map ppResError es)) (resolvedErrorsByModule r),
 )
 
--- [mods] with [extra] appended to the last module's decls.
-appendedToLast : List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl)
-appendedToLast _ [] = []
-appendedToLast extra [(mid, decls)] = [(mid, decls ++ extra)]
-appendedToLast extra (m :: rest) = m :: appendedToLast extra rest
-
 -- The graph [mods] with [extra] appended to its entry, as `resolveLastAgain`
 -- derives it from the written graph's value, beside a whole resolve of the
 -- appended graph.
@@ -1443,7 +1436,7 @@ againBesideWhole : ResolveWalk ->
   List Decl ->
   ((List (String, String), List (String, List String)), (List (String, String), List (String, List String)))
 againBesideWhole walk mods extra =
-  let appended = appendedToLast extra mods
+  let appended = injectIntoLast extra mods
   let entryDecls = option [] snd (last appended)
   (
     programView (resolveLastAgain walk (resolveGraph walk mods) entryDecls),
@@ -1454,7 +1447,13 @@ againBesideWhole walk mods extra =
 -- imports both.
 plainGraph : List (String, List Decl)
 plainGraph = [
-  ("a", desugar (parse "export\nav : Int\nav = 1\n")),
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = 1
+"""),
+  ),
   (
     "b",
     desugar (parse """import a.{av}
@@ -1480,9 +1479,21 @@ siblingGraph = [
   (
     "bit",
     desugar
-      (parse "secret : Int\nsecret = 1\n\nexport\nshown : Int\nshown = 2\n"),
+      (parse """secret : Int
+secret = 1
+
+export
+shown : Int
+shown = 2
+"""),
   ),
-  ("bit_test", desugar (parse "import bit.{secret}\n\nkept = secret\n")),
+  (
+    "bit_test",
+    desugar (parse """import bit.{secret}
+
+kept = secret
+"""),
+  ),
 ]
 
 bitSibling : List SiblingPair

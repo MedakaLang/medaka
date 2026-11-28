@@ -17,13 +17,13 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup}
 import driver.diagnostics.{
   projectEntryAnalysis, ProjectLoad(..), freshLoad, openQuery, analyzeToLines,
   analyzeProjectFull, analyzeProjectReport, analyzeProjectKeyed,
-  analyzeProjectKeyedSources, analyzeProjectResolved, graphIdSame,
-  noStdlibExports, graphCheckDrive, CheckDrive(..), CheckDump(..), analyzeFrom,
-  frontEnd, checkFrontDrive, FrontInput(..), FrontPolicy(..), FrontProgram(..),
-  FrontOutput(..), Diag(..), diagIdText, passCacheRef, PassCaches(..),
-  PassEntry(..), checkJsonFileParts, ppCheckJson, stdlibExportsReader,
-  desugaredModPairs, checkedGuardLines, ChainSteps(..), ppDiagCliSrc,
-  DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
+  analyzeProjectKeyedSources, analyzeProjectResolved, ProjectAnalysis(..),
+  graphIdSame, noStdlibExports, graphCheckDrive, CheckDrive(..), CheckDump(..),
+  analyzeFrom, frontEnd, checkFrontDrive, FrontInput(..), FrontPolicy(..),
+  FrontProgram(..), FrontOutput(..), Diag(..), diagIdText, passCacheRef,
+  PassCaches(..), PassEntry(..), checkJsonFileParts, ppCheckJson,
+  stdlibExportsReader, desugaredModPairs, checkedGuardLines, ChainSteps(..),
+  ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
   internalFrontWalk, guardedFrontWalk
 }
 import frontend.resolve.{
@@ -41,7 +41,7 @@ import types.typecheck.{defaultDriveInputs}
 import types.module_interface.{
   ModuleInterface(..), ModuleKey(..), currentModuleInterfaces
 }
-import frontend.ast.{Decl}
+import frontend.ast.{Decl, injectIntoLast}
 import frontend.ast.{SiblingPair(..)}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
 import frontend.parser.{parse, parseLocated}
@@ -1689,8 +1689,33 @@ test "a let-bound otherwise anywhere in the module turns off the guard reading" 
 -- A library and an entry that imports it.
 writeWarmPair : String -> <FileWrite> Result String Unit
 writeWarmPair dir = do
-  _ <- writeFile "\{dir}/wclib.mdk" "export\nlv : Int\nlv = 1\n"
-  writeFile "\{dir}/wcmain.mdk" "import wclib.{lv}\n\nmain = println lv\n"
+  _ <- writeFile "\{dir}/wclib.mdk" """export
+lv : Int
+lv = 1
+"""
+  writeFile "\{dir}/wcmain.mdk" """import wclib.{lv}
+
+main = println lv
+"""
+
+-- A front end's diagnostics as the comparison reads them: each file's stem and
+-- the texts of its diagnostics.
+bucketTexts : List (String, List Diag) -> List (String, List String)
+bucketTexts buckets = map (b => (stem (fst b), map diagText (snd b))) buckets
+
+-- The program at [entry], loaded under [dir] and the stdlib through a fresh parse
+-- cache; `None` when it did not load.
+loadedGraph : String -> String -> <IO> Option (List (String, String, List Decl))
+loadedGraph dir entry =
+  let loaded =
+    loadProgramFilesLocatedCachedSourcesE
+      (Ref omEmpty)
+      (_ => None)
+      entry
+      [dir, "stdlib"]
+  match loaded
+    (Ok mods, _) => Some mods
+    _ => None
 
 -- Each file's diagnostics, by file stem, from a front end over [mods] read as
 -- [pairs] under [policy].
@@ -1710,41 +1735,25 @@ gateTexts rsrc csrc policy mods pairs =
     fiPolicy = policy,
     fiProgram = FrontGraph mods pairs,
   }
-  map (b => (stem (fst b), map diagText (snd b))) front.foDiags
-
--- [pairs] with [extra] appended to the entry, its last module.
-withEntryAppended : List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl)
-withEntryAppended _ [] = []
-withEntryAppended extra [(mid, decls)] = [(mid, decls ++ extra)]
-withEntryAppended extra (p :: rest) = p :: withEntryAppended extra rest
+  bucketTexts front.foDiags
 
 warmEntryCheck : String -> String -> String -> <IO, FileWrite> Expectation
 warmEntryCheck rsrc csrc dir = match writeWarmPair dir
-  Ok _ =>
-    let loaded =
-      loadProgramFilesLocatedCachedSourcesE
-        (Ref omEmpty)
-        (_ => None)
-        "\{dir}/wcmain.mdk"
-        [dir, "stdlib"]
-    match loaded
-      (Ok mods, _) => warmEntryExpect rsrc csrc mods
-      _ => fail "could not load the warm-cache pair"
+  Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
+    Some mods => warmEntryExpect rsrc csrc mods
+    None => fail "could not load the warm-cache pair"
   Err _ => fail "could not write the warm-cache pair"
 
--- The loaded pair [mods] goes through the pass cache as written first, as the
--- gate's per-module resolve once took it; then an example binding is appended
--- to its entry.
+-- The loaded pair [mods] goes through the pass cache as written first, so the
+-- entry resolved again afterwards is read against a warm cache; then an example
+-- binding is appended to its entry.
 warmEntryExpect : String ->
   String ->
   List (String, String, List Decl) ->
   <IO> Expectation
 warmEntryExpect rsrc csrc mods =
   let pairs = desugaredModPairs mods
-  let injectedPairs =
-    withEntryAppended (desugar (parse "dt0 = nowhere\n")) pairs
+  let injectedPairs = injectIntoLast (desugar (parse "dt0 = nowhere\n")) pairs
   let cached = DriveUnblocked "k" NoSteps
   let _ = gateTexts rsrc csrc cached mods pairs
   let servedRoute = gateTexts rsrc csrc cached mods injectedPairs
@@ -1763,9 +1772,7 @@ warmEntryExpect rsrc csrc mods =
       "the entry resolved again is the injected one",
       expectEqual
         [("wclib", []), ("wcmain", ["unbound variable `nowhere`"])]
-        (map
-          ((mid, es) => (mid, map ppResError es))
-          (resolvedErrorsByModule injected)),
+        (graphErrorsView injected),
     ),
     (
       "and the gate over it reports the appended binding's error",
@@ -1812,8 +1819,14 @@ test "the unguarded front walk is the internal front walk" = withPrelude
 -- entry's `main`.
 writeResolvedPair : String -> String -> <FileWrite> Result String Unit
 writeResolvedPair dir use = do
-  _ <- writeFile "\{dir}/rlib.mdk" "export\nrv : Int\nrv = 1\n"
-  writeFile "\{dir}/rmain.mdk" "import rlib.{rv}\n\nmain = \{use}\n"
+  _ <- writeFile "\{dir}/rlib.mdk" """export
+rv : Int
+rv = 1
+"""
+  writeFile "\{dir}/rmain.mdk" """import rlib.{rv}
+
+main = \{use}
+"""
 
 -- A resolved graph as the comparison reads it: each module's id and its errors.
 graphErrorsView : ResolvedProgram -> List (String, List String)
@@ -1829,20 +1842,13 @@ resolvedHandedBackCheck rsrc csrc dir = match writeResolvedPair dir "println rv"
     let entry = "\{dir}/rmain.mdk"
     let query =
       () => openQuery (freshLoad (_ => None) entry [dir, "stdlib"] rsrc csrc)
-    let (keyed, resolved, buckets) =
-      analyzeProjectResolved noStdlibExports (query ())
+    let analysis = analyzeProjectResolved noStdlibExports (query ())
     let (keyedW, bucketsW) = analyzeProjectKeyed noStdlibExports (query ())
     let warm = query ()
-    let (_, _, _) = analyzeProjectResolved noStdlibExports warm
-    let (_, warmResolved, _) = analyzeProjectResolved noStdlibExports warm
-    let loaded =
-      loadProgramFilesLocatedCachedSourcesE
-        (Ref omEmpty)
-        (_ => None)
-        entry
-        [dir, "stdlib"]
-    match (loaded, resolved)
-      ((Ok mods, _), Some r) =>
+    let _ = analyzeProjectResolved noStdlibExports warm
+    let warmed = analyzeProjectResolved noStdlibExports warm
+    match (loadedGraph dir entry, analysis.paResolved)
+      (Some mods, Some r) =>
         let expected =
           resolveGraph (internalFrontWalk [] rsrc csrc) (desugaredModPairs mods)
         expectEach [
@@ -1864,17 +1870,15 @@ resolvedHandedBackCheck rsrc csrc dir = match writeResolvedPair dir "println rv"
             "a second analyze through the same caches hands back the same graph",
             expectEqual
               (Some (graphErrorsView expected))
-              (map graphErrorsView warmResolved),
+              (map graphErrorsView warmed.paResolved),
           ),
           (
             "the wrapper reports the same diagnostics",
-            expectEqual
-              (map (b => (stem (fst b), map diagText (snd b))) buckets)
-              (map (b => (stem (fst b), map diagText (snd b))) bucketsW),
+            expectEqual (bucketTexts analysis.paDiags) (bucketTexts bucketsW),
           ),
           (
             "the wrapper reads the same graph",
-            expectTrue (match (keyed, keyedW)
+            expectTrue (match (analysis.paKeyed, keyedW)
               (Some (_, a), Some (_, b)) => graphIdSame a b
               _ => False),
           ),
@@ -1891,7 +1895,7 @@ rejectedHandedBackCheck : String ->
   <IO, FileWrite> Expectation
 rejectedHandedBackCheck rsrc csrc dir = match writeResolvedPair dir "nowhere"
   Ok _ =>
-    let (keyed, resolved, buckets) =
+    let analysis =
       analyzeProjectResolved
         noStdlibExports
         (openQuery
@@ -1899,16 +1903,14 @@ rejectedHandedBackCheck rsrc csrc dir = match writeResolvedPair dir "nowhere"
     expectEach [
       (
         "a rejected graph hands back no resolved program",
-        expectFalse (isSome resolved),
+        expectFalse (isSome analysis.paResolved),
       ),
-      ("the check still reports on it", expectTrue (isSome keyed)),
+      ("the check still reports on it", expectTrue (isSome analysis.paKeyed)),
       (
         "the rejection is in the entry's bucket",
         expectEqual
           [("rmain", ["R-UNBOUND: unbound variable `nowhere`"])]
-          (filter
-            (b => not (isEmpty (snd b)))
-            (map (b => (stem (fst b), map diagText (snd b))) buckets)),
+          (filter (b => not (isEmpty (snd b))) (bucketTexts analysis.paDiags)),
       ),
     ]
   Err _ => fail "could not write the resolved pair"
