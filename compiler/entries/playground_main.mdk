@@ -23,7 +23,7 @@ import types.extern_source.{externSourceHeadRows}
 -- type-broken or parse-broken program, compiles its native diagnostic/panic path
 -- to a wasm `unreachable` trap that aborts with ZERO bytes on stdout/stderr — so
 -- a browser host cannot surface compile errors through it.  This entry runs the
--- REAL front end (`frontEnd`, via `analyzeSingle`/`analyzeProject`, as the native
+-- REAL front end (`frontEnd`, via `fileFront`/`analyzeProject`, as the native
 -- `medaka check --json` does), and:
 --   * if there are check errors → prints JSON diagnostics in the SAME shape
 --     `medaka check --json` emits ({"files":[{"file","diagnostics":[...]}]}),
@@ -35,13 +35,12 @@ import types.extern_source.{externSourceHeadRows}
 -- How many times each stage runs.
 -- Per invocation, over the user's program:
 --   `analyze` — parsed + loaded ONCE (`run`'s `loadProgramFilesLocatedCachedE`, threaded downstream),
---     resolved and typechecked ONCE (`analyzeSingle`/`analyzeProject`), a drive that also judges
---     a bare-value main's auto-print `Display` obligation; `doEmit` runs over the
---     program that resolve produced.
+--     typechecked ONCE (`fileFront`/`analyzeProject`), a drive that also judges
+--     a bare-value main's auto-print `Display` obligation.
 --     Prelude parsing+desugaring goes through the process-wide content-keyed
 --     `desugaredPrelude` memo (`frontend/desugar_cache.mdk`) on BOTH arms —
---     `frontEnd` on the single-module arm, `analyzeProject` on the
---     multi-module arm — so neither arm parses them twice,
+--     `fileFront` on the single-module arm, `analyzeProject` on the
+--     multi-module arm — so the single-module emit's resolve reads them as cache hits,
 --     and, because the host re-enters `main` on one live instance
 --     (`mdk_main`, see playground/compile.mjs), the prelude is parsed and
 --     desugared once per SESSION, not once per keystroke.  User modules are
@@ -99,6 +98,7 @@ import frontend.resolve.{
   userModuleId,
   ResolvedProgram,
   resolveFile,
+  resolveGraph,
   resolvedRuntime,
   resolvedCore,
   resolvedModules,
@@ -113,17 +113,11 @@ import driver.loader.{
 }
 import driver.diagnostics.{
   analyzeProjectResolved,
+  ProjectAnalysis(..),
   ProjectLoad(..),
   freshLoad,
   openQuery,
-  frontEnd,
-  FrontInput(..),
-  FrontProgram(..),
-  FrontNaming(..),
-  FrontPolicy(..),
-  FrontDriveIn(..),
-  ChainSteps(..),
-  checkReportOf,
+  fileFront,
   FrontOutput(..),
   exportsAmong,
   sourcesMentioning,
@@ -156,6 +150,7 @@ import driver.interface_files.{loadPreludeInterface, shippedInputsFor}
 import support.char.{isIdentChar, isDigit}
 import entries.entry_support.{
   rootsOrDefault,
+  desugarPair,
   stampModulePaths,
   failWith,
 }
@@ -202,7 +197,7 @@ import types.tc_mark.{constrainedSigNames}
 -- are already linked for `compile`).
 --
 -- `analyze` (#2442) is `compile` minus the emit tail: it runs the IDENTICAL
--- diagnostic-producing logic — the same frontEnd/analyzeProject route, the
+-- diagnostic-producing logic — the same fileFront/analyzeProject route, the
 -- same main-shape guard, the same async payload check — and stops where `compile`
 -- would call `runEmit`.  It exists because the editor's live-squiggle path
 -- (playground/language-worker.js) throws the WAT away: on a clean one-liner, 596ms
@@ -282,7 +277,7 @@ shippedIds a =
 -- requirement).  Then route exactly as `medaka check --json` does:
 --   parse error          → single located diagnostic
 --   load error           → single diagnostic (missing import etc.)
---   1 module             → frontEnd (single-file path)
+--   1 module             → fileFront (single-file path)
 --   N modules            → analyzeProject (loader path)
 -- If analysis is clean, fall through to emit.
 -- `emit` False (mode `analyze`) takes the SAME route through every diagnostic
@@ -399,11 +394,11 @@ seedShippedInterface coreP rsrc csrc =
         loadPreludeInterface (shippedInputsFor (trimAscii fp) dir rsrc csrc)
       ()
 
--- Single module: one unguarded `frontEnd` run over the loader's decls (correct
+-- Single module: one unguarded `frontEnd` run over the located parse (correct
 -- single-file type errors).  Clean ⇒ emit.
 -- `loaded` is `run`'s ALREADY-LOADED module list, threaded through rather than
 -- re-derived downstream (S2/#2442): the uncached `loadProgramE` had no memo of its own, so
--- `doEmit`'s second call re-read and re-parsed every user module.
+-- the emit's resolve would otherwise re-read and re-parse every user module.
 analyzeSingle : Bool ->
   String ->
   String ->
@@ -416,38 +411,27 @@ analyzeSingle : Bool ->
   <IO> Unit
 analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP loaded exportsFor =
   let paths = map ((mid, path, _) => (mid, path)) loaded
-  let (loadedId, loadedRaw) = match loaded
-    [(mid, _, raw)] => (mid, raw)
-    _ => ("", [])
-  let front =
-    frontEnd
-      exportsFor
-      (d =>
-        let (r, o) = checkReportOf NoSteps "" d
-        (d.fdResolved, r, o))
-      FrontInput {
-        fiInputs = driveInputsFor !selectedProfile False [],
-        fiAllowInternal = True,
-        fiTrusted = [],
-        fiRuntimeSrc = rsrc,
-        fiCoreSrc = csrc,
-        fiPolicy = NeverDriveRejected,
-        fiProgram =
-          FrontNamedFile
-            FrontNaming { fnDriveName = loadedId, fnStampedUnder = loadedId }
-            ("", "", loadedRaw),
-      }
+  let front = fileFront exportsFor "" True rsrc csrc (parseLocated tsrc)
   let diags = flatMap snd front.foDiags
-  match (any isDiagError diags, front.foDriven)
-    (False, Some resolved) => guardedEmit
-      front.foOutputs
-      resolved
-      emit
-      tsrc
-      entry
-      paths
-      [(entry, tsrc, filterWarnings diags)]
-    _ => emitDiagnostics (cjAllToJson [(entry, tsrc, diags)])
+  match any isDiagError diags
+    True => emitDiagnostics (cjAllToJson [(entry, tsrc, diags)])
+    False => guardedEmit front.foOutputs (resolveLoaded
+      rsrc
+      csrc
+      (map dropPath loaded)) emit tsrc entry paths [
+      (entry, tsrc, filterWarnings diags),
+    ]
+
+-- The loader's modules resolved for the emit.  The analysis read the file as
+-- `userModuleId`, a name the diagnostic renderers print as "this program", so
+-- its tree is not the loader's and the emit cannot take it.  The preludes are
+-- looked up before the modules are desugared: binder ordinals are minted in
+-- that order.
+resolveLoaded : String -> String -> List (String, List Decl) -> ResolvedProgram
+resolveLoaded rsrc csrc mods =
+  let walk = internalFrontWalk [] rsrc csrc
+  let modules = map desugarPair mods
+  resolveGraph walk modules
 
 -- Multi-module: analyzeProject (loader path).  Clean ⇒ emit.
 -- #1362: `analyzeSingle` above runs the front end UNGUARDED (the
@@ -469,13 +453,13 @@ analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots loaded exportsFor 
   let load = { freshLoad (_ => None) entry roots rsrc csrc |
     plParseCache = playgroundParseCache,
   }
-  let (keyed, resolved, results) =
-    analyzeProjectResolved exportsFor (openQuery load)
-  let outputs = match keyed
+  let analysis = analyzeProjectResolved exportsFor (openQuery load)
+  let results = analysis.paDiags
+  let outputs = match analysis.paKeyed
     Some ((_, o), _) => o
     None => emptyDriveOutputs ()
   let triples = map readDiagSrc results
-  match (any cjHasErr results, resolved)
+  match (any cjHasErr results, analysis.paResolved)
     (False, Some resolvedProgram) =>
       guardedEmit
         outputs
@@ -584,8 +568,9 @@ mainShapeError decls = match findMainFunDef decls
 -- module list is THREADED in from `run` (the caller that loaded it), and the two
 -- prelude halves go through the content-keyed
 -- `desugaredPrelude` memo that `analyzeFrom` / `analyzeProject`
--- (driver/diagnostics.mdk) already filled on the way here, so this is a cache
--- HIT on both arms, not a second desugar.
+-- (driver/diagnostics.mdk) already filled on the way here, so the single-module
+-- arm's resolve here is a cache HIT, not a second desugar, and the multi-module
+-- arm reads no prelude here at all.
 --
 -- 🚨 IT ALSO RAN A WHOLE `mangleUnits` + `elaborateModules` HERE AND DISCARDED THE
 -- RESULT.  That call was NOT dead — bound to `_`, but its SIDE EFFECT was
@@ -599,7 +584,8 @@ mainShapeError decls = match findMainFunDef decls
 --     `setMainSchemeIfEntry` (#2246's).
 -- Both run BEFORE this point on every path that reaches it and hand their drive's
 -- outputs down (`analyzeSingle`, `analyzeMulti`), which is what `doEmit`'s
--- `asyncMainShapeError` reads; no drive runs between them and here.
+-- `asyncMainShapeError` reads; no drive runs between them and here
+-- (`desugaredPrelude`, `desugarPair` and `resolveLoaded` are pure).
 -- MEASURED, not inferred (S2/#2442): an instrumented build printing all
 -- three predicates plus `shouldAutoPrintMain` immediately before and after this
 -- elaborate agreed on all four bits in 34/34 runs — 17 fixtures spanning Unit,
@@ -626,8 +612,8 @@ doEmit : DriveOutputs ->
   List (String, String, List Diag) ->
   <IO> Unit
 doEmit outputs resolved emit tsrc entry paths warnTriples =
-  -- `resolved` is the program the analysis drove: the emit must run over that
-  -- value, so what it compiles is what was checked.
+  -- `resolved` is the program the emit compiles: `analyzeMulti` hands over the
+  -- value its analysis drove, `analyzeSingle` the loader's modules resolved.
   let modules = resolvedModules resolved
   match asyncMainShapeError outputs.doEntryOutcome modules
     Some msg =>

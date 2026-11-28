@@ -996,7 +996,8 @@ frontNamedFile (mid, path, raw) =
 -- every reader of the tree (`medaka test`); no resolve here and no pass cache.
 -- `ResolvedByGate resolved`: no resolve here; the graph was resolved before it
 -- was handed over, by `build`'s gate (`driver/front_gate.frontGate`) or by an
--- ungated emitter run, which refuses nothing, and `resolved` is driven as it is.
+-- ungated emitter run, which refused a rejected program before this policy was
+-- built (`entries/entry_support.refuseResolved`), and `resolved` is driven as it is.
 public export data FrontPolicy =
   | NeverDriveRejected
   | DriveUnblocked String ChainSteps
@@ -1055,6 +1056,16 @@ public export data FrontOutput a = FrontOutput {
 -- A drive that keeps nothing beside its report and outputs.
 unkept : (TcReport, DriveOutputs) -> (Unit, TcReport, DriveOutputs)
 unkept (r, o) = ((), r, o)
+
+-- A drive that keeps the resolved program it ran over beside its report and
+-- outputs.
+keptResolved : ChainSteps ->
+  String ->
+  FrontDriveIn ->
+  (ResolvedProgram, TcReport, DriveOutputs)
+keptResolved steps chainKey d =
+  let (r, o) = checkReportOf steps chainKey d
+  (d.fdResolved, r, o)
 
 export
 frontEnd : (List String -> <e> List (String, List String)) ->
@@ -1588,16 +1599,24 @@ analyzeProjectKeyed : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
   <IO | e> (Option ((TcReport, DriveOutputs), GraphId), List (String, List Diag))
 analyzeProjectKeyed exportsFor query =
-  let (keyed, _, diags) = analyzeProjectResolved exportsFor query
-  (keyed, diags)
+  let analysis = analyzeProjectResolved exportsFor query
+  (analysis.paKeyed, analysis.paDiags)
 
--- `analyzeProjectKeyed` handing back too the graph as its resolve read it: the
--- one tree the check drive ran over, `None` when the load failed or resolve
--- rejected the program.
+-- What the project analysis hands back: the check of the graph with the identity
+-- of what it read, the graph as its resolve read it (the one tree the check
+-- drive ran over; `None` when the load failed or resolve rejected the program),
+-- and the diagnostics by file.
+public export data ProjectAnalysis = ProjectAnalysis {
+  paKeyed : Option ((TcReport, DriveOutputs), GraphId),
+  paResolved : Option ResolvedProgram,
+  paDiags : List (String, List Diag),
+}
+
+-- `analyzeProjectKeyed` handing back too the graph as its resolve read it.
 export
 analyzeProjectResolved : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
-  <IO | e> (Option ((TcReport, DriveOutputs), GraphId), Option ResolvedProgram, List (String, List Diag))
+  <IO | e> ProjectAnalysis
 analyzeProjectResolved exportsFor query =
   let load = query.pqLoad
   let staleRef = newStale ()
@@ -1626,58 +1645,55 @@ analyzeProjectKeyedSources exportsFor query =
       wread
       load.plEntry
       load.plRoots
-  let (keyed, _, diags) = projectKeyedFromLoad exportsFor query staleRef loaded
-  (keyed, diags, sources)
+  let analysis = projectKeyedFromLoad exportsFor query staleRef loaded
+  (analysis.paKeyed, analysis.paDiags, sources)
 
 projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
   Ref (List (String, Diag)) ->
   Result LoadError (List (String, String, List Decl), List OverrideNote) ->
-  <IO | e> (Option ((TcReport, DriveOutputs), GraphId), Option ResolvedProgram, List (String, List Diag))
+  <IO | e> ProjectAnalysis
 -- Dependency errors keep the destination file and the exact located parser error.
 projectKeyedFromLoad _exportsFor _query staleRef (Err (LoadParseFailed mpath _ pe)) =
-  (None, None, appendStale staleRef [(mpath, [parseErrDiag mpath pe])])
-projectKeyedFromLoad _exportsFor query staleRef (Err (LoadMsg e)) = (
-  None,
-  None,
-  appendStale staleRef [
-    (query.pqLoad.plEntry, [mkDiag SevError RModuleLoad e None]),
-  ],
-)
+  failedAnalysis (appendStale staleRef [(mpath, [parseErrDiag mpath pe])])
+projectKeyedFromLoad _exportsFor query staleRef (Err (LoadMsg e)) =
+  failedAnalysis
+    (appendStale staleRef [
+      (query.pqLoad.plEntry, [mkDiag SevError RModuleLoad e None]),
+    ])
 -- A located cycle or test-module import belongs to the importing module.
-projectKeyedFromLoad _exportsFor query staleRef (Err le) = (
-  None,
-  None,
-  appendStale staleRef (match loadErrorSite query.pqLoad.plEntry le
-    Some (code, e, file, _, loc) => [(file, [mkDiag SevError code e loc])]
-    None => []),
-)
+projectKeyedFromLoad _exportsFor query staleRef (Err le) =
+  failedAnalysis
+    (appendStale staleRef (match loadErrorSite query.pqLoad.plEntry le
+      Some (code, e, file, _, loc) => [(file, [mkDiag SevError code e loc])]
+      None => []))
 projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let load = query.pqLoad
   let roots = load.plRoots
   let chainKey = chainKeyOf load.plEntry roots
-  let front =
-    frontEnd
-      exportsFor
-      (d =>
-        let (r, o) = checkReportOf RecordSteps chainKey d
-        (d.fdResolved, r, o))
-      FrontInput {
-        fiInputs = { driveInputsFor !selectedProfile False [] |
-          diSibling = siblingPairsOf roots mods,
-        },
-        fiAllowInternal = query.pqAllowInternal,
-        fiTrusted = query.pqTrusted,
-        fiRuntimeSrc = load.plRuntimeSrc,
-        fiCoreSrc = load.plCoreSrc,
-        fiPolicy = DriveUnblocked chainKey RecordSteps,
-        fiProgram = FrontGraph mods (desugaredModPairs mods),
-      }
-  (
-    Some ((front.foReport, front.foOutputs), graphIdOf mods),
-    front.foDriven,
-    appendStale staleRef (withOverrideNotes notes front.foDiags),
-  )
+  let front = frontEnd exportsFor (keptResolved
+    RecordSteps
+    chainKey) FrontInput {
+    fiInputs = { driveInputsFor !selectedProfile False [] |
+      diSibling = siblingPairsOf roots mods,
+    },
+    fiAllowInternal = query.pqAllowInternal,
+    fiTrusted = query.pqTrusted,
+    fiRuntimeSrc = load.plRuntimeSrc,
+    fiCoreSrc = load.plCoreSrc,
+    fiPolicy = DriveUnblocked chainKey RecordSteps,
+    fiProgram = FrontGraph mods (desugaredModPairs mods),
+  }
+  ProjectAnalysis {
+    paKeyed = Some ((front.foReport, front.foOutputs), graphIdOf mods),
+    paResolved = front.foDriven,
+    paDiags = appendStale staleRef (withOverrideNotes notes front.foDiags),
+  }
+
+-- A load that failed: no check, no graph, the diagnostics it left.
+failedAnalysis : List (String, List Diag) -> ProjectAnalysis
+failedAnalysis diags =
+  ProjectAnalysis { paKeyed = None, paResolved = None, paDiags = diags }
 
 -- A requirement the root manifest replaced, as the warning of the manifest that
 -- holds it, at the line of the requirement.

@@ -119,7 +119,7 @@ import types.target_profile.{selectedProfile}
 import driver.main_autoprint.{valueMainCandidate}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{ProgramFacts, factsOfElab, withSibling}
-import frontend.ast.{SiblingPair, programIsCore}
+import frontend.ast.{SiblingPair, programIsCore, injectIntoLast}
 import eval.eval.{
   Value(..),
   EvalEnv,
@@ -2392,26 +2392,6 @@ singleRootId roots target =
 -- dict-set; they route through elaborateModules, which OWNS the
 -- return-position dict-set via its own `moduleDictNames`.  The
 -- `medaka test stdlib/core.mdk` canary guards the neq-hang.
-
--- Append synth decls to the ROOT (last) module in the loaded list.  The
--- loader returns modules in dependency-first order, so the entry (target)
--- is always last.  Using the last module avoids having to recompute the
--- module id from the target path + roots (which is how the loader keyed it),
--- making the injection robust to both relative and absolute target paths and
--- to nested module ids like "lib.probe" vs bare ids like "probe".
---
--- The position, not a recomputed key, because it must match the key the loader
--- already gave the multi-module entry (`mintEntry`, first-root), which
--- `canonicalPathId`'s outermost-root key does not for a target below its own
--- `medaka.toml`; a mismatch would inject into the wrong module or none.  The
--- single-file arm's `rootId` has no key to match, so it takes the key a
--- sibling's import of the same file gets (`singleRootId`, above).
-injectIntoLast : List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl)
-injectIntoLast _ [] = []
-injectIntoLast synthDecls [(mid, decls)] = [(mid, decls ++ synthDecls)]
-injectIntoLast synthDecls (x :: rest) = x :: injectIntoLast synthDecls rest
 
 -- ── doctest reporting ─────────────────────────────────────────────────────
 
