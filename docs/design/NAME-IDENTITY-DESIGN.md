@@ -323,7 +323,7 @@ Every door that reaches the typechecker, with the producer that makes the `Resol
 | the entries (`check_batch`, `profile_main`, the typed emit and probe drivers) | `compiler/entries/*` | a producer over `openWalk`, once per drive |
 | `entries/native_doctest_probe_main.mdk` | `runProbe` → `runNativeDoctests`, from raw `buildSynthResults` | none: it is not a door of `medaka test` and exists so `test/typecheck_compiler_source.sh` typechecks `tools.native_doctest`; the doctest verdict is `examplesResolved` and `singleExamplesResolved` |
 
-No door reaches a drive without a `ResolvedProgram`: the drives take one (§3.8), so a door with none calls a producer. Two doors still resolve one tree twice in one process: `medaka test --engines eval stdlib/core.mdk`, where `singlePairDrive` resolves the written prelude again against an empty prelude, and the playground's single-module emit (the analyze and the emit read the file under two module ids). It stays: the executing drives (`run`, `vm`, `build`; the snapshot evaluator and the typed entries were not probed) need the prelude for a core-shaped target, so the rule cannot move into `resolveFile` (MedakaLang/medaka#5430). The ungated emitter child resolves in its own process and refuses a program resolve rejects; its resolve costs about 3% of the instructions of a native `medaka test` over `stdlib/string.mdk`, because its drive reads its trees from the value.
+No door reaches a drive without a `ResolvedProgram`: the drives take one (§3.8), so a door with none calls a producer. Two doors still resolve one tree twice in one process: `medaka test --engines eval stdlib/core.mdk`, where `singlePairDrive` resolves the written prelude again against an empty prelude, and the playground's single-module emit (the analyze and the emit read the file under two module ids; MedakaLang/medaka#5432). It stays: the executing drives (`run`, `vm`, `build`; the snapshot evaluator and the typed entries were not probed) need the prelude for a core-shaped target, so the rule cannot move into `resolveFile` (MedakaLang/medaka#5430). The ungated emitter child resolves in its own process and refuses a program resolve rejects; its resolve costs about 3% of the instructions of a native `medaka test` over `stdlib/string.mdk`, because its drive reads its trees from the value.
 
 ## 6. The consumers
 
@@ -465,7 +465,7 @@ Adopted under decision-triage, 2026-11-12. Val can overturn any of them on the e
 - #5262: `name_scope` is told its module's `ModuleId`, so it depends on #5259 for the
   type and can start on the dotted string.
 - #5263: every front door resolves (§5.3) and every drive takes a `ResolvedProgram` (§3.8).
-  Open: the stamp move, the prelude target's double resolve (MedakaLang/medaka#5430) and the playground's single-module double resolve.
+  Open: the stamp move, the prelude target's double resolve (MedakaLang/medaka#5430) and the playground's single-module double resolve (MedakaLang/medaka#5432).
 - #5270: the grammar is §7.3; the "before the format freezes" constraint is restated in
   §7.1.
 - #4677 and #4080 are not scope faults (§3.7): the first is a parser arm, the second is
