@@ -42,6 +42,7 @@ hasFoldable : List Decl -> Bool
 hasOrdering : List Decl -> Bool
 hostRows : String -> List (String, (List (String, String), a)) -> List (String, (String, a))
 hostSymbol : String -> List (String, String) -> Option String
+identModule : Ident -> String
 identOriginBuiltin : IdentOrigin
 identOriginFold : a -> (String -> a) -> IdentOrigin -> a
 identOriginOf : TyConOrigin -> Option IdentOrigin

@@ -87,7 +87,7 @@ import frontend.ast.{
   UsePath(..),
   Variant(..),
   ifaceIdentity,
-  identOriginFold,
+  identModule,
   mkIdent,
   qualifiedLocal,
   useMemberAlias,
@@ -738,9 +738,6 @@ aliasUseBinding mctx k
   | omHasKey k mctx.mcCells.aliasMethodOriginsRef.value =
     aliasKeyIn mctx.mcGraph mctx.mcCells.currentModuleRef.value k
   | otherwise = AliasKeyUnknown
-
-identModule : Ident -> String
-identModule (Ident _ origin _) = identOriginFold "core" (m => m) origin
 
 -- The member-alias rows of [prog], less any whose local name [prog] itself declares
 -- at top level: an own top-level value shadows an import of the same local name, so

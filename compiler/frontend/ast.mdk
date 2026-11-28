@@ -408,6 +408,12 @@ export
 mkIdent : Ns -> TyConOrigin -> String -> Option Ident
 mkIdent ns origin name = map (io => Ident ns io name) (identOriginOf origin)
 
+-- The module an identity is declared in; the language's own (builtin) origin
+-- reads as `core`, the module that declares what the language provides.
+export
+identModule : Ident -> String
+identModule (Ident _ origin _) = identOriginFold "core" (m => m) origin
+
 -- ── RE-HOMED FROM `types/registry.mdk` (oracle-identity family
 -- leaf L1).  MECHANICAL RE-HOME, bodies unchanged: `frontend/exhaust.mdk`'s
 -- constructor oracle now keys `typeCtors` by declaration identity, and

@@ -1,5 +1,5 @@
 # META
-source_lines=3116
+source_lines=3122
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -411,6 +411,12 @@ identOriginOf (OriginModule mid) =
 export
 mkIdent : Ns -> TyConOrigin -> String -> Option Ident
 mkIdent ns origin name = map (io => Ident ns io name) (identOriginOf origin)
+
+-- The module an identity is declared in; the language's own (builtin) origin
+-- reads as `core`, the module that declares what the language provides.
+export
+identModule : Ident -> String
+identModule (Ident _ origin _) = identOriginFold "core" (m => m) origin
 
 -- ── RE-HOMED FROM `types/registry.mdk` (oracle-identity family
 -- leaf L1).  MECHANICAL RE-HOME, bodies unchanged: `frontend/exhaust.mdk`'s
@@ -3174,6 +3180,8 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "identOriginOf" ((PCon "OriginModule" (PVar "mid"))) (EIf (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "IdentModule") (EVar "mid")))))
 (DTypeSig true "mkIdent" (TyFun (TyCon "Ns") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Ident"))))))
 (DFunDef false "mkIdent" ((PVar "ns") (PVar "origin") (PVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "io")) (EApp (EApp (EApp (EVar "Ident") (EVar "ns")) (EVar "io")) (EVar "name")))) (EApp (EVar "identOriginOf") (EVar "origin"))))
+(DTypeSig true "identModule" (TyFun (TyCon "Ident") (TyCon "String")))
+(DFunDef false "identModule" ((PCon "Ident" PWild (PVar "origin") PWild)) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString "core"))) (ELam ((PVar "m")) (EVar "m"))) (EVar "origin")))
 (DData Public "TabKey" () ((variant "TkIdent" (ConPos (TyCon "Ident"))) (variant "TkBare" (ConPos (TyCon "Ns") (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "TabKey")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TkIdent" (PVar "$der$a0")) (PCon "TkIdent" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TkBare" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TkBare" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Ord" ((TyCon "TabKey")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TkIdent" (PVar "$der$a0")) (PCon "TkIdent" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TkIdent" (PVar "$der$a0")) (PCon "TkBare" (PVar "$der$b0") (PVar "$der$b1"))) () (EVar "Lt")) (arm (PTuple (PCon "TkBare" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TkIdent" (PVar "$der$b0"))) () (EVar "Gt")) (arm (PTuple (PCon "TkBare" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TkBare" (PVar "$der$b0") (PVar "$der$b1"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1"))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))
@@ -3835,6 +3843,8 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "identOriginOf" ((PCon "OriginModule" (PVar "mid"))) (EIf (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "IdentModule") (EVar "mid")))))
 (DTypeSig true "mkIdent" (TyFun (TyCon "Ns") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Ident"))))))
 (DFunDef false "mkIdent" ((PVar "ns") (PVar "origin") (PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "io")) (EApp (EApp (EApp (EVar "Ident") (EVar "ns")) (EVar "io")) (EVar "name")))) (EApp (EVar "identOriginOf") (EVar "origin"))))
+(DTypeSig true "identModule" (TyFun (TyCon "Ident") (TyCon "String")))
+(DFunDef false "identModule" ((PCon "Ident" PWild (PVar "origin") PWild)) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString "core"))) (ELam ((PVar "m")) (EVar "m"))) (EVar "origin")))
 (DData Public "TabKey" () ((variant "TkIdent" (ConPos (TyCon "Ident"))) (variant "TkBare" (ConPos (TyCon "Ns") (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "TabKey")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TkIdent" (PVar "$der$a0")) (PCon "TkIdent" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TkBare" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TkBare" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Ord" ((TyCon "TabKey")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TkIdent" (PVar "$der$a0")) (PCon "TkIdent" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TkIdent" (PVar "$der$a0")) (PCon "TkBare" (PVar "$der$b0") (PVar "$der$b1"))) () (EVar "Lt")) (arm (PTuple (PCon "TkBare" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TkIdent" (PVar "$der$b0"))) () (EVar "Gt")) (arm (PTuple (PCon "TkBare" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TkBare" (PVar "$der$b0") (PVar "$der$b1"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1"))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))

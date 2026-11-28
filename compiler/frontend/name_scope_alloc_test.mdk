@@ -1,8 +1,7 @@
 import frontend.name_scope.{
-  NameBinding(..), NameRung(..), NameScope, NameTarget(..), bareBinding,
-  nameScopeOf
+  NameBinding(..), NameRung(..), NameScope, bareBinding, nameScopeOf
 }
-import frontend.ast.{Ns(..)}
+import frontend.ast.{Ident(..), Ns(..)}
 import frontend.visibility.{ValueDecl(..), coreExports}
 import test.{expectAll, expectAtMost, expectEqual}
 
@@ -11,7 +10,7 @@ lookupMany _ 0 found = found
 lookupMany scope n found =
   let name = if isEven n then "value127" else "absent"
   let hit = match bareBinding scope name
-    Some (Bound RungPrelude (TargetValue "core" "value127")) => 1
+    Some (Bound RungPrelude (Ident NsValue _ "value127")) => 1
     _ => 0
   lookupMany scope (n - 1) (found + hit)
 
@@ -23,7 +22,7 @@ test "repeated prelude hits and misses stay within the lookup allocation budget"
         let name = "value" ++ intToString i
         (name, ValueDecl { vdModule = "core", vdName = name, vdNs = NsValue }))
       [0..=127]
-  let scope = nameScopeOf [] [] { surface | expValueOrigins = origins }
+  let scope = nameScopeOf "main" [] [] { surface | expValueOrigins = origins }
   let before = allocBytes ()
   let found = lookupMany scope 4096 0
   let allocated = allocBytes () - before

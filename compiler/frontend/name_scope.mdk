@@ -7,21 +7,24 @@
 -- answer needs nothing above the frontend.  Local binders (rung 1) belong to the
 -- consumer's own walk and are not represented here.
 --
--- A declaration is identified by its declaring module and the name it is
--- declared under there, so one declaration reached through two import paths is
--- one binding, and two declarations at one rung are an ambiguity.  The module
--- being scoped names its own declarations with the module id `""`: it is not
--- told its own id, and no import can reach it.
+-- A declaration is identified by its namespace, its declaring module and the
+-- name it is declared under there, so one declaration reached through two import
+-- paths is one binding, and two declarations at one rung are an ambiguity.  The
+-- module being scoped is told its own key and names its own declarations under
+-- it; no import can reach them.
 
 import frontend.ast.{
   Decl(..),
   ExternDecl(..),
+  Ident(..),
   IfaceMethod(..),
   LetBind(..),
   Loc(..),
   Ns(..),
+  TyConOrigin(..),
   UseMember(..),
   UsePath(..),
+  mkIdent,
   useMemberLoc,
   useMemberLocal,
   useMemberOrigin,
@@ -48,19 +51,14 @@ public export data NameRung =
   | RungQualified
   deriving (Eq, Debug)
 
--- A declaration by (declaring module, declared name), as a value or as an
--- interface method.  One module cannot declare a method name twice, so the pair
--- identifies a method without its interface.
-public export data NameTarget =
-  | TargetValue String String
-  | TargetMethod String String
-  deriving (Eq, Debug)
-
 -- What a name denotes: the one declaration of the innermost rung that binds
--- it, or every distinct declaration that rung binds it to.
+-- it, or every distinct declaration that rung binds it to.  A declaration is a
+-- value (`Ident NsValue`) or an interface method (`Ident NsMethod`) by its
+-- declaring module and declared name; one module cannot declare a method name
+-- twice, so the pair identifies a method without its interface.
 public export data NameBinding =
-  | Bound NameRung NameTarget
-  | Ambiguous NameRung (List NameTarget)
+  | Bound NameRung Ident
+  | Ambiguous NameRung (List Ident)
   deriving (Eq, Debug)
 
 -- One import declaration of the module with the export surface of the module
@@ -87,8 +85,6 @@ importedSurfaces _ _ = []
 -- at the later declaration).
 public export data NameCollision = NameCollision {
   ncName : String,
-  ncFirst : NameTarget,
-  ncSecond : NameTarget,
   ncRungs : (NameRung, NameRung),
   ncLoc : Option Loc,
 }
@@ -118,7 +114,7 @@ data AliasSurface = AliasSurface {
 data ImportBind = ImportBind {
   ibName : String,
   ibRung : NameRung,
-  ibTargets : List NameTarget,
+  ibTargets : List Ident,
   ibLoc : Loc,
   ibModule : String,
 }
@@ -126,7 +122,7 @@ data ImportBind = ImportBind {
 -- A declaration an import brings, with the importing module.  Built with record
 -- syntax and read with `.field`: eval represents positional and record
 -- construction differently, so one form per type.
-data Brought = Brought { brTarget : NameTarget, brModule : String }
+data Brought = Brought { brTarget : Ident, brModule : String }
 
 -- A name an import rung binds, with the declarations it denotes there.
 data RungRow = RungRow { rrName : String, rrBrought : List Brought }
@@ -140,18 +136,28 @@ export
 preludeNamesOf : ModuleExports -> PreludeNames
 preludeNamesOf prelude = PreludeNames { pnBindings = preludeBindings prelude }
 
--- The scope of a module from its declarations, its import declarations with
--- the surfaces they name, and the prelude's surface.
+-- The scope of the module keyed [key] from its declarations, its import
+-- declarations with the surfaces they name, and the prelude's surface.  [key]
+-- is the key every stage after the loader names the module by, and is not `""`.
 export
-nameScopeOf : List Decl -> List ImportedSurface -> ModuleExports -> NameScope
-nameScopeOf prog surfaces prelude =
-  nameScopeWith (preludeNamesOf prelude) prog surfaces
+nameScopeOf : String ->
+  List Decl ->
+  List ImportedSurface ->
+  ModuleExports ->
+  NameScope
+nameScopeOf key prog surfaces prelude =
+  nameScopeWith key (preludeNamesOf prelude) prog surfaces
 
 -- `nameScopeOf` against prelude tables built by `preludeNamesOf`.
 export
-nameScopeWith : PreludeNames -> List Decl -> List ImportedSurface -> NameScope
-nameScopeWith prelude prog surfaces =
-  let (own, ownClashes) = ownBindings prog
+nameScopeWith : String ->
+  PreludeNames ->
+  List Decl ->
+  List ImportedSurface ->
+  NameScope
+nameScopeWith key prelude prog surfaces =
+  let walk = ownWalkOf prog
+  let own = ownBindings key walk
   let binds = flatMap surfaceBinds surfaces
   let explicit = rungTargets RungExplicit binds
   let wild = rungTargets RungWild binds
@@ -167,7 +173,7 @@ nameScopeWith prelude prog surfaces =
   NameScope {
     scBound = bound,
     scImporters = importers,
-    scCollisions = ownClashes ++ importClashes bound binds,
+    scCollisions = ownCollisionsOf walk ++ importClashes bound binds,
     scPrelude = prelude.pnBindings,
     scAliases = fold insertAlias omEmpty surfaces,
   }
@@ -176,7 +182,7 @@ nameScopeWith prelude prog surfaces =
 -- `scopeCollisions` for a module with no imports, without the prelude tables.
 export
 ownCollisions : List Decl -> List NameCollision
-ownCollisions prog = snd (ownBindings prog)
+ownCollisions prog = ownCollisionsOf (ownWalkOf prog)
 
 -- The binding of bare [n], if any rung binds it.
 export
@@ -236,35 +242,66 @@ qualifiedImporters scope q = match splitOnChar '.' q
 
 -- ── rung 2: the module's own declarations ──────────────────────────────────
 
--- The own binding of every name the module declares, and a collision for each
--- name declared both as an interface method and as a top-level binding.
-ownBindings : List Decl -> (List (String, NameBinding), List NameCollision)
-ownBindings prog =
-  let walk = fold ownStep emptyOwnWalk (flatMap declBinders prog)
-  let clashed = fold (m c => omInsert c.ncName c m) omEmpty walk.owClashes
-  let bindingOf n t = match omLookup n clashed
-    Some c => (n, Ambiguous RungOwn [c.ncFirst, c.ncSecond])
-    None => (n, Bound RungOwn t)
-  (
-    map (b => bindingOf b.bdName b.bdTarget) (reverseL walk.owOrder),
-    reverseL walk.owClashes,
-  )
+-- The own binding of every name the module declares, under [key]; a name
+-- declared both as an interface method and as a top-level binding is an
+-- ambiguity of the two.
+ownBindings : String -> OwnWalk -> List (String, NameBinding)
+ownBindings key walk =
+  let clashed = fold (m c => omInsert c.ocName c m) omEmpty walk.owClashes
+  let bindingOf b = match omLookup b.bdName clashed
+    Some c => (
+      b.bdName,
+      Ambiguous RungOwn [
+        ownIdent key c.ocFirst b.bdName,
+        ownIdent key c.ocSecond b.bdName,
+      ],
+    )
+    None => (b.bdName, Bound RungOwn (ownIdent key b.bdNs b.bdName))
+  map bindingOf (reverseL walk.owOrder)
+
+-- The identity of a declaration of the module keyed [key].  The key names a
+-- loaded module or a single file, never `""`, which no identity carries.
+ownIdent : String -> Ns -> String -> Ident
+ownIdent key ns n =
+  optionOrPanic
+    "name_scope: the module key is empty"
+    (mkIdent ns (OriginModule key) n)
+
+-- The collisions among the module's own declarations, in source order.
+ownCollisionsOf : OwnWalk -> List NameCollision
+ownCollisionsOf walk =
+  map
+    (c => NameCollision {
+      ncName = c.ocName,
+      ncRungs = (RungOwn, RungOwn),
+      ncLoc = c.ocLoc,
+    })
+    (reverseL walk.owClashes)
 
 -- Each name's first declaration, by name and in source order, and the
 -- collisions found so far, latest first.
 data OwnWalk = OwnWalk {
   owFirst : OrdMap Binder,
   owOrder : List Binder,
-  owClashes : List NameCollision,
+  owClashes : List OwnClash,
 }
 
--- One name a declaration binds, with the declaration and its span.  Record form
--- only (see Brought).
-data Binder = Binder {
-  bdName : String,
-  bdTarget : NameTarget,
-  bdLoc : Option Loc,
+-- A name declared as both a value and an interface method, with the namespace
+-- of its first declaration and of the clashing one.  Record form only (see
+-- Brought).
+data OwnClash = OwnClash {
+  ocName : String,
+  ocFirst : Ns,
+  ocSecond : Ns,
+  ocLoc : Option Loc,
 }
+
+-- One name a declaration binds, with its namespace and span.  Record form only
+-- (see Brought).
+data Binder = Binder { bdName : String, bdNs : Ns, bdLoc : Option Loc }
+
+ownWalkOf : List Decl -> OwnWalk
+ownWalkOf prog = fold ownStep emptyOwnWalk (flatMap declBinders prog)
 
 emptyOwnWalk : OwnWalk
 emptyOwnWalk = OwnWalk { owFirst = omEmpty, owOrder = [], owClashes = [] }
@@ -272,7 +309,6 @@ emptyOwnWalk = OwnWalk { owFirst = omEmpty, owOrder = [], owClashes = [] }
 ownStep : OwnWalk -> Binder -> OwnWalk
 ownStep walk b =
   let n = b.bdName
-  let t = b.bdTarget
   let l = b.bdLoc
   match omLookup n walk.owFirst
     None => { walk |
@@ -280,31 +316,25 @@ ownStep walk b =
       owOrder = b :: walk.owOrder,
     }
     Some prior =>
-      if isMethod prior.bdTarget /= isMethod t
-        && not (anyClash n walk.owClashes) then
+      if prior.bdNs /= b.bdNs && not (anyClash n walk.owClashes) then
         -- The later declaration's span, else the earlier one's: an interface
         -- method parsed without a span still reports at a real declaration.
-        let clash = NameCollision {
-          ncName = n,
-          ncFirst = prior.bdTarget,
-          ncSecond = t,
-          ncRungs = (RungOwn, RungOwn),
-          ncLoc = orElse l prior.bdLoc,
+        let clash = OwnClash {
+          ocName = n,
+          ocFirst = prior.bdNs,
+          ocSecond = b.bdNs,
+          ocLoc = orElse l prior.bdLoc,
         }
         { walk | owClashes = clash :: walk.owClashes }
       else
         walk
 
-anyClash : String -> List NameCollision -> Bool
-anyClash n clashes = any (c => c.ncName == n) clashes
+anyClash : String -> List OwnClash -> Bool
+anyClash n clashes = any (c => c.ocName == n) clashes
 
-isMethod : NameTarget -> Bool
-isMethod (TargetMethod _ _) = True
-isMethod (TargetValue _ _) = False
-
--- The names one top-level declaration binds, each with its declaration and
--- span.  A signature counts as a declaration of its name, so a signature
--- without a body still keeps an import from answering for it.
+-- The names one top-level declaration binds, each with its namespace and span.
+-- A signature counts as a declaration of its name, so a signature without a
+-- body still keeps an import from answering for it.
 declBinders : Decl -> List Binder
 declBinders (DFunDef _ n _ _ loc _) = [ownValue n (Some loc)]
 declBinders (DTypeSig _ n _ loc) = [ownValue n (Some loc)]
@@ -316,7 +346,7 @@ declBinders (DAttrib _ d) = declBinders d
 declBinders _ = []
 
 ownValue : String -> Option Loc -> Binder
-ownValue n l = Binder { bdName = n, bdTarget = TargetValue "" n, bdLoc = l }
+ownValue n l = Binder { bdName = n, bdNs = NsValue, bdLoc = l }
 
 letBinder : LetBind -> Binder
 letBinder (LetBind n _ loc _) = ownValue n (Some loc)
@@ -324,7 +354,7 @@ letBinder (LetBind n _ loc _) = ownValue n (Some loc)
 methodBinder : Option Loc -> IfaceMethod -> Binder
 methodBinder nameLoc (IfaceMethod m _ _ loc) = Binder {
   bdName = m,
-  bdTarget = TargetMethod "" m,
+  bdNs = NsMethod,
   bdLoc = orElseOpt loc nameLoc,
 }
 
@@ -342,15 +372,17 @@ surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
   let decls = valueDeclsByName exp
   let mid = useModId path
   let bindAt rung local origin loc = match omLookup origin decls
-    Some ds => [
-      ImportBind {
-        ibName = local,
-        ibRung = rung,
-        ibTargets = map classify ds,
-        ibLoc = loc,
-        ibModule = mid,
-      },
-    ]
+    Some ds => match filterMap classify ds
+      [] => []
+      ts => [
+        ImportBind {
+          ibName = local,
+          ibRung = rung,
+          ibTargets = ts,
+          ibLoc = loc,
+          ibModule = mid,
+        },
+      ]
     None => []
   match path
     UseGroup _ members =>
@@ -369,13 +401,14 @@ surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
     UseAlias _ _ => []
 surfaceBinds _ = []
 
--- The target a declaration row denotes, by the namespace its declaring module
+-- The identity a declaration row denotes, by the namespace its declaring module
 -- gave it: the surface that carries the row is not consulted, so a method
--- re-exported without its interface is still a method.
-classify : ValueDecl -> NameTarget
+-- re-exported without its interface is still a method.  A row whose module is
+-- `""` denotes none.
+classify : ValueDecl -> Option Ident
 classify d = match d.vdNs
-  NsMethod => TargetMethod d.vdModule d.vdName
-  _ => TargetValue d.vdModule d.vdName
+  NsMethod => mkIdent NsMethod (OriginModule d.vdModule) d.vdName
+  _ => mkIdent NsValue (OriginModule d.vdModule) d.vdName
 
 -- Every name the imports of [rung] bind, in first-binding order, with its
 -- distinct declarations and the importing module that first brought each.
@@ -403,7 +436,7 @@ addBind (m, order) b = match omLookup b.ibName m
 
 -- [known] followed by each of [ts] that it does not already hold, brought by
 -- [mid].
-bringNew : List Brought -> String -> List NameTarget -> List Brought
+bringNew : List Brought -> String -> List Ident -> List Brought
 bringNew known mid ts =
   known
     ++ map
@@ -428,17 +461,14 @@ importClashes : OrdMap NameBinding -> List ImportBind -> List NameCollision
 importClashes bound binds =
   flatMap
     (b => match (b.ibRung, omLookup b.ibName bound, b.ibTargets)
-      (RungExplicit, Some (Bound RungOwn own), t :: _) => [ownClash b own t]
-      (RungExplicit, Some (Ambiguous RungOwn (own :: _)), t :: _) =>
-        [ownClash b own t]
+      (RungExplicit, Some (Bound RungOwn _), _ :: _) => [ownClash b]
+      (RungExplicit, Some (Ambiguous RungOwn (_ :: _)), _ :: _) => [ownClash b]
       _ => [])
     binds
 
-ownClash : ImportBind -> NameTarget -> NameTarget -> NameCollision
-ownClash b own t = NameCollision {
+ownClash : ImportBind -> NameCollision
+ownClash b = NameCollision {
   ncName = b.ibName,
-  ncFirst = own,
-  ncSecond = t,
   ncRungs = (RungOwn, RungExplicit),
   ncLoc = Some b.ibLoc,
 }
@@ -471,7 +501,7 @@ qualifiedBrought scope q = match splitOnChar '.' q
         bringNew
           known
           s.asModule
-          (map classify (optionOr [] (omLookup n s.asDecls))))
+          (filterMap classify (optionOr [] (omLookup n s.asDecls))))
       []
       (optionOr [] (omLookup a scope.scAliases))
   _ => []
@@ -484,6 +514,10 @@ preludeBindings : ModuleExports -> OrdMap NameBinding
 preludeBindings prelude =
   fold
     (m (n, d) =>
-      if omHasKey n m then m else omInsert n (Bound RungPrelude (classify d)) m)
+      if omHasKey n m then
+        m
+      else match classify d
+        Some i => omInsert n (Bound RungPrelude i) m
+        None => m)
     omEmpty
     prelude.expValueOrigins

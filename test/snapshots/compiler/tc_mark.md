@@ -1,5 +1,5 @@
 # META
-source_lines=1189
+source_lines=1188
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -71,7 +71,7 @@ import frontend.ast.{
   FunClause(..),
   Guard(..),
   GuardArm(..),
-  Ident,
+  Ident(..),
   IfaceMethod(..),
   ImplMethod(..),
   InterpPart(..),
@@ -83,8 +83,7 @@ import frontend.ast.{
   isUnminted,
   UsePath(..),
   Ns(..),
-  TyConOrigin(..),
-  mkIdent,
+  identModule,
 }
 import types.repr.{
   Mono(..),
@@ -129,7 +128,6 @@ import frontend.name_scope.{
   ImportedSurface(..),
   NameBinding(..),
   NameScope,
-  NameTarget(..),
   PreludeNames,
   bareBinding,
   importedSurfaces,
@@ -743,31 +741,27 @@ aliasKeyFrom scopes mid k = match omLookup mid scopes
   Some scope => aliasKeyOf (occurrenceBinding scope k)
   None => AliasKeyUnknown
 
--- A method target's identity is minted from its declaring module, the origin
--- its interface was stamped with; a target the scope's own module declares has
--- no module id and so no identity, and answers nothing.
+-- A method answers as its own identity, the module's own methods included; a
+-- value answers as a value.
 aliasKeyOf : Option NameBinding -> AliasKeyBinding
-aliasKeyOf (Some (Bound _ (TargetValue _ _))) = AliasKeyValue
-aliasKeyOf (Some (Bound _ (TargetMethod m n))) =
-  match mkIdent NsMethod (OriginModule m) n
-    Some i => AliasKeyMethod i
-    None => AliasKeyUnknown
-aliasKeyOf (Some (Ambiguous _ ts)) =
-  let methods = filterMap methodIdentOf ts
-  let values = filterMap valueModuleOf ts
-  if listLen methods + listLen values == listLen ts then
+aliasKeyOf (Some (Bound _ (i@(Ident NsMethod _ _)))) = AliasKeyMethod i
+aliasKeyOf (Some (Bound _ _)) = AliasKeyValue
+aliasKeyOf (Some (Ambiguous _ ids)) =
+  let methods = filterMap methodIdentOf ids
+  let values = filterMap valueModuleOf ids
+  if listLen methods + listLen values == listLen ids then
     AliasKeyAmbiguous methods values
   else
     AliasKeyUnknown
 aliasKeyOf None = AliasKeyUnknown
 
-methodIdentOf : NameTarget -> Option Ident
-methodIdentOf (TargetMethod m n) = mkIdent NsMethod (OriginModule m) n
-methodIdentOf (TargetValue _ _) = None
+methodIdentOf : Ident -> Option Ident
+methodIdentOf (i@(Ident NsMethod _ _)) = Some i
+methodIdentOf _ = None
 
-valueModuleOf : NameTarget -> Option String
-valueModuleOf (TargetValue m _) = Some m
-valueModuleOf (TargetMethod _ _) = None
+valueModuleOf : Ident -> Option String
+valueModuleOf (Ident NsMethod _ _) = None
+valueModuleOf i = Some (identModule i)
 
 isCoreUnit : (String, List Decl) -> Bool
 isCoreUnit (mid, _) = mid == "core"
@@ -776,19 +770,24 @@ scopeOfUnit : OrdMap ModuleExports ->
   PreludeNames ->
   (String, List Decl) ->
   (String, NameScope)
-scopeOfUnit byMid outer (mid, decls) = (mid, unitScope byMid outer decls)
+scopeOfUnit byMid outer (mid, decls) = (mid, unitScope mid byMid outer decls)
 
-unitScope : OrdMap ModuleExports -> PreludeNames -> List Decl -> NameScope
-unitScope byMid prelude decls =
+unitScope : String ->
+  OrdMap ModuleExports ->
+  PreludeNames ->
+  List Decl ->
+  NameScope
+unitScope mid byMid prelude decls =
   let written = writtenImportsOf decls
   nameScopeWith
+    mid
     prelude
     written
     (flatMap (importedSurfaces (mid => omLookup mid byMid)) written)
 
 scopeClassOf : Option NameBinding -> ScopeClass
-scopeClassOf (Some (Bound _ (TargetValue _ _))) = ScopeValue
-scopeClassOf (Some (Bound _ (TargetMethod _ _))) = ScopeMethod
+scopeClassOf (Some (Bound _ (Ident NsMethod _ _))) = ScopeMethod
+scopeClassOf (Some (Bound _ _)) = ScopeValue
 scopeClassOf _ = ScopeOther
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5, once the drive's
@@ -1200,7 +1199,7 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("types" "tc_decls") ((mem "importerDefiners" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false) (mem "returnPosMethodNames" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesOf" false) (mem "evOrdinal" false) (mem "grantNameIn" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "NameRef" true) (mem "Section" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" false) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Route" true) (mem "SiblingPair" false) (mem "isUnminted" false) (mem "UsePath" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "mkIdent" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "NameRef" true) (mem "Section" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Route" true) (mem "SiblingPair" false) (mem "isUnminted" false) (mem "UsePath" true) (mem "Ns" true) (mem "identModule" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "lookupAssoc" false))))
@@ -1209,7 +1208,7 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "unitSurfaces" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "coreExports" false) (mem "subjectOf" false) (mem "withSubjectView" false) (mem "writtenImportsOf" false))))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "PreludeNames" false) (mem "bareBinding" false) (mem "importedSurfaces" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "preludeNamesOf" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameScope" false) (mem "PreludeNames" false) (mem "bareBinding" false) (mem "importedSurfaces" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "preludeNamesOf" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
@@ -1370,25 +1369,25 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "aliasKeyFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
 (DFunDef false "aliasKeyFrom" ((PVar "scopes") (PVar "mid") (PVar "k")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "aliasKeyOf") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "k")))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
 (DTypeSig false "aliasKeyOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyCon "AliasKeyBinding")))
-(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetValue" PWild PWild)))) (EVar "AliasKeyValue"))
-(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" (PVar "m") (PVar "n"))))) (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "n")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "AliasKeyMethod") (EVar "i"))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
-(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Ambiguous" PWild (PVar "ts")))) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EVar "filterMap") (EVar "methodIdentOf")) (EVar "ts"))) (DoLet false false (PVar "values") (EApp (EApp (EVar "filterMap") (EVar "valueModuleOf")) (EVar "ts"))) (DoExpr (EIf (EBinOp "==" (EBinOp "+" (EApp (EVar "listLen") (EVar "methods")) (EApp (EVar "listLen") (EVar "values"))) (EApp (EVar "listLen") (EVar "ts"))) (EApp (EApp (EVar "AliasKeyAmbiguous") (EVar "methods")) (EVar "values")) (EVar "AliasKeyUnknown")))))
+(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PAs "i" (PCon "Ident" (PCon "NsMethod") PWild PWild))))) (EApp (EVar "AliasKeyMethod") (EVar "i")))
+(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild PWild))) (EVar "AliasKeyValue"))
+(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Ambiguous" PWild (PVar "ids")))) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EVar "filterMap") (EVar "methodIdentOf")) (EVar "ids"))) (DoLet false false (PVar "values") (EApp (EApp (EVar "filterMap") (EVar "valueModuleOf")) (EVar "ids"))) (DoExpr (EIf (EBinOp "==" (EBinOp "+" (EApp (EVar "listLen") (EVar "methods")) (EApp (EVar "listLen") (EVar "values"))) (EApp (EVar "listLen") (EVar "ids"))) (EApp (EApp (EVar "AliasKeyAmbiguous") (EVar "methods")) (EVar "values")) (EVar "AliasKeyUnknown")))))
 (DFunDef false "aliasKeyOf" ((PCon "None")) (EVar "AliasKeyUnknown"))
-(DTypeSig false "methodIdentOf" (TyFun (TyCon "NameTarget") (TyApp (TyCon "Option") (TyCon "Ident"))))
-(DFunDef false "methodIdentOf" ((PCon "TargetMethod" (PVar "m") (PVar "n"))) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "n")))
-(DFunDef false "methodIdentOf" ((PCon "TargetValue" PWild PWild)) (EVar "None"))
-(DTypeSig false "valueModuleOf" (TyFun (TyCon "NameTarget") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "valueModuleOf" ((PCon "TargetValue" (PVar "m") PWild)) (EApp (EVar "Some") (EVar "m")))
-(DFunDef false "valueModuleOf" ((PCon "TargetMethod" PWild PWild)) (EVar "None"))
+(DTypeSig false "methodIdentOf" (TyFun (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Ident"))))
+(DFunDef false "methodIdentOf" ((PAs "i" (PCon "Ident" (PCon "NsMethod") PWild PWild))) (EApp (EVar "Some") (EVar "i")))
+(DFunDef false "methodIdentOf" (PWild) (EVar "None"))
+(DTypeSig false "valueModuleOf" (TyFun (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "valueModuleOf" ((PCon "Ident" (PCon "NsMethod") PWild PWild)) (EVar "None"))
+(DFunDef false "valueModuleOf" ((PVar "i")) (EApp (EVar "Some") (EApp (EVar "identModule") (EVar "i"))))
 (DTypeSig false "isCoreUnit" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "Bool")))
 (DFunDef false "isCoreUnit" ((PTuple (PVar "mid") PWild)) (EBinOp "==" (EVar "mid") (ELit (LString "core"))))
 (DTypeSig false "scopeOfUnit" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "PreludeNames") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyCon "NameScope"))))))
-(DFunDef false "scopeOfUnit" ((PVar "byMid") (PVar "outer") (PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EVar "unitScope") (EVar "byMid")) (EVar "outer")) (EVar "decls"))))
-(DTypeSig false "unitScope" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "PreludeNames") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "NameScope")))))
-(DFunDef false "unitScope" ((PVar "byMid") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "writtenImportsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EVar "nameScopeWith") (EVar "prelude")) (EVar "written")) (EApp (EApp (EVar "flatMap") (EApp (EVar "importedSurfaces") (ELam ((PVar "mid")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "byMid"))))) (EVar "written"))))))
+(DFunDef false "scopeOfUnit" ((PVar "byMid") (PVar "outer") (PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EVar "unitScope") (EVar "mid")) (EVar "byMid")) (EVar "outer")) (EVar "decls"))))
+(DTypeSig false "unitScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "PreludeNames") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "NameScope"))))))
+(DFunDef false "unitScope" ((PVar "mid") (PVar "byMid") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "writtenImportsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "nameScopeWith") (EVar "mid")) (EVar "prelude")) (EVar "written")) (EApp (EApp (EVar "flatMap") (EApp (EVar "importedSurfaces") (ELam ((PVar "mid")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "byMid"))))) (EVar "written"))))))
 (DTypeSig false "scopeClassOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyCon "ScopeClass")))
-(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetValue" PWild PWild)))) (EVar "ScopeValue"))
-(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" PWild PWild)))) (EVar "ScopeMethod"))
+(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "Ident" (PCon "NsMethod") PWild PWild)))) (EVar "ScopeMethod"))
+(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild PWild))) (EVar "ScopeValue"))
 (DFunDef false "scopeClassOf" (PWild) (EVar "ScopeOther"))
 (DTypeSig true "scopeClassIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))))
 (DFunDef false "scopeClassIn" ((PVar "gctx") (PVar "mid") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EFieldAccess (EVar "ms") "msScopeClass") (EVar "mid")) (EVar "n"))) (arm (PCon "None") () (EVar "ScopeOther"))))
@@ -1442,7 +1441,7 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("types" "tc_decls") ((mem "importerDefiners" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false) (mem "returnPosMethodNames" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesOf" false) (mem "evOrdinal" false) (mem "grantNameIn" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "NameRef" true) (mem "Section" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" false) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Route" true) (mem "SiblingPair" false) (mem "isUnminted" false) (mem "UsePath" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "mkIdent" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "NameRef" true) (mem "Section" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Route" true) (mem "SiblingPair" false) (mem "isUnminted" false) (mem "UsePath" true) (mem "Ns" true) (mem "identModule" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "lookupAssoc" false))))
@@ -1451,7 +1450,7 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "unitSurfaces" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "coreExports" false) (mem "subjectOf" false) (mem "withSubjectView" false) (mem "writtenImportsOf" false))))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameScope" false) (mem "NameTarget" true) (mem "PreludeNames" false) (mem "bareBinding" false) (mem "importedSurfaces" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "preludeNamesOf" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameScope" false) (mem "PreludeNames" false) (mem "bareBinding" false) (mem "importedSurfaces" false) (mem "nameScopeWith" false) (mem "occurrenceBinding" false) (mem "preludeNamesOf" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
@@ -1612,25 +1611,25 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "aliasKeyFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
 (DFunDef false "aliasKeyFrom" ((PVar "scopes") (PVar "mid") (PVar "k")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "aliasKeyOf") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "k")))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
 (DTypeSig false "aliasKeyOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyCon "AliasKeyBinding")))
-(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetValue" PWild PWild)))) (EVar "AliasKeyValue"))
-(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" (PVar "m") (PVar "n"))))) (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "n")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "AliasKeyMethod") (EVar "i"))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
-(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Ambiguous" PWild (PVar "ts")))) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EMethodRef "filterMap") (EVar "methodIdentOf")) (EVar "ts"))) (DoLet false false (PVar "values") (EApp (EApp (EMethodRef "filterMap") (EVar "valueModuleOf")) (EVar "ts"))) (DoExpr (EIf (EBinOp "==" (EBinOp "+" (EApp (EVar "listLen") (EVar "methods")) (EApp (EVar "listLen") (EVar "values"))) (EApp (EVar "listLen") (EVar "ts"))) (EApp (EApp (EVar "AliasKeyAmbiguous") (EVar "methods")) (EVar "values")) (EVar "AliasKeyUnknown")))))
+(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild (PAs "i" (PCon "Ident" (PCon "NsMethod") PWild PWild))))) (EApp (EVar "AliasKeyMethod") (EVar "i")))
+(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Bound" PWild PWild))) (EVar "AliasKeyValue"))
+(DFunDef false "aliasKeyOf" ((PCon "Some" (PCon "Ambiguous" PWild (PVar "ids")))) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EMethodRef "filterMap") (EVar "methodIdentOf")) (EVar "ids"))) (DoLet false false (PVar "values") (EApp (EApp (EMethodRef "filterMap") (EVar "valueModuleOf")) (EVar "ids"))) (DoExpr (EIf (EBinOp "==" (EBinOp "+" (EApp (EVar "listLen") (EVar "methods")) (EApp (EVar "listLen") (EVar "values"))) (EApp (EVar "listLen") (EVar "ids"))) (EApp (EApp (EVar "AliasKeyAmbiguous") (EVar "methods")) (EVar "values")) (EVar "AliasKeyUnknown")))))
 (DFunDef false "aliasKeyOf" ((PCon "None")) (EVar "AliasKeyUnknown"))
-(DTypeSig false "methodIdentOf" (TyFun (TyCon "NameTarget") (TyApp (TyCon "Option") (TyCon "Ident"))))
-(DFunDef false "methodIdentOf" ((PCon "TargetMethod" (PVar "m") (PVar "n"))) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EVar "OriginModule") (EVar "m"))) (EVar "n")))
-(DFunDef false "methodIdentOf" ((PCon "TargetValue" PWild PWild)) (EVar "None"))
-(DTypeSig false "valueModuleOf" (TyFun (TyCon "NameTarget") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "valueModuleOf" ((PCon "TargetValue" (PVar "m") PWild)) (EApp (EVar "Some") (EVar "m")))
-(DFunDef false "valueModuleOf" ((PCon "TargetMethod" PWild PWild)) (EVar "None"))
+(DTypeSig false "methodIdentOf" (TyFun (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Ident"))))
+(DFunDef false "methodIdentOf" ((PAs "i" (PCon "Ident" (PCon "NsMethod") PWild PWild))) (EApp (EVar "Some") (EVar "i")))
+(DFunDef false "methodIdentOf" (PWild) (EVar "None"))
+(DTypeSig false "valueModuleOf" (TyFun (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "valueModuleOf" ((PCon "Ident" (PCon "NsMethod") PWild PWild)) (EVar "None"))
+(DFunDef false "valueModuleOf" ((PVar "i")) (EApp (EVar "Some") (EApp (EVar "identModule") (EVar "i"))))
 (DTypeSig false "isCoreUnit" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "Bool")))
 (DFunDef false "isCoreUnit" ((PTuple (PVar "mid") PWild)) (EBinOp "==" (EVar "mid") (ELit (LString "core"))))
 (DTypeSig false "scopeOfUnit" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "PreludeNames") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyCon "NameScope"))))))
-(DFunDef false "scopeOfUnit" ((PVar "byMid") (PVar "outer") (PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EVar "unitScope") (EVar "byMid")) (EVar "outer")) (EVar "decls"))))
-(DTypeSig false "unitScope" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "PreludeNames") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "NameScope")))))
-(DFunDef false "unitScope" ((PVar "byMid") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "writtenImportsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EVar "nameScopeWith") (EVar "prelude")) (EVar "written")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "importedSurfaces") (ELam ((PVar "mid")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "byMid"))))) (EVar "written"))))))
+(DFunDef false "scopeOfUnit" ((PVar "byMid") (PVar "outer") (PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EVar "unitScope") (EVar "mid")) (EVar "byMid")) (EVar "outer")) (EVar "decls"))))
+(DTypeSig false "unitScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "PreludeNames") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "NameScope"))))))
+(DFunDef false "unitScope" ((PVar "mid") (PVar "byMid") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "written") (EApp (EVar "writtenImportsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "nameScopeWith") (EVar "mid")) (EVar "prelude")) (EVar "written")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "importedSurfaces") (ELam ((PVar "mid")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "byMid"))))) (EVar "written"))))))
 (DTypeSig false "scopeClassOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyCon "ScopeClass")))
-(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetValue" PWild PWild)))) (EVar "ScopeValue"))
-(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "TargetMethod" PWild PWild)))) (EVar "ScopeMethod"))
+(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild (PCon "Ident" (PCon "NsMethod") PWild PWild)))) (EVar "ScopeMethod"))
+(DFunDef false "scopeClassOf" ((PCon "Some" (PCon "Bound" PWild PWild))) (EVar "ScopeValue"))
 (DFunDef false "scopeClassOf" (PWild) (EVar "ScopeOther"))
 (DTypeSig true "scopeClassIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))))
 (DFunDef false "scopeClassIn" ((PVar "gctx") (PVar "mid") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EFieldAccess (EVar "ms") "msScopeClass") (EVar "mid")) (EVar "n"))) (arm (PCon "None") () (EVar "ScopeOther"))))

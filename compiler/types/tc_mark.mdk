@@ -67,7 +67,7 @@ import frontend.ast.{
   FunClause(..),
   Guard(..),
   GuardArm(..),
-  Ident,
+  Ident(..),
   IfaceMethod(..),
   ImplMethod(..),
   InterpPart(..),
@@ -79,8 +79,7 @@ import frontend.ast.{
   isUnminted,
   UsePath(..),
   Ns(..),
-  TyConOrigin(..),
-  mkIdent,
+  identModule,
 }
 import types.repr.{
   Mono(..),
@@ -125,7 +124,6 @@ import frontend.name_scope.{
   ImportedSurface(..),
   NameBinding(..),
   NameScope,
-  NameTarget(..),
   PreludeNames,
   bareBinding,
   importedSurfaces,
@@ -739,31 +737,27 @@ aliasKeyFrom scopes mid k = match omLookup mid scopes
   Some scope => aliasKeyOf (occurrenceBinding scope k)
   None => AliasKeyUnknown
 
--- A method target's identity is minted from its declaring module, the origin
--- its interface was stamped with; a target the scope's own module declares has
--- no module id and so no identity, and answers nothing.
+-- A method answers as its own identity, the module's own methods included; a
+-- value answers as a value.
 aliasKeyOf : Option NameBinding -> AliasKeyBinding
-aliasKeyOf (Some (Bound _ (TargetValue _ _))) = AliasKeyValue
-aliasKeyOf (Some (Bound _ (TargetMethod m n))) =
-  match mkIdent NsMethod (OriginModule m) n
-    Some i => AliasKeyMethod i
-    None => AliasKeyUnknown
-aliasKeyOf (Some (Ambiguous _ ts)) =
-  let methods = filterMap methodIdentOf ts
-  let values = filterMap valueModuleOf ts
-  if listLen methods + listLen values == listLen ts then
+aliasKeyOf (Some (Bound _ (i@(Ident NsMethod _ _)))) = AliasKeyMethod i
+aliasKeyOf (Some (Bound _ _)) = AliasKeyValue
+aliasKeyOf (Some (Ambiguous _ ids)) =
+  let methods = filterMap methodIdentOf ids
+  let values = filterMap valueModuleOf ids
+  if listLen methods + listLen values == listLen ids then
     AliasKeyAmbiguous methods values
   else
     AliasKeyUnknown
 aliasKeyOf None = AliasKeyUnknown
 
-methodIdentOf : NameTarget -> Option Ident
-methodIdentOf (TargetMethod m n) = mkIdent NsMethod (OriginModule m) n
-methodIdentOf (TargetValue _ _) = None
+methodIdentOf : Ident -> Option Ident
+methodIdentOf (i@(Ident NsMethod _ _)) = Some i
+methodIdentOf _ = None
 
-valueModuleOf : NameTarget -> Option String
-valueModuleOf (TargetValue m _) = Some m
-valueModuleOf (TargetMethod _ _) = None
+valueModuleOf : Ident -> Option String
+valueModuleOf (Ident NsMethod _ _) = None
+valueModuleOf i = Some (identModule i)
 
 isCoreUnit : (String, List Decl) -> Bool
 isCoreUnit (mid, _) = mid == "core"
@@ -772,19 +766,24 @@ scopeOfUnit : OrdMap ModuleExports ->
   PreludeNames ->
   (String, List Decl) ->
   (String, NameScope)
-scopeOfUnit byMid outer (mid, decls) = (mid, unitScope byMid outer decls)
+scopeOfUnit byMid outer (mid, decls) = (mid, unitScope mid byMid outer decls)
 
-unitScope : OrdMap ModuleExports -> PreludeNames -> List Decl -> NameScope
-unitScope byMid prelude decls =
+unitScope : String ->
+  OrdMap ModuleExports ->
+  PreludeNames ->
+  List Decl ->
+  NameScope
+unitScope mid byMid prelude decls =
   let written = writtenImportsOf decls
   nameScopeWith
+    mid
     prelude
     written
     (flatMap (importedSurfaces (mid => omLookup mid byMid)) written)
 
 scopeClassOf : Option NameBinding -> ScopeClass
-scopeClassOf (Some (Bound _ (TargetValue _ _))) = ScopeValue
-scopeClassOf (Some (Bound _ (TargetMethod _ _))) = ScopeMethod
+scopeClassOf (Some (Bound _ (Ident NsMethod _ _))) = ScopeMethod
+scopeClassOf (Some (Bound _ _)) = ScopeValue
 scopeClassOf _ = ScopeOther
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5, once the drive's

@@ -20,11 +20,11 @@ aliasShadowedCtors : Map String ModuleExports -> List Decl -> List (String, Stri
 aliasShadowedFrom : Map String Unit -> Map String ModuleExports -> UsePath -> List (String, String)
 aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
 aliasTypeBinding : String -> String -> (String, String)
-ambigDecl : Env -> NameTarget -> AmbigDecl
+ambigDecl : Env -> Ident -> AmbigDecl
 ambigModPhrase : List String -> String
 ambigMods : Env -> String -> List String
-ambiguityErrors : Option Loc -> Env -> String -> (NameRung, List NameTarget) -> List ResError
-ambiguousBinding : Env -> String -> Option (NameRung, List NameTarget)
+ambiguityErrors : Option Loc -> Env -> String -> (NameRung, List Ident) -> List ResError
+ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
@@ -39,7 +39,7 @@ bindOneOrigin : Map String String -> String -> String -> List (String, String)
 bindTypeOrigin : Map String String -> (String, String) -> List (String, String)
 bitsAtMost : Int -> Int -> Bool
 buildEnv : List Decl -> List Decl -> List Decl -> List String -> Env
-buildEnvMM : PreludeScope -> Map String ModuleExports -> List Decl -> List String -> (Env, List ResError)
+buildEnvMM : String -> PreludeScope -> Map String ModuleExports -> List Decl -> List String -> (Env, List ResError)
 buildErrors : List Decl -> ModuleExports -> List Decl -> List ResError
 buildExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> Env -> ModuleExports
 buildFieldOwnerIndex : List (String, String) -> Map String (List String)
@@ -125,8 +125,6 @@ declKey : (String, String) -> String
 declLoc : Decl -> Option Loc
 declProvenanceIn : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> Map String (List String)
 declRemedy : String -> (String -> String) -> List AmbigDecl -> String
-declaredName : NameTarget -> String
-declaringModule : NameTarget -> String
 declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
 dedupResErrors : List ResError -> List ResError
 deleteAllStr : List String -> Map String Unit -> Map String Unit

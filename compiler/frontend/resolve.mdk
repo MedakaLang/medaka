@@ -24,7 +24,9 @@ import frontend.ast.{
   patBinders,
   NameRef(..),
   BinderId,
+  Ident(..),
   Ns(..),
+  identModule,
   mkIdent,
   variantFieldTys,
   isHint,
@@ -170,7 +172,6 @@ import frontend.name_scope.{
   NameCollision(..),
   NameRung(..),
   NameScope,
-  NameTarget(..),
   bindingImporters,
   importedSurfaces,
   PreludeNames,
@@ -1244,7 +1245,7 @@ isModId n (mid, _) = mid == n
 -- The two or more declarations [n] is bound to by its answering import rung,
 -- or, for a dotted spelling `A.n`, by the surfaces of the imports aliased `A`.
 -- Two at the module's own rung are a declaration error, reported where declared.
-ambiguousBinding : Env -> String -> Option (NameRung, List NameTarget)
+ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
 ambiguousBinding env n = do
   s <- env.bareScope
   match occurrenceBinding s n
@@ -1257,7 +1258,7 @@ ambiguousBinding env n = do
 ambiguityErrors : Option Loc ->
   Env ->
   String ->
-  (NameRung, List NameTarget) ->
+  (NameRung, List Ident) ->
   List ResError
 ambiguityErrors cur env n (rung, ts) = match rung
   RungQualified => [
@@ -1269,10 +1270,10 @@ ambiguityErrors cur env n (rung, ts) = match rung
   ]
   _ => [AmbiguousOccurrence n (ambigMods env n) (map (ambigDecl env) ts) cur]
 
-ambigDecl : Env -> NameTarget -> AmbigDecl
+ambigDecl : Env -> Ident -> AmbigDecl
 ambigDecl env t =
-  let m = declaringModule t
-  let name = declaredName t
+  let m = identModule t
+  let (Ident _ _ name) = t
   AmbigDecl {
     adModule = m,
     adName = name,
@@ -1281,14 +1282,6 @@ ambigDecl env t =
         listLen (optionOr [] (omLookup name (valueDeclsByName exp))) <= 1
       None => True,
   }
-
-declaringModule : NameTarget -> String
-declaringModule (TargetValue m _) = m
-declaringModule (TargetMethod m _) = m
-
-declaredName : NameTarget -> String
-declaredName (TargetValue _ n) = n
-declaredName (TargetMethod _ n) = n
 
 ambigMods : Env -> String -> List String
 ambigMods env n = match env.bareScope
@@ -4517,12 +4510,13 @@ preludeScopeStore k runtimeDecls preludeDecls =
 
 -- ── buildEnv (multi-module): like buildEnv but validating imports ──────────
 -- `preludeKey` keys the `PreludeScope` above; `None` derives it inline.
-buildEnvMM : PreludeScope ->
+buildEnvMM : String ->
+  PreludeScope ->
   OrdMap ModuleExports ->
   List Decl ->
   List String ->
   (Env, List ResError)
-buildEnvMM ps known prog internalGuard =
+buildEnvMM mid ps known prog internalGuard =
   -- `ps` is the caller's (`resolveModuleG` derives or looks it up once per
   -- module), so an unkeyed caller pays one derivation per module, as it did
   -- before the scope was hoisted.
@@ -4557,6 +4551,7 @@ buildEnvMM ps known prog internalGuard =
   let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
   let scope =
     nameScopeWith
+      mid
       ps.psNames
       prog
       (flatMap (importedSurfaces (surfaceOfModule ps known)) prog)
@@ -4677,7 +4672,7 @@ resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known 
   stageBump "resolve"
   let ps = preludeScopeFor preludeKey runtimeDecls preludeDecls
   let seen = withSubjectView ps.psCoreExports known subject
-  let (env, importErrs) = buildEnvMM ps seen prog internalGuard
+  let (env, importErrs) = buildEnvMM modId ps seen prog internalGuard
   let errs =
     dedupResErrors
       (map
