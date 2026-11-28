@@ -4,7 +4,7 @@
 -- flagged.  No signature on `sizeOf`, so `Crate` occurs exactly once.
 --
 -- ⚠️ `Crate` is used here because it is the TYPE spelling of the head, which is
--- what `typeAmbiguous` is keyed by.  A record head may equally be a CTOR-ONLY
+-- what the type namespace is keyed by.  A record head may equally be a CTOR-ONLY
 -- spelling (`data T = MkT { fx : Int }` → head `MkT`); that half is #1253, drained
 -- by #1319 unit 1 and pinned by the `k_recpat` / `k_reclit` cells beside this one.
 --
