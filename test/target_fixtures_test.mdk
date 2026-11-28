@@ -283,6 +283,22 @@ test "target_fixtures: a project's target is found from any directory and read o
       "bad_manifest_target/main.mdk",
     targetCase "profile_not_string" "check" [] "profile_not_string/main.mdk",
     targetCase "profile_not_string_run" "run" [] "profile_not_string/main.mdk",
+    targetCase "profile_unknown" "check" [] "profile_unknown/main.mdk",
+    targetCase
+      "profile_control_char"
+      "check"
+      []
+      "profile_control_char/main.mdk",
+    targetCase
+      "profile_control_char_run"
+      "run"
+      []
+      "profile_control_char/main.mdk",
+    targetCase
+      "profile_control_char_build"
+      "build"
+      ["-o", "/dev/null"]
+      "profile_control_char/main.mdk",
   ]
 
 -- `T-TARGET-NO-BINDING`: an extern the program reaches, with no binding for

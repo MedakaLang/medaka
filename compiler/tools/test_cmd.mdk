@@ -67,7 +67,9 @@ import frontend.resolve.{
   ppResError,
   resErrorLoc,
   resolveFile,
+  ResolveWalk,
   resolveGraph,
+  resolveLastAgain,
   resolveProgramG2,
   resolvedCore,
   resolvedErrorsByFile,
@@ -117,7 +119,7 @@ import types.target_profile.{selectedProfile}
 import driver.main_autoprint.{valueMainCandidate}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{ProgramFacts, factsOfElab, withSibling}
-import frontend.ast.{SiblingPair}
+import frontend.ast.{SiblingPair, programIsCore, injectIntoLast}
 import eval.eval.{
   Value(..),
   EvalEnv,
@@ -850,16 +852,18 @@ singleDoctestPhase phase =
 -- errors already are the verdict and a drive would add nothing to them.  An
 -- admitted graph is driven by [drive], and its per-module diagnostics are
 -- bucketed by the fold `check` uses.  The elaboration is `None` exactly when
--- resolve rejected the graph, and the gate is then an error.
+-- resolve rejected the graph, and the gate is then an error.  The verdict is
+-- read off [written], the graph as `prepareMultiParts` resolved it once.
 gatedDrive : List SiblingPair ->
   String ->
   String ->
   String ->
   OrdMap String ->
   List (String, String, List Decl) ->
+  ResolvedProgram ->
   (ResolvedProgram -> (ElabResult, TcReport, DriveOutputs)) ->
   <IO> (Option TestReportError, Option ElabResult)
-gatedDrive sibling rsrc csrc chainKey sources mods drive =
+gatedDrive sibling rsrc csrc chainKey sources mods written drive =
   let front =
     frontEnd
       noStdlibExports
@@ -872,7 +876,7 @@ gatedDrive sibling rsrc csrc chainKey sources mods drive =
         fiTrusted = [],
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
-        fiPolicy = DriveUnblocked chainKey NoSteps,
+        fiPolicy = DriveUnblockedOf chainKey NoSteps written,
         fiProgram = FrontGraph mods (desugaredModPairs mods),
       }
   (diagnosticGate sources front.foDiags, front.foDriven)
@@ -935,67 +939,56 @@ gateFail : Bool -> String -> String -> String
 gateFail True target errText = exemptGateFail target errText
 gateFail False target errText = typecheckGateFail target errText
 
--- The exempt gate over a loaded graph: resolve's errors, each against its own
--- file, with the guard and sibling view the gated arm's `frontEnd` run uses.
--- The typechecker's verdict and `R-CANNOT-DERIVE` stay exempt, so this reads
--- resolve alone; nothing is elaborated, so a graph resolve rejected never
--- reaches an elaboration.
+-- The exempt gate over a loaded graph: the errors of [written], the graph as
+-- `prepareMultiParts` resolved it with the gated arm's guard and sibling view,
+-- each against its own file.  The typechecker's verdict and `R-CANNOT-DERIVE`
+-- stay exempt, so this reads resolve alone; nothing is elaborated, so a graph
+-- resolve rejected never reaches an elaboration, and an exempt module's one
+-- elaboration drives [written] as it is.
 -- An unbound name carries `check`'s import remedy (`hintResErrorPairs`).
-exemptResolveGate : List SiblingPair ->
-  String ->
-  String ->
-  String ->
+exemptResolveGate : String ->
   OrdMap String ->
   List (String, String, List Decl) ->
+  ResolvedProgram ->
   <IO> Option TestReportError
-exemptResolveGate sibling rsrc csrc stdlibDir sources mods =
-  fst (exemptResolve sibling rsrc csrc stdlibDir sources mods)
-
--- `exemptResolveGate` beside the graph it resolved, which an exempt module's
--- one elaboration drives as it is.
-exemptResolve : List SiblingPair ->
-  String ->
-  String ->
-  String ->
-  OrdMap String ->
-  List (String, String, List Decl) ->
-  <IO> (Option TestReportError, ResolvedProgram)
-exemptResolve sibling rsrc csrc stdlibDir sources mods =
-  let resolved =
-    resolveGraph (internalFrontWalk sibling rsrc csrc) (desugaredModPairs mods)
-  (
-    diagnosticGate
-      sources
-      (map
-        ((file, errs) => (file, map diagOfResError errs))
-        (hintResErrorPairs
-          (stdlibExportsReader stdlibDir)
-          (resolvedErrorsByFile (map modIdToPath mods) resolved))),
-    resolved,
-  )
+exemptResolveGate stdlibDir sources mods written =
+  diagnosticGate
+    sources
+    (map
+      ((file, errs) => (file, map diagOfResError errs))
+      (hintResErrorPairs
+        (stdlibExportsReader stdlibDir)
+        (resolvedErrorsByFile (map modIdToPath mods) written)))
 
 -- The doctest examples of a loaded graph, each resolved in its module's own
 -- scope: the synth bindings, under names no module can declare
--- (`buildSynthResults`), are appended to the entry and the graph is resolved
--- with the gated arm's walk.  A graph with no example to run is not resolved
--- again.  The program is the injected drive's (`forceInjected`) when it is
--- handed on.
-examplesResolved : List SiblingPair ->
+-- (`buildSynthResults`), are appended to the entry of [written], the graph as
+-- resolved under [walk], and the entry alone is resolved again
+-- (`injectedResolved`).  A graph with no example to run is not resolved again.
+-- The program is the injected drive's (`forceInjected`) when it is handed on.
+examplesResolved : ResolveWalk ->
+  ResolvedProgram ->
   String ->
-  String ->
-  String ->
-  List (String, String, List Decl) ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> (List (Result String (List Decl)), Option ResolvedProgram)
-examplesResolved sibling rsrc csrc stdlibDir mods examples synthResults = examplesJudged
-  stdlibDir
-  examples
-  synthResults
-  (synthDecls =>
-    resolveGraph
-      (internalFrontWalk sibling rsrc csrc)
-      (injectIntoLast synthDecls (desugaredModPairs mods)))
+examplesResolved walk written stdlibDir examples synthResults =
+  examplesJudged stdlibDir examples synthResults (injectedResolved walk written)
+
+-- [written], resolved under [walk], with [synthDecls] appended to its entry,
+-- its last module, and the entry alone resolved again (`resolveLastAgain`):
+-- every module before it resolves as in [written].  With no binding to append
+-- the program is [written] itself.
+injectedResolved : ResolveWalk ->
+  ResolvedProgram ->
+  List Decl ->
+  ResolvedProgram
+injectedResolved _ written [] = written
+injectedResolved walk written synthDecls =
+  match reverseL (resolvedModules written)
+    (_, entryDecls) :: _ =>
+      resolveLastAgain walk written (entryDecls ++ synthDecls)
+    [] => written
 
 -- The single-file arm's `examplesResolved`: the target with its synth bindings,
 -- resolved under the module id `runChosen` elaborates it as.  The prelude under
@@ -1194,7 +1187,7 @@ data DoctestTrees =
 -- exempt), so the filter cannot move a module's verdict.
 data Prepared =
   | PreparedPair TestPair
-  | PreparedInject (List SiblingPair) String (List (String, String, List Decl)) (List Decl) (Option ResolvedProgram)
+  | PreparedInject (List SiblingPair) String (List (String, String, List Decl)) (List Decl) ResolvedProgram (Option ResolvedProgram)
 
 -- One import-bearing target as `prepareMulti` is asked to prepare it: the
 -- stdlib directory and the prelude sources, the target and its search roots,
@@ -1292,18 +1285,20 @@ prepareMultiParts request =
     Ok mods =>
       modulePathMap := map modIdToPath mods
       let sibling = siblingPairsOf roots mods
+      -- The graph as written is resolved once, and every reader of it (the gate,
+      -- the exempt gate, the examples, the injected drive) reads this value.
+      let walk = internalFrontWalk sibling rsrc csrc
+      let written = resolveGraph walk (desugaredModPairs mods)
       let (resolved, injectedProgram) =
         examplesResolved
-          sibling
-          rsrc
-          csrc
+          walk
+          written
           stdlibDir
-          mods
           request.mrExamples
           request.mrSynthResults
       if exempt && request.mrTreesUnread && not injectDoctests then
         (
-          exemptResolveGate sibling rsrc csrc stdlibDir sources mods,
+          exemptResolveGate stdlibDir sources mods written,
           PreparedPair unreadTrees,
           resolved,
         )
@@ -1317,6 +1312,7 @@ prepareMultiParts request =
                 request
                 sources
                 mods
+                written
                 (buildSynthDecls resolved)
                 injectedProgram)
         (gate, prepared, resolved)
@@ -1330,10 +1326,11 @@ prepareMulti request =
 elaborateFor : MultiRequest ->
   OrdMap String ->
   List (String, String, List Decl) ->
+  ResolvedProgram ->
   List Decl ->
   Option ResolvedProgram ->
   <IO> (Option TestReportError, Prepared)
-elaborateFor request sources mods synthDecls injectedProgram =
+elaborateFor request sources mods written synthDecls injectedProgram =
   let stdlibDir = request.mrStdlibDir
   let rsrc = request.mrRuntimeSrc
   let csrc = request.mrCoreSrc
@@ -1350,24 +1347,26 @@ elaborateFor request sources mods synthDecls injectedProgram =
         csrc
         (chainKeyOf target roots)
         sources
-        mods,
+        mods
+        written,
       PreparedInject
         sibling
         (chainKeyOf target roots)
         mods
         synthDecls
+        written
         injectedProgram,
     )
   else
     let rawModules = desugaredModPairs mods
-    if exempt then match exemptResolve sibling rsrc csrc stdlibDir sources mods
-      (None, resolved) =>
-        let (elaborated, _, _) = oneShotElab sibling resolved
+    if exempt then match exemptResolveGate stdlibDir sources mods written
+      None =>
+        let (elaborated, _, _) = oneShotElab sibling written
         (
           None,
           PreparedPair (pairOfElab sibling rsrc csrc rawModules elaborated),
         )
-      (refused, _) => (refused, PreparedPair unelaboratedTrees)
+      refused => (refused, PreparedPair unelaboratedTrees)
     else
       let (gate, elaborated) =
         gatedDrive
@@ -1377,6 +1376,7 @@ elaborateFor request sources mods synthDecls injectedProgram =
           (chainKeyOf target roots)
           sources
           mods
+          written
           (oneShotElab sibling)
       (
         gate,
@@ -1449,11 +1449,19 @@ forcePrepared : String -> String -> Prepared -> <IO> TestPair
 forcePrepared _ _ (PreparedPair pair) =
   injectedExampleDiags := omEmpty
   pair
-forcePrepared rsrc csrc (PreparedInject sibling chainKey mods synthDecls injectedProgram) = perfRow
+forcePrepared rsrc csrc (PreparedInject sibling chainKey mods synthDecls written injectedProgram) = perfRow
   "test-elab"
   "injected"
   (_ =>
-    forceInjected sibling rsrc csrc chainKey mods synthDecls injectedProgram)
+    forceInjected
+      sibling
+      rsrc
+      csrc
+      chainKey
+      mods
+      synthDecls
+      written
+      injectedProgram)
 
 -- The doctest-injected elaboration's own errors on the examples, by doctest line
 -- (`exampleDiagLines`), written by the elaboration that built the trees the
@@ -1492,21 +1500,23 @@ firstMessagePerLine lineMsgs =
     lineMsgs
 
 -- The injected elaboration drives [injectedProgram], the examples' resolve of
--- this same tree, when `examplesResolved` handed it on; otherwise it resolves
--- the tree itself.
+-- this same tree, when `examplesResolved` handed it on; otherwise it derives
+-- the tree from [written] by resolving the entry alone again.
 forceInjected : List SiblingPair ->
   String ->
   String ->
   String ->
   List (String, String, List Decl) ->
   List Decl ->
+  ResolvedProgram ->
   Option ResolvedProgram ->
   <IO> TestPair
-forceInjected sibling rsrc csrc chainKey mods synthDecls injectedProgram =
+forceInjected sibling rsrc csrc chainKey mods synthDecls written injectedProgram =
   let injected = injectIntoLast synthDecls (desugaredModPairs mods)
   let resolved = match injectedProgram
     Some program => program
-    None => resolveGraph (internalFrontWalk sibling rsrc csrc) injected
+    None =>
+      injectedResolved (internalFrontWalk sibling rsrc csrc) written synthDecls
   let (elab, _, _) = keyedElab sibling chainKey mods False resolved
   match elab
     ElabResult { erPerModule = perModule, ... } =>
@@ -1523,9 +1533,10 @@ gateOfVerbatim : List SiblingPair ->
   String ->
   OrdMap String ->
   List (String, String, List Decl) ->
+  ResolvedProgram ->
   <IO> Option TestReportError
-gateOfVerbatim _ True _ _ _ _ _ = None
-gateOfVerbatim sibling False rsrc csrc chainKey sources mods =
+gateOfVerbatim _ True _ _ _ _ _ _ = None
+gateOfVerbatim sibling False rsrc csrc chainKey sources mods written =
   let coreDecls = desugaredPrelude csrc
   let rawModules = desugaredModPairs mods
   let (gate, _) =
@@ -1536,6 +1547,7 @@ gateOfVerbatim sibling False rsrc csrc chainKey sources mods =
       chainKey
       sources
       mods
+      written
       (keyedElab
         sibling
         chainKey
@@ -2385,42 +2397,6 @@ singleRootId roots target =
 -- dict-set; they route through elaborateModules, which OWNS the
 -- return-position dict-set via its own `moduleDictNames`.  The
 -- `medaka test stdlib/core.mdk` canary guards the neq-hang.
-
--- Mirror of compiler/frontend/ast.mdk's
--- programIsCore: the prelude is the unique program declaring BOTH the
--- `Ordering` data type and the `Foldable` interface.
-programIsCore : List Decl -> Bool
-programIsCore prog = pcHasOrdering prog && pcHasFoldable prog
-
-pcHasOrdering : List Decl -> Bool
-pcHasOrdering [] = False
-pcHasOrdering ((DData { dataName = "Ordering" }) :: _) = True
-pcHasOrdering (_ :: rest) = pcHasOrdering rest
-
-pcHasFoldable : List Decl -> Bool
-pcHasFoldable [] = False
-pcHasFoldable ((DInterface { name = "Foldable", ... }) :: _) = True
-pcHasFoldable (_ :: rest) = pcHasFoldable rest
-
--- Append synth decls to the ROOT (last) module in the loaded list.  The
--- loader returns modules in dependency-first order, so the entry (target)
--- is always last.  Using the last module avoids having to recompute the
--- module id from the target path + roots (which is how the loader keyed it),
--- making the injection robust to both relative and absolute target paths and
--- to nested module ids like "lib.probe" vs bare ids like "probe".
---
--- The position, not a recomputed key, because it must match the key the loader
--- already gave the multi-module entry (`mintEntry`, first-root), which
--- `canonicalPathId`'s outermost-root key does not for a target below its own
--- `medaka.toml`; a mismatch would inject into the wrong module or none.  The
--- single-file arm's `rootId` has no key to match, so it takes the key a
--- sibling's import of the same file gets (`singleRootId`, above).
-injectIntoLast : List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl)
-injectIntoLast _ [] = []
-injectIntoLast synthDecls [(mid, decls)] = [(mid, decls ++ synthDecls)]
-injectIntoLast synthDecls (x :: rest) = x :: injectIntoLast synthDecls rest
 
 -- ── doctest reporting ─────────────────────────────────────────────────────
 

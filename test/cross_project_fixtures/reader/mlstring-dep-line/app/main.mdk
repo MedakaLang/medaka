@@ -1,0 +1,2 @@
+import json5.core.{core}
+main = println core

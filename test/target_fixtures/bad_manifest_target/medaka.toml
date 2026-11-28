@@ -2,6 +2,6 @@
 name = "bad_manifest_target"
 
 [target]
-profile = "wasmgc/node"
+profile = "llvm/native-posix"
 
 [dependencies

@@ -25,12 +25,14 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
   expectTrue, fail
 }
-import list.{replicate, sort}
+import list.{last, replicate, sort}
 import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import frontend.resolve.{
   ResError,
+  ResolvedProgram,
+  ResolveWalk(..),
   aliasShadowedCtors,
   bestOfNames,
   filterNsInSetFor,
@@ -46,6 +48,7 @@ import frontend.resolve.{
   resErrorSexp,
   resolveFile,
   resolveGraph,
+  resolveLastAgain,
   resolveModule,
   resolveModulesToLines,
   resolveProgram,
@@ -70,9 +73,11 @@ import frontend.ast.{
   NameRef(..),
   Ns(..),
   PropParam(..),
+  SiblingPair(..),
   TyConOrigin(..),
   mkIdent,
   patBinders,
+  injectIntoLast,
   Decl(..),
   Field(..),
   FunClause(..),
@@ -92,7 +97,7 @@ import frontend.visibility.{
   nsTypes,
   useModId,
 }
-import ir.sexp.{exprSexp}
+import ir.sexp.{exprSexp, programToSexp}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert}
 import support.util.{contains, filterList}
 import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
@@ -1409,5 +1414,116 @@ test "the rejected set is each module with an error and each importer of one, tr
     (
       "a, b and c are rejected and d is not",
       expectEqual ["a", "b", "c"] (sort (resolvedRejectedModules resolved)),
+    ),
+  ]
+
+-- ── the entry resolved again (`resolveLastAgain`) ──────────────────────────
+
+-- A program as the comparison reads it: each module's id and decls (rendered),
+-- and each module's errors (`Decl` has no `Eq`).
+programView : ResolvedProgram ->
+  (List (String, String), List (String, List String))
+programView r = (
+  map ((mid, decls) => (mid, programToSexp decls)) (resolvedModules r),
+  map ((mid, es) => (mid, map ppResError es)) (resolvedErrorsByModule r),
+)
+
+-- The graph [mods] with [extra] appended to its entry, as `resolveLastAgain`
+-- derives it from the written graph's value, beside a whole resolve of the
+-- appended graph.
+againBesideWhole : ResolveWalk ->
+  List (String, List Decl) ->
+  List Decl ->
+  ((List (String, String), List (String, List String)), (List (String, String), List (String, List String)))
+againBesideWhole walk mods extra =
+  let appended = injectIntoLast extra mods
+  let entryDecls = option [] snd (last appended)
+  (
+    programView (resolveLastAgain walk (resolveGraph walk mods) entryDecls),
+    programView (resolveGraph walk appended),
+  )
+
+-- `a` exports a value, `b` imports it and exports one of its own, and the entry
+-- imports both.
+plainGraph : List (String, List Decl)
+plainGraph = [
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = 1
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+export
+bv : Int
+bv = av
+"""),
+  ),
+  (
+    "e",
+    desugar (parse """import a.{av}
+import b.{bv}
+
+both x y = x
+"""),
+  ),
+]
+
+-- `bit` keeps `secret` private; its test sibling `bit_test` imports it.
+siblingGraph : List (String, List Decl)
+siblingGraph = [
+  (
+    "bit",
+    desugar
+      (parse """secret : Int
+secret = 1
+
+export
+shown : Int
+shown = 2
+"""),
+  ),
+  (
+    "bit_test",
+    desugar (parse """import bit.{secret}
+
+kept = secret
+"""),
+  ),
+]
+
+bitSibling : List SiblingPair
+bitSibling = [SiblingPair { spSibling = "bit_test", spSubject = "bit" }]
+
+test "the entry resolved again is the appended graph resolved whole" =
+  let walk = openWalk [] []
+  let siblingWalk = { walk | rwSibling = bitSibling }
+  let (plainAgain, plainWhole) =
+    againBesideWhole walk plainGraph (desugar (parse "dt0 = both av bv\n"))
+  let (siblingAgain, siblingWhole) =
+    againBesideWhole siblingWalk siblingGraph (desugar (parse "dt0 = secret\n"))
+  let (errAgain, errWhole) =
+    againBesideWhole walk plainGraph (desugar (parse "dt0 = both av nowhere\n"))
+  expectEach [
+    ("a plain graph", expectEqual plainWhole plainAgain),
+    (
+      "a plain graph's appended binding resolves",
+      expectEqual [("a", []), ("b", []), ("e", [])] (snd plainAgain),
+    ),
+    ("an entry that is a test sibling", expectEqual siblingWhole siblingAgain),
+    (
+      "the sibling reads its subject's private name in the appended binding",
+      expectEqual [("bit", []), ("bit_test", [])] (snd siblingAgain),
+    ),
+    ("an appended binding with a resolve error", expectEqual errWhole errAgain),
+    (
+      "the error is the entry's alone",
+      expectEqual
+        [("a", []), ("b", []), ("e", ["unbound variable `nowhere`"])]
+        (snd errAgain),
     ),
   ]

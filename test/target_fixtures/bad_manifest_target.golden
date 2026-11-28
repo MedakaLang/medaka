@@ -1,4 +1,4 @@
 exit=1
 --- stdout
 --- stderr
-error: cannot read `[target]` in <fixtures>/bad_manifest_target/medaka.toml: not valid TOML: expected '=' in: [dependencies
+<fixtures>/bad_manifest_target/medaka.toml:7: the line `[dependencies` is not read (expected '=' in: [dependencies). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.

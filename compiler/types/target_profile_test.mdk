@@ -2,8 +2,7 @@ import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse, expectTrue, fail
 }
 import frontend.ast.{EffParamTy(..)}
-import toml.{parse}
-import support.manifest.{targetProfile}
+import support.manifest.{targetProfile, readManifestText}
 import types.target_profile.{
   TargetProfile,
   backendName,
@@ -163,12 +162,13 @@ test "(b) the flag overrides the manifest, which overrides nothing" = expectAll
   ]
 
 test "(b) the manifest's [target] profile is what the accessor reads" =
-  match parse "[target]\nprofile = \"wasmgc/edge\"\n"
-    Err e => expectEqual "parse" e
-    Ok doc =>
-      expectEqual
-        (Ok (Some "wasmgc/edge"))
-        (nameOf (andThen (targetProfile doc) (selectProfile None)))
+  expectEqual
+    (Ok (Some "wasmgc/edge"))
+    (nameOf
+      (andThen
+        (targetProfile
+          (readManifestText "[target]\nprofile = \"wasmgc/edge\"\n"))
+        (selectProfile None)))
 
 -- The profile `run` checks against, as (name, granted labels).
 runView : Option String -> Result String (String, List String)

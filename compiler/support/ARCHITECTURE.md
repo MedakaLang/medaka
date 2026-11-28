@@ -16,7 +16,7 @@ algorithm, the late-bound hooks seam (A6) and the process-wide counters (A7).
 | `path.mdk` | POSIX path string operations, and `hostText`, the host's error text without its token for a message the CLI prints | `dirOf`, `joinPath`, `hostText` |
 | `ordmap.mdk` | `OrdMap a`, a transparent alias for `Map String a`, with String-keyed helpers | `omEmpty`, `omInsert`, `omLookup` |
 | `scc.mdk` | Tarjan's strongly connected components, used to order top-level groups and effect equalities | `tarjanSCCs` |
-| `manifest.mdk` | Typed accessors for `medaka.toml`'s own schema; not in `stdlib/toml.mdk` on purpose | `packageName`, `packageVersion` |
+| `manifest.mdk` | The one reader of a `medaka.toml` text: its lines (headers, keys, refused lines, each with its line number), read through `stdlib/toml.mdk`; it knows TOML and not the schema, and the `[target]` profile accessor lives here, not in `stdlib/toml.mdk` | `readManifestText`, `readManifestAt`, `targetProfile` |
 | `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot) | `expandLintTarget` |
 | `pinned_paths.mdk` | The one reader of `test/pinned_paths.txt`: whether a target is byte-pinned, and the shared refusal message | `pinnedRefusal`, `parsePinnedList` |
 | `sexp_value.mdk` | S-expression values, one rendering, a fail-closed reader | `renderSExp`, `parseSExp` |
@@ -55,7 +55,7 @@ counting on or off. Counting is on when `MEDAKA_STAGE_COUNTS` is non-empty; the 
 
 ## Where the design lives
 - `ARCHITECTURE.md` A6 and A7; `ARCHITECTURE-PLAYBOOK.md` decision D2 and the G2b row.
-- `[T-STDLIB-IMPORT]` for why `manifest.mdk` imports `toml` while the loader scans `medaka.toml` itself.
+- `[T-STDLIB-IMPORT]` for why `manifest.mdk` reads through `toml` and not a hand-written scanner: the loader and the package graph read the lines it returns, and none splits a manifest itself.
 - Owners: #4201, #4202.
 
 ## Traps

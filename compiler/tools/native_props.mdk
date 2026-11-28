@@ -6,10 +6,10 @@ import support.path.{hostText, joinPath, baseOf, dirOf, canonicalOrSelf}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
   Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
-  qualifiedLocal
+  programIsCore, qualifiedLocal
 }
 import frontend.desugar.{mapExpr}
-import tools.target_parse.{targetDesugared}
+import tools.target_parse.{targetDesugared, targetRaw}
 import driver.build_cmd.{
   ppBuildReport, makeTempDir, ScratchManifestError(..), scratchProbeManifest,
   cleanupTempDir, runBuildNativeRoots, probeBuildPaths, BuildOptions(..),
@@ -162,7 +162,7 @@ propSection nonce _ (NativePropsSettled _) = Section {
   secEntry = [],
 }
 propSection nonce modules (NativePropsToRun env spellings _ jobs) =
-  plannedSection nonce spellings modules env jobs
+  plannedSection nonce PlainTarget spellings modules env jobs
 
 -- One probe run's exit code, stdout and stderr, read back as the plan's rows.
 export
@@ -510,9 +510,12 @@ runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
           (NativeBuildFailure
             "native property runner: could not write the scratch manifest: \{hostText e}")
       Ok _ =>
-        match (writeFile
-          entry
-          (plannedProbeSource nonce target tsrc spellings modules env jobs))
+        let written = do
+          _ <- writeCoreShim tmp nonce target tsrc
+          writeFile
+            entry
+            (plannedProbeSource nonce target tsrc spellings modules env jobs)
+        match written
           Err e =>
             Err
               (NativeBuildFailure
@@ -678,6 +681,7 @@ propProbePrefixes = [
   "NpCore_",
   "NpRuntime_",
   "NpModule_",
+  "np_core_",
   runtimeDependencyPrefix,
 ]
 
@@ -690,7 +694,8 @@ plannedProbeSource : String ->
   List NativePlanOutcome ->
   String
 plannedProbeSource nonce target tsrc spellings modules env jobs =
-  let section = plannedSection nonce spellings modules env jobs
+  let section =
+    plannedSection nonce (probeTarget target tsrc) spellings modules env jobs
   joinNl
     (section.secImports
       ++ [probeTargetSource target tsrc, ""]
@@ -699,18 +704,20 @@ plannedProbeSource nonce target tsrc spellings modules env jobs =
       ++ section.secEntry
       ++ [""])
 
+-- [kind]: whether the probe declares the prelude's shape (`probeTarget`).
 plannedSection : String ->
+  ProbeTarget ->
   ImportSpellings ->
   List PlanModule ->
   PlanEnv ->
   List NativePlanOutcome ->
   Section
-plannedSection nonce spellings modules env jobs =
+plannedSection nonce kind spellings modules env jobs =
   let graph = sharedGraph env jobs
   let prefix = genNodePrefix nonce
   Section {
     secPrefix = noncedPrefix sentinelBase nonce,
-    secImports = plannedImports nonce spellings modules graph,
+    secImports = plannedImports nonce kind spellings modules graph,
     secDecls =
       [
           "\{generatedPrefix nonce}state : Ref Int",
@@ -755,7 +762,7 @@ plannedSection nonce spellings modules env jobs =
           "\{generatedPrefix nonce}join_strings sep (x :: xs) = x ++ sep ++ \{generatedPrefix nonce}join_strings sep xs",
           "",
           "\{generatedPrefix nonce}array_to_list arr = \{generatedPrefix nonce}array_to_list_go arr 0",
-          "\{generatedPrefix nonce}array_to_list_go arr i = if i >= \{runtimeAlias nonce}.arrayLength arr then [] else arr[i] :: \{generatedPrefix nonce}array_to_list_go arr (i + 1)",
+          "\{generatedPrefix nonce}array_to_list_go arr i = if i >= \{runtimeAlias nonce}.arrayLength arr then [] else \{subscript nonce kind "arr" "i"} :: \{generatedPrefix nonce}array_to_list_go arr (i + 1)",
           "",
           "\{generatedPrefix nonce}delete_each [] = []",
           "\{generatedPrefix nonce}delete_each (x :: xs) = xs :: \{coreAlias nonce}.map (ys => x :: ys) (\{generatedPrefix nonce}delete_each xs)",
@@ -781,16 +788,56 @@ coreAlias nonce = "NpCore_\{probeNameNonce nonce}"
 generatedPrefix : String -> String
 generatedPrefix nonce = "__np_\{probeNameNonce nonce}_"
 
+-- The probe splices the target's declarations, so a target declaring the
+-- prelude's shape (`programIsCore`) makes the probe the prelude too.  Resolve
+-- seeds no prelude into the prelude, and the prelude cannot import itself, so
+-- such a probe reaches core through `coreShimModule`, an ordinary module that
+-- re-exports it.
+data ProbeTarget = PlainTarget | PreludeShapedTarget
+
+probeTarget : String -> String -> ProbeTarget
+probeTarget target tsrc =
+  if splicesTarget target && programIsCore (targetRaw tsrc) then
+    PreludeShapedTarget
+  else
+    PlainTarget
+
+-- The module the probe imports core's names from.
+coreSource : String -> ProbeTarget -> String
+coreSource _ PlainTarget = "core"
+coreSource nonce PreludeShapedTarget = coreShimModule nonce
+
+coreShimModule : String -> String
+coreShimModule nonce = "np_core_\{probeNameNonce nonce}"
+
+-- `coreShimModule` beside a prelude-shaped probe in [tmp]; no file otherwise.
+writeCoreShim : String -> String -> String -> String -> <IO> Result String Unit
+writeCoreShim tmp nonce target tsrc = match probeTarget target tsrc
+  PreludeShapedTarget =>
+    writeFile
+      (joinPath tmp "\{coreShimModule nonce}.mdk")
+      "export import core.*\n"
+  PlainTarget => Ok ()
+
+-- `arr[i]` as the probe spells it.  In the prelude desugar spells a subscript
+-- with the bare `index` the program itself declares, so a prelude-shaped
+-- probe names core's through its alias.
+subscript : String -> ProbeTarget -> String -> String -> String
+subscript _ PlainTarget arr i = "\{arr}[\{i}]"
+subscript nonce PreludeShapedTarget arr i =
+  "\{coreAlias nonce}.index \{arr} \{i}"
+
 generatedName : String -> String -> String
 generatedName nonce stem = generatedPrefix nonce ++ stem
 
 plannedImports : String ->
+  ProbeTarget ->
   ImportSpellings ->
   List PlanModule ->
   NativeGraph ->
   List String
-plannedImports nonce spellings modules graph =
-  "import core as \{coreAlias nonce}"
+plannedImports nonce kind spellings modules graph =
+  "import \{coreSource nonce kind} as \{coreAlias nonce}"
     :: "import \{runtimeDependencyName nonce}.runtime as \{runtimeAlias nonce}"
     :: map
       (importLine nonce spellings modules)
@@ -2312,7 +2359,10 @@ plannedMainLines nonce (_ :: rest) i = plannedMainLines nonce rest i
 -- compiled in an ordinary entry where core is already the auto-prelude.
 probeTargetSource : String -> String -> String
 probeTargetSource target src =
-  if baseOf target == "core.mdk" then "" else renameUserMain src
+  if splicesTarget target then renameUserMain src else ""
+
+splicesTarget : String -> Bool
+splicesTarget target = baseOf target /= "core.mdk"
 
 fnName : String -> Int -> String
 fnName nonce i = "\{generatedPrefix nonce}prop_\{intToString i}"
@@ -2326,9 +2376,11 @@ fnLines nonce i ps body = [
   "",
 ]
 
--- The body is desugared, so it reaches the prelude's names through desugar's
--- reserved alias, which source text cannot spell; the probe imports core under
--- its own alias instead.
+-- The body is desugared.  An ordinary target's body reaches the prelude's names
+-- through desugar's reserved alias, which source text cannot spell, so the
+-- probe imports core under its own alias instead.  A prelude-shaped target's
+-- sugar names (`index`, `display`) stay bare and bind to the target's own
+-- declarations, which the probe pastes in.
 probeCoreRef : String -> Expr -> Expr
 probeCoreRef nonce (e@(EVar n)) = match stripPrefix (preludeQualified "") n
   Some bare => EVar (qualifiedLocal (coreAlias nonce) bare)
