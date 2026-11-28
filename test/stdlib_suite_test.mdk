@@ -506,7 +506,7 @@ test "stdlib/core.mdk executed >= 138 assertions" = floorExpectation "core"
 test "stdlib/core_stack_test.mdk executed >= 2 assertions" =
   floorExpectation "core_stack_test"
 
-test "stdlib/core_test.mdk executed >= 29 assertions" =
+test "stdlib/core_test.mdk executed >= 105 assertions" =
   floorExpectation "core_test"
 
 test "stdlib/crypto/hmac.mdk executed >= 12 assertions" =
@@ -570,7 +570,7 @@ test "stdlib/io.mdk executed >= 8 assertions" = floorExpectation "io"
 
 test "stdlib/json.mdk executed >= 66 assertions" = floorExpectation "json"
 
-test "stdlib/json_test.mdk executed >= 27 assertions" =
+test "stdlib/json_test.mdk executed >= 104 assertions" =
   floorExpectation "json_test"
 
 test "stdlib/json_decode.mdk executed >= 1 assertions" =
