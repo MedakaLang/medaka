@@ -87,11 +87,11 @@ runDetails (RunResult _ _ _ _ d) = d
 -- compiles the module under test to a real native binary and runs it (Stage 2,
 -- `compiler/tools/native_doctest.mdk`); `EngWasm` builds the same probe for
 -- `wasmgc/node` and runs it under Node (`compiler/tools/probe_backend.mdk`).
--- A `RunResult` itself doesn't carry
--- which engine produced it — this type exists purely to SELECT the engine at a
--- call site and to name it when reporting, so callers can derive labels/JSON
--- fields from the engine(s) actually run instead of hardcoding a string that
--- would start lying the day a second engine ships.
+-- A `RunResult` itself doesn't carry which engine produced it — this type
+-- exists purely to SELECT the engine at a call site and to name it when
+-- reporting, so callers can derive labels/JSON fields from the engine(s)
+-- actually run instead of hardcoding a string that would start lying the day a
+-- second engine ships.
 public export data Engine = EngInterp | EngNative | EngWasm
 
 export

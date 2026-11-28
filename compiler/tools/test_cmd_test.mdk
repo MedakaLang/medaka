@@ -4,11 +4,11 @@
 
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
-import tools.doctest.{Engine(..), RunResult(..), engineName}
+import tools.doctest.{Engine(..), ExResult(..), RunResult(..), engineName}
 import tools.test_cmd.{
   treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
   besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
-  armResultsFor
+  armResultsFor, noSelectedResult, skipEngineClause
 }
 import tools.native_probe.{NativeArmResults(..)}
 import tools.probe_backend.{ProbeBackend(..)}
@@ -43,6 +43,28 @@ noProps = parse "f : Int -> Int\nf x = x + 1\n\ntest \"t\" = f 1 == 2\n"
 
 withProp : List Decl
 withProp = parse "prop \"p\" (x : Int) = x == x\n"
+
+erroredText : ExResult -> String
+erroredText (Errored text) = text
+erroredText _ = ""
+
+test "a compiled engine's rows name the engine that ran them" = expectAll [
+  expectEqual
+    (erroredText (noSelectedResult "native"))
+    "native test runner returned no selected result",
+  expectEqual
+    (erroredText (noSelectedResult "wasm"))
+    "wasm test runner returned no selected result",
+  expectEqual
+    (skipEngineClause [EngNative])
+    "the native build typechecks it strictly and reports a type error below as a build error",
+  expectEqual
+    (skipEngineClause [EngWasm])
+    "the wasm build typechecks it strictly and reports a type error below as a build error",
+  expectEqual
+    (skipEngineClause [EngInterp, EngWasm])
+    "`medaka test` runs it untyped under `--engines eval`, and the wasm build typechecks it strictly, so a runtime error below may be an uncaught type error",
+]
 
 test "a native-only run with no props leaves the trees unread" =
   expectTrue (treesUnread [EngNative] noProps)

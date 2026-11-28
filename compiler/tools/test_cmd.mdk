@@ -347,15 +347,21 @@ runTest engines runtimeP coreP target roots cases filterOpt
     ePutStrLn
       "error: `core.mdk` must be the one beside `runtime.mdk`, got `\{coreP}`"
     False
-  | otherwise = match enginesReady engines
-    Err m =>
-      ePutStrLn (engineNotReady target m)
+  | otherwise = match prepareTarget engines target
+    Err line =>
+      ePutStrLn line
       False
-    Ok _ => match carryProjectProfile None target
-      Err m =>
-        ePutStrLn ("error: " ++ m)
-        False
-      Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
+    Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
+
+-- What a target needs before anything is built, in the order it is checked:
+-- every selected engine's tools, then the target's project profile.  The first
+-- failure, as the error line to print.
+prepareTarget : List Engine -> String -> <IO> Result String Unit
+prepareTarget engines target = match enginesReady engines
+  Err m => Err (engineNotReady target m)
+  Ok _ => match carryProjectProfile None target
+    Err m => Err ("error: " ++ m)
+    Ok _ => Ok ()
 
 -- Every tool the selected engines need, checked before anything is built: the
 -- first missing one, as the sentence that says how to supply it.
@@ -1111,13 +1117,13 @@ skipEngineClause engines
     "the \{builtName} build typechecks it strictly and reports a type error below as a build error"
   where
     built = compiledBuildName engines
-    builtName = optionOr "native" built
+    builtName = engineName (optionOr EngNative built)
 
 -- The build the notice names: the native one when it runs, else the wasm one.
-compiledBuildName : List Engine -> Option String
+compiledBuildName : List Engine -> Option Engine
 compiledBuildName engines
-  | anyList (e => probeBackendOf e == Some NativeProbe) engines = Some "native"
-  | anyList (e => probeBackendOf e == Some WasmProbe) engines = Some "wasm"
+  | anyList (e => probeBackendOf e == Some NativeProbe) engines = Some EngNative
+  | anyList (e => probeBackendOf e == Some WasmProbe) engines = Some EngWasm
   | otherwise = None
 
 -- Which disjunct of the exemption predicate fired.  Both are reported when both
@@ -2180,7 +2186,7 @@ nativePropPhase engine pair target tsrc userDecls cases filterOpt file index lea
     TestPairErr _ => []
     TestPair runtimeM rawCoreM coreM rawM modsM factsM =>
       propsReportEnginesInProcess
-        (engineLeaf engine leaf)
+        leaf
         [engine]
         runtimeM
         rawCoreM
@@ -2213,26 +2219,6 @@ armResultsFor : Engine -> Option NativeArmResults -> Option NativeArmResults
 armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
   | probeBackendOf engine == Some backend = Some arms
 armResultsFor _ _ = None
-
--- A compiled engine's property leaf with every row it returns named for that
--- engine: the probe runners name their rows `native` whichever backend built
--- the probe.
-engineLeaf : Engine ->
-  NativePropLeaf ->
-  String ->
-  String ->
-  List PlanModule ->
-  List PropRequest ->
-  <IO> List PropResult
-engineLeaf engine leaf target tsrc modules requests =
-  map
-    (propResultForEngine (engineName engine))
-    (leaf target tsrc modules requests)
-
--- The property leaf of a compiled engine running on probes of its own.
-probeLeaf : Engine -> ProbeBackend -> NativePropLeaf
-probeLeaf engine backend =
-  engineLeaf engine (runNativePlannedPropRequests backend)
 
 filterMatchedNothingNotice : String -> <IO> Unit
 filterMatchedNothingNotice target =
@@ -2339,10 +2325,10 @@ runEnginesTagged (e :: rest) trees native target tsrc userDecls examples synthRe
 -- The SINGLE call site that picks an execution engine. `EngInterp` runs
 -- `runChosen` (today's interpreter path, verbatim); `EngNative` compiles the
 -- module to a real native binary via `tools.native_doctest` (Stage 2) and runs
--- that, and `EngWasm` builds the same probe for `wasmgc/node`. Both arms judge through the SAME `buildDetailsFrom` seam (one inside
--- `runChosen`, the other inside `runNativeDoctests` itself) — extraction, synth
--- generation, and judging are never duplicated here, only the execution engine
--- differs.
+-- that, and `EngWasm` builds the same probe for `wasmgc/node`.  All three judge
+-- through the SAME `buildDetailsFrom` seam (one inside `runChosen`, the others
+-- inside `runNativeDoctests` itself) — extraction, synth generation, and
+-- judging are never duplicated here, only the execution engine differs.
 export
 runChosenOn : Engine ->
   DoctestTrees ->
@@ -2353,28 +2339,19 @@ runChosenOn : Engine ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> RunResult
-runChosenOn EngInterp trees _native _target _tsrc _userDecls examples synthResults =
-  runChosen trees examples synthResults
-runChosenOn EngNative _trees native target tsrc userDecls examples synthResults =
-  compiledDoctests
-    EngNative
-    NativeProbe
-    native
-    target
-    tsrc
-    userDecls
-    examples
-    synthResults
-runChosenOn EngWasm _trees native target tsrc userDecls examples synthResults =
-  compiledDoctests
-    EngWasm
-    WasmProbe
-    native
-    target
-    tsrc
-    userDecls
-    examples
-    synthResults
+runChosenOn engine trees native target tsrc userDecls examples synthResults =
+  match probeBackendOf engine
+    None => runChosen trees examples synthResults
+    Some backend =>
+      compiledDoctests
+        engine
+        backend
+        native
+        target
+        tsrc
+        userDecls
+        examples
+        synthResults
 
 -- A compiled engine's doctests: the merged probe's result when that engine
 -- built it, else a doctest probe of its own.
@@ -3123,23 +3100,20 @@ runTestGradedReportParts : List Engine ->
   Bool ->
   <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
 runTestGradedReportParts engines runtimeSrc coreSrc target tsrc userDecls stdlibDir cases filterOpt includeTestDecls =
-  match enginesReady engines
-    Err m =>
-      (Some (TestSetupError (engineNotReady target m)), [], [], [], False)
-    Ok _ => match carryProjectProfile None target
-      Err m => (Some (TestSetupError ("error: " ++ m)), [], [], [], False)
-      Ok _ =>
-        gradedReportUnderProfile
-          engines
-          runtimeSrc
-          coreSrc
-          target
-          tsrc
-          userDecls
-          stdlibDir
-          cases
-          filterOpt
-          includeTestDecls
+  match prepareTarget engines target
+    Err line => (Some (TestSetupError line), [], [], [], False)
+    Ok _ =>
+      gradedReportUnderProfile
+        engines
+        runtimeSrc
+        coreSrc
+        target
+        tsrc
+        userDecls
+        stdlibDir
+        cases
+        filterOpt
+        includeTestDecls
 
 gradedReportUnderProfile : List Engine ->
   String ->
@@ -3633,7 +3607,7 @@ propsReportEngines (engine :: rest) stdlibDir runtimeM rawCoreM coreM rawM modsM
         (propRequestsFor index file "eval" userDecls cases filterOpt)
     Some backend =>
       propsReportEnginesInProcess
-        (probeLeaf engine backend)
+        (runNativePlannedPropRequests backend)
         [engine]
         runtimeM
         rawCoreM
@@ -4387,8 +4361,8 @@ runProtocolHelperEnginesGo leaf (engine :: rest) message rawCoreM coreM rawM mod
       preparedResults (map (preparedPlanError engineText err) requests) ++ next
     Ok (env, prepared) =>
       let rows = rejectPreparedProtocolCustom env engineText message prepared
-      let here = match engine
-        EngInterp => withRootEvalEnv factsM coreM modsM (evalEnv =>
+      let here = match probeBackendOf engine
+        None => withRootEvalEnv factsM coreM modsM (evalEnv =>
           runPreparedPropRequestsResults
             env
             []
@@ -4396,10 +4370,7 @@ runProtocolHelperEnginesGo leaf (engine :: rest) message rawCoreM coreM rawM mod
             (propLineTests tsrc)
             evalEnv
             (coreM ++ flatMap snd modsM))
-        EngNative =>
-          runPreparedNativeRows engineText leaf rows target tsrc modules
-        EngWasm =>
-          runPreparedNativeRows engineText leaf rows target tsrc modules
+        Some _ => runPreparedNativeRows engineText leaf rows target tsrc modules
       here ++ next
 
 runValidatedPropEnginesGo : NativePropLeaf ->
@@ -4454,8 +4425,8 @@ runValidatedPropEnginesGo leaf (engine :: rest) helpers rejected rawCoreM coreM 
           index
     Ok (env, prepared) =>
       let rows = rejectPreparedHelpers env engineText rejected prepared
-      let here = match engine
-        EngInterp => withRootEvalEnv factsM coreM modsM (evalEnv =>
+      let here = match probeBackendOf engine
+        None => withRootEvalEnv factsM coreM modsM (evalEnv =>
           runPreparedPropRequestsResults
             env
             helpers
@@ -4463,10 +4434,7 @@ runValidatedPropEnginesGo leaf (engine :: rest) helpers rejected rawCoreM coreM 
             (propLineTests tsrc)
             evalEnv
             (coreM ++ flatMap snd modsM))
-        EngNative =>
-          runPreparedNativeRows engineText leaf rows target tsrc modules
-        EngWasm =>
-          runPreparedNativeRows engineText leaf rows target tsrc modules
+        Some _ => runPreparedNativeRows engineText leaf rows target tsrc modules
       here
         ++ runValidatedPropEnginesGo
           leaf
@@ -4627,7 +4595,7 @@ nativeProtocolResult engine (PropRequest name seed cases) =
     name
     PropErroredResult
     (Some PropProtocolError)
-    "native property runner returned no selected result"
+    "\{engine} property runner returned no selected result"
     seed
     cases
 
@@ -4635,10 +4603,10 @@ unexpectedNativeProtocolResult : String -> PropResult
 unexpectedNativeProtocolResult engine =
   PropResult
     engine
-    "<native property runner>"
+    "<\{engine} property runner>"
     PropErroredResult
     (Some PropProtocolError)
-    "native property runner returned an unexpected selected result"
+    "\{engine} property runner returned an unexpected selected result"
     0
     0
 
@@ -4843,9 +4811,24 @@ testDeclsReportOn : Engine ->
   String ->
   PinIndex ->
   <IO> List (String, Int, ExResult)
-testDeclsReportOn EngInterp (TestPairErr _) _native _runtimeDecls _target _tsrc _userDecls _filterOpt _file _index =
+testDeclsReportOn engine pair native runtimeDecls target tsrc userDecls filterOpt file index =
+  match probeBackendOf engine
+    None =>
+      interpTestDeclsReport pair runtimeDecls target tsrc userDecls filterOpt
+    Some backend =>
+      compiledTestsReport engine backend native target tsrc filterOpt file index
+
+-- The interpreter's `test "…"` results.
+interpTestDeclsReport : TestPair ->
+  List Decl ->
+  String ->
+  String ->
+  List Decl ->
+  Option String ->
+  <IO> List (String, Int, ExResult)
+interpTestDeclsReport (TestPairErr _) _runtimeDecls _target _tsrc _userDecls _filterOpt =
   []
-testDeclsReportOn EngInterp (TestPair _runtimeM _rawCoreM coreM _rawM modsM factsM) _native runtimeDecls target tsrc userDecls filterOpt _file _index = withRootEvalEnv
+interpTestDeclsReport (TestPair _runtimeM _rawCoreM coreM _rawM modsM factsM) runtimeDecls target tsrc userDecls filterOpt = withRootEvalEnv
   factsM
   coreM
   modsM
@@ -4855,18 +4838,6 @@ testDeclsReportOn EngInterp (TestPair _runtimeM _rawCoreM coreM _rawM modsM fact
       (runtimeDecls ++ coreM ++ flatMap snd modsM)
       evalEnv
       (rootTestsOf filterOpt tsrc modsM userDecls))
-testDeclsReportOn EngNative _pair native _runtimeDecls target tsrc _userDecls filterOpt file index =
-  compiledTestsReport
-    EngNative
-    NativeProbe
-    native
-    target
-    tsrc
-    filterOpt
-    file
-    index
-testDeclsReportOn EngWasm _pair native _runtimeDecls target tsrc _userDecls filterOpt file index =
-  compiledTestsReport EngWasm WasmProbe native target tsrc filterOpt file index
 
 -- A compiled engine's `test "…"` results: the merged probe's when that engine
 -- built it, else the batch probe and one probe per pinned test.
@@ -4881,17 +4852,17 @@ compiledTestsReport : Engine ->
   <IO> List (String, Int, ExResult)
 compiledTestsReport engine backend native target tsrc filterOpt file index =
   let tests = filterTestsByName filterOpt (nativeRawTests tsrc)
-  let pins = engineName engine
+  let engineText = engineName engine
   match armResultsFor engine native
     Some (NativeArmResults _ _ _ ordinary pinned) =>
-      nativeTestsWithPinnedErrors pins index file tests ordinary pinned
+      nativeTestsWithPinnedErrors engineText index file tests ordinary pinned
     None =>
       let (ordinary, pinned) = nativeTestArms engine index file tests
       let ordinaryResults = runNativeTests backend target tsrc ordinary
       let pinnedResults =
         map (t => runNativeTests backend target tsrc [t]) pinned
       nativeTestsWithPinnedErrors
-        pins
+        engineText
         index
         file
         tests
@@ -4955,7 +4926,7 @@ nativeTestsWithPinnedErrors engine index file ((name, line, _) :: rest) ordinary
           ordinary
           pinnedRest
     _ :: pinnedRest =>
-      (name, line, noSelectedResult)
+      (name, line, noSelectedResult engine)
         :: nativeTestsWithPinnedErrors
           engine
           index
@@ -4964,11 +4935,11 @@ nativeTestsWithPinnedErrors engine index file ((name, line, _) :: rest) ordinary
           ordinary
           pinnedRest
     [] =>
-      (name, line, noSelectedResult)
+      (name, line, noSelectedResult engine)
         :: nativeTestsWithPinnedErrors engine index file rest ordinary []
   else match ordinary
     [] =>
-      (name, line, noSelectedResult)
+      (name, line, noSelectedResult engine)
         :: nativeTestsWithPinnedErrors engine index file rest [] pinned
     result :: ordinaryRest =>
       (name, line, result)
@@ -4980,8 +4951,9 @@ nativeTestsWithPinnedErrors engine index file ((name, line, _) :: rest) ordinary
           ordinaryRest
           pinned
 
-noSelectedResult : ExResult
-noSelectedResult = Errored "native test runner returned no selected result"
+noSelectedResult : String -> ExResult
+noSelectedResult engine =
+  Errored "\{engine} test runner returned no selected result"
 
 -- The `--json` twin of the human arm's capability gate: the capability refusal reaches this
 -- surface as one `Errored` per test carrying the same message, so a machine

@@ -1,5 +1,5 @@
 # META
-source_lines=4633
+source_lines=4632
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -3117,11 +3117,10 @@ checkedFacts outputs report = match report.trChecked
 -- Bare `medaka test <file>` runs the native engine alone; `--native` is
 -- sugar for that same `--engines native`, never an addition to the
 -- interpreter. `--engines eval` selects the interpreter, `--engines wasm` the
--- WasmGC backend, and `--engines eval,native` runs both.
--- An unknown `--engines` name is a hard diagnostic
--- naming the valid set — never a silent drop, which would let a typo run
--- nothing and still exit 0 (the exact "didn't run looks like passed" failure
--- this whole arc exists to close).
+-- WasmGC backend, and `--engines eval,native` runs both.  An unknown
+-- `--engines` name is a hard diagnostic naming the valid set — never a silent
+-- drop, which would let a typo run nothing and still exit 0 (the exact "didn't
+-- run looks like passed" failure this whole arc exists to close).
 
 runTestCmd : List String -> <IO> Unit
 runTestCmd argv0 =

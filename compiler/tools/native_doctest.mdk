@@ -56,11 +56,12 @@ import driver.build_cmd.{
   probeBuildOptions,
 }
 import driver.loader.{entrySearchRoots}
-import support.util.{envOr, joinNl, splitNl}
+import support.util.{joinNl, splitNl}
 import tools.probe_backend.{
-  ProbeBackend,
+  ProbeBackend(..),
   buildProbe,
   probeBuiltHow,
+  probeLabel,
   runProbe,
 }
 import tools.probe_transcript.{
@@ -122,9 +123,9 @@ expectedTags i (_ :: rest) ((Ok _) :: srRest) =
 -- top-level or doctest-expression output still can, and reaching here means one
 -- did.  The whole file errors: no chunk in such a transcript is known to belong
 -- to the example whose tag it wears.
-forgedTranscript : String
-forgedTranscript =
-  "native doctest runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which example each value belongs to. No example was judged from it."
+forgedTranscript : ProbeBackend -> String
+forgedTranscript backend =
+  "\{probeLabel backend} doctest runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which example each value belongs to. No example was judged from it."
 
 -- ── skips that must be LOUD ─────────────────────────────────────────────────
 -- The prelude cannot run natively.  It is a whole-file error, so every
@@ -133,12 +134,17 @@ forgedTranscript =
 -- like a pass, which is the one outcome this engine may never produce.
 --
 -- Ledger: `test/NATIVE-DOCTEST-EXCEPTIONS.txt`.
-nativeSkipReason : String -> List Decl -> Option String
-nativeSkipReason target userDecls
+nativeSkipReason : ProbeBackend -> String -> List Decl -> Option String
+nativeSkipReason backend target userDecls
   | dtProgramIsCore userDecls =
     Some
-      "native doctest runner: SKIPPED \{target} — it is the prelude itself, and `medaka build` cannot build stdlib/core.mdk as a program (issue #1334). No example was executed natively."
+      "\{probeLabel backend} doctest runner: SKIPPED \{target} — it is the prelude itself, and `medaka build` cannot build stdlib/core.mdk as a program (issue #1334). No example was executed \{skippedHow backend}."
   | otherwise = None
+
+-- Where the examples would have run, for the skip text.
+skippedHow : ProbeBackend -> String
+skippedHow NativeProbe = "natively"
+skippedHow WasmProbe = "on wasm"
 
 -- The prelude is the unique program declaring BOTH the `Ordering` data type and
 -- the `Foldable` interface (same discriminator as `resolve.mdk`'s and
@@ -188,11 +194,12 @@ nativeRendered : ProbeBackend ->
   List (Result String (List Decl)) ->
   <IO> Result String (List (Result String String))
 nativeRendered backend target tsrc userDecls examples synthResults =
-  match nativeSkipReason target userDecls
+  match nativeSkipReason backend target userDecls
     Some reason => Err reason
     None => match makeTempDir ()
       Err e =>
-        Err "native doctest runner: could not create a scratch directory: \{e}"
+        Err
+          "\{probeLabel backend} doctest runner: could not create a scratch directory: \{e}"
       Ok tmpDir =>
         -- The nonce is drawn HERE, before the probe source is written, so it
         -- reaches `runInTmp` in time to land in the generated code the target's
@@ -222,7 +229,7 @@ nativeRendered backend target tsrc userDecls examples synthResults =
 --   * `medaka build <copy>` WITHOUT the manifest fails with those 7 errors, and
 --     WITH it succeeds — so the manifest is what carries the trust;
 --   * the emit path this module actually uses (`runBuildNativeRoots` → the
---     `medaka_emitter` binary) applies no internal-extern guard at all today,
+--     emitter binary) applies no internal-extern guard at all today,
 --     so the copy would build either way.  The manifest is therefore belt AND
 --     braces: it makes the trust hold by rule, so this engine keeps working if
 --     the guard is ever extended to the emit path.
@@ -261,16 +268,17 @@ runInTmp backend target tsrc examples synthResults tmpDir nonce =
     (runtimeDependencyName nonce))
     Err (TargetPackages fault) => Err fault
     Err (ScratchFailure e) =>
-      Err "native doctest runner: could not create the scratch manifest: \{e}"
+      Err
+        "\{probeLabel backend} doctest runner: could not create the scratch manifest: \{e}"
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err e =>
         Err
-          "native doctest runner: could not write the scratch manifest: \{hostText e}"
+          "\{probeLabel backend} doctest runner: could not write the scratch manifest: \{hostText e}"
       Ok _ =>
         match writeFile entryPath (probeSource nonce tsrc examples synthResults)
           Err e =>
             Err
-              "native doctest runner: could not write the probe source: \{hostText e}"
+              "\{probeLabel backend} doctest runner: could not write the probe source: \{hostText e}"
           Ok _ =>
             buildAndRun
               backend
@@ -293,9 +301,6 @@ buildAndRun : ProbeBackend ->
   <IO> Result String (List (Result String String))
 buildAndRun backend target entryPath outPath tmpDir examples synthResults nonce =
   let paths = probeBuildPaths entryPath outPath
-  let root = paths.bpRoot
-  let medaka = paths.bpMedaka
-  let emitter = envOr "MEDAKA_EMITTER" (joinPath root "medaka_emitter")
   -- The scratch entry's OWN search roots resolve nothing useful (it sits in a
   -- `mktemp -d`), so the target's real roots are passed as extraRoots — the
   -- exact case Stage 0 added that parameter for.  The compiler and stdlib roots are
@@ -310,46 +315,38 @@ buildAndRun backend target entryPath outPath tmpDir examples synthResults nonce 
   match buildProbe backend paths tmpDir options
     Err rep =>
       Err
-        "native doctest runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}"
+        "\{probeLabel backend} doctest runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}"
     -- The report's notes are deliberately dropped on SUCCESS even though
     -- MEDAKA_KEEP_IR=1 can still force this runner to keep IR
     -- (effectiveKeepIr ORs the env var in regardless of the False passed
     -- here) — the probe's own stdout is the doctest transcript, and emitter
     -- chatter spliced into it would be read as test output, so any note must
     -- not surface either way.
-    -- The probe's own spawns (test_process's medakaBin) read MEDAKA and
-    -- MEDAKA_ROOT from its environment, so it gets the same env prefix the test
-    -- and prop probes get; an unset MEDAKA resolves to $MEDAKA_ROOT/medaka, or
-    -- ./medaka when MEDAKA_ROOT is unset too.
-    Ok _ => match (runProbe
-      backend
-      [
-        "MEDAKA_ROOT=" ++ root,
-        "MEDAKA=" ++ medaka,
-        "MEDAKA_EMITTER=" ++ emitter,
-      ]
-      outPath)
+    Ok _ => match runProbe backend paths []
       Err e =>
-        Err "native doctest runner: could not run the compiled probe: \{e}"
+        Err
+          "\{probeLabel backend} doctest runner: could not run the compiled probe: \{e}"
       Ok (code, out, errOut) =>
-        doctestRendered nonce examples synthResults code out errOut
+        doctestRendered backend nonce examples synthResults code out errOut
 
 -- One probe run's exit code, stdout and stderr, read back as one rendered
 -- actual per example, or the whole-file error a forged transcript is.
 export
-doctestRendered : String ->
+doctestRendered : ProbeBackend ->
+  String ->
   List Example ->
   List (Result String (List Decl)) ->
   Int ->
   String ->
   String ->
   Result String (List (Result String String))
-doctestRendered nonce examples synthResults code out errOut =
+doctestRendered backend nonce examples synthResults code out errOut =
   let chunks = chunksOf (noncedPrefix sentinelBase nonce) (splitNl out)
   if tagsInOrder (expectedTags 0 examples synthResults) chunks then
-    Ok (renderAll chunks (abortNote code errOut) 0 examples synthResults)
+    Ok
+      (renderAll chunks (abortNote backend code errOut) 0 examples synthResults)
   else
-    Err forgedTranscript
+    Err (forgedTranscript backend)
 
 -- ── the probe program ───────────────────────────────────────────────────────
 -- target source (verbatim, its own `main` renamed by `renameUserMain`) ++ the
@@ -464,11 +461,11 @@ valueLine nonce i ex =
 -- unjudged is exactly the "didn't run looks like passed" failure this engine
 -- exists to prevent.  A value that WAS fully printed before the abort is still
 -- judged normally — the run is truncated, not invalidated.
-abortNote : Int -> String -> String
-abortNote code errOut =
+abortNote : ProbeBackend -> Int -> String -> String
+abortNote backend code errOut =
   let detail = firstNonEmptyLine (splitNl errOut)
   let suffix = if detail == "" then "" else " — " ++ detail
-  "native doctest run ended (probe exit \{intToString code}) before this example was reported\{suffix}"
+  "\{probeLabel backend} doctest run ended (probe exit \{intToString code}) before this example was reported\{suffix}"
 
 renderAll : List Chunk ->
   String ->

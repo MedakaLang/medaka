@@ -1,5 +1,5 @@
 # META
-source_lines=2401
+source_lines=2457
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -27,7 +27,9 @@ import driver.loader.{
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{envOr, joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}
-import tools.probe_backend.{ProbeBackend, buildProbe, probeBuiltHow, runProbe}
+import tools.probe_backend.{
+  ProbeBackend, buildProbe, probeBuiltHow, probeLabel, runProbe
+}
 import tools.probe_transcript.{
   Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
   mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, renameUserMain,
@@ -83,7 +85,7 @@ runNativePlannedPropRequests backend target tsrc modules requests =
     target
     tsrc
     modules
-    (planNativePropRequests target tsrc modules requests)
+    (planNativePropRequests backend target tsrc modules requests)
 
 -- The planning half of `runNativePlannedPropRequests`: either every requested
 -- result is already decided (no probe is needed), or the planned laws that a
@@ -95,38 +97,49 @@ export data NativePropPlan =
 -- The plan for the file `target`, whose modules' import spellings are read
 -- from disk; the planning itself is `plannedRequests`.
 export
-planNativePropRequests : String ->
+planNativePropRequests : ProbeBackend ->
+  String ->
   String ->
   List PlanModule ->
   List PropRequest ->
   <IO> NativePropPlan
-planNativePropRequests target tsrc modules requests =
-  plannedRequests (probeImportSpellings target modules) tsrc modules requests
+planNativePropRequests backend target tsrc modules requests =
+  plannedRequests
+    backend
+    (probeImportSpellings target modules)
+    tsrc
+    modules
+    requests
 
-plannedRequests : ImportSpellings ->
+plannedRequests : ProbeBackend ->
+  ImportSpellings ->
   String ->
   List PlanModule ->
   List PropRequest ->
   NativePropPlan
-plannedRequests spellings tsrc modules requests =
+plannedRequests backend spellings tsrc modules requests =
   let props = filterProps (desugarProps tsrc)
   match requestIndex requests omEmpty
     Err duplicate =>
-      NativePropsSettled (nativeProtocolErrors duplicate requests)
+      NativePropsSettled (nativeProtocolErrors backend duplicate requests)
     Ok index => match duplicateSelectedPropName props index omEmpty
       Some duplicate =>
         NativePropsSettled
           (nativeProtocolErrors
+            backend
             "duplicate property declaration name \"\{duplicate}\""
             requests)
       None => match buildPlanEnvModules (plannedRoot modules) modules
         Err e =>
           NativePropsSettled
-            (plannedResults (planCapabilities props index (planErrorText e)) [])
+            (plannedResults
+              backend
+              (planCapabilities props index (planErrorText e))
+              [])
         Ok env =>
           let outcomes = plannedOutcomes env spellings modules props index
           match plannedRunnable outcomes
-            [] => NativePropsSettled (plannedResults outcomes [])
+            [] => NativePropsSettled (plannedResults backend outcomes [])
             runnable => NativePropsToRun env spellings outcomes runnable
 
 -- The rows of a plan that needs no probe.
@@ -146,17 +159,23 @@ runNativePropPlan : ProbeBackend ->
 runNativePropPlan _ _ _ _ (NativePropsSettled rows) = rows
 runNativePropPlan backend target tsrc modules (NativePropsToRun env spellings outcomes runnable) =
   plannedRowsFrom
+    backend
     outcomes
     runnable
     (nativeRenderedPlanned backend target tsrc spellings modules env runnable)
 
-plannedRowsFrom : List NativePlanOutcome ->
+plannedRowsFrom : ProbeBackend ->
+  List NativePlanOutcome ->
   List NativePlanOutcome ->
   Result NativeFailure (List PropResult) ->
   List PropResult
-plannedRowsFrom outcomes runnable (Err failure) =
-  plannedResults outcomes (map (nativePlannedFailure failure) runnable)
-plannedRowsFrom outcomes _ (Ok rows) = plannedResults outcomes rows
+plannedRowsFrom backend outcomes runnable (Err failure) =
+  plannedResults
+    backend
+    outcomes
+    (map (nativePlannedFailure backend failure) runnable)
+plannedRowsFrom backend outcomes _ (Ok rows) =
+  plannedResults backend outcomes rows
 
 -- This engine's part of a probe, as `tools/native_probe.mdk` merges it with
 -- the other native arms of the same file: the sentinel prefix, the import
@@ -175,18 +194,20 @@ propSection nonce modules (NativePropsToRun env spellings _ jobs) =
 
 -- One probe run's exit code, stdout and stderr, read back as the plan's rows.
 export
-propResultsFromRun : String ->
+propResultsFromRun : ProbeBackend ->
+  String ->
   NativePropPlan ->
   Int ->
   String ->
   String ->
   List PropResult
-propResultsFromRun _ (NativePropsSettled rows) _ _ _ = rows
-propResultsFromRun nonce (NativePropsToRun _ _ outcomes runnable) code stdout stderr =
+propResultsFromRun _ _ (NativePropsSettled rows) _ _ _ = rows
+propResultsFromRun backend nonce (NativePropsToRun _ _ outcomes runnable) code stdout stderr =
   plannedRowsFrom
+    backend
     outcomes
     runnable
-    (plannedRendered nonce runnable code stdout stderr)
+    (plannedRendered backend nonce runnable code stdout stderr)
 plannedRoot : List PlanModule -> String
 plannedRoot [] = ""
 plannedRoot [PlanModule name _ _] = name
@@ -352,12 +373,15 @@ data NativeFailure =
   | NativeRuntimeFailure String
   | NativeProtocolFailure String
 
-nativePlannedFailure : NativeFailure -> NativePlanOutcome -> PropResult
-nativePlannedFailure failure (NativeRunnable d r _) =
-  nativeFailure failure (d, r)
-nativePlannedFailure failure _ =
+nativePlannedFailure : ProbeBackend ->
+  NativeFailure ->
+  NativePlanOutcome ->
   PropResult
-    "native"
+nativePlannedFailure backend failure (NativeRunnable d r _) =
+  nativeFailure backend failure (d, r)
+nativePlannedFailure backend failure _ =
+  PropResult
+    (probeLabel backend)
     "<invalid prop>"
     PropErroredResult
     (Some (nativeFailureKind failure))
@@ -365,31 +389,40 @@ nativePlannedFailure failure _ =
     0
     0
 
-plannedResults : List NativePlanOutcome -> List PropResult -> List PropResult
-plannedResults [] _ = []
-plannedResults ((NativeCapability d r message) :: rest) rows =
+plannedResults : ProbeBackend ->
+  List NativePlanOutcome ->
+  List PropResult ->
+  List PropResult
+-- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+plannedResults _ [] _ = []
+plannedResults backend ((NativeCapability d r message) :: rest) rows =
   PropResult
-      "native"
+      (probeLabel backend)
       (propName d)
       PropErroredResult
       (Some PropCapabilityError)
       message
       (propRequestSeed r)
       (propRequestCases r)
-    :: plannedResults rest rows
-plannedResults ((NativeRunnable d r _) :: rest) rows =
-  nativeRowFor (propName d) r rows :: plannedResults rest rows
+    :: plannedResults backend rest rows
+plannedResults backend ((NativeRunnable d r _) :: rest) rows =
+  nativeRowFor backend (propName d) r rows :: plannedResults backend rest rows
 
-nativeRowFor : String -> PropRequest -> List PropResult -> PropResult
-nativeRowFor name r xs0 = go xs0
+nativeRowFor : ProbeBackend ->
+  String ->
+  PropRequest ->
+  List PropResult ->
+  PropResult
+nativeRowFor backend name r xs0 = go xs0
   where
     go [] =
       PropResult
-        "native"
+        (probeLabel backend)
         (propRequestName r)
         PropErroredResult
         (Some PropRuntimeError)
-        "native property runner: the compiled probe omitted this property result"
+        "\{probeLabel backend} property runner: the compiled probe omitted this property result"
         (propRequestSeed r)
         (propRequestCases r)
     go ((row@(PropResult _ rowName _ _ _ _ _)) :: rest) =
@@ -424,18 +457,21 @@ duplicateSelectedPropName ((DProp _ name _ _) :: rest) requests seen =
 duplicateSelectedPropName (_ :: rest) requests seen =
   duplicateSelectedPropName rest requests seen
 
-nativeProtocolErrors : String -> List PropRequest -> List PropResult
-nativeProtocolErrors duplicate requests =
-  map (nativeProtocolError duplicate) requests
+nativeProtocolErrors : ProbeBackend ->
+  String ->
+  List PropRequest ->
+  List PropResult
+nativeProtocolErrors backend duplicate requests =
+  map (nativeProtocolError backend duplicate) requests
 
-nativeProtocolError : String -> PropRequest -> PropResult
-nativeProtocolError duplicate r =
+nativeProtocolError : ProbeBackend -> String -> PropRequest -> PropResult
+nativeProtocolError backend duplicate r =
   PropResult
-    "native"
+    (probeLabel backend)
     (propRequestName r)
     PropErroredResult
     (Some PropProtocolError)
-    "native property runner: \{duplicate}"
+    "\{probeLabel backend} property runner: \{duplicate}"
     (propRequestSeed r)
     (propRequestCases r)
 
@@ -452,19 +488,22 @@ nativeFailureText (NativeBuildFailure text) = text
 nativeFailureText (NativeRuntimeFailure text) = text
 nativeFailureText (NativeProtocolFailure text) = text
 
-nativeFailure : NativeFailure -> (Decl, PropRequest) -> PropResult
-nativeFailure failure (DProp _ name _ _, r) =
+nativeFailure : ProbeBackend ->
+  NativeFailure ->
+  (Decl, PropRequest) ->
   PropResult
-    "native"
+nativeFailure backend failure (DProp _ name _ _, r) =
+  PropResult
+    (probeLabel backend)
     name
     PropErroredResult
     (Some (nativeFailureKind failure))
     (nativeFailureText failure)
     (propRequestSeed r)
     (propRequestCases r)
-nativeFailure failure (_, r) =
+nativeFailure backend failure (_, r) =
   PropResult
-    "native"
+    (probeLabel backend)
     "<invalid prop>"
     PropErroredResult
     (Some (nativeFailureKind failure))
@@ -485,7 +524,7 @@ nativeRenderedPlanned backend target tsrc spellings modules env jobs =
     Err e =>
       Err
         (NativeRuntimeFailure
-          "native property runner: could not create a scratch directory: \{e}")
+          "\{probeLabel backend} property runner: could not create a scratch directory: \{e}")
     Ok tmp =>
       let nonce = freshProbeNonce (mintNonce ()) propProbePrefixes tsrc
       let rendered =
@@ -514,12 +553,12 @@ runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce =
     Err (ScratchFailure e) =>
       Err
         (NativeBuildFailure
-          "native property runner: could not create the scratch manifest: \{e}")
+          "\{probeLabel backend} property runner: could not create the scratch manifest: \{e}")
     Ok manifest => match writeFile (joinPath tmp "medaka.toml") manifest
       Err e =>
         Err
           (NativeBuildFailure
-            "native property runner: could not write the scratch manifest: \{hostText e}")
+            "\{probeLabel backend} property runner: could not write the scratch manifest: \{hostText e}")
       Ok _ =>
         let written = do
           _ <- writeCoreShim tmp nonce target tsrc
@@ -530,7 +569,7 @@ runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce =
           Err e =>
             Err
               (NativeBuildFailure
-                "native property runner: could not write the probe source: \{hostText e}")
+                "\{probeLabel backend} property runner: could not write the probe source: \{hostText e}")
           Ok _ => buildAndRunPlanned backend target entry out tmp jobs nonce
 
 buildAndRunPlanned : ProbeBackend ->
@@ -543,9 +582,6 @@ buildAndRunPlanned : ProbeBackend ->
   <IO> Result NativeFailure (List PropResult)
 buildAndRunPlanned backend target entry out tmp jobs nonce =
   let paths = probeBuildPaths entry out
-  let root = paths.bpRoot
-  let medaka = paths.bpMedaka
-  let emitter = envOr "MEDAKA_EMITTER" (joinPath root "medaka_emitter")
   let options = { probeBuildOptions |
     boExtraRoots = entrySearchRoots (dirOf target),
     boRealTarget = Some target,
@@ -554,36 +590,31 @@ buildAndRunPlanned backend target entry out tmp jobs nonce =
     Err rep =>
       Err
         (NativeBuildFailure
-          "native property runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}")
-    Ok _ => match (runProbe
-      backend
-      [
-        "MEDAKA_ROOT=" ++ root,
-        "MEDAKA=" ++ medaka,
-        "MEDAKA_EMITTER=" ++ emitter,
-      ]
-      out)
+          "\{probeLabel backend} property runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}")
+    Ok _ => match runProbe backend paths []
       Err e =>
         Err
           (NativeRuntimeFailure
-            "native property runner: could not run the compiled probe: \{e}")
-      Ok (code, stdout, stderr) => plannedRendered nonce jobs code stdout stderr
+            "\{probeLabel backend} property runner: could not run the compiled probe: \{e}")
+      Ok (code, stdout, stderr) =>
+        plannedRendered backend nonce jobs code stdout stderr
 
-plannedRendered : String ->
+plannedRendered : ProbeBackend ->
+  String ->
   List NativePlanOutcome ->
   Int ->
   String ->
   String ->
   Result NativeFailure (List PropResult)
-plannedRendered nonce jobs code stdout stderr =
+plannedRendered backend nonce jobs code stdout stderr =
   let props = plannedDeclRequests jobs
   let chunks = chunksOf (noncedPrefix sentinelBase nonce) (splitNl stdout)
   if tagsInOrder (expectedTags 0 props) chunks then
-    Ok (renderAll chunks (abortNote code stderr) 0 props)
+    Ok (renderAll backend chunks (abortNote backend code stderr) 0 props)
   else
     Err
       (NativeProtocolFailure
-        "native property runner: the probe printed a forged or malformed transcript; no property result was trusted")
+        "\{probeLabel backend} property runner: the probe printed a forged or malformed transcript; no property result was trusted")
 
 plannedDeclRequests : List NativePlanOutcome -> List (Decl, PropRequest)
 plannedDeclRequests [] = []
@@ -594,10 +625,10 @@ plannedDeclRequests (_ :: rest) = plannedDeclRequests rest
 scratchEntryName : String -> String
 scratchEntryName target = "prop_" ++ baseOf target
 
-abortNote : Int -> String -> String
-abortNote code stderr =
+abortNote : ProbeBackend -> Int -> String -> String
+abortNote backend code stderr =
   let first = firstNonEmptyLine (splitNl stderr)
-  "native property run ended (probe exit \{intToString code})\{if first == "" then "" else " — " ++ first}"
+  "\{probeLabel backend} property run ended (probe exit \{intToString code})\{if first == "" then "" else " — " ++ first}"
 
 data TranscriptField =
   | FieldMissing
@@ -613,13 +644,14 @@ transcriptField tag chunks = match omLookup tag chunks
     Some text => FieldDecoded text
     None => FieldMalformed
 
-renderAll : List Chunk ->
+renderAll : ProbeBackend ->
+  List Chunk ->
   String ->
   Int ->
   List (Decl, PropRequest) ->
   List PropResult
-renderAll chunks note i requests =
-  renderIndexed (indexNativeChunks chunks omEmpty) note i requests
+renderAll backend chunks note i requests =
+  renderIndexed backend (indexNativeChunks chunks omEmpty) note i requests
 
 indexNativeChunks : List Chunk -> OrdMap Chunk -> OrdMap Chunk
 indexNativeChunks [] index = index
@@ -627,24 +659,26 @@ indexNativeChunks ((chunk@(Chunk tag _ _)) :: rest) index =
   let next = if omHasKey tag index then index else omInsert tag chunk index
   indexNativeChunks rest next
 
-renderIndexed : OrdMap Chunk ->
+renderIndexed : ProbeBackend ->
+  OrdMap Chunk ->
   String ->
   Int ->
   List (Decl, PropRequest) ->
   List PropResult
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-renderIndexed _ _ _ [] = []
-renderIndexed chunks note i ((_, request) :: rest) =
-  classifyNativeFields chunks note request i
-    :: renderIndexed chunks note (i + 1) rest
+renderIndexed _ _ _ _ [] = []
+renderIndexed backend chunks note i ((_, request) :: rest) =
+  classifyNativeFields backend chunks note request i
+    :: renderIndexed backend chunks note (i + 1) rest
 
-classifyNativeFields : OrdMap Chunk ->
+classifyNativeFields : ProbeBackend ->
+  OrdMap Chunk ->
   String ->
   PropRequest ->
   Int ->
   PropResult
-classifyNativeFields chunks note request i =
+classifyNativeFields backend chunks note request i =
   let name = propRequestName request
   let seed = propRequestSeed request
   let cases = propRequestCases request
@@ -654,21 +688,43 @@ classifyNativeFields chunks note request i =
     transcriptField (detailTag i) chunks,
   )
     (FieldMalformed, _, _) =>
-      nativeProtocolError "malformed replay seed in native transcript" request
+      nativeProtocolError
+        backend
+        "malformed replay seed in \{probeLabel backend} transcript"
+        request
     (_, FieldMalformed, _) =>
-      nativeProtocolError "malformed result value in native transcript" request
+      nativeProtocolError
+        backend
+        "malformed result value in \{probeLabel backend} transcript"
+        request
     (_, _, FieldMalformed) =>
-      nativeProtocolError "malformed detail in native transcript" request
+      nativeProtocolError
+        backend
+        "malformed detail in \{probeLabel backend} transcript"
+        request
     (FieldDecoded seedText, _, _) if toInt seedText /= Some seed =>
-      nativeProtocolError "invalid replay seed in native transcript" request
+      nativeProtocolError
+        backend
+        "invalid replay seed in \{probeLabel backend} transcript"
+        request
     (_, FieldDecoded boolText, _) if boolText /= "True"
       && boolText /= "False" =>
-      nativeProtocolError "invalid result value in native transcript" request
+      nativeProtocolError
+        backend
+        "invalid result value in \{probeLabel backend} transcript"
+        request
     (FieldDecoded _, FieldDecoded "True", FieldDecoded detail) =>
-      PropResult "native" name PropPassedResult None detail seed cases
+      PropResult
+        (probeLabel backend)
+        name
+        PropPassedResult
+        None
+        detail
+        seed
+        cases
     (FieldDecoded _, FieldDecoded "False", FieldDecoded detail) =>
       PropResult
-        "native"
+        (probeLabel backend)
         name
         PropFailedResult
         (Some PropLawFalse)
@@ -677,7 +733,7 @@ classifyNativeFields chunks note request i =
         cases
     _ =>
       PropResult
-        "native"
+        (probeLabel backend)
         name
         PropErroredResult
         (Some PropRuntimeError)
@@ -2414,7 +2470,7 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuiltHow" false) (mem "runProbe" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuiltHow" false) (mem "probeLabel" false) (mem "runProbe" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToLexableString" false) (mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "builtinOrigin" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
@@ -2431,27 +2487,27 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "expectedTags" (PWild (PList)) (EListLit (EVar "endTag")))
 (DFunDef false "expectedTags" ((PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "++" (EListLit (EApp (EVar "startTag") (EVar "i")) (EApp (EVar "seedTag") (EVar "i")) (EApp (EVar "boolTag") (EVar "i")) (EApp (EVar "detailTag") (EVar "i"))) (EApp (EApp (EVar "expectedTags") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig true "runNativePlannedPropRequests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "runNativePlannedPropRequests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))))
+(DFunDef false "runNativePlannedPropRequests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))))
 (DData Abstract "NativePropPlan" () ((variant "NativePropsSettled" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")))) (variant "NativePropsToRun" (ConPos (TyCon "PlanEnv") (TyCon "ImportSpellings") (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyApp (TyCon "List") (TyCon "NativePlanOutcome"))))) ())
-(DTypeSig true "planNativePropRequests" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "NativePropPlan")))))))
-(DFunDef false "planNativePropRequests" ((PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "plannedRequests") (EApp (EApp (EVar "probeImportSpellings") (EVar "target")) (EVar "modules"))) (EVar "tsrc")) (EVar "modules")) (EVar "requests")))
-(DTypeSig false "plannedRequests" (TyFun (TyCon "ImportSpellings") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyCon "NativePropPlan"))))))
-(DFunDef false "plannedRequests" ((PVar "spellings") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "filterProps") (EApp (EVar "desugarProps") (EVar "tsrc")))) (DoExpr (EMatch (EApp (EApp (EVar "requestIndex") (EVar "requests")) (EVar "omEmpty")) (arm (PCon "Err" (PVar "duplicate")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EVar "nativeProtocolErrors") (EVar "duplicate")) (EVar "requests")))) (arm (PCon "Ok" (PVar "index")) () (EMatch (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "props")) (EVar "index")) (EVar "omEmpty")) (arm (PCon "Some" (PVar "duplicate")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EVar "nativeProtocolErrors") (EBinOp "++" (EBinOp "++" (ELit (LString "duplicate property declaration name \"")) (EApp (EVar "$core.display") (EVar "duplicate"))) (ELit (LString "\"")))) (EVar "requests")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "buildPlanEnvModules") (EApp (EVar "plannedRoot") (EVar "modules"))) (EVar "modules")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EVar "plannedResults") (EApp (EApp (EApp (EVar "planCapabilities") (EVar "props")) (EVar "index")) (EApp (EVar "planErrorText") (EVar "e")))) (EListLit)))) (arm (PCon "Ok" (PVar "env")) () (EBlock (DoLet false false (PVar "outcomes") (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "props")) (EVar "index"))) (DoExpr (EMatch (EApp (EVar "plannedRunnable") (EVar "outcomes")) (arm (PList) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EListLit)))) (arm (PVar "runnable") () (EApp (EApp (EApp (EApp (EVar "NativePropsToRun") (EVar "env")) (EVar "spellings")) (EVar "outcomes")) (EVar "runnable")))))))))))))))
+(DTypeSig true "planNativePropRequests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "NativePropPlan"))))))))
+(DFunDef false "planNativePropRequests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "plannedRequests") (EVar "backend")) (EApp (EApp (EVar "probeImportSpellings") (EVar "target")) (EVar "modules"))) (EVar "tsrc")) (EVar "modules")) (EVar "requests")))
+(DTypeSig false "plannedRequests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "ImportSpellings") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyCon "NativePropPlan")))))))
+(DFunDef false "plannedRequests" ((PVar "backend") (PVar "spellings") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "filterProps") (EApp (EVar "desugarProps") (EVar "tsrc")))) (DoExpr (EMatch (EApp (EApp (EVar "requestIndex") (EVar "requests")) (EVar "omEmpty")) (arm (PCon "Err" (PVar "duplicate")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EApp (EVar "nativeProtocolErrors") (EVar "backend")) (EVar "duplicate")) (EVar "requests")))) (arm (PCon "Ok" (PVar "index")) () (EMatch (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "props")) (EVar "index")) (EVar "omEmpty")) (arm (PCon "Some" (PVar "duplicate")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EApp (EVar "nativeProtocolErrors") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "duplicate property declaration name \"")) (EApp (EVar "$core.display") (EVar "duplicate"))) (ELit (LString "\"")))) (EVar "requests")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "buildPlanEnvModules") (EApp (EVar "plannedRoot") (EVar "modules"))) (EVar "modules")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EApp (EApp (EApp (EVar "planCapabilities") (EVar "props")) (EVar "index")) (EApp (EVar "planErrorText") (EVar "e")))) (EListLit)))) (arm (PCon "Ok" (PVar "env")) () (EBlock (DoLet false false (PVar "outcomes") (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "props")) (EVar "index"))) (DoExpr (EMatch (EApp (EVar "plannedRunnable") (EVar "outcomes")) (arm (PList) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "outcomes")) (EListLit)))) (arm (PVar "runnable") () (EApp (EApp (EApp (EApp (EVar "NativePropsToRun") (EVar "env")) (EVar "spellings")) (EVar "outcomes")) (EVar "runnable")))))))))))))))
 (DTypeSig true "nativePropsSettled" (TyFun (TyCon "NativePropPlan") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropResult")))))
 (DFunDef false "nativePropsSettled" ((PCon "NativePropsSettled" (PVar "rows"))) (EApp (EVar "Some") (EVar "rows")))
 (DFunDef false "nativePropsSettled" ((PCon "NativePropsToRun" PWild PWild PWild PWild)) (EVar "None"))
 (DTypeSig true "runNativePropPlan" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativePropPlan") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "runNativePropPlan" (PWild PWild PWild PWild (PCon "NativePropsSettled" (PVar "rows"))) (EVar "rows"))
-(DFunDef false "runNativePropPlan" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") (PVar "outcomes") (PVar "runnable"))) (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRenderedPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "runnable"))))
-(DTypeSig false "plannedRowsFrom" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))
-(DFunDef false "plannedRowsFrom" ((PVar "outcomes") (PVar "runnable") (PCon "Err" (PVar "failure"))) (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EApp (EApp (EVar "map") (EApp (EVar "nativePlannedFailure") (EVar "failure"))) (EVar "runnable"))))
-(DFunDef false "plannedRowsFrom" ((PVar "outcomes") PWild (PCon "Ok" (PVar "rows"))) (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EVar "rows")))
+(DFunDef false "runNativePropPlan" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") (PVar "outcomes") (PVar "runnable"))) (EApp (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "backend")) (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRenderedPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "runnable"))))
+(DTypeSig false "plannedRowsFrom" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))) (TyApp (TyCon "List") (TyCon "PropResult")))))))
+(DFunDef false "plannedRowsFrom" ((PVar "backend") (PVar "outcomes") (PVar "runnable") (PCon "Err" (PVar "failure"))) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "outcomes")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "nativePlannedFailure") (EVar "backend")) (EVar "failure"))) (EVar "runnable"))))
+(DFunDef false "plannedRowsFrom" ((PVar "backend") (PVar "outcomes") PWild (PCon "Ok" (PVar "rows"))) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "outcomes")) (EVar "rows")))
 (DTypeSig true "propSection" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativePropPlan") (TyCon "Section")))))
 (DFunDef false "propSection" ((PVar "nonce") PWild (PCon "NativePropsSettled" PWild)) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit)) (fa "secDecls" (EListLit)) (fa "secEntry" (EListLit)))))
 (DFunDef false "propSection" ((PVar "nonce") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") PWild (PVar "jobs"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedSection") (EVar "nonce")) (EVar "PlainTarget")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))
-(DTypeSig true "propResultsFromRun" (TyFun (TyCon "String") (TyFun (TyCon "NativePropPlan") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DFunDef false "propResultsFromRun" (PWild (PCon "NativePropsSettled" (PVar "rows")) PWild PWild PWild) (EVar "rows"))
-(DFunDef false "propResultsFromRun" ((PVar "nonce") (PCon "NativePropsToRun" PWild PWild (PVar "outcomes") (PVar "runnable")) (PVar "code") (PVar "stdout") (PVar "stderr")) (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "nonce")) (EVar "runnable")) (EVar "code")) (EVar "stdout")) (EVar "stderr"))))
+(DTypeSig true "propResultsFromRun" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "NativePropPlan") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "PropResult")))))))))
+(DFunDef false "propResultsFromRun" (PWild PWild (PCon "NativePropsSettled" (PVar "rows")) PWild PWild PWild) (EVar "rows"))
+(DFunDef false "propResultsFromRun" ((PVar "backend") (PVar "nonce") (PCon "NativePropsToRun" PWild PWild (PVar "outcomes") (PVar "runnable")) (PVar "code") (PVar "stdout") (PVar "stderr")) (EApp (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "backend")) (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "backend")) (EVar "nonce")) (EVar "runnable")) (EVar "code")) (EVar "stdout")) (EVar "stderr"))))
 (DTypeSig false "plannedRoot" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyCon "String")))
 (DFunDef false "plannedRoot" ((PList)) (ELit (LString "")))
 (DFunDef false "plannedRoot" ((PList (PCon "PlanModule" (PVar "name") PWild PWild))) (EVar "name"))
@@ -2494,15 +2550,15 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "plannedRunnable" ((PCons (PAs "x" (PCon "NativeRunnable" PWild PWild PWild)) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "plannedRunnable") (EVar "rest"))))
 (DFunDef false "plannedRunnable" ((PCons PWild (PVar "rest"))) (EApp (EVar "plannedRunnable") (EVar "rest")))
 (DData Private "NativeFailure" () ((variant "NativeBuildFailure" (ConPos (TyCon "String"))) (variant "NativeRuntimeFailure" (ConPos (TyCon "String"))) (variant "NativeProtocolFailure" (ConPos (TyCon "String")))) ())
-(DTypeSig false "nativePlannedFailure" (TyFun (TyCon "NativeFailure") (TyFun (TyCon "NativePlanOutcome") (TyCon "PropResult"))))
-(DFunDef false "nativePlannedFailure" ((PVar "failure") (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild)) (EApp (EApp (EVar "nativeFailure") (EVar "failure")) (ETuple (EVar "d") (EVar "r"))))
-(DFunDef false "nativePlannedFailure" ((PVar "failure") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (ELit (LInt 0))) (ELit (LInt 0))))
-(DTypeSig false "plannedResults" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "PropResult")))))
-(DFunDef false "plannedResults" ((PList) PWild) (EListLit))
-(DFunDef false "plannedResults" ((PCons (PCon "NativeCapability" (PVar "d") (PVar "r") (PVar "message")) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EApp (EVar "propName") (EVar "d"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EVar "message")) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))) (EApp (EApp (EVar "plannedResults") (EVar "rest")) (EVar "rows"))))
-(DFunDef false "plannedResults" ((PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EVar "nativeRowFor") (EApp (EVar "propName") (EVar "d"))) (EVar "r")) (EVar "rows")) (EApp (EApp (EVar "plannedResults") (EVar "rest")) (EVar "rows"))))
-(DTypeSig false "nativeRowFor" (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyCon "PropResult")))))
-(DFunDef false "nativeRowFor" ((PVar "name") (PVar "r") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (ELit (LString "native property runner: the compiled probe omitted this property result"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r")))) (clause ((PCons (PAs "row" (PCon "PropResult" PWild (PVar "rowName") PWild PWild PWild PWild PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "rowName")) (EVar "row") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "nativePlannedFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "NativeFailure") (TyFun (TyCon "NativePlanOutcome") (TyCon "PropResult")))))
+(DFunDef false "nativePlannedFailure" ((PVar "backend") (PVar "failure") (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild)) (EApp (EApp (EApp (EVar "nativeFailure") (EVar "backend")) (EVar "failure")) (ETuple (EVar "d") (EVar "r"))))
+(DFunDef false "nativePlannedFailure" ((PVar "backend") (PVar "failure") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (ELit (LInt 0))) (ELit (LInt 0))))
+(DTypeSig false "plannedResults" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "PropResult"))))))
+(DFunDef false "plannedResults" (PWild (PList) PWild) (EListLit))
+(DFunDef false "plannedResults" ((PVar "backend") (PCons (PCon "NativeCapability" (PVar "d") (PVar "r") (PVar "message")) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propName") (EVar "d"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EVar "message")) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "rest")) (EVar "rows"))))
+(DFunDef false "plannedResults" ((PVar "backend") (PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "nativeRowFor") (EVar "backend")) (EApp (EVar "propName") (EVar "d"))) (EVar "r")) (EVar "rows")) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "rest")) (EVar "rows"))))
+(DTypeSig false "nativeRowFor" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyCon "PropResult"))))))
+(DFunDef false "nativeRowFor" ((PVar "backend") (PVar "name") (PVar "r") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: the compiled probe omitted this property result")))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r")))) (clause ((PCons (PAs "row" (PCon "PropResult" PWild (PVar "rowName") PWild PWild PWild PWild PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "rowName")) (EVar "row") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "requestIndex" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "PropRequest"))))))
 (DFunDef false "requestIndex" ((PList) (PVar "index")) (EApp (EVar "Ok") (EVar "index")))
 (DFunDef false "requestIndex" ((PCons (PVar "r") (PVar "rest")) (PVar "index")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "propRequestName") (EVar "r"))) (DoExpr (EIf (EBinOp "<=" (EApp (EVar "propRequestCases") (EVar "r")) (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\" has a non-positive case budget")))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "index")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "duplicate property request name \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\"")))) (EApp (EApp (EVar "requestIndex") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "r")) (EVar "index"))))))))
@@ -2510,10 +2566,10 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "duplicateSelectedPropName" ((PList) PWild PWild) (EVar "None"))
 (DFunDef false "duplicateSelectedPropName" ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest")) (PVar "requests") (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "requests")) (EApp (EVar "Some") (EVar "name")) (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "rest")) (EVar "requests")) (EVar "seen"))) (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "rest")) (EVar "requests")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen")))))
 (DFunDef false "duplicateSelectedPropName" ((PCons PWild (PVar "rest")) (PVar "requests") (PVar "seen")) (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "rest")) (EVar "requests")) (EVar "seen")))
-(DTypeSig false "nativeProtocolErrors" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "PropResult")))))
-(DFunDef false "nativeProtocolErrors" ((PVar "duplicate") (PVar "requests")) (EApp (EApp (EVar "map") (EApp (EVar "nativeProtocolError") (EVar "duplicate"))) (EVar "requests")))
-(DTypeSig false "nativeProtocolError" (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyCon "PropResult"))))
-(DFunDef false "nativeProtocolError" ((PVar "duplicate") (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: ")) (EApp (EVar "$core.display") (EVar "duplicate"))) (ELit (LString "")))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
+(DTypeSig false "nativeProtocolErrors" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "PropResult"))))))
+(DFunDef false "nativeProtocolErrors" ((PVar "backend") (PVar "duplicate") (PVar "requests")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EVar "duplicate"))) (EVar "requests")))
+(DTypeSig false "nativeProtocolError" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyCon "PropResult")))))
+(DFunDef false "nativeProtocolError" ((PVar "backend") (PVar "duplicate") (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: "))) (EApp (EVar "$core.display") (EVar "duplicate"))) (ELit (LString "")))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
 (DTypeSig false "desugarProps" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugarProps" ((PVar "src")) (EApp (EVar "targetDesugared") (EVar "src")))
 (DTypeSig false "nativeFailureKind" (TyFun (TyCon "NativeFailure") (TyCon "PropFailureKind")))
@@ -2524,38 +2580,38 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "nativeFailureText" ((PCon "NativeBuildFailure" (PVar "text"))) (EVar "text"))
 (DFunDef false "nativeFailureText" ((PCon "NativeRuntimeFailure" (PVar "text"))) (EVar "text"))
 (DFunDef false "nativeFailureText" ((PCon "NativeProtocolFailure" (PVar "text"))) (EVar "text"))
-(DTypeSig false "nativeFailure" (TyFun (TyCon "NativeFailure") (TyFun (TyTuple (TyCon "Decl") (TyCon "PropRequest")) (TyCon "PropResult"))))
-(DFunDef false "nativeFailure" ((PVar "failure") (PTuple (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
-(DFunDef false "nativeFailure" ((PVar "failure") (PTuple PWild (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
+(DTypeSig false "nativeFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "NativeFailure") (TyFun (TyTuple (TyCon "Decl") (TyCon "PropRequest")) (TyCon "PropResult")))))
+(DFunDef false "nativeFailure" ((PVar "backend") (PVar "failure") (PTuple (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
+(DFunDef false "nativeFailure" ((PVar "backend") (PVar "failure") (PTuple PWild (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
 (DTypeSig false "nativeRenderedPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))
-(DFunDef false "nativeRenderedPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "tmp")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "propProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmpPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")) (EVar "tmp")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmp"))) (DoExpr (EVar "rendered"))))))
+(DFunDef false "nativeRenderedPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not create a scratch directory: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "tmp")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "propProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmpPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")) (EVar "tmp")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmp"))) (DoExpr (EVar "rendered"))))))
 (DTypeSig false "runInTmpPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))
-(DFunDef false "runInTmpPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs") (PVar "tmp") (PVar "nonce")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (EApp (EVar "scratchEntryName") (EVar "target")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "prop_probe")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_props"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EVar "fault")))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create the scratch manifest: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the scratch manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "writeCoreShim") (EVar "tmp")) (EVar "nonce")) (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedProbeSource") (EVar "nonce")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the probe source: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunPlanned") (EVar "backend")) (EVar "target")) (EVar "entry")) (EVar "out")) (EVar "tmp")) (EVar "jobs")) (EVar "nonce")))))))))))))
+(DFunDef false "runInTmpPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs") (PVar "tmp") (PVar "nonce")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (EApp (EVar "scratchEntryName") (EVar "target")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "prop_probe")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_props"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EVar "fault")))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not create the scratch manifest: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not write the scratch manifest: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "writeCoreShim") (EVar "tmp")) (EVar "nonce")) (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedProbeSource") (EVar "nonce")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not write the probe source: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunPlanned") (EVar "backend")) (EVar "target")) (EVar "entry")) (EVar "out")) (EVar "tmp")) (EVar "jobs")) (EVar "nonce")))))))))))))
 (DTypeSig false "buildAndRunPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))
-(DFunDef false "buildAndRunPlanned" ((PVar "backend") (PVar "target") (PVar "entry") (PVar "out") (PVar "tmp") (PVar "jobs") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entry")) (EVar "out"))) (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "medaka") (EFieldAccess (EVar "paths") "bpMedaka")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_emitter"))))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target")))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmp")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppBuildReport") (EVar "rep")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EListLit (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EVar "root")) (EBinOp "++" (ELit (LString "MEDAKA=")) (EVar "medaka")) (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EVar "emitter")))) (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not run the compiled probe: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "stderr"))) () (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "nonce")) (EVar "jobs")) (EVar "code")) (EVar "stdout")) (EVar "stderr")))))))))
-(DTypeSig false "plannedRendered" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "plannedRendered" ((PVar "nonce") (PVar "jobs") (PVar "code") (PVar "stdout") (PVar "stderr")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "plannedDeclRequests") (EVar "jobs"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "splitNl") (EVar "stdout")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (ELit (LInt 0))) (EVar "props"))) (EVar "chunks")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "chunks")) (EApp (EApp (EVar "abortNote") (EVar "code")) (EVar "stderr"))) (ELit (LInt 0))) (EVar "props"))) (EApp (EVar "Err") (EApp (EVar "NativeProtocolFailure") (ELit (LString "native property runner: the probe printed a forged or malformed transcript; no property result was trusted"))))))))
+(DFunDef false "buildAndRunPlanned" ((PVar "backend") (PVar "target") (PVar "entry") (PVar "out") (PVar "tmp") (PVar "jobs") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entry")) (EVar "out"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target")))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmp")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not build "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppBuildReport") (EVar "rep")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EVar "paths")) (EListLit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not run the compiled probe: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "stderr"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "backend")) (EVar "nonce")) (EVar "jobs")) (EVar "code")) (EVar "stdout")) (EVar "stderr")))))))))
+(DTypeSig false "plannedRendered" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
+(DFunDef false "plannedRendered" ((PVar "backend") (PVar "nonce") (PVar "jobs") (PVar "code") (PVar "stdout") (PVar "stderr")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "plannedDeclRequests") (EVar "jobs"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "splitNl") (EVar "stdout")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (ELit (LInt 0))) (EVar "props"))) (EVar "chunks")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "backend")) (EVar "chunks")) (EApp (EApp (EApp (EVar "abortNote") (EVar "backend")) (EVar "code")) (EVar "stderr"))) (ELit (LInt 0))) (EVar "props"))) (EApp (EVar "Err") (EApp (EVar "NativeProtocolFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: the probe printed a forged or malformed transcript; no property result was trusted")))))))))
 (DTypeSig false "plannedDeclRequests" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest")))))
 (DFunDef false "plannedDeclRequests" ((PList)) (EListLit))
 (DFunDef false "plannedDeclRequests" ((PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "d") (EVar "r")) (EApp (EVar "plannedDeclRequests") (EVar "rest"))))
 (DFunDef false "plannedDeclRequests" ((PCons PWild (PVar "rest"))) (EApp (EVar "plannedDeclRequests") (EVar "rest")))
 (DTypeSig false "scratchEntryName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "scratchEntryName" ((PVar "target")) (EBinOp "++" (ELit (LString "prop_")) (EApp (EVar "baseOf") (EVar "target"))))
-(DTypeSig false "abortNote" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "abortNote" ((PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "firstNonEmptyLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native property run ended (probe exit ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString " — ")) (EVar "first"))))) (ELit (LString ""))))))
+(DTypeSig false "abortNote" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "abortNote" ((PVar "backend") (PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "firstNonEmptyLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property run ended (probe exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString " — ")) (EVar "first"))))) (ELit (LString ""))))))
 (DData Private "TranscriptField" () ((variant "FieldMissing" (ConPos)) (variant "FieldIncomplete" (ConPos)) (variant "FieldMalformed" (ConPos)) (variant "FieldDecoded" (ConPos (TyCon "String")))) ())
 (DTypeSig false "transcriptField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyCon "TranscriptField"))))
 (DFunDef false "transcriptField" ((PVar "tag") (PVar "chunks")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "tag")) (EVar "chunks")) (arm (PCon "None") () (EVar "FieldMissing")) (arm (PCon "Some" (PCon "Chunk" PWild PWild (PCon "False"))) () (EVar "FieldIncomplete")) (arm (PCon "Some" (PCon "Chunk" PWild (PVar "lines") (PCon "True"))) () (EMatch (EApp (EVar "decodeValue") (EVar "lines")) (arm (PCon "Some" (PVar "text")) () (EApp (EVar "FieldDecoded") (EVar "text"))) (arm (PCon "None") () (EVar "FieldMalformed"))))))
-(DTypeSig false "renderAll" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult")))))))
-(DFunDef false "renderAll" ((PVar "chunks") (PVar "note") (PVar "i") (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EApp (EApp (EVar "indexNativeChunks") (EVar "chunks")) (EVar "omEmpty"))) (EVar "note")) (EVar "i")) (EVar "requests")))
+(DTypeSig false "renderAll" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))))
+(DFunDef false "renderAll" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EVar "backend")) (EApp (EApp (EVar "indexNativeChunks") (EVar "chunks")) (EVar "omEmpty"))) (EVar "note")) (EVar "i")) (EVar "requests")))
 (DTypeSig false "indexNativeChunks" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyApp (TyCon "OrdMap") (TyCon "Chunk")))))
 (DFunDef false "indexNativeChunks" ((PList) (PVar "index")) (EVar "index"))
 (DFunDef false "indexNativeChunks" ((PCons (PAs "chunk" (PCon "Chunk" (PVar "tag") PWild PWild)) (PVar "rest")) (PVar "index")) (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "omHasKey") (EVar "tag")) (EVar "index")) (EVar "index") (EApp (EApp (EApp (EVar "omInsert") (EVar "tag")) (EVar "chunk")) (EVar "index")))) (DoExpr (EApp (EApp (EVar "indexNativeChunks") (EVar "rest")) (EVar "next")))))
-(DTypeSig false "renderIndexed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult")))))))
-(DFunDef false "renderIndexed" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderIndexed" ((PVar "chunks") (PVar "note") (PVar "i") (PCons (PTuple PWild (PVar "request")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "classifyNativeFields") (EVar "chunks")) (EVar "note")) (EVar "request")) (EVar "i")) (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EVar "chunks")) (EVar "note")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
-(DTypeSig false "classifyNativeFields" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyCon "Int") (TyCon "PropResult"))))))
-(DFunDef false "classifyNativeFields" ((PVar "chunks") (PVar "note") (PVar "request") (PVar "i")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "propRequestName") (EVar "request"))) (DoLet false false (PVar "seed") (EApp (EVar "propRequestSeed") (EVar "request"))) (DoLet false false (PVar "cases") (EApp (EVar "propRequestCases") (EVar "request"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "transcriptField") (EApp (EVar "seedTag") (EVar "i"))) (EVar "chunks")) (EApp (EApp (EVar "transcriptField") (EApp (EVar "boolTag") (EVar "i"))) (EVar "chunks")) (EApp (EApp (EVar "transcriptField") (EApp (EVar "detailTag") (EVar "i"))) (EVar "chunks"))) (arm (PTuple (PCon "FieldMalformed") PWild PWild) () (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "malformed replay seed in native transcript"))) (EVar "request"))) (arm (PTuple PWild (PCon "FieldMalformed") PWild) () (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "malformed result value in native transcript"))) (EVar "request"))) (arm (PTuple PWild PWild (PCon "FieldMalformed")) () (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "malformed detail in native transcript"))) (EVar "request"))) (arm (PTuple (PCon "FieldDecoded" (PVar "seedText")) PWild PWild) ((GBool (EBinOp "/=" (EApp (EVar "toInt") (EVar "seedText")) (EApp (EVar "Some") (EVar "seed"))))) (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "invalid replay seed in native transcript"))) (EVar "request"))) (arm (PTuple PWild (PCon "FieldDecoded" (PVar "boolText")) PWild) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "boolText") (ELit (LString "True"))) (EBinOp "/=" (EVar "boolText") (ELit (LString "False")))))) (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "invalid result value in native transcript"))) (EVar "request"))) (arm (PTuple (PCon "FieldDecoded" PWild) (PCon "FieldDecoded" (PLit (LString "True"))) (PCon "FieldDecoded" (PVar "detail"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropPassedResult")) (EVar "None")) (EVar "detail")) (EVar "seed")) (EVar "cases"))) (arm (PTuple (PCon "FieldDecoded" PWild) (PCon "FieldDecoded" (PLit (LString "False"))) (PCon "FieldDecoded" (PVar "detail"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropFailedResult")) (EApp (EVar "Some") (EVar "PropLawFalse"))) (EVar "detail")) (EVar "seed")) (EVar "cases"))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "; this property was not fully reported")))) (EVar "seed")) (EVar "cases")))))))
+(DTypeSig false "renderIndexed" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))))
+(DFunDef false "renderIndexed" (PWild PWild PWild PWild (PList)) (EListLit))
+(DFunDef false "renderIndexed" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i") (PCons (PTuple PWild (PVar "request")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "classifyNativeFields") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "request")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DTypeSig false "classifyNativeFields" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyCon "Int") (TyCon "PropResult")))))))
+(DFunDef false "classifyNativeFields" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "request") (PVar "i")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "propRequestName") (EVar "request"))) (DoLet false false (PVar "seed") (EApp (EVar "propRequestSeed") (EVar "request"))) (DoLet false false (PVar "cases") (EApp (EVar "propRequestCases") (EVar "request"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "transcriptField") (EApp (EVar "seedTag") (EVar "i"))) (EVar "chunks")) (EApp (EApp (EVar "transcriptField") (EApp (EVar "boolTag") (EVar "i"))) (EVar "chunks")) (EApp (EApp (EVar "transcriptField") (EApp (EVar "detailTag") (EVar "i"))) (EVar "chunks"))) (arm (PTuple (PCon "FieldMalformed") PWild PWild) () (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "malformed replay seed in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple PWild (PCon "FieldMalformed") PWild) () (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "malformed result value in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple PWild PWild (PCon "FieldMalformed")) () (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "malformed detail in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple (PCon "FieldDecoded" (PVar "seedText")) PWild PWild) ((GBool (EBinOp "/=" (EApp (EVar "toInt") (EVar "seedText")) (EApp (EVar "Some") (EVar "seed"))))) (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "invalid replay seed in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple PWild (PCon "FieldDecoded" (PVar "boolText")) PWild) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "boolText") (ELit (LString "True"))) (EBinOp "/=" (EVar "boolText") (ELit (LString "False")))))) (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "invalid result value in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple (PCon "FieldDecoded" PWild) (PCon "FieldDecoded" (PLit (LString "True"))) (PCon "FieldDecoded" (PVar "detail"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EVar "name")) (EVar "PropPassedResult")) (EVar "None")) (EVar "detail")) (EVar "seed")) (EVar "cases"))) (arm (PTuple (PCon "FieldDecoded" PWild) (PCon "FieldDecoded" (PLit (LString "False"))) (PCon "FieldDecoded" (PVar "detail"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EVar "name")) (EVar "PropFailedResult")) (EApp (EVar "Some") (EVar "PropLawFalse"))) (EVar "detail")) (EVar "seed")) (EVar "cases"))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "; this property was not fully reported")))) (EVar "seed")) (EVar "cases")))))))
 (DTypeSig true "propProbePrefixes" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "propProbePrefixes" () (EListLit (ELit (LString "__np_")) (ELit (LString "NpCore_")) (ELit (LString "NpRuntime_")) (ELit (LString "NpModule_")) (ELit (LString "np_core_")) (EVar "runtimeDependencyPrefix")))
 (DTypeSig false "plannedProbeSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyCon "String")))))))))
@@ -3013,7 +3069,7 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuiltHow" false) (mem "runProbe" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuiltHow" false) (mem "probeLabel" false) (mem "runProbe" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToLexableString" false) (mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "builtinOrigin" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
@@ -3030,27 +3086,27 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "expectedTags" (PWild (PList)) (EListLit (EVar "endTag")))
 (DFunDef false "expectedTags" ((PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "++" (EListLit (EApp (EVar "startTag") (EVar "i")) (EApp (EVar "seedTag") (EVar "i")) (EApp (EVar "boolTag") (EVar "i")) (EApp (EVar "detailTag") (EVar "i"))) (EApp (EApp (EVar "expectedTags") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig true "runNativePlannedPropRequests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "runNativePlannedPropRequests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))))
+(DFunDef false "runNativePlannedPropRequests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))))
 (DData Abstract "NativePropPlan" () ((variant "NativePropsSettled" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")))) (variant "NativePropsToRun" (ConPos (TyCon "PlanEnv") (TyCon "ImportSpellings") (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyApp (TyCon "List") (TyCon "NativePlanOutcome"))))) ())
-(DTypeSig true "planNativePropRequests" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "NativePropPlan")))))))
-(DFunDef false "planNativePropRequests" ((PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "plannedRequests") (EApp (EApp (EVar "probeImportSpellings") (EVar "target")) (EVar "modules"))) (EVar "tsrc")) (EVar "modules")) (EVar "requests")))
-(DTypeSig false "plannedRequests" (TyFun (TyCon "ImportSpellings") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyCon "NativePropPlan"))))))
-(DFunDef false "plannedRequests" ((PVar "spellings") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "filterProps") (EApp (EVar "desugarProps") (EVar "tsrc")))) (DoExpr (EMatch (EApp (EApp (EVar "requestIndex") (EVar "requests")) (EVar "omEmpty")) (arm (PCon "Err" (PVar "duplicate")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EVar "nativeProtocolErrors") (EVar "duplicate")) (EVar "requests")))) (arm (PCon "Ok" (PVar "index")) () (EMatch (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "props")) (EMethodRef "index")) (EVar "omEmpty")) (arm (PCon "Some" (PVar "duplicate")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EVar "nativeProtocolErrors") (EBinOp "++" (EBinOp "++" (ELit (LString "duplicate property declaration name \"")) (EApp (EVar "$core.display") (EVar "duplicate"))) (ELit (LString "\"")))) (EVar "requests")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "buildPlanEnvModules") (EApp (EVar "plannedRoot") (EVar "modules"))) (EVar "modules")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EVar "plannedResults") (EApp (EApp (EApp (EVar "planCapabilities") (EVar "props")) (EMethodRef "index")) (EApp (EVar "planErrorText") (EVar "e")))) (EListLit)))) (arm (PCon "Ok" (PVar "env")) () (EBlock (DoLet false false (PVar "outcomes") (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "props")) (EMethodRef "index"))) (DoExpr (EMatch (EApp (EVar "plannedRunnable") (EVar "outcomes")) (arm (PList) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EListLit)))) (arm (PVar "runnable") () (EApp (EApp (EApp (EApp (EVar "NativePropsToRun") (EVar "env")) (EVar "spellings")) (EVar "outcomes")) (EVar "runnable")))))))))))))))
+(DTypeSig true "planNativePropRequests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "NativePropPlan"))))))))
+(DFunDef false "planNativePropRequests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "plannedRequests") (EVar "backend")) (EApp (EApp (EVar "probeImportSpellings") (EVar "target")) (EVar "modules"))) (EVar "tsrc")) (EVar "modules")) (EVar "requests")))
+(DTypeSig false "plannedRequests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "ImportSpellings") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyCon "NativePropPlan")))))))
+(DFunDef false "plannedRequests" ((PVar "backend") (PVar "spellings") (PVar "tsrc") (PVar "modules") (PVar "requests")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "filterProps") (EApp (EVar "desugarProps") (EVar "tsrc")))) (DoExpr (EMatch (EApp (EApp (EVar "requestIndex") (EVar "requests")) (EVar "omEmpty")) (arm (PCon "Err" (PVar "duplicate")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EApp (EVar "nativeProtocolErrors") (EVar "backend")) (EVar "duplicate")) (EVar "requests")))) (arm (PCon "Ok" (PVar "index")) () (EMatch (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "props")) (EMethodRef "index")) (EVar "omEmpty")) (arm (PCon "Some" (PVar "duplicate")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EApp (EVar "nativeProtocolErrors") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "duplicate property declaration name \"")) (EApp (EVar "$core.display") (EVar "duplicate"))) (ELit (LString "\"")))) (EVar "requests")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "buildPlanEnvModules") (EApp (EVar "plannedRoot") (EVar "modules"))) (EVar "modules")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EApp (EApp (EApp (EVar "planCapabilities") (EVar "props")) (EMethodRef "index")) (EApp (EVar "planErrorText") (EVar "e")))) (EListLit)))) (arm (PCon "Ok" (PVar "env")) () (EBlock (DoLet false false (PVar "outcomes") (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "props")) (EMethodRef "index"))) (DoExpr (EMatch (EApp (EVar "plannedRunnable") (EVar "outcomes")) (arm (PList) () (EApp (EVar "NativePropsSettled") (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "outcomes")) (EListLit)))) (arm (PVar "runnable") () (EApp (EApp (EApp (EApp (EVar "NativePropsToRun") (EVar "env")) (EVar "spellings")) (EVar "outcomes")) (EVar "runnable")))))))))))))))
 (DTypeSig true "nativePropsSettled" (TyFun (TyCon "NativePropPlan") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropResult")))))
 (DFunDef false "nativePropsSettled" ((PCon "NativePropsSettled" (PVar "rows"))) (EApp (EVar "Some") (EVar "rows")))
 (DFunDef false "nativePropsSettled" ((PCon "NativePropsToRun" PWild PWild PWild PWild)) (EVar "None"))
 (DTypeSig true "runNativePropPlan" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativePropPlan") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))
 (DFunDef false "runNativePropPlan" (PWild PWild PWild PWild (PCon "NativePropsSettled" (PVar "rows"))) (EVar "rows"))
-(DFunDef false "runNativePropPlan" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") (PVar "outcomes") (PVar "runnable"))) (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRenderedPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "runnable"))))
-(DTypeSig false "plannedRowsFrom" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))
-(DFunDef false "plannedRowsFrom" ((PVar "outcomes") (PVar "runnable") (PCon "Err" (PVar "failure"))) (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EApp (EApp (EMethodRef "map") (EApp (EVar "nativePlannedFailure") (EVar "failure"))) (EVar "runnable"))))
-(DFunDef false "plannedRowsFrom" ((PVar "outcomes") PWild (PCon "Ok" (PVar "rows"))) (EApp (EApp (EVar "plannedResults") (EVar "outcomes")) (EVar "rows")))
+(DFunDef false "runNativePropPlan" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") (PVar "outcomes") (PVar "runnable"))) (EApp (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "backend")) (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRenderedPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "runnable"))))
+(DTypeSig false "plannedRowsFrom" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))) (TyApp (TyCon "List") (TyCon "PropResult")))))))
+(DFunDef false "plannedRowsFrom" ((PVar "backend") (PVar "outcomes") (PVar "runnable") (PCon "Err" (PVar "failure"))) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "outcomes")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "nativePlannedFailure") (EVar "backend")) (EVar "failure"))) (EVar "runnable"))))
+(DFunDef false "plannedRowsFrom" ((PVar "backend") (PVar "outcomes") PWild (PCon "Ok" (PVar "rows"))) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "outcomes")) (EVar "rows")))
 (DTypeSig true "propSection" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "NativePropPlan") (TyCon "Section")))))
 (DFunDef false "propSection" ((PVar "nonce") PWild (PCon "NativePropsSettled" PWild)) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit)) (fa "secDecls" (EListLit)) (fa "secEntry" (EListLit)))))
 (DFunDef false "propSection" ((PVar "nonce") (PVar "modules") (PCon "NativePropsToRun" (PVar "env") (PVar "spellings") PWild (PVar "jobs"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedSection") (EVar "nonce")) (EVar "PlainTarget")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))
-(DTypeSig true "propResultsFromRun" (TyFun (TyCon "String") (TyFun (TyCon "NativePropPlan") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DFunDef false "propResultsFromRun" (PWild (PCon "NativePropsSettled" (PVar "rows")) PWild PWild PWild) (EVar "rows"))
-(DFunDef false "propResultsFromRun" ((PVar "nonce") (PCon "NativePropsToRun" PWild PWild (PVar "outcomes") (PVar "runnable")) (PVar "code") (PVar "stdout") (PVar "stderr")) (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "nonce")) (EVar "runnable")) (EVar "code")) (EVar "stdout")) (EVar "stderr"))))
+(DTypeSig true "propResultsFromRun" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "NativePropPlan") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "PropResult")))))))))
+(DFunDef false "propResultsFromRun" (PWild PWild (PCon "NativePropsSettled" (PVar "rows")) PWild PWild PWild) (EVar "rows"))
+(DFunDef false "propResultsFromRun" ((PVar "backend") (PVar "nonce") (PCon "NativePropsToRun" PWild PWild (PVar "outcomes") (PVar "runnable")) (PVar "code") (PVar "stdout") (PVar "stderr")) (EApp (EApp (EApp (EApp (EVar "plannedRowsFrom") (EVar "backend")) (EVar "outcomes")) (EVar "runnable")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "backend")) (EVar "nonce")) (EVar "runnable")) (EVar "code")) (EVar "stdout")) (EVar "stderr"))))
 (DTypeSig false "plannedRoot" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyCon "String")))
 (DFunDef false "plannedRoot" ((PList)) (ELit (LString "")))
 (DFunDef false "plannedRoot" ((PList (PCon "PlanModule" (PVar "name") PWild PWild))) (EVar "name"))
@@ -3093,15 +3149,15 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "plannedRunnable" ((PCons (PAs "x" (PCon "NativeRunnable" PWild PWild PWild)) (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "plannedRunnable") (EVar "rest"))))
 (DFunDef false "plannedRunnable" ((PCons PWild (PVar "rest"))) (EApp (EVar "plannedRunnable") (EVar "rest")))
 (DData Private "NativeFailure" () ((variant "NativeBuildFailure" (ConPos (TyCon "String"))) (variant "NativeRuntimeFailure" (ConPos (TyCon "String"))) (variant "NativeProtocolFailure" (ConPos (TyCon "String")))) ())
-(DTypeSig false "nativePlannedFailure" (TyFun (TyCon "NativeFailure") (TyFun (TyCon "NativePlanOutcome") (TyCon "PropResult"))))
-(DFunDef false "nativePlannedFailure" ((PVar "failure") (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild)) (EApp (EApp (EVar "nativeFailure") (EVar "failure")) (ETuple (EVar "d") (EVar "r"))))
-(DFunDef false "nativePlannedFailure" ((PVar "failure") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (ELit (LInt 0))) (ELit (LInt 0))))
-(DTypeSig false "plannedResults" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "PropResult")))))
-(DFunDef false "plannedResults" ((PList) PWild) (EListLit))
-(DFunDef false "plannedResults" ((PCons (PCon "NativeCapability" (PVar "d") (PVar "r") (PVar "message")) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EApp (EVar "propName") (EVar "d"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EVar "message")) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))) (EApp (EApp (EVar "plannedResults") (EVar "rest")) (EVar "rows"))))
-(DFunDef false "plannedResults" ((PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EVar "nativeRowFor") (EApp (EVar "propName") (EVar "d"))) (EVar "r")) (EVar "rows")) (EApp (EApp (EVar "plannedResults") (EVar "rest")) (EVar "rows"))))
-(DTypeSig false "nativeRowFor" (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyCon "PropResult")))))
-(DFunDef false "nativeRowFor" ((PVar "name") (PVar "r") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (ELit (LString "native property runner: the compiled probe omitted this property result"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r")))) (clause ((PCons (PAs "row" (PCon "PropResult" PWild (PVar "rowName") PWild PWild PWild PWild PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "rowName")) (EVar "row") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "nativePlannedFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "NativeFailure") (TyFun (TyCon "NativePlanOutcome") (TyCon "PropResult")))))
+(DFunDef false "nativePlannedFailure" ((PVar "backend") (PVar "failure") (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild)) (EApp (EApp (EApp (EVar "nativeFailure") (EVar "backend")) (EVar "failure")) (ETuple (EVar "d") (EVar "r"))))
+(DFunDef false "nativePlannedFailure" ((PVar "backend") (PVar "failure") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (ELit (LInt 0))) (ELit (LInt 0))))
+(DTypeSig false "plannedResults" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "PropResult"))))))
+(DFunDef false "plannedResults" (PWild (PList) PWild) (EListLit))
+(DFunDef false "plannedResults" ((PVar "backend") (PCons (PCon "NativeCapability" (PVar "d") (PVar "r") (PVar "message")) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propName") (EVar "d"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EVar "message")) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "rest")) (EVar "rows"))))
+(DFunDef false "plannedResults" ((PVar "backend") (PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "nativeRowFor") (EVar "backend")) (EApp (EVar "propName") (EVar "d"))) (EVar "r")) (EVar "rows")) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "rest")) (EVar "rows"))))
+(DTypeSig false "nativeRowFor" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyCon "PropResult"))))))
+(DFunDef false "nativeRowFor" ((PVar "backend") (PVar "name") (PVar "r") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: the compiled probe omitted this property result")))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r")))) (clause ((PCons (PAs "row" (PCon "PropResult" PWild (PVar "rowName") PWild PWild PWild PWild PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "rowName")) (EVar "row") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "requestIndex" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "PropRequest"))))))
 (DFunDef false "requestIndex" ((PList) (PVar "index")) (EApp (EVar "Ok") (EMethodRef "index")))
 (DFunDef false "requestIndex" ((PCons (PVar "r") (PVar "rest")) (PVar "index")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "propRequestName") (EVar "r"))) (DoExpr (EIf (EBinOp "<=" (EApp (EVar "propRequestCases") (EVar "r")) (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\" has a non-positive case budget")))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EMethodRef "index")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "duplicate property request name \"")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\"")))) (EApp (EApp (EVar "requestIndex") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "r")) (EMethodRef "index"))))))))
@@ -3109,10 +3165,10 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "duplicateSelectedPropName" ((PList) PWild PWild) (EVar "None"))
 (DFunDef false "duplicateSelectedPropName" ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest")) (PVar "requests") (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "requests")) (EApp (EVar "Some") (EVar "name")) (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "rest")) (EVar "requests")) (EVar "seen"))) (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "rest")) (EVar "requests")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen")))))
 (DFunDef false "duplicateSelectedPropName" ((PCons PWild (PVar "rest")) (PVar "requests") (PVar "seen")) (EApp (EApp (EApp (EVar "duplicateSelectedPropName") (EVar "rest")) (EVar "requests")) (EVar "seen")))
-(DTypeSig false "nativeProtocolErrors" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "PropResult")))))
-(DFunDef false "nativeProtocolErrors" ((PVar "duplicate") (PVar "requests")) (EApp (EApp (EMethodRef "map") (EApp (EVar "nativeProtocolError") (EVar "duplicate"))) (EVar "requests")))
-(DTypeSig false "nativeProtocolError" (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyCon "PropResult"))))
-(DFunDef false "nativeProtocolError" ((PVar "duplicate") (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: ")) (EApp (EVar "$core.display") (EVar "duplicate"))) (ELit (LString "")))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
+(DTypeSig false "nativeProtocolErrors" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "PropResult"))))))
+(DFunDef false "nativeProtocolErrors" ((PVar "backend") (PVar "duplicate") (PVar "requests")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EVar "duplicate"))) (EVar "requests")))
+(DTypeSig false "nativeProtocolError" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyCon "PropResult")))))
+(DFunDef false "nativeProtocolError" ((PVar "backend") (PVar "duplicate") (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: "))) (EApp (EVar "$core.display") (EVar "duplicate"))) (ELit (LString "")))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
 (DTypeSig false "desugarProps" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugarProps" ((PVar "src")) (EApp (EVar "targetDesugared") (EVar "src")))
 (DTypeSig false "nativeFailureKind" (TyFun (TyCon "NativeFailure") (TyCon "PropFailureKind")))
@@ -3123,38 +3179,38 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "nativeFailureText" ((PCon "NativeBuildFailure" (PVar "text"))) (EVar "text"))
 (DFunDef false "nativeFailureText" ((PCon "NativeRuntimeFailure" (PVar "text"))) (EVar "text"))
 (DFunDef false "nativeFailureText" ((PCon "NativeProtocolFailure" (PVar "text"))) (EVar "text"))
-(DTypeSig false "nativeFailure" (TyFun (TyCon "NativeFailure") (TyFun (TyTuple (TyCon "Decl") (TyCon "PropRequest")) (TyCon "PropResult"))))
-(DFunDef false "nativeFailure" ((PVar "failure") (PTuple (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
-(DFunDef false "nativeFailure" ((PVar "failure") (PTuple PWild (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
+(DTypeSig false "nativeFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "NativeFailure") (TyFun (TyTuple (TyCon "Decl") (TyCon "PropRequest")) (TyCon "PropResult")))))
+(DFunDef false "nativeFailure" ((PVar "backend") (PVar "failure") (PTuple (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
+(DFunDef false "nativeFailure" ((PVar "backend") (PVar "failure") (PTuple PWild (PVar "r"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))))
 (DTypeSig false "nativeRenderedPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))
-(DFunDef false "nativeRenderedPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create a scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "tmp")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "propProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmpPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")) (EVar "tmp")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmp"))) (DoExpr (EVar "rendered"))))))
+(DFunDef false "nativeRenderedPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not create a scratch directory: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "tmp")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "propProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmpPlanned") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")) (EVar "tmp")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmp"))) (DoExpr (EVar "rendered"))))))
 (DTypeSig false "runInTmpPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))
-(DFunDef false "runInTmpPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs") (PVar "tmp") (PVar "nonce")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (EApp (EVar "scratchEntryName") (EVar "target")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "prop_probe")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_props"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EVar "fault")))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not create the scratch manifest: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the scratch manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "writeCoreShim") (EVar "tmp")) (EVar "nonce")) (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedProbeSource") (EVar "nonce")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not write the probe source: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunPlanned") (EVar "backend")) (EVar "target")) (EVar "entry")) (EVar "out")) (EVar "tmp")) (EVar "jobs")) (EVar "nonce")))))))))))))
+(DFunDef false "runInTmpPlanned" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "spellings") (PVar "modules") (PVar "env") (PVar "jobs") (PVar "tmp") (PVar "nonce")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (EApp (EVar "scratchEntryName") (EVar "target")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "prop_probe")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_props"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" (PCon "TargetPackages" (PVar "fault"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EVar "fault")))) (arm (PCon "Err" (PCon "ScratchFailure" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not create the scratch manifest: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmp")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not write the scratch manifest: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "writeCoreShim") (EVar "tmp")) (EVar "nonce")) (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "entry")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedProbeSource") (EVar "nonce")) (EVar "target")) (EVar "tsrc")) (EVar "spellings")) (EVar "modules")) (EVar "env")) (EVar "jobs")))))) (DoExpr (EMatch (EVar "written") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not write the probe source: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunPlanned") (EVar "backend")) (EVar "target")) (EVar "entry")) (EVar "out")) (EVar "tmp")) (EVar "jobs")) (EVar "nonce")))))))))))))
 (DTypeSig false "buildAndRunPlanned" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))
-(DFunDef false "buildAndRunPlanned" ((PVar "backend") (PVar "target") (PVar "entry") (PVar "out") (PVar "tmp") (PVar "jobs") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entry")) (EVar "out"))) (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "medaka") (EFieldAccess (EVar "paths") "bpMedaka")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_emitter"))))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target")))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmp")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppBuildReport") (EVar "rep")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EListLit (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EVar "root")) (EBinOp "++" (ELit (LString "MEDAKA=")) (EVar "medaka")) (EBinOp "++" (ELit (LString "MEDAKA_EMITTER=")) (EVar "emitter")))) (EVar "out")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native property runner: could not run the compiled probe: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "stderr"))) () (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "nonce")) (EVar "jobs")) (EVar "code")) (EVar "stdout")) (EVar "stderr")))))))))
-(DTypeSig false "plannedRendered" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "plannedRendered" ((PVar "nonce") (PVar "jobs") (PVar "code") (PVar "stdout") (PVar "stderr")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "plannedDeclRequests") (EVar "jobs"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "splitNl") (EVar "stdout")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (ELit (LInt 0))) (EVar "props"))) (EVar "chunks")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "chunks")) (EApp (EApp (EVar "abortNote") (EVar "code")) (EVar "stderr"))) (ELit (LInt 0))) (EVar "props"))) (EApp (EVar "Err") (EApp (EVar "NativeProtocolFailure") (ELit (LString "native property runner: the probe printed a forged or malformed transcript; no property result was trusted"))))))))
+(DFunDef false "buildAndRunPlanned" ((PVar "backend") (PVar "target") (PVar "entry") (PVar "out") (PVar "tmp") (PVar "jobs") (PVar "nonce")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entry")) (EVar "out"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EVar "target")))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmp")) (EVar "options")) (arm (PCon "Err" (PVar "rep")) () (EApp (EVar "Err") (EApp (EVar "NativeBuildFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not build "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "ppBuildReport") (EVar "rep")))) (ELit (LString "")))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EVar "paths")) (EListLit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "NativeRuntimeFailure") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: could not run the compiled probe: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "stderr"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "plannedRendered") (EVar "backend")) (EVar "nonce")) (EVar "jobs")) (EVar "code")) (EVar "stdout")) (EVar "stderr")))))))))
+(DTypeSig false "plannedRendered" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "NativeFailure")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
+(DFunDef false "plannedRendered" ((PVar "backend") (PVar "nonce") (PVar "jobs") (PVar "code") (PVar "stdout") (PVar "stderr")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "plannedDeclRequests") (EVar "jobs"))) (DoLet false false (PVar "chunks") (EApp (EApp (EVar "chunksOf") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EApp (EVar "splitNl") (EVar "stdout")))) (DoExpr (EIf (EApp (EApp (EVar "tagsInOrder") (EApp (EApp (EVar "expectedTags") (ELit (LInt 0))) (EVar "props"))) (EVar "chunks")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "renderAll") (EVar "backend")) (EVar "chunks")) (EApp (EApp (EApp (EVar "abortNote") (EVar "backend")) (EVar "code")) (EVar "stderr"))) (ELit (LInt 0))) (EVar "props"))) (EApp (EVar "Err") (EApp (EVar "NativeProtocolFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: the probe printed a forged or malformed transcript; no property result was trusted")))))))))
 (DTypeSig false "plannedDeclRequests" (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest")))))
 (DFunDef false "plannedDeclRequests" ((PList)) (EListLit))
 (DFunDef false "plannedDeclRequests" ((PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "d") (EVar "r")) (EApp (EVar "plannedDeclRequests") (EVar "rest"))))
 (DFunDef false "plannedDeclRequests" ((PCons PWild (PVar "rest"))) (EApp (EVar "plannedDeclRequests") (EVar "rest")))
 (DTypeSig false "scratchEntryName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "scratchEntryName" ((PVar "target")) (EBinOp "++" (ELit (LString "prop_")) (EApp (EVar "baseOf") (EVar "target"))))
-(DTypeSig false "abortNote" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "abortNote" ((PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "firstNonEmptyLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native property run ended (probe exit ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString " — ")) (EVar "first"))))) (ELit (LString ""))))))
+(DTypeSig false "abortNote" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "abortNote" ((PVar "backend") (PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "firstNonEmptyLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property run ended (probe exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EVar "first") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (ELit (LString " — ")) (EVar "first"))))) (ELit (LString ""))))))
 (DData Private "TranscriptField" () ((variant "FieldMissing" (ConPos)) (variant "FieldIncomplete" (ConPos)) (variant "FieldMalformed" (ConPos)) (variant "FieldDecoded" (ConPos (TyCon "String")))) ())
 (DTypeSig false "transcriptField" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyCon "TranscriptField"))))
 (DFunDef false "transcriptField" ((PVar "tag") (PVar "chunks")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "tag")) (EVar "chunks")) (arm (PCon "None") () (EVar "FieldMissing")) (arm (PCon "Some" (PCon "Chunk" PWild PWild (PCon "False"))) () (EVar "FieldIncomplete")) (arm (PCon "Some" (PCon "Chunk" PWild (PVar "lines") (PCon "True"))) () (EMatch (EApp (EVar "decodeValue") (EVar "lines")) (arm (PCon "Some" (PVar "text")) () (EApp (EVar "FieldDecoded") (EVar "text"))) (arm (PCon "None") () (EVar "FieldMalformed"))))))
-(DTypeSig false "renderAll" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult")))))))
-(DFunDef false "renderAll" ((PVar "chunks") (PVar "note") (PVar "i") (PVar "requests")) (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EApp (EApp (EVar "indexNativeChunks") (EVar "chunks")) (EVar "omEmpty"))) (EVar "note")) (EVar "i")) (EVar "requests")))
+(DTypeSig false "renderAll" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))))
+(DFunDef false "renderAll" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i") (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EVar "backend")) (EApp (EApp (EVar "indexNativeChunks") (EVar "chunks")) (EVar "omEmpty"))) (EVar "note")) (EVar "i")) (EVar "requests")))
 (DTypeSig false "indexNativeChunks" (TyFun (TyApp (TyCon "List") (TyCon "Chunk")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyApp (TyCon "OrdMap") (TyCon "Chunk")))))
 (DFunDef false "indexNativeChunks" ((PList) (PVar "index")) (EMethodRef "index"))
 (DFunDef false "indexNativeChunks" ((PCons (PAs "chunk" (PCon "Chunk" (PVar "tag") PWild PWild)) (PVar "rest")) (PVar "index")) (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "omHasKey") (EVar "tag")) (EMethodRef "index")) (EMethodRef "index") (EApp (EApp (EApp (EVar "omInsert") (EVar "tag")) (EVar "chunk")) (EMethodRef "index")))) (DoExpr (EApp (EApp (EVar "indexNativeChunks") (EVar "rest")) (EVar "next")))))
-(DTypeSig false "renderIndexed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult")))))))
-(DFunDef false "renderIndexed" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderIndexed" ((PVar "chunks") (PVar "note") (PVar "i") (PCons (PTuple PWild (PVar "request")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "classifyNativeFields") (EVar "chunks")) (EVar "note")) (EVar "request")) (EVar "i")) (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EVar "chunks")) (EVar "note")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
-(DTypeSig false "classifyNativeFields" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyCon "Int") (TyCon "PropResult"))))))
-(DFunDef false "classifyNativeFields" ((PVar "chunks") (PVar "note") (PVar "request") (PVar "i")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "propRequestName") (EVar "request"))) (DoLet false false (PVar "seed") (EApp (EVar "propRequestSeed") (EVar "request"))) (DoLet false false (PVar "cases") (EApp (EVar "propRequestCases") (EVar "request"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "transcriptField") (EApp (EVar "seedTag") (EVar "i"))) (EVar "chunks")) (EApp (EApp (EVar "transcriptField") (EApp (EVar "boolTag") (EVar "i"))) (EVar "chunks")) (EApp (EApp (EVar "transcriptField") (EApp (EVar "detailTag") (EVar "i"))) (EVar "chunks"))) (arm (PTuple (PCon "FieldMalformed") PWild PWild) () (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "malformed replay seed in native transcript"))) (EVar "request"))) (arm (PTuple PWild (PCon "FieldMalformed") PWild) () (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "malformed result value in native transcript"))) (EVar "request"))) (arm (PTuple PWild PWild (PCon "FieldMalformed")) () (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "malformed detail in native transcript"))) (EVar "request"))) (arm (PTuple (PCon "FieldDecoded" (PVar "seedText")) PWild PWild) ((GBool (EBinOp "/=" (EApp (EVar "toInt") (EVar "seedText")) (EApp (EVar "Some") (EVar "seed"))))) (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "invalid replay seed in native transcript"))) (EVar "request"))) (arm (PTuple PWild (PCon "FieldDecoded" (PVar "boolText")) PWild) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "boolText") (ELit (LString "True"))) (EBinOp "/=" (EVar "boolText") (ELit (LString "False")))))) (EApp (EApp (EVar "nativeProtocolError") (ELit (LString "invalid result value in native transcript"))) (EVar "request"))) (arm (PTuple (PCon "FieldDecoded" PWild) (PCon "FieldDecoded" (PLit (LString "True"))) (PCon "FieldDecoded" (PVar "detail"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropPassedResult")) (EVar "None")) (EVar "detail")) (EVar "seed")) (EVar "cases"))) (arm (PTuple (PCon "FieldDecoded" PWild) (PCon "FieldDecoded" (PLit (LString "False"))) (PCon "FieldDecoded" (PVar "detail"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropFailedResult")) (EApp (EVar "Some") (EVar "PropLawFalse"))) (EVar "detail")) (EVar "seed")) (EVar "cases"))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "native"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "; this property was not fully reported")))) (EVar "seed")) (EVar "cases")))))))
+(DTypeSig false "renderIndexed" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))))
+(DFunDef false "renderIndexed" (PWild PWild PWild PWild (PList)) (EListLit))
+(DFunDef false "renderIndexed" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i") (PCons (PTuple PWild (PVar "request")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "classifyNativeFields") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "request")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DTypeSig false "classifyNativeFields" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyCon "Int") (TyCon "PropResult")))))))
+(DFunDef false "classifyNativeFields" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "request") (PVar "i")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "propRequestName") (EVar "request"))) (DoLet false false (PVar "seed") (EApp (EVar "propRequestSeed") (EVar "request"))) (DoLet false false (PVar "cases") (EApp (EVar "propRequestCases") (EVar "request"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "transcriptField") (EApp (EVar "seedTag") (EVar "i"))) (EVar "chunks")) (EApp (EApp (EVar "transcriptField") (EApp (EVar "boolTag") (EVar "i"))) (EVar "chunks")) (EApp (EApp (EVar "transcriptField") (EApp (EVar "detailTag") (EVar "i"))) (EVar "chunks"))) (arm (PTuple (PCon "FieldMalformed") PWild PWild) () (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "malformed replay seed in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple PWild (PCon "FieldMalformed") PWild) () (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "malformed result value in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple PWild PWild (PCon "FieldMalformed")) () (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "malformed detail in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple (PCon "FieldDecoded" (PVar "seedText")) PWild PWild) ((GBool (EBinOp "/=" (EApp (EVar "toInt") (EVar "seedText")) (EApp (EVar "Some") (EVar "seed"))))) (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "invalid replay seed in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple PWild (PCon "FieldDecoded" (PVar "boolText")) PWild) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "boolText") (ELit (LString "True"))) (EBinOp "/=" (EVar "boolText") (ELit (LString "False")))))) (EApp (EApp (EApp (EVar "nativeProtocolError") (EVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "invalid result value in ")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " transcript")))) (EVar "request"))) (arm (PTuple (PCon "FieldDecoded" PWild) (PCon "FieldDecoded" (PLit (LString "True"))) (PCon "FieldDecoded" (PVar "detail"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EVar "name")) (EVar "PropPassedResult")) (EVar "None")) (EVar "detail")) (EVar "seed")) (EVar "cases"))) (arm (PTuple (PCon "FieldDecoded" PWild) (PCon "FieldDecoded" (PLit (LString "False"))) (PCon "FieldDecoded" (PVar "detail"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EVar "name")) (EVar "PropFailedResult")) (EApp (EVar "Some") (EVar "PropLawFalse"))) (EVar "detail")) (EVar "seed")) (EVar "cases"))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "; this property was not fully reported")))) (EVar "seed")) (EVar "cases")))))))
 (DTypeSig true "propProbePrefixes" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "propProbePrefixes" () (EListLit (ELit (LString "__np_")) (ELit (LString "NpCore_")) (ELit (LString "NpRuntime_")) (ELit (LString "NpModule_")) (ELit (LString "np_core_")) (EVar "runtimeDependencyPrefix")))
 (DTypeSig false "plannedProbeSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyCon "String")))))))))
