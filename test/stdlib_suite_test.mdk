@@ -204,10 +204,7 @@ suites = [
   ("hash_set", (19, EvalAndNative)),
   ("hash_set_test", (26, EvalAndNative)),
   ("heap", (14, EvalAndNative)),
-  ("heap_test", (35, EvalAndNative)),
-  -- `encodeBytes`/`decodeBytes` merged into `encode`/`decode` (S-codecs-
-  -- bytes), taking their doctests and prop with them; the floor fell from
-  -- 23 to the assertions the surviving names still carry.
+  ("heap_test", (36, EvalAndNative)),
   ("hex", (17, EvalAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
@@ -567,7 +564,7 @@ test "stdlib/hash_set_test.mdk executed >= 26 assertions" =
 
 test "stdlib/heap.mdk executed >= 14 assertions" = floorExpectation "heap"
 
-test "stdlib/heap_test.mdk executed >= 35 assertions" =
+test "stdlib/heap_test.mdk executed >= 36 assertions" =
   floorExpectation "heap_test"
 
 test "stdlib/hex.mdk executed >= 17 assertions" = floorExpectation "hex"

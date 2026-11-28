@@ -50,8 +50,7 @@ mergeT cmp (t1@(Node _ x l1 r1)) (t2@(Node _ y l2 r2)) = match cmp x y
 
 -- The tree of `arr[lo..hi)`: split in half and merge the halves, so the
 -- depth is log n and the total work is O(n).
--- A where-local `go` over `arr` and `cmp` measured about 1.7x slower under
--- `medaka run` (3.2 s against 5.5 s at 100,000 elements).
+-- A where-local `go` closing over `arr` and `cmp` is slower under `medaka run`.
 build : (a -> a -> Ordering) -> Array a -> Int -> Int -> Tree a
 -- lint-disable-next-line rule-threaded-invariant
 build cmp arr lo hi
@@ -106,6 +105,25 @@ place cmp out (i, t) = match t
     arraySetUnsafe i x out
     (i + 1, mergeT cmp l r)
 
+-- The state of `foldUntil`'s walk: the accumulator and the tree still to
+-- visit, or the result once the step has broken.
+data Until b a = Going b (Tree a) | Stopped b
+
+-- One step of the ascending walk for `foldUntil`.
+untilStep : (a -> a -> Ordering) ->
+  (b -> a -> <e> ControlFlow b) ->
+  Until b a ->
+  <e> Until b a
+untilStep _ _ (Going z Leaf) = Stopped z
+untilStep cmp f (Going z (Node _ x l r)) = match f z x
+  Continue z' => Going z' (mergeT cmp l r)
+  Break result => Stopped result
+untilStep _ _ st = st
+
+isStopped : Until b a -> Bool
+isStopped (Stopped _) = True
+isStopped _ = False
+
 -- The right fold of the array, from its last position to its first.
 foldDescending : (a -> b -> <e> b) -> b -> Array a -> <e> b
 foldDescending f z arr =
@@ -126,28 +144,32 @@ piece : (a -> String) -> a -> List String -> List String
 piece show x [] = [show x]
 piece show x acc = show x :: ", " :: acc
 
--- One step of the lockstep walk over two heaps: compare the two roots and
--- continue with what is left of each.
+-- The state of the lockstep walk over two heaps: what is left of each tree,
+-- and whether every pair of elements so far was equal.
+data Lockstep a = Lockstep (Tree a) (Tree a) Bool
+
+-- One step of the lockstep walk: compare the two roots and continue with what
+-- is left of each.
 sameStep : (a -> a -> Ordering) ->
   (a -> a -> Ordering) ->
   (a -> a -> Bool) ->
-  (Tree a, Tree a, Bool) ->
-  (Tree a, Tree a, Bool)
-sameStep ca cb same (l, r, _) = match (l, r)
+  Lockstep a ->
+  Lockstep a
+sameStep ca cb same (Lockstep l r _) = match (l, r)
   (Node _ x l1 r1, Node _ y l2 r2) =>
-    (mergeT ca l1 r1, mergeT cb l2 r2, same x y)
-  _ => (Leaf, Leaf, False)
+    Lockstep (mergeT ca l1 r1) (mergeT cb l2 r2) (same x y)
+  _ => Lockstep Leaf Leaf False
 
-sameDone : (Tree a, Tree a, Bool) -> Bool
-sameDone (l, _, ok) = not ok || isLeaf l
+sameDone : Lockstep a -> Bool
+sameDone (Lockstep l _ ok) = not ok || isLeaf l
 
 -- Whether two heaps of equal size give equal elements at every position of
 -- their ascending walks. Stops at the first difference.
 sameAscending : (a -> a -> Bool) -> Heap a -> Heap a -> Bool
 sameAscending same (Heap ca _ ta) (Heap cb _ tb) =
-  let ended = loop sameDone (sameStep ca cb same) (ta, tb, True)
+  let ended = loop sameDone (sameStep ca cb same) (Lockstep ta tb True)
   match ended
-    (_, _, ok) => ok
+    Lockstep _ _ ok => ok
 
 {- | A heap holding the elements of a list, in `O(n)`.
 
@@ -208,8 +230,9 @@ export
 size : Heap a -> Int
 size (Heap _ n _) = n
 
-{- | `fold`, `foldRight` and `toList` visit the elements from smallest to
-   largest. `length` is `size`.
+{- | `fold` and `toList` visit the elements from smallest to largest, and
+   `foldRight` combines from the largest down. `foldUntil` walks upward and
+   stops at the first `Break`. `length` is `size`.
 
    > fold (acc x => acc * 10 + x) 0 (fromList [3, 1, 2])
    123
@@ -219,12 +242,21 @@ export impl Foldable Heap where
   fold f z (Heap cmp _ t) =
     fst (loop (st => isLeaf (snd st)) (foldStep cmp f) (z, t))
   foldRight f z h = foldDescending f z (ascendingArray h)
+  foldMap f h =
+    foldDescending (x acc => append (f x) acc) empty (ascendingArray h)
+  foldUntil f z (Heap cmp _ t) =
+    match loop isStopped (untilStep cmp f) (Going z t)
+      Going result _ => result
+      Stopped result => result
   toList h = foldDescending (::) [] (ascendingArray h)
   isEmpty h = size h == 0
   length h = size h
 
 {- | Two heaps are equal when they hold equal elements, whatever the shape of
-   their trees.
+   their trees. The comparison walks the two ascending sequences, so it
+   assumes the element type's `compare` agrees with `==`: with a coarser
+   `Ord`, such as a key-only priority, two heaps of the same elements can
+   compare unequal.
 
    > eq (push 1 (fromList [2, 3])) (fromList [3, 2, 1])
    True -}
