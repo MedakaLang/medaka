@@ -206,6 +206,7 @@ import bytes as B
 import bytes.{Bytes}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
+import random.{secureBytes}
 
 -- ── timeouts, ceilings and the listener ─────────────────────────────────────
 
@@ -269,18 +270,17 @@ lingerDrainReads = 128
 {- | How many bytes of OS entropy each request is given.
 
    It identifies any token the request mints (`RequestContext`'s `nonce`,
-   `lib.server_core`), so it is drawn from `osEntropyBytes` and never from
-   `randomInt`, whose generator is a seeded SplitMix64 and predictable by
+   `lib.server_core`), so it is drawn from `random.secureBytes`, the
+   operating system's entropy, and never from `randomInt`, whose generator is
+   a seeded SplitMix64 and predictable by
    construction. Sixteen bytes is the usual floor for a value an attacker must
    not be able to guess ahead of time. A login's re-derivation salt is drawn
    separately (`loginCheckFor`), at `lib.credential`'s `saltBytes`. -}
 requestNonceBytes : Int
 requestNonceBytes = 16
 
--- Door (FFI), masked: `osEntropyBytes` is the runtime's integer-array extern, and
--- every element it returns is a byte by construction.
 requestNonce : Unit -> <Rand> Bytes
-requestNonce () = B.fromArrayAssumeByteDomain (osEntropyBytes requestNonceBytes)
+requestNonce () = secureBytes requestNonceBytes
 
 {- | How many connections may be in flight at once. An accepted connection past
    the ceiling is closed immediately, without a read: answering it would need
@@ -3070,13 +3070,7 @@ loginCheckFor : Server s ->
   <Rand> Option LoginCheck
 loginCheckFor _ _ (Err _) = None
 loginCheckFor server storeRef (Ok request) =
-  -- Door (FFI), masked: the salt crosses from `osEntropyBytes` exactly as
-  -- `requestNonce`'s bytes do.
-  classifyLogin
-    server
-    (B.fromArrayAssumeByteDomain (osEntropyBytes saltBytes))
-    !storeRef
-    request
+  classifyLogin server (secureBytes saltBytes) !storeRef request
 
 {- | How many HMAC calls one slice of a login's derivation pays for before it
    yields to every other connection.
