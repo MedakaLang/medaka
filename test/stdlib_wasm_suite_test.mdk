@@ -1,5 +1,5 @@
 {- | Gate for the in-language (`medaka test`) `stdlib/` suites on the Wasm
-   engine (MedakaLang/medaka#5421, no gate runs the stdlib suites on Wasm).
+   engine. It needs the Wasm emitter and node.
 
    Every `stdlib/` unit (each `stdlib/**/*.mdk`, the `*_test.mdk` siblings
    and `crypto/` included) is spawned as its own `medaka test --engines wasm
@@ -15,24 +15,29 @@
    so every row that is not in a ledger must simply pass here. A module
    cannot import a `*_test` module, so the unit list is its own.
 
-   A row is one of three kinds.
+   A row is one of five kinds.
 
-   - `Runs floor ledger`: the unit builds for `wasmgc/node`. Every row
-     passes except the ledger's, `summary.passed` is at least `floor`, and
-     every ledger row still fails. A ledger row that passes is stale and
-     fails the gate, so a fix cannot leave its excuse behind.
+   - `Runs floor`: the unit builds for `wasmgc/node`. Every row passes and
+     `summary.passed` is at least `floor`.
+   - `Ledgered floor ledger`: `Runs`, except that the ledger's rows fail on
+     Wasm and every ledger row still fails. A ledger row that passes is
+     stale and fails the gate, so a fix cannot leave its excuse behind.
    - `Refused floor needles`: the Wasm target refuses some arm of the unit.
      At least one row did not pass, and every row that did not pass reports
      a refusal text containing each of the needles, so the row drains
      loudly the day the unit becomes buildable. The arms that do build keep
      their count in `floor`.
+   - `DoctestsSkipped floor skip`: the runner skips the unit's doctests on
+     every compiled engine, and reports each as an error carrying `skip`.
+     The props and tests are graded, and `floor` counts them. The row
+     drains loudly the day the runner stops skipping.
    - `NoAssertions`: nothing to run; the unit runs exactly 0 assertions, as
      the `zeroAssertionModules` pins of `test/stdlib_suite_test.mdk` do.
 
    A closure check fails on a stdlib unit with no row and on a row naming a
    unit that is not on disk. -}
 
-import compiler_cli_test_support.{emitterBin, wasmEmitter}
+import compiler_cli_test_support.{emitterBin, stdlibEntries, wasmEnvPrefix}
 import json.{Json(..), get, asInt, asString, parse}
 import list.{filterMap, group, lookup, sort, zipWith}
 import string.{contains, join, lines}
@@ -44,7 +49,6 @@ import test_process.{
   medakaRoot,
   missingUnits,
   testJobs,
-  underRoot,
   unrosteredUnits,
 }
 
@@ -64,8 +68,10 @@ sectionName Test = "test"
 data LedgerRow = LedgerRow Section String String
 
 data Expect =
-  | Runs Int (List LedgerRow)
+  | Runs Int
+  | Ledgered Int (List LedgerRow)
   | Refused Int (List String)
+  | DoctestsSkipped Int String
   | NoAssertions
 
 -- The text the Wasm target reports for a runtime extern it does not lower.
@@ -79,7 +85,7 @@ externs names = map externNeedle names
    only: the error text after the code token is Node's by rule. -}
 nodeErrorText : String
 nodeErrorText =
-  "the error text after the code token is Node's, not the C library's (docs/spec/WASM-SEMANTICS.md:253, the `mdk_read_file` row)"
+  "the error text after the code token is Node's, not the C library's (docs/spec/WASM-SEMANTICS.md:291-293: \"The error texts are Node's, as on `run.js` ... Native prints the C library's text\")"
 
 ledger : String -> LedgerRow
 ledger input = LedgerRow Doctest input nodeErrorText
@@ -91,38 +97,38 @@ ledger input = LedgerRow Doctest input nodeErrorText
    removed test drops below it. Raise one when you add tests to that unit;
    never regenerate every floor from a fresh run.
 
-   `core`'s doctests are not run by any native engine
+   `core`'s doctests are skipped by the runner on every compiled engine
    (MedakaLang/medaka#1334), so on Wasm each reports that skip as an error;
    its props are what the floor counts. -}
 roster : List (String, Expect)
 roster = [
-  ("args", Runs 44 []),
-  ("array", Runs 58 []),
-  ("async", Runs 10 []),
-  ("async_test", Runs 2 []),
-  ("base32", Runs 28 []),
-  ("base64", Runs 27 []),
-  ("base64_test", Runs 12 []),
-  ("bytebuilder", Runs 82 []),
-  ("byteparser", Runs 51 []),
-  ("byteparser_test", Runs 19 []),
-  ("bytes", Runs 93 []),
-  ("bytes_test", Runs 11 []),
-  ("core", Refused 36 ["(issue #1334)"]),
-  ("core_stack_test", Runs 8 []),
-  ("core_test", Runs 134 []),
-  ("crypto/hmac", Runs 15 []),
+  ("args", Runs 44),
+  ("array", Runs 58),
+  ("async", Runs 10),
+  ("async_test", Runs 2),
+  ("base32", Runs 28),
+  ("base64", Runs 27),
+  ("base64_test", Runs 12),
+  ("bytebuilder", Runs 82),
+  ("byteparser", Runs 51),
+  ("byteparser_test", Runs 19),
+  ("bytes", Runs 93),
+  ("bytes_test", Runs 11),
+  ("core", DoctestsSkipped 36 "(issue #1334)"),
+  ("core_stack_test", Runs 8),
+  ("core_test", Runs 134),
+  ("crypto/hmac", Runs 15),
   ("crypto/sha1", NoAssertions),
-  ("crypto/sha1_test", Runs 3 []),
+  ("crypto/sha1_test", Runs 3),
   ("crypto/sha256", NoAssertions),
   ("crypto/sha256_fast", NoAssertions),
-  ("crypto/sha256_fast_test", Runs 7 []),
-  ("csv", Runs 7 []),
-  ("csv_test", Runs 18 []),
-  ("deque", Runs 18 []),
-  ("deque_test", Runs 28 []),
-  ("diff", Runs 7 []),
-  ("diff_test", Runs 18 []),
+  ("crypto/sha256_fast_test", Runs 7),
+  ("csv", Runs 7),
+  ("csv_test", Runs 18),
+  ("deque", Runs 18),
+  ("deque_test", Runs 28),
+  ("diff", Runs 7),
+  ("diff_test", Runs 18),
   ("file", NoAssertions),
   (
     "file_test",
@@ -130,7 +136,7 @@ roster = [
   ),
   (
     "fs",
-    Runs 10 [
+    Ledgered 10 [
       ledger
         "copyTree \"stdlib/no-such-copytree-doctest-dir\" \"/no-such-copytree-doctest-dst\"",
       ledger
@@ -149,38 +155,38 @@ roster = [
     "fs_test",
     Refused 1 (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "runCommand"]),
   ),
-  ("grapheme", Runs 5 []),
+  ("grapheme", Runs 5),
   ("grapheme_data", NoAssertions),
-  ("grapheme_test", Runs 8 []),
-  ("hash_map", Runs 32 []),
+  ("grapheme_test", Runs 8),
+  ("hash_map", Runs 32),
   ("hash_map_test", Refused 10 (externs ["allocBytes"])),
-  ("hash_set", Runs 19 []),
+  ("hash_set", Runs 19),
   ("hash_set_test", Refused 6 (externs ["allocBytes"])),
-  ("heap", Runs 14 []),
-  ("heap_test", Runs 36 []),
-  ("hex", Runs 17 []),
-  ("http", Runs 7 []),
-  ("i32", Runs 32 []),
-  ("i64", Runs 31 []),
+  ("heap", Runs 14),
+  ("heap_test", Runs 36),
+  ("hex", Runs 17),
+  ("http", Runs 7),
+  ("i32", Runs 32),
+  ("i64", Runs 31),
   ("io", Refused 0 (externs ["runCommand"])),
-  ("json", Runs 69 []),
-  ("json_decode", Runs 1 []),
-  ("json_decode_test", Runs 12 []),
-  ("json_test", Runs 105 []),
-  ("list", Runs 171 []),
-  ("list_test", Runs 7 []),
-  ("map", Runs 100 []),
+  ("json", Runs 69),
+  ("json_decode", Runs 1),
+  ("json_decode_test", Runs 12),
+  ("json_test", Runs 105),
+  ("list", Runs 171),
+  ("list_test", Runs 7),
+  ("map", Runs 100),
   ("map_test", Refused 1 (externs ["allocBytes"])),
-  ("math", Runs 88 []),
-  ("math_test", Runs 19 []),
-  ("mut_bytes", Runs 18 []),
-  ("net", Runs 3 []),
+  ("math", Runs 88),
+  ("math_test", Runs 19),
+  ("mut_bytes", Runs 18),
+  ("net", Runs 3),
   ("net_async", NoAssertions),
-  ("nonempty", Runs 15 []),
-  ("path", Runs 66 []),
-  ("percent", Runs 8 []),
-  ("percent_test", Runs 9 []),
-  ("process", Runs 2 []),
+  ("nonempty", Runs 15),
+  ("path", Runs 66),
+  ("percent", Runs 8),
+  ("percent_test", Runs 9),
+  ("process", Runs 2),
   ("process_async", NoAssertions),
   (
     "process_async_test",
@@ -192,25 +198,25 @@ roster = [
     "process_test",
     Refused 0 (externs ["processStartRaw", "processPollExitRaw"]),
   ),
-  ("random", Runs 16 []),
-  ("random_secure_test", Runs 7 []),
-  ("random_state_test", Runs 3 []),
-  ("random_test", Runs 36 []),
-  ("regex", Runs 102 []),
-  ("regex_test", Runs 10 []),
+  ("random", Runs 16),
+  ("random_secure_test", Runs 7),
+  ("random_state_test", Runs 3),
+  ("random_test", Runs 36),
+  ("regex", Runs 102),
+  ("regex_test", Runs 10),
   ("runtime", Refused 0 (externs ["runCommandBatch"])),
-  ("seq", Runs 11 []),
-  ("seq_test", Runs 13 []),
-  ("set", Runs 68 []),
+  ("seq", Runs 11),
+  ("seq_test", Runs 13),
+  ("set", Runs 68),
   ("set_test", Refused 1 (externs ["allocBytes"])),
   ("stdio_async", NoAssertions),
-  ("string", Runs 133 []),
-  ("string_test", Runs 246 []),
-  ("temp", Runs 7 []),
+  ("string", Runs 133),
+  ("string_test", Runs 246),
+  ("temp", Runs 7),
   ("temp_test", Refused 0 (externs ["runCommand"])),
   (
     "test",
-    Runs 73 [
+    Ledgered 73 [
       ledger
         "expectGolden \"stdlib/no-such-golden-doctest-fixture.golden\" \"hello\"",
     ],
@@ -219,17 +225,17 @@ roster = [
     "test_process",
     Refused 0 (externs ["runCommand", "runCommandBatch"]),
   ),
-  ("time", Runs 45 []),
-  ("time_test", Runs 20 []),
-  ("toml", Runs 59 []),
-  ("toml_stack_test", Runs 1 []),
-  ("toml_test", Runs 24 []),
-  ("u16", Runs 36 []),
-  ("u32", Runs 38 []),
-  ("u64", Runs 33 []),
-  ("u8", Runs 30 []),
-  ("validation", Runs 20 []),
-  ("vector", Runs 32 []),
+  ("time", Runs 45),
+  ("time_test", Runs 20),
+  ("toml", Runs 59),
+  ("toml_stack_test", Runs 1),
+  ("toml_test", Runs 24),
+  ("u16", Runs 36),
+  ("u32", Runs 38),
+  ("u64", Runs 33),
+  ("u8", Runs 30),
+  ("validation", Runs 20),
+  ("vector", Runs 32),
   ("vector_test", Refused 2 (externs ["allocBytes"])),
 ]
 
@@ -257,23 +263,37 @@ data Report = Report { code : Int, passed : Int, rows : List Row }
 unitPath : String -> String
 unitPath name = "stdlib/\{name}.mdk"
 
--- The `env` argv of the Wasm `medaka test` run of `name`. `MEDAKA_STRICT=1`
--- makes a stale binary fail loudly rather than answer.
+{- | The `sh -c` script that runs its arguments as an `env` command and prints
+   what it printed with the `expected` and `actual` text of every row emptied,
+   under the command's own exit status.
+
+   Grading reads a row's key, status and detail. A passing million-element
+   row carries megabytes of `expected` and `actual`, and `json.parse` holds
+   far more than the text it reads, so the parent would peak at gigabytes
+   parsing one report. The `perl` pattern matches a JSON string literal
+   exactly: a quote inside a string is always escaped, so `"expected":"`
+   cannot occur within one. -}
+thinnedRun : String
+thinnedRun =
+  "out=$(mktemp) || exit 70; env \"$@\" > \"$out\"; code=$?; perl -pe 's/\"(expected|actual)\":\"(?:[^\"\\\\]++|\\\\.)*+\"/\"$1\":\"\"/g' \"$out\"; rm -f \"$out\"; exit $code"
+
+-- The `sh` argv of the Wasm `medaka test` run of `name`.
 unitArgv : String -> <IO> List String
-unitArgv name = [
-  "MEDAKA_STRICT=1",
-  "MEDAKA_ROOT=\{medakaRoot ()}",
-  "MEDAKA_EMITTER=\{emitterBin ()}",
-  "MEDAKA_WASM_EMITTER=\{wasmEmitter ()}",
-  medakaBin (),
-  "test",
-  "--engines",
-  "wasm",
-  "--json",
-  "--seed",
-  fixedSeed,
-  unitPath name,
-]
+unitArgv name =
+  ["-c", thinnedRun, "sh"]
+    ++ wasmEnvPrefix ()
+    ++ [
+      "MEDAKA_ROOT=\{medakaRoot ()}",
+      "MEDAKA_EMITTER=\{emitterBin ()}",
+      medakaBin (),
+      "test",
+      "--engines",
+      "wasm",
+      "--json",
+      "--seed",
+      fixedSeed,
+      unitPath name,
+    ]
 
 textField : String -> Json -> String
 textField field item = get field item |> flatMap asString |> optionOr ""
@@ -295,13 +315,24 @@ keyField Doctest = "input"
 keyField Prop = "name"
 keyField Test = "name"
 
+-- What grading keeps of a row: the key and the status, and for a row that did
+-- not pass the first `detailBound` characters of its detail.
+detailBound : Int
+detailBound = 2000
+
 rowOf : Section -> Json -> Row
-rowOf section item = Row {
-  section = section,
-  key = textField (keyField section) item,
-  status = textField "status" item,
-  detail = textField "detail" item,
-}
+rowOf section item =
+  let status = textField "status" item
+  Row {
+    section = section,
+    key = textField (keyField section) item,
+    status = status,
+    detail =
+      if status == "pass" then
+        ""
+      else
+        clip detailBound (textField "detail" item),
+  }
 
 sectionRows : Json -> Section -> List Row
 sectionRows j section = map (rowOf section) (arrayItems (sectionNode section j))
@@ -340,7 +371,7 @@ reports : Unit -> <Exec, IO> List (String, Result String Report)
 reports () = match !reportsCell
   Some v => v
   None =>
-    let spawned = runCommandBatch "env" (testJobs ()) (map unitArgv rosterNames)
+    let spawned = runCommandBatch "sh" (testJobs ()) (map unitArgv rosterNames)
     let v = zipWith (name run => (name, gradeRun run)) rosterNames spawned
     reportsCell := Some v
     v
@@ -365,8 +396,14 @@ onLedger row (LedgerRow section key _) =
   section == row.section && key == row.key
 
 ledgerRows : Expect -> List LedgerRow
-ledgerRows (Runs _ rows) = rows
+ledgerRows (Ledgered _ rows) = rows
 ledgerRows _ = []
+
+-- Whether every row of the unit must pass except its ledger's.
+ledgerGraded : Expect -> Bool
+ledgerGraded (Runs _) = True
+ledgerGraded (Ledgered _ _) = True
+ledgerGraded _ = False
 
 -- A row that does not pass and is no ledger row.
 unexpectedRows : Expect -> Report -> List Row
@@ -408,9 +445,11 @@ test "no unit has a failing row outside its ledger" =
   expectNoProblems
     "rows that fail on Wasm and are on no ledger"
     (flatMap
-      ((name, (expect, report)) => match expect
-        Runs _ _ => map (describeRow name) (unexpectedRows expect report)
-        _ => [])
+      ((name, (expect, report)) =>
+        if ledgerGraded expect then
+          map (describeRow name) (unexpectedRows expect report)
+        else
+          [])
       (reported ()))
 
 test "every ledger row still fails on Wasm" =
@@ -450,6 +489,28 @@ test "every refused unit still reports its refusal on every row that did not pas
         _ => [])
       (reported ()))
 
+-- Why a unit whose doctests the runner skips no longer shows the skip: no row
+-- fails, or a failing row does not name it.
+skipProblems : String -> String -> Report -> List String
+skipProblems name skip report = match notPassing report
+  [] => [
+    "stdlib/\{name}.mdk: no row reports the runner's doctest skip any more, so its doctests run on Wasm now; move its row to `Runs` with floor \{intToString report.passed}",
+  ]
+  _ =>
+    map
+      (row =>
+        "\{describeRow name row} without naming the runner's doctest skip \{skip}")
+      (unreportedRefusals [skip] report)
+
+test "every unit whose doctests the runner skips still reports the skip on each row that did not pass" =
+  expectNoProblems
+    "doctest skips that drained or changed"
+    (flatMap
+      ((name, (expect, report)) => match expect
+        DoctestsSkipped _ skip => skipProblems name skip report
+        _ => [])
+      (reported ()))
+
 test "a unit's exit status agrees with its rows" =
   expectNoProblems
     "units whose exit status contradicts their rows"
@@ -465,8 +526,10 @@ test "a unit's exit status agrees with its rows" =
       (reported ()))
 
 floorOf : Expect -> Option Int
-floorOf (Runs floor _) = Some floor
+floorOf (Runs floor) = Some floor
+floorOf (Ledgered floor _) = Some floor
 floorOf (Refused floor _) = Some floor
+floorOf (DoctestsSkipped floor _) = Some floor
 floorOf NoAssertions = None
 
 failMessages : List Expectation -> List String
@@ -511,18 +574,6 @@ unitsPassing () = count ((_, (_, report)) => report.passed > 0) (reported ())
 test "the roster crosses the Wasm boundary" = expectAtLeast 81 (unitsPassing ())
 
 -- # Roster closure
-
--- Every `stdlib/` entry, with a subdirectory replaced by its own entries
--- spelled `dir/name`, so `crypto/hmac.mdk` names the unit `crypto/hmac`.
-stdlibEntries : Unit -> <FileRead, IO> Result String (List String)
-stdlibEntries () = match listDir (underRoot "stdlib")
-  Err e => Err "could not list stdlib: \{e}"
-  Ok names => Ok (flatMap subdirEntriesOrSelf names)
-
-subdirEntriesOrSelf : String -> <FileRead, IO> List String
-subdirEntriesOrSelf name = match listDir (underRoot "stdlib/\{name}")
-  Ok inner => map (n => "\{name}/\{n}") inner
-  Err _ => [name]
 
 test "every stdlib unit has a roster row" = match stdlibEntries ()
   Err e => fail e

@@ -328,12 +328,14 @@ prettyNested depth =
       ++ ["[]"]
       ++ map (d => "\n" ++ repeat (2 * d) " " ++ "]") (reverse levels))
 
--- The whole 8 MiB text is graded by its length and its two ends: comparing it
--- with `expectEqualText` takes the interpreter about a minute.
-test "pretty writes an array nested exactly 2048 deep" =
+-- The text is far too long to compare whole under the interpreter, so it is
+-- graded by its length and its two ends, against the layout `prettyNested`
+-- builds. 2048 is the deepest nesting `parse` accepts.
+test "pretty writes an array at the deepest nesting parse accepts" =
+  let depth = 2048
   expectOkThen
     (j =>
-      let want = prettyNested 2048
+      let want = prettyNested depth
       let got = pretty 2 j
       expectAll [
         expectEqual (stringLength want) (stringLength got),
@@ -342,7 +344,7 @@ test "pretty writes an array nested exactly 2048 deep" =
           (stringSlice (stringLength want - 64) (stringLength want) want)
           (stringSlice (stringLength got - 64) (stringLength got) got),
       ])
-    (parse (nestedArrays 2048))
+    (parse (nestedArrays depth))
 
 test "parse refuses an array nested 2049 deep" =
   expectEqual tooDeep (parse (nestedArrays 2049))

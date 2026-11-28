@@ -34,6 +34,7 @@
    and `test/CI-COVERAGE-TOOLS.txt` records why it is reached there rather
    than through a `test/gates.toml` row. -}
 
+import compiler_cli_test_support.{stdlibEntries}
 import io.{readLines}
 import list.{lookup, zipWith}
 import test.{Expectation(..)}
@@ -767,18 +768,6 @@ test "stdlib in-language suite ran at least one assertion" =
    own import surface. A directory entry that is not a
    Medaka module (`README.md`, the `.lextok.golden` and `.test.golden`
    files) names no unit and is skipped. -}
-
--- Every `stdlib/` entry, with a subdirectory replaced by its own entries
--- spelled `dir/name`, so `crypto/hmac.mdk` names the unit `crypto/hmac`.
-stdlibEntries : Unit -> <FileRead, IO> Result String (List String)
-stdlibEntries () = match listDir (underRoot "stdlib")
-  Err e => Err "could not list stdlib: \{e}"
-  Ok names => Ok (flatMap subdirEntriesOrSelf names)
-
-subdirEntriesOrSelf : String -> <FileRead, IO> List String
-subdirEntriesOrSelf name = match listDir (underRoot "stdlib/\{name}")
-  Ok inner => map (n => "\{name}/\{n}") inner
-  Err _ => [name]
 
 unrosteredModules : Unit -> <FileRead, IO> Result String (List String)
 unrosteredModules () =
