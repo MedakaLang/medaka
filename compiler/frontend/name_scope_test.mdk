@@ -7,6 +7,7 @@
 -- classes of its decision table, section 3.
 
 import test.{expectEach, expectEqual}
+import list.{take}
 import frontend.ast.{
   Decl(..),
   Ident,
@@ -26,6 +27,7 @@ import frontend.name_scope.{
   bindingImporters,
   importedSurfaces,
   nameScopeOf,
+  namespaceBinding,
   nameScopeWith,
   ownCollisions,
   preludeNamesOf,
@@ -235,7 +237,7 @@ main = 0
     ),
     (
       "importers in import order",
-      expectEqual ["a", "b"] (bindingImporters two "foo"),
+      expectEqual ["a", "b"] (bindingImporters two NsValue "foo"),
     ),
     (
       "one declaration, two paths",
@@ -291,7 +293,7 @@ main = foo
     ("wildcard is silent", expectEqual [] (collisionRows wild)),
     (
       "the importer is not reported for an own answer",
-      expectEqual [] (bindingImporters explicit "foo"),
+      expectEqual [] (bindingImporters explicit NsValue "foo"),
     ),
   ]
 
@@ -472,7 +474,7 @@ main = 0
     ),
     (
       "importers",
-      expectEqual ["lib.hub", "lib.hub"] (bindingImporters scope "mth"),
+      expectEqual ["lib.hub", "lib.hub"] (bindingImporters scope NsValue "mth"),
     ),
   ]
 
@@ -726,7 +728,7 @@ main = 0
     ),
     (
       "importers of a dotted spelling",
-      expectEqual ["a", "b"] (bindingImporters two "A.foo"),
+      expectEqual ["a", "b"] (bindingImporters two NsValue "A.foo"),
     ),
     (
       "a name one surface binds",
@@ -752,7 +754,7 @@ main = 0
     ),
     (
       "importers of a dotted spelling: every import that binds it, one carrying a declaration another brought first",
-      expectEqual ["a", "ra", "b"] (bindingImporters three "A.foo"),
+      expectEqual ["a", "ra", "b"] (bindingImporters three NsValue "A.foo"),
     ),
     (
       "a name no surface binds",
@@ -795,7 +797,7 @@ main = 0
     ),
     (
       "both through the hub, one import",
-      expectEqual ["hub"] (bindingImporters carried "H.sz"),
+      expectEqual ["hub"] (bindingImporters carried NsValue "H.sz"),
     ),
   ]
 
@@ -834,3 +836,271 @@ main = 0
         (qualifiedBinding scope "C.filter"),
     ),
   ]
+
+-- ── the constructor, type, interface and effect-label ladder ────────────────
+-- Expected answers are the rule table of the namespace census
+-- (S-stepb-census M2): the module's own declaration answers over every import
+-- without a collision, every unaliased import is one rung, the prelude is no
+-- rung, and every import of a module installs its labels.
+
+-- One spelling of each of the four namespaces, declared differently by `a`
+-- and by `b`.
+spacesA : String
+spacesA =
+  """
+public export data T = Node Int
+export interface I x where
+  im : x -> Int
+export effect E
+"""
+
+spacesB : String
+spacesB =
+  """
+public export data T = Node String
+export interface I x where
+  jm : x -> Int
+export effect E
+"""
+
+-- The binding of each of the four spellings, in namespace order.
+spaceAnswers : NameScope -> List (Option NameBinding)
+spaceAnswers scope = [
+  namespaceBinding scope NsCtor "Node",
+  namespaceBinding scope NsType "T",
+  namespaceBinding scope NsIface "I",
+  namespaceBinding scope NsEffect "E",
+]
+
+-- Every one of the four spellings bound as [binding] makes of its namespace's
+-- identities in [mods].
+eachSpace : (List Ident -> NameBinding) ->
+  List String ->
+  List (Option NameBinding)
+eachSpace binding mods =
+  map
+    ((ns, n) => Some (binding (map (m => declId ns m n) mods)))
+    [(NsCtor, "Node"), (NsType, "T"), (NsIface, "I"), (NsEffect, "E")]
+
+boundIn : NameRung -> List Ident -> NameBinding
+boundIn rung [i] = Bound rung i
+boundIn rung ids = Ambiguous rung ids
+
+test "M2: an explicit and a wildcard import bind the four namespaces at one rung" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB)]
+      """
+import a.{T(..), I, E}
+import b.*
+main = 0
+"""
+  expectEach [
+    (
+      "ambiguous in each namespace",
+      expectEqual
+        (eachSpace (Ambiguous RungImport) ["a", "b"])
+        (spaceAnswers scope),
+    ),
+    (
+      "brought by the importing modules, in import order",
+      expectEqual ["a", "b"] (bindingImporters scope NsCtor "Node"),
+    ),
+  ]
+
+test "M2: one declaration reached by two paths is one binding in every namespace" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("hub", "export import a.*\n")]
+      """
+import a.*
+import hub.*
+main = 0
+"""
+  expectEqual (eachSpace (boundIn RungImport) ["a"]) (spaceAnswers scope)
+
+test "M2: an own declaration answers over every import, with no collision" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB)]
+      """
+import a.{T(..), I, E}
+import b.*
+data T = Node Bool
+interface I x where
+  km : x -> Int
+effect E
+main = 0
+"""
+  expectEach [
+    (
+      "own in each namespace",
+      expectEqual (eachSpace (boundIn RungOwn) [mainKey]) (spaceAnswers scope),
+    ),
+    ("no collision", expectEqual [] (collisionRows scope)),
+    (
+      "brought by no import",
+      expectEqual [] (bindingImporters scope NsCtor "Node"),
+    ),
+  ]
+
+test "M2: a label declared twice by the module is one declaration, with no collision" =
+  let scope = scopeOf [] """
+effect E
+effect E
+main = 0
+"""
+  expectEach [
+    (
+      "own",
+      expectEqual
+        (Some (Bound RungOwn (declId NsEffect mainKey "E")))
+        (namespaceBinding scope NsEffect "E"),
+    ),
+    ("no collision", expectEqual [] (collisionRows scope)),
+  ]
+
+test "M2: the prelude is no rung of the four namespaces" =
+  let foldable = """
+export interface Foldable t where
+  len : t -> Int
+"""
+  expectEach [
+    (
+      "a prelude interface alone",
+      expectEqual
+        None
+        (namespaceBinding (scopeOf [] "main = 0\n") NsIface "Foldable"),
+    ),
+    (
+      "an import beside the prelude, `import core.*` written",
+      expectEqual
+        (Some (Bound RungImport (declId NsIface "m" "Foldable")))
+        (namespaceBinding
+          (scopeOf [("m", foldable)] """
+import core.*
+import m.*
+main = 0
+""")
+          NsIface
+          "Foldable"),
+    ),
+  ]
+
+test "M2: a bare import binds no constructor, type or interface and installs its labels" =
+  let scope =
+    scopeOf [("a", spacesA), ("b", spacesB)] """
+import a
+import b
+main = 0
+"""
+  expectEach [
+    (
+      "the three name namespaces",
+      expectEqual [None, None, None] (take 3 (spaceAnswers scope)),
+    ),
+    (
+      "the labels",
+      expectEqual
+        (Some
+          (Ambiguous RungImport [
+            declId NsEffect "a" "E",
+            declId NsEffect "b" "E",
+          ]))
+        (namespaceBinding scope NsEffect "E"),
+    ),
+  ]
+
+test "M2: a label is brought by its declaring module, a constructor by its importing one" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB), ("hub", "export import a.*\n")]
+      """
+import hub.*
+import b.*
+main = 0
+"""
+  expectEach [
+    ("label", expectEqual ["a", "b"] (bindingImporters scope NsEffect "E")),
+    (
+      "constructor",
+      expectEqual ["hub", "b"] (bindingImporters scope NsCtor "Node"),
+    ),
+  ]
+
+test "M2: two declarations one hub re-exports are each brought by their declaring module" =
+  let scope =
+    scopeOf
+      [
+        ("p", "public export data T = Node Int\n"),
+        ("g", "public export data U = Node String\n"),
+        ("hub", "export import p.*\nexport import g.*\n"),
+      ]
+      """
+import hub.*
+main = 0
+"""
+  expectEach [
+    (
+      "ambiguous",
+      expectEqual
+        (Some
+          (Ambiguous RungImport [
+            declId NsCtor "p" "Node",
+            declId NsCtor "g" "Node",
+          ]))
+        (namespaceBinding scope NsCtor "Node"),
+    ),
+    (
+      "declaring modules",
+      expectEqual ["p", "g"] (bindingImporters scope NsCtor "Node"),
+    ),
+  ]
+
+test "L10: a module alias binds dotted constructor spellings and installs bare labels" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB)]
+      """
+import a as A
+import b as A
+main = 0
+"""
+  expectEach [
+    (
+      "dotted",
+      expectEqual
+        (Some
+          (Ambiguous RungQualified [
+            declId NsCtor "a" "Node",
+            declId NsCtor "b" "Node",
+          ]))
+        (namespaceBinding scope NsCtor "A.Node"),
+    ),
+    (
+      "no bare constructor",
+      expectEqual None (namespaceBinding scope NsCtor "Node"),
+    ),
+    (
+      "bare labels",
+      expectEqual
+        (Some
+          (Ambiguous RungImport [
+            declId NsEffect "a" "E",
+            declId NsEffect "b" "E",
+          ]))
+        (namespaceBinding scope NsEffect "E"),
+    ),
+  ]
+
+test "an attributed import binds no constructor, type, interface or label" =
+  let scope =
+    scopeOf
+      [("a", spacesA), ("b", spacesB)]
+      """
+import a.*
+@inline
+import b.*
+main = 0
+"""
+  expectEqual (eachSpace (boundIn RungImport) ["a"]) (spaceAnswers scope)

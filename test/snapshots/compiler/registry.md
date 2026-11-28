@@ -1,5 +1,5 @@
 # META
-source_lines=1541
+source_lines=1545
 stages=DESUGAR,MARK
 # SOURCE
 -- Identity + registry substrate — Stage A-2 unit A-2.0
@@ -173,6 +173,7 @@ nsTag NsMethod = "method"
 nsTag NsCtor = "ctor"
 nsTag NsField = "field"
 nsTag NsValue = "value"
+nsTag NsEffect = "effect"
 
 -- ⚠️ `IdentOrigin` has no "unresolved" inhabitant and no empty-module
 -- inhabitant BY CONSTRUCTION (see its doc-comment in `frontend/ast.mdk`),
@@ -969,7 +970,7 @@ headBucketKey (Some (HkRigid _)) = None
 -- total fallback; `identBuiltinFixture` is a WELL-FORMED identity with a name
 -- no assertion below uses, so a fixture that silently fell back would show up
 -- as the WRONG identity (every fixture would collapse onto one row and
--- `regSize regAllNs == 6`, the `regBoth*` lookups and the `regShift` pair
+-- `regSize regAllNs == 7`, the `regBoth*` lookups and the `regShift` pair
 -- would all fail) rather than as a crash. That is checked, not assumed: see
 -- the `mkIdent`-is-Some doctest in the F1 block below.
 identBuiltinFixture : Ns -> String -> Ident
@@ -996,7 +997,7 @@ identTypeBarM = identIn NsType "m" "Bar"
 identTypeFooBuiltin : Ident
 identTypeFooBuiltin = identBuiltinFixture NsType "Foo"
 
--- ALL SIX namespaces at the SAME origin and the SAME name — the fixture the
+-- ALL SEVEN namespaces at the SAME origin and the SAME name — the fixture the
 -- namespace doctests below discriminate over. `size` is the exact spelling
 -- `Ns`'s doc-comment (`frontend/ast.mdk`) uses for the field-vs-method case,
 -- measured to check clean in one file.
@@ -1004,8 +1005,9 @@ identSizeIn : Ns -> Ident
 identSizeIn ns = identIn ns "m" "size"
 
 allNsIdents : List Ident
-allNsIdents =
-  map identSizeIn [NsType, NsIface, NsMethod, NsCtor, NsField, NsValue]
+allNsIdents = map identSizeIn [
+  NsType, NsIface, NsMethod, NsCtor, NsField, NsValue, NsEffect
+]
 
 -- Adversarial: two DIFFERENT Idents whose (origin-module, name) pair shifts
 -- a character across the module/name boundary — `"ab" ++ "c" == "a" ++
@@ -1068,7 +1070,7 @@ regIxUndet = regInsertK keyIxUndetInt 2 (regInsertK keyIxIntUndet 1 regEmpty)
 -- consumers, in `compiler/types/registry_test.mdk`.
 
 -- One entry per namespace, all under origin `m` and name `size`: any two
--- namespace tags collapsing into one makes this registry SMALLER than six.
+-- namespace tags collapsing into one makes this registry SMALLER than seven.
 regAllNs : Registry Int
 regAllNs = regFromEntries (zipNsValues allNsIdents 1)
 
@@ -1141,10 +1143,10 @@ mregOrderB = mregAdd identTypeFooM 1 (mregAdd identTypeFooM 2 mregEmpty)
 -- > regLookup identIfaceFooM regBothNs
 -- Some 2
 
--- ── F2: ALL SIX namespaces discriminate ────────────────────────────────────
+-- ── F2: ALL SEVEN namespaces discriminate ──────────────────────────────────
 -- The size assertion is the one that cannot be passed by a broken `nsTag`:
 -- ANY two tags rendering alike makes one entry overwrite the other and the
--- count drops. The six lookups then pin WHICH value each namespace holds.
+-- count drops. The seven lookups then pin WHICH value each namespace holds.
 --
 -- A version of this file exercising only `NsType`/`NsIface` is what this is
 -- MEASURED against (`git show <that commit>:compiler/types/registry.mdk`,
@@ -1156,7 +1158,7 @@ mregOrderB = mregAdd identTypeFooM 1 (mregAdd identTypeFooM 2 mregEmpty)
 -- mutations give 73/80 and 76/80, both exit 1; the counts are the measurement
 -- as taken, not a claim about the current corpus.
 -- > regSize regAllNs
--- 6
+-- 7
 -- > regLookup (identSizeIn NsType) regAllNs
 -- Some 1
 -- > regLookup (identSizeIn NsIface) regAllNs
@@ -1169,6 +1171,8 @@ mregOrderB = mregAdd identTypeFooM 1 (mregAdd identTypeFooM 2 mregEmpty)
 -- Some 5
 -- > regLookup (identSizeIn NsValue) regAllNs
 -- Some 6
+-- > regLookup (identSizeIn NsEffect) regAllNs
+-- Some 7
 
 -- Two Idents differing ONLY in IdentOrigin's module string do not collide.
 -- > regLookup identTypeFooM regBothOrigin
@@ -1557,6 +1561,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "nsTag" ((PCon "NsCtor")) (ELit (LString "ctor")))
 (DFunDef false "nsTag" ((PCon "NsField")) (ELit (LString "field")))
 (DFunDef false "nsTag" ((PCon "NsValue")) (ELit (LString "value")))
+(DFunDef false "nsTag" ((PCon "NsEffect")) (ELit (LString "effect")))
 (DTypeSig false "originTag" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
 (DFunDef false "originTag" ((PVar "origin")) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString "builtin"))) (ELam (PWild) (ELit (LString "module")))) (EVar "origin")))
 (DTypeSig false "originModuleOf" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
@@ -1745,7 +1750,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DTypeSig false "identSizeIn" (TyFun (TyCon "Ns") (TyCon "Ident")))
 (DFunDef false "identSizeIn" ((PVar "ns")) (EApp (EApp (EApp (EVar "identIn") (EVar "ns")) (ELit (LString "m"))) (ELit (LString "size"))))
 (DTypeSig false "allNsIdents" (TyApp (TyCon "List") (TyCon "Ident")))
-(DFunDef false "allNsIdents" () (EApp (EApp (EVar "map") (EVar "identSizeIn")) (EListLit (EVar "NsType") (EVar "NsIface") (EVar "NsMethod") (EVar "NsCtor") (EVar "NsField") (EVar "NsValue"))))
+(DFunDef false "allNsIdents" () (EApp (EApp (EVar "map") (EVar "identSizeIn")) (EListLit (EVar "NsType") (EVar "NsIface") (EVar "NsMethod") (EVar "NsCtor") (EVar "NsField") (EVar "NsValue") (EVar "NsEffect"))))
 (DTypeSig false "identShiftA" (TyCon "Ident"))
 (DFunDef false "identShiftA" () (EApp (EApp (EApp (EVar "identIn") (EVar "NsType")) (ELit (LString "ab"))) (ELit (LString "c"))))
 (DTypeSig false "identShiftB" (TyCon "Ident"))
@@ -1829,6 +1834,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "nsTag" ((PCon "NsCtor")) (ELit (LString "ctor")))
 (DFunDef false "nsTag" ((PCon "NsField")) (ELit (LString "field")))
 (DFunDef false "nsTag" ((PCon "NsValue")) (ELit (LString "value")))
+(DFunDef false "nsTag" ((PCon "NsEffect")) (ELit (LString "effect")))
 (DTypeSig false "originTag" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
 (DFunDef false "originTag" ((PVar "origin")) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString "builtin"))) (ELam (PWild) (ELit (LString "module")))) (EVar "origin")))
 (DTypeSig false "originModuleOf" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
@@ -2017,7 +2023,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DTypeSig false "identSizeIn" (TyFun (TyCon "Ns") (TyCon "Ident")))
 (DFunDef false "identSizeIn" ((PVar "ns")) (EApp (EApp (EApp (EVar "identIn") (EVar "ns")) (ELit (LString "m"))) (ELit (LString "size"))))
 (DTypeSig false "allNsIdents" (TyApp (TyCon "List") (TyCon "Ident")))
-(DFunDef false "allNsIdents" () (EApp (EApp (EMethodRef "map") (EVar "identSizeIn")) (EListLit (EVar "NsType") (EVar "NsIface") (EVar "NsMethod") (EVar "NsCtor") (EVar "NsField") (EVar "NsValue"))))
+(DFunDef false "allNsIdents" () (EApp (EApp (EMethodRef "map") (EVar "identSizeIn")) (EListLit (EVar "NsType") (EVar "NsIface") (EVar "NsMethod") (EVar "NsCtor") (EVar "NsField") (EVar "NsValue") (EVar "NsEffect"))))
 (DTypeSig false "identShiftA" (TyCon "Ident"))
 (DFunDef false "identShiftA" () (EApp (EApp (EApp (EVar "identIn") (EVar "NsType")) (ELit (LString "ab"))) (ELit (LString "c"))))
 (DTypeSig false "identShiftB" (TyCon "Ident"))

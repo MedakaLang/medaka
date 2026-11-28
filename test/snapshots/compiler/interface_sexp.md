@@ -1,5 +1,5 @@
 # META
-source_lines=1663
+source_lines=1666
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -405,6 +405,7 @@ nsNode NsMethod = SAtom "method"
 nsNode NsCtor = SAtom "ctor"
 nsNode NsField = SAtom "field"
 nsNode NsValue = SAtom "value"
+nsNode NsEffect = SAtom "effect"
 
 identNode : Ident -> SExp
 identNode (Ident ns origin name) = tagged "ident" [
@@ -1080,6 +1081,7 @@ nsHeads = [
   ("ctor", 0),
   ("field", 0),
   ("value", 0),
+  ("effect", 0),
 ]
 
 decNs : Reader Ns
@@ -1089,6 +1091,7 @@ decNs _ (SAtom "method") = Ok NsMethod
 decNs _ (SAtom "ctor") = Ok NsCtor
 decNs _ (SAtom "field") = Ok NsField
 decNs _ (SAtom "value") = Ok NsValue
+decNs _ (SAtom "effect") = Ok NsEffect
 decNs path node = misfit path nsHeads node
 
 decIdent : Reader Ident
@@ -1817,6 +1820,7 @@ decodeParsed _ _ top =
 (DFunDef false "nsNode" ((PCon "NsCtor")) (EApp (EVar "SAtom") (ELit (LString "ctor"))))
 (DFunDef false "nsNode" ((PCon "NsField")) (EApp (EVar "SAtom") (ELit (LString "field"))))
 (DFunDef false "nsNode" ((PCon "NsValue")) (EApp (EVar "SAtom") (ELit (LString "value"))))
+(DFunDef false "nsNode" ((PCon "NsEffect")) (EApp (EVar "SAtom") (ELit (LString "effect"))))
 (DTypeSig false "identNode" (TyFun (TyCon "Ident") (TyCon "SExp")))
 (DFunDef false "identNode" ((PCon "Ident" (PVar "ns") (PVar "origin") (PVar "name"))) (EApp (EApp (EVar "tagged") (ELit (LString "ident"))) (EListLit (EApp (EVar "nsNode") (EVar "ns")) (EApp (EVar "originNode") (EApp (EApp (EApp (EVar "identOriginFold") (EVar "OriginBuiltin")) (EVar "OriginModule")) (EVar "origin"))) (EApp (EVar "SAtom") (EVar "name")))))
 (DTypeSig false "tabKeyNode" (TyFun (TyCon "TabKey") (TyCon "SExp")))
@@ -2059,7 +2063,7 @@ decodeParsed _ _ top =
 (DFunDef false "decField" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "field"))) (PVar "n") (PVar "t")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "field"))) (ELit (LInt 1)))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decSurface") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "field"))) (ELit (LInt 2)))) (EVar "t"))) (ELam ((PVar "t1")) (EApp (EVar "Ok") (EApp (EApp (EVar "Field") (EVar "name")) (EVar "t1"))))))))
 (DFunDef false "decField" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "field")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "nsHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "nsHeads" () (EListLit (ETuple (ELit (LString "type")) (ELit (LInt 0))) (ETuple (ELit (LString "iface")) (ELit (LInt 0))) (ETuple (ELit (LString "method")) (ELit (LInt 0))) (ETuple (ELit (LString "ctor")) (ELit (LInt 0))) (ETuple (ELit (LString "field")) (ELit (LInt 0))) (ETuple (ELit (LString "value")) (ELit (LInt 0)))))
+(DFunDef false "nsHeads" () (EListLit (ETuple (ELit (LString "type")) (ELit (LInt 0))) (ETuple (ELit (LString "iface")) (ELit (LInt 0))) (ETuple (ELit (LString "method")) (ELit (LInt 0))) (ETuple (ELit (LString "ctor")) (ELit (LInt 0))) (ETuple (ELit (LString "field")) (ELit (LInt 0))) (ETuple (ELit (LString "value")) (ELit (LInt 0))) (ETuple (ELit (LString "effect")) (ELit (LInt 0)))))
 (DTypeSig false "decNs" (TyApp (TyCon "Reader") (TyCon "Ns")))
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "type")))) (EApp (EVar "Ok") (EVar "NsType")))
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "iface")))) (EApp (EVar "Ok") (EVar "NsIface")))
@@ -2067,6 +2071,7 @@ decodeParsed _ _ top =
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "ctor")))) (EApp (EVar "Ok") (EVar "NsCtor")))
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "field")))) (EApp (EVar "Ok") (EVar "NsField")))
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "value")))) (EApp (EVar "Ok") (EVar "NsValue")))
+(DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "effect")))) (EApp (EVar "Ok") (EVar "NsEffect")))
 (DFunDef false "decNs" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EVar "nsHeads")) (EVar "node")))
 (DTypeSig false "decIdent" (TyApp (TyCon "Reader") (TyCon "Ident")))
 (DFunDef false "decIdent" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "ident"))) (PVar "ns") (PVar "o") (PVar "n")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decNs") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ident"))) (ELit (LInt 1)))) (EVar "ns"))) (ELam ((PVar "ns1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOrigin") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ident"))) (ELit (LInt 2)))) (EVar "o"))) (ELam ((PVar "origin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ident"))) (ELit (LInt 3)))) (EVar "n"))) (ELam ((PVar "name")) (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "ns1")) (EVar "origin")) (EVar "name")) (arm (PCon "Some" (PVar "ident")) () (EApp (EVar "Ok") (EVar "ident"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ident"))) (ELit (LInt 2)))) (EVar "o")) (ELit (LString "an identity names a module or builtin"))))))))))))
@@ -2375,6 +2380,7 @@ decodeParsed _ _ top =
 (DFunDef false "nsNode" ((PCon "NsCtor")) (EApp (EVar "SAtom") (ELit (LString "ctor"))))
 (DFunDef false "nsNode" ((PCon "NsField")) (EApp (EVar "SAtom") (ELit (LString "field"))))
 (DFunDef false "nsNode" ((PCon "NsValue")) (EApp (EVar "SAtom") (ELit (LString "value"))))
+(DFunDef false "nsNode" ((PCon "NsEffect")) (EApp (EVar "SAtom") (ELit (LString "effect"))))
 (DTypeSig false "identNode" (TyFun (TyCon "Ident") (TyCon "SExp")))
 (DFunDef false "identNode" ((PCon "Ident" (PVar "ns") (PVar "origin") (PVar "name"))) (EApp (EApp (EVar "tagged") (ELit (LString "ident"))) (EListLit (EApp (EVar "nsNode") (EVar "ns")) (EApp (EVar "originNode") (EApp (EApp (EApp (EVar "identOriginFold") (EVar "OriginBuiltin")) (EVar "OriginModule")) (EVar "origin"))) (EApp (EVar "SAtom") (EVar "name")))))
 (DTypeSig false "tabKeyNode" (TyFun (TyCon "TabKey") (TyCon "SExp")))
@@ -2617,7 +2623,7 @@ decodeParsed _ _ top =
 (DFunDef false "decField" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "field"))) (PVar "n") (PVar "t")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "field"))) (ELit (LInt 1)))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decSurface") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "field"))) (ELit (LInt 2)))) (EVar "t"))) (ELam ((PVar "t1")) (EApp (EVar "Ok") (EApp (EApp (EVar "Field") (EVar "name")) (EVar "t1"))))))))
 (DFunDef false "decField" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "field")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "nsHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "nsHeads" () (EListLit (ETuple (ELit (LString "type")) (ELit (LInt 0))) (ETuple (ELit (LString "iface")) (ELit (LInt 0))) (ETuple (ELit (LString "method")) (ELit (LInt 0))) (ETuple (ELit (LString "ctor")) (ELit (LInt 0))) (ETuple (ELit (LString "field")) (ELit (LInt 0))) (ETuple (ELit (LString "value")) (ELit (LInt 0)))))
+(DFunDef false "nsHeads" () (EListLit (ETuple (ELit (LString "type")) (ELit (LInt 0))) (ETuple (ELit (LString "iface")) (ELit (LInt 0))) (ETuple (ELit (LString "method")) (ELit (LInt 0))) (ETuple (ELit (LString "ctor")) (ELit (LInt 0))) (ETuple (ELit (LString "field")) (ELit (LInt 0))) (ETuple (ELit (LString "value")) (ELit (LInt 0))) (ETuple (ELit (LString "effect")) (ELit (LInt 0)))))
 (DTypeSig false "decNs" (TyApp (TyCon "Reader") (TyCon "Ns")))
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "type")))) (EApp (EVar "Ok") (EVar "NsType")))
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "iface")))) (EApp (EVar "Ok") (EVar "NsIface")))
@@ -2625,6 +2631,7 @@ decodeParsed _ _ top =
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "ctor")))) (EApp (EVar "Ok") (EVar "NsCtor")))
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "field")))) (EApp (EVar "Ok") (EVar "NsField")))
 (DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "value")))) (EApp (EVar "Ok") (EVar "NsValue")))
+(DFunDef false "decNs" (PWild (PCon "SAtom" (PLit (LString "effect")))) (EApp (EVar "Ok") (EVar "NsEffect")))
 (DFunDef false "decNs" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EVar "nsHeads")) (EVar "node")))
 (DTypeSig false "decIdent" (TyApp (TyCon "Reader") (TyCon "Ident")))
 (DFunDef false "decIdent" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "ident"))) (PVar "ns") (PVar "o") (PVar "n")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decNs") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ident"))) (ELit (LInt 1)))) (EVar "ns"))) (ELam ((PVar "ns1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOrigin") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ident"))) (ELit (LInt 2)))) (EVar "o"))) (ELam ((PVar "origin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ident"))) (ELit (LInt 3)))) (EVar "n"))) (ELam ((PVar "name")) (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "ns1")) (EVar "origin")) (EVar "name")) (arm (PCon "Some" (PVar "ident")) () (EApp (EVar "Ok") (EVar "ident"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ident"))) (ELit (LInt 2)))) (EVar "o")) (ELit (LString "an identity names a module or builtin"))))))))))))

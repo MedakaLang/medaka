@@ -209,16 +209,16 @@ defaultReceiverDict method = "$self_\{method}"
 -- (16 < 25).  The split is therefore justified by the `support/` figure
 -- above and by the dependency direction, NOT by ast-vs-registry gate counts.
 --
--- SIX namespaces, matching the six declaration kinds #1070 catalogs as
--- distinct collision surfaces: a type name, an interface name, an interface
--- method name, a data/newtype constructor name, a record field name, and an
--- ordinary top-level value name are six independent spellings-may-collide
--- domains.  MEASURED 2026-08-03, exit 0: `data Cfg = MkCfg { size : Int }`
+-- SEVEN namespaces: the six declaration kinds #1070 catalogs as distinct
+-- collision surfaces (a type name, an interface name, an interface method
+-- name, a data/newtype constructor name, a record field name, and an ordinary
+-- top-level value name) and an effect label, seven independent
+-- spellings-may-collide domains.  MEASURED 2026-08-03, exit 0: `data Cfg = MkCfg { size : Int }`
 -- plus `interface Sizeable a where size : a -> Int` in one file checks
 -- clean — `size` names two different declarations, in the FIELD and METHOD
 -- namespaces, without colliding as declarations.  ONE `Ns`-tagged `Ident`
--- type rather than six parallel identity types is deliberate: it means one
--- comparator (`deriving (Eq, Ord, Debug)` below — ONE derivation, not six),
+-- type rather than seven parallel identity types is deliberate: it means one
+-- comparator (`deriving (Eq, Ord, Debug)` below — ONE derivation, not seven),
 -- one collision-free key renderer (`identKey`, `types/registry.mdk`), and
 -- one place a namespace tag can be forgotten.
 --
@@ -231,10 +231,10 @@ defaultReceiverDict method = "$self_\{method}"
 -- never meet on one key.
 -- ⚠️ `test/references_fixtures/iface_ty_collide/` is NOT the regression
 -- fixture for that tag, and an earlier draft of this comment cited it as if
--- it were.  `resolve.mdk:758-774` says what it actually witnesses: that
--- `typeAmbiguous` and `ifaceAmbiguous` are TWO SEPARATE TABLES — a design it
--- explicitly CONTRASTS with the tag (*"Two tables get the same separation
--- with no key encoding at all"*).  It pins the separation, not the encoding.
+-- it were.  `resolve.mdk`'s `importAmbiguity` says what it actually
+-- witnesses: that a module's scope answers the type and the interface
+-- namespace apart, with no key encoding at all.  It pins the separation, not
+-- the encoding.
 public export data Ns =
   | NsType
   | NsIface
@@ -242,6 +242,7 @@ public export data Ns =
   | NsCtor
   | NsField
   | NsValue
+  | NsEffect
   deriving (Eq, Ord, Debug)
 
 -- ── The origin half of an identity: NO "unresolved" inhabitant (§8 I6.3) ───
