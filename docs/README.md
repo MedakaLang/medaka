@@ -221,6 +221,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`percent.md`](stdlib/percent.md) | percent | — |
 | [`process.md`](stdlib/process.md) | process | — |
 | [`process_async.md`](stdlib/process_async.md) | process_async | — |
+| [`random.md`](stdlib/random.md) | random | — |
 | [`regex.md`](stdlib/regex.md) | regex | — |
 | [`runtime.md`](stdlib/runtime.md) | runtime | — |
 | [`seq.md`](stdlib/seq.md) | seq | — |

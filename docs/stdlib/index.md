@@ -1005,6 +1005,21 @@ Child processes under the async scheduler: reads, writes, waits and launches tha
 - [`StopResult`](process_async.md#stopresult)
 - [`terminateUntil`](process_async.md#terminateuntil)
 
+## [`random`](random.md)
+
+Random values: integers and floats in a range, choices, shuffles and samples from the seeded stream, and bytes from the operating system's entropy.
+
+- [`intBetween`](random.md#intbetween)
+- [`float`](random.md#float)
+- [`floatBetween`](random.md#floatbetween)
+- [`bool`](random.md#bool)
+- [`choice`](random.md#choice)
+- [`shuffle`](random.md#shuffle)
+- [`sample`](random.md#sample)
+- [`bytes`](random.md#bytes)
+- [`secureBytes`](random.md#securebytes)
+- [`secureToken`](random.md#securetoken)
+
 ## [`regex`](regex.md)
 
 Regular expressions, matched in linear time.
