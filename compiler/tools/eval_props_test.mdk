@@ -384,6 +384,11 @@ expectIsolated want (Ok (code, report)) = expectAll [
   expectRowsAndCode 1 want (Ok (code, report)),
   labelFail
     (stringify report)
+    (expectEqual
+      []
+      (filter (/= "91|20") (map replayShape (propertyRows report)))),
+  labelFail
+    (stringify report)
     (expectTextContainsAll
       ["batch aborted", "body boundary proof"]
       (detailOf "panics" report)),

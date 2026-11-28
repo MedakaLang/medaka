@@ -1,5 +1,5 @@
 # META
-source_lines=1834
+source_lines=1835
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted property-test runner.
@@ -1578,6 +1578,7 @@ runtimeResult name seed cases detail =
     detail
     seed
     cases
+
 -- Runs one planned prop: an unusable helper binding is the row, otherwise
 -- [finder] runs after the custom stream is seeded, so the draws it makes start
 -- from [seed].

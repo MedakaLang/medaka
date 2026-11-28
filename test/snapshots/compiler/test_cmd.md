@@ -3756,10 +3756,6 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
     runEvalRequestRows nonce pair (Some diags) target tsrc userDecls requests
     emitEvalPropEnd nonce
 
--- `held` is the diagnostics of the elaboration that built the pair, when that
--- elaboration had the input a helper baseline needs (`helperElabDiags`); None
--- makes helper validation drive its own baseline. Every row reaches stdout
--- through [nonce]'s framing, one at a time as it is known.
 emitWorkerRuntimeRows : String -> List PropRequest -> String -> <IO> Unit
 emitWorkerRuntimeRows nonce requests detail =
   emitEvalPropRows nonce (workerRuntimeRows requests detail)
@@ -3770,6 +3766,10 @@ emitPlanErrorRows nonce err requests =
     nonce
     (preparedResults (map (preparedPlanError "eval" err) requests))
 
+-- `held` is the diagnostics of the elaboration that built the pair, when that
+-- elaboration had the input a helper baseline needs (`helperElabDiags`); None
+-- makes helper validation drive its own baseline. Every row reaches stdout
+-- through [nonce]'s framing, one at a time as it is known.
 runEvalRequestRows : String ->
   TestPair ->
   Option (List (String, TcDiag)) ->
