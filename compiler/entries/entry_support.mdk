@@ -265,7 +265,8 @@ public export data EmitAsk = EmitAsk {
 }
 
 -- `EmitResolved resolved`: the graph as `build`'s gate resolved it, or as an
--- ungated run resolved it without refusing anything.  `EmitJson path front`: the
+-- ungated run resolved it, which has refused (`refuseResolved`) every program
+-- its resolve rejects before any drive sees the value.  `EmitJson path front`: the
 -- `--json` route, whose front end resolves, with the envelope file and what the
 -- gate kept for it.
 export data EmitFront = EmitResolved ResolvedProgram | EmitJson String JsonFront

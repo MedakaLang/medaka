@@ -134,37 +134,24 @@
 #     reject — which is why the reject reaches a multi-module case for the first
 #     time.
 #
-# WHAT STILL DISAGREES, AND IT IS ONE THING. The child owns the TYPE verdict for a
-# build; resolve stays with the parent (ruling 3), and no child process ever sees
-# an R- code. So every remaining row here is a case whose only reject is
-# R-AMBIGUOUS-CTOR — `1253`, `control-…`, and `733` in the orderings where the
-# cascade does not fire. `733`'s row is now two signatures for that reason: its
-# emitter verdict inherits #733's own order-dependence, because whether the child
-# rejects is exactly whether that ordering produced a T- code for it to see. Read
-# that as #733 becoming observable one stage later, not as a new order-dependence.
+# ── WHAT THIS FILE HOLDS: NO ROWS ─────────────────────────────────────────────
 #
-# ⚠️ THE `1667` DELETION IS CLASS-SCOPED — DO NOT READ IT AS "#1667 IS CLOSED".
-# #1667 is "the emitter accepts a program check/run/build reject". Shape (a) closes
-# its TYPECHECK half and leaves its RESOLVE half wholly open, because the point of
-# shape (a) is that the child does not resolve. That surviving half is exactly what
-# the `1253-record-form-ctor-head-decided-by-import-order` and
-# `control-ambiguous-ctor-reject-invariant` rows below still measure: both are
-# `check=1;emit=0:ir` on the branch as they were on main. The deleted row was the
-# T-TYPE-MISMATCH instance; those two are the R-AMBIGUOUS-CTOR instances of the same
-# claim. The `1667` row in test/MUST-FAIL-NOT-PINNABLE.txt therefore still holds and
-# must NOT be deleted with this one: its "GUARDED INSTEAD by this ledger" is still
-# true, by those two rows and by the now-unledgered `1667` CASE itself.
+# Every case in the corpus AGREES, so no row is written. The raw emitter rejects
+# what `check` rejects in both halves: the child owns the TYPE verdict (above),
+# and the ungated child resolves the graph once and refuses a program its resolve
+# rejects before any drive (`refuseResolved`, compiler/entries/entry_support.mdk),
+# under the exit code a typecheck reject takes. So an R-only reject
+# (R-AMBIGUOUS-CTOR, R-AMBIGUOUS-INTERFACE, R-AMBIGUOUS-OCCURRENCE) signs
+# `check=1;emit=3:noir` in every ordering, as a T- reject does, and #733's
+# order-dependence does not reach this cell. The `1667-emitter-accepts-check-rejects`
+# case and the R-rejecting cases stay in the corpus unledgered, so an emitter that
+# accepts a program `check` rejects fails this gate by name.
 #
-# ── WHAT THE EMITTER-VERDICT CELL MEASURES SINCE RULING 3 ─────────────────────
+# ── WHAT THE EMITTER-VERDICT CELL MEASURES ────────────────────────────────────
 #
-# It measures a configuration PRODUCTION NEVER REACHES. The arm invokes the raw
-# `./medaka_emitter` on a graph directly; under `medaka build` the parent's
-# `resolveModulesErrorsByFile` returns `Err` on every R-rejecting case here and the
-# child is never spawned at all. So for `1253`, `control-…` and `733` the user-facing
-# verdict is the parent's single R-AMBIGUOUS-CTOR, order-invariant, byte-identical to
-# main's on both arms — the "that bound is what keeps #1667 off the S0 ladder"
-# paragraph above, one process further out. This is still a useful guard: it is the
-# only thing watching what the child alone would do, which is what a future slice
-# that moved resolve into the child would silently change. It is not evidence about
-# what a user sees today.
+# The raw `./medaka_emitter`'s verdict on a graph against `check`'s. Under
+# `medaka build` the parent's gate refuses an R-rejecting case before the child is
+# spawned, so this cell watches the child alone: it is the only thing that sees an
+# ungated child stop refusing what its resolve rejects. It is not evidence about
+# what a user sees.
 
