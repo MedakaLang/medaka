@@ -2377,6 +2377,19 @@ hasFoldable [] = False
 hasFoldable ((DInterface { name = "Foldable", ... }) :: _) = True
 hasFoldable (_ :: rest) = hasFoldable rest
 
+-- [extra] appended to the decls of the LAST of [mods], the entry: the loader
+-- returns modules dependency-first.  The position, not a recomputed module id,
+-- because a key recomputed from the target path and roots can differ from the
+-- loader's (a target below its own `medaka.toml`), which would inject into the
+-- wrong module or none.
+export
+injectIntoLast : List Decl ->
+  List (String, List Decl) ->
+  List (String, List Decl)
+injectIntoLast _ [] = []
+injectIntoLast extra [(mid, decls)] = [(mid, decls ++ extra)]
+injectIntoLast extra (m :: rest) = m :: injectIntoLast extra rest
+
 -- ── FRESH type declarations, identity not yet acquired (#1110) ──────────────
 -- The peers of `tyConUnresolved` above, and the same contract: these are the
 -- ONLY producers of a decl-layer `OriginUnresolved`, so `grep -rwE

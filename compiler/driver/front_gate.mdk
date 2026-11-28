@@ -229,6 +229,7 @@ loadRefusal stdlibDir entry lerr = match readSource entry
 -- surface passes (`surfaceErrors`), against the entry file.  A graph: each
 -- module's resolve errors against its own file (`resolvedErrorsByFile`), the
 -- seam `check` uses.
+export
 resolveRefusal : String ->
   String ->
   List (String, String, List Decl) ->

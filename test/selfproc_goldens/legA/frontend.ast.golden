@@ -49,6 +49,7 @@ ifaceIdMatches : String -> String -> Bool
 ifaceIdentity : TyConOrigin -> String -> String
 ifaceMethodName : IfaceMethod -> String
 implMethodName : ImplMethod -> String
+injectIntoLast : List Decl -> List (String, List Decl) -> List (String, List Decl)
 intMinLiteralHelp : String
 intMinLiteralMsg : String
 isBoxed64Head : String -> Bool

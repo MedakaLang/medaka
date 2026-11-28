@@ -1,5 +1,5 @@
 # META
-source_lines=6791
+source_lines=6822
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -4944,6 +4944,37 @@ resolveModuleIn walk subject known mid prog =
       prog
   ResolvedModule mid prog errs (Some exp)
 
+-- [prog], resolved under [walk], with its last module resolved again from
+-- [decls]: what `resolveGraph walk` gives for the same modules with the last
+-- one's decls replaced, since a module's resolve reads only the modules before
+-- it, whose values are kept as they are.  The last module is never served from
+-- a cache, so a module whose decls changed under the same path and source is
+-- judged by its new decls.
+export
+resolveLastAgain : ResolveWalk ->
+  ResolvedProgram ->
+  List Decl ->
+  ResolvedProgram
+resolveLastAgain walk (ResolvedProgram _ _ _ mods) decls = match reverseL mods
+  [] => assembleResolved walk []
+  lastM :: earlierRev =>
+    let earlier = reverseL earlierRev
+    let mid = resolvedModuleId lastM
+    let known = fold (flip knownAfter) omEmpty earlier
+    let pairs =
+      map (m => (resolvedModuleId m, resolvedDecls m)) earlier ++ [(mid, decls)]
+    assembleResolved
+      walk
+      (earlier
+        ++ [
+          resolveModuleIn
+            walk
+            (importerSubject walk.rwSibling pairs mid)
+            known
+            mid
+            decls,
+        ])
+
 -- [mods], dependency-first, as one program resolved under [walk].
 export
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
@@ -7929,6 +7960,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resolveGraphFrom" ((PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
 (DTypeSig true "resolveModuleIn" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
 (DFunDef false "resolveModuleIn" ((PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleG") (EApp (EVar "internalGuardFor") (EVar "trusted"))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))))))
+(DTypeSig true "resolveLastAgain" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "ResolvedProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
+(DFunDef false "resolveLastAgain" ((PVar "walk") (PCon "ResolvedProgram" PWild PWild PWild (PVar "mods")) (PVar "decls")) (EMatch (EApp (EVar "reverseL") (EVar "mods")) (arm (PList) () (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit))) (arm (PCons (PVar "lastM") (PVar "earlierRev")) () (EBlock (DoLet false false (PVar "earlier") (EApp (EVar "reverseL") (EVar "earlierRev"))) (DoLet false false (PVar "mid") (EApp (EVar "resolvedModuleId") (EVar "lastM"))) (DoLet false false (PVar "known") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "flip") (EVar "knownAfter"))) (EVar "omEmpty")) (EVar "earlier"))) (DoLet false false (PVar "pairs") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedDecls") (EVar "m"))))) (EVar "earlier")) (EListLit (ETuple (EVar "mid") (EVar "decls"))))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EBinOp "++" (EVar "earlier") (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EApp (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "pairs")) (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "decls"))))))))))
 (DTypeSig true "assembleResolved" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyCon "ResolvedModule")) (TyCon "ResolvedProgram"))))
 (DFunDef false "assembleResolved" ((PVar "walk") (PVar "mods")) (EApp (EApp (EApp (EApp (EVar "ResolvedProgram") (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "mods")))
 (DTypeSig true "restrictResolved" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyCon "ResolvedProgram"))))
@@ -9530,6 +9563,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resolveGraphFrom" ((PVar "walk") (PVar "known0") (PVar "mods")) (ELetGroup ((lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EBinOp "::" (EVar "m") (EApp (EApp (EVar "go") (EApp (EApp (EVar "knownAfter") (EVar "m")) (EVar "known"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "known0")) (EVar "mods"))))
 (DTypeSig true "resolveModuleIn" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule")))))))
 (DFunDef false "resolveModuleIn" ((PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleG") (EApp (EVar "internalGuardFor") (EVar "trusted"))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))))))
+(DTypeSig true "resolveLastAgain" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "ResolvedProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
+(DFunDef false "resolveLastAgain" ((PVar "walk") (PCon "ResolvedProgram" PWild PWild PWild (PVar "mods")) (PVar "decls")) (EMatch (EApp (EVar "reverseL") (EVar "mods")) (arm (PList) () (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit))) (arm (PCons (PVar "lastM") (PVar "earlierRev")) () (EBlock (DoLet false false (PVar "earlier") (EApp (EVar "reverseL") (EVar "earlierRev"))) (DoLet false false (PVar "mid") (EApp (EVar "resolvedModuleId") (EVar "lastM"))) (DoLet false false (PVar "known") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "flip") (EVar "knownAfter"))) (EVar "omEmpty")) (EVar "earlier"))) (DoLet false false (PVar "pairs") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedDecls") (EVar "m"))))) (EVar "earlier")) (EListLit (ETuple (EVar "mid") (EVar "decls"))))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EBinOp "++" (EVar "earlier") (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EApp (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "pairs")) (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "decls"))))))))))
 (DTypeSig true "assembleResolved" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyCon "ResolvedModule")) (TyCon "ResolvedProgram"))))
 (DFunDef false "assembleResolved" ((PVar "walk") (PVar "mods")) (EApp (EApp (EApp (EApp (EVar "ResolvedProgram") (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "mods")))
 (DTypeSig true "restrictResolved" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyCon "ResolvedProgram"))))

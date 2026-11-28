@@ -4940,6 +4940,37 @@ resolveModuleIn walk subject known mid prog =
       prog
   ResolvedModule mid prog errs (Some exp)
 
+-- [prog], resolved under [walk], with its last module resolved again from
+-- [decls]: what `resolveGraph walk` gives for the same modules with the last
+-- one's decls replaced, since a module's resolve reads only the modules before
+-- it, whose values are kept as they are.  The last module is never served from
+-- a cache, so a module whose decls changed under the same path and source is
+-- judged by its new decls.
+export
+resolveLastAgain : ResolveWalk ->
+  ResolvedProgram ->
+  List Decl ->
+  ResolvedProgram
+resolveLastAgain walk (ResolvedProgram _ _ _ mods) decls = match reverseL mods
+  [] => assembleResolved walk []
+  lastM :: earlierRev =>
+    let earlier = reverseL earlierRev
+    let mid = resolvedModuleId lastM
+    let known = fold (flip knownAfter) omEmpty earlier
+    let pairs =
+      map (m => (resolvedModuleId m, resolvedDecls m)) earlier ++ [(mid, decls)]
+    assembleResolved
+      walk
+      (earlier
+        ++ [
+          resolveModuleIn
+            walk
+            (importerSubject walk.rwSibling pairs mid)
+            known
+            mid
+            decls,
+        ])
+
 -- [mods], dependency-first, as one program resolved under [walk].
 export
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram

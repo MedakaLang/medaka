@@ -66,6 +66,7 @@ import driver.front_gate.{
   frontGate,
   frontGateJson,
   frontGateOfEnv,
+  resolveRefusal,
   writeGateAck,
   frontJsonVerdict,
   jsonEnvelope,
@@ -235,12 +236,14 @@ usageModules = "usage: <runtime.mdk> <core.mdk> <entry.mdk> [root ...]"
 -- + its transitive imports via the loader (dependency-first), desugars runtime +
 -- core + every loaded module, then calls `runEmit inputs resolved` over the graph
 -- as the child's front end resolved it (which owns elaboration/lowering/emission
--- and does its own IO).  Shared by the LLVM/WasmGC multi-module emit drivers
--- (llvm_bootstrap_lex_main, llvm_emit_modules_main, wasm_emit_gaps_main,
--- wasm_emit_modules_main).
+-- and does its own IO).  Shared by the oracle probes (llvm_bootstrap_lex_main,
+-- wasm_emit_gaps_main, eval_autoprint_main, vm_autoprint_main).  It is their
+-- door: the program they are handed need not resolve (the engines gate feeds
+-- them fixtures the shipping verbs reject), so it refuses nothing;
+-- `driveModulesLocated` is the spawned emitter child's.
 export
 driveModules : (DriveInputs -> ResolvedProgram -> <IO> Unit) -> <IO> Unit
-driveModules runEmit = driveModulesLocated (ask _ _ _ modsD =>
+driveModules runEmit = driveModulesFor OracleProbe (ask _ _ _ modsD =>
   runEmit (emitDriveInputs !selectedProfile ask) (askResolved ask modsD))
 
 -- The graph [ask]'s front end resolved.  An ask on the `--json` route carries no
@@ -264,7 +267,9 @@ public export data EmitAsk = EmitAsk {
 }
 
 -- `EmitResolved resolved`: the graph as `build`'s gate resolved it, or as an
--- ungated run resolved it without refusing anything.  `EmitJson path front`: the
+-- ungated run resolved it: the emitter child has refused (`refuseResolved`)
+-- every program its resolve rejects before any drive sees the value, an oracle
+-- probe has not.  `EmitJson path front`: the
 -- `--json` route, whose front end resolves, with the envelope file and what the
 -- gate kept for it.
 export data EmitFront = EmitResolved ResolvedProgram | EmitJson String JsonFront
@@ -298,13 +303,29 @@ holdShippedPrelude stdlibDir rsrc csrc = match getEnv preludeCompilerEnv
 -- triples and the route's ask (`runEmitAsked`) as well — the emit drivers do,
 -- because since the parent `medaka build` process stopped typechecking they own
 -- the located diagnostics for the build and need each module's own file to
--- render against.
+-- render against.  It is the door of the emitters `medaka build` and `medaka
+-- test` spawn, which refuse a program their resolve rejects.
 export
 driveModulesLocated : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   <IO> Unit
-driveModulesLocated runEmit = match args ()
+driveModulesLocated runEmit = driveModulesFor EmitterChild runEmit
+
+-- Who is driving: the emitter a verb spawns, which owns the refusal of a
+-- program that does not resolve, or an oracle probe, which runs what it is given.
+data EmitRole = EmitterChild | OracleProbe
+
+driveModulesFor : EmitRole ->
+  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
+  <IO> Unit
+driveModulesFor role runEmit = match args ()
   runtimeP :: coreP :: entry :: roots =>
-    driveModulesGo runEmit runtimeP coreP entry (rootsOrDefault entry roots)
+    driveModulesGo
+      role
+      runEmit
+      runtimeP
+      coreP
+      entry
+      (rootsOrDefault entry roots)
   _ => failWith usageModules
 
 -- Kept as a local one-liner in each of its three call sites (here,
@@ -339,13 +360,14 @@ loadModulesLocated entry roots =
 -- diagnostics itself, and placeholder 1:0 spans with no path render them as
 -- `(module <mid>)` with no caret.  `ELoc` is transparent to every backend, so
 -- the emitted IR is unchanged by the swap.
-driveModulesGo : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
+driveModulesGo : EmitRole ->
+  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   String ->
   String ->
   String ->
   List String ->
   <IO> Unit
-driveModulesGo runEmit runtimeP coreP entry roots =
+driveModulesGo role runEmit runtimeP coreP entry roots =
   let r = do
     rsrc <- readFile runtimeP
     csrc <- readFile coreP
@@ -395,8 +417,9 @@ driveModulesGo runEmit runtimeP coreP entry roots =
               (resolvedCore resolved)
               (resolvedModules resolved)
       -- No gate: the graph is resolved once, under `medaka test`'s walk (internal
-      -- externs allowed), so its drive is handed resolve's value; nothing is
-      -- refused, because the parent already gave the verdict.
+      -- externs allowed), and the emitter child refuses a program that resolve
+      -- rejects as the gate refuses it before any drive; an oracle probe drives it
+      -- anyway.  Either way the drive is handed resolve's value.
       (None, _) => match loadProgramFilesLocatedE (_ => None) entry roots
         Err e => failWith (moduleLoadHint (loadErrorMessage e))
         Ok mods =>
@@ -407,8 +430,10 @@ driveModulesGo runEmit runtimeP coreP entry roots =
             runEmit
             (rsrc, csrc)
             (sibling =>
-              EmitResolved
-                (resolveGraph (internalFrontWalk sibling rsrc csrc) modsD))
+              let resolved =
+                resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
+              refuseResolved role (dirOf coreP) entry mods resolved
+              EmitResolved resolved)
             coreP
             entry
             roots
@@ -416,6 +441,23 @@ driveModulesGo runEmit runtimeP coreP entry roots =
             runtimeD
             coreD
             modsD
+
+-- The ungated emitter child's verdict on its one resolve: the refusal `build`'s
+-- gate prints for the same program, under the same exit code.  An oracle probe
+-- has none.
+refuseResolved : EmitRole ->
+  String ->
+  String ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  <IO> Unit
+refuseResolved OracleProbe _ _ _ _ = ()
+refuseResolved EmitterChild stdlibDir entry mods resolved =
+  match resolveRefusal stdlibDir entry mods resolved
+    None => ()
+    Some msg =>
+      ePutStrLn msg
+      stageExit emitDiagExitCode
 
 -- A `--json` refusal: the envelope goes to the file, nothing to stderr, under
 -- the code that tells `build` the child's verdict is a diagnostic.
@@ -435,7 +477,7 @@ refuseJson path cj =
 -- [frontOf] gives the route's front end from the graph's test sibling pairs.
 emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   (String, String) ->
-  (List SiblingPair -> EmitFront) ->
+  (List SiblingPair -> <IO> EmitFront) ->
   String ->
   String ->
   List String ->
@@ -465,9 +507,10 @@ emitLoaded runEmit srcs frontOf coreP entry roots mods runtimeD coreD modsD =
   let sibling = match standsFor
     Some real => siblingPairsAt real roots mods
     None => siblingPairsOf roots mods
+  let front = frontOf sibling
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
-    askFront = frontOf sibling,
+    askFront = front,
     askOwnership = ownership,
     askSibling = sibling,
   }
