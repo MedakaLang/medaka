@@ -3756,6 +3756,16 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
 -- elaboration had the input a helper baseline needs (`helperElabDiags`); None
 -- makes helper validation drive its own baseline. Every row reaches stdout
 -- through [nonce]'s framing, one at a time as it is known.
+emitWorkerRuntimeRows : String -> List PropRequest -> String -> <IO> Unit
+emitWorkerRuntimeRows nonce requests detail =
+  emitEvalPropRows nonce (workerRuntimeRows requests detail)
+
+emitPlanErrorRows : String -> PlanError -> List PropRequest -> <IO> Unit
+emitPlanErrorRows nonce err requests =
+  emitEvalPropRows
+    nonce
+    (preparedResults (map (preparedPlanError "eval" err) requests))
+
 runEvalRequestRows : String ->
   TestPair ->
   Option (List (String, TcDiag)) ->
@@ -3765,11 +3775,10 @@ runEvalRequestRows : String ->
   List PropRequest ->
   <IO> Unit
 runEvalRequestRows nonce (TestPairErr message) _ _ _ _ requests =
-  emitEvalPropRows
+  emitWorkerRuntimeRows
     nonce
-    (workerRuntimeRows
-      requests
-      "interpreter property worker could not prepare properties: \{message}")
+    requests
+    "interpreter property worker could not prepare properties: \{message}"
 runEvalRequestRows nonce (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
   let root = rootPlanModuleId rawM target
   let modules = planModules rawCoreM coreM rawM modsM
@@ -3778,10 +3787,7 @@ runEvalRequestRows nonce (TestPair runtimeM rawCoreM coreM rawM modsM factsM) he
     modules
     requests
     (elaboratedRootProps modsM userDecls))
-    Err err =>
-      emitEvalPropRows
-        nonce
-        (preparedResults (map (preparedPlanError "eval" err) requests))
+    Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, rows) =>
       match customPlansReachable planEnv (preparedPlans rows)
         [] => runEvalPreparedRows nonce planEnv [] rows tsrc coreM modsM factsM
@@ -3813,52 +3819,42 @@ runValidatedEvalRequests : String ->
 runValidatedEvalRequests nonce (HelperValidation pair helpers rejected protocol) target tsrc userDecls requests =
   match protocol
     Some message =>
-      runEvalProtocolRequests nonce pair message target tsrc userDecls requests
-    None => match pair
-      TestPairErr message =>
-        emitEvalPropRows
-          nonce
-          (workerRuntimeRows
-            requests
-            "interpreter property helpers could not prepare: \{message}")
-      TestPair _runtimeM rawCoreM coreM rawM modsM factsM =>
-        let root = rootPlanModuleId rawM target
-        let modules = planModules rawCoreM coreM rawM modsM
-        match (planPropRequestsTimed
-          root
-          modules
-          requests
-          (elaboratedRootProps modsM userDecls))
-          Err err =>
-            emitEvalPropRows
-              nonce
-              (preparedResults (map (preparedPlanError "eval" err) requests))
-          Ok (planEnv, rows) =>
-            runEvalPreparedRows
-              nonce
-              planEnv
-              helpers
-              (rejectPreparedHelpers planEnv "eval" rejected rows)
-              tsrc
-              coreM
-              modsM
-              factsM
+      runPlannedEvalRequests
+        nonce
+        pair
+        []
+        (env rows => rejectPreparedProtocolCustom env "eval" message rows)
+        target
+        tsrc
+        userDecls
+        requests
+    None =>
+      runPlannedEvalRequests
+        nonce
+        pair
+        helpers
+        (env rows => rejectPreparedHelpers env "eval" rejected rows)
+        target
+        tsrc
+        userDecls
+        requests
 
-runEvalProtocolRequests : String ->
+-- [reject] marks the requests the helper validation ruled out; the rest run.
+runPlannedEvalRequests : String ->
   TestPair ->
-  String ->
+  List PropHelper ->
+  (PlanEnv -> List PreparedPropRequest -> List PreparedPropRequest) ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
   <IO> Unit
-runEvalProtocolRequests nonce (TestPairErr message) _ _ _ _ requests =
-  emitEvalPropRows
+runPlannedEvalRequests nonce (TestPairErr message) _ _ _ _ _ requests =
+  emitWorkerRuntimeRows
     nonce
-    (workerRuntimeRows
-      requests
-      "interpreter property helpers could not prepare: \{message}")
-runEvalProtocolRequests nonce (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) message target tsrc userDecls requests =
+    requests
+    "interpreter property helpers could not prepare: \{message}"
+runPlannedEvalRequests nonce (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) helpers reject target tsrc userDecls requests =
   let root = rootPlanModuleId rawM target
   let modules = planModules rawCoreM coreM rawM modsM
   match (planPropRequestsTimed
@@ -3866,16 +3862,13 @@ runEvalProtocolRequests nonce (TestPair _runtimeM rawCoreM coreM rawM modsM fact
     modules
     requests
     (elaboratedRootProps modsM userDecls))
-    Err err =>
-      emitEvalPropRows
-        nonce
-        (preparedResults (map (preparedPlanError "eval" err) requests))
+    Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, rows) =>
       runEvalPreparedRows
         nonce
         planEnv
-        []
-        (rejectPreparedProtocolCustom planEnv "eval" message rows)
+        helpers
+        (reject planEnv rows)
         tsrc
         coreM
         modsM
