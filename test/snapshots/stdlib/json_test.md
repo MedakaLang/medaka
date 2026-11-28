@@ -1,5 +1,5 @@
 # META
-source_lines=755
+source_lines=859
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the path, pretty-printing and line readers in `stdlib/json.mdk`,
@@ -545,6 +545,10 @@ test "atPath reads index 29999 and refuses a step of 30000 digits" = expectAll [
 -- bracket: `d` levels, each with `w` scalars before the nested value, around
 -- an innermost `1`. The texts below are built with `repeat` and `join`.
 
+-- The deepest nesting `parse` accepts (`maxNesting` in json.mdk).
+wideDepth : Int
+wideDepth = 2048
+
 wideArrayOpen : Int -> String
 wideArrayOpen w =
   if w == 0 then "[" else stringConcat ["[", join "," (replicate w "0"), ","]
@@ -609,10 +613,13 @@ wideInnermost down levels j = match down j
   None => None
 
 wideParseRow : (Int -> String) -> (Json -> Option Json) -> Expectation
-wideParseRow text down =
+wideParseRow text down = wideParseRowAt wideDepth text down
+
+wideParseRowAt : Int -> (Int -> String) -> (Json -> Option Json) -> Expectation
+wideParseRowAt depth text down =
   expectOkThen
-    (j => expectEqual (Some (JInt 1)) (wideInnermost down 2048 j))
-    (parse (text 2048))
+    (j => expectEqual (Some (JInt 1)) (wideInnermost down depth j))
+    (parse (text depth))
 
 wideWriteRow : String -> String -> Json -> Expectation
 wideWriteRow compact spread j = expectAll [
@@ -652,110 +659,207 @@ test "parse reads an object 2048 deep with 80 scalar members before each bracket
 
 test "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" = expectAll
   [
-    expectEqual tooDeep (parse (wideArrayText 2049 5)),
-    expectEqual tooDeep (parse (wideObjectText 2049 5)),
+    expectEqual tooDeep (parse (wideArrayText (wideDepth + 1) 5)),
+    expectEqual tooDeep (parse (wideObjectText (wideDepth + 1) 5)),
   ]
 
 test "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" = expectAll
   [
-    expectEqual tooDeep (parse (wideArrayText 2049 31)),
-    expectEqual tooDeep (parse (wideObjectText 2049 31)),
+    expectEqual tooDeep (parse (wideArrayText (wideDepth + 1) 31)),
+    expectEqual tooDeep (parse (wideObjectText (wideDepth + 1) 31)),
   ]
 
 test "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 5)
-    (wideArrayPretty 2048 5)
-    (wideArrayValue 2048 5)
+    (wideArrayText wideDepth 5)
+    (wideArrayPretty wideDepth 5)
+    (wideArrayValue wideDepth 5)
 
 test "stringify and pretty write an array 2048 deep with 20 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 20)
-    (wideArrayPretty 2048 20)
-    (wideArrayValue 2048 20)
+    (wideArrayText wideDepth 20)
+    (wideArrayPretty wideDepth 20)
+    (wideArrayValue wideDepth 20)
 
 test "stringify and pretty write an array 2048 deep with 31 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 31)
-    (wideArrayPretty 2048 31)
-    (wideArrayValue 2048 31)
+    (wideArrayText wideDepth 31)
+    (wideArrayPretty wideDepth 31)
+    (wideArrayValue wideDepth 31)
 
 test "stringify and pretty write an array 2048 deep with 64 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 64)
-    (wideArrayPretty 2048 64)
-    (wideArrayValue 2048 64)
+    (wideArrayText wideDepth 64)
+    (wideArrayPretty wideDepth 64)
+    (wideArrayValue wideDepth 64)
 
 test "stringify and pretty write an array 2048 deep with 200 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 200)
-    (wideArrayPretty 2048 200)
-    (wideArrayValue 2048 200)
+    (wideArrayText wideDepth 200)
+    (wideArrayPretty wideDepth 200)
+    (wideArrayValue wideDepth 200)
 
 test "stringify and pretty write an object 2048 deep with 5 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 5)
-    (wideObjectPretty 2048 5)
-    (wideObjectValue 2048 5)
+    (wideObjectText wideDepth 5)
+    (wideObjectPretty wideDepth 5)
+    (wideObjectValue wideDepth 5)
 
 test "stringify and pretty write an object 2048 deep with 20 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 20)
-    (wideObjectPretty 2048 20)
-    (wideObjectValue 2048 20)
+    (wideObjectText wideDepth 20)
+    (wideObjectPretty wideDepth 20)
+    (wideObjectValue wideDepth 20)
 
 test "stringify and pretty write an object 2048 deep with 31 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 31)
-    (wideObjectPretty 2048 31)
-    (wideObjectValue 2048 31)
+    (wideObjectText wideDepth 31)
+    (wideObjectPretty wideDepth 31)
+    (wideObjectValue wideDepth 31)
 
 test "stringify and pretty write an object 2048 deep with 64 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 64)
-    (wideObjectPretty 2048 64)
-    (wideObjectValue 2048 64)
+    (wideObjectText wideDepth 64)
+    (wideObjectPretty wideDepth 64)
+    (wideObjectValue wideDepth 64)
 
 test "stringify and pretty write an object 2048 deep with 80 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 80)
-    (wideObjectPretty 2048 80)
-    (wideObjectValue 2048 80)
+    (wideObjectText wideDepth 80)
+    (wideObjectPretty wideDepth 80)
+    (wideObjectValue wideDepth 80)
 
 test "equality compares an array 2048 deep with 5 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 5) (wideArrayValue 2048 5)
+  expectEqual (wideArrayValue wideDepth 5) (wideArrayValue wideDepth 5)
 
 test "equality compares an array 2048 deep with 20 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 20) (wideArrayValue 2048 20)
+  expectEqual (wideArrayValue wideDepth 20) (wideArrayValue wideDepth 20)
 
 test "equality compares an array 2048 deep with 31 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 31) (wideArrayValue 2048 31)
+  expectEqual (wideArrayValue wideDepth 31) (wideArrayValue wideDepth 31)
 
 test "equality compares an array 2048 deep with 64 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 64) (wideArrayValue 2048 64)
+  expectEqual (wideArrayValue wideDepth 64) (wideArrayValue wideDepth 64)
 
 test "equality compares an array 2048 deep with 200 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 200) (wideArrayValue 2048 200)
+  expectEqual (wideArrayValue wideDepth 200) (wideArrayValue wideDepth 200)
 
 test "equality compares an object 2048 deep with 5 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 5) (wideObjectValue 2048 5)
+  expectEqual (wideObjectValue wideDepth 5) (wideObjectValue wideDepth 5)
 
 test "equality compares an object 2048 deep with 20 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 20) (wideObjectValue 2048 20)
+  expectEqual (wideObjectValue wideDepth 20) (wideObjectValue wideDepth 20)
 
 test "equality compares an object 2048 deep with 31 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 31) (wideObjectValue 2048 31)
+  expectEqual (wideObjectValue wideDepth 31) (wideObjectValue wideDepth 31)
 
 test "equality compares an object 2048 deep with 64 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 64) (wideObjectValue 2048 64)
+  expectEqual (wideObjectValue wideDepth 64) (wideObjectValue wideDepth 64)
 
 test "equality compares an object 2048 deep with 80 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 80) (wideObjectValue 2048 80)
+  expectEqual (wideObjectValue wideDepth 80) (wideObjectValue wideDepth 80)
 
 test "equality tells an array and an object 2048 deep from one level shorter" = expectAll
   [
-    expectNotEqual (wideArrayValue 2048 20) (wideArrayValue 2047 20),
-    expectNotEqual (wideObjectValue 2048 20) (wideObjectValue 2047 20),
+    expectNotEqual
+      (wideArrayValue wideDepth 20)
+      (wideArrayValue (wideDepth - 1) 20),
+    expectNotEqual
+      (wideObjectValue wideDepth 20)
+      (wideObjectValue (wideDepth - 1) 20),
+  ]
+
+-- Bracketed siblings: `w` one-member objects before each nested value. The
+-- nested value is the level's last bracket, which a level descends into from
+-- its own frame.
+
+oneObjectText : String
+oneObjectText = "{\"a\":1}"
+
+-- `oneObjectText` as `pretty 0` writes it.
+oneObjectPretty : String
+oneObjectPretty = "{\n\"a\": 1\n}"
+
+objectsArrayText : Int -> Int -> String
+objectsArrayText d w =
+  let open = stringConcat ["[", join "," (replicate w oneObjectText), ","]
+  stringConcat [repeat d open, "1", repeat d "]"]
+
+objectsArrayPretty : Int -> Int -> String
+objectsArrayPretty d w =
+  let open =
+    stringConcat ["[\n", join ",\n" (replicate w oneObjectPretty), ",\n"]
+  stringConcat [repeat d open, "1", repeat d "\n]"]
+
+objectsArrayValue : Int -> Int -> Json
+objectsArrayValue 0 _ = JInt 1
+objectsArrayValue d w =
+  JArray
+    (arrayFromList
+      (replicate w (jObject [("a", JInt 1)]) ++ [objectsArrayValue (d - 1) w]))
+
+objectMember : String -> Int -> String
+objectMember sib i = stringConcat ["\"k", intToString i, "\":", sib]
+
+objectsObjectText : Int -> Int -> String
+objectsObjectText d w =
+  let members = join "," (map (objectMember oneObjectText) [1..=w])
+  stringConcat [
+    repeat d (stringConcat ["{", members, ",\"n\":"]),
+    "1",
+    repeat d "}",
+  ]
+
+objectsObjectPretty : Int -> Int -> String
+objectsObjectPretty d w =
+  let member i = stringConcat ["\"k", intToString i, "\": ", oneObjectPretty]
+  let open = stringConcat ["{\n", join ",\n" (map member [1..=w]), ",\n\"n\": "]
+  stringConcat [repeat d open, "1", repeat d "\n}"]
+
+objectsObjectValue : Int -> Int -> Json
+objectsObjectValue 0 _ = JInt 1
+objectsObjectValue d w =
+  JObject
+    (arrayFromList
+      (map
+          (i => (stringConcat ["k", intToString i], jObject [("a", JInt 1)]))
+          [1..=w]
+        ++ [("n", objectsObjectValue (d - 1) w)]))
+
+-- The objects beside the innermost nested value are one bracket deeper, so
+-- the deepest text `parse` accepts is one level shorter.
+test "parse reads an array 2047 deep with 16 objects before each bracket and refuses one 2048 deep" = expectAll
+  [
+    wideParseRowAt (wideDepth - 1) (d => objectsArrayText d 16) (at 16),
+    expectEqual tooDeep (parse (objectsArrayText wideDepth 16)),
+  ]
+
+test "parse reads an object 2047 deep with 16 object members before each bracket and refuses one 2048 deep" = expectAll
+  [
+    wideParseRowAt (wideDepth - 1) (d => objectsObjectText d 16) (get "n"),
+    expectEqual tooDeep (parse (objectsObjectText wideDepth 16)),
+  ]
+
+test "stringify and pretty write an array 2048 deep with 16 objects before each bracket" =
+  wideWriteRow
+    (objectsArrayText wideDepth 16)
+    (objectsArrayPretty wideDepth 16)
+    (objectsArrayValue wideDepth 16)
+
+test "stringify and pretty write an object 2048 deep with 16 object members before each bracket" =
+  wideWriteRow
+    (objectsObjectText wideDepth 16)
+    (objectsObjectPretty wideDepth 16)
+    (objectsObjectValue wideDepth 16)
+
+test "equality compares an array and an object 2048 deep with 16 objects before each bracket" = expectAll
+  [
+    expectEqual
+      (objectsArrayValue wideDepth 16)
+      (objectsArrayValue wideDepth 16),
+    expectEqual
+      (objectsObjectValue wideDepth 16)
+      (objectsObjectValue wideDepth 16),
   ]
 # DESUGAR
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asNumber" false) (mem "asObject" false) (mem "at" false) (mem "atPath" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
@@ -862,6 +966,8 @@ test "equality tells an array and an object 2048 deep from one level shorter" = 
 (DTest false "get finds the last key of an object of 30000 members" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 29999))))) (EApp (EApp (EVar "get") (ELit (LString "k29999"))) (EApp (EVar "keyed") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "get") (ELit (LString "k30000"))) (EApp (EVar "keyed") (ELit (LInt 30000))))))))
 (DTest false "equality compares arrays and objects of 30000 members" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "lastIsTwo") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EVar "keyed") (ELit (LInt 29999)))))))
 (DTest false "atPath reads index 29999 and refuses a step of 30000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "atPath") (EListLit (ELit (LString "29999")))) (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid array index"))) (EApp (EApp (EVar "atPath") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "0"))))) (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid array index"))) (EApp (EApp (EVar "atPath") (EListLit (EApp (EVar "stringConcat") (EListLit (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "0"))))))) (EApp (EVar "ones") (ELit (LInt 30000))))))))
+(DTypeSig false "wideDepth" (TyCon "Int"))
+(DFunDef false "wideDepth" () (ELit (LInt 2048)))
 (DTypeSig false "wideArrayOpen" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "wideArrayOpen" ((PVar "w")) (EIf (EBinOp "==" (EVar "w") (ELit (LInt 0))) (ELit (LString "[")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "w")) (ELit (LString "0")))) (ELit (LString ","))))))
 (DTypeSig false "memberZero" (TyFun (TyCon "Int") (TyCon "String")))
@@ -886,7 +992,9 @@ test "equality tells an array and an object 2048 deep from one level shorter" = 
 (DFunDef false "wideInnermost" (PWild (PLit (LInt 0)) (PVar "j")) (EApp (EVar "Some") (EVar "j")))
 (DFunDef false "wideInnermost" ((PVar "down") (PVar "levels") (PVar "j")) (EMatch (EApp (EVar "down") (EVar "j")) (arm (PCon "Some" (PVar "inner")) () (EApp (EApp (EApp (EVar "wideInnermost") (EVar "down")) (EBinOp "-" (EVar "levels") (ELit (LInt 1)))) (EVar "inner"))) (arm (PCon "None") () (EVar "None"))))
 (DTypeSig false "wideParseRow" (TyFun (TyFun (TyCon "Int") (TyCon "String")) (TyFun (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Json"))) (TyCon "Expectation"))))
-(DFunDef false "wideParseRow" ((PVar "text") (PVar "down")) (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EApp (EVar "wideInnermost") (EVar "down")) (ELit (LInt 2048))) (EVar "j"))))) (EApp (EVar "parse") (EApp (EVar "text") (ELit (LInt 2048))))))
+(DFunDef false "wideParseRow" ((PVar "text") (PVar "down")) (EApp (EApp (EApp (EVar "wideParseRowAt") (EVar "wideDepth")) (EVar "text")) (EVar "down")))
+(DTypeSig false "wideParseRowAt" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyCon "String")) (TyFun (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Json"))) (TyCon "Expectation")))))
+(DFunDef false "wideParseRowAt" ((PVar "depth") (PVar "text") (PVar "down")) (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EApp (EVar "wideInnermost") (EVar "down")) (EVar "depth")) (EVar "j"))))) (EApp (EVar "parse") (EApp (EVar "text") (EVar "depth")))))
 (DTypeSig false "wideWriteRow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Expectation")))))
 (DFunDef false "wideWriteRow" ((PVar "compact") (PVar "spread") (PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqualLines") (EVar "compact")) (EApp (EVar "stringify") (EVar "j"))) (EApp (EApp (EVar "expectEqualLines") (EVar "spread")) (EApp (EApp (EVar "pretty") (ELit (LInt 0))) (EVar "j"))))))
 (DTest false "parse reads an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideArrayText") (EVar "d")) (ELit (LInt 5))))) (EApp (EVar "at") (ELit (LInt 5)))))
@@ -899,29 +1007,54 @@ test "equality tells an array and an object 2048 deep from one level shorter" = 
 (DTest false "parse reads an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 31))))) (EApp (EVar "get") (ELit (LString "n")))))
 (DTest false "parse reads an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 64))))) (EApp (EVar "get") (ELit (LString "n")))))
 (DTest false "parse reads an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 80))))) (EApp (EVar "get") (ELit (LString "n")))))
-(DTest false "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2049))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2049))) (ELit (LInt 5))))))))
-(DTest false "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2049))) (ELit (LInt 31))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2049))) (ELit (LInt 31))))))))
-(DTest false "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 5)))))
-(DTest false "stringify and pretty write an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 20)))))
-(DTest false "stringify and pretty write an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 31)))))
-(DTest false "stringify and pretty write an array 2048 deep with 64 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 64)))))
-(DTest false "stringify and pretty write an array 2048 deep with 200 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 200)))))
-(DTest false "stringify and pretty write an object 2048 deep with 5 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 5)))))
-(DTest false "stringify and pretty write an object 2048 deep with 20 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 20)))))
-(DTest false "stringify and pretty write an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 31)))))
-(DTest false "stringify and pretty write an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 64)))))
-(DTest false "stringify and pretty write an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 80)))))
-(DTest false "equality compares an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 5)))))
-(DTest false "equality compares an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 20)))))
-(DTest false "equality compares an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 31)))))
-(DTest false "equality compares an array 2048 deep with 64 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 64)))))
-(DTest false "equality compares an array 2048 deep with 200 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 200)))))
-(DTest false "equality compares an object 2048 deep with 5 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 5)))))
-(DTest false "equality compares an object 2048 deep with 20 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 20)))))
-(DTest false "equality compares an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 31)))))
-(DTest false "equality compares an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 64)))))
-(DTest false "equality compares an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 80)))))
-(DTest false "equality tells an array and an object 2048 deep from one level shorter" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2047))) (ELit (LInt 20)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2047))) (ELit (LInt 20)))))))
+(DTest false "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))))))
+(DTest false "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))))))
+(DTest false "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 5)))))
+(DTest false "stringify and pretty write an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))))
+(DTest false "stringify and pretty write an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 31)))))
+(DTest false "stringify and pretty write an array 2048 deep with 64 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 64)))))
+(DTest false "stringify and pretty write an array 2048 deep with 200 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 200)))))
+(DTest false "stringify and pretty write an object 2048 deep with 5 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 5)))))
+(DTest false "stringify and pretty write an object 2048 deep with 20 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 20)))))
+(DTest false "stringify and pretty write an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 31)))))
+(DTest false "stringify and pretty write an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 64)))))
+(DTest false "stringify and pretty write an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 80)))))
+(DTest false "equality compares an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 5)))))
+(DTest false "equality compares an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))))
+(DTest false "equality compares an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 31)))))
+(DTest false "equality compares an array 2048 deep with 64 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 64)))))
+(DTest false "equality compares an array 2048 deep with 200 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 200)))))
+(DTest false "equality compares an object 2048 deep with 5 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 5)))))
+(DTest false "equality compares an object 2048 deep with 20 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 20)))))
+(DTest false "equality compares an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 31)))))
+(DTest false "equality compares an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 64)))))
+(DTest false "equality compares an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 80)))))
+(DTest false "equality tells an array and an object 2048 deep from one level shorter" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 20)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 20)))))))
+(DTypeSig false "oneObjectText" (TyCon "String"))
+(DFunDef false "oneObjectText" () (ELit (LString "{\"a\":1}")))
+(DTypeSig false "oneObjectPretty" (TyCon "String"))
+(DFunDef false "oneObjectPretty" () (ELit (LString "{\n\"a\": 1\n}")))
+(DTypeSig false "objectsArrayText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectsArrayText" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "open") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "w")) (EVar "oneObjectText"))) (ELit (LString ","))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EVar "open")) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "]"))))))))
+(DTypeSig false "objectsArrayPretty" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectsArrayPretty" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "open") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[\n")) (EApp (EApp (EVar "join") (ELit (LString ",\n"))) (EApp (EApp (EVar "replicate") (EVar "w")) (EVar "oneObjectPretty"))) (ELit (LString ",\n"))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EVar "open")) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "\n]"))))))))
+(DTypeSig false "objectsArrayValue" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
+(DFunDef false "objectsArrayValue" ((PLit (LInt 0)) PWild) (EApp (EVar "JInt") (ELit (LInt 1))))
+(DFunDef false "objectsArrayValue" ((PVar "d") (PVar "w")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EApp (EVar "replicate") (EVar "w")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))) (EListLit (EApp (EApp (EVar "objectsArrayValue") (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "w")))))))
+(DTypeSig false "objectMember" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectMember" ((PVar "sib") (PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\":")) (EVar "sib"))))
+(DTypeSig false "objectsObjectText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectsObjectText" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "members") (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "map") (EApp (EVar "objectMember") (EVar "oneObjectText"))) (ERangeList (ELit (LInt 1)) (EVar "w") true)))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EVar "members") (ELit (LString ",\"n\":"))))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "}"))))))))
+(DTypeSig false "objectsObjectPretty" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectsObjectPretty" ((PVar "d") (PVar "w")) (EBlock (DoLet false true (PVar "member") (ELam ((PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\": ")) (EVar "oneObjectPretty"))))) (DoLet false false (PVar "open") (EApp (EVar "stringConcat") (EListLit (ELit (LString "{\n")) (EApp (EApp (EVar "join") (ELit (LString ",\n"))) (EApp (EApp (EVar "map") (EVar "member")) (ERangeList (ELit (LInt 1)) (EVar "w") true))) (ELit (LString ",\n\"n\": "))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EVar "open")) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "\n}"))))))))
+(DTypeSig false "objectsObjectValue" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
+(DFunDef false "objectsObjectValue" ((PLit (LInt 0)) PWild) (EApp (EVar "JInt") (ELit (LInt 1))))
+(DFunDef false "objectsObjectValue" ((PVar "d") (PVar "w")) (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EApp (EVar "stringConcat") (EListLit (ELit (LString "k")) (EApp (EVar "intToString") (EVar "i")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))))) (ERangeList (ELit (LInt 1)) (EVar "w") true)) (EListLit (ETuple (ELit (LString "n")) (EApp (EApp (EVar "objectsObjectValue") (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "w"))))))))
+(DTest false "parse reads an array 2047 deep with 16 objects before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsArrayText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "at") (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16))))))))
+(DTest false "parse reads an object 2047 deep with 16 object members before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsObjectText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "get") (ELit (LString "n")))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16))))))))
+(DTest false "stringify and pretty write an array 2048 deep with 16 objects before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayPretty") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))))
+(DTest false "stringify and pretty write an object 2048 deep with 16 object members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectPretty") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))))
+(DTest false "equality compares an array and an object 2048 deep with 16 objects before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))))))
 # MARK
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asNumber" false) (mem "asObject" false) (mem "at" false) (mem "atPath" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "parseLines" false) (mem "pretty" false) (mem "stringify" false) (mem "stringifyLines" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false))))
@@ -1027,6 +1160,8 @@ test "equality tells an array and an object 2048 deep from one level shorter" = 
 (DTest false "get finds the last key of an object of 30000 members" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 29999))))) (EApp (EApp (EVar "get") (ELit (LString "k29999"))) (EApp (EVar "keyed") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "get") (ELit (LString "k30000"))) (EApp (EVar "keyed") (ELit (LInt 30000))))))))
 (DTest false "equality compares arrays and objects of 30000 members" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "ones") (ELit (LInt 30000)))) (EApp (EVar "lastIsTwo") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "keyed") (ELit (LInt 30000)))) (EApp (EVar "keyed") (ELit (LInt 29999)))))))
 (DTest false "atPath reads index 29999 and refuses a step of 30000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EVar "atPath") (EListLit (ELit (LString "29999")))) (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid array index"))) (EApp (EApp (EVar "atPath") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "0"))))) (EApp (EVar "ones") (ELit (LInt 30000))))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid array index"))) (EApp (EApp (EVar "atPath") (EListLit (EApp (EVar "stringConcat") (EListLit (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "0"))))))) (EApp (EVar "ones") (ELit (LInt 30000))))))))
+(DTypeSig false "wideDepth" (TyCon "Int"))
+(DFunDef false "wideDepth" () (ELit (LInt 2048)))
 (DTypeSig false "wideArrayOpen" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "wideArrayOpen" ((PVar "w")) (EIf (EBinOp "==" (EVar "w") (ELit (LInt 0))) (ELit (LString "[")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "w")) (ELit (LString "0")))) (ELit (LString ","))))))
 (DTypeSig false "memberZero" (TyFun (TyCon "Int") (TyCon "String")))
@@ -1051,7 +1186,9 @@ test "equality tells an array and an object 2048 deep from one level shorter" = 
 (DFunDef false "wideInnermost" (PWild (PLit (LInt 0)) (PVar "j")) (EApp (EVar "Some") (EVar "j")))
 (DFunDef false "wideInnermost" ((PVar "down") (PVar "levels") (PVar "j")) (EMatch (EApp (EVar "down") (EVar "j")) (arm (PCon "Some" (PVar "inner")) () (EApp (EApp (EApp (EVar "wideInnermost") (EVar "down")) (EBinOp "-" (EVar "levels") (ELit (LInt 1)))) (EVar "inner"))) (arm (PCon "None") () (EVar "None"))))
 (DTypeSig false "wideParseRow" (TyFun (TyFun (TyCon "Int") (TyCon "String")) (TyFun (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Json"))) (TyCon "Expectation"))))
-(DFunDef false "wideParseRow" ((PVar "text") (PVar "down")) (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EApp (EVar "wideInnermost") (EVar "down")) (ELit (LInt 2048))) (EVar "j"))))) (EApp (EVar "parse") (EApp (EVar "text") (ELit (LInt 2048))))))
+(DFunDef false "wideParseRow" ((PVar "text") (PVar "down")) (EApp (EApp (EApp (EVar "wideParseRowAt") (EVar "wideDepth")) (EVar "text")) (EVar "down")))
+(DTypeSig false "wideParseRowAt" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyCon "String")) (TyFun (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Json"))) (TyCon "Expectation")))))
+(DFunDef false "wideParseRowAt" ((PVar "depth") (PVar "text") (PVar "down")) (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "j")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EApp (EApp (EVar "wideInnermost") (EVar "down")) (EVar "depth")) (EVar "j"))))) (EApp (EVar "parse") (EApp (EVar "text") (EVar "depth")))))
 (DTypeSig false "wideWriteRow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Expectation")))))
 (DFunDef false "wideWriteRow" ((PVar "compact") (PVar "spread") (PVar "j")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqualLines") (EVar "compact")) (EApp (EVar "stringify") (EVar "j"))) (EApp (EApp (EVar "expectEqualLines") (EVar "spread")) (EApp (EApp (EVar "pretty") (ELit (LInt 0))) (EVar "j"))))))
 (DTest false "parse reads an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideArrayText") (EVar "d")) (ELit (LInt 5))))) (EApp (EVar "at") (ELit (LInt 5)))))
@@ -1064,26 +1201,51 @@ test "equality tells an array and an object 2048 deep from one level shorter" = 
 (DTest false "parse reads an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 31))))) (EApp (EVar "get") (ELit (LString "n")))))
 (DTest false "parse reads an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 64))))) (EApp (EVar "get") (ELit (LString "n")))))
 (DTest false "parse reads an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EVar "wideParseRow") (ELam ((PVar "d")) (EApp (EApp (EVar "wideObjectText") (EVar "d")) (ELit (LInt 80))))) (EApp (EVar "get") (ELit (LString "n")))))
-(DTest false "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2049))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2049))) (ELit (LInt 5))))))))
-(DTest false "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2049))) (ELit (LInt 31))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2049))) (ELit (LInt 31))))))))
-(DTest false "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 5)))))
-(DTest false "stringify and pretty write an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 20)))))
-(DTest false "stringify and pretty write an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 31)))))
-(DTest false "stringify and pretty write an array 2048 deep with 64 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 64)))))
-(DTest false "stringify and pretty write an array 2048 deep with 200 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (ELit (LInt 2048))) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayPretty") (ELit (LInt 2048))) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 200)))))
-(DTest false "stringify and pretty write an object 2048 deep with 5 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 5)))))
-(DTest false "stringify and pretty write an object 2048 deep with 20 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 20)))))
-(DTest false "stringify and pretty write an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 31)))))
-(DTest false "stringify and pretty write an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 64)))))
-(DTest false "stringify and pretty write an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (ELit (LInt 2048))) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectPretty") (ELit (LInt 2048))) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 80)))))
-(DTest false "equality compares an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 5)))))
-(DTest false "equality compares an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 20)))))
-(DTest false "equality compares an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 31)))))
-(DTest false "equality compares an array 2048 deep with 64 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 64)))))
-(DTest false "equality compares an array 2048 deep with 200 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 200)))))
-(DTest false "equality compares an object 2048 deep with 5 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 5)))))
-(DTest false "equality compares an object 2048 deep with 20 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 20)))))
-(DTest false "equality compares an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 31)))))
-(DTest false "equality compares an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 64)))))
-(DTest false "equality compares an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 80)))))
-(DTest false "equality tells an array and an object 2048 deep from one level shorter" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (ELit (LInt 2047))) (ELit (LInt 20)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2048))) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (ELit (LInt 2047))) (ELit (LInt 20)))))))
+(DTest false "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 5))))))))
+(DTest false "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideArrayText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "wideObjectText") (EBinOp "+" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 31))))))))
+(DTest false "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 5)))))
+(DTest false "stringify and pretty write an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))))
+(DTest false "stringify and pretty write an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 31)))))
+(DTest false "stringify and pretty write an array 2048 deep with 64 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 64)))))
+(DTest false "stringify and pretty write an array 2048 deep with 200 scalars before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideArrayText") (EVar "wideDepth")) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayPretty") (EVar "wideDepth")) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 200)))))
+(DTest false "stringify and pretty write an object 2048 deep with 5 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 5)))))
+(DTest false "stringify and pretty write an object 2048 deep with 20 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 20)))))
+(DTest false "stringify and pretty write an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 31)))))
+(DTest false "stringify and pretty write an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 64)))))
+(DTest false "stringify and pretty write an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "wideObjectText") (EVar "wideDepth")) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectPretty") (EVar "wideDepth")) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 80)))))
+(DTest false "equality compares an array 2048 deep with 5 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 5)))))
+(DTest false "equality compares an array 2048 deep with 20 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))))
+(DTest false "equality compares an array 2048 deep with 31 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 31)))))
+(DTest false "equality compares an array 2048 deep with 64 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 64)))))
+(DTest false "equality compares an array 2048 deep with 200 scalars before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 200)))) (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 200)))))
+(DTest false "equality compares an object 2048 deep with 5 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 5)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 5)))))
+(DTest false "equality compares an object 2048 deep with 20 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 20)))))
+(DTest false "equality compares an object 2048 deep with 31 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 31)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 31)))))
+(DTest false "equality compares an object 2048 deep with 64 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 64)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 64)))))
+(DTest false "equality compares an object 2048 deep with 80 scalar members before each bracket" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 80)))) (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 80)))))
+(DTest false "equality tells an array and an object 2048 deep from one level shorter" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EApp (EApp (EVar "wideArrayValue") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideArrayValue") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 20)))) (EApp (EApp (EVar "expectNotEqual") (EApp (EApp (EVar "wideObjectValue") (EVar "wideDepth")) (ELit (LInt 20)))) (EApp (EApp (EVar "wideObjectValue") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELit (LInt 20)))))))
+(DTypeSig false "oneObjectText" (TyCon "String"))
+(DFunDef false "oneObjectText" () (ELit (LString "{\"a\":1}")))
+(DTypeSig false "oneObjectPretty" (TyCon "String"))
+(DFunDef false "oneObjectPretty" () (ELit (LString "{\n\"a\": 1\n}")))
+(DTypeSig false "objectsArrayText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectsArrayText" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "open") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EVar "replicate") (EVar "w")) (EVar "oneObjectText"))) (ELit (LString ","))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EVar "open")) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "]"))))))))
+(DTypeSig false "objectsArrayPretty" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectsArrayPretty" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "open") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[\n")) (EApp (EApp (EVar "join") (ELit (LString ",\n"))) (EApp (EApp (EVar "replicate") (EVar "w")) (EVar "oneObjectPretty"))) (ELit (LString ",\n"))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EVar "open")) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "\n]"))))))))
+(DTypeSig false "objectsArrayValue" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
+(DFunDef false "objectsArrayValue" ((PLit (LInt 0)) PWild) (EApp (EVar "JInt") (ELit (LInt 1))))
+(DFunDef false "objectsArrayValue" ((PVar "d") (PVar "w")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EApp (EVar "replicate") (EVar "w")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))) (EListLit (EApp (EApp (EVar "objectsArrayValue") (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "w")))))))
+(DTypeSig false "objectMember" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectMember" ((PVar "sib") (PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\":")) (EVar "sib"))))
+(DTypeSig false "objectsObjectText" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectsObjectText" ((PVar "d") (PVar "w")) (EBlock (DoLet false false (PVar "members") (EApp (EApp (EVar "join") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EApp (EVar "objectMember") (EVar "oneObjectText"))) (ERangeList (ELit (LInt 1)) (EVar "w") true)))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "{")) (EVar "members") (ELit (LString ",\"n\":"))))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "}"))))))))
+(DTypeSig false "objectsObjectPretty" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "objectsObjectPretty" ((PVar "d") (PVar "w")) (EBlock (DoLet false true (PVar "member") (ELam ((PVar "i")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "\"k")) (EApp (EVar "intToString") (EVar "i")) (ELit (LString "\": ")) (EVar "oneObjectPretty"))))) (DoLet false false (PVar "open") (EApp (EVar "stringConcat") (EListLit (ELit (LString "{\n")) (EApp (EApp (EVar "join") (ELit (LString ",\n"))) (EApp (EApp (EMethodRef "map") (EVar "member")) (ERangeList (ELit (LInt 1)) (EVar "w") true))) (ELit (LString ",\n\"n\": "))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (EVar "d")) (EVar "open")) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (EVar "d")) (ELit (LString "\n}"))))))))
+(DTypeSig false "objectsObjectValue" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Json"))))
+(DFunDef false "objectsObjectValue" ((PLit (LInt 0)) PWild) (EApp (EVar "JInt") (ELit (LInt 1))))
+(DFunDef false "objectsObjectValue" ((PVar "d") (PVar "w")) (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EApp (EVar "stringConcat") (EListLit (ELit (LString "k")) (EApp (EVar "intToString") (EVar "i")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))))) (ERangeList (ELit (LInt 1)) (EVar "w") true)) (EListLit (ETuple (ELit (LString "n")) (EApp (EApp (EVar "objectsObjectValue") (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "w"))))))))
+(DTest false "parse reads an array 2047 deep with 16 objects before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsArrayText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "at") (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16))))))))
+(DTest false "parse reads an object 2047 deep with 16 object members before each bracket and refuses one 2048 deep" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EApp (EVar "wideParseRowAt") (EBinOp "-" (EVar "wideDepth") (ELit (LInt 1)))) (ELam ((PVar "d")) (EApp (EApp (EVar "objectsObjectText") (EVar "d")) (ELit (LInt 16))))) (EApp (EVar "get") (ELit (LString "n")))) (EApp (EApp (EVar "expectEqual") (EVar "tooDeep")) (EApp (EVar "parse") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16))))))))
+(DTest false "stringify and pretty write an array 2048 deep with 16 objects before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "objectsArrayText") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayPretty") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))))
+(DTest false "stringify and pretty write an object 2048 deep with 16 object members before each bracket" (EApp (EApp (EApp (EVar "wideWriteRow") (EApp (EApp (EVar "objectsObjectText") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectPretty") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))))
+(DTest false "equality compares an array and an object 2048 deep with 16 objects before each bracket" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsArrayValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))) (EApp (EApp (EVar "objectsObjectValue") (EVar "wideDepth")) (ELit (LInt 16)))))))
