@@ -18,7 +18,7 @@
 -- hash may be NEGATIVE (the fold wraps); `slotOf` masks the sign off before
 -- indexing.
 
--- hash_set/hash_map share identical resize/rehash bodies over DISTINCT ADTs; consolidation needs a shared-core refactor (out of scope).
+-- Four bodies equal their `hash_map.mdk` twins: `collectElems`, `resize`, `maybeResize`, `foldUntilBuckets`. One copy needs a shared bucket-array module (a new file) that both tables import; the stdlib has none.
 -- lint-disable-file rule-duplicate-body
 
 import core.{Ordering(..), Ord, Debug, Display, Foldable, Hashable}
@@ -82,10 +82,7 @@ insertAll (x :: rest) s =
    1 -}
 export
 singleton : (Eq a, Hashable a) => a -> HashSet a
-singleton x =
-  let s = new ()
-  insertInPlace x s
-  s
+singleton x = fromList [x]
 
 -- # Query
 

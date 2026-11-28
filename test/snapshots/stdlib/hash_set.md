@@ -1,5 +1,5 @@
 # META
-source_lines=386
+source_lines=383
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable set of distinct elements, keyed by hash.
@@ -22,7 +22,7 @@ stages=DESUGAR,MARK
 -- hash may be NEGATIVE (the fold wraps); `slotOf` masks the sign off before
 -- indexing.
 
--- hash_set/hash_map share identical resize/rehash bodies over DISTINCT ADTs; consolidation needs a shared-core refactor (out of scope).
+-- Four bodies equal their `hash_map.mdk` twins: `collectElems`, `resize`, `maybeResize`, `foldUntilBuckets`. One copy needs a shared bucket-array module (a new file) that both tables import; the stdlib has none.
 -- lint-disable-file rule-duplicate-body
 
 import core.{Ordering(..), Ord, Debug, Display, Foldable, Hashable}
@@ -86,10 +86,7 @@ insertAll (x :: rest) s =
    1 -}
 export
 singleton : (Eq a, Hashable a) => a -> HashSet a
-singleton x =
-  let s = new ()
-  insertInPlace x s
-  s
+singleton x = fromList [x]
 
 -- # Query
 
@@ -405,7 +402,7 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DFunDef false "insertAll" ((PList) PWild) (ELit LUnit))
 (DFunDef false "insertAll" ((PCons (PVar "x") (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EVar "insertInPlace") (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "insertAll") (EVar "rest")) (EVar "s")))))
 (DTypeSig true "singleton" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyCon "HashSet") (TyVar "a")))))
-(DFunDef false "singleton" ((PVar "x")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertInPlace") (EVar "x")) (EVar "s"))) (DoExpr (EVar "s"))))
+(DFunDef false "singleton" ((PVar "x")) (EApp (EVar "fromList") (EListLit (EVar "x"))))
 (DTypeSig true "size" (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "size" ((PCon "HashSet" PWild (PVar "count"))) (EUnOp "!" (EVar "count")))
 (DTypeSig false "bucketHas" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))))
@@ -488,7 +485,7 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DFunDef false "insertAll" ((PList) PWild) (ELit LUnit))
 (DFunDef false "insertAll" ((PCons (PVar "x") (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EDictApp "insertInPlace") (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EDictApp "insertAll") (EVar "rest")) (EVar "s")))))
 (DTypeSig true "singleton" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyCon "HashSet") (TyVar "a")))))
-(DFunDef false "singleton" ((PVar "x")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "insertInPlace") (EVar "x")) (EVar "s"))) (DoExpr (EVar "s"))))
+(DFunDef false "singleton" ((PVar "x")) (EApp (EDictApp "fromList") (EListLit (EVar "x"))))
 (DTypeSig true "size" (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "size" ((PCon "HashSet" PWild (PVar "count"))) (EUnOp "!" (EDictApp "count")))
 (DTypeSig false "bucketHas" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))))

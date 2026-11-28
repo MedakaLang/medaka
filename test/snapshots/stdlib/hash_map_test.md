@@ -1,5 +1,5 @@
 # META
-source_lines=407
+source_lines=463
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/hash_map.mdk`: the `Foldable` `foldUntil`, and the
@@ -95,9 +95,6 @@ test "foldUntil on an empty HashMap is the seed" =
 sortedEntries : HM.HashMap Int Int -> List (Int, Int)
 sortedEntries m = sortOn fst (HM.entries m)
 
-shown : HM.HashMap Int Int -> String
-shown m = display m
-
 firstTable : Unit -> HM.HashMap Int Int
 firstTable _ = HM.fromList [(1, 10), (2, 20), (3, 30)]
 
@@ -131,13 +128,13 @@ test "insertWithInPlace on a present key leaves the size alone" =
 test "adjustInPlace replaces the value at a present key" =
   let m = HM.fromList [(1, 10), (2, 20)]
   HM.adjustInPlace (* 3) 2 m
-  expectEqual "HashMap { 1 => 10, 2 => 60 }" (shown m)
+  expectEqual "HashMap { 1 => 10, 2 => 60 }" (display m)
 
 test "adjustInPlace on an absent key changes neither the size nor the rendering" =
   let m = HM.fromList [(1, 10), (2, 20)]
-  let before = shown m
+  let before = display m
   HM.adjustInPlace (* 3) 9 m
-  expectEqual (2, before) (HM.size m, shown m)
+  expectEqual (2, before) (HM.size m, display m)
 
 prop "insertWithInPlace agrees with map.insertWith" (xs : List (Int, Int)) (k : Int) (v : Int) =
   let m = HM.fromList xs
@@ -153,41 +150,41 @@ prop "adjustInPlace agrees with map.adjust" (xs : List (Int, Int)) (k : Int) =
 -- # Singleton
 
 test "singleton holds one entry" =
-  expectEqual "HashMap { 4 => 40 }" (shown (HM.singleton 4 40))
+  expectEqual "HashMap { 4 => 40 }" (display (HM.singleton 4 40))
 
 test "two singletons of the same entry share nothing" =
   let a = HM.singleton 4 40
   let b = HM.singleton 4 40
   scribble a
-  expectEqual "HashMap { 4 => 40 }" (shown b)
+  expectEqual "HashMap { 4 => 40 }" (display b)
 
 -- # Combining
 
 test "union keeps the first table's value on a shared key" =
   expectEqual
     "HashMap { 1 => 10, 2 => 20, 3 => 30, 4 => 400 }"
-    (shown (HM.union (firstTable ()) (secondTable ())))
+    (display (HM.union (firstTable ()) (secondTable ())))
 
 test "unionWith calls the function with the first table's value first" =
   expectEqual
     "HashMap { 1 => 10, 2 => -180, 3 => -270, 4 => 400 }"
-    (shown (HM.unionWith (-) (firstTable ()) (secondTable ())))
+    (display (HM.unionWith (-) (firstTable ()) (secondTable ())))
 
 test "difference keeps the entries of the first table whose key is absent from the second" =
   expectEqual
     "HashMap { 1 => 10 }"
-    (shown (HM.difference (firstTable ()) (secondTable ())))
+    (display (HM.difference (firstTable ()) (secondTable ())))
 
 test "difference accepts a second table with another value type" =
   let names = HM.fromList [(2, "two"), (9, "nine")]
   expectEqual
     "HashMap { 1 => 10, 3 => 30 }"
-    (shown (HM.difference (firstTable ()) names))
+    (display (HM.difference (firstTable ()) names))
 
 test "intersectionWith calls the function with the first table's value first" =
   expectEqual
     "HashMap { 2 => -180, 3 => -270 }"
-    (shown (HM.intersectionWith (-) (firstTable ()) (secondTable ())))
+    (display (HM.intersectionWith (-) (firstTable ()) (secondTable ())))
 
 test "intersectionWith may change the value type" =
   let names = HM.fromList [(2, "two"), (9, "nine")]
@@ -203,7 +200,7 @@ expectFreshBinary op =
   let a = firstTable ()
   let b = secondTable ()
   let r = op a b
-  let before = shown r
+  let before = display r
   scribble a
   scribble b
   let a2 = firstTable ()
@@ -211,9 +208,9 @@ expectFreshBinary op =
   let r2 = op a2 b2
   scribble r2
   expectAll [
-    expectEqual before (shown r),
-    expectEqual (shown (firstTable ())) (shown a2),
-    expectEqual (shown (secondTable ())) (shown b2),
+    expectEqual before (display r),
+    expectEqual (display (firstTable ())) (display a2),
+    expectEqual (display (secondTable ())) (display b2),
   ]
 
 test "union shares no mutable cell with either argument" =
@@ -258,7 +255,7 @@ test "filterWithKey keeps the entries the predicate accepts" =
 test "mapWithKey rewrites each value from its key and value" =
   expectEqual
     "HashMap { 1 => 11, 2 => 22, 3 => 33 }"
-    (shown (HM.mapWithKey (+) (firstTable ())))
+    (display (HM.mapWithKey (+) (firstTable ())))
 
 test "mapWithKey may change the value type" =
   expectEqual
@@ -300,18 +297,7 @@ test "mapWithKey draws once per entry and calls the function once per entry" =
 -- Mutating the argument leaves the result alone, and mutating the result
 -- leaves the argument alone.
 expectFreshUnary : (HM.HashMap Int Int -> HM.HashMap Int Int) -> Expectation
-expectFreshUnary op =
-  let a = firstTable ()
-  let r = op a
-  let before = shown r
-  scribble a
-  let a2 = firstTable ()
-  let r2 = op a2
-  scribble r2
-  expectAll [
-    expectEqual before (shown r),
-    expectEqual (shown (firstTable ())) (shown a2),
-  ]
+expectFreshUnary op = expectFreshBinary (a _ => op a)
 
 test "filterWithKey shares no mutable cell with its argument" =
   expectFreshUnary (HM.filterWithKey (k _ => k > 1))
@@ -319,11 +305,81 @@ test "filterWithKey shares no mutable cell with its argument" =
 test "mapWithKey shares no mutable cell with its argument" =
   expectFreshUnary (HM.mapWithKey (_ v => v + 1))
 
+-- # A callback that writes the argument
+--
+-- Each row passes a callback that writes to the table it was called on, once
+-- per entry. The result must hold the three entries present at the call, its
+-- `size` must be its entry count, and the callback must run three times.
+
+-- Adds one entry beside `k`.
+addBeside : HM.HashMap Int Int -> Int -> Unit
+addBeside m k = HM.setInPlace (k + 100) 0 m
+
+-- Adds 100 entries, enough to resize a table of three.
+addHundred : HM.HashMap Int Int -> Unit
+addHundred m = forEachUpTo 100 (i => HM.setInPlace (1000 + i) 0 m)
+
+test "mapWithKey of a callback that writes its argument maps the entries present at the call" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let visits : Ref Int = Ref 0
+  let r =
+    HM.mapWithKey
+      (k v =>
+        visits := !visits + 1
+        addBeside m k
+        v * 10)
+      m
+  expectEqual
+    (3, [(1, 10), (2, 20), (3, 30)], True, 3)
+    (HM.size r, sortedEntries r, r == HM.fromList (HM.entries r), !visits)
+
+test "mapWithKey of a callback that resizes its argument maps the entries present at the call" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let visits : Ref Int = Ref 0
+  let r =
+    HM.mapWithKey
+      (_ v =>
+        visits := !visits + 1
+        addHundred m
+        v * 10)
+      m
+  expectEqual
+    (3, [(1, 10), (2, 20), (3, 30)], True, 3)
+    (HM.size r, sortedEntries r, r == HM.fromList (HM.entries r), !visits)
+
+test "filterWithKey of a callback that writes its argument filters the entries present at the call" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let visits : Ref Int = Ref 0
+  let r =
+    HM.filterWithKey
+      (k _ =>
+        visits := !visits + 1
+        addBeside m k
+        True)
+      m
+  expectEqual
+    (3, [(1, 1), (2, 2), (3, 3)], True, 3)
+    (HM.size r, sortedEntries r, r == HM.fromList (HM.entries r), !visits)
+
+test "filterWithKey of a callback that resizes its argument filters the entries present at the call" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let visits : Ref Int = Ref 0
+  let r =
+    HM.filterWithKey
+      (_ _ =>
+        visits := !visits + 1
+        addHundred m
+        True)
+      m
+  expectEqual
+    (3, [(1, 1), (2, 2), (3, 3)], True, 3)
+    (HM.size r, sortedEntries r, r == HM.fromList (HM.entries r), !visits)
+
 test "filterWithKey of nothing and of everything" = expectAll [
   expectEqual 0 (HM.size (HM.filterWithKey (_ _ => False) (firstTable ()))),
   expectEqual
-    (shown (firstTable ()))
-    (shown (HM.filterWithKey (_ _ => True) (firstTable ()))),
+    (display (firstTable ()))
+    (display (HM.filterWithKey (_ _ => True) (firstTable ()))),
 ]
 
 prop "filterWithKey agrees with map.filterWithKey" (xs : List (Int, Int)) =
@@ -425,8 +481,6 @@ test "mapWithKey of 12,000 entries rewrites every value" =
 (DTest false "foldUntil on an empty HashMap is the seed" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EApp (EVar "Break") (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "HM.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
 (DTypeSig false "sortedEntries" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "sortedEntries" ((PVar "m")) (EApp (EApp (EVar "sortOn") (EVar "fst")) (EApp (EVar "HM.entries") (EVar "m"))))
-(DTypeSig false "shown" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyCon "String")))
-(DFunDef false "shown" ((PVar "m")) (EApp (EVar "display") (EVar "m")))
 (DTypeSig false "firstTable" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "firstTable" (PWild) (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30))))))
 (DTypeSig false "secondTable" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int"))))
@@ -436,20 +490,20 @@ test "mapWithKey of 12,000 entries rewrites every value" =
 (DTest false "insertWithInPlace gives the function the new value first and the old value second" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 200)))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EBinOp "*" (EVar "new") (ELit (LInt 1000))) (EVar "old")))) (ELit (LInt 2))) (ELit (LInt 7))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7200)))) (EApp (EApp (EVar "HM.get") (ELit (LInt 2))) (EVar "m"))))))
 (DTest false "insertWithInPlace on an absent key stores the new value and grows the table" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 200)))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EBinOp "*" (EVar "new") (ELit (LInt 1000))) (EVar "old")))) (ELit (LInt 5))) (ELit (LInt 7))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EApp (EVar "Some") (ELit (LInt 7))))) (ETuple (EApp (EVar "HM.size") (EVar "m")) (EApp (EApp (EVar "HM.get") (ELit (LInt 5))) (EVar "m")))))))
 (DTest false "insertWithInPlace on a present key leaves the size alone" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 200)))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 2))) (ELit (LInt 7))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1)) (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 193)))))) (ETuple (EApp (EVar "HM.size") (EVar "m")) (EApp (EApp (EVar "HM.get") (ELit (LInt 2))) (EVar "m")))))))
-(DTest false "adjustInPlace replaces the value at a present key" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 3))))) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => 60 }"))) (EApp (EVar "shown") (EVar "m"))))))
-(DTest false "adjustInPlace on an absent key changes neither the size nor the rendering" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoLet false false (PVar "before") (EApp (EVar "shown") (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 3))))) (ELit (LInt 9))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EVar "before"))) (ETuple (EApp (EVar "HM.size") (EVar "m")) (EApp (EVar "shown") (EVar "m")))))))
+(DTest false "adjustInPlace replaces the value at a present key" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 3))))) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => 60 }"))) (EApp (EVar "display") (EVar "m"))))))
+(DTest false "adjustInPlace on an absent key changes neither the size nor the rendering" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoLet false false (PVar "before") (EApp (EVar "display") (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 3))))) (ELit (LInt 9))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EVar "before"))) (ETuple (EApp (EVar "HM.size") (EVar "m")) (EApp (EVar "display") (EVar "m")))))))
 (DProp false "insertWithInPlace agrees with map.insertWith" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int")) (pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "new") (PVar "old")) (EBinOp "-" (EBinOp "*" (EVar "new") (ELit (LInt 7))) (EVar "old")))) (EVar "k")) (EVar "v")) (EVar "m"))) (DoExpr (EBinOp "==" (EApp (EVar "sortedEntries") (EVar "m")) (EApp (EVar "M.entries") (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "new") (PVar "old")) (EBinOp "-" (EBinOp "*" (EVar "new") (ELit (LInt 7))) (EVar "old")))) (EVar "k")) (EVar "v")) (EApp (EVar "M.fromList") (EVar "xs"))))))))
 (DProp false "adjustInPlace agrees with map.adjust" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "v")) (EBinOp "+" (EBinOp "*" (EVar "v") (ELit (LInt 7))) (ELit (LInt 1))))) (EVar "k")) (EVar "m"))) (DoExpr (EBinOp "==" (EApp (EVar "sortedEntries") (EVar "m")) (EApp (EVar "M.entries") (EApp (EApp (EApp (EVar "M.adjust") (ELam ((PVar "v")) (EBinOp "+" (EBinOp "*" (EVar "v") (ELit (LInt 7))) (ELit (LInt 1))))) (EVar "k")) (EApp (EVar "M.fromList") (EVar "xs"))))))))
-(DTest false "singleton holds one entry" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 4 => 40 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40))))))
-(DTest false "two singletons of the same entry share nothing" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40)))) (DoLet false false (PVar "b") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40)))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 4 => 40 }"))) (EApp (EVar "shown") (EVar "b"))))))
-(DTest false "union keeps the first table's value on a shared key" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => 20, 3 => 30, 4 => 400 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.union") (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
-(DTest false "unionWith calls the function with the first table's value first" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => -180, 3 => -270, 4 => 400 }"))) (EApp (EVar "shown") (EApp (EApp (EApp (EVar "HM.unionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
-(DTest false "difference keeps the entries of the first table whose key is absent from the second" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.difference") (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
-(DTest false "difference accepts a second table with another value type" (EBlock (DoLet false false (PVar "names") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "two"))) (ETuple (ELit (LInt 9)) (ELit (LString "nine")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 3 => 30 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.difference") (EApp (EVar "firstTable") (ELit LUnit))) (EVar "names")))))))
-(DTest false "intersectionWith calls the function with the first table's value first" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 2 => -180, 3 => -270 }"))) (EApp (EVar "shown") (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
+(DTest false "singleton holds one entry" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 4 => 40 }"))) (EApp (EVar "display") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40))))))
+(DTest false "two singletons of the same entry share nothing" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40)))) (DoLet false false (PVar "b") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40)))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 4 => 40 }"))) (EApp (EVar "display") (EVar "b"))))))
+(DTest false "union keeps the first table's value on a shared key" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => 20, 3 => 30, 4 => 400 }"))) (EApp (EVar "display") (EApp (EApp (EVar "HM.union") (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
+(DTest false "unionWith calls the function with the first table's value first" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => -180, 3 => -270, 4 => 400 }"))) (EApp (EVar "display") (EApp (EApp (EApp (EVar "HM.unionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
+(DTest false "difference keeps the entries of the first table whose key is absent from the second" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10 }"))) (EApp (EVar "display") (EApp (EApp (EVar "HM.difference") (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
+(DTest false "difference accepts a second table with another value type" (EBlock (DoLet false false (PVar "names") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "two"))) (ETuple (ELit (LInt 9)) (ELit (LString "nine")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 3 => 30 }"))) (EApp (EVar "display") (EApp (EApp (EVar "HM.difference") (EApp (EVar "firstTable") (ELit LUnit))) (EVar "names")))))))
+(DTest false "intersectionWith calls the function with the first table's value first" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 2 => -180, 3 => -270 }"))) (EApp (EVar "display") (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
 (DTest false "intersectionWith may change the value type" (EBlock (DoLet false false (PVar "names") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "two"))) (ETuple (ELit (LInt 9)) (ELit (LString "nine")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "20:two")))) (EApp (EApp (EVar "HM.get") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "n") (PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))))) (EApp (EVar "firstTable") (ELit LUnit))) (EVar "names")))))))
 (DTypeSig false "expectFreshBinary" (TyFun (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")))) (TyCon "Expectation")))
-(DFunDef false "expectFreshBinary" ((PVar "op")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "b") (EApp (EVar "secondTable") (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EApp (EVar "op") (EVar "a")) (EVar "b"))) (DoLet false false (PVar "before") (EApp (EVar "shown") (EVar "r"))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoExpr (EApp (EVar "scribble") (EVar "b"))) (DoLet false false (PVar "a2") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "b2") (EApp (EVar "secondTable") (ELit LUnit))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "op") (EVar "a2")) (EVar "b2"))) (DoExpr (EApp (EVar "scribble") (EVar "r2"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EVar "shown") (EVar "r"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "shown") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EVar "shown") (EVar "a2"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "shown") (EApp (EVar "secondTable") (ELit LUnit)))) (EApp (EVar "shown") (EVar "b2"))))))))
+(DFunDef false "expectFreshBinary" ((PVar "op")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "b") (EApp (EVar "secondTable") (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EApp (EVar "op") (EVar "a")) (EVar "b"))) (DoLet false false (PVar "before") (EApp (EVar "display") (EVar "r"))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoExpr (EApp (EVar "scribble") (EVar "b"))) (DoLet false false (PVar "a2") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "b2") (EApp (EVar "secondTable") (ELit LUnit))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "op") (EVar "a2")) (EVar "b2"))) (DoExpr (EApp (EVar "scribble") (EVar "r2"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EVar "display") (EVar "r"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "display") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EVar "display") (EVar "a2"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "display") (EApp (EVar "secondTable") (ELit LUnit)))) (EApp (EVar "display") (EVar "b2"))))))))
 (DTest false "union shares no mutable cell with either argument" (EApp (EVar "expectFreshBinary") (EVar "HM.union")))
 (DTest false "unionWith shares no mutable cell with either argument" (EApp (EVar "expectFreshBinary") (EApp (EVar "HM.unionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b"))))))
 (DTest false "difference shares no mutable cell with either argument" (EApp (EVar "expectFreshBinary") (EVar "HM.difference")))
@@ -459,15 +513,23 @@ test "mapWithKey of 12,000 entries rewrites every value" =
 (DProp false "difference agrees with map.difference" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.difference") (EApp (EVar "HM.fromList") (EVar "xs"))) (EApp (EVar "HM.fromList") (EVar "ys")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.difference") (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "M.fromList") (EVar "ys"))))))
 (DProp false "intersectionWith agrees with map.intersectionWith" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "x") (PVar "y")) (EBinOp "-" (EBinOp "*" (EVar "x") (ELit (LInt 3))) (EVar "y")))) (EApp (EVar "HM.fromList") (EVar "xs"))) (EApp (EVar "HM.fromList") (EVar "ys")))) (EApp (EVar "M.entries") (EApp (EApp (EApp (EVar "M.intersectionWith") (ELam ((PVar "x") (PVar "y")) (EBinOp "-" (EBinOp "*" (EVar "x") (ELit (LInt 3))) (EVar "y")))) (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "M.fromList") (EVar "ys"))))))
 (DTest false "filterWithKey keeps the entries the predicate accepts" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EBinOp "*" (EVar "i") (ELit (LInt 10)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true)))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp "&&" (EBinOp "==" (EBinOp "%" (EVar "k") (ELit (LInt 3))) (ELit (LInt 0))) (EBinOp ">" (EVar "v") (ELit (LInt 100)))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 12)) (ELit (LInt 120))) (ETuple (ELit (LInt 15)) (ELit (LInt 150))) (ETuple (ELit (LInt 18)) (ELit (LInt 180))))) (EApp (EVar "sortedEntries") (EVar "kept"))))))
-(DTest false "mapWithKey rewrites each value from its key and value" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 11, 2 => 22, 3 => 33 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))))))
+(DTest false "mapWithKey rewrites each value from its key and value" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 11, 2 => 22, 3 => 33 }"))) (EApp (EVar "display") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))))))
 (DTest false "mapWithKey may change the value type" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "2:20")))) (EApp (EApp (EVar "HM.get") (ELit (LInt 2))) (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ""))))) (EApp (EVar "firstTable") (ELit LUnit))))))
 (DTest false "filterWithKey draws once per entry and calls the predicate once per entry" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EBinOp "*" (EVar "i") (ELit (LInt 10)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true)))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EBlock (DoLet false false (PVar "zero") (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "visits"))))) (DoExpr (EBinOp "==" (EBinOp "%" (EVar "k") (ELit (LInt 2))) (EVar "zero")))))) (EVar "m"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true)) (EApp (EVar "sort") (EUnOp "!" (EVar "visits")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 25))) (EApp (EVar "HM.size") (EVar "kept"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 40)))) (EApp (EApp (EVar "HM.get") (ELit (LInt 4))) (EVar "kept"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "HM.get") (ELit (LInt 5))) (EVar "kept"))))))))
 (DTest false "mapWithKey draws once per entry and calls the function once per entry" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EBinOp "*" (EVar "i") (ELit (LInt 10)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true)))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "out") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBlock (DoLet false false (PVar "zero") (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "visits"))))) (DoExpr (EBinOp "+" (EVar "v") (EVar "zero")))))) (EVar "m"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true)) (EApp (EVar "sort") (EUnOp "!" (EVar "visits")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "sortedEntries") (EVar "m"))) (EApp (EVar "sortedEntries") (EVar "out"))))))))
 (DTypeSig false "expectFreshUnary" (TyFun (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int"))) (TyCon "Expectation")))
-(DFunDef false "expectFreshUnary" ((PVar "op")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EVar "op") (EVar "a"))) (DoLet false false (PVar "before") (EApp (EVar "shown") (EVar "r"))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoLet false false (PVar "a2") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "r2") (EApp (EVar "op") (EVar "a2"))) (DoExpr (EApp (EVar "scribble") (EVar "r2"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EVar "shown") (EVar "r"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "shown") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EVar "shown") (EVar "a2"))))))))
+(DFunDef false "expectFreshUnary" ((PVar "op")) (EApp (EVar "expectFreshBinary") (ELam ((PVar "a") PWild) (EApp (EVar "op") (EVar "a")))))
 (DTest false "filterWithKey shares no mutable cell with its argument" (EApp (EVar "expectFreshUnary") (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EBinOp ">" (EVar "k") (ELit (LInt 1)))))))
 (DTest false "mapWithKey shares no mutable cell with its argument" (EApp (EVar "expectFreshUnary") (EApp (EVar "HM.mapWithKey") (ELam (PWild (PVar "v")) (EBinOp "+" (EVar "v") (ELit (LInt 1)))))))
-(DTest false "filterWithKey of nothing and of everything" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "HM.size") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EVar "False"))) (EApp (EVar "firstTable") (ELit LUnit))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "shown") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EVar "True"))) (EApp (EVar "firstTable") (ELit LUnit))))))))
+(DTypeSig false "addBeside" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Unit"))))
+(DFunDef false "addBeside" ((PVar "m") (PVar "k")) (EApp (EApp (EApp (EVar "HM.setInPlace") (EBinOp "+" (EVar "k") (ELit (LInt 100)))) (ELit (LInt 0))) (EVar "m")))
+(DTypeSig false "addHundred" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyCon "Unit")))
+(DFunDef false "addHundred" ((PVar "m")) (EApp (EApp (EVar "forEachUpTo") (ELit (LInt 100))) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "HM.setInPlace") (EBinOp "+" (ELit (LInt 1000)) (EVar "i"))) (ELit (LInt 0))) (EVar "m")))))
+(DTest false "mapWithKey of a callback that writes its argument maps the entries present at the call" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "+" (EUnOp "!" (EVar "visits")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "addBeside") (EVar "m")) (EVar "k"))) (DoExpr (EBinOp "*" (EVar "v") (ELit (LInt 10))))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30)))) (EVar "True") (ELit (LInt 3)))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "sortedEntries") (EVar "r")) (EBinOp "==" (EVar "r") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "r")))) (EUnOp "!" (EVar "visits")))))))
+(DTest false "mapWithKey of a callback that resizes its argument maps the entries present at the call" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "HM.mapWithKey") (ELam (PWild (PVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "+" (EUnOp "!" (EVar "visits")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "addHundred") (EVar "m"))) (DoExpr (EBinOp "*" (EVar "v") (ELit (LInt 10))))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30)))) (EVar "True") (ELit (LInt 3)))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "sortedEntries") (EVar "r")) (EBinOp "==" (EVar "r") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "r")))) (EUnOp "!" (EVar "visits")))))))
+(DTest false "filterWithKey of a callback that writes its argument filters the entries present at the call" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "+" (EUnOp "!" (EVar "visits")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "addBeside") (EVar "m")) (EVar "k"))) (DoExpr (EVar "True"))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))) (EVar "True") (ELit (LInt 3)))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "sortedEntries") (EVar "r")) (EBinOp "==" (EVar "r") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "r")))) (EUnOp "!" (EVar "visits")))))))
+(DTest false "filterWithKey of a callback that resizes its argument filters the entries present at the call" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "+" (EUnOp "!" (EVar "visits")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "addHundred") (EVar "m"))) (DoExpr (EVar "True"))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))) (EVar "True") (ELit (LInt 3)))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "sortedEntries") (EVar "r")) (EBinOp "==" (EVar "r") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "r")))) (EUnOp "!" (EVar "visits")))))))
+(DTest false "filterWithKey of nothing and of everything" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "HM.size") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EVar "False"))) (EApp (EVar "firstTable") (ELit LUnit))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "display") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EVar "display") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EVar "True"))) (EApp (EVar "firstTable") (ELit LUnit))))))))
 (DProp false "filterWithKey agrees with map.filterWithKey" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") (PVar "v")) (EApp (EVar "isEven") (EBinOp "+" (EVar "k") (EVar "v"))))) (EApp (EVar "HM.fromList") (EVar "xs")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.filterWithKey") (ELam ((PVar "k") (PVar "v")) (EApp (EVar "isEven") (EBinOp "+" (EVar "k") (EVar "v"))))) (EApp (EVar "M.fromList") (EVar "xs"))))))
 (DProp false "mapWithKey agrees with map.mapWithKey" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp "+" (EBinOp "*" (EVar "k") (ELit (LInt 3))) (EVar "v")))) (EApp (EVar "HM.fromList") (EVar "xs")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp "+" (EBinOp "*" (EVar "k") (ELit (LInt 3))) (EVar "v")))) (EApp (EVar "M.fromList") (EVar "xs"))))))
 (DProp false "a filtered table counts the entries it kept" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EBinOp "==" (EBinOp "%" (EVar "k") (ELit (LInt 3))) (ELit (LInt 0))))) (EApp (EVar "HM.fromList") (EVar "xs")))) (DoExpr (EBinOp "==" (EApp (EVar "HM.size") (EVar "kept")) (EApp (EVar "length") (EApp (EVar "HM.entries") (EVar "kept")))))))
@@ -505,8 +567,6 @@ test "mapWithKey of 12,000 entries rewrites every value" =
 (DTest false "foldUntil on an empty HashMap is the seed" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EApp (EVar "Break") (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "HM.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
 (DTypeSig false "sortedEntries" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "sortedEntries" ((PVar "m")) (EApp (EApp (EVar "sortOn") (EVar "fst")) (EApp (EVar "HM.entries") (EVar "m"))))
-(DTypeSig false "shown" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyCon "String")))
-(DFunDef false "shown" ((PVar "m")) (EApp (EMethodRef "display") (EVar "m")))
 (DTypeSig false "firstTable" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "firstTable" (PWild) (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30))))))
 (DTypeSig false "secondTable" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int"))))
@@ -516,20 +576,20 @@ test "mapWithKey of 12,000 entries rewrites every value" =
 (DTest false "insertWithInPlace gives the function the new value first and the old value second" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 200)))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EBinOp "*" (EVar "new") (ELit (LInt 1000))) (EVar "old")))) (ELit (LInt 2))) (ELit (LInt 7))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7200)))) (EApp (EApp (EVar "HM.get") (ELit (LInt 2))) (EVar "m"))))))
 (DTest false "insertWithInPlace on an absent key stores the new value and grows the table" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 200)))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "new") (PVar "old")) (EBinOp "+" (EBinOp "*" (EVar "new") (ELit (LInt 1000))) (EVar "old")))) (ELit (LInt 5))) (ELit (LInt 7))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EApp (EVar "Some") (ELit (LInt 7))))) (ETuple (EApp (EVar "HM.size") (EVar "m")) (EApp (EApp (EVar "HM.get") (ELit (LInt 5))) (EVar "m")))))))
 (DTest false "insertWithInPlace on a present key leaves the size alone" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 200)))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 2))) (ELit (LInt 7))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1)) (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 193)))))) (ETuple (EApp (EVar "HM.size") (EVar "m")) (EApp (EApp (EVar "HM.get") (ELit (LInt 2))) (EVar "m")))))))
-(DTest false "adjustInPlace replaces the value at a present key" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 3))))) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => 60 }"))) (EApp (EVar "shown") (EVar "m"))))))
-(DTest false "adjustInPlace on an absent key changes neither the size nor the rendering" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoLet false false (PVar "before") (EApp (EVar "shown") (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 3))))) (ELit (LInt 9))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EVar "before"))) (ETuple (EApp (EVar "HM.size") (EVar "m")) (EApp (EVar "shown") (EVar "m")))))))
+(DTest false "adjustInPlace replaces the value at a present key" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 3))))) (ELit (LInt 2))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => 60 }"))) (EApp (EMethodRef "display") (EVar "m"))))))
+(DTest false "adjustInPlace on an absent key changes neither the size nor the rendering" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20)))))) (DoLet false false (PVar "before") (EApp (EMethodRef "display") (EVar "m"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 3))))) (ELit (LInt 9))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EVar "before"))) (ETuple (EApp (EVar "HM.size") (EVar "m")) (EApp (EMethodRef "display") (EVar "m")))))))
 (DProp false "insertWithInPlace agrees with map.insertWith" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int")) (pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "HM.insertWithInPlace") (ELam ((PVar "new") (PVar "old")) (EBinOp "-" (EBinOp "*" (EVar "new") (ELit (LInt 7))) (EVar "old")))) (EVar "k")) (EVar "v")) (EVar "m"))) (DoExpr (EBinOp "==" (EApp (EVar "sortedEntries") (EVar "m")) (EApp (EVar "M.entries") (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "new") (PVar "old")) (EBinOp "-" (EBinOp "*" (EVar "new") (ELit (LInt 7))) (EVar "old")))) (EVar "k")) (EVar "v")) (EApp (EVar "M.fromList") (EVar "xs"))))))))
 (DProp false "adjustInPlace agrees with map.adjust" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EApp (EVar "HM.adjustInPlace") (ELam ((PVar "v")) (EBinOp "+" (EBinOp "*" (EVar "v") (ELit (LInt 7))) (ELit (LInt 1))))) (EVar "k")) (EVar "m"))) (DoExpr (EBinOp "==" (EApp (EVar "sortedEntries") (EVar "m")) (EApp (EVar "M.entries") (EApp (EApp (EApp (EVar "M.adjust") (ELam ((PVar "v")) (EBinOp "+" (EBinOp "*" (EVar "v") (ELit (LInt 7))) (ELit (LInt 1))))) (EVar "k")) (EApp (EVar "M.fromList") (EVar "xs"))))))))
-(DTest false "singleton holds one entry" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 4 => 40 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40))))))
-(DTest false "two singletons of the same entry share nothing" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40)))) (DoLet false false (PVar "b") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40)))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 4 => 40 }"))) (EApp (EVar "shown") (EVar "b"))))))
-(DTest false "union keeps the first table's value on a shared key" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => 20, 3 => 30, 4 => 400 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.union") (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
-(DTest false "unionWith calls the function with the first table's value first" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => -180, 3 => -270, 4 => 400 }"))) (EApp (EVar "shown") (EApp (EApp (EApp (EVar "HM.unionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
-(DTest false "difference keeps the entries of the first table whose key is absent from the second" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.difference") (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
-(DTest false "difference accepts a second table with another value type" (EBlock (DoLet false false (PVar "names") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "two"))) (ETuple (ELit (LInt 9)) (ELit (LString "nine")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 3 => 30 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.difference") (EApp (EVar "firstTable") (ELit LUnit))) (EVar "names")))))))
-(DTest false "intersectionWith calls the function with the first table's value first" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 2 => -180, 3 => -270 }"))) (EApp (EVar "shown") (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
+(DTest false "singleton holds one entry" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 4 => 40 }"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40))))))
+(DTest false "two singletons of the same entry share nothing" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40)))) (DoLet false false (PVar "b") (EApp (EApp (EVar "HM.singleton") (ELit (LInt 4))) (ELit (LInt 40)))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 4 => 40 }"))) (EApp (EMethodRef "display") (EVar "b"))))))
+(DTest false "union keeps the first table's value on a shared key" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => 20, 3 => 30, 4 => 400 }"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "HM.union") (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
+(DTest false "unionWith calls the function with the first table's value first" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 2 => -180, 3 => -270, 4 => 400 }"))) (EApp (EMethodRef "display") (EApp (EApp (EApp (EVar "HM.unionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
+(DTest false "difference keeps the entries of the first table whose key is absent from the second" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10 }"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "HM.difference") (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
+(DTest false "difference accepts a second table with another value type" (EBlock (DoLet false false (PVar "names") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "two"))) (ETuple (ELit (LInt 9)) (ELit (LString "nine")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 10, 3 => 30 }"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "HM.difference") (EApp (EVar "firstTable") (ELit LUnit))) (EVar "names")))))))
+(DTest false "intersectionWith calls the function with the first table's value first" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 2 => -180, 3 => -270 }"))) (EApp (EMethodRef "display") (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))) (EApp (EVar "secondTable") (ELit LUnit))))))
 (DTest false "intersectionWith may change the value type" (EBlock (DoLet false false (PVar "names") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "two"))) (ETuple (ELit (LInt 9)) (ELit (LString "nine")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "20:two")))) (EApp (EApp (EVar "HM.get") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "n") (PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))))) (EApp (EVar "firstTable") (ELit LUnit))) (EVar "names")))))))
 (DTypeSig false "expectFreshBinary" (TyFun (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")))) (TyCon "Expectation")))
-(DFunDef false "expectFreshBinary" ((PVar "op")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "b") (EApp (EVar "secondTable") (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EApp (EVar "op") (EVar "a")) (EVar "b"))) (DoLet false false (PVar "before") (EApp (EVar "shown") (EVar "r"))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoExpr (EApp (EVar "scribble") (EVar "b"))) (DoLet false false (PVar "a2") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "b2") (EApp (EVar "secondTable") (ELit LUnit))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "op") (EVar "a2")) (EVar "b2"))) (DoExpr (EApp (EVar "scribble") (EVar "r2"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EVar "shown") (EVar "r"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "shown") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EVar "shown") (EVar "a2"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "shown") (EApp (EVar "secondTable") (ELit LUnit)))) (EApp (EVar "shown") (EVar "b2"))))))))
+(DFunDef false "expectFreshBinary" ((PVar "op")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "b") (EApp (EVar "secondTable") (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EApp (EVar "op") (EVar "a")) (EVar "b"))) (DoLet false false (PVar "before") (EApp (EMethodRef "display") (EVar "r"))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoExpr (EApp (EVar "scribble") (EVar "b"))) (DoLet false false (PVar "a2") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "b2") (EApp (EVar "secondTable") (ELit LUnit))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "op") (EVar "a2")) (EVar "b2"))) (DoExpr (EApp (EVar "scribble") (EVar "r2"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EMethodRef "display") (EVar "r"))) (EApp (EApp (EVar "expectEqual") (EApp (EMethodRef "display") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EMethodRef "display") (EVar "a2"))) (EApp (EApp (EVar "expectEqual") (EApp (EMethodRef "display") (EApp (EVar "secondTable") (ELit LUnit)))) (EApp (EMethodRef "display") (EVar "b2"))))))))
 (DTest false "union shares no mutable cell with either argument" (EApp (EVar "expectFreshBinary") (EVar "HM.union")))
 (DTest false "unionWith shares no mutable cell with either argument" (EApp (EVar "expectFreshBinary") (EApp (EVar "HM.unionWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b"))))))
 (DTest false "difference shares no mutable cell with either argument" (EApp (EVar "expectFreshBinary") (EVar "HM.difference")))
@@ -539,15 +599,23 @@ test "mapWithKey of 12,000 entries rewrites every value" =
 (DProp false "difference agrees with map.difference" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.difference") (EApp (EVar "HM.fromList") (EVar "xs"))) (EApp (EVar "HM.fromList") (EVar "ys")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.difference") (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "M.fromList") (EVar "ys"))))))
 (DProp false "intersectionWith agrees with map.intersectionWith" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EApp (EVar "HM.intersectionWith") (ELam ((PVar "x") (PVar "y")) (EBinOp "-" (EBinOp "*" (EVar "x") (ELit (LInt 3))) (EVar "y")))) (EApp (EVar "HM.fromList") (EVar "xs"))) (EApp (EVar "HM.fromList") (EVar "ys")))) (EApp (EVar "M.entries") (EApp (EApp (EApp (EVar "M.intersectionWith") (ELam ((PVar "x") (PVar "y")) (EBinOp "-" (EBinOp "*" (EVar "x") (ELit (LInt 3))) (EVar "y")))) (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "M.fromList") (EVar "ys"))))))
 (DTest false "filterWithKey keeps the entries the predicate accepts" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EBinOp "*" (EVar "i") (ELit (LInt 10)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 20)) true)))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp "&&" (EBinOp "==" (EBinOp "%" (EVar "k") (ELit (LInt 3))) (ELit (LInt 0))) (EBinOp ">" (EVar "v") (ELit (LInt 100)))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 12)) (ELit (LInt 120))) (ETuple (ELit (LInt 15)) (ELit (LInt 150))) (ETuple (ELit (LInt 18)) (ELit (LInt 180))))) (EApp (EVar "sortedEntries") (EVar "kept"))))))
-(DTest false "mapWithKey rewrites each value from its key and value" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 11, 2 => 22, 3 => 33 }"))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))))))
+(DTest false "mapWithKey rewrites each value from its key and value" (EApp (EApp (EVar "expectEqual") (ELit (LString "HashMap { 1 => 11, 2 => 22, 3 => 33 }"))) (EApp (EMethodRef "display") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "firstTable") (ELit LUnit))))))
 (DTest false "mapWithKey may change the value type" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "2:20")))) (EApp (EApp (EVar "HM.get") (ELit (LInt 2))) (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ""))))) (EApp (EVar "firstTable") (ELit LUnit))))))
 (DTest false "filterWithKey draws once per entry and calls the predicate once per entry" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EBinOp "*" (EVar "i") (ELit (LInt 10)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true)))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EBlock (DoLet false false (PVar "zero") (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "visits"))))) (DoExpr (EBinOp "==" (EBinOp "%" (EVar "k") (ELit (LInt 2))) (EVar "zero")))))) (EVar "m"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true)) (EApp (EVar "sort") (EUnOp "!" (EVar "visits")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 25))) (EApp (EVar "HM.size") (EVar "kept"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 40)))) (EApp (EApp (EVar "HM.get") (ELit (LInt 4))) (EVar "kept"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "HM.get") (ELit (LInt 5))) (EVar "kept"))))))))
 (DTest false "mapWithKey draws once per entry and calls the function once per entry" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EBinOp "*" (EVar "i") (ELit (LInt 10)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true)))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "out") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBlock (DoLet false false (PVar "zero") (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "visits"))))) (DoExpr (EBinOp "+" (EVar "v") (EVar "zero")))))) (EVar "m"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true)) (EApp (EVar "sort") (EUnOp "!" (EVar "visits")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "sortedEntries") (EVar "m"))) (EApp (EVar "sortedEntries") (EVar "out"))))))))
 (DTypeSig false "expectFreshUnary" (TyFun (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int"))) (TyCon "Expectation")))
-(DFunDef false "expectFreshUnary" ((PVar "op")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "r") (EApp (EVar "op") (EVar "a"))) (DoLet false false (PVar "before") (EApp (EVar "shown") (EVar "r"))) (DoExpr (EApp (EVar "scribble") (EVar "a"))) (DoLet false false (PVar "a2") (EApp (EVar "firstTable") (ELit LUnit))) (DoLet false false (PVar "r2") (EApp (EVar "op") (EVar "a2"))) (DoExpr (EApp (EVar "scribble") (EVar "r2"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EVar "shown") (EVar "r"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "shown") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EVar "shown") (EVar "a2"))))))))
+(DFunDef false "expectFreshUnary" ((PVar "op")) (EApp (EVar "expectFreshBinary") (ELam ((PVar "a") PWild) (EApp (EVar "op") (EVar "a")))))
 (DTest false "filterWithKey shares no mutable cell with its argument" (EApp (EVar "expectFreshUnary") (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EBinOp ">" (EVar "k") (ELit (LInt 1)))))))
 (DTest false "mapWithKey shares no mutable cell with its argument" (EApp (EVar "expectFreshUnary") (EApp (EVar "HM.mapWithKey") (ELam (PWild (PVar "v")) (EBinOp "+" (EVar "v") (ELit (LInt 1)))))))
-(DTest false "filterWithKey of nothing and of everything" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "HM.size") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EVar "False"))) (EApp (EVar "firstTable") (ELit LUnit))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "shown") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EVar "shown") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EVar "True"))) (EApp (EVar "firstTable") (ELit LUnit))))))))
+(DTypeSig false "addBeside" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Unit"))))
+(DFunDef false "addBeside" ((PVar "m") (PVar "k")) (EApp (EApp (EApp (EVar "HM.setInPlace") (EBinOp "+" (EVar "k") (ELit (LInt 100)))) (ELit (LInt 0))) (EVar "m")))
+(DTypeSig false "addHundred" (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "Int")) (TyCon "Int")) (TyCon "Unit")))
+(DFunDef false "addHundred" ((PVar "m")) (EApp (EApp (EVar "forEachUpTo") (ELit (LInt 100))) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "HM.setInPlace") (EBinOp "+" (ELit (LInt 1000)) (EVar "i"))) (ELit (LInt 0))) (EVar "m")))))
+(DTest false "mapWithKey of a callback that writes its argument maps the entries present at the call" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "+" (EUnOp "!" (EVar "visits")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "addBeside") (EVar "m")) (EVar "k"))) (DoExpr (EBinOp "*" (EVar "v") (ELit (LInt 10))))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30)))) (EVar "True") (ELit (LInt 3)))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "sortedEntries") (EVar "r")) (EBinOp "==" (EVar "r") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "r")))) (EUnOp "!" (EVar "visits")))))))
+(DTest false "mapWithKey of a callback that resizes its argument maps the entries present at the call" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "HM.mapWithKey") (ELam (PWild (PVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "+" (EUnOp "!" (EVar "visits")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "addHundred") (EVar "m"))) (DoExpr (EBinOp "*" (EVar "v") (ELit (LInt 10))))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30)))) (EVar "True") (ELit (LInt 3)))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "sortedEntries") (EVar "r")) (EBinOp "==" (EVar "r") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "r")))) (EUnOp "!" (EVar "visits")))))))
+(DTest false "filterWithKey of a callback that writes its argument filters the entries present at the call" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "+" (EUnOp "!" (EVar "visits")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "addBeside") (EVar "m")) (EVar "k"))) (DoExpr (EVar "True"))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))) (EVar "True") (ELit (LInt 3)))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "sortedEntries") (EVar "r")) (EBinOp "==" (EVar "r") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "r")))) (EUnOp "!" (EVar "visits")))))))
+(DTest false "filterWithKey of a callback that resizes its argument filters the entries present at the call" (EBlock (DoLet false false (PVar "m") (EApp (EVar "HM.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))))) (DoLet false false (PVar "visits") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visits")) (EBinOp "+" (EUnOp "!" (EVar "visits")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "addHundred") (EVar "m"))) (DoExpr (EVar "True"))))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 3)) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 2)) (ELit (LInt 2))) (ETuple (ELit (LInt 3)) (ELit (LInt 3)))) (EVar "True") (ELit (LInt 3)))) (ETuple (EApp (EVar "HM.size") (EVar "r")) (EApp (EVar "sortedEntries") (EVar "r")) (EBinOp "==" (EVar "r") (EApp (EVar "HM.fromList") (EApp (EVar "HM.entries") (EVar "r")))) (EUnOp "!" (EVar "visits")))))))
+(DTest false "filterWithKey of nothing and of everything" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "HM.size") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EVar "False"))) (EApp (EVar "firstTable") (ELit LUnit))))) (EApp (EApp (EVar "expectEqual") (EApp (EMethodRef "display") (EApp (EVar "firstTable") (ELit LUnit)))) (EApp (EMethodRef "display") (EApp (EApp (EVar "HM.filterWithKey") (ELam (PWild PWild) (EVar "True"))) (EApp (EVar "firstTable") (ELit LUnit))))))))
 (DProp false "filterWithKey agrees with map.filterWithKey" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") (PVar "v")) (EApp (EVar "isEven") (EBinOp "+" (EVar "k") (EVar "v"))))) (EApp (EVar "HM.fromList") (EVar "xs")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.filterWithKey") (ELam ((PVar "k") (PVar "v")) (EApp (EVar "isEven") (EBinOp "+" (EVar "k") (EVar "v"))))) (EApp (EVar "M.fromList") (EVar "xs"))))))
 (DProp false "mapWithKey agrees with map.mapWithKey" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "sortedEntries") (EApp (EApp (EVar "HM.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp "+" (EBinOp "*" (EVar "k") (ELit (LInt 3))) (EVar "v")))) (EApp (EVar "HM.fromList") (EVar "xs")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EBinOp "+" (EBinOp "*" (EVar "k") (ELit (LInt 3))) (EVar "v")))) (EApp (EVar "M.fromList") (EVar "xs"))))))
 (DProp false "a filtered table counts the entries it kept" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "HM.filterWithKey") (ELam ((PVar "k") PWild) (EBinOp "==" (EBinOp "%" (EVar "k") (ELit (LInt 3))) (ELit (LInt 0))))) (EApp (EVar "HM.fromList") (EVar "xs")))) (DoExpr (EBinOp "==" (EApp (EVar "HM.size") (EVar "kept")) (EApp (EMethodRef "length") (EApp (EVar "HM.entries") (EVar "kept")))))))
