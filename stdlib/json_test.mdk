@@ -17,7 +17,7 @@ import json.{
   stringify,
   stringifyLines,
 }
-import list.{replicate}
+import list.{replicate, reverse}
 import string.{join, repeat}
 import test.{
   Expectation,
@@ -316,6 +316,33 @@ test "parse accepts an object nested exactly 2048 deep" =
 
 test "parse accepts a mixed array and object nest exactly 2048 deep" =
   readsBack (nestedMixed 1024 "null")
+
+-- What `pretty 2` writes for `nestedArrays depth`: every non-empty level
+-- opens and closes on its own line, indented two spaces per level, and the
+-- empty innermost array stays inline.
+prettyNested : Int -> String
+prettyNested depth =
+  let levels = [0..=depth - 2]
+  stringConcat
+    (map (d => "[\n" ++ repeat (2 * (d + 1)) " ") levels
+      ++ ["[]"]
+      ++ map (d => "\n" ++ repeat (2 * d) " " ++ "]") (reverse levels))
+
+-- The whole 8 MiB text is graded by its length and its two ends: comparing it
+-- with `expectEqualText` takes the interpreter about a minute.
+test "pretty writes an array nested exactly 2048 deep" =
+  expectOkThen
+    (j =>
+      let want = prettyNested 2048
+      let got = pretty 2 j
+      expectAll [
+        expectEqual (stringLength want) (stringLength got),
+        expectEqualText (stringSlice 0 64 want) (stringSlice 0 64 got),
+        expectEqualText
+          (stringSlice (stringLength want - 64) (stringLength want) want)
+          (stringSlice (stringLength got - 64) (stringLength got) got),
+      ])
+    (parse (nestedArrays 2048))
 
 test "parse refuses an array nested 2049 deep" =
   expectEqual tooDeep (parse (nestedArrays 2049))
