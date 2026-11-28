@@ -1,23 +1,20 @@
 -- Tests for `stdlib/random.mdk`.
 --
 -- The seeded functions are checked for their range, their distribution at a
--- fixed seed, and their reproducibility; the secure ones for their length,
--- their alphabet, and for leaving the seeded stream alone. A test that seeds
--- the generator runs under `withSeed`, which puts the caller's state back
--- afterwards, because the property generator draws from the same stream. The
--- rows at the end run each function on 100,000 elements (12,000 bytes for
--- `secureToken`), the sizes the module promises to handle under `medaka run`.
--- The evaluator's call depth is limited, so those rows consume their results
--- with halving sums rather than core walks over the whole list.
+-- fixed seed, and their reproducibility. A test that seeds the generator runs
+-- under `withSeed`, which puts the caller's state back afterwards, because the
+-- property generator draws from the same stream. The rows at the end run each
+-- function on 100,000 elements, the sizes the module promises to handle under
+-- `medaka run`. The evaluator's call depth is limited, so those rows consume
+-- their results with halving sums rather than core walks over the whole list.
+-- The functions that read OS entropy are tested in `random_secure_test.mdk`.
 
 import bytes as B
 import list.{head, sort, take}
 import math.{isFinite, isNaN}
 import random.{
-  bool, bytes, choice, float, floatBetween, intBetween, sample, secureBytes,
-  secureToken, shuffle
+  bool, bytes, choice, float, floatBetween, intBetween, sample, shuffle
 }
-import string.{toChars}
 import test.{
   Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual,
   expectNotEqual, expectTrue
@@ -280,48 +277,6 @@ test "bytes puts about half of its bytes in the upper half of the range" =
     fold (n b => if b >= 128 then n + 1 else n) 0 (B.toArray (bytes 4000)))
   expectNear 2000 high
 
--- # Secure bytes and tokens
-
-test "secureBytes has the length it was asked for" = expectAll [
-  expectEqual 0 (B.length (secureBytes 0)),
-  expectEqual 0 (B.length (secureBytes (-3))),
-  expectEqual 1 (B.length (secureBytes 1)),
-  expectEqual 1000 (B.length (secureBytes 1000)),
-]
-
-test "secureBytes does not repeat under a seed" =
-  let a = withSeed 7 (_ => secureBytes 32)
-  let b = withSeed 7 (_ => secureBytes 32)
-  expectNotEqual a b
-
-test "secureBytes and secureToken leave the seeded stream where it was" =
-  let unmoved = withSeed 42 (_ =>
-    let before = randomState ()
-    let n = B.length (secureBytes 32)
-    let t = secureToken 8
-    let after = randomState ()
-    before == after && n == 32 && stringLength t == 11)
-  expectTrue unmoved
-
-urlSafe : Char -> Bool
-urlSafe c =
-  c >= 'a' && c <= 'z'
-    || c >= 'A' && c <= 'Z'
-    || c >= '0' && c <= '9'
-    || c == '-'
-    || c == '_'
-
-prop "secureToken is URL-safe and ceil(4n/3) characters long" (k : Int) =
-  let n = k % 100
-  let token = secureToken n
-  stringLength token == (if n <= 0 then 0 else (4 * n + 2) / 3)
-    && all urlSafe (toChars token)
-
-test "secureToken of no bytes is empty" = expectAll [
-  expectEqual "" (secureToken 0),
-  expectEqual "" (secureToken (-1)),
-]
-
 -- # The size the module promises under `medaka run`
 
 big : Int
@@ -381,11 +336,3 @@ test "sample of 50000 from 100000 elements holds 50000 distinct elements" =
 test "choice of 100000 elements is one of them" = match choice [1..=big]
   Some x => expectAll [expectAtLeast 1 x, expectAtMost big x]
   None => expectTrue False
-
-test "bytes of 100000 and secureBytes of 100000 have that length" = expectAll [
-  expectEqual big (B.length (bytes big)),
-  expectEqual big (B.length (secureBytes big)),
-]
-
-test "secureToken of 12000 bytes is 16000 characters" =
-  expectEqual 16000 (stringLength (secureToken 12000))

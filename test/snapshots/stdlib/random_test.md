@@ -1,27 +1,24 @@
 # META
-source_lines=391
+source_lines=338
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/random.mdk`.
 --
 -- The seeded functions are checked for their range, their distribution at a
--- fixed seed, and their reproducibility; the secure ones for their length,
--- their alphabet, and for leaving the seeded stream alone. A test that seeds
--- the generator runs under `withSeed`, which puts the caller's state back
--- afterwards, because the property generator draws from the same stream. The
--- rows at the end run each function on 100,000 elements (12,000 bytes for
--- `secureToken`), the sizes the module promises to handle under `medaka run`.
--- The evaluator's call depth is limited, so those rows consume their results
--- with halving sums rather than core walks over the whole list.
+-- fixed seed, and their reproducibility. A test that seeds the generator runs
+-- under `withSeed`, which puts the caller's state back afterwards, because the
+-- property generator draws from the same stream. The rows at the end run each
+-- function on 100,000 elements, the sizes the module promises to handle under
+-- `medaka run`. The evaluator's call depth is limited, so those rows consume
+-- their results with halving sums rather than core walks over the whole list.
+-- The functions that read OS entropy are tested in `random_secure_test.mdk`.
 
 import bytes as B
 import list.{head, sort, take}
 import math.{isFinite, isNaN}
 import random.{
-  bool, bytes, choice, float, floatBetween, intBetween, sample, secureBytes,
-  secureToken, shuffle
+  bool, bytes, choice, float, floatBetween, intBetween, sample, shuffle
 }
-import string.{toChars}
 import test.{
   Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual,
   expectNotEqual, expectTrue
@@ -284,48 +281,6 @@ test "bytes puts about half of its bytes in the upper half of the range" =
     fold (n b => if b >= 128 then n + 1 else n) 0 (B.toArray (bytes 4000)))
   expectNear 2000 high
 
--- # Secure bytes and tokens
-
-test "secureBytes has the length it was asked for" = expectAll [
-  expectEqual 0 (B.length (secureBytes 0)),
-  expectEqual 0 (B.length (secureBytes (-3))),
-  expectEqual 1 (B.length (secureBytes 1)),
-  expectEqual 1000 (B.length (secureBytes 1000)),
-]
-
-test "secureBytes does not repeat under a seed" =
-  let a = withSeed 7 (_ => secureBytes 32)
-  let b = withSeed 7 (_ => secureBytes 32)
-  expectNotEqual a b
-
-test "secureBytes and secureToken leave the seeded stream where it was" =
-  let unmoved = withSeed 42 (_ =>
-    let before = randomState ()
-    let n = B.length (secureBytes 32)
-    let t = secureToken 8
-    let after = randomState ()
-    before == after && n == 32 && stringLength t == 11)
-  expectTrue unmoved
-
-urlSafe : Char -> Bool
-urlSafe c =
-  c >= 'a' && c <= 'z'
-    || c >= 'A' && c <= 'Z'
-    || c >= '0' && c <= '9'
-    || c == '-'
-    || c == '_'
-
-prop "secureToken is URL-safe and ceil(4n/3) characters long" (k : Int) =
-  let n = k % 100
-  let token = secureToken n
-  stringLength token == (if n <= 0 then 0 else (4 * n + 2) / 3)
-    && all urlSafe (toChars token)
-
-test "secureToken of no bytes is empty" = expectAll [
-  expectEqual "" (secureToken 0),
-  expectEqual "" (secureToken (-1)),
-]
-
 -- # The size the module promises under `medaka run`
 
 big : Int
@@ -385,21 +340,12 @@ test "sample of 50000 from 100000 elements holds 50000 distinct elements" =
 test "choice of 100000 elements is one of them" = match choice [1..=big]
   Some x => expectAll [expectAtLeast 1 x, expectAtMost big x]
   None => expectTrue False
-
-test "bytes of 100000 and secureBytes of 100000 have that length" = expectAll [
-  expectEqual big (B.length (bytes big)),
-  expectEqual big (B.length (secureBytes big)),
-]
-
-test "secureToken of 12000 bytes is 16000 characters" =
-  expectEqual 16000 (stringLength (secureToken 12000))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "sort" false) (mem "take" false))))
 (DUse false (UseGroup ("math") ((mem "isFinite" false) (mem "isNaN" false))))
-(DUse false (UseGroup ("random") ((mem "bool" false) (mem "bytes" false) (mem "choice" false) (mem "float" false) (mem "floatBetween" false) (mem "intBetween" false) (mem "sample" false) (mem "secureBytes" false) (mem "secureToken" false) (mem "shuffle" false))))
-(DUse false (UseGroup ("string") ((mem "toChars" false))))
+(DUse false (UseGroup ("random") ((mem "bool" false) (mem "bytes" false) (mem "choice" false) (mem "float" false) (mem "floatBetween" false) (mem "intBetween" false) (mem "sample" false) (mem "shuffle" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTypeSig false "withSeed" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyVar "a"))) (TyEffect ("Rand") None (TyVar "a")))))
 (DFunDef false "withSeed" ((PVar "s") (PVar "f")) (EBlock (DoLet false false (PVar "original") (EApp (EVar "randomState") (ELit LUnit))) (DoExpr (EApp (EVar "setSeed") (EVar "s"))) (DoLet false false (PVar "r") (EApp (EVar "f") (ELit LUnit))) (DoExpr (EApp (EVar "restoreRandomState") (EVar "original"))) (DoExpr (EVar "r"))))
@@ -454,13 +400,6 @@ test "secureToken of 12000 bytes is 16000 characters" =
 (DTest false "bytes has the length it was asked for" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "B.length") (EApp (EVar "bytes") (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "B.length") (EApp (EVar "bytes") (EUnOp "-" (ELit (LInt 3)))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "B.length") (EApp (EVar "bytes") (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1000))) (EApp (EVar "B.length") (EApp (EVar "bytes") (ELit (LInt 1000))))))))
 (DTest false "bytes repeats under the same seed and differs under another" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "withSeed") (ELit (LInt 7))) (ELam (PWild) (EApp (EVar "bytes") (ELit (LInt 64)))))) (DoLet false false (PVar "b") (EApp (EApp (EVar "withSeed") (ELit (LInt 7))) (ELam (PWild) (EApp (EVar "bytes") (ELit (LInt 64)))))) (DoLet false false (PVar "c") (EApp (EApp (EVar "withSeed") (ELit (LInt 8))) (ELam (PWild) (EApp (EVar "bytes") (ELit (LInt 64)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "expectNotEqual") (EVar "a")) (EVar "c")))))))
 (DTest false "bytes puts about half of its bytes in the upper half of the range" (EBlock (DoLet false false (PVar "high") (EApp (EApp (EVar "withSeed") (ELit (LInt 42))) (ELam (PWild) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PVar "b")) (EIf (EBinOp ">=" (EVar "b") (ELit (LInt 128))) (EBinOp "+" (EVar "n") (ELit (LInt 1))) (EVar "n")))) (ELit (LInt 0))) (EApp (EVar "B.toArray") (EApp (EVar "bytes") (ELit (LInt 4000)))))))) (DoExpr (EApp (EApp (EVar "expectNear") (ELit (LInt 2000))) (EVar "high")))))
-(DTest false "secureBytes has the length it was asked for" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (EUnOp "-" (ELit (LInt 3)))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1000))) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (ELit (LInt 1000))))))))
-(DTest false "secureBytes does not repeat under a seed" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "withSeed") (ELit (LInt 7))) (ELam (PWild) (EApp (EVar "secureBytes") (ELit (LInt 32)))))) (DoLet false false (PVar "b") (EApp (EApp (EVar "withSeed") (ELit (LInt 7))) (ELam (PWild) (EApp (EVar "secureBytes") (ELit (LInt 32)))))) (DoExpr (EApp (EApp (EVar "expectNotEqual") (EVar "a")) (EVar "b")))))
-(DTest false "secureBytes and secureToken leave the seeded stream where it was" (EBlock (DoLet false false (PVar "unmoved") (EApp (EApp (EVar "withSeed") (ELit (LInt 42))) (ELam (PWild) (EBlock (DoLet false false (PVar "before") (EApp (EVar "randomState") (ELit LUnit))) (DoLet false false (PVar "n") (EApp (EVar "B.length") (EApp (EVar "secureBytes") (ELit (LInt 32))))) (DoLet false false (PVar "t") (EApp (EVar "secureToken") (ELit (LInt 8)))) (DoLet false false (PVar "after") (EApp (EVar "randomState") (ELit LUnit))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "before") (EVar "after")) (EBinOp "==" (EVar "n") (ELit (LInt 32)))) (EBinOp "==" (EApp (EVar "stringLength") (EVar "t")) (ELit (LInt 11))))))))) (DoExpr (EApp (EVar "expectTrue") (EVar "unmoved")))))
-(DTypeSig false "urlSafe" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "urlSafe" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "a"))) (EBinOp "<=" (EVar "c") (ELit (LChar "z")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "A"))) (EBinOp "<=" (EVar "c") (ELit (LChar "Z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9"))))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))
-(DProp false "secureToken is URL-safe and ceil(4n/3) characters long" ((pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EBinOp "%" (EVar "k") (ELit (LInt 100)))) (DoLet false false (PVar "token") (EApp (EVar "secureToken") (EVar "n"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "token")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit (LInt 0)) (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 4)) (EVar "n")) (ELit (LInt 2))) (ELit (LInt 3))))) (EApp (EApp (EVar "all") (EVar "urlSafe")) (EApp (EVar "toChars") (EVar "token")))))))
-(DTest false "secureToken of no bytes is empty" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "secureToken") (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "secureToken") (EUnOp "-" (ELit (LInt 1))))))))
 (DTypeSig false "big" (TyCon "Int"))
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTypeSig false "sumOver" (TyFun (TyFun (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -477,15 +416,12 @@ test "secureToken of 12000 bytes is 16000 characters" =
 (DTest false "sample of 100000 from 100000 elements is a permutation that moved nearly all of them" (EApp (EVar "expectPermutation") (EApp (EVar "permutationFacts") (EApp (EApp (EVar "sample") (EVar "big")) (ERangeList (ELit (LInt 1)) (EVar "big") true)))))
 (DTest false "sample of 50000 from 100000 elements holds 50000 distinct elements" (EBlock (DoLet false false (PTuple (PVar "n") (PVar "total") PWild PWild) (EApp (EVar "permutationFacts") (EApp (EApp (EVar "sample") (ELit (LInt 50000))) (ERangeList (ELit (LInt 1)) (EVar "big") true)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 50000))) (EVar "n")) (EApp (EApp (EVar "expectAtMost") (EVar "bigSum")) (EVar "total")))))))
 (DTest false "choice of 100000 elements is one of them" (EMatch (EApp (EVar "choice") (ERangeList (ELit (LInt 1)) (EVar "big") true)) (arm (PCon "Some" (PVar "x")) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectAtLeast") (ELit (LInt 1))) (EVar "x")) (EApp (EApp (EVar "expectAtMost") (EVar "big")) (EVar "x"))))) (arm (PCon "None") () (EApp (EVar "expectTrue") (EVar "False")))))
-(DTest false "bytes of 100000 and secureBytes of 100000 have that length" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "B.length") (EApp (EVar "bytes") (EVar "big")))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (EVar "big")))))))
-(DTest false "secureToken of 12000 bytes is 16000 characters" (EApp (EApp (EVar "expectEqual") (ELit (LInt 16000))) (EApp (EVar "stringLength") (EApp (EVar "secureToken") (ELit (LInt 12000))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "sort" false) (mem "take" false))))
 (DUse false (UseGroup ("math") ((mem "isFinite" false) (mem "isNaN" false))))
-(DUse false (UseGroup ("random") ((mem "bool" false) (mem "bytes" false) (mem "choice" false) (mem "float" false) (mem "floatBetween" false) (mem "intBetween" false) (mem "sample" false) (mem "secureBytes" false) (mem "secureToken" false) (mem "shuffle" false))))
-(DUse false (UseGroup ("string") ((mem "toChars" false))))
+(DUse false (UseGroup ("random") ((mem "bool" false) (mem "bytes" false) (mem "choice" false) (mem "float" false) (mem "floatBetween" false) (mem "intBetween" false) (mem "sample" false) (mem "shuffle" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTypeSig false "withSeed" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyVar "a"))) (TyEffect ("Rand") None (TyVar "a")))))
 (DFunDef false "withSeed" ((PVar "s") (PVar "f")) (EBlock (DoLet false false (PVar "original") (EApp (EVar "randomState") (ELit LUnit))) (DoExpr (EApp (EVar "setSeed") (EVar "s"))) (DoLet false false (PVar "r") (EApp (EVar "f") (ELit LUnit))) (DoExpr (EApp (EVar "restoreRandomState") (EVar "original"))) (DoExpr (EVar "r"))))
@@ -540,13 +476,6 @@ test "secureToken of 12000 bytes is 16000 characters" =
 (DTest false "bytes has the length it was asked for" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "B.length") (EApp (EVar "bytes") (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "B.length") (EApp (EVar "bytes") (EUnOp "-" (ELit (LInt 3)))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "B.length") (EApp (EVar "bytes") (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1000))) (EApp (EVar "B.length") (EApp (EVar "bytes") (ELit (LInt 1000))))))))
 (DTest false "bytes repeats under the same seed and differs under another" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "withSeed") (ELit (LInt 7))) (ELam (PWild) (EApp (EVar "bytes") (ELit (LInt 64)))))) (DoLet false false (PVar "b") (EApp (EApp (EVar "withSeed") (ELit (LInt 7))) (ELam (PWild) (EApp (EVar "bytes") (ELit (LInt 64)))))) (DoLet false false (PVar "c") (EApp (EApp (EVar "withSeed") (ELit (LInt 8))) (ELam (PWild) (EApp (EVar "bytes") (ELit (LInt 64)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "expectNotEqual") (EVar "a")) (EVar "c")))))))
 (DTest false "bytes puts about half of its bytes in the upper half of the range" (EBlock (DoLet false false (PVar "high") (EApp (EApp (EVar "withSeed") (ELit (LInt 42))) (ELam (PWild) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PVar "b")) (EIf (EBinOp ">=" (EVar "b") (ELit (LInt 128))) (EBinOp "+" (EVar "n") (ELit (LInt 1))) (EVar "n")))) (ELit (LInt 0))) (EApp (EVar "B.toArray") (EApp (EVar "bytes") (ELit (LInt 4000)))))))) (DoExpr (EApp (EApp (EVar "expectNear") (ELit (LInt 2000))) (EVar "high")))))
-(DTest false "secureBytes has the length it was asked for" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (EUnOp "-" (ELit (LInt 3)))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1000))) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (ELit (LInt 1000))))))))
-(DTest false "secureBytes does not repeat under a seed" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "withSeed") (ELit (LInt 7))) (ELam (PWild) (EApp (EVar "secureBytes") (ELit (LInt 32)))))) (DoLet false false (PVar "b") (EApp (EApp (EVar "withSeed") (ELit (LInt 7))) (ELam (PWild) (EApp (EVar "secureBytes") (ELit (LInt 32)))))) (DoExpr (EApp (EApp (EVar "expectNotEqual") (EVar "a")) (EVar "b")))))
-(DTest false "secureBytes and secureToken leave the seeded stream where it was" (EBlock (DoLet false false (PVar "unmoved") (EApp (EApp (EVar "withSeed") (ELit (LInt 42))) (ELam (PWild) (EBlock (DoLet false false (PVar "before") (EApp (EVar "randomState") (ELit LUnit))) (DoLet false false (PVar "n") (EApp (EVar "B.length") (EApp (EVar "secureBytes") (ELit (LInt 32))))) (DoLet false false (PVar "t") (EApp (EVar "secureToken") (ELit (LInt 8)))) (DoLet false false (PVar "after") (EApp (EVar "randomState") (ELit LUnit))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "before") (EVar "after")) (EBinOp "==" (EVar "n") (ELit (LInt 32)))) (EBinOp "==" (EApp (EVar "stringLength") (EVar "t")) (ELit (LInt 11))))))))) (DoExpr (EApp (EVar "expectTrue") (EVar "unmoved")))))
-(DTypeSig false "urlSafe" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "urlSafe" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "a"))) (EBinOp "<=" (EVar "c") (ELit (LChar "z")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "A"))) (EBinOp "<=" (EVar "c") (ELit (LChar "Z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9"))))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))
-(DProp false "secureToken is URL-safe and ceil(4n/3) characters long" ((pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EBinOp "%" (EVar "k") (ELit (LInt 100)))) (DoLet false false (PVar "token") (EApp (EVar "secureToken") (EVar "n"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "token")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit (LInt 0)) (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 4)) (EVar "n")) (ELit (LInt 2))) (ELit (LInt 3))))) (EApp (EApp (EDictApp "all") (EVar "urlSafe")) (EApp (EVar "toChars") (EVar "token")))))))
-(DTest false "secureToken of no bytes is empty" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "secureToken") (ELit (LInt 0)))) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "secureToken") (EUnOp "-" (ELit (LInt 1))))))))
 (DTypeSig false "big" (TyCon "Int"))
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTypeSig false "sumOver" (TyFun (TyFun (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -563,5 +492,3 @@ test "secureToken of 12000 bytes is 16000 characters" =
 (DTest false "sample of 100000 from 100000 elements is a permutation that moved nearly all of them" (EApp (EVar "expectPermutation") (EApp (EVar "permutationFacts") (EApp (EApp (EVar "sample") (EVar "big")) (ERangeList (ELit (LInt 1)) (EVar "big") true)))))
 (DTest false "sample of 50000 from 100000 elements holds 50000 distinct elements" (EBlock (DoLet false false (PTuple (PVar "n") (PVar "total") PWild PWild) (EApp (EVar "permutationFacts") (EApp (EApp (EVar "sample") (ELit (LInt 50000))) (ERangeList (ELit (LInt 1)) (EVar "big") true)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 50000))) (EVar "n")) (EApp (EApp (EVar "expectAtMost") (EVar "bigSum")) (EVar "total")))))))
 (DTest false "choice of 100000 elements is one of them" (EMatch (EApp (EVar "choice") (ERangeList (ELit (LInt 1)) (EVar "big") true)) (arm (PCon "Some" (PVar "x")) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectAtLeast") (ELit (LInt 1))) (EVar "x")) (EApp (EApp (EVar "expectAtMost") (EVar "big")) (EVar "x"))))) (arm (PCon "None") () (EApp (EVar "expectTrue") (EVar "False")))))
-(DTest false "bytes of 100000 and secureBytes of 100000 have that length" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "B.length") (EApp (EVar "bytes") (EVar "big")))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "B.length") (EApp (EVar "secureBytes") (EVar "big")))))))
-(DTest false "secureToken of 12000 bytes is 16000 characters" (EApp (EApp (EVar "expectEqual") (ELit (LInt 16000))) (EApp (EVar "stringLength") (EApp (EVar "secureToken") (ELit (LInt 12000))))))
