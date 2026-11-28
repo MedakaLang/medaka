@@ -971,6 +971,17 @@ test "debug of Some and Ok around hand-written text with a lone quote parenthesi
 test "debug of Some around hand-written text ending inside a literal parenthesizes" =
   expectEqual "Some (x,\"a b)" (debug (Some (Raw "x,\"a b")))
 
+-- Residual class: a literal printed right after `:` or `,` opens one, as json's
+-- compact rendering needs, so these stay bare; a literal after `=` does not,
+-- so base's wrap stays.
+test "debug of Some around hand-written text with a literal after an equals sign parenthesizes" = expectAll
+  [
+    expectEqual "Some (k=\"a b\")" (debug (Some (Raw "k=\"a b\""))),
+    expectEqual "Some (a=\"b c\")" (debug (Some (Raw "a=\"b c\""))),
+    expectEqual "Some name:\"a b\"" (debug (Some (Raw "name:\"a b\""))),
+    expectEqual "Some a,\"x y\"" (debug (Some (Raw "a,\"x y\""))),
+  ]
+
 test "debug of a derived constructor keeps the quote-blind wrap around a bracket in a string" = expectAll
   [
     expectEqual "Loud ([\")\", \"b\"])" (debug (Loud [")", "b"])),
@@ -997,7 +1008,7 @@ quoteScan s = derivedHasTopLevelSpace (stringToChars s) 0 (stringLength s) 0 0
 -- Whether a quote after this character opens a literal: the characters the
 -- prelude's renderers print before one.
 refOpener : Char -> Bool
-refOpener c = elem c [' ', '(', '[', '{', '|', ',', '=', ':']
+refOpener c = elem c [' ', '(', '[', '{', '|', ',', ':']
 
 -- Reference state: (found, depth, mode, previous character); modes 0 outside a
 -- literal, 1 in a string, 2 after a backslash in a string, 3 in a char
@@ -1076,7 +1087,7 @@ spellingCases = [
   ("x,\"a b", True),
   ("x,'a b", True),
   ("{\"a\":\"x) y\"}", False),
-  ("a=\"b c\"", False),
+  ("a=\"b c\"", True),
   ("[|\"a b\"|]", False),
 ]
 

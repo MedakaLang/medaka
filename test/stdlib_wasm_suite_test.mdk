@@ -264,18 +264,28 @@ unitPath : String -> String
 unitPath name = "stdlib/\{name}.mdk"
 
 {- | The `sh -c` script that runs its arguments as an `env` command and prints
-   what it printed with the `expected` and `actual` text of every row emptied,
-   under the command's own exit status.
+   what it printed with the `expected` and `actual` text of every row emptied
+   and every `detail` clipped to 12000 characters, under the command's own exit
+   status.
 
-   Grading reads a row's key, status and detail. A passing million-element
-   row carries megabytes of `expected` and `actual`, and `json.parse` holds
-   far more than the text it reads, so the parent would peak at gigabytes
-   parsing one report. The `perl` pattern matches a JSON string literal
-   exactly: a quote inside a string is always escaped, so `"expected":"`
-   cannot occur within one. -}
+   Grading reads a row's key, status and detail, and keeps the first
+   `detailBound` characters of a detail. A passing million-element row carries
+   megabytes of `expected` and `actual`, and a failing one can quote them in its
+   `detail`; `json.parse` holds far more than the text it reads, so the parent
+   would peak at gigabytes parsing one report. The `perl` patterns match a JSON
+   string literal exactly (a quote inside a string is always escaped, so
+   `"expected":"` cannot occur within one). The detail clip counts whole units
+   (a `\uXXXX` escape, a backslash pair, a UTF-8 sequence), so the cut keeps the
+   string valid; a unit decodes to at least one character and 12000 is above
+   `detailBound`. The command runs in the background under `wait`, because a
+   shell holds a trapped signal until its foreground command ends; the signal
+   traps stop the command and the `EXIT` trap removes the temp file. -}
 thinnedRun : String
 thinnedRun =
-  "out=$(mktemp) || exit 70; env \"$@\" > \"$out\"; code=$?; perl -pe 's/\"(expected|actual)\":\"(?:[^\"\\\\]++|\\\\.)*+\"/\"$1\":\"\"/g' \"$out\"; rm -f \"$out\"; exit $code"
+  "out=$(mktemp) || exit 70; pid=; trap 'rm -f \"$out\"' EXIT; trap 'kill $pid 2>/dev/null; exit 143' INT TERM HUP; env \"$@\" > \"$out\" & pid=$!; wait $pid; code=$?; "
+    ++ "perl -pe 'BEGIN { $u = qr/\\\\u[0-9a-fA-F]{4}|\\\\.|[^\"\\\\\\x80-\\xBF][\\x80-\\xBF]*/ } "
+    ++ "s/\"(expected|actual)\":\"(?:[^\"\\\\]++|\\\\.)*+\"/\"$1\":\"\"/g; "
+    ++ "s/\"detail\":\"((?:$u){0,12000}+)(?:$u)*+\"/\"detail\":\"$1\"/g' \"$out\"; exit $code"
 
 -- The `sh` argv of the Wasm `medaka test` run of `name`.
 unitArgv : String -> <IO> List String
