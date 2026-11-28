@@ -3733,13 +3733,134 @@ IDENT "n"
 IDENT "depth"
 EQUAL
 INDENT
+IDENT "fst"
+LPAREN
+IDENT "derivedSpaceSplit"
+IDENT "chars"
+IDENT "i"
+IDENT "n"
+IDENT "depth"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "derivedSpaceSplit"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+LPAREN
+UPPER "Bool"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+IDENT "derivedSpaceSplit"
+IDENT "chars"
+IDENT "i"
+IDENT "n"
+IDENT "depth"
+EQUAL
+INDENT
+IF
+IDENT "n"
+MINUS
+IDENT "i"
+LEQ
+INT 256
+THEN
+INDENT
+IDENT "derivedSpaceRun"
+IDENT "chars"
+IDENT "i"
+IDENT "n"
+IDENT "depth"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "mid"
+EQUAL
+IDENT "i"
+PLUS
+LPAREN
+IDENT "n"
+MINUS
+IDENT "i"
+RPAREN
+SLASH
+INT 2
+NEWLINE
+LET
+IDENT "left"
+EQUAL
+IDENT "derivedSpaceSplit"
+IDENT "chars"
+IDENT "i"
+IDENT "mid"
+IDENT "depth"
+NEWLINE
+IF
+IDENT "fst"
+IDENT "left"
+THEN
+IDENT "left"
+ELSE
+IDENT "derivedSpaceSplit"
+IDENT "chars"
+IDENT "mid"
+IDENT "n"
+LPAREN
+IDENT "snd"
+IDENT "left"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "derivedSpaceRun"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+LPAREN
+UPPER "Bool"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+IDENT "derivedSpaceRun"
+IDENT "chars"
+IDENT "i"
+IDENT "n"
+IDENT "depth"
+EQUAL
+INDENT
 IF
 IDENT "i"
 GEQ
 IDENT "n"
 THEN
 INDENT
+LPAREN
 UPPER "False"
+COMMA
+IDENT "depth"
+RPAREN
 NEWLINE
 DEDENT
 ELSE
@@ -3761,7 +3882,11 @@ EQ_EQ
 INT 0
 THEN
 INDENT
+LPAREN
 UPPER "True"
+COMMA
+IDENT "depth"
+RPAREN
 NEWLINE
 DEDENT
 ELSE
@@ -3779,7 +3904,7 @@ EQ_EQ
 CHAR "{"
 THEN
 INDENT
-IDENT "derivedHasTopLevelSpace"
+IDENT "derivedSpaceRun"
 IDENT "chars"
 LPAREN
 IDENT "i"
@@ -3809,7 +3934,7 @@ EQ_EQ
 CHAR "}"
 THEN
 INDENT
-IDENT "derivedHasTopLevelSpace"
+IDENT "derivedSpaceRun"
 IDENT "chars"
 LPAREN
 IDENT "i"
@@ -3826,7 +3951,7 @@ NEWLINE
 DEDENT
 ELSE
 INDENT
-IDENT "derivedHasTopLevelSpace"
+IDENT "derivedSpaceRun"
 IDENT "chars"
 LPAREN
 IDENT "i"

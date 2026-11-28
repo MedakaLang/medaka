@@ -1,5 +1,5 @@
 # META
-source_lines=1752
+source_lines=1754
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -1054,9 +1054,11 @@ genVarsGo prefix i n
 -- Bind a variant's fields to the positional binder vars the derived body uses.
 -- A positional (ConPos) variant yields `PCon C [PVar v0, …]`. A named-field
 -- (ConNamed / record-shaped) variant yields a record pattern
--- `PRec C { f0 = v0, … }`: eval represents a named-field constructor value as
--- VRecord, which a positional `PCon` cannot match (only `PRec` can), whereas the
--- emitter accepts both — so PRec makes the derived match work in BOTH pipelines.
+-- `PRec C { f0 = v0, … }`: eval builds a constructor that `ctorFieldOrdersRef`
+-- does not hold (a driver that has not seeded the table) as a by-name VRecord,
+-- which only `PRec` matches.  `PRec` also matches the positional VCon a held
+-- constructor builds, and the emitter rewrites it to `PCon`, so the derived match
+-- works on every value shape.
 conBindPat : Variant -> List String -> Pat
 conBindPat (Variant cname (ConPos _)) vars = PCon cname (map genPVar vars)
 conBindPat (Variant cname (ConNamed fs _)) vars =

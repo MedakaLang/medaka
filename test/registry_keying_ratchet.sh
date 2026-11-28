@@ -662,73 +662,35 @@ for pair in "ctorToTypeRef seed:$total_ctortotype" "installDispatchTables call:$
 done
 echo "  ok: all 4 frame operations appear in exactly 2 places total (no phantom builder)"
 
-# ⚠️ ONE KNOWN, DELIBERATE ASYMMETRY: ctorFieldOrdersRef is seeded ONLY by the
-# INTERPRETER drivers, never by either eval.mdk tree-walk driver. Since #1954
-# there are THREE such writers, all in core_ir_eval.mdk: cevalModules (the
-# multi-module path) and the single-program seam cevalMainOf / cevalOutputOf.
-# The single-program seeding used to happen in core_ir_lower.mdk's lowerProgram
-# -- lowering seeding interpreter state, dead on every emit path -- and moving
-# it here is what took the total from 1 to 3. What the asymmetry actually
-# protects is UNCHANGED and is the tree-walk state builders plus their root
-# wrappers below: evalModulesWith, buildRootModuleStateWith,
-# evalModulesRootEnvFacts and evalModulesRootEvalEnvFacts must stay at 0.
-# eval.mdk:1823-1835's own
-# comment: the tree-walk `run` path's ERecordCreate arm (eval.mdk:1518-1522)
-# looks up ctorFieldOrdersRef and falls back to `VRecord` when the table has
-# no entry for that constructor -- and since evalModulesWith /
-# buildRootModuleStateWith never populate it, ctorFieldOrdersRef.value stays its
-# initial `[]` for the whole tree-walk run, so evalVariantUpdate's VRecord arm
-# is the one that always fires there; it never reaches the VCon arm that
-# needs the field-order table. Re-verified at this HEAD (not just cited):
-#   - eval.mdk:330 `ctorFieldOrdersRef = Ref []` (the only initializer)
-#   - `ctorFieldOrdersRef :=` occurs EXACTLY THREE TIMES in the whole
-#     compiler, all of them in core_ir_eval.mdk: once inside cevalModules and
-#     once inside each of cevalMainOf / cevalOutputOf (no line numbers here on
-#     purpose -- the previous pin drifted by 37 lines before anyone noticed)
-#   - eval.mdk:1518-1522 (ERecordCreate) and eval.mdk:1823-1835
-#     (evalVariantUpdate) still branch on `lookupAssoc name
-#     ctorFieldOrdersRef.value` / pattern-match VRecord-vs-VCon exactly as
-#     the comment describes
-# So the asymmetry is a genuine "this driver never needs it," not a silent
-# gap -- but it is EXACTLY the P0-9 shape (an operation present in one module
-# driver and absent from the others) with a real justification behind it, so
-# it is allowlisted HERE, with its reasoning inline, rather than left to rot
-# 1400 lines away from the three drivers it concerns.
+# ctorFieldOrdersRef HAS FOUR WRITERS, ONE PER DRIVER FAMILY. Three are in
+# core_ir_eval.mdk: cevalModules (the multi-module path) and the single-program
+# seam cevalMainOf / cevalOutputOf. The fourth is eval.mdk's
+# buildRootModuleStateWith, the one state builder behind the tree-walk drivers
+# (evalModulesWith, evalModulesRootEnvFacts, evalModulesRootEvalEnvFacts and
+# their wrappers), which must therefore stay at 0 themselves: a second tree-walk
+# writer would be a phantom builder. Every writer seeds from the decl list the
+# driver evaluates, so a named-field constructor has ONE value shape per driver:
+# `recordCreateValue` (eval.mdk) builds the positional `VCon` in declaration
+# order for a constructor the table holds, whether the program wrote a record
+# literal or a positional application; `VRecord` remains only for a constructor
+# the table does not hold. Field access, record update, variant update, record
+# patterns and the renderer read a `VCon` through the same table.
 #
-# 🚨 AND ctorFieldOrdersRef IS ITSELF A BARE-`String`-KEYED, GRAPH-GLOBAL
-# POSITIONAL-LAYOUT TABLE (an assoc List, ctor name -> field-order List), so it
-# is a member of the #1070 class even though the row above is only about WHO
-# SEEDS it. Recorded here because PR #1381's round-2 review found the negative
-# asserted more broadly than any command supported: that PR's body claimed
-# "grep -n 'recordByName|RecordInfo|fieldOwners' over eval.mdk and
-# core_ir_eval.mdk returns nothing, so neither module driver carries a parallel
-# record table". The grep is literally true and none of its three terms can
-# match `ctorFieldOrdersRef`, so the conclusion does not follow from it. The
-# NARROW true claim, which is all the evidence supports:
-#   - the TREE-WALK path is structurally immune -- it never populates the
-#     table (checked above), so ERecordCreate yields `VRecord name assigns`
-#     and evalField resolves by field NAME at run time; that immunity is
-#     exactly why `medaka run` stayed correct throughout #1382.
-#     🚨 THAT IMMUNITY IS ABOUT FIELD SLOTS AND NOTHING ELSE -- do not read it
-#     as "the interpreter is safe from record-name collisions". It is not, and
-#     the counterexample is one line away. Measured 2026-08-08: two modules each
-#     declaring `public export data Cfg` with the same two Int fields in
-#     OPPOSITE order and `deriving (Debug)`, an entry importing a value of each
-#     and printing `debug` of both -- `check` exits 0 and `medaka run` prints
-#     `Cfg { a = 11, b = 22 }` then `Cfg { a = 44, b = 33 }`, where the second
-#     is the OTHER module's derived impl rendering zrmod's value: the field
-#     values are name-correct but the render ORDER is armod's. Wrong impl,
-#     wrong output, exit 0, from the interpreter. (The built binary is louder
-#     for the same program -- `runtime error [E-NONEXHAUSTIVE-MATCH]`, exit 1,
-#     which is the second face #1216's own body documents.) So state the narrow
-#     claim: the tree-walk path resolves FIELD ACCESS by name, so no slot can be
-#     mis-indexed there; IMPL SELECTION over a collided record name is a
-#     different question and the interpreter gets it wrong;
-#   - on the cevalModules path the table IS populated and IS bare-keyed. On
-#     the emit path its keys are the MANGLED ctor names, which distinguishes
-#     them. #1395's author probed three shapes against it and could not
-#     reproduce a defect. That is NOT FOUND, not SAFE, and nobody should cite
-#     it as a proof of absence.
+# ctorFieldOrdersRef IS A BARE-`String`-KEYED, GRAPH-GLOBAL POSITIONAL-LAYOUT
+# TABLE (an assoc List, ctor name -> field-order List), so it is a member of the
+# #1070 class on EVERY driver, the tree walk included: field access there
+# resolves a name to a SLOT through this table, not by name at run time. Both
+# families seed it from decls after `mangleCtorCollisions` has renamed every
+# constructor two units declare (the same list ctorToTypeRef is built from),
+# which is what keeps the keys distinct per unit. The one spelling that pass
+# keeps across a collision is the `test` module's own positional `Pass`/`Fail`
+# (`keepsTestSpelling`), which has no row here. Two modules each declaring a
+# named-field `Rec`, or each a named-field `Pass`, with different field orders,
+# built positionally and by literal, read, updated, compared and rendered, agree
+# on run, the VM and the built binary
+# (test/eval_modules_fixtures/ctor_collision_named_field_pass). That is NOT
+# FOUND, not SAFE; nobody should cite it as a proof of absence. IMPL SELECTION
+# over a collided record name is a separate question this table does not answer.
 ceval_cfo=$(printf '%s\n' "$ceval_body" | grep -Fc 'ctorFieldOrdersRef := buildCtorFieldOrders allDecls')
 withA_cfo=$(printf '%s\n' "$withA_body" | grep -Fc 'ctorFieldOrdersRef :=')
 root_builder_cfo=$(printf '%s\n' "$root_builder_body" | grep -Fc 'ctorFieldOrdersRef :=')
@@ -739,24 +701,22 @@ cevalOutputOf_body=$(body_of "$CIE" '^cevalOutputOf facts decls prog =')
 cevalMainOf_cfo=$(printf '%s\n' "$cevalMainOf_body" | grep -Fc 'ctorFieldOrdersRef := buildCtorFieldOrders decls')
 cevalOutputOf_cfo=$(printf '%s\n' "$cevalOutputOf_body" | grep -Fc 'ctorFieldOrdersRef := buildCtorFieldOrders decls')
 total_cfo=$(grep -F -c 'ctorFieldOrdersRef :=' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
-if [ "$ceval_cfo" -ne 1 ] || [ "$withA_cfo" -ne 0 ] || [ "$root_builder_cfo" -ne 0 ] || \
+if [ "$ceval_cfo" -ne 1 ] || [ "$withA_cfo" -ne 0 ] || [ "$root_builder_cfo" -ne 1 ] || \
    [ "$root_env_cfo" -ne 0 ] || [ "$root_eval_env_cfo" -ne 0 ] || \
-   [ "$cevalMainOf_cfo" -ne 1 ] || [ "$cevalOutputOf_cfo" -ne 1 ] || [ "$total_cfo" -ne 3 ]; then
+   [ "$cevalMainOf_cfo" -ne 1 ] || [ "$cevalOutputOf_cfo" -ne 1 ] || [ "$total_cfo" -ne 4 ]; then
   echo "FAIL: the ctorFieldOrdersRef asymmetry changed shape (cevalModules=$ceval_cfo,"
   echo "  evalModulesWith=$withA_cfo, buildRootModuleStateWith=$root_builder_cfo,"
   echo "  evalModulesRootEnvFacts=$root_env_cfo, evalModulesRootEvalEnvFacts=$root_eval_env_cfo,"
   echo "  cevalMainOf=$cevalMainOf_cfo, cevalOutputOf=$cevalOutputOf_cfo, total=$total_cfo;"
-  echo "  expected 1/0/0/0/0/1/1/3 -- the three writers are cevalModules, cevalMainOf and"
-  echo "  cevalOutputOf, all in core_ir_eval.mdk). This table's seeding just moved"
-  echo "  between drivers, or"
-  echo "  a NEW driver writes it. If the tree-walk path (evalModulesWith /"
-  echo "  buildRootModuleStateWith) now genuinely needs it -- i.e. its ERecordCreate"
-  echo "  arm can now produce a VCon for a named-field constructor -- update this"
-  echo "  block's expected counts AND re-verify eval.mdk:1184-1493's VRecord/VCon"
-  echo "  split still matches your new reasoning; do not just bump the numbers."
+  echo "  expected 1/0/1/0/0/1/1/4 -- one writer per driver family: cevalModules,"
+  echo "  cevalMainOf and cevalOutputOf in core_ir_eval.mdk, buildRootModuleStateWith in"
+  echo "  eval.mdk). This table's seeding just moved between drivers, or a NEW driver"
+  echo "  writes it. Re-verify that every driver still builds ONE value shape per"
+  echo "  named-field constructor (recordCreateValue and its readers) before you update"
+  echo "  this block's expected counts; do not just bump the numbers."
   exit 1
 fi
-echo "  ok: ctorFieldOrdersRef asymmetry unchanged (interpreter-drivers-only, justified above)"
+echo "  ok: ctorFieldOrdersRef has one writer per driver family (justified above)"
 
 # ═══════════════════════════════════════════════════════════════════════════
 # CHECK 4 — #1112 A-3.4: the `IE` NAMESPACE ratchet

@@ -1,5 +1,5 @@
 # META
-source_lines=2615
+source_lines=2633
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -700,20 +700,38 @@ derivedArgNeedsParens s =
     else
       c == '-' || derivedHasTopLevelSpace chars 0 (stringLength s) 0
 
+-- The scan is quote-blind (a bracket inside a string literal counts). It runs
+-- one direct loop per 256-character chunk under a halving split, so the
+-- interpreter's frame depth is logarithmic in the rendering's length rather
+-- than one frame per character; the split returns the depth at its end so the
+-- right half resumes where the left stopped.
 derivedHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Bool
 derivedHasTopLevelSpace chars i n depth =
+  fst (derivedSpaceSplit chars i n depth)
+
+derivedSpaceSplit : Array Char -> Int -> Int -> Int -> (Bool, Int)
+derivedSpaceSplit chars i n depth =
+  if n - i <= 256 then
+    derivedSpaceRun chars i n depth
+  else
+    let mid = i + (n - i) / 2
+    let left = derivedSpaceSplit chars i mid depth
+    if fst left then left else derivedSpaceSplit chars mid n (snd left)
+
+derivedSpaceRun : Array Char -> Int -> Int -> Int -> (Bool, Int)
+derivedSpaceRun chars i n depth =
   if i >= n then
-    False
+    (False, depth)
   else
     let c = arrayGetUnsafe i chars
     if c == ' ' && depth == 0 then
-      True
+      (True, depth)
     else if c == '(' || c == '[' || c == '{' then
-      derivedHasTopLevelSpace chars (i + 1) n (depth + 1)
+      derivedSpaceRun chars (i + 1) n (depth + 1)
     else if c == ')' || c == ']' || c == '}' then
-      derivedHasTopLevelSpace chars (i + 1) n (depth - 1)
+      derivedSpaceRun chars (i + 1) n (depth - 1)
     else
-      derivedHasTopLevelSpace chars (i + 1) n depth
+      derivedSpaceRun chars (i + 1) n depth
 
 -- # Hashing
 
@@ -2734,7 +2752,11 @@ export extern data VmProgram
 (DTypeSig false "derivedArgNeedsParens" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "derivedArgNeedsParens" ((PVar "s")) (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))) (EVar "False") (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))) (ELit (LInt 0)))))))))
 (DTypeSig false "derivedHasTopLevelSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
-(DFunDef false "derivedHasTopLevelSpace" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "chars"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar " "))) (EBinOp "==" (EVar "depth") (ELit (LInt 0)))) (EVar "True") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "==" (EVar "c") (ELit (LChar "[")))) (EBinOp "==" (EVar "c") (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "}")))) (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "depth")))))))))
+(DFunDef false "derivedHasTopLevelSpace" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "derivedSpaceSplit") (EVar "chars")) (EVar "i")) (EVar "n")) (EVar "depth"))))
+(DTypeSig false "derivedSpaceSplit" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyCon "Bool") (TyCon "Int")))))))
+(DFunDef false "derivedSpaceSplit" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "n") (EVar "i")) (ELit (LInt 256))) (EApp (EApp (EApp (EApp (EVar "derivedSpaceRun") (EVar "chars")) (EVar "i")) (EVar "n")) (EVar "depth")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "i") (EBinOp "/" (EBinOp "-" (EVar "n") (EVar "i")) (ELit (LInt 2))))) (DoLet false false (PVar "left") (EApp (EApp (EApp (EApp (EVar "derivedSpaceSplit") (EVar "chars")) (EVar "i")) (EVar "mid")) (EVar "depth"))) (DoExpr (EIf (EApp (EVar "fst") (EVar "left")) (EVar "left") (EApp (EApp (EApp (EApp (EVar "derivedSpaceSplit") (EVar "chars")) (EVar "mid")) (EVar "n")) (EApp (EVar "snd") (EVar "left"))))))))
+(DTypeSig false "derivedSpaceRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyCon "Bool") (TyCon "Int")))))))
+(DFunDef false "derivedSpaceRun" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ETuple (EVar "False") (EVar "depth")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "chars"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar " "))) (EBinOp "==" (EVar "depth") (ELit (LInt 0)))) (ETuple (EVar "True") (EVar "depth")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "==" (EVar "c") (ELit (LChar "[")))) (EBinOp "==" (EVar "c") (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EVar "derivedSpaceRun") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "}")))) (EApp (EApp (EApp (EApp (EVar "derivedSpaceRun") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "derivedSpaceRun") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "depth")))))))))
 (DInterface true false "Hashable" ("a") () ((imethod "hash" (TyFun (TyVar "a") (TyCon "Int")) None)))
 (DImpl true "Hashable" ((TyCon "Int")) () ((im "hash" ((PVar "n")) (EApp (EVar "hashInt") (EVar "n")))))
 (DImpl true "Hashable" ((TyCon "Float")) () ((im "hash" ((PVar "x")) (EApp (EVar "hashFloat") (EVar "x")))))
@@ -3204,7 +3226,11 @@ export extern data VmProgram
 (DTypeSig false "derivedArgNeedsParens" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "derivedArgNeedsParens" ((PVar "s")) (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "c") (ELit (LChar "'")))) (EVar "False") (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))) (ELit (LInt 0)))))))))
 (DTypeSig false "derivedHasTopLevelSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
-(DFunDef false "derivedHasTopLevelSpace" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "chars"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar " "))) (EBinOp "==" (EVar "depth") (ELit (LInt 0)))) (EVar "True") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "==" (EVar "c") (ELit (LChar "[")))) (EBinOp "==" (EVar "c") (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "}")))) (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "depth")))))))))
+(DFunDef false "derivedHasTopLevelSpace" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "derivedSpaceSplit") (EVar "chars")) (EVar "i")) (EVar "n")) (EVar "depth"))))
+(DTypeSig false "derivedSpaceSplit" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyCon "Bool") (TyCon "Int")))))))
+(DFunDef false "derivedSpaceSplit" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "n") (EVar "i")) (ELit (LInt 256))) (EApp (EApp (EApp (EApp (EVar "derivedSpaceRun") (EVar "chars")) (EVar "i")) (EVar "n")) (EVar "depth")) (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "i") (EBinOp "/" (EBinOp "-" (EVar "n") (EVar "i")) (ELit (LInt 2))))) (DoLet false false (PVar "left") (EApp (EApp (EApp (EApp (EVar "derivedSpaceSplit") (EVar "chars")) (EVar "i")) (EVar "mid")) (EVar "depth"))) (DoExpr (EIf (EApp (EVar "fst") (EVar "left")) (EVar "left") (EApp (EApp (EApp (EApp (EVar "derivedSpaceSplit") (EVar "chars")) (EVar "mid")) (EVar "n")) (EApp (EVar "snd") (EVar "left"))))))))
+(DTypeSig false "derivedSpaceRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyCon "Bool") (TyCon "Int")))))))
+(DFunDef false "derivedSpaceRun" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ETuple (EVar "False") (EVar "depth")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "chars"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar " "))) (EBinOp "==" (EVar "depth") (ELit (LInt 0)))) (ETuple (EVar "True") (EVar "depth")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "==" (EVar "c") (ELit (LChar "[")))) (EBinOp "==" (EVar "c") (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EVar "derivedSpaceRun") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "}")))) (EApp (EApp (EApp (EApp (EVar "derivedSpaceRun") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "derivedSpaceRun") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "depth")))))))))
 (DInterface true false "Hashable" ("a") () ((imethod "hash" (TyFun (TyVar "a") (TyCon "Int")) None)))
 (DImpl true "Hashable" ((TyCon "Int")) () ((im "hash" ((PVar "n")) (EApp (EVar "hashInt") (EVar "n")))))
 (DImpl true "Hashable" ((TyCon "Float")) () ((im "hash" ((PVar "x")) (EApp (EVar "hashFloat") (EVar "x")))))

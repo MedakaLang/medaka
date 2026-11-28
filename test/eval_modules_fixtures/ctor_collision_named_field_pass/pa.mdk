@@ -1,0 +1,12 @@
+-- A named-field `Pass` with fields x then y, exported with its constructor.
+public export data RA = Pass { x : Int, y : Int }
+
+export
+aLine : Unit -> String
+aLine _ =
+  let lit = Pass { y = 2, x = 1 }
+  let pos = Pass 1 2
+  let moved = { lit | x = 5 }
+  let px = match pos
+    Pass { x, ... } => x
+  "a \{intToString lit.x} \{intToString lit.y} \{intToString pos.x} \{intToString moved.x} \{intToString moved.y} \{intToString px}"

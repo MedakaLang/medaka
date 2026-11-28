@@ -4,10 +4,6 @@
 -- reading of a deque: the front is the head and the back is the last
 -- element. A generated list of integers drives both through the same
 -- pushes and pops, so the deque reaches many internal splits.
---
--- A `prop` compares deques with `eq`, not `==`: under the eval engine a
--- prop's `==` on a type with its own `Eq` compares the structure, so two
--- equal deques with different splits would fail there.
 
 import list.{drop, head, init, last, reverse}
 import math.{floorMod}
@@ -223,15 +219,15 @@ prop "fromList keeps the elements in order" (xs : List Int) =
 
 prop "a deque equals the deque of its elements however it was built" (ops : List Int) =
   let (d, m) = build ops
-  eq d (fromList m)
+  d == fromList m
 
 prop "pushes at the back, pushes at the front and fromList build equal deques" (xs : List Int) =
   let atBack = pushedBack xs
   let atFront = foldRight (x acc => pushFront x acc) empty xs
-  eq atBack (fromList xs) && eq atFront (fromList xs) && eq atBack atFront
+  atBack == fromList xs && atFront == fromList xs && atBack == atFront
 
 prop "deques with different elements are not equal" (xs : List Int) (x : Int) =
-  not (eq (fromList xs) (pushBack x (fromList xs)))
+  fromList xs /= pushBack x (fromList xs)
 
 prop "map agrees with mapping over a list" (ops : List Int) =
   let (d, m) = build ops
@@ -245,16 +241,16 @@ prop "append is associative" (a : List Int) (b : List Int) (c : List Int) =
   let (da, _) = build a
   let (db, _) = build b
   let (dc, _) = build c
-  eq (append (append da db) dc) (append da (append db dc))
+  da ++ db ++ dc == da ++ (db ++ dc)
 
 prop "append puts the first deque's elements before the second's" (a : List Int) (b : List Int) =
   let (da, ma) = build a
   let (db, mb) = build b
-  agrees (append da db, ma ++ mb)
+  agrees (da ++ db, ma ++ mb)
 
 prop "empty is an identity for append" (ops : List Int) =
   let (d, _) = build ops
-  eq (append empty d) d && eq (append d empty) d
+  empty ++ d == d && d ++ empty == d
 
 prop "debug and display render the elements as fromList" (xs : List Int) =
   debug (fromList xs) == "fromList \{debug xs}"
