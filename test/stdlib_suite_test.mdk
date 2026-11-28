@@ -34,6 +34,7 @@
    and `test/CI-COVERAGE-TOOLS.txt` records why it is reached there rather
    than through a `test/gates.toml` row. -}
 
+import compiler_cli_test_support.{stdlibEntries}
 import io.{readLines}
 import list.{lookup, zipWith}
 import test.{Expectation(..)}
@@ -109,8 +110,8 @@ engineLabel EvalAndNative = "eval+native"
    a tautology.
 
    The floors are `summary.passed` counts, not source-text sums of
-   `prop`/`test`/doctest declarations. The two differ: `core` runs 138
-   assertions from 32 `prop` declarations and 106 doctest lines, and reading
+   `prop`/`test`/doctest declarations. The two differ: `core` runs 155
+   assertions from 36 `prop` declarations and 119 doctest lines, and reading
    the declarations alone commits a floor four times too low.
 
    `EvalAndNative` is the column every row carries unless something stops
@@ -131,10 +132,10 @@ engineLabel EvalAndNative = "eval+native"
 
    `core` is `Eval` and must stay `Eval`: `medaka test --native
    stdlib/core.mdk` skips its DOCTESTS with a loud named skip citing #1334,
-   which `test/diff_compiler_test_native.sh` asserts on. Its 32 `prop`
-   declarations do run under the native arm, and only its 106 doctest lines
-   are interpreter-only; the row is `Eval` because a native arm that ran 32
-   of the module's 138 assertions could not be compared with the eval arm's
+   which `test/diff_compiler_test_native.sh` asserts on. Its 36 `prop`
+   declarations do run under the native arm, and only its 119 doctest lines
+   are interpreter-only; the row is `Eval` because a native arm that ran 36
+   of the module's 155 assertions could not be compared with the eval arm's
    count at all.
 
    `async` is `Eval` for a reason that is a bug rather than a policy: its
@@ -156,8 +157,7 @@ suites : List (String, (Int, Engine))
 suites = [
   ("args", (44, EvalAndNative)),
   -- The Array interface impls and their doctest live in `core`, so their
-  -- assertions count there: array 53 + core 135 = 188 before the move,
-  -- array 52 + core 138 = 190 after it (one doctest moved, two props added).
+  -- assertions count there.
   ("array", (52, EvalAndNative)),
   ("async", (10, Eval)),
   ("async_test", (2, NativeCapability)),
@@ -182,9 +182,9 @@ suites = [
   -- reference reading, and the overrun and overlong cases. A sibling, so
   -- importing `bytes` does not import `test` with it.
   ("bytes_test", (7, EvalAndNative)),
-  ("core", (138, Eval)),
-  ("core_stack_test", (2, NativeSpeed)),
-  ("core_test", (105, EvalAndNative)),
+  ("core", (155, Eval)),
+  ("core_stack_test", (8, NativeSpeed)),
+  ("core_test", (137, EvalAndNative)),
   ("crypto/hmac", (12, EvalAndNative)),
   ("crypto/sha1_test", (3, EvalAndNative)),
   ("crypto/sha256_fast_test", (7, EvalAndNative)),
@@ -215,7 +215,7 @@ suites = [
   ("i64", (31, EvalAndNative)),
   ("io", (8, NativeCapability)),
   ("json", (66, EvalAndNative)),
-  ("json_test", (104, EvalAndNative)),
+  ("json_test", (105, EvalAndNative)),
   ("json_decode", (1, EvalAndNative)),
   ("json_decode_test", (12, EvalAndNative)),
   ("list", (158, EvalAndNative)),
@@ -505,12 +505,12 @@ test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
 test "stdlib/bytes_test.mdk executed >= 7 assertions" =
   floorExpectation "bytes_test"
 
-test "stdlib/core.mdk executed >= 138 assertions" = floorExpectation "core"
+test "stdlib/core.mdk executed >= 155 assertions" = floorExpectation "core"
 
-test "stdlib/core_stack_test.mdk executed >= 2 assertions" =
+test "stdlib/core_stack_test.mdk executed >= 8 assertions" =
   floorExpectation "core_stack_test"
 
-test "stdlib/core_test.mdk executed >= 105 assertions" =
+test "stdlib/core_test.mdk executed >= 137 assertions" =
   floorExpectation "core_test"
 
 test "stdlib/crypto/hmac.mdk executed >= 12 assertions" =
@@ -579,7 +579,7 @@ test "stdlib/io.mdk executed >= 8 assertions" = floorExpectation "io"
 
 test "stdlib/json.mdk executed >= 66 assertions" = floorExpectation "json"
 
-test "stdlib/json_test.mdk executed >= 104 assertions" =
+test "stdlib/json_test.mdk executed >= 105 assertions" =
   floorExpectation "json_test"
 
 test "stdlib/json_decode.mdk executed >= 1 assertions" =
@@ -767,18 +767,6 @@ test "stdlib in-language suite ran at least one assertion" =
    own import surface. A directory entry that is not a
    Medaka module (`README.md`, the `.lextok.golden` and `.test.golden`
    files) names no unit and is skipped. -}
-
--- Every `stdlib/` entry, with a subdirectory replaced by its own entries
--- spelled `dir/name`, so `crypto/hmac.mdk` names the unit `crypto/hmac`.
-stdlibEntries : Unit -> <FileRead, IO> Result String (List String)
-stdlibEntries () = match listDir (underRoot "stdlib")
-  Err e => Err "could not list stdlib: \{e}"
-  Ok names => Ok (flatMap subdirEntriesOrSelf names)
-
-subdirEntriesOrSelf : String -> <FileRead, IO> List String
-subdirEntriesOrSelf name = match listDir (underRoot "stdlib/\{name}")
-  Ok inner => map (n => "\{name}/\{n}") inner
-  Err _ => [name]
 
 unrosteredModules : Unit -> <FileRead, IO> Result String (List String)
 unrosteredModules () =

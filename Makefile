@@ -527,6 +527,9 @@ inlang-tools-target-parse-test:
 inlang-tools-probe-transcript-test:
 	./medaka test compiler/tools/probe_transcript_test.mdk
 
+inlang-tools-probe-backend-test:
+	./medaka test compiler/tools/probe_backend_test.mdk
+
 inlang-tools-native-props-acceptance-test:
 	./medaka test compiler/tools/native_props_acceptance_test.mdk
 

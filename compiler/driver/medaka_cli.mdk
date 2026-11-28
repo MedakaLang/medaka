@@ -726,7 +726,7 @@ usage _ =
       "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]   Type-check and run a program\n",
       "  medaka build <file.mdk> [-o <out>] [--keep-ir]  Compile to a native binary (LLVM + clang)\n",
       "  medaka check [--json] [--types] [--allow-internal] <file.mdk>    Type-check without running\n",
-      "  medaka test [--native | --engines eval,native] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND)\n",
+      "  medaka test [--native | --engines eval,native,wasm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n",
       "  medaka doc <file.mdk>     Generate Markdown documentation (one file; required)\n",
       "  medaka lint [paths...]    Lint files/dirs (style rules; --fix, --cache, --disable/--only/--deny=<rules,...>)\n",
       "  medaka codemod <name> [flags] [paths...]  Apply a named source-preserving AST transform (--write/--stdout)\n",
@@ -3112,11 +3112,11 @@ checkedFacts outputs report = match report.trChecked
 -- bug go away for the directory/project route, not just the single-file one).
 -- Bare `medaka test <file>` runs the native engine alone; `--native` is
 -- sugar for that same `--engines native`, never an addition to the
--- interpreter. `--engines eval` selects the interpreter and `--engines
--- eval,native` runs both. An unknown `--engines` name is a hard diagnostic
--- naming the valid set — never a silent drop, which would let a typo run
--- nothing and still exit 0 (the exact "didn't run looks like passed" failure
--- this whole arc exists to close).
+-- interpreter. `--engines eval` selects the interpreter, `--engines wasm` the
+-- WasmGC backend, and `--engines eval,native` runs both.  An unknown
+-- `--engines` name is a hard diagnostic naming the valid set — never a silent
+-- drop, which would let a typo run nothing and still exit 0 (the exact "didn't
+-- run looks like passed" failure this whole arc exists to close).
 
 runTestCmd : List String -> <IO> Unit
 runTestCmd argv0 =

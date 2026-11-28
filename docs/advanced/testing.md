@@ -354,8 +354,10 @@ compiles the file and runs the tests in the compiled program, so tests run the
 code your users will run, with access to files, subprocesses and the clock.
 
 `--engines eval` runs them in the interpreter instead, and `--engines
-eval,native` runs them under both and fails if either does. The interpreter used
-for tests is deliberately closed off from the machine: file and environment
-primitives are refused there, and printed output is captured.
+eval,native` runs them under both and fails if either does. `--engines wasm`
+runs them as WebAssembly under Node; it needs a Wasm emitter
+(`MEDAKA_WASM_EMITTER`), `wasm-tools` and `node`. The interpreter used for tests
+is deliberately closed off from the machine: file and environment primitives are
+refused there, and printed output is captured.
 [Engines and Targets](engines-and-targets.md) explains the difference and how to
 look up what each engine does with a given primitive.

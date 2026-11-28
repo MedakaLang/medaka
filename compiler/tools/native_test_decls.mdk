@@ -10,6 +10,8 @@
 -- nor mark a binary stale when edited, and would owe no blessed snapshot —
 -- MEASURED: `find compiler -name '*.mdk' -not -name '*_test.mdk'` excludes it.
 --
+-- It builds the probe for either backend (`tools/probe_backend.mdk`).
+--
 -- `compiler/tools/native_doctest.mdk` does this for DOCTESTS.  This module is
 -- its sibling for the `test "…"` phase: it is the TEMPLATE, not shared code.
 -- The two arms differ in what they have to synthesize — a doctest already owns
@@ -48,16 +50,21 @@ import driver.build_cmd.{
   ScratchManifestError(..),
   scratchProbeManifest,
   cleanupTempDir,
-  runBuildNativeRoots,
   probeBuildPaths,
   BuildOptions(..),
   probeBuildOptions,
 }
 import driver.loader.{entrySearchRoots}
-import support.util.{envOr, joinNl, splitNl}
+import support.util.{joinNl, splitNl}
 import tools.doctest.{ExResult(..)}
+import tools.probe_backend.{
+  ProbeBackend,
+  buildProbe,
+  probeBuiltHow,
+  probeLabel,
+  runProbe,
+}
 import tools.probe_transcript.{
-  runUnderSeed,
   Chunk(..),
   Section(..),
   chunksOf,
@@ -122,20 +129,25 @@ expectedTags i (_ :: rest) =
 -- positionally aligned.  A target that cannot build reports the BUILD's own
 -- error on every test, which is loud by construction.
 export
-runNativeTests : String ->
+runNativeTests : ProbeBackend ->
+  String ->
   String ->
   List (String, Int, Expr) ->
   <IO> List ExResult
-runNativeTests target tsrc tests = match nativeRendered target tsrc tests
-  Err reason => map (_ => Errored reason) tests
-  Ok results => results
+runNativeTests backend target tsrc tests =
+  match nativeRendered backend target tsrc tests
+    Err reason => map (_ => Errored reason) tests
+    Ok results => results
 
-nativeRendered : String ->
+nativeRendered : ProbeBackend ->
+  String ->
   String ->
   List (String, Int, Expr) ->
   <IO> Result String (List ExResult)
-nativeRendered target tsrc tests = match makeTempDir ()
-  Err e => Err "native test runner: could not create a scratch directory: \{e}"
+nativeRendered backend target tsrc tests = match makeTempDir ()
+  Err e =>
+    Err
+      "\{probeLabel backend} test runner: could not create a scratch directory: \{e}"
   Ok tmpDir =>
     -- The nonce is drawn HERE, before the probe source is written, so it
     -- reaches `runInTmp` in time to land in the generated code the target's
@@ -143,7 +155,7 @@ nativeRendered target tsrc tests = match makeTempDir ()
     let nonce = freshProbeNonce (mintNonce ()) testProbePrefixes tsrc
     -- `results` is bound (and so fully forced — Medaka is strict) BEFORE the
     -- teardown, so the probe binary still exists while it runs.
-    let results = runInTmp target tsrc tests tmpDir nonce
+    let results = runInTmp backend target tsrc tests tmpDir nonce
     cleanupTempDir tmpDir
     results
 
@@ -160,13 +172,14 @@ nativeRendered target tsrc tests = match makeTempDir ()
 scratchEntryName : String -> String
 scratchEntryName target = "ts_" ++ baseOf target
 
-runInTmp : String ->
+runInTmp : ProbeBackend ->
+  String ->
   String ->
   List (String, Int, Expr) ->
   String ->
   String ->
   <IO> Result String (List ExResult)
-runInTmp target tsrc tests tmpDir nonce =
+runInTmp backend target tsrc tests tmpDir nonce =
   let entryPath = joinPath tmpDir (scratchEntryName target)
   let outPath = joinPath tmpDir "ts_probe"
   match (scratchProbeManifest
@@ -175,29 +188,28 @@ runInTmp target tsrc tests tmpDir nonce =
     (runtimeDependencyName nonce))
     Err (TargetPackages fault) => Err fault
     Err (ScratchFailure e) =>
-      Err "native test runner: could not create the scratch manifest: \{e}"
+      Err
+        "\{probeLabel backend} test runner: could not create the scratch manifest: \{e}"
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err e =>
         Err
-          "native test runner: could not write the scratch manifest: \{hostText e}"
+          "\{probeLabel backend} test runner: could not write the scratch manifest: \{hostText e}"
       Ok _ => match writeFile entryPath (probeSource nonce tsrc tests)
         Err e =>
           Err
-            "native test runner: could not write the probe source: \{hostText e}"
-        Ok _ => buildAndRun target entryPath outPath tmpDir tests nonce
+            "\{probeLabel backend} test runner: could not write the probe source: \{hostText e}"
+        Ok _ => buildAndRun backend target entryPath outPath tmpDir tests nonce
 
-buildAndRun : String ->
+buildAndRun : ProbeBackend ->
+  String ->
   String ->
   String ->
   String ->
   List (String, Int, Expr) ->
   String ->
   <IO> Result String (List ExResult)
-buildAndRun target entryPath outPath tmpDir tests nonce =
+buildAndRun backend target entryPath outPath tmpDir tests nonce =
   let paths = probeBuildPaths entryPath outPath
-  let root = paths.bpRoot
-  let medaka = paths.bpMedaka
-  let emitter = envOr "MEDAKA_EMITTER" (joinPath root "medaka_emitter")
   -- The scratch entry sits in a `mktemp -d`, so its own search roots resolve
   -- nothing; the target's real roots are passed as extraRoots.
   let extraRoots = entrySearchRoots (dirOf target)
@@ -209,48 +221,48 @@ buildAndRun target entryPath outPath tmpDir tests nonce =
     boExtraRoots = extraRoots,
     boRealTarget = Some target,
   }
-  match runBuildNativeRoots paths tmpDir options
+  match buildProbe backend paths tmpDir options
     Err rep =>
       Err
-        "native test runner: could not build \{target} natively\n\{ppBuildReport rep}"
-    Ok _ => match runUnderSeed [
-      "MEDAKA_ROOT=" ++ root,
-      "MEDAKA=" ++ medaka,
-      "MEDAKA_EMITTER=" ++ emitter,
-      outPath,
-    ]
-      Err e => Err "native test runner: could not run the compiled probe: \{e}"
-      Ok (code, out, errOut) => testsRendered nonce 0 tests code out errOut
+        "\{probeLabel backend} test runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}"
+    Ok _ => match runProbe backend paths []
+      Err e =>
+        Err
+          "\{probeLabel backend} test runner: could not run the compiled probe: \{e}"
+      Ok (code, out, errOut) =>
+        testsRendered backend nonce 0 tests code out errOut
 
 -- One probe run's exit code, stdout and stderr, read back as one `ExResult`
 -- per test.  `first` is the index the section numbered its first test with
 -- (`testSection`).
-testsRendered : String ->
+testsRendered : ProbeBackend ->
+  String ->
   Int ->
   List (String, Int, Expr) ->
   Int ->
   String ->
   String ->
   Result String (List ExResult)
-testsRendered nonce first tests code out errOut =
+testsRendered backend nonce first tests code out errOut =
   let chunks = chunksOf (noncedPrefix sentinelBase nonce) (splitNl out)
   if tagsInOrder (expectedTags first tests) chunks then
-    Ok (renderAll chunks (abortNote code errOut) first tests)
+    Ok (renderAll backend chunks (abortNote backend code errOut) first tests)
   else
-    Err forgedTranscript
+    Err (forgedTranscript backend)
 
 -- `testsRendered` with a whole-run error reported on every test, as
 -- `runNativeTests` reports one.
 export
-testResultsFromRun : String ->
+testResultsFromRun : ProbeBackend ->
+  String ->
   Int ->
   List (String, Int, Expr) ->
   Int ->
   String ->
   String ->
   List ExResult
-testResultsFromRun nonce first tests code out errOut =
-  match testsRendered nonce first tests code out errOut
+testResultsFromRun backend nonce first tests code out errOut =
+  match testsRendered backend nonce first tests code out errOut
     Err reason => map (_ => Errored reason) tests
     Ok results => results
 
@@ -412,19 +424,19 @@ startedTest chunks i = isSome (lookupChunk (startTag i) chunks)
 -- printed quoted so a value cannot spell one; a test's own `println` output
 -- still can, and reaching here means one did.  Every test is `Errored`: no
 -- chunk in such a transcript is known to belong to the test whose tag it wears.
-forgedTranscript : String
-forgedTranscript =
-  "native test runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which test each value belongs to. No verdict was read from it."
+forgedTranscript : ProbeBackend -> String
+forgedTranscript backend =
+  "\{probeLabel backend} test runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which test each value belongs to. No verdict was read from it."
 
 -- ⚠️ THE ABORT RULE.  A test whose four fields are not all complete is
 -- `Errored` NAMING the abort.  It is never dropped and never treated as a pass.
 -- A test that had STARTED when the probe died is named as the one that died in;
 -- one that never started is named as never reached.
-abortNote : Int -> String -> String
-abortNote code errOut =
+abortNote : ProbeBackend -> Int -> String -> String
+abortNote backend code errOut =
   let detail = firstNonEmptyLine (splitNl errOut)
   let suffix = if detail == "" then "" else " — " ++ detail
-  "native test run ended (probe exit \{intToString code})\{suffix}"
+  "\{probeLabel backend} test run ended (probe exit \{intToString code})\{suffix}"
 
 startedNote : String -> String
 startedNote note = "\{note}; the abort happened while this test was running"
@@ -432,19 +444,20 @@ startedNote note = "\{note}; the abort happened while this test was running"
 notReachedNote : String -> String
 notReachedNote note = "\{note} before this test was reported"
 
-renderAll : List Chunk ->
+renderAll : ProbeBackend ->
+  List Chunk ->
   String ->
   Int ->
   List (String, Int, Expr) ->
   List ExResult
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-renderAll _ _ _ [] = []
-renderAll chunks note i (_ :: rest) =
-  renderOne chunks note i :: renderAll chunks note (i + 1) rest
+renderAll _ _ _ _ [] = []
+renderAll backend chunks note i (_ :: rest) =
+  renderOne backend chunks note i :: renderAll backend chunks note (i + 1) rest
 
-renderOne : List Chunk -> String -> Int -> ExResult
-renderOne chunks note i = match completeField chunks i "act"
+renderOne : ProbeBackend -> List Chunk -> String -> Int -> ExResult
+renderOne backend chunks note i = match completeField chunks i "act"
   None =>
     if startedTest chunks i then
       Errored (startedNote note)
@@ -452,6 +465,7 @@ renderOne chunks note i = match completeField chunks i "act"
       Errored (notReachedNote note)
   Some actual =>
     fromFields
+      backend
       note
       (completeField chunks i "tag")
       (completeField chunks i "msg")
@@ -461,15 +475,16 @@ renderOne chunks note i = match completeField chunks i "act"
 -- The driver's judgement, and the only place it is made: the probe reported a
 -- constructor tag and three rendered strings, and `Pass` is what a passing test
 -- looks like.  An unrecognized tag is an error, not a pass.
-fromFields : String ->
+fromFields : ProbeBackend ->
+  String ->
   Option String ->
   Option String ->
   Option String ->
   String ->
   ExResult
-fromFields _ (Some "Pass") _ (Some expected) actual = Pass expected actual
-fromFields _ (Some "Fail") (Some msg) (Some expected) actual =
+fromFields _ _ (Some "Pass") _ (Some expected) actual = Pass expected actual
+fromFields _ _ (Some "Fail") (Some msg) (Some expected) actual =
   Fail msg expected actual
-fromFields note _ _ _ _ =
+fromFields backend note _ _ _ _ =
   Errored
-    "native test runner: the probe's output for this test was incomplete (\{note})"
+    "\{probeLabel backend} test runner: the probe's output for this test was incomplete (\{note})"
