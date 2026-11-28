@@ -1,5 +1,5 @@
 # META
-source_lines=2715
+source_lines=2716
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -392,40 +392,44 @@ export impl Debug String where
 export impl Debug Char where
   debug c = debugCharLit c
 
--- The rendered elements of a `Debug (List a)` with `, ` between them, as
--- pieces for one `stringConcat`: top-level constrained helpers that forward
--- the `Debug a` dictionary on every self-call, and the impl body forwards its
--- own `requires Debug a` dict into them. The tail past the first element is
--- rendered 1024 elements per direct loop (`debugListChunk`), so the recursion
--- is one frame per chunk: one frame per element overflows wasm's stack near
--- 6,400 elements.
-debugListItems : Debug a => List a -> List String
-debugListItems [] = []
-debugListItems (x :: rest) = debug x :: debugListMore rest
+-- The elements of a list rendered by `render`, each followed by `, ` but the
+-- last, as pieces for one `stringConcat`. The tail past the first element is
+-- rendered `listChunkSize` elements per direct loop, so the recursion is one
+-- frame per chunk: one frame per element overflows wasm's stack.
+listChunkSize : Unit -> Int
+listChunkSize () = 1024
 
-debugListMore : Debug a => List a -> List String
-debugListMore [] = []
-debugListMore ys =
-  let (rev, rest) = debugListChunk 1024 ys []
-  listRevMap identity rev (debugListMore rest)
+listItemsChunked : (a -> String) -> List a -> List String
+listItemsChunked _ [] = []
+listItemsChunked render (x :: rest) = render x :: listChunksFrom render rest
+
+listChunksFrom : (a -> String) -> List a -> List String
+listChunksFrom _ [] = []
+listChunksFrom render ys =
+  let (rev, rest) = listChunkOf render (listChunkSize ()) ys []
+  listRevMap identity rev (listChunksFrom render rest)
 
 -- Up to `k` elements rendered as `", "` then the element, onto `acc` reversed,
 -- with the unrendered rest of the list.
-debugListChunk : Debug a =>
+listChunkOf : (a -> String) ->
   Int ->
   List a ->
   List String ->
   (List String, List a)
-debugListChunk 0 ys acc = (acc, ys)
-debugListChunk _ [] acc = (acc, [])
-debugListChunk k (y :: rest) acc =
-  debugListChunk (k - 1) rest (debug y :: ", " :: acc)
+listChunkOf _ 0 ys acc = (acc, ys)
+listChunkOf _ _ [] acc = (acc, [])
+listChunkOf render k (y :: rest) acc =
+  listChunkOf render (k - 1) rest (render y :: ", " :: acc)
+
+-- `typecheck.mdk` names `debugListItems` and `displayListItems`.
+debugListItems : Debug a => List a -> List String
+debugListItems xs = listItemsChunked debug xs
 
 export impl Debug (List a) requires Debug a where
   debug xs = "[\{stringConcat (debugListItems xs)}]"
 
 -- The rendered elements `lo..j` of a `Debug (Array a)` with `, ` between them,
--- prepended to `acc` from the back; mirrors `debugListItems` but walks by
+-- prepended to `acc` from the back; mirrors `listItemsChunked` but walks by
 -- index (arrays aren't cons-lists).
 debugArrayItems : Debug a => Array a -> Int -> Int -> List String -> List String
 debugArrayItems arr lo j acc
@@ -613,28 +617,8 @@ export impl Display String where
 export impl Display Char where
   display c = charToStr c
 
--- The displayed elements of a `Display (List a)` with `, ` between them,
--- mirroring `debugListItems` and its chunking: top-level constrained helpers
--- that forward their `Display a` dictionary on every self-call.
 displayListItems : Display a => List a -> List String
-displayListItems [] = []
-displayListItems (x :: rest) = display x :: displayListMore rest
-
-displayListMore : Display a => List a -> List String
-displayListMore [] = []
-displayListMore ys =
-  let (rev, rest) = displayListChunk 1024 ys []
-  listRevMap identity rev (displayListMore rest)
-
-displayListChunk : Display a =>
-  Int ->
-  List a ->
-  List String ->
-  (List String, List a)
-displayListChunk 0 ys acc = (acc, ys)
-displayListChunk _ [] acc = (acc, [])
-displayListChunk k (y :: rest) acc =
-  displayListChunk (k - 1) rest (display y :: ", " :: acc)
+displayListItems xs = listItemsChunked display xs
 
 export impl Display (List a) requires Display a where
   display xs = "[\{stringConcat (displayListItems xs)}]"
@@ -726,8 +710,13 @@ derivedShowWrap : String -> String
 -- for `Display` (strings print raw) and is what derived code keeps.
 derivedShowWrap s = if derivedArgNeedsParens (-1) s then "(" ++ s ++ ")" else s
 
--- The `Debug` impls for `Option` and `Result` call this one: `Debug` output
--- holds only whole, closed `"…"` and `'…'` literals, so the scan skips them.
+-- The `Debug` impls for `Option` and `Result` call this one. The prelude's
+-- renderers print a string or char literal only after one of ` ([{|,=:` or at
+-- the start of the text, so the scan skips a literal that opens after one of
+-- those and counts any other quote as itself; a scan that ends inside a literal
+-- answers as the quote-blind scan does. A user `Debug` impl that prints a
+-- closed literal right after one of those characters, with the rendering's only
+-- top-level space inside it, is still left bare.
 debugArgWrap : String -> String
 debugArgWrap s = if derivedArgNeedsParens 0 s then "(" ++ s ++ ")" else s
 
@@ -752,8 +741,12 @@ derivedArgNeedsParens q0 s =
 -- (a literal may cross a chunk boundary).
 derivedHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Int -> Bool
 derivedHasTopLevelSpace chars i n depth q =
-  let (found, _, _) = derivedSpaceSplit chars i n depth q
-  found
+  let (found, _, q2) = derivedSpaceSplit chars i n depth q
+  if found || q2 <= 0 then
+    found
+  else
+    let (blind, _, _) = derivedSpaceSplit chars i n depth (-1)
+    blind
 
 derivedSpaceSplit : Array Char -> Int -> Int -> Int -> Int -> (Bool, Int, Int)
 derivedSpaceSplit chars i n depth q =
@@ -767,6 +760,8 @@ derivedSpaceSplit chars i n depth q =
 -- Literal mode `q`: -1 blind, 0 outside a literal, 1 inside `"…"`, 2 after a
 -- backslash inside `"…"`, 3 inside `'…'`, 4 after a backslash inside `'…'`.
 -- Only `q == 0` opens a literal; a blind scan never leaves -1.
+-- The mode is an `Int`: a six-constructor `data` for it measured +63 funcs and
+-- +46 KB over the wasm modules corpus.
 derivedSpaceRun : Array Char -> Int -> Int -> Int -> Int -> (Bool, Int, Int)
 derivedSpaceRun chars i n depth q =
   if i >= n then
@@ -791,10 +786,8 @@ derivedSpaceRun chars i n depth q =
         (if c == '\\' then 4 else if c == '\'' then 0 else 3)
     else if q == 4 then
       derivedSpaceRun chars (i + 1) n depth 3
-    else if q == 0 && c == '"' then
-      derivedSpaceRun chars (i + 1) n depth 1
-    else if q == 0 && c == '\'' && derivedOpensChar chars i then
-      derivedSpaceRun chars (i + 1) n depth 3
+    else if q == 0 && (c == '"' || c == '\'') && derivedOpensLit chars i then
+      derivedSpaceRun chars (i + 1) n depth (if c == '"' then 1 else 3)
     else if c == ' ' && depth == 0 then
       (True, depth, q)
     else if c == '(' || c == '[' || c == '{' then
@@ -804,15 +797,23 @@ derivedSpaceRun chars i n depth q =
     else
       derivedSpaceRun chars (i + 1) n depth q
 
--- A `'` opens a char literal unless it follows an identifier character: a
--- primed name (`A' 1`, `x'`) is not a literal.
-derivedOpensChar : Array Char -> Int -> Bool
-derivedOpensChar chars i =
+-- A quote opens a literal only at the start of the text or after a character
+-- the prelude's renderers print before one; a quote after anything else (`5'`,
+-- `A'`, `+'`) is part of a name or of free text.
+derivedOpensLit : Array Char -> Int -> Bool
+derivedOpensLit chars i =
   if i == 0 then
     True
   else
     let p = arrayGetUnsafe (i - 1) chars
-    not (charIsAlpha p || p == '_' || p == '\'' || (p >= '0' && p <= '9'))
+    p == ' '
+      || p == '('
+      || p == '['
+      || p == '{'
+      || p == '|'
+      || p == ','
+      || p == '='
+      || p == ':'
 
 -- # Hashing
 
@@ -1833,7 +1834,7 @@ export interface Traversable t requires Mappable t, Foldable t where
 -- desugar).  Do not split them back out.  `Option` and `Result` use an inner
 -- `match`; `List` is a left fold through `foldThen` collecting the results
 -- reversed, because a recursion nesting `andThen` once per element overflows
--- wasm's stack near 5,750 elements.
+-- wasm's stack.
 export impl Traversable List where
   traverse f xs =
     map
@@ -2783,10 +2784,12 @@ floatSignBit : Float -> Bool
 compareBySign : Float -> Float -> Ordering
 otherwise : Bool
 compareNaN : Float -> Float -> Ordering
-debugListChunk : Debug a => Int -> List a -> List String -> (List String, List a)
+listChunkSize : Unit -> Int
+listChunkOf : (a -> String) -> Int -> List a -> List String -> (List String, List a)
 listRevMap : (a -> <b> c) -> List a -> List c -> <b> List c
 identity : a -> a
-debugListMore : Debug a => List a -> List String
+listChunksFrom : (a -> String) -> List a -> List String
+listItemsChunked : (a -> String) -> List a -> List String
 debugListItems : Debug a => List a -> List String
 debugArrayItems : Debug a => Array a -> Int -> Int -> List String -> List String
 eqGo : Eq a => Array a -> Array a -> Int -> Int -> Bool
@@ -2794,11 +2797,9 @@ arrToListGo : Array a -> Int -> List a -> List a
 arrFoldUntilGo : (a -> b -> <c> ControlFlow a) -> Array b -> Int -> Int -> a -> <c> a
 arrFoldGo : (a -> b -> <c> a) -> Array b -> Int -> Int -> a -> <c> a
 arrFoldRightGo : (a -> b -> <c> b) -> Array a -> Int -> b -> <c> b
-displayListChunk : Display a => Int -> List a -> List String -> (List String, List a)
-displayListMore : Display a => List a -> List String
 displayListItems : Display a => List a -> List String
 displayArrayItems : Display a => Array a -> Int -> Int -> List String -> List String
-derivedOpensChar : Array Char -> Int -> Bool
+derivedOpensLit : Array Char -> Int -> Bool
 derivedSpaceRun : Array Char -> Int -> Int -> Int -> Int -> (Bool, Int, Int)
 derivedSpaceSplit : Array Char -> Int -> Int -> Int -> Int -> (Bool, Int, Int)
 derivedHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Int -> Bool
