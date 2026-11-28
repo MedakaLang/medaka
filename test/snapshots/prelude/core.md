@@ -1,5 +1,5 @@
 # META
-source_lines=2716
+source_lines=2718
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -710,13 +710,16 @@ derivedShowWrap : String -> String
 -- for `Display` (strings print raw) and is what derived code keeps.
 derivedShowWrap s = if derivedArgNeedsParens (-1) s then "(" ++ s ++ ")" else s
 
--- The `Debug` impls for `Option` and `Result` call this one. The prelude's
--- renderers print a string or char literal only after one of ` ([{|,=:` or at
--- the start of the text, so the scan skips a literal that opens after one of
--- those and counts any other quote as itself; a scan that ends inside a literal
--- answers as the quote-blind scan does. A user `Debug` impl that prints a
--- closed literal right after one of those characters, with the rendering's only
--- top-level space inside it, is still left bare.
+-- The `Debug` impls for `Option` and `Result` call this one. A quote opens a
+-- string or char literal at the start of the text and after one of ` ([{|,:`:
+-- the derived and container renderers print a literal only there, and `json`'s
+-- compact rendering prints one right after each `:` and `,`. The scan skips such
+-- a literal and counts any other quote as itself; a scan that ends inside a
+-- literal answers as the quote-blind scan does. Two residual directions follow
+-- from a user `Debug` impl printing a closed literal right after an opener: a
+-- space inside the literal stops counting, so the rendering's only top-level
+-- space can go unseen (left bare); a bracket inside it stops counting, so a
+-- space the blind scan took for nested now counts (wrapped).
 debugArgWrap : String -> String
 debugArgWrap s = if derivedArgNeedsParens 0 s then "(" ++ s ++ ")" else s
 
@@ -798,8 +801,8 @@ derivedSpaceRun chars i n depth q =
       derivedSpaceRun chars (i + 1) n depth q
 
 -- A quote opens a literal only at the start of the text or after a character
--- the prelude's renderers print before one; a quote after anything else (`5'`,
--- `A'`, `+'`) is part of a name or of free text.
+-- the renderers print before one; a quote after anything else (`5'`, `A'`, `+'`,
+-- `k=`) is part of a name or of free text.
 derivedOpensLit : Array Char -> Int -> Bool
 derivedOpensLit chars i =
   if i == 0 then
@@ -812,7 +815,6 @@ derivedOpensLit chars i =
       || p == '{'
       || p == '|'
       || p == ','
-      || p == '='
       || p == ':'
 
 -- # Hashing
