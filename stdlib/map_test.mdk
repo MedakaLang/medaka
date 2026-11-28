@@ -1,7 +1,8 @@
 -- Tests for `countBy`, `groupByKey` and the `Foldable` `foldUntil` in `stdlib/map.mdk`.
 
+import list.{reverse}
 import map.{countBy, entries, groupByKey}
-import test.{expectEqual, expectNotEqual}
+import test.{expectAll, expectEqual, expectNotEqual}
 import map as M
 import hash_map as HM
 
@@ -66,3 +67,204 @@ test "foldUntil on an empty Map is the seed" =
   expectEqual
     7
     (foldUntil (_ x => Break x) 7 (M.fromList ([] : List (Int, Int))))
+
+-- # Walk order
+
+-- Each walker calls its function once per entry, in ascending key order, for
+-- any shape of the map. The rows record the visit order in a Ref; the result
+-- is read first, so the walk has run by the time the Ref is read.
+
+ascendingFive : M.Map Int Int
+ascendingFive = M.fromList [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]
+
+ascendingSeven : M.Map Int Int
+ascendingSeven =
+  M.fromList [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7)]
+
+-- The same entries inserted one at a time, so the tree's shape differs.
+shuffledSeven : M.Map Int Int
+shuffledSeven =
+  fold
+    (m k => M.set k k m)
+    (M.fromList ([] : List (Int, Int)))
+    [4, 2, 6, 1, 3, 5, 7]
+
+test "shuffledSeven holds the same entries as ascendingSeven" =
+  expectEqual (M.entries ascendingSeven) (M.entries shuffledSeven)
+
+test "mapWithKey calls the function once per entry in ascending key order" =
+  let visits : Ref (List Int) = Ref []
+  let out =
+    M.mapWithKey
+      (k v =>
+        visits := k :: !visits
+        k * 10 + v)
+      ascendingFive
+  expectAll [
+    expectEqual [(1, 11), (2, 22), (3, 33), (4, 44), (5, 55)] (M.entries out),
+    expectEqual [1, 2, 3, 4, 5] (reverse !visits),
+  ]
+
+test "mapWithKey walks two shapes of one map in ascending key order" =
+  let visitsA : Ref (List Int) = Ref []
+  let visitsB : Ref (List Int) = Ref []
+  let outA =
+    M.mapWithKey
+      (k v =>
+        visitsA := k :: !visitsA
+        v)
+      ascendingSeven
+  let outB =
+    M.mapWithKey
+      (k v =>
+        visitsB := k :: !visitsB
+        v)
+      shuffledSeven
+  expectAll [
+    expectEqual (M.entries ascendingSeven) (M.entries outA),
+    expectEqual (M.entries ascendingSeven) (M.entries outB),
+    expectEqual [1..=7] (reverse !visitsA),
+    expectEqual [1..=7] (reverse !visitsB),
+  ]
+
+test "filterWithKey calls the predicate once per entry in ascending key order" =
+  let visits : Ref (List Int) = Ref []
+  let out =
+    M.filterWithKey
+      (k _ =>
+        visits := k :: !visits
+        k % 2 == 1)
+      ascendingFive
+  expectAll [
+    expectEqual [(1, 1), (3, 3), (5, 5)] (M.entries out),
+    expectEqual [1, 2, 3, 4, 5] (reverse !visits),
+  ]
+
+test "filterWithKey walks two shapes of one map in ascending key order" =
+  let visitsA : Ref (List Int) = Ref []
+  let visitsB : Ref (List Int) = Ref []
+  let outA =
+    M.filterWithKey
+      (k _ =>
+        visitsA := k :: !visitsA
+        k % 2 == 1)
+      ascendingSeven
+  let outB =
+    M.filterWithKey
+      (k _ =>
+        visitsB := k :: !visitsB
+        k % 2 == 1)
+      shuffledSeven
+  expectAll [
+    expectEqual [(1, 1), (3, 3), (5, 5), (7, 7)] (M.entries outA),
+    expectEqual (M.entries outA) (M.entries outB),
+    expectEqual [1..=7] (reverse !visitsA),
+    expectEqual [1..=7] (reverse !visitsB),
+  ]
+
+test "map calls the function once per value in ascending key order" =
+  let visits : Ref (List Int) = Ref []
+  let out =
+    map
+      (v =>
+        visits := v :: !visits
+        v * 10)
+      ascendingFive
+  expectAll [
+    expectEqual [(1, 10), (2, 20), (3, 30), (4, 40), (5, 50)] (M.entries out),
+    expectEqual [1, 2, 3, 4, 5] (reverse !visits),
+  ]
+
+test "map walks two shapes of one map in ascending key order" =
+  let visitsA : Ref (List Int) = Ref []
+  let visitsB : Ref (List Int) = Ref []
+  let outA =
+    map
+      (v =>
+        visitsA := v :: !visitsA
+        v * 10)
+      ascendingSeven
+  let outB =
+    map
+      (v =>
+        visitsB := v :: !visitsB
+        v * 10)
+      shuffledSeven
+  expectAll [
+    expectEqual
+      [(1, 10), (2, 20), (3, 30), (4, 40), (5, 50), (6, 60), (7, 70)]
+      (M.entries outA),
+    expectEqual (M.entries outA) (M.entries outB),
+    expectEqual [1..=7] (reverse !visitsA),
+    expectEqual [1..=7] (reverse !visitsB),
+  ]
+
+test "filterMap calls the function once per value in ascending key order" =
+  let visits : Ref (List Int) = Ref []
+  let out =
+    filterMap
+      (v =>
+        visits := v :: !visits
+        if isEven v then Some (v * 10) else None)
+      ascendingFive
+  expectAll [
+    expectEqual [(2, 20), (4, 40)] (M.entries out),
+    expectEqual [1, 2, 3, 4, 5] (reverse !visits),
+  ]
+
+test "filterMap walks two shapes of one map in ascending key order" =
+  let visitsA : Ref (List Int) = Ref []
+  let visitsB : Ref (List Int) = Ref []
+  let outA =
+    filterMap
+      (v =>
+        visitsA := v :: !visitsA
+        if isEven v then Some (v * 10) else None)
+      ascendingSeven
+  let outB =
+    filterMap
+      (v =>
+        visitsB := v :: !visitsB
+        if isEven v then Some (v * 10) else None)
+      shuffledSeven
+  expectAll [
+    expectEqual [(2, 20), (4, 40), (6, 60)] (M.entries outA),
+    expectEqual (M.entries outA) (M.entries outB),
+    expectEqual [1..=7] (reverse !visitsA),
+    expectEqual [1..=7] (reverse !visitsB),
+  ]
+
+test "filter calls the predicate once per value in ascending key order" =
+  let visits : Ref (List Int) = Ref []
+  let out =
+    filter
+      (v =>
+        visits := v :: !visits
+        v > 2)
+      ascendingFive
+  expectAll [
+    expectEqual [(3, 3), (4, 4), (5, 5)] (M.entries out),
+    expectEqual [1, 2, 3, 4, 5] (reverse !visits),
+  ]
+
+test "filter walks two shapes of one map in ascending key order" =
+  let visitsA : Ref (List Int) = Ref []
+  let visitsB : Ref (List Int) = Ref []
+  let outA =
+    filter
+      (v =>
+        visitsA := v :: !visitsA
+        v > 2)
+      ascendingSeven
+  let outB =
+    filter
+      (v =>
+        visitsB := v :: !visitsB
+        v > 2)
+      shuffledSeven
+  expectAll [
+    expectEqual [(3, 3), (4, 4), (5, 5), (6, 6), (7, 7)] (M.entries outA),
+    expectEqual (M.entries outA) (M.entries outB),
+    expectEqual [1..=7] (reverse !visitsA),
+    expectEqual [1..=7] (reverse !visitsB),
+  ]
