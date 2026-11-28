@@ -1,0 +1,69 @@
+-- These rows read OS entropy, which the interpreter's `medaka test` does not provide, so this file runs natively.
+
+import bytes as B
+import random.{bytes, secureBytes, secureToken}
+import string.{toChars}
+import test.{expectAll, expectEqual, expectNotEqual, expectTrue}
+
+-- # Secure bytes and tokens
+
+test "secureBytes has the length it was asked for" = expectAll [
+  expectEqual 0 (B.length (secureBytes 0)),
+  expectEqual 0 (B.length (secureBytes (-3))),
+  expectEqual 1 (B.length (secureBytes 1)),
+  expectEqual 1000 (B.length (secureBytes 1000)),
+]
+
+test "secureBytes does not repeat under a seed" =
+  let original = randomState ()
+  setSeed 7
+  let a = secureBytes 32
+  restoreRandomState original
+  setSeed 7
+  let b = secureBytes 32
+  restoreRandomState original
+  expectNotEqual a b
+
+test "secureBytes and secureToken leave the seeded stream where it was" =
+  let unmoved =
+    let original = randomState ()
+    setSeed 42
+    let before = randomState ()
+    let n = B.length (secureBytes 32)
+    let t = secureToken 8
+    let after = randomState ()
+    restoreRandomState original
+    before == after && n == 32 && stringLength t == 11
+  expectTrue unmoved
+
+urlSafe : Char -> Bool
+urlSafe c =
+  c >= 'a' && c <= 'z'
+    || c >= 'A' && c <= 'Z'
+    || c >= '0' && c <= '9'
+    || c == '-'
+    || c == '_'
+
+prop "secureToken is URL-safe and ceil(4n/3) characters long" (k : Int) =
+  let n = k % 100
+  let token = secureToken n
+  stringLength token == (if n <= 0 then 0 else (4 * n + 2) / 3)
+    && all urlSafe (toChars token)
+
+test "secureToken of no bytes is empty" = expectAll [
+  expectEqual "" (secureToken 0),
+  expectEqual "" (secureToken (-1)),
+]
+
+-- # The size the module promises under `medaka run`
+
+big : Int
+big = 100000
+
+test "bytes of 100000 and secureBytes of 100000 have that length" = expectAll [
+  expectEqual big (B.length (bytes big)),
+  expectEqual big (B.length (secureBytes big)),
+]
+
+test "secureToken of 12000 bytes is 16000 characters" =
+  expectEqual 16000 (stringLength (secureToken 12000))
