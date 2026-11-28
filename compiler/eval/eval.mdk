@@ -262,10 +262,10 @@ ppValue (VByteBlock b) = "<byteblock:\{intToString (arrayLength b)}>"
 ppValue (VU64 hi lo) = H.toDecimal (hi, lo)
 ppValue (VI64 hi lo) = H.toDecimalI64 (hi, lo)
 ppValue (VCon name []) = displayCtorName name
-ppValue (VCon name vs) =
-  "\{displayCtorName name} \{joinSp (map ppValueAtom vs)}"
-ppValue (VRecord name fields) =
-  "\{displayCtorName name} { \{joinWith ", " (map ppField fields)} }"
+ppValue (VCon name vs) = match namedCtorFields name vs
+  Some fields => ppRecord name fields
+  None => "\{displayCtorName name} \{joinSp (map ppValueAtom vs)}"
+ppValue (VRecord name fields) = ppRecord name fields
 ppValue (VRef cell) = "Ref(" ++ ppValue !cell ++ ")"
 ppValue (VClosure _ _ _ _) = "<closure>"
 ppValue (VClosureF _ _ _) = "<closure>"
@@ -276,6 +276,10 @@ ppValue (VThunk _) = "<thunk>"
 ppValue VUninit = "<uninitialised>"
 ppValue (VDict key _ _) = "<dict:" ++ key ++ ">"
 ppValue VFallthrough = "<fallthrough>"
+
+ppRecord : String -> List (String, Value e) -> String
+ppRecord name fields =
+  "\{displayCtorName name} { \{joinWith ", " (map ppField fields)} }"
 
 ppField : (String, Value e) -> String
 ppField (k, v) = "\{k} = \{ppValue v}"
@@ -881,8 +885,8 @@ matchPat (PRec ctor fields _) (VRecord ctor2 recFields)
   | otherwise = None
 matchPat (PRec ctor fields _) (VCon ctor2 vals)
   | ctor == ctor2 = do
-    order <- lookupAssoc ctor !ctorFieldOrdersRef
-    matchRecFields fields (zipFieldOrder order vals)
+    recFields <- namedCtorFields ctor vals
+    matchRecFields fields recFields
   | otherwise = None
 matchPat (PRng (LInt lo) (LInt hi) incl) (VInt v)
   | inIntRange v lo hi incl = Some []
@@ -927,6 +931,12 @@ matchRecFields [] _ = Some []
 matchRecFields ((RecPatField f _ _ mp) :: rest) fs = match lookupAssoc f fs
   None => None
   Some v => matchRecField f mp v rest fs
+
+-- The fields of a positional VCon built by a named-field constructor, by name in
+-- declaration order; `None` for a constructor `ctorFieldOrdersRef` does not hold.
+namedCtorFields : String -> List (Value e) -> Option (List (String, Value e))
+namedCtorFields ctor vals =
+  map (order => zipFieldOrder order vals) (lookupAssoc ctor !ctorFieldOrdersRef)
 
 -- Zip a registered ctor's field order with its positional VCon vals into a
 -- name->value assoc, so a record pattern can match a named-field data variant
@@ -1559,10 +1569,7 @@ eval env (ETuple es) = VTuple (map (eval env) es)
 eval env (EListLit es) = VList (map (eval env) es)
 eval env (EArrayLit es) = VArray (arrayFromList (map (eval env) es))
 eval env (ERecordCreate name fields) =
-  let assigns = map (evalFieldAssign env) fields
-  match lookupAssoc name !ctorFieldOrdersRef
-    Some order => VCon name (recordCreateVals name order assigns)
-    None => VRecord name assigns
+  recordCreateValue name (map (evalFieldAssign env) fields)
 eval env (ERecordUpdate base fields _) =
   evalRecordUpdate (eval env base) (map (evalFieldAssign env) fields)
 eval env (EVariantUpdate con base fields) =
@@ -1811,10 +1818,16 @@ rangeArrayMk ns = VArray (arrayFromList (map VInt ns))
 evalFieldAssign : EvalEnv (Value e) -> FieldAssign -> <e> (String, Value e)
 evalFieldAssign env (FieldAssign k e) = (k, eval env e)
 
--- A named-field DATA constructor (registered in ctorFieldOrdersRef) builds a
--- positional VCon, reordering the field assignments into declaration order
--- (via the ctor_field_order path). Plain record
--- declarations are not registered and fall through to VRecord.
+-- A named-field constructor (registered in ctorFieldOrdersRef) builds the same
+-- positional VCon its positional application builds, the field assignments
+-- reordered into declaration order, so every reader sees one shape however the
+-- value was built.  A constructor the table does not hold builds a VRecord.
+export
+recordCreateValue : String -> List (String, Value e) -> Value e
+recordCreateValue name assigns = match lookupAssoc name !ctorFieldOrdersRef
+  Some order => VCon name (recordCreateVals name order assigns)
+  None => VRecord name assigns
+
 recordCreateVals : String ->
   List String ->
   List (String, Value e) ->
@@ -1830,6 +1843,10 @@ export
 evalRecordUpdate : Value e -> List (String, Value e) -> Value e
 evalRecordUpdate (VRecord name existing) updates =
   VRecord name (map (mergeField updates) existing)
+evalRecordUpdate (VCon name vals) updates =
+  match lookupAssoc name !ctorFieldOrdersRef
+    Some order => VCon name (applyVariantUpdates updates order vals)
+    None => panic "record update on non-record"
 evalRecordUpdate _ _ = panic "record update on non-record"
 
 mergeField : List (String, Value e) -> (String, Value e) -> (String, Value e)
@@ -1862,10 +1879,8 @@ export
 evalVariantUpdate : String -> Value e -> List (String, Value e) -> Value e
 evalVariantUpdate con (VCon _ vals) updates =
   VCon con (applyVariantUpdates updates (ctorFieldOrderFor con) vals)
--- The tree-walking `run` path (compiler/eval/eval.mdk's own `ERecordCreate` arm)
--- never populates `ctorFieldOrdersRef` (only the Core-IR lowering/eval drivers
--- do), so a named-field constructor value on this path is a `VRecord`, never a
--- `VCon`. Mirror `evalRecordUpdate`'s merge, keeping the constructor tag.
+-- A constructor `ctorFieldOrdersRef` does not hold builds a `VRecord`
+-- (`recordCreateValue`); mirror `evalRecordUpdate`'s merge, keeping the tag.
 evalVariantUpdate _ (VRecord con' fields) updates =
   VRecord con' (map (mergeField updates) fields)
 evalVariantUpdate con v _ =
@@ -1893,11 +1908,18 @@ evalValueField : Value e -> Value e
 evalValueField (VRef cell) = !cell
 evalValueField (VRecord _ fields) =
   optionOrPanic "record has no field 'value'" (lookupAssoc "value" fields)
+evalValueField (VCon name vals) = match namedCtorFields name vals
+  Some fields =>
+    optionOrPanic "record has no field 'value'" (lookupAssoc "value" fields)
+  None => panic "field access on non-record/ref"
 evalValueField _ = panic "field access on non-record/ref"
 
 export
 evalField : Value e -> String -> Value e
 evalField (VRecord _ fields) field = fieldOr fields field
+evalField (VCon name vals) field = match namedCtorFields name vals
+  Some fields => fieldOr fields field
+  None => panic "field access on non-record"
 evalField _ _ = panic "field access on non-record"
 
 fieldOr : List (String, Value e) -> String -> Value e
@@ -4805,6 +4827,7 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
   let allDecls = preludeDecls ++ moduleDecls
   let dispositions = facts.pfDispositions
   ctorToTypeRef := buildCtorToType allDecls
+  ctorFieldOrdersRef := buildCtorFieldOrders allDecls
   ffiExternNamesRef := externDeclNamesOfDecls allDecls
   let disp = installDispatchTables dispositions allDecls
   let ctors = collectCtors allDecls

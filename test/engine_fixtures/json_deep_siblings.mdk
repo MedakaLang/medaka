@@ -1,0 +1,47 @@
+-- json at the deepest accepted nesting when every level holds bracketed
+-- siblings ahead of the nested value: an object before each nested array, and
+-- an object member before each nested object, a depth shape the
+-- sibling-free nesting of json_deep_2048 does not reach. A sibling object is itself one
+-- level, so the nested containers stop at 2047 and the siblings beside the
+-- innermost value are the 2048th. Each case must stay under the node default
+-- stack on Wasm and under the 25000-frame limit on eval; a digest of lengths
+-- and equalities is printed, not the text.
+import json.{Json(..), parse, stringify, pretty}
+import string.{repeat}
+
+depth : Int
+depth = 2047
+
+arrayText : String
+arrayText = stringConcat [
+  repeat depth "[{\"a\":1},",
+  "1",
+  repeat depth "]",
+]
+
+objectText : String
+objectText = stringConcat [
+  repeat depth "{\"s\":{\"a\":1},\"n\":",
+  "1",
+  repeat depth "}",
+]
+
+digest : String -> String -> String
+digest label text = match (parse text, parse text)
+  (Ok j, Ok k) => stringConcat [
+    label,
+    " stringify=",
+    intToString (stringLength (stringify j)),
+    " pretty0=",
+    intToString (stringLength (pretty 0 j)),
+    " eq=",
+    debug (j == k),
+    " ne=",
+    debug (j == JNull),
+  ]
+  (Err e, _) => stringConcat [label, " parse failed: ", e]
+  (_, Err e) => stringConcat [label, " parse failed: ", e]
+
+main =
+  println (digest "array" arrayText)
+  println (digest "object" objectText)

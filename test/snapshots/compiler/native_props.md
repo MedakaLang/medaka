@@ -1,5 +1,5 @@
 # META
-source_lines=2386
+source_lines=2391
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -39,7 +39,7 @@ import tools.prop_plan.{
   PlanVisibility(..), planErrorText, buildPlanEnvModules, planFor, planDef,
   instantiateCtor, typeKeyWord, ctorWeights, listLengthBound, listBoundDecays,
   listLenMax, optionWeights, resultWeights, maxGenDepth, SoftWeight(..),
-  softCtorWeights, intMin, intMax, structuralRngModulus,
+  softCtorWeights, builtinOrigin, intMin, intMax, structuralRngModulus,
   structuralRngMultiplier, structuralRngIncrement, structuralRngMixMultiplier1,
   structuralRngMixMultiplier2, structuralRngWordModulus, structuralRngWordHalf,
   ShrinkAction(..), shrinkActions, IntShrinkStep(..), intShrinkSteps
@@ -946,7 +946,12 @@ carrierSourceTy : String -> List PlanModule -> Ty -> String
 carrierSourceTy nonce modules carrier =
   ppTy (fst (mapTyFull (qualifyCarrierTy nonce modules) carrier))
 
+-- A prelude-owned type (`Option`, `Result`) stays bare, as `planSourceTy`
+-- writes it: the probe's typechecker does not unify the aliased spelling of a
+-- prelude type with the bare one.
 qualifyCarrierTy : String -> List PlanModule -> Ty -> (Ty, Bool)
+qualifyCarrierTy _ _ (ty@(TyCon { tyConOrigin = o }))
+  | builtinOrigin o = (ty, False)
 qualifyCarrierTy nonce modules (ty@(TyCon { tyConName, tyConOrigin = (OriginModule owner) })) =
   match moduleAlias nonce modules owner
     Some alias => (TyCon { ty | tyConName = "\{alias}.\{tyConName}" }, True)
@@ -2401,7 +2406,7 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false) (mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToLexableString" false) (mem "ppTy" false))))
-(DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
+(DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "builtinOrigin" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "filterProps" false) (mem "PropRequest" true) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_native_prop__@@")))
@@ -2609,6 +2614,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "carrierSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "Ty") (TyCon "String")))))
 (DFunDef false "carrierSourceTy" ((PVar "nonce") (PVar "modules") (PVar "carrier")) (EApp (EVar "ppTy") (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EApp (EApp (EVar "qualifyCarrierTy") (EVar "nonce")) (EVar "modules"))) (EVar "carrier")))))
 (DTypeSig false "qualifyCarrierTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
+(DFunDef false "qualifyCarrierTy" (PWild PWild (PAs "ty" (PRec "TyCon" ((rf "tyConOrigin" (PVar "o"))) false))) (EIf (EApp (EVar "builtinOrigin") (EVar "o")) (ETuple (EVar "ty") (EVar "False")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "qualifyCarrierTy" ((PVar "nonce") (PVar "modules") (PAs "ty" (PRec "TyCon" ((rf "tyConName" None) (rf "tyConOrigin" (PCon "OriginModule" (PVar "owner")))) false))) (EMatch (EApp (EApp (EApp (EVar "moduleAlias") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (arm (PCon "Some" (PVar "alias")) () (ETuple (EVariantUpdate "TyCon" (EVar "ty") ((fa "tyConName" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "tyConName"))) (ELit (LString "")))))) (EVar "True"))) (arm (PCon "None") () (ETuple (EVar "ty") (EVar "False")))))
 (DFunDef false "qualifyCarrierTy" (PWild PWild (PVar "ty")) (ETuple (EVar "ty") (EVar "False")))
 (DTypeSig false "nominalSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "String"))))))
@@ -2998,7 +3004,7 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false) (mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToLexableString" false) (mem "ppTy" false))))
-(DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
+(DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "builtinOrigin" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "filterProps" false) (mem "PropRequest" true) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_native_prop__@@")))
@@ -3206,6 +3212,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "carrierSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "Ty") (TyCon "String")))))
 (DFunDef false "carrierSourceTy" ((PVar "nonce") (PVar "modules") (PVar "carrier")) (EApp (EVar "ppTy") (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EApp (EApp (EVar "qualifyCarrierTy") (EVar "nonce")) (EVar "modules"))) (EVar "carrier")))))
 (DTypeSig false "qualifyCarrierTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
+(DFunDef false "qualifyCarrierTy" (PWild PWild (PAs "ty" (PRec "TyCon" ((rf "tyConOrigin" (PVar "o"))) false))) (EIf (EApp (EVar "builtinOrigin") (EVar "o")) (ETuple (EVar "ty") (EVar "False")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "qualifyCarrierTy" ((PVar "nonce") (PVar "modules") (PAs "ty" (PRec "TyCon" ((rf "tyConName" None) (rf "tyConOrigin" (PCon "OriginModule" (PVar "owner")))) false))) (EMatch (EApp (EApp (EApp (EVar "moduleAlias") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (arm (PCon "Some" (PVar "alias")) () (ETuple (EVariantUpdate "TyCon" (EVar "ty") ((fa "tyConName" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "tyConName"))) (ELit (LString "")))))) (EVar "True"))) (arm (PCon "None") () (ETuple (EVar "ty") (EVar "False")))))
 (DFunDef false "qualifyCarrierTy" (PWild PWild (PVar "ty")) (ETuple (EVar "ty") (EVar "False")))
 (DTypeSig false "nominalSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "String"))))))

@@ -186,13 +186,16 @@ reasoning and the counter-example each rule exists to protect: PR #2429
    `runtime.statFile`'s tuple) — the extern stays; the pair is not
    duplication, it's the primitive layer doing its job.
 5. **Hash containers carry only the order-independent operations of their
-   ordered peers.** `union`/`unionWith`/`difference`/`intersectionWith`/
-   `filterWithKey`/`adjust`/`insertWith`/`mapWithKey`/`singleton`/
-   `isSubsetOf`/`elems` are fair game to add to `hash_map`/`hash_set`
-   eventually; `minView`/`maxView`/`getMin`/`getMax`/`deleteMin`/`deleteMax`
-   and any order-promising `foldlWithKey`/`foldrWithKey` are not — they are
-   meaningless without an order. This parity gap is a deliberate, standing
-   deferral, not sprint residue.
+   ordered peers.** `hash_map` has `union`/`unionWith`/`difference`/
+   `intersectionWith`/`filterWithKey`/`mapWithKey`/`singleton`, and
+   `adjustInPlace`/`insertWithInPlace` for `adjust`/`insertWith` (a table is
+   changed in place, so the in-place forms are the ones that exist);
+   `hash_set` has `union`/`intersection`/`difference`/`singleton`/
+   `isSubsetOf`. Every operation that builds a table or set returns a fresh
+   one. `elems` is not added: `values` and `keys` already read a table.
+   `minView`/`maxView`/`getMin`/`getMax`/`deleteMin`/`deleteMax` and any
+   order-promising `foldlWithKey`/`foldrWithKey` are not added either — they
+   are meaningless without an order.
 6. **`toml` has no renderer, deferred behind #2240, on the record.** The
    asymmetry with `json` (parse + stringify) is real and acknowledged;
    `impl Display Toml` is a debug rendering, not TOML syntax, and not a
