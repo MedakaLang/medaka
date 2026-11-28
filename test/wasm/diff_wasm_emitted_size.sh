@@ -149,8 +149,18 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # argument count is not the declared one: one `$codety` function per
 # (instance, method) slot.  Modules 1483573 B / 7036 funcs, plain 511288 B / 3689
 # funcs, typed 23089 B / 150 funcs.
-MODULES_BYTES_CEIL=3190000   # measured 3183683 B locally; rounded up to the next 10000
-MODULES_FUNCS_CEIL=7036   # measured, exact
+#
+# Stack-safe renderers and folds (stdlib-wasm-suites, S-core-wasm-stack-and-quotes):
+# `debug`/`display` of a list render 1024 elements per chunk, `Foldable List`'s
+# `foldRight` and `Traversable List`'s `traverse` fold over a reversed list, and the
+# `Debug` impls for `Option` and `Result` parenthesize through the quote-aware
+# `debugArgWrap`, beside the quote-blind `derivedShowWrap` that `Display` and derived
+# code keep.  DCE keeps those impls whole, so every modules program carries the chunk
+# helpers and both scan modes: 64 programs went from 1454928 B / 6648 funcs to
+# 1608719 B / 7419 funcs (about +12 funcs and +2.4 KB per program).  Plain and typed
+# are unchanged.  The funcs ceiling is exact again.
+MODULES_BYTES_CEIL=3190000   # measured 1608719 B locally; the ceiling is the older, looser figure
+MODULES_FUNCS_CEIL=7419   # measured, exact
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -196,7 +206,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4636  # 7036 * 1000 / 1518 = 4635.04, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4888  # 7419 * 1000 / 1518 = 4887.35, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node
