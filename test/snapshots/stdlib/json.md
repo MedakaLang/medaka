@@ -1,5 +1,5 @@
 # META
-source_lines=1283
+source_lines=1457
 stages=DESUGAR,MARK
 # SOURCE
 {- | A JSON value type with a parser and a serializer.
@@ -91,6 +91,11 @@ charOfCode k = optionOr ' ' (charFromCode k)
 -- and `wideFinish` re-enters it from a driver whose call depth is the log of
 -- the number of chunks, as `string.repeat` does. The first chunk runs before
 -- the driver is entered, so a short input costs a nested value no extra frame.
+-- A level's loop over its elements is two loops: a run of elements that hold
+-- no bracket, which returns where it stops, and a step that descends into the
+-- bracket from its own frame. A driver's depth grows with the chunks it has
+-- run, so a descent from inside a run would pay that depth at every level; a
+-- descent from the step costs the same frames at any width.
 -- `Result` would read as success and failure, which a `WideMore` is not.
 -- lint-disable-next-line rule-clone-type
 data WideStep s r = WideMore s | WideDone r
@@ -106,6 +111,19 @@ itemChunk () = 32
 
 -- One chunk's result for the width loops below, by the state each resumes from.
 type PieceStep = WideStep (Int, List String) (List String)
+
+-- A run's answer is the index it stopped at and the pieces so far.
+type RunStep = WideStep (Int, List String) (Int, List String)
+
+-- Where a run of elements or members read from text stopped: at the closing
+-- bracket (with the index after it) or at a value that opens a bracket (with
+-- its index). A member run names the key of that member: `None` is the
+-- closing brace.
+data ElemEnd = ElemClosed | ElemOpens
+
+type ElemRunStep = WideStep (Int, List Json) (Result String (ElemEnd, Int, List Json))
+
+type MemberRunStep = WideStep (Int, List (String, Json)) (Result String (Option String, Int, List (String, Json)))
 
 type StrStep = WideStep (Int, List Char) (Result String (String, Int))
 
@@ -233,49 +251,87 @@ stringifyInto (JFloat f) acc = renderFloat f :: acc
 stringifyInto (JString s) acc = escapeString s :: acc
 stringifyInto (JArray arr) acc =
   let pieces =
-    wideFinish
-      (arrayPiecesStep arr)
-      (arrayPiecesInto arr 0 ("[" :: acc) (itemChunk ()))
+    wideFinish (arrayLevelStep arr) (arrayLevelStep arr (0, "[" :: acc))
   "]" :: pieces
 stringifyInto (JObject pairs) acc =
   let pieces =
-    wideFinish
-      (objectPiecesStep pairs)
-      (objectPiecesInto pairs 0 ("{" :: acc) (itemChunk ()))
+    wideFinish (objectLevelStep pairs) (objectLevelStep pairs (0, "{" :: acc))
   "}" :: pieces
 
--- Elements from index `i` on, with a `,` before every element but the first.
-arrayPiecesInto : Array Json -> Int -> List String -> Int -> PieceStep
-arrayPiecesInto arr i acc k
-  | i >= arrayLength arr = WideDone acc
+-- Whether descending into the value opens a bracket, the one step that costs
+-- a level of frames. An empty array or object costs none.
+isNested : Json -> Bool
+isNested (JArray arr) = arrayLength arr > 0
+isNested (JObject pairs) = arrayLength pairs > 0
+isNested _ = False
+
+-- The pieces ahead of an element or member: a `,` before all but the first.
+commaBefore : Int -> List String -> List String
+commaBefore i acc = if i == 0 then acc else "," :: acc
+
+-- One step of an array's elements from index `i`: a run of elements that hold
+-- no bracket, then the element that does, descended into from this frame.
+arrayLevelStep : Array Json -> (Int, List String) -> PieceStep
+arrayLevelStep arr (i, acc) = match arrayRun arr i acc
+  (j, run) =>
+    if j >= arrayLength arr then
+      WideDone run
+    else
+      WideMore (j + 1, stringifyInto (arrayGetUnsafe j arr) (commaBefore j run))
+
+arrayRun : Array Json -> Int -> List String -> (Int, List String)
+arrayRun arr i acc =
+  wideFinish (arrayRunStep arr) (arrayRunGo arr i acc (itemChunk ()))
+
+arrayRunStep : Array Json -> (Int, List String) -> RunStep
+arrayRunStep arr (i, acc) = arrayRunGo arr i acc (itemChunk ())
+
+arrayRunGo : Array Json -> Int -> List String -> Int -> RunStep
+arrayRunGo arr i acc k
+  | i >= arrayLength arr || isNested (arrayGetUnsafe i arr) = WideDone (i, acc)
   | k == 0 = WideMore (i, acc)
   | otherwise =
-    let sep = if i == 0 then acc else "," :: acc
-    arrayPiecesInto
+    arrayRunGo
       arr
       (i + 1)
-      (stringifyInto (arrayGetUnsafe i arr) sep)
+      (stringifyInto (arrayGetUnsafe i arr) (commaBefore i acc))
       (k - 1)
 
-arrayPiecesStep : Array Json -> (Int, List String) -> PieceStep
-arrayPiecesStep arr (i, acc) = arrayPiecesInto arr i acc (itemChunk ())
+objectLevelStep : Array (String, Json) -> (Int, List String) -> PieceStep
+objectLevelStep pairs (i, acc) = match objectRun pairs i acc
+  (j, run) =>
+    if j >= arrayLength pairs then
+      WideDone run
+    else
+      let p = arrayGetUnsafe j pairs
+      WideMore (
+        j + 1,
+        stringifyInto (snd p) (memberKey (fst p) (commaBefore j run)),
+      )
 
-objectPiecesInto : Array (String, Json) ->
-  Int ->
-  List String ->
-  Int ->
-  PieceStep
-objectPiecesInto pairs i acc k
-  | i >= arrayLength pairs = WideDone acc
+objectRun : Array (String, Json) -> Int -> List String -> (Int, List String)
+objectRun pairs i acc =
+  wideFinish (objectRunStep pairs) (objectRunGo pairs i acc (itemChunk ()))
+
+objectRunStep : Array (String, Json) -> (Int, List String) -> RunStep
+objectRunStep pairs (i, acc) = objectRunGo pairs i acc (itemChunk ())
+
+objectRunGo : Array (String, Json) -> Int -> List String -> Int -> RunStep
+objectRunGo pairs i acc k
+  | i >= arrayLength pairs
+    || isNested (snd (arrayGetUnsafe i pairs)) = WideDone (i, acc)
   | k == 0 = WideMore (i, acc)
   | otherwise =
     let p = arrayGetUnsafe i pairs
-    let sep = if i == 0 then acc else "," :: acc
-    let keyed = ":" :: escapeString (fst p) :: sep
-    objectPiecesInto pairs (i + 1) (stringifyInto (snd p) keyed) (k - 1)
+    objectRunGo
+      pairs
+      (i + 1)
+      (stringifyInto (snd p) (memberKey (fst p) (commaBefore i acc)))
+      (k - 1)
 
-objectPiecesStep : Array (String, Json) -> (Int, List String) -> PieceStep
-objectPiecesStep pairs (i, acc) = objectPiecesInto pairs i acc (itemChunk ())
+-- The pieces of a member's key and its `:`, ahead of its value.
+memberKey : String -> List String -> List String
+memberKey key acc = ":" :: escapeString key :: acc
 
 {- | The value as compact JSON text, with no whitespace between tokens.
 
@@ -578,30 +634,63 @@ parseArrayAt arr d j
   | j < arrayLength arr && arrayGetUnsafe j arr == ']' =
     Ok (JArray (arrayFromList []), j + 1)
   | otherwise = do
-    (xs, k) <- wideFinish
-      (parseElemsStep arr d)
-      (parseElems arr d j [] (itemChunk ()))
+    (xs, k) <- wideFinish (parseElemsStep arr d) (parseElemsStep arr d (j, []))
     Ok (JArray (arrayFromList (reverseWide xs)), k)
 
 -- The elements read so far, last first, and the index after the closing `]`.
--- A chunk stops after `k` elements with the state to resume from.
-parseElems : Array Char -> Int -> Int -> List Json -> Int -> ElemStep
-parseElems arr d i acc k = match parseValue arr d i
-  Err why => WideDone (Err why)
-  Ok (v, j) => parseElemsCont arr d (skipWs arr j) (v :: acc) k
-
+-- One step reads a run of elements that open no bracket, then the element
+-- that does, from this frame.
 parseElemsStep : Array Char -> Int -> (Int, List Json) -> ElemStep
-parseElemsStep arr d (i, acc) = parseElems arr d i acc (itemChunk ())
+parseElemsStep arr d (i, acc) = match parseElemsRun arr d i acc
+  Err why => WideDone (Err why)
+  Ok (ElemClosed, k, run) => WideDone (Ok (run, k))
+  Ok (ElemOpens, j, run) => match parseValueAt arr d j
+    Err why => WideDone (Err why)
+    Ok (v, m) => parseElemsAfter arr (skipWs arr m) (v :: run)
 
-parseElemsCont : Array Char -> Int -> Int -> List Json -> Int -> ElemStep
-parseElemsCont arr d k acc budget
+-- The element ends at `k`: another follows, or the array closes.
+parseElemsAfter : Array Char -> Int -> List Json -> ElemStep
+parseElemsAfter arr k acc
+  | k >= arrayLength arr = WideDone (Err "unterminated array")
+  | arrayGetUnsafe k arr == ',' = WideMore (k + 1, acc)
+  | arrayGetUnsafe k arr == ']' = WideDone (Ok (acc, k + 1))
+  | otherwise = WideDone (Err "expected ',' or ']' in array")
+
+-- The run stops where an element opens a bracket, or at the closing `]`.
+parseElemsRun : Array Char ->
+  Int ->
+  Int ->
+  List Json ->
+  Result String (ElemEnd, Int, List Json)
+parseElemsRun arr d i acc =
+  wideFinish (parseRunStep arr d) (parseRunGo arr d i acc (itemChunk ()))
+
+parseRunStep : Array Char -> Int -> (Int, List Json) -> ElemRunStep
+parseRunStep arr d (i, acc) = parseRunGo arr d i acc (itemChunk ())
+
+opensBracket : Array Char -> Int -> Bool
+opensBracket arr j =
+  j < arrayLength arr
+    && (arrayGetUnsafe j arr == '[' || arrayGetUnsafe j arr == '{')
+
+parseRunGo : Array Char -> Int -> Int -> List Json -> Int -> ElemRunStep
+parseRunGo arr d i acc k =
+  let j = skipWs arr i
+  if opensBracket arr j then
+    WideDone (Ok (ElemOpens, j, acc))
+  else match parseValueAt arr d j
+    Err why => WideDone (Err why)
+    Ok (v, m) => parseRunCont arr d (skipWs arr m) (v :: acc) k
+
+parseRunCont : Array Char -> Int -> Int -> List Json -> Int -> ElemRunStep
+parseRunCont arr d k acc budget
   | k >= arrayLength arr = WideDone (Err "unterminated array")
   | arrayGetUnsafe k arr == ',' =
     if budget == 0 then
       WideMore (k + 1, acc)
     else
-      parseElems arr d (k + 1) acc (budget - 1)
-  | arrayGetUnsafe k arr == ']' = WideDone (Ok (acc, k + 1))
+      parseRunGo arr d (k + 1) acc (budget - 1)
+  | arrayGetUnsafe k arr == ']' = WideDone (Ok (ElemClosed, k + 1, acc))
   | otherwise = WideDone (Err "expected ',' or ']' in array")
 
 parseObject : Array Char -> Int -> Int -> Result String (Json, Int)
@@ -614,27 +703,52 @@ parseObjectAt arr d j
   | otherwise = do
     (ms, k) <- wideFinish
       (parseMembersStep arr d)
-      (parseMembers arr d j [] (itemChunk ()))
+      (parseMembersStep arr d (j, []))
     Ok (JObject (arrayFromList (reverseWide ms)), k)
 
 -- The members read so far, last first, and the index after the closing `}`.
-parseMembers : Array Char ->
+-- One step reads a run of members whose value opens no bracket, then the
+-- member that does, from this frame.
+parseMembersStep : Array Char -> Int -> (Int, List (String, Json)) -> MemberStep
+parseMembersStep arr d (i, acc) = match parseMembersRun arr d i acc
+  Err why => WideDone (Err why)
+  Ok (None, k, run) => WideDone (Ok (run, k))
+  Ok (Some key, j, run) => match parseValueAt arr d j
+    Err why => WideDone (Err why)
+    Ok (v, m) => parseMembersAfter arr (skipWs arr m) ((key, v) :: run)
+
+-- The member ends at `m`: another follows, or the object closes.
+parseMembersAfter : Array Char -> Int -> List (String, Json) -> MemberStep
+parseMembersAfter arr m acc
+  | m >= arrayLength arr = WideDone (Err "unterminated object")
+  | arrayGetUnsafe m arr == ',' = WideMore (m + 1, acc)
+  | arrayGetUnsafe m arr == '}' = WideDone (Ok (acc, m + 1))
+  | otherwise = WideDone (Err "expected ',' or '}' in object")
+
+-- The run stops where a member's value opens a bracket, or at the closing `}`.
+parseMembersRun : Array Char ->
   Int ->
   Int ->
   List (String, Json) ->
-  Int ->
-  MemberStep
-parseMembers arr d i acc k = parseMemberStart arr d (skipWs arr i) acc k
+  Result String (Option String, Int, List (String, Json))
+parseMembersRun arr d i acc =
+  wideFinish
+    (parseMemberRunStep arr d)
+    (parseMemberStart arr d (skipWs arr i) acc (itemChunk ()))
 
-parseMembersStep : Array Char -> Int -> (Int, List (String, Json)) -> MemberStep
-parseMembersStep arr d (i, acc) = parseMembers arr d i acc (itemChunk ())
+parseMemberRunStep : Array Char ->
+  Int ->
+  (Int, List (String, Json)) ->
+  MemberRunStep
+parseMemberRunStep arr d (i, acc) =
+  parseMemberStart arr d (skipWs arr i) acc (itemChunk ())
 
 parseMemberStart : Array Char ->
   Int ->
   Int ->
   List (String, Json) ->
   Int ->
-  MemberStep
+  MemberRunStep
 parseMemberStart arr d j acc budget
   | j >= arrayLength arr = WideDone (Err "unterminated object")
   | arrayGetUnsafe j arr == '"' = match parseStr arr (j + 1)
@@ -648,12 +762,17 @@ parseAfterKey : Array Char ->
   String ->
   List (String, Json) ->
   Int ->
-  MemberStep
+  MemberRunStep
 parseAfterKey arr d k key acc budget
   | k >= arrayLength arr = WideDone (Err "unterminated object")
-  | arrayGetUnsafe k arr == ':' = match parseValue arr d (k + 1)
-    Err why => WideDone (Err why)
-    Ok (v, m) => parseMemberCont arr d (skipWs arr m) ((key, v) :: acc) budget
+  | arrayGetUnsafe k arr == ':' =
+    let v = skipWs arr (k + 1)
+    if opensBracket arr v then
+      WideDone (Ok (Some key, v, acc))
+    else match parseValueAt arr d v
+      Err why => WideDone (Err why)
+      Ok (val, m) =>
+        parseMemberCont arr d (skipWs arr m) ((key, val) :: acc) budget
   | otherwise = WideDone (Err "expected ':' after object key")
 
 parseMemberCont : Array Char ->
@@ -661,15 +780,15 @@ parseMemberCont : Array Char ->
   Int ->
   List (String, Json) ->
   Int ->
-  MemberStep
+  MemberRunStep
 parseMemberCont arr d m acc budget
   | m >= arrayLength arr = WideDone (Err "unterminated object")
   | arrayGetUnsafe m arr == ',' =
     if budget == 0 then
       WideMore (m + 1, acc)
     else
-      parseMembers arr d (m + 1) acc (budget - 1)
-  | arrayGetUnsafe m arr == '}' = WideDone (Ok (acc, m + 1))
+      parseMemberStart arr d (skipWs arr (m + 1)) acc (budget - 1)
+  | arrayGetUnsafe m arr == '}' = WideDone (Ok (None, m + 1, acc))
   | otherwise = WideDone (Err "expected ',' or '}' in object")
 
 -- Value dispatch. `d` is the number of enclosing `[` and `{` around the value
@@ -999,7 +1118,7 @@ prettyArray : Int -> Int -> Array Json -> List String -> List String
 prettyArray n level arr acc
   | arrayLength arr == 0 = "[]" :: acc
   | otherwise =
-    let first = prettyElemsGo n (level + 1) arr 0 ("[" :: acc) (itemChunk ())
+    let first = prettyElemsStep n (level + 1) arr (0, "[" :: acc)
     let pieces = wideFinish (prettyElemsStep n (level + 1) arr) first
     "]" :: newlineAt n level :: pieces
 
@@ -1007,53 +1126,83 @@ prettyObject : Int -> Int -> Array (String, Json) -> List String -> List String
 prettyObject n level pairs acc
   | arrayLength pairs == 0 = "{}" :: acc
   | otherwise =
-    let first =
-      prettyMembersGo n (level + 1) pairs 0 ("{" :: acc) (itemChunk ())
+    let first = prettyMembersStep n (level + 1) pairs (0, "{" :: acc)
     let pieces = wideFinish (prettyMembersStep n (level + 1) pairs) first
     "}" :: newlineAt n level :: pieces
 
-prettyElemsGo : Int ->
+-- As `arrayLevelStep`: a run of elements that hold no bracket, then the
+-- element that does, descended into from this frame.
+-- Bound: depth, not width: under node's default stack `pretty` on the Wasm target returns at about 2230 levels of nested arrays and about 2110 of nested objects, and `maxNesting` is 2048.
+prettyElemsStep : Int -> Int -> Array Json -> (Int, List String) -> PieceStep
+prettyElemsStep n level arr (i, acc) = match prettyElemsRun n level arr i acc
+  (j, run) =>
+    if j >= arrayLength arr then
+      WideDone run
+    else
+      WideMore (
+        j + 1,
+        prettyInto n level (arrayGetUnsafe j arr) (elemHead n level j run),
+      )
+
+prettyElemsRun : Int ->
   Int ->
   Array Json ->
   Int ->
   List String ->
-  Int ->
-  PieceStep
--- Bound: depth, not width: a where-local go (closed over n, level, arr) overflows the Wasm stack at about 1415 levels of nested arrays under node's default stack, this top-level form at about 2150, and `maxNesting` is 2048.
--- lint-disable-next-line rule-threaded-invariant
-prettyElemsGo n level arr i acc k
-  | i >= arrayLength arr = WideDone acc
-  | k == 0 = WideMore (i, acc)
-  | otherwise =
-    let next =
-      prettyInto n level (arrayGetUnsafe i arr) (elemHead n level i acc)
-    prettyElemsGo n level arr (i + 1) next (k - 1)
+  (Int, List String)
+prettyElemsRun n level arr i0 a0 = wideFinish step (go i0 a0 (itemChunk ()))
+  where
+    step (i, acc) = go i acc (itemChunk ())
+    go i acc k
+      | i >= arrayLength arr || isNested (arrayGetUnsafe i arr) =
+        WideDone (i, acc)
+      | k == 0 = WideMore (i, acc)
+      | otherwise =
+        let next =
+          prettyInto n level (arrayGetUnsafe i arr) (elemHead n level i acc)
+        go (i + 1) next (k - 1)
 
 -- The pieces ahead of an element: the separator and the indentation.
 elemHead : Int -> Int -> Int -> List String -> List String
 elemHead n level i acc =
   newlineAt n level :: (if i == 0 then acc else "," :: acc)
 
-prettyElemsStep : Int -> Int -> Array Json -> (Int, List String) -> PieceStep
-prettyElemsStep n level arr (i, acc) =
-  prettyElemsGo n level arr i acc (itemChunk ())
+-- As `objectLevelStep`.
+-- Bound: the same as `prettyElemsStep`.
+prettyMembersStep : Int ->
+  Int ->
+  Array (String, Json) ->
+  (Int, List String) ->
+  PieceStep
+prettyMembersStep n level pairs (i, acc) =
+  match prettyMembersRun n level pairs i acc
+    (j, run) =>
+      if j >= arrayLength pairs then
+        WideDone run
+      else
+        let p = arrayGetUnsafe j pairs
+        WideMore (
+          j + 1,
+          prettyInto n level (snd p) (memberHead n level (fst p) j run),
+        )
 
-prettyMembersGo : Int ->
+prettyMembersRun : Int ->
   Int ->
   Array (String, Json) ->
   Int ->
   List String ->
-  Int ->
-  PieceStep
--- Bound: depth, not width: a where-local go (closed over n, level, arr) overflows the Wasm stack at about 1415 levels of nested arrays under node's default stack, this top-level form at about 2150, and `maxNesting` is 2048.
--- lint-disable-next-line rule-threaded-invariant
-prettyMembersGo n level pairs i acc k
-  | i >= arrayLength pairs = WideDone acc
-  | k == 0 = WideMore (i, acc)
-  | otherwise =
-    let p = arrayGetUnsafe i pairs
-    let next = prettyInto n level (snd p) (memberHead n level (fst p) i acc)
-    prettyMembersGo n level pairs (i + 1) next (k - 1)
+  (Int, List String)
+prettyMembersRun n level kvs i0 a0 = wideFinish step (go i0 a0 (itemChunk ()))
+  where
+    step (i, acc) = go i acc (itemChunk ())
+    go i acc k
+      | i >= arrayLength kvs
+        || isNested (snd (arrayGetUnsafe i kvs)) = WideDone (i, acc)
+      | k == 0 = WideMore (i, acc)
+      | otherwise =
+        let p = arrayGetUnsafe i kvs
+        let next = prettyInto n level (snd p) (memberHead n level (fst p) i acc)
+        go (i + 1) next (k - 1)
 
 -- The pieces ahead of a member's value: the separator, the indented key and `: `.
 memberHead : Int -> Int -> String -> Int -> List String -> List String
@@ -1062,14 +1211,6 @@ memberHead n level key i acc =
     :: escapeString key
     :: newlineAt n level
     :: (if i == 0 then acc else "," :: acc)
-
-prettyMembersStep : Int ->
-  Int ->
-  Array (String, Json) ->
-  (Int, List String) ->
-  PieceStep
-prettyMembersStep n level pairs (i, acc) =
-  prettyMembersGo n level pairs i acc (itemChunk ())
 
 {- | The value as JSON text spread over lines, indented `n` spaces per level.
 
@@ -1182,21 +1323,54 @@ stringifyLinesGo js acc k
 -- ── Instances ───────────────────────────────────────────────────────────
 
 arrEqJson : Array Json -> Array Json -> Int -> Bool
-arrEqJson a b i0 = wideFinish step (go i0 (itemChunk ()))
+arrEqJson a b i0 = wideFinish level (level i0)
+  where
+    level i = match arrEqRun a b i
+      None => WideDone False
+      Some j =>
+        if j >= arrayLength a then
+          WideDone True
+        else if eq (arrayGetUnsafe j a) (arrayGetUnsafe j b) then
+          WideMore (j + 1)
+        else
+          WideDone False
+
+-- The index the first elements that hold no bracket are equal up to, or
+-- `None` when two of them differ.
+arrEqRun : Array Json -> Array Json -> Int -> Option Int
+arrEqRun a b i0 = wideFinish step (go i0 (itemChunk ()))
   where
     step i = go i (itemChunk ())
     go i k
-      | i >= arrayLength a = WideDone True
+      | i >= arrayLength a || isNested (arrayGetUnsafe i a) = WideDone (Some i)
       | k == 0 = WideMore i
       | eq (arrayGetUnsafe i a) (arrayGetUnsafe i b) = go (i + 1) (k - 1)
-      | otherwise = WideDone False
+      | otherwise = WideDone None
 
 objEqJson : Array (String, Json) -> Array (String, Json) -> Int -> Bool
-objEqJson a b i0 = wideFinish step (go i0 (itemChunk ()))
+objEqJson a b i0 = wideFinish level (level i0)
+  where
+    level i = match objEqRun a b i
+      None => WideDone False
+      Some j =>
+        if j >= arrayLength a then
+          WideDone True
+        else
+          let pa = arrayGetUnsafe j a
+          let pb = arrayGetUnsafe j b
+          if fst pa == fst pb && eq (snd pa) (snd pb) then
+            WideMore (j + 1)
+          else
+            WideDone False
+
+-- As `arrEqRun`, over members whose value holds no bracket.
+objEqRun : Array (String, Json) -> Array (String, Json) -> Int -> Option Int
+objEqRun a b i0 = wideFinish step (go i0 (itemChunk ()))
   where
     step i = go i (itemChunk ())
     go i k
-      | i >= arrayLength a = WideDone True
+      | i >= arrayLength a || isNested (snd (arrayGetUnsafe i a)) =
+        WideDone (Some i)
       | k == 0 = WideMore i
       | otherwise =
         let pa = arrayGetUnsafe i a
@@ -1204,7 +1378,7 @@ objEqJson a b i0 = wideFinish step (go i0 (itemChunk ()))
         if fst pa == fst pb && eq (snd pa) (snd pb) then
           go (i + 1) (k - 1)
         else
-          WideDone False
+          WideDone None
 
 {- | Values are equal when they have the same structure. Objects compare
    member by member in order, so the same members in a different order are
@@ -1303,6 +1477,10 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "itemChunk" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "itemChunk" ((PLit LUnit)) (ELit (LInt 32)))
 (DTypeAlias false "PieceStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeAlias false "RunStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
+(DData Private "ElemEnd" () ((variant "ElemClosed" (ConPos)) (variant "ElemOpens" (ConPos))) ())
+(DTypeAlias false "ElemRunStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "ElemEnd") (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json"))))))
+(DTypeAlias false "MemberRunStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))))
 (DTypeAlias false "StrStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Int")))))
 (DTypeAlias false "ElemStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Json")) (TyCon "Int")))))
 (DTypeAlias false "MemberStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyCon "Int")))))
@@ -1349,16 +1527,32 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DFunDef false "stringifyInto" ((PCon "JInt" (PVar "n")) (PVar "acc")) (EBinOp "::" (EApp (EVar "intToString") (EVar "n")) (EVar "acc")))
 (DFunDef false "stringifyInto" ((PCon "JFloat" (PVar "f")) (PVar "acc")) (EBinOp "::" (EApp (EVar "renderFloat") (EVar "f")) (EVar "acc")))
 (DFunDef false "stringifyInto" ((PCon "JString" (PVar "s")) (PVar "acc")) (EBinOp "::" (EApp (EVar "escapeString") (EVar "s")) (EVar "acc")))
-(DFunDef false "stringifyInto" ((PCon "JArray" (PVar "arr")) (PVar "acc")) (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EVar "arrayPiecesStep") (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "arrayPiecesInto") (EVar "arr")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "[")) (EVar "acc"))) (EApp (EVar "itemChunk") (ELit LUnit))))) (DoExpr (EBinOp "::" (ELit (LString "]")) (EVar "pieces")))))
-(DFunDef false "stringifyInto" ((PCon "JObject" (PVar "pairs")) (PVar "acc")) (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EVar "objectPiecesStep") (EVar "pairs"))) (EApp (EApp (EApp (EApp (EVar "objectPiecesInto") (EVar "pairs")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "{")) (EVar "acc"))) (EApp (EVar "itemChunk") (ELit LUnit))))) (DoExpr (EBinOp "::" (ELit (LString "}")) (EVar "pieces")))))
-(DTypeSig false "arrayPiecesInto" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "PieceStep"))))))
-(DFunDef false "arrayPiecesInto" ((PVar "arr") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EVar "acc")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "sep") (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "arrayPiecesInto") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EVar "stringifyInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EVar "sep"))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "arrayPiecesStep" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))
-(DFunDef false "arrayPiecesStep" ((PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EVar "arrayPiecesInto") (EVar "arr")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
-(DTypeSig false "objectPiecesInto" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "PieceStep"))))))
-(DFunDef false "objectPiecesInto" ((PVar "pairs") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "WideDone") (EVar "acc")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pairs"))) (DoLet false false (PVar "sep") (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc")))) (DoLet false false (PVar "keyed") (EBinOp "::" (ELit (LString ":")) (EBinOp "::" (EApp (EVar "escapeString") (EApp (EVar "fst") (EVar "p"))) (EVar "sep")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "objectPiecesInto") (EVar "pairs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EVar "stringifyInto") (EApp (EVar "snd") (EVar "p"))) (EVar "keyed"))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "objectPiecesStep" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))
-(DFunDef false "objectPiecesStep" ((PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EVar "objectPiecesInto") (EVar "pairs")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DFunDef false "stringifyInto" ((PCon "JArray" (PVar "arr")) (PVar "acc")) (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EVar "arrayLevelStep") (EVar "arr"))) (EApp (EApp (EVar "arrayLevelStep") (EVar "arr")) (ETuple (ELit (LInt 0)) (EBinOp "::" (ELit (LString "[")) (EVar "acc")))))) (DoExpr (EBinOp "::" (ELit (LString "]")) (EVar "pieces")))))
+(DFunDef false "stringifyInto" ((PCon "JObject" (PVar "pairs")) (PVar "acc")) (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EVar "objectLevelStep") (EVar "pairs"))) (EApp (EApp (EVar "objectLevelStep") (EVar "pairs")) (ETuple (ELit (LInt 0)) (EBinOp "::" (ELit (LString "{")) (EVar "acc")))))) (DoExpr (EBinOp "::" (ELit (LString "}")) (EVar "pieces")))))
+(DTypeSig false "isNested" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "isNested" ((PCon "JArray" (PVar "arr"))) (EBinOp ">" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 0))))
+(DFunDef false "isNested" ((PCon "JObject" (PVar "pairs"))) (EBinOp ">" (EApp (EVar "arrayLength") (EVar "pairs")) (ELit (LInt 0))))
+(DFunDef false "isNested" (PWild) (EVar "False"))
+(DTypeSig false "commaBefore" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "commaBefore" ((PVar "i") (PVar "acc")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc"))))
+(DTypeSig false "arrayLevelStep" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))
+(DFunDef false "arrayLevelStep" ((PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EVar "arrayRun") (EVar "arr")) (EVar "i")) (EVar "acc")) (arm (PTuple (PVar "j") (PVar "run")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EVar "run")) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EApp (EApp (EVar "stringifyInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr"))) (EApp (EApp (EVar "commaBefore") (EVar "j")) (EVar "run")))))))))
+(DTypeSig false "arrayRun" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "arrayRun" ((PVar "arr") (PVar "i") (PVar "acc")) (EApp (EApp (EVar "wideFinish") (EApp (EVar "arrayRunStep") (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "arrayRunGo") (EVar "arr")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit)))))
+(DTypeSig false "arrayRunStep" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "RunStep"))))
+(DFunDef false "arrayRunStep" ((PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EVar "arrayRunGo") (EVar "arr")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DTypeSig false "arrayRunGo" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "RunStep"))))))
+(DFunDef false "arrayRunGo" ((PVar "arr") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "isNested") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EApp (EVar "WideDone") (ETuple (EVar "i") (EVar "acc"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "arrayRunGo") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EVar "stringifyInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EApp (EVar "commaBefore") (EVar "i")) (EVar "acc")))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "objectLevelStep" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))
+(DFunDef false "objectLevelStep" ((PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EVar "objectRun") (EVar "pairs")) (EVar "i")) (EVar "acc")) (arm (PTuple (PVar "j") (PVar "run")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "WideDone") (EVar "run")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "pairs"))) (DoExpr (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EApp (EApp (EVar "stringifyInto") (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EVar "memberKey") (EApp (EVar "fst") (EVar "p"))) (EApp (EApp (EVar "commaBefore") (EVar "j")) (EVar "run"))))))))))))
+(DTypeSig false "objectRun" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "objectRun" ((PVar "pairs") (PVar "i") (PVar "acc")) (EApp (EApp (EVar "wideFinish") (EApp (EVar "objectRunStep") (EVar "pairs"))) (EApp (EApp (EApp (EApp (EVar "objectRunGo") (EVar "pairs")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit)))))
+(DTypeSig false "objectRunStep" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "RunStep"))))
+(DFunDef false "objectRunStep" ((PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EVar "objectRunGo") (EVar "pairs")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DTypeSig false "objectRunGo" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "RunStep"))))))
+(DFunDef false "objectRunGo" ((PVar "pairs") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "isNested") (EApp (EVar "snd") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pairs"))))) (EApp (EVar "WideDone") (ETuple (EVar "i") (EVar "acc"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pairs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "objectRunGo") (EVar "pairs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EVar "stringifyInto") (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EVar "memberKey") (EApp (EVar "fst") (EVar "p"))) (EApp (EApp (EVar "commaBefore") (EVar "i")) (EVar "acc"))))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "memberKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "memberKey" ((PVar "key") (PVar "acc")) (EBinOp "::" (ELit (LString ":")) (EBinOp "::" (EApp (EVar "escapeString") (EVar "key")) (EVar "acc"))))
 (DTypeSig true "stringify" (TyFun (TyCon "Json") (TyCon "String")))
 (DFunDef false "stringify" ((PVar "j")) (EApp (EVar "stringConcat") (EApp (EVar "reverseWide") (EApp (EApp (EVar "stringifyInto") (EVar "j")) (EListLit)))))
 (DTypeSig false "maxNesting" (TyCon "Int"))
@@ -1448,27 +1642,39 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "parseArray" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
 (DFunDef false "parseArray" ((PVar "arr") (PVar "d") (PVar "i")) (EApp (EApp (EApp (EVar "parseArrayAt") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))))
 (DTypeSig false "parseArrayAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
-(DFunDef false "parseArrayAt" ((PVar "arr") (PVar "d") (PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "]")))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EListLit))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseElemsStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseElems") (EVar "arr")) (EVar "d")) (EVar "j")) (EListLit)) (EApp (EVar "itemChunk") (ELit LUnit))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "xs") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "xs")))) (EVar "k"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "parseElems" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "ElemStep")))))))
-(DFunDef false "parseElems" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc") (PVar "k")) (EMatch (EApp (EApp (EApp (EVar "parseValue") (EVar "arr")) (EVar "d")) (EVar "i")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "j"))) () (EApp (EApp (EApp (EApp (EApp (EVar "parseElemsCont") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "j"))) (EBinOp "::" (EVar "v") (EVar "acc"))) (EVar "k")))))
+(DFunDef false "parseArrayAt" ((PVar "arr") (PVar "d") (PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "]")))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EListLit))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseElemsStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EVar "parseElemsStep") (EVar "arr")) (EVar "d")) (ETuple (EVar "j") (EListLit))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "xs") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "xs")))) (EVar "k"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "parseElemsStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json"))) (TyCon "ElemStep")))))
-(DFunDef false "parseElemsStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseElems") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
-(DTypeSig false "parseElemsCont" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "ElemStep")))))))
-(DFunDef false "parseElemsCont" ((PVar "arr") (PVar "d") (PVar "k") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated array")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ","))) (EIf (EBinOp "==" (EVar "budget") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseElems") (EVar "arr")) (EVar "d")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "acc")) (EBinOp "-" (EVar "budget") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar "]"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "acc") (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "parseElemsStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "parseElemsRun") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PCon "ElemClosed") (PVar "k") (PVar "run"))) () (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "run") (EVar "k"))))) (arm (PCon "Ok" (PTuple (PCon "ElemOpens") (PVar "j") (PVar "run"))) () (EMatch (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EVar "j")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "m"))) () (EApp (EApp (EApp (EVar "parseElemsAfter") (EVar "arr")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (EVar "v") (EVar "run"))))))))
+(DTypeSig false "parseElemsAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "ElemStep")))))
+(DFunDef false "parseElemsAfter" ((PVar "arr") (PVar "k") (PVar "acc")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated array")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ","))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "acc"))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar "]"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "acc") (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "parseElemsRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "ElemEnd") (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json")))))))))
+(DFunDef false "parseElemsRun" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc")) (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseRunStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseRunGo") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit)))))
+(DTypeSig false "parseRunStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json"))) (TyCon "ElemRunStep")))))
+(DFunDef false "parseRunStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseRunGo") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DTypeSig false "opensBracket" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "opensBracket" ((PVar "arr") (PVar "j")) (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "||" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "["))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "{"))))))
+(DTypeSig false "parseRunGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "ElemRunStep")))))))
+(DFunDef false "parseRunGo" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc") (PVar "k")) (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))) (DoExpr (EIf (EApp (EApp (EVar "opensBracket") (EVar "arr")) (EVar "j")) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "ElemOpens") (EVar "j") (EVar "acc")))) (EMatch (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EVar "j")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "m"))) () (EApp (EApp (EApp (EApp (EApp (EVar "parseRunCont") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (EVar "v") (EVar "acc"))) (EVar "k"))))))))
+(DTypeSig false "parseRunCont" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "ElemRunStep")))))))
+(DFunDef false "parseRunCont" ((PVar "arr") (PVar "d") (PVar "k") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated array")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ","))) (EIf (EBinOp "==" (EVar "budget") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseRunGo") (EVar "arr")) (EVar "d")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "acc")) (EBinOp "-" (EVar "budget") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar "]"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "ElemClosed") (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "acc")))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "parseObject" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
 (DFunDef false "parseObject" ((PVar "arr") (PVar "d") (PVar "i")) (EApp (EApp (EApp (EVar "parseObjectAt") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))))
 (DTypeSig false "parseObjectAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
-(DFunDef false "parseObjectAt" ((PVar "arr") (PVar "d") (PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "}")))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EListLit))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseMembersStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMembers") (EVar "arr")) (EVar "d")) (EVar "j")) (EListLit)) (EApp (EVar "itemChunk") (ELit LUnit))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "ms") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "ms")))) (EVar "k"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "parseMembers" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberStep")))))))
-(DFunDef false "parseMembers" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc") (PVar "k")) (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberStart") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))) (EVar "acc")) (EVar "k")))
+(DFunDef false "parseObjectAt" ((PVar "arr") (PVar "d") (PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "}")))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EListLit))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseMembersStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EVar "parseMembersStep") (EVar "arr")) (EVar "d")) (ETuple (EVar "j") (EListLit))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "ms") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "ms")))) (EVar "k"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "parseMembersStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))) (TyCon "MemberStep")))))
-(DFunDef false "parseMembersStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMembers") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
-(DTypeSig false "parseMemberStart" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberStep")))))))
+(DFunDef false "parseMembersStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "parseMembersRun") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PCon "None") (PVar "k") (PVar "run"))) () (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "run") (EVar "k"))))) (arm (PCon "Ok" (PTuple (PCon "Some" (PVar "key")) (PVar "j") (PVar "run"))) () (EMatch (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EVar "j")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "m"))) () (EApp (EApp (EApp (EVar "parseMembersAfter") (EVar "arr")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (ETuple (EVar "key") (EVar "v")) (EVar "run"))))))))
+(DTypeSig false "parseMembersAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyCon "MemberStep")))))
+(DFunDef false "parseMembersAfter" ((PVar "arr") (PVar "m") (PVar "acc")) (EIf (EBinOp ">=" (EVar "m") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar ","))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "m") (ELit (LInt 1))) (EVar "acc"))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar "}"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "acc") (EBinOp "+" (EVar "m") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "parseMembersRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))))))
+(DFunDef false "parseMembersRun" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc")) (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseMemberRunStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberStart") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit)))))
+(DTypeSig false "parseMemberRunStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))) (TyCon "MemberRunStep")))))
+(DFunDef false "parseMemberRunStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberStart") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DTypeSig false "parseMemberStart" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberRunStep")))))))
 (DFunDef false "parseMemberStart" ((PVar "arr") (PVar "d") (PVar "j") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "\""))) (EMatch (EApp (EApp (EVar "parseStr") (EVar "arr")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "key") (PVar "k"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseAfterKey") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "k"))) (EVar "key")) (EVar "acc")) (EVar "budget")))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected string key in object")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "parseAfterKey" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberStep"))))))))
-(DFunDef false "parseAfterKey" ((PVar "arr") (PVar "d") (PVar "k") (PVar "key") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ":"))) (EMatch (EApp (EApp (EApp (EVar "parseValue") (EVar "arr")) (EVar "d")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "m"))) () (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberCont") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (ETuple (EVar "key") (EVar "v")) (EVar "acc"))) (EVar "budget")))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ':' after object key")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "parseMemberCont" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberStep")))))))
-(DFunDef false "parseMemberCont" ((PVar "arr") (PVar "d") (PVar "m") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "m") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar ","))) (EIf (EBinOp "==" (EVar "budget") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "m") (ELit (LInt 1))) (EVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMembers") (EVar "arr")) (EVar "d")) (EBinOp "+" (EVar "m") (ELit (LInt 1)))) (EVar "acc")) (EBinOp "-" (EVar "budget") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar "}"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "acc") (EBinOp "+" (EVar "m") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "parseAfterKey" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberRunStep"))))))))
+(DFunDef false "parseAfterKey" ((PVar "arr") (PVar "d") (PVar "k") (PVar "key") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ":"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "skipWs") (EVar "arr")) (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (DoExpr (EIf (EApp (EApp (EVar "opensBracket") (EVar "arr")) (EVar "v")) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EApp (EVar "Some") (EVar "key")) (EVar "v") (EVar "acc")))) (EMatch (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EVar "v")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "val") (PVar "m"))) () (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberCont") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (ETuple (EVar "key") (EVar "val")) (EVar "acc"))) (EVar "budget"))))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ':' after object key")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "parseMemberCont" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberRunStep")))))))
+(DFunDef false "parseMemberCont" ((PVar "arr") (PVar "d") (PVar "m") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "m") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar ","))) (EIf (EBinOp "==" (EVar "budget") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "m") (ELit (LInt 1))) (EVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberStart") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EBinOp "+" (EVar "m") (ELit (LInt 1))))) (EVar "acc")) (EBinOp "-" (EVar "budget") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar "}"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "None") (EBinOp "+" (EVar "m") (ELit (LInt 1))) (EVar "acc")))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "parseValue" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
 (DFunDef false "parseValue" ((PVar "arr") (PVar "d") (PVar "i")) (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))))
 (DTypeSig false "parseValueAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
@@ -1546,21 +1752,21 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DFunDef false "prettyInto" ((PVar "n") (PVar "level") (PCon "JObject" (PVar "pairs")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "prettyObject") (EVar "n")) (EVar "level")) (EVar "pairs")) (EVar "acc")))
 (DFunDef false "prettyInto" (PWild PWild (PVar "j") (PVar "acc")) (EApp (EApp (EVar "stringifyInto") (EVar "j")) (EVar "acc")))
 (DTypeSig false "prettyArray" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "prettyArray" ((PVar "n") (PVar "level") (PVar "arr") (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "[]")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyElemsGo") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "arr")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "[")) (EVar "acc"))) (EApp (EVar "itemChunk") (ELit LUnit)))) (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EApp (EVar "prettyElemsStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "arr"))) (EVar "first"))) (DoExpr (EBinOp "::" (ELit (LString "]")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EVar "pieces"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "prettyArray" ((PVar "n") (PVar "level") (PVar "arr") (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "[]")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EApp (EVar "prettyElemsStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "arr")) (ETuple (ELit (LInt 0)) (EBinOp "::" (ELit (LString "[")) (EVar "acc"))))) (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EApp (EVar "prettyElemsStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "arr"))) (EVar "first"))) (DoExpr (EBinOp "::" (ELit (LString "]")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EVar "pieces"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "prettyObject" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "prettyObject" ((PVar "n") (PVar "level") (PVar "pairs") (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "pairs")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "{}")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyMembersGo") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "pairs")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "{")) (EVar "acc"))) (EApp (EVar "itemChunk") (ELit LUnit)))) (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EApp (EVar "prettyMembersStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "pairs"))) (EVar "first"))) (DoExpr (EBinOp "::" (ELit (LString "}")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EVar "pieces"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "prettyElemsGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "PieceStep"))))))))
-(DFunDef false "prettyElemsGo" ((PVar "n") (PVar "level") (PVar "arr") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EVar "acc")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "elemHead") (EVar "n")) (EVar "level")) (EVar "i")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyElemsGo") (EVar "n")) (EVar "level")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "prettyObject" ((PVar "n") (PVar "level") (PVar "pairs") (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "pairs")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "{}")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EApp (EVar "prettyMembersStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "pairs")) (ETuple (ELit (LInt 0)) (EBinOp "::" (ELit (LString "{")) (EVar "acc"))))) (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EApp (EVar "prettyMembersStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "pairs"))) (EVar "first"))) (DoExpr (EBinOp "::" (ELit (LString "}")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EVar "pieces"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "prettyElemsStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))))
+(DFunDef false "prettyElemsStep" ((PVar "n") (PVar "level") (PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "prettyElemsRun") (EVar "n")) (EVar "level")) (EVar "arr")) (EVar "i")) (EVar "acc")) (arm (PTuple (PVar "j") (PVar "run")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EVar "run")) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "elemHead") (EVar "n")) (EVar "level")) (EVar "j")) (EVar "run")))))))))
+(DTypeSig false "prettyElemsRun" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "prettyElemsRun" ((PVar "n") (PVar "level") (PVar "arr") (PVar "i0") (PVar "a0")) (ELetGroup ((lgb "step" (clause ((PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EVar "go") (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "isNested") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EApp (EVar "WideDone") (ETuple (EVar "i") (EVar "acc"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "elemHead") (EVar "n")) (EVar "level")) (EVar "i")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "a0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
 (DTypeSig false "elemHead" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "elemHead" ((PVar "n") (PVar "level") (PVar "i") (PVar "acc")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc")))))
-(DTypeSig false "prettyElemsStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))))
-(DFunDef false "prettyElemsStep" ((PVar "n") (PVar "level") (PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyElemsGo") (EVar "n")) (EVar "level")) (EVar "arr")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
-(DTypeSig false "prettyMembersGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "PieceStep"))))))))
-(DFunDef false "prettyMembersGo" ((PVar "n") (PVar "level") (PVar "pairs") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "WideDone") (EVar "acc")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pairs"))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EApp (EApp (EApp (EVar "memberHead") (EVar "n")) (EVar "level")) (EApp (EVar "fst") (EVar "p"))) (EVar "i")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyMembersGo") (EVar "n")) (EVar "level")) (EVar "pairs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "prettyMembersStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))))
+(DFunDef false "prettyMembersStep" ((PVar "n") (PVar "level") (PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "prettyMembersRun") (EVar "n")) (EVar "level")) (EVar "pairs")) (EVar "i")) (EVar "acc")) (arm (PTuple (PVar "j") (PVar "run")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "WideDone") (EVar "run")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "pairs"))) (DoExpr (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EApp (EApp (EApp (EVar "memberHead") (EVar "n")) (EVar "level")) (EApp (EVar "fst") (EVar "p"))) (EVar "j")) (EVar "run")))))))))))
+(DTypeSig false "prettyMembersRun" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "prettyMembersRun" ((PVar "n") (PVar "level") (PVar "kvs") (PVar "i0") (PVar "a0")) (ELetGroup ((lgb "step" (clause ((PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EVar "go") (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "kvs"))) (EApp (EVar "isNested") (EApp (EVar "snd") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "kvs"))))) (EApp (EVar "WideDone") (ETuple (EVar "i") (EVar "acc"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "kvs"))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EApp (EApp (EApp (EVar "memberHead") (EVar "n")) (EVar "level")) (EApp (EVar "fst") (EVar "p"))) (EVar "i")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "a0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
 (DTypeSig false "memberHead" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "memberHead" ((PVar "n") (PVar "level") (PVar "key") (PVar "i") (PVar "acc")) (EBinOp "::" (ELit (LString ": ")) (EBinOp "::" (EApp (EVar "escapeString") (EVar "key")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc")))))))
-(DTypeSig false "prettyMembersStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))))
-(DFunDef false "prettyMembersStep" ((PVar "n") (PVar "level") (PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyMembersGo") (EVar "n")) (EVar "level")) (EVar "pairs")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
 (DTypeSig true "pretty" (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyCon "String"))))
 (DFunDef false "pretty" ((PVar "n") (PVar "j")) (EApp (EVar "stringConcat") (EApp (EVar "reverseWide") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EApp (EApp (EVar "max") (ELit (LInt 0))) (EVar "n"))) (ELit (LInt 0))) (EVar "j")) (EListLit)))))
 (DTypeSig false "lineEndUpTo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -1587,9 +1793,13 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "stringifyLinesGo" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "stringifyLinesGo" ((PVar "js") (PVar "acc") (PVar "k")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "js") (EVar "acc"))) (EIf (EVar "otherwise") (EMatch (EVar "js") (arm (PList) () (EApp (EVar "WideDone") (EVar "acc"))) (arm (PCons (PVar "j") (PVar "rest")) () (EApp (EApp (EApp (EVar "stringifyLinesGo") (EVar "rest")) (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EVar "stringify") (EVar "j")) (EVar "acc")))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "arrEqJson" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "arrEqJson" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "WideDone") (EVar "True")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EApp (EApp (EVar "eq") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EVar "False")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
+(DFunDef false "arrEqJson" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "level" (clause ((PVar "i")) (EMatch (EApp (EApp (EApp (EVar "arrEqRun") (EVar "a")) (EVar "b")) (EVar "i")) (arm (PCon "None") () (EApp (EVar "WideDone") (EVar "False"))) (arm (PCon "Some" (PVar "j")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "WideDone") (EVar "True")) (EIf (EApp (EApp (EVar "eq") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "a"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "b"))) (EApp (EVar "WideMore") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EApp (EVar "WideDone") (EVar "False"))))))))) (EApp (EApp (EVar "wideFinish") (EVar "level")) (EApp (EVar "level") (EVar "i0")))))
+(DTypeSig false "arrEqRun" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "arrEqRun" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "isNested") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a")))) (EApp (EVar "WideDone") (EApp (EVar "Some") (EVar "i"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EApp (EApp (EVar "eq") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EVar "None")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
 (DTypeSig false "objEqJson" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "objEqJson" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "WideDone") (EVar "True")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (DoLet false false (PVar "pb") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "pa")) (EApp (EVar "fst") (EVar "pb"))) (EApp (EApp (EVar "eq") (EApp (EVar "snd") (EVar "pa"))) (EApp (EVar "snd") (EVar "pb")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EVar "WideDone") (EVar "False"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
+(DFunDef false "objEqJson" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "level" (clause ((PVar "i")) (EMatch (EApp (EApp (EApp (EVar "objEqRun") (EVar "a")) (EVar "b")) (EVar "i")) (arm (PCon "None") () (EApp (EVar "WideDone") (EVar "False"))) (arm (PCon "Some" (PVar "j")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "WideDone") (EVar "True")) (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "a"))) (DoLet false false (PVar "pb") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "b"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "pa")) (EApp (EVar "fst") (EVar "pb"))) (EApp (EApp (EVar "eq") (EApp (EVar "snd") (EVar "pa"))) (EApp (EVar "snd") (EVar "pb")))) (EApp (EVar "WideMore") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EApp (EVar "WideDone") (EVar "False"))))))))))) (EApp (EApp (EVar "wideFinish") (EVar "level")) (EApp (EVar "level") (EVar "i0")))))
+(DTypeSig false "objEqRun" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "objEqRun" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "isNested") (EApp (EVar "snd") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))))) (EApp (EVar "WideDone") (EApp (EVar "Some") (EVar "i"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (DoLet false false (PVar "pb") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "pa")) (EApp (EVar "fst") (EVar "pb"))) (EApp (EApp (EVar "eq") (EApp (EVar "snd") (EVar "pa"))) (EApp (EVar "snd") (EVar "pb")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EVar "WideDone") (EVar "None"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
 (DImpl true "Eq" ((TyCon "Json")) () ((im "eq" ((PCon "JNull") (PCon "JNull")) (EVar "True")) (im "eq" ((PCon "JBool" (PVar "a")) (PCon "JBool" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b"))) (im "eq" ((PCon "JInt" (PVar "a")) (PCon "JInt" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b"))) (im "eq" ((PCon "JFloat" (PVar "a")) (PCon "JFloat" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b"))) (im "eq" ((PCon "JString" (PVar "a")) (PCon "JString" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b"))) (im "eq" ((PCon "JArray" (PVar "a")) (PCon "JArray" (PVar "b"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "a")) (EApp (EVar "arrayLength") (EVar "b"))) (EApp (EApp (EApp (EVar "arrEqJson") (EVar "a")) (EVar "b")) (ELit (LInt 0))))) (im "eq" ((PCon "JObject" (PVar "a")) (PCon "JObject" (PVar "b"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "a")) (EApp (EVar "arrayLength") (EVar "b"))) (EApp (EApp (EApp (EVar "objEqJson") (EVar "a")) (EVar "b")) (ELit (LInt 0))))) (im "eq" (PWild PWild) (EVar "False"))))
 (DImpl true "Debug" ((TyCon "Json")) () ((im "debug" ((PVar "j")) (EApp (EVar "stringify") (EVar "j")))))
 (DImpl true "Display" ((TyCon "Json")) () ((im "display" ((PVar "j")) (EApp (EVar "stringify") (EVar "j")))))
@@ -1625,6 +1835,10 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "itemChunk" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "itemChunk" ((PLit LUnit)) (ELit (LInt 32)))
 (DTypeAlias false "PieceStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeAlias false "RunStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
+(DData Private "ElemEnd" () ((variant "ElemClosed" (ConPos)) (variant "ElemOpens" (ConPos))) ())
+(DTypeAlias false "ElemRunStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "ElemEnd") (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json"))))))
+(DTypeAlias false "MemberRunStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))))
 (DTypeAlias false "StrStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Int")))))
 (DTypeAlias false "ElemStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Json")) (TyCon "Int")))))
 (DTypeAlias false "MemberStep" () (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyCon "Int")))))
@@ -1671,16 +1885,32 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DFunDef false "stringifyInto" ((PCon "JInt" (PVar "n")) (PVar "acc")) (EBinOp "::" (EApp (EVar "intToString") (EVar "n")) (EVar "acc")))
 (DFunDef false "stringifyInto" ((PCon "JFloat" (PVar "f")) (PVar "acc")) (EBinOp "::" (EApp (EVar "renderFloat") (EVar "f")) (EVar "acc")))
 (DFunDef false "stringifyInto" ((PCon "JString" (PVar "s")) (PVar "acc")) (EBinOp "::" (EApp (EVar "escapeString") (EVar "s")) (EVar "acc")))
-(DFunDef false "stringifyInto" ((PCon "JArray" (PVar "arr")) (PVar "acc")) (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EVar "arrayPiecesStep") (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "arrayPiecesInto") (EVar "arr")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "[")) (EVar "acc"))) (EApp (EVar "itemChunk") (ELit LUnit))))) (DoExpr (EBinOp "::" (ELit (LString "]")) (EVar "pieces")))))
-(DFunDef false "stringifyInto" ((PCon "JObject" (PVar "pairs")) (PVar "acc")) (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EVar "objectPiecesStep") (EVar "pairs"))) (EApp (EApp (EApp (EApp (EVar "objectPiecesInto") (EVar "pairs")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "{")) (EVar "acc"))) (EApp (EVar "itemChunk") (ELit LUnit))))) (DoExpr (EBinOp "::" (ELit (LString "}")) (EVar "pieces")))))
-(DTypeSig false "arrayPiecesInto" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "PieceStep"))))))
-(DFunDef false "arrayPiecesInto" ((PVar "arr") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EVar "acc")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "sep") (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "arrayPiecesInto") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EVar "stringifyInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EVar "sep"))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "arrayPiecesStep" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))
-(DFunDef false "arrayPiecesStep" ((PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EVar "arrayPiecesInto") (EVar "arr")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
-(DTypeSig false "objectPiecesInto" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "PieceStep"))))))
-(DFunDef false "objectPiecesInto" ((PVar "pairs") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "WideDone") (EVar "acc")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pairs"))) (DoLet false false (PVar "sep") (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc")))) (DoLet false false (PVar "keyed") (EBinOp "::" (ELit (LString ":")) (EBinOp "::" (EApp (EVar "escapeString") (EApp (EVar "fst") (EVar "p"))) (EVar "sep")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "objectPiecesInto") (EVar "pairs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EVar "stringifyInto") (EApp (EVar "snd") (EVar "p"))) (EVar "keyed"))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "objectPiecesStep" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))
-(DFunDef false "objectPiecesStep" ((PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EVar "objectPiecesInto") (EVar "pairs")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DFunDef false "stringifyInto" ((PCon "JArray" (PVar "arr")) (PVar "acc")) (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EVar "arrayLevelStep") (EVar "arr"))) (EApp (EApp (EVar "arrayLevelStep") (EVar "arr")) (ETuple (ELit (LInt 0)) (EBinOp "::" (ELit (LString "[")) (EVar "acc")))))) (DoExpr (EBinOp "::" (ELit (LString "]")) (EVar "pieces")))))
+(DFunDef false "stringifyInto" ((PCon "JObject" (PVar "pairs")) (PVar "acc")) (EBlock (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EVar "objectLevelStep") (EVar "pairs"))) (EApp (EApp (EVar "objectLevelStep") (EVar "pairs")) (ETuple (ELit (LInt 0)) (EBinOp "::" (ELit (LString "{")) (EVar "acc")))))) (DoExpr (EBinOp "::" (ELit (LString "}")) (EVar "pieces")))))
+(DTypeSig false "isNested" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "isNested" ((PCon "JArray" (PVar "arr"))) (EBinOp ">" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 0))))
+(DFunDef false "isNested" ((PCon "JObject" (PVar "pairs"))) (EBinOp ">" (EApp (EVar "arrayLength") (EVar "pairs")) (ELit (LInt 0))))
+(DFunDef false "isNested" (PWild) (EVar "False"))
+(DTypeSig false "commaBefore" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "commaBefore" ((PVar "i") (PVar "acc")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc"))))
+(DTypeSig false "arrayLevelStep" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))
+(DFunDef false "arrayLevelStep" ((PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EVar "arrayRun") (EVar "arr")) (EVar "i")) (EVar "acc")) (arm (PTuple (PVar "j") (PVar "run")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EVar "run")) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EApp (EApp (EVar "stringifyInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr"))) (EApp (EApp (EVar "commaBefore") (EVar "j")) (EVar "run")))))))))
+(DTypeSig false "arrayRun" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "arrayRun" ((PVar "arr") (PVar "i") (PVar "acc")) (EApp (EApp (EVar "wideFinish") (EApp (EVar "arrayRunStep") (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "arrayRunGo") (EVar "arr")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit)))))
+(DTypeSig false "arrayRunStep" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "RunStep"))))
+(DFunDef false "arrayRunStep" ((PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EVar "arrayRunGo") (EVar "arr")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DTypeSig false "arrayRunGo" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "RunStep"))))))
+(DFunDef false "arrayRunGo" ((PVar "arr") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "isNested") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EApp (EVar "WideDone") (ETuple (EVar "i") (EVar "acc"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "arrayRunGo") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EVar "stringifyInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EApp (EVar "commaBefore") (EVar "i")) (EVar "acc")))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "objectLevelStep" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))
+(DFunDef false "objectLevelStep" ((PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EVar "objectRun") (EVar "pairs")) (EVar "i")) (EVar "acc")) (arm (PTuple (PVar "j") (PVar "run")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "WideDone") (EVar "run")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "pairs"))) (DoExpr (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EApp (EApp (EVar "stringifyInto") (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EVar "memberKey") (EApp (EVar "fst") (EVar "p"))) (EApp (EApp (EVar "commaBefore") (EVar "j")) (EVar "run"))))))))))))
+(DTypeSig false "objectRun" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "objectRun" ((PVar "pairs") (PVar "i") (PVar "acc")) (EApp (EApp (EVar "wideFinish") (EApp (EVar "objectRunStep") (EVar "pairs"))) (EApp (EApp (EApp (EApp (EVar "objectRunGo") (EVar "pairs")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit)))))
+(DTypeSig false "objectRunStep" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "RunStep"))))
+(DFunDef false "objectRunStep" ((PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EVar "objectRunGo") (EVar "pairs")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DTypeSig false "objectRunGo" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "RunStep"))))))
+(DFunDef false "objectRunGo" ((PVar "pairs") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "isNested") (EApp (EVar "snd") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pairs"))))) (EApp (EVar "WideDone") (ETuple (EVar "i") (EVar "acc"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pairs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "objectRunGo") (EVar "pairs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EVar "stringifyInto") (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EVar "memberKey") (EApp (EVar "fst") (EVar "p"))) (EApp (EApp (EVar "commaBefore") (EVar "i")) (EVar "acc"))))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "memberKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "memberKey" ((PVar "key") (PVar "acc")) (EBinOp "::" (ELit (LString ":")) (EBinOp "::" (EApp (EVar "escapeString") (EVar "key")) (EVar "acc"))))
 (DTypeSig true "stringify" (TyFun (TyCon "Json") (TyCon "String")))
 (DFunDef false "stringify" ((PVar "j")) (EApp (EVar "stringConcat") (EApp (EVar "reverseWide") (EApp (EApp (EVar "stringifyInto") (EVar "j")) (EListLit)))))
 (DTypeSig false "maxNesting" (TyCon "Int"))
@@ -1770,27 +2000,39 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "parseArray" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
 (DFunDef false "parseArray" ((PVar "arr") (PVar "d") (PVar "i")) (EApp (EApp (EApp (EVar "parseArrayAt") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))))
 (DTypeSig false "parseArrayAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
-(DFunDef false "parseArrayAt" ((PVar "arr") (PVar "d") (PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "]")))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EListLit))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseElemsStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseElems") (EVar "arr")) (EVar "d")) (EVar "j")) (EListLit)) (EApp (EVar "itemChunk") (ELit LUnit))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "xs") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "xs")))) (EVar "k"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "parseElems" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "ElemStep")))))))
-(DFunDef false "parseElems" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc") (PVar "k")) (EMatch (EApp (EApp (EApp (EVar "parseValue") (EVar "arr")) (EVar "d")) (EVar "i")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "j"))) () (EApp (EApp (EApp (EApp (EApp (EVar "parseElemsCont") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "j"))) (EBinOp "::" (EVar "v") (EVar "acc"))) (EVar "k")))))
+(DFunDef false "parseArrayAt" ((PVar "arr") (PVar "d") (PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "]")))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EListLit))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseElemsStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EVar "parseElemsStep") (EVar "arr")) (EVar "d")) (ETuple (EVar "j") (EListLit))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "xs") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "xs")))) (EVar "k"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "parseElemsStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json"))) (TyCon "ElemStep")))))
-(DFunDef false "parseElemsStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseElems") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
-(DTypeSig false "parseElemsCont" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "ElemStep")))))))
-(DFunDef false "parseElemsCont" ((PVar "arr") (PVar "d") (PVar "k") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated array")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ","))) (EIf (EBinOp "==" (EVar "budget") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseElems") (EVar "arr")) (EVar "d")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "acc")) (EBinOp "-" (EVar "budget") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar "]"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "acc") (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "parseElemsStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "parseElemsRun") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PCon "ElemClosed") (PVar "k") (PVar "run"))) () (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "run") (EVar "k"))))) (arm (PCon "Ok" (PTuple (PCon "ElemOpens") (PVar "j") (PVar "run"))) () (EMatch (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EVar "j")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "m"))) () (EApp (EApp (EApp (EVar "parseElemsAfter") (EVar "arr")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (EVar "v") (EVar "run"))))))))
+(DTypeSig false "parseElemsAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "ElemStep")))))
+(DFunDef false "parseElemsAfter" ((PVar "arr") (PVar "k") (PVar "acc")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated array")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ","))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "acc"))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar "]"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "acc") (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "parseElemsRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "ElemEnd") (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json")))))))))
+(DFunDef false "parseElemsRun" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc")) (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseRunStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseRunGo") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit)))))
+(DTypeSig false "parseRunStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Json"))) (TyCon "ElemRunStep")))))
+(DFunDef false "parseRunStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseRunGo") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DTypeSig false "opensBracket" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "opensBracket" ((PVar "arr") (PVar "j")) (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "||" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "["))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "{"))))))
+(DTypeSig false "parseRunGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "ElemRunStep")))))))
+(DFunDef false "parseRunGo" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc") (PVar "k")) (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))) (DoExpr (EIf (EApp (EApp (EVar "opensBracket") (EVar "arr")) (EVar "j")) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "ElemOpens") (EVar "j") (EVar "acc")))) (EMatch (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EVar "j")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "m"))) () (EApp (EApp (EApp (EApp (EApp (EVar "parseRunCont") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (EVar "v") (EVar "acc"))) (EVar "k"))))))))
+(DTypeSig false "parseRunCont" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "ElemRunStep")))))))
+(DFunDef false "parseRunCont" ((PVar "arr") (PVar "d") (PVar "k") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated array")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ","))) (EIf (EBinOp "==" (EVar "budget") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseRunGo") (EVar "arr")) (EVar "d")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "acc")) (EBinOp "-" (EVar "budget") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar "]"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "ElemClosed") (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "acc")))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or ']' in array")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "parseObject" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
 (DFunDef false "parseObject" ((PVar "arr") (PVar "d") (PVar "i")) (EApp (EApp (EApp (EVar "parseObjectAt") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))))
 (DTypeSig false "parseObjectAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
-(DFunDef false "parseObjectAt" ((PVar "arr") (PVar "d") (PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "}")))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EListLit))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseMembersStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMembers") (EVar "arr")) (EVar "d")) (EVar "j")) (EListLit)) (EApp (EVar "itemChunk") (ELit LUnit))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "ms") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "ms")))) (EVar "k"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "parseMembers" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberStep")))))))
-(DFunDef false "parseMembers" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc") (PVar "k")) (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberStart") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))) (EVar "acc")) (EVar "k")))
+(DFunDef false "parseObjectAt" ((PVar "arr") (PVar "d") (PVar "j")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "}")))) (EApp (EVar "Ok") (ETuple (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EListLit))) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseMembersStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EVar "parseMembersStep") (EVar "arr")) (EVar "d")) (ETuple (EVar "j") (EListLit))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "ms") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "ms")))) (EVar "k"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "parseMembersStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))) (TyCon "MemberStep")))))
-(DFunDef false "parseMembersStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMembers") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
-(DTypeSig false "parseMemberStart" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberStep")))))))
+(DFunDef false "parseMembersStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "parseMembersRun") (EVar "arr")) (EVar "d")) (EVar "i")) (EVar "acc")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PCon "None") (PVar "k") (PVar "run"))) () (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "run") (EVar "k"))))) (arm (PCon "Ok" (PTuple (PCon "Some" (PVar "key")) (PVar "j") (PVar "run"))) () (EMatch (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EVar "j")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "m"))) () (EApp (EApp (EApp (EVar "parseMembersAfter") (EVar "arr")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (ETuple (EVar "key") (EVar "v")) (EVar "run"))))))))
+(DTypeSig false "parseMembersAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyCon "MemberStep")))))
+(DFunDef false "parseMembersAfter" ((PVar "arr") (PVar "m") (PVar "acc")) (EIf (EBinOp ">=" (EVar "m") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar ","))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "m") (ELit (LInt 1))) (EVar "acc"))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar "}"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "acc") (EBinOp "+" (EVar "m") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "parseMembersRun" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))))))
+(DFunDef false "parseMembersRun" ((PVar "arr") (PVar "d") (PVar "i") (PVar "acc")) (EApp (EApp (EVar "wideFinish") (EApp (EApp (EVar "parseMemberRunStep") (EVar "arr")) (EVar "d"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberStart") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit)))))
+(DTypeSig false "parseMemberRunStep" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))) (TyCon "MemberRunStep")))))
+(DFunDef false "parseMemberRunStep" ((PVar "arr") (PVar "d") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberStart") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
+(DTypeSig false "parseMemberStart" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberRunStep")))))))
 (DFunDef false "parseMemberStart" ((PVar "arr") (PVar "d") (PVar "j") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr")) (ELit (LChar "\""))) (EMatch (EApp (EApp (EVar "parseStr") (EVar "arr")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "key") (PVar "k"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseAfterKey") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "k"))) (EVar "key")) (EVar "acc")) (EVar "budget")))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected string key in object")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "parseAfterKey" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberStep"))))))))
-(DFunDef false "parseAfterKey" ((PVar "arr") (PVar "d") (PVar "k") (PVar "key") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ":"))) (EMatch (EApp (EApp (EApp (EVar "parseValue") (EVar "arr")) (EVar "d")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "v") (PVar "m"))) () (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberCont") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (ETuple (EVar "key") (EVar "v")) (EVar "acc"))) (EVar "budget")))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ':' after object key")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "parseMemberCont" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberStep")))))))
-(DFunDef false "parseMemberCont" ((PVar "arr") (PVar "d") (PVar "m") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "m") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar ","))) (EIf (EBinOp "==" (EVar "budget") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "m") (ELit (LInt 1))) (EVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMembers") (EVar "arr")) (EVar "d")) (EBinOp "+" (EVar "m") (ELit (LInt 1)))) (EVar "acc")) (EBinOp "-" (EVar "budget") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar "}"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "acc") (EBinOp "+" (EVar "m") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "parseAfterKey" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberRunStep"))))))))
+(DFunDef false "parseAfterKey" ((PVar "arr") (PVar "d") (PVar "k") (PVar "key") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "arr")) (ELit (LChar ":"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "skipWs") (EVar "arr")) (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (DoExpr (EIf (EApp (EApp (EVar "opensBracket") (EVar "arr")) (EVar "v")) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EApp (EVar "Some") (EVar "key")) (EVar "v") (EVar "acc")))) (EMatch (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EVar "v")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "WideDone") (EApp (EVar "Err") (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "val") (PVar "m"))) () (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberCont") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "m"))) (EBinOp "::" (ETuple (EVar "key") (EVar "val")) (EVar "acc"))) (EVar "budget"))))))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ':' after object key")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "parseMemberCont" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "MemberRunStep")))))))
+(DFunDef false "parseMemberCont" ((PVar "arr") (PVar "d") (PVar "m") (PVar "acc") (PVar "budget")) (EIf (EBinOp ">=" (EVar "m") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar ","))) (EIf (EBinOp "==" (EVar "budget") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "m") (ELit (LInt 1))) (EVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseMemberStart") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EBinOp "+" (EVar "m") (ELit (LInt 1))))) (EVar "acc")) (EBinOp "-" (EVar "budget") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "m")) (EVar "arr")) (ELit (LChar "}"))) (EApp (EVar "WideDone") (EApp (EVar "Ok") (ETuple (EVar "None") (EBinOp "+" (EVar "m") (ELit (LInt 1))) (EVar "acc")))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "parseValue" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
 (DFunDef false "parseValue" ((PVar "arr") (PVar "d") (PVar "i")) (EApp (EApp (EApp (EVar "parseValueAt") (EVar "arr")) (EVar "d")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EVar "i"))))
 (DTypeSig false "parseValueAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
@@ -1868,21 +2110,21 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DFunDef false "prettyInto" ((PVar "n") (PVar "level") (PCon "JObject" (PVar "pairs")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "prettyObject") (EVar "n")) (EVar "level")) (EVar "pairs")) (EVar "acc")))
 (DFunDef false "prettyInto" (PWild PWild (PVar "j") (PVar "acc")) (EApp (EApp (EVar "stringifyInto") (EVar "j")) (EVar "acc")))
 (DTypeSig false "prettyArray" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "prettyArray" ((PVar "n") (PVar "level") (PVar "arr") (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "[]")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyElemsGo") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "arr")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "[")) (EVar "acc"))) (EApp (EVar "itemChunk") (ELit LUnit)))) (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EApp (EVar "prettyElemsStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "arr"))) (EVar "first"))) (DoExpr (EBinOp "::" (ELit (LString "]")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EVar "pieces"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "prettyArray" ((PVar "n") (PVar "level") (PVar "arr") (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "[]")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EApp (EVar "prettyElemsStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "arr")) (ETuple (ELit (LInt 0)) (EBinOp "::" (ELit (LString "[")) (EVar "acc"))))) (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EApp (EVar "prettyElemsStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "arr"))) (EVar "first"))) (DoExpr (EBinOp "::" (ELit (LString "]")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EVar "pieces"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "prettyObject" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "prettyObject" ((PVar "n") (PVar "level") (PVar "pairs") (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "pairs")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "{}")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyMembersGo") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "pairs")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "{")) (EVar "acc"))) (EApp (EVar "itemChunk") (ELit LUnit)))) (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EApp (EVar "prettyMembersStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "pairs"))) (EVar "first"))) (DoExpr (EBinOp "::" (ELit (LString "}")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EVar "pieces"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "prettyElemsGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "PieceStep"))))))))
-(DFunDef false "prettyElemsGo" ((PVar "n") (PVar "level") (PVar "arr") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EVar "acc")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "elemHead") (EVar "n")) (EVar "level")) (EVar "i")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyElemsGo") (EVar "n")) (EVar "level")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "prettyObject" ((PVar "n") (PVar "level") (PVar "pairs") (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "pairs")) (ELit (LInt 0))) (EBinOp "::" (ELit (LString "{}")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EApp (EVar "prettyMembersStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "pairs")) (ETuple (ELit (LInt 0)) (EBinOp "::" (ELit (LString "{")) (EVar "acc"))))) (DoLet false false (PVar "pieces") (EApp (EApp (EVar "wideFinish") (EApp (EApp (EApp (EVar "prettyMembersStep") (EVar "n")) (EBinOp "+" (EVar "level") (ELit (LInt 1)))) (EVar "pairs"))) (EVar "first"))) (DoExpr (EBinOp "::" (ELit (LString "}")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EVar "pieces"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "prettyElemsStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))))
+(DFunDef false "prettyElemsStep" ((PVar "n") (PVar "level") (PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "prettyElemsRun") (EVar "n")) (EVar "level")) (EVar "arr")) (EVar "i")) (EVar "acc")) (arm (PTuple (PVar "j") (PVar "run")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EVar "run")) (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "elemHead") (EVar "n")) (EVar "level")) (EVar "j")) (EVar "run")))))))))
+(DTypeSig false "prettyElemsRun" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "prettyElemsRun" ((PVar "n") (PVar "level") (PVar "arr") (PVar "i0") (PVar "a0")) (ELetGroup ((lgb "step" (clause ((PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EVar "go") (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "isNested") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")))) (EApp (EVar "WideDone") (ETuple (EVar "i") (EVar "acc"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EApp (EApp (EApp (EVar "elemHead") (EVar "n")) (EVar "level")) (EVar "i")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "a0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
 (DTypeSig false "elemHead" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "elemHead" ((PVar "n") (PVar "level") (PVar "i") (PVar "acc")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc")))))
-(DTypeSig false "prettyElemsStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))))
-(DFunDef false "prettyElemsStep" ((PVar "n") (PVar "level") (PVar "arr") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyElemsGo") (EVar "n")) (EVar "level")) (EVar "arr")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
-(DTypeSig false "prettyMembersGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "PieceStep"))))))))
-(DFunDef false "prettyMembersGo" ((PVar "n") (PVar "level") (PVar "pairs") (PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "WideDone") (EVar "acc")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "pairs"))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EApp (EApp (EApp (EVar "memberHead") (EVar "n")) (EVar "level")) (EApp (EVar "fst") (EVar "p"))) (EVar "i")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyMembersGo") (EVar "n")) (EVar "level")) (EVar "pairs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "prettyMembersStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))))
+(DFunDef false "prettyMembersStep" ((PVar "n") (PVar "level") (PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "prettyMembersRun") (EVar "n")) (EVar "level")) (EVar "pairs")) (EVar "i")) (EVar "acc")) (arm (PTuple (PVar "j") (PVar "run")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "pairs"))) (EApp (EVar "WideDone") (EVar "run")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "pairs"))) (DoExpr (EApp (EVar "WideMore") (ETuple (EBinOp "+" (EVar "j") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EApp (EApp (EApp (EVar "memberHead") (EVar "n")) (EVar "level")) (EApp (EVar "fst") (EVar "p"))) (EVar "j")) (EVar "run")))))))))))
+(DTypeSig false "prettyMembersRun" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
+(DFunDef false "prettyMembersRun" ((PVar "n") (PVar "level") (PVar "kvs") (PVar "i0") (PVar "a0")) (ELetGroup ((lgb "step" (clause ((PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EVar "go") (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "kvs"))) (EApp (EVar "isNested") (EApp (EVar "snd") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "kvs"))))) (EApp (EVar "WideDone") (ETuple (EVar "i") (EVar "acc"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "i") (EVar "acc"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "kvs"))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EVar "n")) (EVar "level")) (EApp (EVar "snd") (EVar "p"))) (EApp (EApp (EApp (EApp (EApp (EVar "memberHead") (EVar "n")) (EVar "level")) (EApp (EVar "fst") (EVar "p"))) (EVar "i")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "next")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "a0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
 (DTypeSig false "memberHead" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "memberHead" ((PVar "n") (PVar "level") (PVar "key") (PVar "i") (PVar "acc")) (EBinOp "::" (ELit (LString ": ")) (EBinOp "::" (EApp (EVar "escapeString") (EVar "key")) (EBinOp "::" (EApp (EApp (EVar "newlineAt") (EVar "n")) (EVar "level")) (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (EVar "acc") (EBinOp "::" (ELit (LString ",")) (EVar "acc")))))))
-(DTypeSig false "prettyMembersStep" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "PieceStep"))))))
-(DFunDef false "prettyMembersStep" ((PVar "n") (PVar "level") (PVar "pairs") (PTuple (PVar "i") (PVar "acc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prettyMembersGo") (EVar "n")) (EVar "level")) (EVar "pairs")) (EVar "i")) (EVar "acc")) (EApp (EVar "itemChunk") (ELit LUnit))))
 (DTypeSig true "pretty" (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyCon "String"))))
 (DFunDef false "pretty" ((PVar "n") (PVar "j")) (EApp (EVar "stringConcat") (EApp (EVar "reverseWide") (EApp (EApp (EApp (EApp (EVar "prettyInto") (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EVar "n"))) (ELit (LInt 0))) (EVar "j")) (EListLit)))))
 (DTypeSig false "lineEndUpTo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -1909,9 +2151,13 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "stringifyLinesGo" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "WideStep") (TyTuple (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "stringifyLinesGo" ((PVar "js") (PVar "acc") (PVar "k")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (ETuple (EVar "js") (EVar "acc"))) (EIf (EVar "otherwise") (EMatch (EVar "js") (arm (PList) () (EApp (EVar "WideDone") (EVar "acc"))) (arm (PCons (PVar "j") (PVar "rest")) () (EApp (EApp (EApp (EVar "stringifyLinesGo") (EVar "rest")) (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EVar "stringify") (EVar "j")) (EVar "acc")))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "arrEqJson" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "arrEqJson" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "WideDone") (EVar "True")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EVar "False")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
+(DFunDef false "arrEqJson" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "level" (clause ((PVar "i")) (EMatch (EApp (EApp (EApp (EVar "arrEqRun") (EVar "a")) (EVar "b")) (EVar "i")) (arm (PCon "None") () (EApp (EVar "WideDone") (EVar "False"))) (arm (PCon "Some" (PVar "j")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "WideDone") (EVar "True")) (EIf (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "a"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "b"))) (EApp (EVar "WideMore") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EApp (EVar "WideDone") (EVar "False"))))))))) (EApp (EApp (EVar "wideFinish") (EVar "level")) (EApp (EVar "level") (EVar "i0")))))
+(DTypeSig false "arrEqRun" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "arrEqRun" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "isNested") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a")))) (EApp (EVar "WideDone") (EApp (EVar "Some") (EVar "i"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EVar "None")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
 (DTypeSig false "objEqJson" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "objEqJson" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "WideDone") (EVar "True")) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (DoLet false false (PVar "pb") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "pa")) (EApp (EVar "fst") (EVar "pb"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "snd") (EVar "pa"))) (EApp (EVar "snd") (EVar "pb")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EVar "WideDone") (EVar "False"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
+(DFunDef false "objEqJson" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "level" (clause ((PVar "i")) (EMatch (EApp (EApp (EApp (EVar "objEqRun") (EVar "a")) (EVar "b")) (EVar "i")) (arm (PCon "None") () (EApp (EVar "WideDone") (EVar "False"))) (arm (PCon "Some" (PVar "j")) () (EIf (EBinOp ">=" (EVar "j") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "WideDone") (EVar "True")) (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "a"))) (DoLet false false (PVar "pb") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "b"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "pa")) (EApp (EVar "fst") (EVar "pb"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "snd") (EVar "pa"))) (EApp (EVar "snd") (EVar "pb")))) (EApp (EVar "WideMore") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EApp (EVar "WideDone") (EVar "False"))))))))))) (EApp (EApp (EVar "wideFinish") (EVar "level")) (EApp (EVar "level") (EVar "i0")))))
+(DTypeSig false "objEqRun" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
+(DFunDef false "objEqRun" ((PVar "a") (PVar "b") (PVar "i0")) (ELetGroup ((lgb "step" (clause ((PVar "i")) (EApp (EApp (EVar "go") (EVar "i")) (EApp (EVar "itemChunk") (ELit LUnit))))) (lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "a"))) (EApp (EVar "isNested") (EApp (EVar "snd") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))))) (EApp (EVar "WideDone") (EApp (EVar "Some") (EVar "i"))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EApp (EVar "WideMore") (EVar "i")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (DoLet false false (PVar "pb") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "pa")) (EApp (EVar "fst") (EVar "pb"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "snd") (EVar "pa"))) (EApp (EVar "snd") (EVar "pb")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EVar "WideDone") (EVar "None"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "wideFinish") (EVar "step")) (EApp (EApp (EVar "go") (EVar "i0")) (EApp (EVar "itemChunk") (ELit LUnit))))))
 (DImpl true "Eq" ((TyCon "Json")) () ((im "eq" ((PCon "JNull") (PCon "JNull")) (EVar "True")) (im "eq" ((PCon "JBool" (PVar "a")) (PCon "JBool" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b"))) (im "eq" ((PCon "JInt" (PVar "a")) (PCon "JInt" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b"))) (im "eq" ((PCon "JFloat" (PVar "a")) (PCon "JFloat" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b"))) (im "eq" ((PCon "JString" (PVar "a")) (PCon "JString" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b"))) (im "eq" ((PCon "JArray" (PVar "a")) (PCon "JArray" (PVar "b"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "a")) (EApp (EVar "arrayLength") (EVar "b"))) (EApp (EApp (EApp (EVar "arrEqJson") (EVar "a")) (EVar "b")) (ELit (LInt 0))))) (im "eq" ((PCon "JObject" (PVar "a")) (PCon "JObject" (PVar "b"))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "arrayLength") (EVar "a")) (EApp (EVar "arrayLength") (EVar "b"))) (EApp (EApp (EApp (EVar "objEqJson") (EVar "a")) (EVar "b")) (ELit (LInt 0))))) (im "eq" (PWild PWild) (EVar "False"))))
 (DImpl true "Debug" ((TyCon "Json")) () ((im "debug" ((PVar "j")) (EApp (EVar "stringify") (EVar "j")))))
 (DImpl true "Display" ((TyCon "Json")) () ((im "display" ((PVar "j")) (EApp (EVar "stringify") (EVar "j")))))
