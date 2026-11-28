@@ -3,7 +3,7 @@
   "source_pins": {
     "runtime/medaka_rt.c": "1d3131f667b643c838f569c003d44a417108e07ed9e9a889a12b334505f8119e",
     "runtime/medaka_process.c": "7c044e800468f6aa8d166503162c1722dbf9120c1642b67f3e600c52dbca7b24",
-    "stdlib/core.mdk": "31c3e191dff3dd42b4195ca43b262c4eb562910f7e885e20f0229a24cb8feb0b",
+    "stdlib/core.mdk": "ef8edae283df0b6bc2cbaabde040875cfdcd963f476dc7a3ae9c4d4f7aa82ee3",
     "compiler/medaka.toml": "71e3b0f835a66dbbbd249d91241c006a978d0e5f0f9b760b4eff9f98cf31a5e1",
     "runtime/medaka_runtime.h": "a51118779f22019537c90f91d6c6922f921b5de583f0d288bf7a9c54a34ab415",
     "runtime/medaka_process.h": "c22ade34cf30e6f707cf2307eb1c060214db2d9bad5bdbaefd3216873f755834",
@@ -107,5 +107,5 @@
     },
     "inventory_sha256": "14a08ebe431d36bc044b31fda40edbba5eeb35a89e46f64f63e2e0b0d3a39b8a"
   },
-  "record_sha256": "bcccfec4173a16d952abf19cec65c3ad599c3552fca431b93b856036edae4088"
+  "record_sha256": "59a42ca63589fd617b2dd7070368d2fd8bb35dc21fa317e6663e6dc92af93a2a"
 }
