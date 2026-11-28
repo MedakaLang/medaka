@@ -66,6 +66,50 @@ test "file externs open an Err with the errno token of the failure" = withScratc
 test "mkdirAll of a directory that exists is Ok" =
   withScratchDir (dir => expectEqual (Ok ()) (mkdirAll dir))
 
+-- `file.txt`, a regular file; `adir`, a directory; and links `dangling`,
+-- `tofile` and `todir`.
+buildMkdirFixtures : String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+buildMkdirFixtures root = do
+  () <- writeFile (joinPath root "file.txt") "x"
+  () <- mkdirAll (joinPath root "adir")
+  _ <- runVerb "ln" ["-s", "nowhere", joinPath root "dangling"]
+  _ <- runVerb "ln" ["-s", joinPath root "file.txt", joinPath root "tofile"]
+  _ <- runVerb "ln" ["-s", joinPath root "adir", joinPath root "todir"]
+  Ok ()
+
+withMkdirFixtures : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withMkdirFixtures check = withScratchDir (dir => match buildMkdirFixtures dir
+  Err e => fail "could not build the fixtures: \{e}"
+  Ok _ => check dir)
+
+test "mkdirAll of a regular file is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (codeOf (mkdirAll (joinPath dir "file.txt"))))
+
+test "mkdirAll of a dangling link is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (codeOf (mkdirAll (joinPath dir "dangling"))))
+
+test "mkdirAll of a link to a file is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (codeOf (mkdirAll (joinPath dir "tofile"))))
+
+test "mkdirAll of a link to a directory is Ok" = withMkdirFixtures (dir =>
+  expectEqual (Ok ()) (mkdirAll (joinPath dir "todir")))
+
+test "mkdirAll of an existing directory named with a trailing slash is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAll (joinPath dir "adir/")))
+
+test "mkdirAll of a new nested path is Ok and creates it" = withMkdirFixtures
+  (dir =>
+    let nested = joinPath dir "n1/n2/n3"
+    expectEqual (Ok (), Ok True) (mkdirAll nested, isDir nested))
+
+test "mkdirAll of a path below a regular file is an ENOTDIR Err" = withMkdirFixtures
+  (dir =>
+    expectEqual
+      (Err "ENOTDIR: Not a directory")
+      (mkdirAll (joinPath dir "file.txt/sub")))
+
 -- A nested tree: two directories under the root, one of them holding a
 -- directory of its own, several files in each.
 buildTree : String -> <FileRead, FileWrite> Result String Unit

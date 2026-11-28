@@ -5,7 +5,7 @@ import tools.run_finish.{finishRun, RunOptions(..)}
 import tools.vm_run.{RunProgram(..)}
 import support.diag_codes.{DiagCode(..), codeText}
 import driver.main_autoprint.{executedMainInputs}
-import fs.{errCode}
+import fs.{errCode, isDir}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), InvocationProtocol(..)
 }
@@ -3452,11 +3452,11 @@ runDocLibraryTargets outDir targets =
     Err msg => dieMsg msg
     Ok v => v
 
--- `EEXIST` means the directory is already there, which is not a failure here.
-ensureOutDir : String -> <FileWrite> Result String Unit
-ensureOutDir dir = match makeDir dir
+-- `EEXIST` is success only when the path is a directory, links followed; the host's text stands otherwise.
+ensureOutDir : String -> <FileRead, FileWrite> Result String Unit
+ensureOutDir d = match makeDir d
   Ok _ => Ok ()
-  Err e => if errCode e == "EEXIST" then Ok () else Err e
+  Err e => if errCode e == "EEXIST" && isDir d == Ok True then Ok () else Err e
 
 -- Read + doc every kept target, short-circuiting on the first read failure.
 collectModuleDocs : String ->
