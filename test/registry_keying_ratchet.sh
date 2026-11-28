@@ -672,23 +672,25 @@ echo "  ok: all 4 frame operations appear in exactly 2 places total (no phantom 
 # driver evaluates, so a named-field constructor has ONE value shape per driver:
 # `recordCreateValue` (eval.mdk) builds the positional `VCon` in declaration
 # order for a constructor the table holds, whether the program wrote a record
-# literal or a positional application (MedakaLang/medaka#3479 (run crashes on
-# derived Eq over a record type)); `VRecord` remains only for a constructor the
-# table does not hold. Field access, record update, variant update, record
+# literal or a positional application; `VRecord` remains only for a constructor
+# the table does not hold. Field access, record update, variant update, record
 # patterns and the renderer read a `VCon` through the same table.
 #
 # ctorFieldOrdersRef IS A BARE-`String`-KEYED, GRAPH-GLOBAL POSITIONAL-LAYOUT
 # TABLE (an assoc List, ctor name -> field-order List), so it is a member of the
 # #1070 class on EVERY driver, the tree walk included: field access there
 # resolves a name to a SLOT through this table, not by name at run time. Both
-# families seed it from decls after `mangleCtorCollisions` has renamed colliding
-# constructors (the same list ctorToTypeRef is built from), which is what keeps
-# the keys distinct per unit. Probed when the tree walk started seeding (two
-# modules each declaring `data Rec` with different field names and orders, one
-# importing the other, built positionally and by literal, read, updated and
-# rendered): run, the VM and the built binary agree. That is NOT FOUND, not
-# SAFE; nobody should cite it as a proof of absence. IMPL SELECTION over a
-# collided record name is a separate question this table does not answer.
+# families seed it from decls after `mangleCtorCollisions` has renamed every
+# constructor two units declare (the same list ctorToTypeRef is built from),
+# which is what keeps the keys distinct per unit. The one spelling that pass
+# keeps across a collision is the `test` module's own positional `Pass`/`Fail`
+# (`keepsTestSpelling`), which has no row here. Two modules each declaring a
+# named-field `Rec`, or each a named-field `Pass`, with different field orders,
+# built positionally and by literal, read, updated, compared and rendered, agree
+# on run, the VM and the built binary
+# (test/eval_modules_fixtures/ctor_collision_named_field_pass). That is NOT
+# FOUND, not SAFE; nobody should cite it as a proof of absence. IMPL SELECTION
+# over a collided record name is a separate question this table does not answer.
 ceval_cfo=$(printf '%s\n' "$ceval_body" | grep -Fc 'ctorFieldOrdersRef := buildCtorFieldOrders allDecls')
 withA_cfo=$(printf '%s\n' "$withA_body" | grep -Fc 'ctorFieldOrdersRef :=')
 root_builder_cfo=$(printf '%s\n' "$root_builder_body" | grep -Fc 'ctorFieldOrdersRef :=')

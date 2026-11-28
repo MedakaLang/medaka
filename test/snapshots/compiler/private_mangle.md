@@ -1,5 +1,5 @@
 # META
-source_lines=2020
+source_lines=2013
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.runtime_constructors.{namedRuntimeCtor}
@@ -452,7 +452,8 @@ renameUnitEntry (mid, (rm, noEntries, decls)) =
 --     rename restricted to colliding names, a program with no cross-unit
 --     constructor collision (i.e. every program the corpus contains today) is
 --     returned BYTE-IDENTICAL, by construction.
---   * `Pass`/`Fail` are EXEMPT (`evalMangleExemptCtor`).  See its comment.
+--   * The `test` module's own `Pass`/`Fail` keep their spelling
+--     (`keepsTestSpelling`).  See its comment.
 --
 -- Idempotent: after one pass the surviving names are `<mid>__<Ctor>`, distinct per
 -- unit, so a second pass finds no collision and returns its input unchanged.  That
@@ -460,10 +461,6 @@ renameUnitEntry (mid, (rm, noEntries, decls)) =
 -- it EARLIER (it must: the `test`/prop phases pull their bodies out of the same
 -- elaborated module list they hand the driver, so the bodies have to be renamed by
 -- the same pass, not merely evaluated in a renamed env).
---
--- Not a total fix for #1292.  One residual stays live, recorded rather than
--- silently inherited: a program that collides on the spellings `Pass`/`Fail` (the
--- exemption).
 --
 -- The alias-qualified constructor reference (`import m as A` … `A.Ctor`) that used
 -- to be the second residual is gone (#1287): resolve now shortens such a reference
@@ -545,27 +542,23 @@ localDataCtorNames (DAttrib _ d) = localDataCtorNames d
 localDataCtorNames _ = []
 
 evalMangleCandidate : String -> Bool
-evalMangleCandidate n = not (evalMangleExemptCtor n)
+evalMangleCandidate n = not (isReservedCtor n)
 
--- Constructors the INTERPRETER ITSELF matches by bare spelling, on top of the
--- emitter's fixed-tag set.  A tree-wide `grep -n 'VCon "' compiler/ --include=*.mdk`
--- finds exactly one such pair beyond `isReservedCtor`'s list: `tools/test_runner.mdk`
--- reads a `test "…"` body's result as `VCon "Pass" [_, _]` / `VCon "Fail" [_, _, _]`
--- (stdlib `test.mdk`'s `Expectation`).  Renaming those would send every test in a
--- program that happens to declare a colliding `Pass`/`Fail` down `runOneTest`'s
--- `other => Errored` arm.
+-- Whether a rename entry `(ctor, target)` renames the `test` module's `Pass` or
+-- `Fail`, which keep their spelling.  `tools/test_runner.mdk` reads a `test "…"`
+-- body's result by bare spelling, as `VCon "Pass" [_, _]` / `VCon "Fail" [_, _, _]`
+-- (stdlib `test.mdk`'s `Expectation`); renamed, every test would go down
+-- `runOneTest`'s `other => Errored` arm.  A user `Pass` or `Fail` that collides is
+-- still renamed, in its own unit and in every importer: the eval drivers key
+-- constructor tables by bare spelling (`ctorFieldOrdersRef`, `ctorToTypeRef`), so
+-- two units' constructors may never share one.  `test`'s own are positional, so
+-- `ctorFieldOrdersRef` holds no row for them.
 --
--- A bare-name list, so a program declaring a `Pass` or `Fail` of its own keeps
--- MedakaLang/medaka#1292 live.  The exemption could be scoped to the stdlib's
--- `test` module instead: it is the one module keyed `test`, since a user
--- `test.mdk` is keyed by its path.
---
--- Kept SEPARATE from `isReservedCtor` rather than added to it: `isReservedCtor` is
--- the EMITTER's fixed-tag set, and widening it would stop `mangleUnits` renaming a
--- genuine `Pass`/`Fail` collision on the emit path, un-fixing a bug the emit path
--- has already fixed.
-evalMangleExemptCtor : String -> Bool
-evalMangleExemptCtor n = isReservedCtor n || n == "Pass" || n == "Fail"
+-- Kept apart from `isReservedCtor`: that is the emitter's fixed-tag set, and
+-- `mangleUnits` must still rename a `Pass`/`Fail` collision on the emit path.
+keepsTestSpelling : (String, String) -> Bool
+keepsTestSpelling (n, target) =
+  (n == "Pass" || n == "Fail") && target == mangledName "test" n
 
 mangleCtorModule : OrdMap Unit ->
   List (String, List (String, String, List String)) ->
@@ -583,7 +576,7 @@ mangleCtorUnitU : OrdMap Unit ->
 mangleCtorUnitU collided ctorExportsPerUnit (mid, decls) =
   let rmList =
     filterList
-      (renameKeyCollides collided)
+      (e => renameKeyCollides collided e && not (keepsTestSpelling e))
       (buildUnitCtorRenameMap mid ctorExportsPerUnit decls)
   let rm = omFromPairs (reverseL rmList) omEmpty
   if isEmptyL rmList then decls else map (renameDecl (makeRenamePlan rm)) decls
@@ -2084,13 +2077,13 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "localDataCtorNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "localDataCtorNames") (EVar "d")))
 (DFunDef false "localDataCtorNames" (PWild) (EListLit))
 (DTypeSig false "evalMangleCandidate" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "evalMangleCandidate" ((PVar "n")) (EApp (EVar "not") (EApp (EVar "evalMangleExemptCtor") (EVar "n"))))
-(DTypeSig false "evalMangleExemptCtor" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "evalMangleExemptCtor" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isReservedCtor") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LString "Pass")))) (EBinOp "==" (EVar "n") (ELit (LString "Fail")))))
+(DFunDef false "evalMangleCandidate" ((PVar "n")) (EApp (EVar "not") (EApp (EVar "isReservedCtor") (EVar "n"))))
+(DTypeSig false "keepsTestSpelling" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "Bool")))
+(DFunDef false "keepsTestSpelling" ((PTuple (PVar "n") (PVar "target"))) (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LString "Pass"))) (EBinOp "==" (EVar "n") (ELit (LString "Fail")))) (EBinOp "==" (EVar "target") (EApp (EApp (EVar "mangledName") (ELit (LString "test"))) (EVar "n")))))
 (DTypeSig false "mangleCtorModule" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "mangleCtorModule" ((PVar "collided") (PVar "ctorExportsPerUnit") (PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EVar "mangleCtorUnitU") (EVar "collided")) (EVar "ctorExportsPerUnit")) (ETuple (EVar "mid") (EVar "decls")))))
 (DTypeSig false "mangleCtorUnitU" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "mangleCtorUnitU" ((PVar "collided") (PVar "ctorExportsPerUnit") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "rmList") (EApp (EApp (EVar "filterList") (EApp (EVar "renameKeyCollides") (EVar "collided"))) (EApp (EApp (EApp (EVar "buildUnitCtorRenameMap") (EVar "mid")) (EVar "ctorExportsPerUnit")) (EVar "decls")))) (DoLet false false (PVar "rm") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rmList"))) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "rmList")) (EVar "decls") (EApp (EApp (EVar "map") (EApp (EVar "renameDecl") (EApp (EVar "makeRenamePlan") (EVar "rm")))) (EVar "decls"))))))
+(DFunDef false "mangleCtorUnitU" ((PVar "collided") (PVar "ctorExportsPerUnit") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "rmList") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EApp (EVar "renameKeyCollides") (EVar "collided")) (EVar "e")) (EApp (EVar "not") (EApp (EVar "keepsTestSpelling") (EVar "e")))))) (EApp (EApp (EApp (EVar "buildUnitCtorRenameMap") (EVar "mid")) (EVar "ctorExportsPerUnit")) (EVar "decls")))) (DoLet false false (PVar "rm") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rmList"))) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "rmList")) (EVar "decls") (EApp (EApp (EVar "map") (EApp (EVar "renameDecl") (EApp (EVar "makeRenamePlan") (EVar "rm")))) (EVar "decls"))))))
 (DTypeSig false "renameKeyCollides" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "renameKeyCollides" ((PVar "collided") (PTuple (PVar "n") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "collided")))
 (DTypeSig true "unitSurfaces" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ModuleExports")))))
@@ -2502,13 +2495,13 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "localDataCtorNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "localDataCtorNames") (EVar "d")))
 (DFunDef false "localDataCtorNames" (PWild) (EListLit))
 (DTypeSig false "evalMangleCandidate" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "evalMangleCandidate" ((PVar "n")) (EApp (EVar "not") (EApp (EVar "evalMangleExemptCtor") (EVar "n"))))
-(DTypeSig false "evalMangleExemptCtor" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "evalMangleExemptCtor" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isReservedCtor") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LString "Pass")))) (EBinOp "==" (EVar "n") (ELit (LString "Fail")))))
+(DFunDef false "evalMangleCandidate" ((PVar "n")) (EApp (EVar "not") (EApp (EVar "isReservedCtor") (EVar "n"))))
+(DTypeSig false "keepsTestSpelling" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "Bool")))
+(DFunDef false "keepsTestSpelling" ((PTuple (PVar "n") (PVar "target"))) (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LString "Pass"))) (EBinOp "==" (EVar "n") (ELit (LString "Fail")))) (EBinOp "==" (EVar "target") (EApp (EApp (EVar "mangledName") (ELit (LString "test"))) (EVar "n")))))
 (DTypeSig false "mangleCtorModule" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "mangleCtorModule" ((PVar "collided") (PVar "ctorExportsPerUnit") (PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EApp (EVar "mangleCtorUnitU") (EVar "collided")) (EVar "ctorExportsPerUnit")) (ETuple (EVar "mid") (EVar "decls")))))
 (DTypeSig false "mangleCtorUnitU" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "mangleCtorUnitU" ((PVar "collided") (PVar "ctorExportsPerUnit") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "rmList") (EApp (EApp (EVar "filterList") (EApp (EVar "renameKeyCollides") (EVar "collided"))) (EApp (EApp (EApp (EVar "buildUnitCtorRenameMap") (EVar "mid")) (EVar "ctorExportsPerUnit")) (EVar "decls")))) (DoLet false false (PVar "rm") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rmList"))) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "rmList")) (EVar "decls") (EApp (EApp (EMethodRef "map") (EApp (EVar "renameDecl") (EApp (EVar "makeRenamePlan") (EVar "rm")))) (EVar "decls"))))))
+(DFunDef false "mangleCtorUnitU" ((PVar "collided") (PVar "ctorExportsPerUnit") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "rmList") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EApp (EVar "renameKeyCollides") (EVar "collided")) (EVar "e")) (EApp (EVar "not") (EApp (EVar "keepsTestSpelling") (EVar "e")))))) (EApp (EApp (EApp (EVar "buildUnitCtorRenameMap") (EVar "mid")) (EVar "ctorExportsPerUnit")) (EVar "decls")))) (DoLet false false (PVar "rm") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rmList"))) (EVar "omEmpty"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "rmList")) (EVar "decls") (EApp (EApp (EMethodRef "map") (EApp (EVar "renameDecl") (EApp (EVar "makeRenamePlan") (EVar "rm")))) (EVar "decls"))))))
 (DTypeSig false "renameKeyCollides" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "renameKeyCollides" ((PVar "collided") (PTuple (PVar "n") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "collided")))
 (DTypeSig true "unitSurfaces" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ModuleExports")))))

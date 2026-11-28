@@ -1,0 +1,12 @@
+-- The same field names as pa's `Pass`, declared in the other order.
+data RB = Pass { y : Int, x : Int }
+
+export
+bLine : Unit -> String
+bLine _ =
+  let lit = Pass { y = 10, x = 20 }
+  let pos = Pass 10 20
+  let moved = { pos | x = 25 }
+  let px = match lit
+    Pass { x, ... } => x
+  "b \{intToString lit.x} \{intToString lit.y} \{intToString pos.x} \{intToString moved.x} \{intToString moved.y} \{intToString px}"
