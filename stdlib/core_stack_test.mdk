@@ -38,7 +38,7 @@ test "display of a million-element list matches the joined reference" =
 test "debug of Some around a million-element list leaves the list bare" =
   expectEqual "Some \{bracketedList million}" (debug (Some million))
 
-test "debug of a pair and of a derived record around a million-element list" = expectAll
+test "debug of a pair and of a derived constructor around a million-element list" = expectAll
   [
     expectEqual "(\{bracketedList million}, 1)" (debug (million, 1)),
     expectEqual "Box \{bracketedList million}" (debug (Box million)),
@@ -54,7 +54,7 @@ test "traverse and sequence over a million elements keep every element in order"
   expectAll [
     expectEqual (Some xs) (traverse Some xs),
     expectEqual (Some xs) (sequence (map Some xs)),
-    expectEqual (Ok 1000000 : Result String Int) (map length (traverse Ok xs)),
+    expectEqual (Ok xs : Result String (List Int)) (traverse Ok xs),
     expectEqual
       (Some 1000000)
       (map arrayLength (traverse Some (arrayFromList xs))),
