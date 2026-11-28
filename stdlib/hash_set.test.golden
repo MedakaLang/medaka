@@ -2,15 +2,21 @@ running doctests in stdlib/hash_set.mdk
   ok   stdlib/hash_set.mdk:53: size (new () : HashSet Int)
   ok   stdlib/hash_set.mdk:61: size (fromList [1, 2, 3, 2, 1])
   ok   stdlib/hash_set.mdk:70: size (fromList [1, 2, 3, 4, 5, 6, 7, 8, 8, 1])
-  ok   stdlib/hash_set.mdk:83: size (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:97: has 2 (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:99: has 9 (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:254: length (fromList [3, 1, 2, 1])
-  ok   stdlib/hash_set.mdk:264: toList (fromList [1, 1, 2]) /= []
-  ok   stdlib/hash_set.mdk:276: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
-  ok   stdlib/hash_set.mdk:300: display (fromList [3, 1, 2])
-  ok   stdlib/hash_set.mdk:302: display (new () : HashSet Int)
+  ok   stdlib/hash_set.mdk:81: size (singleton 5)
+  ok   stdlib/hash_set.mdk:94: size (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:108: has 2 (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:110: has 9 (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:216: display (union (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:229: toList (intersection (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:239: toList (difference (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:247: isSubsetOf (fromList [1, 2]) (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:249: isSubsetOf (fromList [1, 4]) (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:310: length (fromList [3, 1, 2, 1])
+  ok   stdlib/hash_set.mdk:320: toList (fromList [1, 1, 2]) /= []
+  ok   stdlib/hash_set.mdk:332: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
+  ok   stdlib/hash_set.mdk:356: display (fromList [3, 1, 2])
+  ok   stdlib/hash_set.mdk:358: display (new () : HashSet Int)
 
-stdlib/hash_set.mdk: 11/11 passed
+stdlib/hash_set.mdk: 17/17 passed
 Testing "Display HashSet is layout-independent" [eval] ... OK (100 tests passed)
 Testing "Display HashSet agrees with Eq and lists elements ascending" [eval] ... OK (100 tests passed)

@@ -76,6 +76,17 @@ insertAll (x :: rest) s =
   insertInPlace x s
   insertAll rest s
 
+{- | A set holding the one element `x`.
+
+   > size (singleton 5)
+   1 -}
+export
+singleton : (Eq a, Hashable a) => a -> HashSet a
+singleton x =
+  let s = new ()
+  insertInPlace x s
+  s
+
 -- # Query
 
 {- | The number of elements, in `O(1)`.
@@ -195,6 +206,51 @@ deleteAt x arr idx count =
   if bucketHas x (arrayGetUnsafe idx arr) then
     arraySetUnsafe idx (bucketRemove x (arrayGetUnsafe idx arr)) arr
     count := !count - 1
+
+-- # Combining
+
+{- | A new set holding the elements of both.
+
+   The result shares nothing mutable with either argument.
+
+   > display (union (fromList [1, 2]) (fromList [2, 3]))
+   "HashSet { 1, 2, 3 }" -}
+export
+union : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+union a b =
+  let s = fromList (elemList a)
+  insertAll (elemList b) s
+  s
+
+{- | A new set holding the elements that are in both.
+
+   The result shares nothing mutable with either argument.
+
+   > toList (intersection (fromList [1, 2]) (fromList [2, 3]))
+   [2] -}
+export
+intersection : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+intersection a b = fromList (filter (x => has x b) (elemList a))
+
+{- | A new set holding the elements of `a` that are not in `b`.
+
+   The result shares nothing mutable with either argument.
+
+   > toList (difference (fromList [1, 2]) (fromList [2, 3]))
+   [1] -}
+export
+difference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+difference a b = fromList (filter (x => not (has x b)) (elemList a))
+
+{- | Whether every element of `a` is in `b`.
+
+   > isSubsetOf (fromList [1, 2]) (fromList [1, 2, 3])
+   True
+   > isSubsetOf (fromList [1, 4]) (fromList [1, 2, 3])
+   False -}
+export
+isSubsetOf : (Eq a, Hashable a) => HashSet a -> HashSet a -> Bool
+isSubsetOf a b = size a <= size b && allIn (elemList a) b
 
 -- ── Iteration / folds ───────────────────────────────────────────────────
 
