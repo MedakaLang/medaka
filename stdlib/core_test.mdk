@@ -8,6 +8,7 @@
 import test.{expectEqual, expectTrue, expectFalse, expectAll, Expectation}
 import array as A
 import map.{Map}
+import list.{lookup}
 import string.{repeat}
 
 -- # Debug and Display of lists
@@ -598,9 +599,9 @@ test "debug of Some around 100000 characters with a space only at the end parent
     expectEqual "Some ([x" (stringSlice 0 8 text),
   ]
 
--- # The top-level-space scan against the recursion it replaced
+-- # The top-level-space scan against a per-character reference
 
--- Copy of the one-frame-per-character scan, kept to compare against.
+-- One frame per character, the oracle for the chunked scan.
 baseHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Bool
 -- Bound: the copy keeps the replaced function's exact shape, so a where-local `go` would compare a different program.
 -- lint-disable-next-line rule-threaded-invariant
@@ -675,19 +676,17 @@ prop "the chunked scan agrees with the one-frame-per-character scan" (xs : List 
   let s = stringConcat (map pieceAt xs)
   newScan s == baseScan s
 
-test "the chunked scan agrees with the base scan on 400 pseudo-random strings" =
+test "the chunked scan agrees with the base scan on pseudo-random strings" =
   let disagreeing = filter (s => newScan s /= baseScan s) randomScanStrings
   let hits = filter newScan randomScanStrings
   expectAll [
-    expectEqual 0 (length disagreeing),
+    expectEqual [] disagreeing,
     expectTrue (length hits > 20),
     expectTrue (length hits < 380),
   ]
 
 markAt : Int -> List (Int, String) -> String
-markAt i marks = match find (m => fst m == i) marks
-  Some (_, piece) => piece
-  None => "a"
+markAt i marks = optionOr "a" (lookup i marks)
 
 placed : Int -> List (Int, String) -> String
 placed len marks = stringConcat (map (i => markAt i marks) [0..=len - 1])
@@ -730,7 +729,7 @@ test "a top-level space at a chunk boundary is found by both scans" =
     filter
       (c => newScan (fst c) /= snd c || baseScan (fst c) /= snd c)
       bareCases
-  expectAll [expectEqual 0 (length wrong), expectTrue (length bareCases > 30)]
+  expectAll [expectEqual [] wrong, expectTrue (length bareCases > 30)]
 
 test "a bracket closing at a chunk boundary decides the scan like the base" =
   let wrong =
@@ -738,7 +737,7 @@ test "a bracket closing at a chunk boundary decides the scan like the base" =
       (c => newScan (fst c) /= snd c || baseScan (fst c) /= snd c)
       bracketedCases
   expectAll [
-    expectEqual 0 (length wrong),
+    expectEqual [] wrong,
     expectTrue (length bracketedCases > 50),
   ]
 

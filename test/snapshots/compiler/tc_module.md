@@ -1159,8 +1159,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
 
 -- Phase 4.55: infer each prop body with its declared params in scope, so the
 -- prepass-marked EDictAt/EMethodAt route refs inside resolve.
--- Runs unconditionally (props are eval-only; the
--- emit/golden paths have no props): infer prop_body; unify t_bool.
+-- Runs unconditionally: the native property runner compiles props as well as
+-- the interpreter running them. Infer prop_body; unify t_bool.
 -- A prop body is inferred and elaborated exactly as a `test` body is, so its
 -- operators dispatch through the instance the typechecker chose.
 inferPropBodies : TcEnv -> List Decl -> Unit

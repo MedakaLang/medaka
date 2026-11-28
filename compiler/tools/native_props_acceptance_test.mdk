@@ -6,7 +6,7 @@ import test.{
   expectTextContainsAll, labelFail, fail
 }
 import json.{Json, parse, stringify, get, asArray, asString, asInt}
-import string.{contains, lines, replaceAll}
+import string.{contains, lines, replaceAll, unlines}
 
 withFixtures : List (String, String) ->
   (String -> <Exec, IO> Expectation) ->
@@ -14,8 +14,13 @@ withFixtures : List (String, String) ->
 withFixtures files inspect = match makeTempDir ()
   Err message => fail message
   Ok dir =>
-    let manifest =
-      ("medaka.toml", "[package]\nname = \"native_prop_acceptance\"\n")
+    let manifest = (
+      "medaka.toml",
+      unlines [
+        "[package]",
+        "name = \"native_prop_acceptance\"",
+      ],
+    )
     let result = match writeFixtureFiles dir (manifest :: files)
       Err message => fail message
       Ok _ => inspect "\{dir}/main.mdk"
@@ -130,7 +135,10 @@ test "combined engines retain a property result from each engine" =
     [
       (
         "main.mdk",
-        "import list.{reverse}\nprop \"both bodies\" (xs : List (Int, Bool)) = reverse (reverse xs) == xs\n",
+        unlines [
+          "import list.{reverse}",
+          "prop \"both bodies\" (xs : List (Int, Bool)) = reverse (reverse xs) == xs",
+        ],
       ),
     ]
     (target =>
@@ -144,11 +152,20 @@ test "native properties structurally generate an imported recursive applied ADT"
     [
       (
         "trees.mdk",
-        "public export data Tree a = Leaf a | Fork (Tree a) (Tree a) deriving (Eq, Debug)\nexport\nmirror : Tree a -> Tree a\nmirror (Leaf x) = Leaf x\nmirror (Fork left right) = Fork (mirror right) (mirror left)\n",
+        unlines [
+          "public export data Tree a = Leaf a | Fork (Tree a) (Tree a) deriving (Eq, Debug)",
+          "export",
+          "mirror : Tree a -> Tree a",
+          "mirror (Leaf x) = Leaf x",
+          "mirror (Fork left right) = Fork (mirror right) (mirror left)",
+        ],
       ),
       (
         "main.mdk",
-        "import trees.{Tree, mirror}\nprop \"imported tree\" (tree : Tree Int) = mirror (mirror tree) == tree\n",
+        unlines [
+          "import trees.{Tree, mirror}",
+          "prop \"imported tree\" (tree : Tree Int) = mirror (mirror tree) == tree",
+        ],
       ),
     ]
     (target =>
@@ -162,7 +179,14 @@ test "custom shrinking runs on both property engines" =
     [
       (
         "main.mdk",
-        "data Wrap = Wrap Int\nimpl Arbitrary Wrap where\n  arbitrary () = Wrap 500\n  shrink (Wrap 0) = []\n  shrink (Wrap _) = [Wrap 0]\nprop \"custom shrink\" (w : Wrap) = False\n",
+        unlines [
+          "data Wrap = Wrap Int",
+          "impl Arbitrary Wrap where",
+          "  arbitrary () = Wrap 500",
+          "  shrink (Wrap 0) = []",
+          "  shrink (Wrap _) = [Wrap 0]",
+          "prop \"custom shrink\" (w : Wrap) = False",
+        ],
       ),
     ]
     (target =>
@@ -223,7 +247,12 @@ test "native generators explore containers, characters and independent Boolean d
     [
       (
         "main.mdk",
-        "prop \"nonempty strings are reachable\" (s : String) = stringLength s == 0\nprop \"characters vary\" (c : Char) = charCode c == 97\nprop \"longer lists are reachable\" (xs : List Int) = length xs <= 1\nprop \"equal Boolean pairs are reachable\" (x : Bool) (y : Bool) = x /= y\n",
+        unlines [
+          "prop \"nonempty strings are reachable\" (s : String) = stringLength s == 0",
+          "prop \"characters vary\" (c : Char) = charCode c == 97",
+          "prop \"longer lists are reachable\" (xs : List Int) = length xs <= 1",
+          "prop \"equal Boolean pairs are reachable\" (x : Bool) (y : Bool) = x /= y",
+        ],
       ),
     ]
     (target =>
@@ -246,7 +275,12 @@ test "native recursive ADT generation reaches a recursive constructor" =
       ),
       (
         "main.mdk",
-        "import trees.{Tree(..)}\nprop \"recursive constructors are reachable\" (tree : Tree Int) = match tree\n  Leaf _ => True\n  Fork _ _ => False\n",
+        unlines [
+          "import trees.{Tree(..)}",
+          "prop \"recursive constructors are reachable\" (tree : Tree Int) = match tree",
+          "  Leaf _ => True",
+          "  Fork _ _ => False",
+        ],
       ),
     ]
     (target =>
@@ -256,11 +290,20 @@ test "native recursive ADT generation reaches a recursive constructor" =
         (runReport ["--native"] target))
 
 pinEntry : String -> String
-pinEntry engine =
-  "[[pin]]\nfile = \"main.mdk\"\nkind = \"prop\"\nname = \"known false\"\nengine = \"\{engine}\"\nissue = 1\nseed = 1\ncases = 100\nfailure = \"false\"\n"
+pinEntry engine = unlines [
+  "[[pin]]",
+  "file = \"main.mdk\"",
+  "kind = \"prop\"",
+  "name = \"known false\"",
+  "engine = \"\{engine}\"",
+  "issue = 1",
+  "seed = 1",
+  "cases = 100",
+  "failure = \"false\"",
+]
 
 pinLedger : String
-pinLedger = "version = 1\n\{pinEntry "eval"}\{pinEntry "native"}"
+pinLedger = unlines ["version = 1"] ++ pinEntry "eval" ++ pinEntry "native"
 
 knownRedCount : Json -> Option Int
 knownRedCount report = summaryCount "knownRed" report
@@ -346,11 +389,20 @@ gradeFailedInvocation needles (Ok (code, out, err)) = expectAll [
 ]
 
 unitPinEntry : String -> String
-unitPinEntry engine =
-  "[[pin]]\nfile = \"main.mdk\"\nkind = \"test\"\nname = \"known assertion\"\nengine = \"\{engine}\"\nissue = 1\nfailure = \"assertion\"\ndetail_lines = [\"expected True but got False\"]\n"
+unitPinEntry engine = unlines [
+  "[[pin]]",
+  "file = \"main.mdk\"",
+  "kind = \"test\"",
+  "name = \"known assertion\"",
+  "engine = \"\{engine}\"",
+  "issue = 1",
+  "failure = \"assertion\"",
+  "detail_lines = [\"expected True but got False\"]",
+]
 
 unitPinLedger : String
-unitPinLedger = "version = 1\n\{unitPinEntry "eval"}\{unitPinEntry "native"}"
+unitPinLedger =
+  unlines ["version = 1"] ++ unitPinEntry "eval" ++ unitPinEntry "native"
 
 unitReportRows : Json -> List Json
 unitReportRows report = match flatMap asArray (get "tests" report)
@@ -362,7 +414,10 @@ test "known-red unit pins retain the exact assertion in both engines" =
     [
       (
         "main.mdk",
-        "import test.{expectTrue}\ntest \"known assertion\" = expectTrue False\n",
+        unlines [
+          "import test.{expectTrue}",
+          "test \"known assertion\" = expectTrue False",
+        ],
       ),
       ("medaka-test-pins.toml", unitPinLedger),
     ]
@@ -393,7 +448,10 @@ test "a known-red unit passing drains its pin loudly" =
     [
       (
         "main.mdk",
-        "import test.{expectTrue}\ntest \"known assertion\" = expectTrue True\n",
+        unlines [
+          "import test.{expectTrue}",
+          "test \"known assertion\" = expectTrue True",
+        ],
       ),
       ("medaka-test-pins.toml", unitPinLedger),
     ]
@@ -407,7 +465,10 @@ test "a changed assertion cannot satisfy a known-red unit pin" =
     [
       (
         "main.mdk",
-        "import test.{expectFalse}\ntest \"known assertion\" = expectFalse True\n",
+        unlines [
+          "import test.{expectFalse}",
+          "test \"known assertion\" = expectFalse True",
+        ],
       ),
       ("medaka-test-pins.toml", unitPinLedger),
     ]
@@ -437,7 +498,13 @@ test "same-spelled imported ADTs retain their declaring identities" =
       ),
       (
         "main.mdk",
-        "import numbers as N\nimport flags as F\nprop \"nominal boxes\" (number : N.Box) (flag : F.Box) = match number\n  N.NumberBox n => match flag\n    F.FlagBox b => n == n && b == b\n",
+        unlines [
+          "import numbers as N",
+          "import flags as F",
+          "prop \"nominal boxes\" (number : N.Box) (flag : F.Box) = match number",
+          "  N.NumberBox n => match flag",
+          "    F.FlagBox b => n == n && b == b",
+        ],
       ),
     ]
     (target =>
@@ -451,15 +518,31 @@ test "same-spelled imported types select their own custom generators" =
     [
       (
         "numbers.mdk",
-        "public export data Box = NumberBox Int deriving (Eq, Debug)\nexport impl Arbitrary Box where\n  arbitrary () = NumberBox 500\n  shrink _ = []\n",
+        unlines [
+          "public export data Box = NumberBox Int deriving (Eq, Debug)",
+          "export impl Arbitrary Box where",
+          "  arbitrary () = NumberBox 500",
+          "  shrink _ = []",
+        ],
       ),
       (
         "flags.mdk",
-        "public export data Box = FlagBox Int deriving (Eq, Debug)\nexport impl Arbitrary Box where\n  arbitrary () = FlagBox 900\n  shrink _ = []\n",
+        unlines [
+          "public export data Box = FlagBox Int deriving (Eq, Debug)",
+          "export impl Arbitrary Box where",
+          "  arbitrary () = FlagBox 900",
+          "  shrink _ = []",
+        ],
       ),
       (
         "main.mdk",
-        "import numbers as N\nimport flags as F\nprop \"custom nominal boxes\" (number : N.Box) (flag : F.Box) = match number\n  N.NumberBox n => match flag\n    F.FlagBox f => n == 500 && f == 900\n",
+        unlines [
+          "import numbers as N",
+          "import flags as F",
+          "prop \"custom nominal boxes\" (number : N.Box) (flag : F.Box) = match number",
+          "  N.NumberBox n => match flag",
+          "    F.FlagBox f => n == 500 && f == 900",
+        ],
       ),
     ]
     (target =>
@@ -476,7 +559,10 @@ test "both generators support named constructor fields without a Debug instance"
     [
       (
         "main.mdk",
-        "data Sample = Sample { sampleCount : Int, sampleFlag : Bool }\nprop \"named fields\" (sample : Sample) = sample.sampleCount == sample.sampleCount && sample.sampleFlag == sample.sampleFlag\n",
+        unlines [
+          "data Sample = Sample { sampleCount : Int, sampleFlag : Bool }",
+          "prop \"named fields\" (sample : Sample) = sample.sampleCount == sample.sampleCount && sample.sampleFlag == sample.sampleFlag",
+        ],
       ),
     ]
     (target =>
@@ -490,7 +576,10 @@ test "unsupported property parameters produce a named capability error" =
     [
       (
         "main.mdk",
-        "prop \"function generation is unsupported\" (f : Int -> Int) = True\nprop \"supported neighbor still runs\" (n : Int) = n == n\n",
+        unlines [
+          "prop \"function generation is unsupported\" (f : Int -> Int) = True",
+          "prop \"supported neighbor still runs\" (n : Int) = n == n",
+        ],
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -534,46 +623,41 @@ test "unsupported property parameters produce a named capability error" =
             (propertyReports report)),
       ])
 
-runSeededReport : Int -> String -> <Exec, IO> Result String (Int, Json)
-runSeededReport seed target = do
-  (code, out, err) <- boundedVerbSeconds 120 (medakaBin ()) [
-    "test",
-    "--json",
-    "--engines",
-    "eval,native",
-    "--cases",
-    "20",
-    "--seed",
-    intToString seed,
-    target,
-  ]
+-- Both engines at a case budget, with extra runner arguments before the target.
+runCasesReport : Int ->
+  List String ->
+  Int ->
+  String ->
+  <Exec, IO> Result String (Int, Json)
+runCasesReport cases extra seed target = do
+  (code, out, err) <- boundedVerbSeconds
+    120
+    (medakaBin ())
+    ([
+        "test",
+        "--json",
+        "--engines",
+        "eval,native",
+        "--cases",
+        intToString cases,
+        "--seed",
+        intToString seed,
+      ]
+      ++ extra
+      ++ [target])
   if err /= "" then
     Err "unexpected runner stderr: \{err}"
   else
     map (report => (code, report)) (parse out)
 
+runSeededReport : Int -> String -> <Exec, IO> Result String (Int, Json)
+runSeededReport = runCasesReport 20 []
+
 runSingleSeededReport : Int ->
   String ->
   String ->
   <Exec, IO> Result String (Int, Json)
-runSingleSeededReport seed filter target = do
-  (code, out, err) <- boundedVerbSeconds 120 (medakaBin ()) [
-    "test",
-    "--json",
-    "--engines",
-    "eval,native",
-    "--cases",
-    "1",
-    "--seed",
-    intToString seed,
-    "--filter",
-    filter,
-    target,
-  ]
-  if err /= "" then
-    Err "unexpected runner stderr: \{err}"
-  else
-    map (report => (code, report)) (parse out)
+runSingleSeededReport seed filter = runCasesReport 1 ["--filter", filter] seed
 
 exactSeedReport : String -> Int -> <Exec, IO> Expectation
 exactSeedReport target seed = match runSeededReport seed target
@@ -638,8 +722,18 @@ gradeStructuralTrace seed name (result@(Ok (_, report))) = expectAll [
 gradeStructuralTrace _ _ (Err message) = fail message
 
 structuralRngWitnessSource : String
-structuralRngWitnessSource =
-  "data Choice = First | Second Bool deriving (Eq, Debug)\nprop \"structural rng word trace\" (a : Int) (b : Int) (c : Int) (d : Int) = a == (0 - 153) && b == (0 - 482) && c == (0 - 584) && d == 207\nprop \"structural rng int\" (n : Int) = n /= (0 - 153)\nprop \"structural rng bool\" (b : Bool) = b /= True\nprop \"structural rng list\" (xs : List Int) = length xs /= 1\nprop \"structural rng constructor\" (choice : Choice) = match choice\n  First => False\n  Second _ => True\nprop \"negative rng bool\" (b : Bool) = b /= True\nprop \"wide rng bool\" (b : Bool) = b /= True\n"
+structuralRngWitnessSource = unlines [
+  "data Choice = First | Second Bool deriving (Eq, Debug)",
+  "prop \"structural rng word trace\" (a : Int) (b : Int) (c : Int) (d : Int) = a == (0 - 153) && b == (0 - 482) && c == (0 - 584) && d == 207",
+  "prop \"structural rng int\" (n : Int) = n /= (0 - 153)",
+  "prop \"structural rng bool\" (b : Bool) = b /= True",
+  "prop \"structural rng list\" (xs : List Int) = length xs /= 1",
+  "prop \"structural rng constructor\" (choice : Choice) = match choice",
+  "  First => False",
+  "  Second _ => True",
+  "prop \"negative rng bool\" (b : Bool) = b /= True",
+  "prop \"wide rng bool\" (b : Bool) = b /= True",
+]
 
 test "both engines share structural fmix draws for scalars containers and constructors" =
   withFixtures
@@ -686,11 +780,22 @@ test "native structural RNG uses canonical bit kernels beside user shadows" =
     [
       (
         "u32.mdk",
-        "export\nmarker : Int\nmarker = 7\n",
+        unlines [
+          "export",
+          "marker : Int",
+          "marker = 7",
+        ],
       ),
       (
         "main.mdk",
-        "import u32.{marker}\nbitXor : Int -> Int -> Int\nbitXor _ _ = 0\nshiftRight : Int -> Int -> Int\nshiftRight _ _ = 0\nprop \"user kernels stay local\" (n : Int) = marker == 7 && n /= (0 - 153)\n",
+        unlines [
+          "import u32.{marker}",
+          "bitXor : Int -> Int -> Int",
+          "bitXor _ _ = 0",
+          "shiftRight : Int -> Int -> Int",
+          "shiftRight _ _ = 0",
+          "prop \"user kernels stay local\" (n : Int) = marker == 7 && n /= (0 - 153)",
+        ],
       ),
     ]
     (target =>
@@ -710,8 +815,12 @@ drawCounterexamples (Ok (_, report)) =
     (propertyReports report)
 
 randomArbitrarySource : String
-randomArbitrarySource =
-  "data Draw = Draw Int deriving (Eq, Debug)\nimpl Arbitrary Draw where\n  arbitrary () = Draw (randomInt (-1000000) 1000000)\n  shrink _ = []\n"
+randomArbitrarySource = unlines [
+  "data Draw = Draw Int deriving (Eq, Debug)",
+  "impl Arbitrary Draw where",
+  "  arbitrary () = Draw (randomInt (-1000000) 1000000)",
+  "  shrink _ = []",
+]
 
 test "custom Arbitrary random draws replay the requested seed" =
   withFixtures
@@ -747,7 +856,16 @@ test "custom Arbitrary draws leave the program random stream intact" =
       (
         "main.mdk",
         randomArbitrarySource
-          ++ "firstState : Ref (Option U64)\nfirstState = Ref None\nsameState s = match !firstState\n  None =>\n    let _ = firstState := Some s\n    True\n  Some t => t == s\nprop \"isolated custom stream\" (x : Draw) = sameState (randomState ())\n",
+          ++ unlines [
+            "firstState : Ref (Option U64)",
+            "firstState = Ref None",
+            "sameState s = match !firstState",
+            "  None =>",
+            "    let _ = firstState := Some s",
+            "    True",
+            "  Some t => t == s",
+            "prop \"isolated custom stream\" (x : Draw) = sameState (randomState ())",
+          ],
       ),
     ]
     (target =>
@@ -764,7 +882,14 @@ test "custom Arbitrary takes priority over structural construction" =
     [
       (
         "main.mdk",
-        "data Wrap = Wrap Int\nimpl Arbitrary Wrap where\n  arbitrary () = Wrap 500\n  shrink (Wrap _) = [Wrap 0]\nprop \"custom generator priority\" (w : Wrap) = match w\n  Wrap n => n == 500\n",
+        unlines [
+          "data Wrap = Wrap Int",
+          "impl Arbitrary Wrap where",
+          "  arbitrary () = Wrap 500",
+          "  shrink (Wrap _) = [Wrap 0]",
+          "prop \"custom generator priority\" (w : Wrap) = match w",
+          "  Wrap n => n == 500",
+        ],
       ),
     ]
     (target =>
@@ -781,7 +906,17 @@ test "both engines shrink later candidates and every parameter repeatedly" =
     [
       (
         "main.mdk",
-        "data Wrap = Wrap Int\nimpl Arbitrary Wrap where\n  arbitrary () = Wrap 100\n  shrink (Wrap 100) = [Wrap 0, Wrap 50]\n  shrink (Wrap 50) = [Wrap 0, Wrap 25]\n  shrink (Wrap 25) = [Wrap 0, Wrap 5]\n  shrink (Wrap _) = [Wrap 0, Wrap 1]\nprop \"two shrinking parameters\" (left : Wrap) (right : Wrap) = match (left, right)\n  (Wrap a, Wrap b) => a < 5 || b < 5\n",
+        unlines [
+          "data Wrap = Wrap Int",
+          "impl Arbitrary Wrap where",
+          "  arbitrary () = Wrap 100",
+          "  shrink (Wrap 100) = [Wrap 0, Wrap 50]",
+          "  shrink (Wrap 50) = [Wrap 0, Wrap 25]",
+          "  shrink (Wrap 25) = [Wrap 0, Wrap 5]",
+          "  shrink (Wrap _) = [Wrap 0, Wrap 1]",
+          "prop \"two shrinking parameters\" (left : Wrap) (right : Wrap) = match (left, right)",
+          "  (Wrap a, Wrap b) => a < 5 || b < 5",
+        ],
       ),
     ]
     (target =>
@@ -853,7 +988,11 @@ test "recursive types with no finite value fail planning without blocking a neig
     [
       (
         "main.mdk",
-        "data Loop = Again Loop\nprop \"no finite value\" (x : Loop) = True\nprop \"neighbor\" (n : Int) = n == n\n",
+        unlines [
+          "data Loop = Again Loop",
+          "prop \"no finite value\" (x : Loop) = True",
+          "prop \"neighbor\" (n : Int) = n == n",
+        ],
       ),
     ]
     (target =>
@@ -867,7 +1006,11 @@ test "imported abstract constructors cannot leak through structural generation" 
       ("hidden.mdk", "export data Hidden = Hidden Int\n"),
       (
         "main.mdk",
-        "import hidden.{Hidden}\nprop \"hidden constructors\" (x : Hidden) = True\nprop \"neighbor\" (n : Int) = n == n\n",
+        unlines [
+          "import hidden.{Hidden}",
+          "prop \"hidden constructors\" (x : Hidden) = True",
+          "prop \"neighbor\" (n : Int) = n == n",
+        ],
       ),
     ]
     (target =>
@@ -881,7 +1024,11 @@ test "exported newtypes keep their constructors private during structural genera
       ("wrapped.mdk", "export newtype Wrapped = Wrapped Int\n"),
       (
         "main.mdk",
-        "import wrapped.{Wrapped}\nprop \"private newtype constructor\" (x : Wrapped) = True\nprop \"neighbor\" (n : Int) = n == n\n",
+        unlines [
+          "import wrapped.{Wrapped}",
+          "prop \"private newtype constructor\" (x : Wrapped) = True",
+          "prop \"neighbor\" (n : Int) = n == n",
+        ],
       ),
     ]
     (target =>
@@ -932,7 +1079,10 @@ test "named nominal fields shrink and display without a Debug instance" =
     [
       (
         "main.mdk",
-        "data Sample = Sample { sampleCount : Int, sampleFlag : Bool }\nprop \"minimum record\" (sample : Sample) = sample.sampleCount < 5 || sample.sampleFlag\n",
+        unlines [
+          "data Sample = Sample { sampleCount : Int, sampleFlag : Bool }",
+          "prop \"minimum record\" (sample : Sample) = sample.sampleCount < 5 || sample.sampleFlag",
+        ],
       ),
     ]
     (target =>
@@ -946,7 +1096,14 @@ test "recursive plans inside containers terminate and reach recursive constructo
     [
       (
         "main.mdk",
-        "data Tree a = Leaf a | Fork (List (Tree a)) deriving (Eq)\nleafOnly : Tree a -> Bool\nleafOnly (Leaf _) = True\nleafOnly (Fork _) = False\nprop \"nested recursion\" (trees : List (Tree Int)) = trees == trees\nprop \"recursive branch reached\" (trees : List (Tree Int)) = all leafOnly trees\n",
+        unlines [
+          "data Tree a = Leaf a | Fork (List (Tree a)) deriving (Eq)",
+          "leafOnly : Tree a -> Bool",
+          "leafOnly (Leaf _) = True",
+          "leafOnly (Fork _) = False",
+          "prop \"nested recursion\" (trees : List (Tree Int)) = trees == trees",
+          "prop \"recursive branch reached\" (trees : List (Tree Int)) = all leafOnly trees",
+        ],
       ),
     ]
     (target =>
@@ -965,7 +1122,11 @@ test "changing recursive type arguments can produce finite generated values" =
     [
       (
         "main.mdk",
-        "data Loop = Again Loop\ndata Rotate a b c = RotateNext (Rotate b c (List a)) | RotateEnd a\nprop \"finite changing arguments\" (value : Rotate Loop Loop Loop) = True\n",
+        unlines [
+          "data Loop = Again Loop",
+          "data Rotate a b c = RotateNext (Rotate b c (List a)) | RotateEnd a",
+          "prop \"finite changing arguments\" (value : Rotate Loop Loop Loop) = True",
+        ],
       ),
     ]
     (target =>
@@ -982,15 +1143,36 @@ test "an expected native abort pin preserves later ordinary test execution" =
     [
       (
         "verdict.mdk",
-        "public export data Verdict = Pass String String | Fail String String String\nexport\nisFailure : Verdict -> Bool\nisFailure (Fail _ _ _) = True\nisFailure (Pass _ _) = False\n",
+        unlines [
+          "public export data Verdict = Pass String String | Fail String String String",
+          "export",
+          "isFailure : Verdict -> Bool",
+          "isFailure (Fail _ _ _) = True",
+          "isFailure (Pass _ _) = False",
+        ],
       ),
       (
         "main.mdk",
-        "import test as TestAlias\nimport verdict.{Verdict(..), isFailure}\ntest \"known native abort\" = TestAlias.expectTrue (isFailure (Fail \"detail\" \"left\" \"right\"))\ntest \"later ordinary test\" = TestAlias.expectEqual 1 1\n",
+        unlines [
+          "import test as TestAlias",
+          "import verdict.{Verdict(..), isFailure}",
+          "test \"known native abort\" = TestAlias.expectTrue (isFailure (Fail \"detail\" \"left\" \"right\"))",
+          "test \"later ordinary test\" = TestAlias.expectEqual 1 1",
+        ],
       ),
       (
         "medaka-test-pins.toml",
-        "version = 1\n[[pin]]\nfile = \"main.mdk\"\nkind = \"test\"\nname = \"known native abort\"\nengine = \"native\"\nissue = 3857\nfailure = \"error\"\ndetail_lines = [\"native test run ended (probe exit 1) — ./verdict.mdk:4:0: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match; the abort happened while this test was running\"]\n",
+        unlines [
+          "version = 1",
+          "[[pin]]",
+          "file = \"main.mdk\"",
+          "kind = \"test\"",
+          "name = \"known native abort\"",
+          "engine = \"native\"",
+          "issue = 3857",
+          "failure = \"error\"",
+          "detail_lines = [\"native test run ended (probe exit 1) — ./verdict.mdk:4:0: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match; the abort happened while this test was running\"]",
+        ],
       ),
     ]
     (target => match runReportIn ["--engines", "eval,native"] target
@@ -1032,7 +1214,11 @@ test "unsupported fields remain capability errors when another constructor is fi
     [
       (
         "main.mdk",
-        "data Choice = Number Int | Function (Int -> Int)\nprop \"unsupported constructor field\" (value : Choice) = True\nprop \"neighbor\" (n : Int) = n == n\n",
+        unlines [
+          "data Choice = Number Int | Function (Int -> Int)",
+          "prop \"unsupported constructor field\" (value : Choice) = True",
+          "prop \"neighbor\" (n : Int) = n == n",
+        ],
       ),
     ]
     (target =>
@@ -1045,11 +1231,22 @@ test "abstract imported types can use their custom generators without exposing c
     [
       (
         "hidden.mdk",
-        "export data Hidden = Secret Int\nexport impl Arbitrary Hidden where\n  arbitrary () = Secret 500\n  shrink _ = []\nexport\nisValid : Hidden -> Bool\nisValid (Secret n) = n == 500\n",
+        unlines [
+          "export data Hidden = Secret Int",
+          "export impl Arbitrary Hidden where",
+          "  arbitrary () = Secret 500",
+          "  shrink _ = []",
+          "export",
+          "isValid : Hidden -> Bool",
+          "isValid (Secret n) = n == 500",
+        ],
       ),
       (
         "main.mdk",
-        "import hidden.{Hidden, isValid}\nprop \"abstract custom value\" (value : Hidden) = isValid value\n",
+        unlines [
+          "import hidden.{Hidden, isValid}",
+          "prop \"abstract custom value\" (value : Hidden) = isValid value",
+        ],
       ),
     ]
     (target =>
@@ -1062,19 +1259,41 @@ test "abstract imported types can use their custom generators without exposing c
         (runReport ["--engines", "eval,native"] target))
 
 negativeReplayPin : String -> String -> String
-negativeReplayPin engine name =
-  "[[pin]]\nfile = \"main.mdk\"\nkind = \"prop\"\nname = \"\{name}\"\nengine = \"\{engine}\"\nissue = 1\nseed = -9\ncases = 20\nfailure = \"false\"\n"
+negativeReplayPin engine name = unlines [
+  "[[pin]]",
+  "file = \"main.mdk\"",
+  "kind = \"prop\"",
+  "name = \"\{name}\"",
+  "engine = \"\{engine}\"",
+  "issue = 1",
+  "seed = -9",
+  "cases = 20",
+  "failure = \"false\"",
+]
 
 negativeReplayLedger : String
 negativeReplayLedger =
-  "version = 1\n\{negativeReplayPin "eval" "negative structural seed"}\{negativeReplayPin "eval" "negative custom seed"}\{negativeReplayPin "native" "negative structural seed"}\{negativeReplayPin "native" "negative custom seed"}"
+  unlines ["version = 1"]
+    ++ negativeReplayPin "eval" "negative structural seed"
+    ++ negativeReplayPin "eval" "negative custom seed"
+    ++ negativeReplayPin "native" "negative structural seed"
+    ++ negativeReplayPin "native" "negative custom seed"
 
 test "signed request seeds preserve the structural domain and complete custom RNG state" =
   withFixtures
     [
       (
         "main.mdk",
-        "import u64 as U\ndata SeedCheck = SeedCheck Bool\nimpl Arbitrary SeedCheck where\n  arbitrary () = SeedCheck (randomState () == U.truncate (0 - 9))\n  shrink _ = []\nprop \"negative structural seed\" (n : Int) = n >= (0 - 1000) && n <= 1000\nprop \"negative custom seed\" (value : SeedCheck) = match value\n  SeedCheck correct => correct\n",
+        unlines [
+          "import u64 as U",
+          "data SeedCheck = SeedCheck Bool",
+          "impl Arbitrary SeedCheck where",
+          "  arbitrary () = SeedCheck (randomState () == U.truncate (0 - 9))",
+          "  shrink _ = []",
+          "prop \"negative structural seed\" (n : Int) = n >= (0 - 1000) && n <= 1000",
+          "prop \"negative custom seed\" (value : SeedCheck) = match value",
+          "  SeedCheck correct => correct",
+        ],
       ),
       ("medaka-test-pins.toml", negativeReplayLedger),
     ]
@@ -1097,7 +1316,15 @@ test "user parameter names cannot shadow native runner counters and shrink local
     [
       (
         "main.mdk",
-        "calls : Ref Int\ncalls = Ref 0\nprop \"runner local names\" (remaining : Int) (fuel : Int) (candidate : Int) =\n  let prior = !calls\n  let _ = calls := prior + 1\n  remaining == remaining && fuel == fuel && candidate == candidate\nprop \"budget observer\" (n : Int) = !calls == 20 && n == n\n",
+        unlines [
+          "calls : Ref Int",
+          "calls = Ref 0",
+          "prop \"runner local names\" (remaining : Int) (fuel : Int) (candidate : Int) =",
+          "  let prior = !calls",
+          "  let _ = calls := prior + 1",
+          "  remaining == remaining && fuel == fuel && candidate == candidate",
+          "prop \"budget observer\" (n : Int) = !calls == 20 && n == n",
+        ],
       ),
     ]
     (target =>
@@ -1116,7 +1343,12 @@ test "unrelated generic declarations cannot change finite capability planning" =
     [
       (
         "main.mdk",
-        "data Loop = Again Loop\ndata Unused a b c d e f g h i j k l m n o p q r s t u v w x y = UnusedInt Int\nprop \"no finite value\" (value : Loop) = True\nprop \"neighbor\" (n : Int) = n == n\n",
+        unlines [
+          "data Loop = Again Loop",
+          "data Unused a b c d e f g h i j k l m n o p q r s t u v w x y = UnusedInt Int",
+          "prop \"no finite value\" (value : Loop) = True",
+          "prop \"neighbor\" (n : Int) = n == n",
+        ],
       ),
     ]
     (target =>
@@ -1129,7 +1361,12 @@ test "structural floats stay bounded and reach fractional values on both sides o
     [
       (
         "main.mdk",
-        "extern floor : Float -> Float\nprop \"float domain\" (value : Float) = value >= (0.0 - 1.0) && value <= 1.0\nprop \"only integral floats\" (value : Float) = value == floor value\nprop \"only nonpositive floats\" (value : Float) = value <= 0.0\n",
+        unlines [
+          "extern floor : Float -> Float",
+          "prop \"float domain\" (value : Float) = value >= (0.0 - 1.0) && value <= 1.0",
+          "prop \"only integral floats\" (value : Float) = value == floor value",
+          "prop \"only nonpositive floats\" (value : Float) = value <= 0.0",
+        ],
       ),
     ]
     (target =>
@@ -1150,7 +1387,12 @@ test "applied mutual recursion without a base remains a bounded capability error
     [
       (
         "main.mdk",
-        "data A = Wrap (B A)\ndata B a = Pack a\nprop \"no finite value\" (value : A) = True\nprop \"neighbor\" (n : Int) = n == n\n",
+        unlines [
+          "data A = Wrap (B A)",
+          "data B a = Pack a",
+          "prop \"no finite value\" (value : A) = True",
+          "prop \"neighbor\" (n : Int) = n == n",
+        ],
       ),
     ]
     (target =>
@@ -1163,7 +1405,22 @@ test "custom generators and shrinkers select the complete applied carrier" =
     [
       (
         "main.mdk",
-        "data Box a = Box a\nimpl Arbitrary (Box Int) where\n  arbitrary () = Box 500000\n  shrink (Box 0) = []\n  shrink _ = [Box 0]\nimpl Arbitrary (Box String) where\n  arbitrary () = Box \"custom string\"\n  shrink (Box \"\") = []\n  shrink _ = [Box \"\"]\nprop \"applied integer generator\" (value : Box Int) = match value\n  Box n => n == 500000\nprop \"applied string generator\" (value : Box String) = match value\n  Box text => text == \"custom string\"\nprop \"applied integer shrink\" (value : Box Int) = False\n",
+        unlines [
+          "data Box a = Box a",
+          "impl Arbitrary (Box Int) where",
+          "  arbitrary () = Box 500000",
+          "  shrink (Box 0) = []",
+          "  shrink _ = [Box 0]",
+          "impl Arbitrary (Box String) where",
+          "  arbitrary () = Box \"custom string\"",
+          "  shrink (Box \"\") = []",
+          "  shrink _ = [Box \"\"]",
+          "prop \"applied integer generator\" (value : Box Int) = match value",
+          "  Box n => n == 500000",
+          "prop \"applied string generator\" (value : Box String) = match value",
+          "  Box text => text == \"custom string\"",
+          "prop \"applied integer shrink\" (value : Box Int) = False",
+        ],
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -1197,7 +1454,23 @@ test "user prelude names preserve their meaning without capturing native helpers
     [
       (
         "main.mdk",
-        "map () = 99\noptionOr () = 99\ndebug () = 99\nintToString () = 99\nputStrLn () = 99\ndebugStringLit () = 99\ncharFromCode () = 99\ncharToStr () = 99\narrayLength () = 99\narrayGetUnsafe () = 99\narrayFromList () = 99\nstringLength () = 99\nstringSlice () = 99\nintToFloat () = 99\nprop \"shadowed helpers\" (n : Int) (text : String) (values : Array Int) (pair : (Int, Bool)) = map () == 99 && optionOr () == 99 && debug () == 99 && intToString () == 99 && putStrLn () == 99 && debugStringLit () == 99 && charFromCode () == 99 && charToStr () == 99 && arrayLength () == 99 && arrayGetUnsafe () == 99 && arrayFromList () == 99 && stringLength () == 99 && stringSlice () == 99 && intToFloat () == 99 && n == n && text == text && values == values && pair == pair\n",
+        unlines [
+          "map () = 99",
+          "optionOr () = 99",
+          "debug () = 99",
+          "intToString () = 99",
+          "putStrLn () = 99",
+          "debugStringLit () = 99",
+          "charFromCode () = 99",
+          "charToStr () = 99",
+          "arrayLength () = 99",
+          "arrayGetUnsafe () = 99",
+          "arrayFromList () = 99",
+          "stringLength () = 99",
+          "stringSlice () = 99",
+          "intToFloat () = 99",
+          "prop \"shadowed helpers\" (n : Int) (text : String) (values : Array Int) (pair : (Int, Bool)) = map () == 99 && optionOr () == 99 && debug () == 99 && intToString () == 99 && putStrLn () == 99 && debugStringLit () == 99 && charFromCode () == 99 && charToStr () == 99 && arrayLength () == 99 && arrayGetUnsafe () == 99 && arrayFromList () == 99 && stringLength () == 99 && stringSlice () == 99 && intToFloat () == 99 && n == n && text == text && values == values && pair == pair",
+        ],
       ),
     ]
     (target =>
@@ -1214,7 +1487,11 @@ test "user bindings cannot capture the former deterministic probe namespace" =
     [
       (
         "main.mdk",
-        "__np_558607535494355700_state : Bool\n__np_558607535494355700_state = True\nprop \"former nonce collision\" (n : Int) = n == n && __np_558607535494355700_state\n",
+        unlines [
+          "__np_558607535494355700_state : Bool",
+          "__np_558607535494355700_state = True",
+          "prop \"former nonce collision\" (n : Int) = n == n && __np_558607535494355700_state",
+        ],
       ),
     ]
     (target =>
@@ -1231,7 +1508,19 @@ test "custom property RNG guards use canonical primitives under user shadows" =
     [
       (
         "main.mdk",
-        "randomState () = 99\nrestoreRandomState n = n\nsetSeed n = n\ndata Wrap = Wrap Int\nimpl Arbitrary Wrap where\n  arbitrary () = Wrap 500000\n  shrink (Wrap 0) = []\n  shrink _ = [Wrap 0]\nprop \"shadowed RNG guards\" (value : Wrap) = match value\n  Wrap n => n == 500000 && randomState () == 99 && restoreRandomState 9 == 9 && setSeed 8 == 8\nprop \"shadowed RNG shrink\" (value : Wrap) = False\n",
+        unlines [
+          "randomState () = 99",
+          "restoreRandomState n = n",
+          "setSeed n = n",
+          "data Wrap = Wrap Int",
+          "impl Arbitrary Wrap where",
+          "  arbitrary () = Wrap 500000",
+          "  shrink (Wrap 0) = []",
+          "  shrink _ = [Wrap 0]",
+          "prop \"shadowed RNG guards\" (value : Wrap) = match value",
+          "  Wrap n => n == 500000 && randomState () == 99 && restoreRandomState 9 == 9 && setSeed 8 == 8",
+          "prop \"shadowed RNG shrink\" (value : Wrap) = False",
+        ],
       ),
     ]
     (target =>
@@ -1250,11 +1539,19 @@ test "abstract custom counterexamples preserve module privacy on both engines" =
     [
       (
         "hidden.mdk",
-        "export data Hidden = Secret Int\nexport impl Arbitrary Hidden where\n  arbitrary () = Secret 500000\n  shrink _ = []\n",
+        unlines [
+          "export data Hidden = Secret Int",
+          "export impl Arbitrary Hidden where",
+          "  arbitrary () = Secret 500000",
+          "  shrink _ = []",
+        ],
       ),
       (
         "main.mdk",
-        "import hidden.{Hidden}\nprop \"private counterexample\" (value : Hidden) = False\n",
+        unlines [
+          "import hidden.{Hidden}",
+          "prop \"private counterexample\" (value : Hidden) = False",
+        ],
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -1278,18 +1575,30 @@ test "abstract custom counterexamples preserve module privacy on both engines" =
             (propertyReports report)),
       ])
 
-genericTreeSource : String
-genericTreeSource =
-  "data Tree a = Leaf a | Node (Tree a)\nimpl Arbitrary (Tree a) requires Arbitrary a where\n  arbitrary () = Node (Leaf (arbitrary ()))\n  shrink (Node inner) = [inner]\n  shrink (Leaf _) = []\n"
+genericTreeLines : List String
+genericTreeLines = [
+  "data Tree a = Leaf a | Node (Tree a)",
+  "impl Arbitrary (Tree a) requires Arbitrary a where",
+  "  arbitrary () = Node (Leaf (arbitrary ()))",
+  "  shrink (Node inner) = [inner]",
+  "  shrink (Leaf _) = []",
+]
 
 test "generic custom generators discharge prerequisites and shrink recursive carriers" =
   withFixtures
     [
       (
         "main.mdk",
-        "import test.{expectEqual}\n"
-          ++ genericTreeSource
-          ++ "prop \"generic generator\" (value : Tree Int) = match value\n  Node _ => True\n  Leaf _ => False\nprop \"generic shrink\" (value : Tree Int) = False\ntest \"ordinary test after generic properties\" = expectEqual 4 (2 + 2)\n",
+        unlines
+          ("import test.{expectEqual}"
+            :: genericTreeLines
+              ++ [
+                "prop \"generic generator\" (value : Tree Int) = match value",
+                "  Node _ => True",
+                "  Leaf _ => False",
+                "prop \"generic shrink\" (value : Tree Int) = False",
+                "test \"ordinary test after generic properties\" = expectEqual 4 (2 + 2)",
+              ]),
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -1336,8 +1645,13 @@ test "missing generic prerequisites reject only dependent properties" =
     [
       (
         "main.mdk",
-        genericTreeSource
-          ++ "data Token = Token\nprop \"missing prerequisite\" (value : Tree Token) = True\nprop \"neighbor\" (n : Int) = n == n\n",
+        unlines
+          (genericTreeLines
+            ++ [
+              "data Token = Token",
+              "prop \"missing prerequisite\" (value : Tree Token) = True",
+              "prop \"neighbor\" (n : Int) = n == n",
+            ]),
       ),
     ]
     (target =>
@@ -1350,11 +1664,23 @@ test "imported generic custom carriers retain their module and nested argument i
     [
       (
         "boxes.mdk",
-        "public export data Box a = Box a\nexport impl Arbitrary (Box a) requires Arbitrary a where\n  arbitrary () = Box (arbitrary ())\n  shrink _ = []\nexport\nisBounded : Box Int -> Bool\nisBounded (Box n) = n >= (0 - 1000) && n <= 1000\n",
+        unlines [
+          "public export data Box a = Box a",
+          "export impl Arbitrary (Box a) requires Arbitrary a where",
+          "  arbitrary () = Box (arbitrary ())",
+          "  shrink _ = []",
+          "export",
+          "isBounded : Box Int -> Bool",
+          "isBounded (Box n) = n >= (0 - 1000) && n <= 1000",
+        ],
       ),
       (
         "main.mdk",
-        "import boxes.{Box, isBounded}\nprop \"imported generic carrier\" (value : Box Int) = isBounded value\nprop \"nested generic carrier\" (value : Box (List Int)) = True\n",
+        unlines [
+          "import boxes.{Box, isBounded}",
+          "prop \"imported generic carrier\" (value : Box Int) = isBounded value",
+          "prop \"nested generic carrier\" (value : Box (List Int)) = True",
+        ],
       ),
     ]
     (target =>
@@ -1373,7 +1699,20 @@ test "custom helpers retain the Arbitrary interface identity under standalone me
     [
       (
         "main.mdk",
-        "import test.{expectEqual}\ndata Box = Box Int\nimpl Arbitrary Box where\n  arbitrary () = Box 42\n  shrink _ = []\narbitrary : Unit -> Int\narbitrary () = 99\nshrink : Int -> List Int\nshrink _ = []\nprop \"custom method identity\" (value : Box) = match value\n  Box n => n == 42\ntest \"ordinary shadow remains visible\" = expectEqual 99 (arbitrary ())\n",
+        unlines [
+          "import test.{expectEqual}",
+          "data Box = Box Int",
+          "impl Arbitrary Box where",
+          "  arbitrary () = Box 42",
+          "  shrink _ = []",
+          "arbitrary : Unit -> Int",
+          "arbitrary () = 99",
+          "shrink : Int -> List Int",
+          "shrink _ = []",
+          "prop \"custom method identity\" (value : Box) = match value",
+          "  Box n => n == 42",
+          "test \"ordinary shadow remains visible\" = expectEqual 99 (arbitrary ())",
+        ],
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -1396,8 +1735,21 @@ test "typed custom helpers close over nominal fields and isolate missing prerequ
     [
       (
         "main.mdk",
-        genericTreeSource
-          ++ "data Seeded = Seeded Int\nimpl Arbitrary Seeded where\n  arbitrary () = Seeded 999999\n  shrink _ = []\ndata Outer = Outer Seeded\ndata Token = Token\ndata Missing = Missing (Tree Token)\nprop \"nested custom carrier\" (value : Outer) = match value\n  Outer (Seeded n) => n == 999999\nprop \"nested missing prerequisite\" (value : Missing) = True\nprop \"neighbor\" (n : Int) = n == n\n",
+        unlines
+          (genericTreeLines
+            ++ [
+              "data Seeded = Seeded Int",
+              "impl Arbitrary Seeded where",
+              "  arbitrary () = Seeded 999999",
+              "  shrink _ = []",
+              "data Outer = Outer Seeded",
+              "data Token = Token",
+              "data Missing = Missing (Tree Token)",
+              "prop \"nested custom carrier\" (value : Outer) = match value",
+              "  Outer (Seeded n) => n == 999999",
+              "prop \"nested missing prerequisite\" (value : Missing) = True",
+              "prop \"neighbor\" (n : Int) = n == n",
+            ]),
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -1428,7 +1780,13 @@ test "finite nonregular carriers can grow their arguments without expanding help
     [
       (
         "main.mdk",
-        "data Nest a = Empty | Step (Nest (List a))\nprop \"finite increasing carrier\" (value : Nest Int) = True\nprop \"increasing recursion is reachable\" (value : Nest Int) = match value\n  Empty => True\n  Step _ => False\n",
+        unlines [
+          "data Nest a = Empty | Step (Nest (List a))",
+          "prop \"finite increasing carrier\" (value : Nest Int) = True",
+          "prop \"increasing recursion is reachable\" (value : Nest Int) = match value",
+          "  Empty => True",
+          "  Step _ => False",
+        ],
       ),
     ]
     (target =>
@@ -1447,7 +1805,17 @@ test "native runner globals and helper functions preserve identically spelled us
     [
       (
         "main.mdk",
-        "__np_state : Int\n__np_state = 77\n__np_int : Unit -> Int\n__np_int () = 999999\n__np_prop_0 : Int -> Bool\n__np_prop_0 _ = False\n__np_shrink_0 : Int -> Int\n__np_shrink_0 _ = 88\nprop \"user helper bindings\" (n : Int) = __np_state == 77 && __np_int () == 999999 && not (__np_prop_0 n) && __np_shrink_0 n == 88\n",
+        unlines [
+          "__np_state : Int",
+          "__np_state = 77",
+          "__np_int : Unit -> Int",
+          "__np_int () = 999999",
+          "__np_prop_0 : Int -> Bool",
+          "__np_prop_0 _ = False",
+          "__np_shrink_0 : Int -> Int",
+          "__np_shrink_0 _ = 88",
+          "prop \"user helper bindings\" (n : Int) = __np_state == 77 && __np_int () == 999999 && not (__np_prop_0 n) && __np_shrink_0 n == 88",
+        ],
       ),
     ]
     (target =>
@@ -1464,11 +1832,20 @@ test "imported newtypes use exported custom generators while keeping counterexam
     [
       (
         "wrapped.mdk",
-        "export newtype Wrapped = Wrapped Int\nexport impl Arbitrary Wrapped where\n  arbitrary () = Wrapped 500000\n  shrink _ = []\n",
+        unlines [
+          "export newtype Wrapped = Wrapped Int",
+          "export impl Arbitrary Wrapped where",
+          "  arbitrary () = Wrapped 500000",
+          "  shrink _ = []",
+        ],
       ),
       (
         "main.mdk",
-        "import wrapped.{Wrapped}\nprop \"custom newtype\" (value : Wrapped) = True\nprop \"private newtype value\" (value : Wrapped) = False\n",
+        unlines [
+          "import wrapped.{Wrapped}",
+          "prop \"custom newtype\" (value : Wrapped) = True",
+          "prop \"private newtype value\" (value : Wrapped) = False",
+        ],
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -1499,7 +1876,21 @@ test "properties and ordinary tests share global cells with captured functions" 
     [
       (
         "main.mdk",
-        "import test.{expectEqual}\ncalls : Ref Int\ncalls = Ref 0\nincrement () = calls := !calls + 1\nprop \"captured global cell\" (n : Int) =\n  let prior = !calls\n  let _ = increment ()\n  !calls == prior + 1 && n == n\nprop \"captured mutation persists across laws\" (n : Int) = !calls == 20 && n == n\ntest \"captured global in ordinary test\" =\n  let prior = !calls\n  let _ = increment ()\n  expectEqual (prior + 1) (!calls)\n",
+        unlines [
+          "import test.{expectEqual}",
+          "calls : Ref Int",
+          "calls = Ref 0",
+          "increment () = calls := !calls + 1",
+          "prop \"captured global cell\" (n : Int) =",
+          "  let prior = !calls",
+          "  let _ = increment ()",
+          "  !calls == prior + 1 && n == n",
+          "prop \"captured mutation persists across laws\" (n : Int) = !calls == 20 && n == n",
+          "test \"captured global in ordinary test\" =",
+          "  let prior = !calls",
+          "  let _ = increment ()",
+          "  expectEqual (prior + 1) (!calls)",
+        ],
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -1524,7 +1915,19 @@ test "custom shrinking traverses nominal fields, list elements, and tuple compon
     [
       (
         "main.mdk",
-        "data Box = Box Int\nimpl Arbitrary Box where\n  arbitrary () = Box 500000\n  shrink (Box 1) = []\n  shrink _ = [Box 1]\ndata Outer = Outer Box\nprop \"nominal nested shrink\" (value : Outer) = False\nprop \"list nested shrink\" (values : List Box) = match values\n  [] => True\n  _ => False\nprop \"tuple nested shrink\" (value : (Box, Int)) = False\n",
+        unlines [
+          "data Box = Box Int",
+          "impl Arbitrary Box where",
+          "  arbitrary () = Box 500000",
+          "  shrink (Box 1) = []",
+          "  shrink _ = [Box 1]",
+          "data Outer = Outer Box",
+          "prop \"nominal nested shrink\" (value : Outer) = False",
+          "prop \"list nested shrink\" (values : List Box) = match values",
+          "  [] => True",
+          "  _ => False",
+          "prop \"tuple nested shrink\" (value : (Box, Int)) = False",
+        ],
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -1556,7 +1959,14 @@ test "abstract exports and newtypes retain structural generation in their owning
     [
       (
         "main.mdk",
-        "export data Hidden = Hidden Int\nexport newtype Wrapped = Wrapped Int\nprop \"owned abstract data\" (value : Hidden) = match value\n  Hidden n => n == n\nprop \"owned newtype\" (value : Wrapped) = match value\n  Wrapped n => n == n\n",
+        unlines [
+          "export data Hidden = Hidden Int",
+          "export newtype Wrapped = Wrapped Int",
+          "prop \"owned abstract data\" (value : Hidden) = match value",
+          "  Hidden n => n == n",
+          "prop \"owned newtype\" (value : Wrapped) = match value",
+          "  Wrapped n => n == n",
+        ],
       ),
     ]
     (target =>
@@ -1575,7 +1985,11 @@ test "native helper hygiene preserves user field names and counterexample labels
     [
       (
         "main.mdk",
-        "data Sample = Sample { __np_field : Int, __np_state : Int, __np_int : Int }\nprop \"prefixed field\" (__np_arg_0 : Sample) = __np_arg_0.__np_field == __np_arg_0.__np_field && __np_arg_0.__np_state == __np_arg_0.__np_state && __np_arg_0.__np_int == __np_arg_0.__np_int\nprop \"prefixed counterexample\" (__np_arg_0 : Sample) = False\n",
+        unlines [
+          "data Sample = Sample { __np_field : Int, __np_state : Int, __np_int : Int }",
+          "prop \"prefixed field\" (__np_arg_0 : Sample) = __np_arg_0.__np_field == __np_arg_0.__np_field && __np_arg_0.__np_state == __np_arg_0.__np_state && __np_arg_0.__np_int == __np_arg_0.__np_int",
+          "prop \"prefixed counterexample\" (__np_arg_0 : Sample) = False",
+        ],
       ),
     ]
     (target => match runReport ["--engines", "eval,native"] target
@@ -1607,11 +2021,23 @@ test "native helper hygiene preserves user field names and counterexample labels
 test "native constructor import aliases preserve user import aliases" =
   withFixtures
     [
-      ("flags.mdk", "export\nlive : Bool\nlive = True\n"),
+      (
+        "flags.mdk",
+        unlines [
+          "export",
+          "live : Bool",
+          "live = True",
+        ],
+      ),
       ("numbers.mdk", "public export data Box = Box Int\n"),
       (
         "main.mdk",
-        "import flags as NP0\nimport flags as NP1\nimport numbers.{Box}\nprop \"user import aliases\" (value : Box) = NP0.live && NP1.live\n",
+        unlines [
+          "import flags as NP0",
+          "import flags as NP1",
+          "import numbers.{Box}",
+          "prop \"user import aliases\" (value : Box) = NP0.live && NP1.live",
+        ],
       ),
     ]
     (target =>
@@ -1626,26 +2052,30 @@ test "native constructor import aliases preserve user import aliases" =
 -- `runSeededReport` at the 100-case budget the carrier fixtures need to reach
 -- their witnesses.
 runWideReport : Int -> String -> <Exec, IO> Result String (Int, Json)
-runWideReport seed target = do
-  (code, out, err) <- boundedVerbSeconds 120 (medakaBin ()) [
-    "test",
-    "--json",
-    "--engines",
-    "eval,native",
-    "--cases",
-    "100",
-    "--seed",
-    intToString seed,
-    target,
-  ]
-  if err /= "" then
-    Err "unexpected runner stderr: \{err}"
-  else
-    map (report => (code, report)) (parse out)
+runWideReport = runCasesReport 100 []
+
+boxPreamble : List String
+boxPreamble = [
+  "data Box a = Box a",
+  "impl Debug (Box a) requires Debug a where",
+  "  debug (Box x) = \"Box \" ++ debug x",
+  "impl Arbitrary (Box a) requires Arbitrary a where",
+  "  arbitrary () = Box (arbitrary ())",
+]
 
 carrierPayloadSource : String
 carrierPayloadSource =
-  "data Box a = Box a\nimpl Debug (Box a) requires Debug a where\n  debug (Box x) = \"Box \" ++ debug x\nimpl Arbitrary (Box a) requires Arbitrary a where\n  arbitrary () = Box (arbitrary ())\nprop \"box of an option\" (b : Box (Option Int)) = match b\n  Box (Some n) => n < 990\n  Box None => True\nprop \"box of a list\" (b : Box (List Int)) = match b\n  Box xs => length xs < 4\nprop \"box of an int\" (b : Box Int) = match b\n  Box n => n < 990\n"
+  unlines
+    (boxPreamble
+      ++ [
+        "prop \"box of an option\" (b : Box (Option Int)) = match b",
+        "  Box (Some n) => n < 990",
+        "  Box None => True",
+        "prop \"box of a list\" (b : Box (List Int)) = match b",
+        "  Box xs => length xs < 4",
+        "prop \"box of an int\" (b : Box Int) = match b",
+        "  Box n => n < 990",
+      ])
 
 detailOf : String -> Json -> Option String
 detailOf name report =
@@ -1685,7 +2115,16 @@ test "a custom carrier over a prelude Result builds natively and agrees with eva
     [
       (
         "main.mdk",
-        "data Box a = Box a\nimpl Debug (Box a) requires Debug a where\n  debug (Box x) = \"Box \" ++ debug x\nimpl Arbitrary (Box a) requires Arbitrary a where\n  arbitrary () = Box (arbitrary ())\nprop \"box of a result\" (b : Box (Result Int Int)) = match b\n  Box (Ok n) => n < 990\n  Box (Err n) => n < 990\nprop \"box of an error-only law\" (b : Box (Result Int Int)) = match b\n  Box (Ok _) => True\n  Box (Err _) => True\n",
+        unlines
+          (boxPreamble
+            ++ [
+              "prop \"box of a result\" (b : Box (Result Int Int)) = match b",
+              "  Box (Ok n) => n < 990",
+              "  Box (Err n) => n < 990",
+              "prop \"box of an error-only law\" (b : Box (Result Int Int)) = match b",
+              "  Box (Ok _) => True",
+              "  Box (Err _) => True",
+            ]),
       ),
     ]
     (target =>
@@ -1704,11 +2143,27 @@ test "a custom carrier keeps the module alias for a payload type an imported mod
     [
       (
         "pts.mdk",
-        "public export data Pt = Pt Int\nexport impl Arbitrary Pt where\n  arbitrary () = Pt 7\n  shrink _ = []\nexport impl Debug Pt where\n  debug (Pt n) = \"Pt \" ++ debug n\n",
+        unlines [
+          "public export data Pt = Pt Int",
+          "export impl Arbitrary Pt where",
+          "  arbitrary () = Pt 7",
+          "  shrink _ = []",
+          "export impl Debug Pt where",
+          "  debug (Pt n) = \"Pt \" ++ debug n",
+        ],
       ),
       (
         "main.mdk",
-        "import pts.{Pt(..)}\ndata Box a = Box a\nimpl Debug (Box a) requires Debug a where\n  debug (Box x) = \"Box \" ++ debug x\nimpl Arbitrary (Box a) requires Arbitrary a where\n  arbitrary () = Box (arbitrary ())\nprop \"box of an imported point\" (b : Box Pt) = match b\n  Box (Pt n) => n == 7\nprop \"box of an optional imported point\" (b : Box (Option Pt)) = match b\n  Box (Some (Pt n)) => n == 7\n  Box None => True\n",
+        unlines
+          ("import pts.{Pt(..)}"
+            :: boxPreamble
+              ++ [
+                "prop \"box of an imported point\" (b : Box Pt) = match b",
+                "  Box (Pt n) => n == 7",
+                "prop \"box of an optional imported point\" (b : Box (Option Pt)) = match b",
+                "  Box (Some (Pt n)) => n == 7",
+                "  Box None => True",
+              ]),
       ),
     ]
     (target =>
