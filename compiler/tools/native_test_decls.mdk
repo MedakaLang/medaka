@@ -10,6 +10,8 @@
 -- nor mark a binary stale when edited, and would owe no blessed snapshot —
 -- MEASURED: `find compiler -name '*.mdk' -not -name '*_test.mdk'` excludes it.
 --
+-- It builds the probe for either backend (`tools/probe_backend.mdk`).
+--
 -- `compiler/tools/native_doctest.mdk` does this for DOCTESTS.  This module is
 -- its sibling for the `test "…"` phase: it is the TEMPLATE, not shared code.
 -- The two arms differ in what they have to synthesize — a doctest already owns
@@ -48,7 +50,6 @@ import driver.build_cmd.{
   ScratchManifestError(..),
   scratchProbeManifest,
   cleanupTempDir,
-  runBuildNativeRoots,
   probeBuildPaths,
   BuildOptions(..),
   probeBuildOptions,
@@ -56,8 +57,13 @@ import driver.build_cmd.{
 import driver.loader.{entrySearchRoots}
 import support.util.{envOr, joinNl, splitNl}
 import tools.doctest.{ExResult(..)}
+import tools.probe_backend.{
+  ProbeBackend,
+  buildProbe,
+  probeBuiltHow,
+  runProbe,
+}
 import tools.probe_transcript.{
-  runUnderSeed,
   Chunk(..),
   Section(..),
   chunksOf,
@@ -122,19 +128,22 @@ expectedTags i (_ :: rest) =
 -- positionally aligned.  A target that cannot build reports the BUILD's own
 -- error on every test, which is loud by construction.
 export
-runNativeTests : String ->
+runNativeTests : ProbeBackend ->
+  String ->
   String ->
   List (String, Int, Expr) ->
   <IO> List ExResult
-runNativeTests target tsrc tests = match nativeRendered target tsrc tests
-  Err reason => map (_ => Errored reason) tests
-  Ok results => results
+runNativeTests backend target tsrc tests =
+  match nativeRendered backend target tsrc tests
+    Err reason => map (_ => Errored reason) tests
+    Ok results => results
 
-nativeRendered : String ->
+nativeRendered : ProbeBackend ->
+  String ->
   String ->
   List (String, Int, Expr) ->
   <IO> Result String (List ExResult)
-nativeRendered target tsrc tests = match makeTempDir ()
+nativeRendered backend target tsrc tests = match makeTempDir ()
   Err e => Err "native test runner: could not create a scratch directory: \{e}"
   Ok tmpDir =>
     -- The nonce is drawn HERE, before the probe source is written, so it
@@ -143,7 +152,7 @@ nativeRendered target tsrc tests = match makeTempDir ()
     let nonce = freshProbeNonce (mintNonce ()) testProbePrefixes tsrc
     -- `results` is bound (and so fully forced — Medaka is strict) BEFORE the
     -- teardown, so the probe binary still exists while it runs.
-    let results = runInTmp target tsrc tests tmpDir nonce
+    let results = runInTmp backend target tsrc tests tmpDir nonce
     cleanupTempDir tmpDir
     results
 
@@ -160,13 +169,14 @@ nativeRendered target tsrc tests = match makeTempDir ()
 scratchEntryName : String -> String
 scratchEntryName target = "ts_" ++ baseOf target
 
-runInTmp : String ->
+runInTmp : ProbeBackend ->
+  String ->
   String ->
   List (String, Int, Expr) ->
   String ->
   String ->
   <IO> Result String (List ExResult)
-runInTmp target tsrc tests tmpDir nonce =
+runInTmp backend target tsrc tests tmpDir nonce =
   let entryPath = joinPath tmpDir (scratchEntryName target)
   let outPath = joinPath tmpDir "ts_probe"
   match (scratchProbeManifest
@@ -184,16 +194,17 @@ runInTmp target tsrc tests tmpDir nonce =
         Err e =>
           Err
             "native test runner: could not write the probe source: \{hostText e}"
-        Ok _ => buildAndRun target entryPath outPath tmpDir tests nonce
+        Ok _ => buildAndRun backend target entryPath outPath tmpDir tests nonce
 
-buildAndRun : String ->
+buildAndRun : ProbeBackend ->
+  String ->
   String ->
   String ->
   String ->
   List (String, Int, Expr) ->
   String ->
   <IO> Result String (List ExResult)
-buildAndRun target entryPath outPath tmpDir tests nonce =
+buildAndRun backend target entryPath outPath tmpDir tests nonce =
   let paths = probeBuildPaths entryPath outPath
   let root = paths.bpRoot
   let medaka = paths.bpMedaka
@@ -209,16 +220,18 @@ buildAndRun target entryPath outPath tmpDir tests nonce =
     boExtraRoots = extraRoots,
     boRealTarget = Some target,
   }
-  match runBuildNativeRoots paths tmpDir options
+  match buildProbe backend paths tmpDir options
     Err rep =>
       Err
-        "native test runner: could not build \{target} natively\n\{ppBuildReport rep}"
-    Ok _ => match runUnderSeed [
-      "MEDAKA_ROOT=" ++ root,
-      "MEDAKA=" ++ medaka,
-      "MEDAKA_EMITTER=" ++ emitter,
-      outPath,
-    ]
+        "native test runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}"
+    Ok _ => match (runProbe
+      backend
+      [
+        "MEDAKA_ROOT=" ++ root,
+        "MEDAKA=" ++ medaka,
+        "MEDAKA_EMITTER=" ++ emitter,
+      ]
+      outPath)
       Err e => Err "native test runner: could not run the compiled probe: \{e}"
       Ok (code, out, errOut) => testsRendered nonce 0 tests code out errOut
 

@@ -885,12 +885,14 @@ public export data BuildPaths = BuildPaths {
 --              real strings instead of "" (see provenanceObject).  The wasm target
 --              has no such object and ignores it.
 --   boExtraRoots = additional search roots appended AFTER the P0-13 inputRoots
---              set; native only.
---   boStrictEmit = arms `MEDAKA_STRICT=1` for the emit subprocess only; native
---              only (see `runBuildNativeRoots`).
+--              set; the engine entries only (`runBuildNativeRoots`,
+--              `runBuildWasmRoots`).
+--   boStrictEmit = arms `MEDAKA_STRICT=1` for the emit subprocess only; the
+--              engine entries only.
 --   boProfile = which clang flags the link takes; native only.
 --   boRealTarget = the sibling target a synthesized test entry drives, handed to
---              the emitter child; the wasm path always unsets it.
+--              the emitter child; the engine entries only, the build verb
+--              always unsets it.
 public export data BuildOptions = BuildOptions {
   boKeepIr : Bool,
   boQuietEmit : Bool,
@@ -914,7 +916,7 @@ defaultBuildOptions = BuildOptions {
   boRealTarget = None,
 }
 
--- The `BuildPaths` of a native engine's probe build: root, `medaka` and `cc`
+-- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
 -- come from the environment, the entry and output vary per caller.
 export
 probeBuildPaths : String -> String -> <IO> BuildPaths
@@ -928,7 +930,7 @@ probeBuildPaths input out =
     bpOut = out,
   }
 
--- What `medaka test`'s native engines ask for: a probe link, with the child's
+-- What `medaka test`'s compiled engines ask for: a probe link, with the child's
 -- staleness check strict.
 export
 probeBuildOptions : BuildOptions
@@ -940,9 +942,9 @@ probeBuildOptions = { defaultBuildOptions |
 -- target = TNative (LLVM/clang) | TWasm (WasmGC + wasm-tools)
 -- options = this verb path honours only `boKeepIr`, `boQuietEmit` and `boStamp`
 --           (wasm: `boKeepIr` and `boQuietEmit`); every other field is ignored
---           and exists for the engine entry `runBuildNativeRoots`.  The wasm path
---           passes `boRealTarget = None` to `runEmitterFor`: the sibling target
---           stays unset there.
+--           and exists for the engine entries `runBuildNativeRoots` and
+--           `runBuildWasmRoots`.  Both verb paths pass `boRealTarget = None` to
+--           `runEmitterFor`: the sibling target stays unset there.
 -- frontGate = `Some ask` when the emitter child runs the program's front-end
 --             gate (`driver/front_gate.frontGate`): the `build` verb, whose
 --             process does no front-end work of its own.  `askDiagJson` (the
@@ -1238,15 +1240,49 @@ runBuildWasm : BuildPaths ->
 runBuildWasm paths options frontGate =
   withBuildScratch (tmpDir => runBuildWasmIn paths tmpDir options frontGate)
 
--- The front-end gate runs in the wasm emitter child, so an unset or missing
--- `MEDAKA_WASM_EMITTER`, or a missing `wasm-tools`, is reported before any
--- diagnostic about the program: without the emitter there is no gate.
+-- The build verb's root set and options, as `runBuildNativeIn` gives the native
+-- verb: no extra roots and no sibling target.
 runBuildWasmIn : BuildPaths ->
   String ->
   BuildOptions ->
   Option GateAsk ->
   <IO> Result BuildReport BuildReport
 runBuildWasmIn paths tmpDir options frontGate =
+  runBuildWasmRootsGo
+    paths
+    tmpDir
+    { defaultBuildOptions |
+      boKeepIr = options.boKeepIr,
+      boQuietEmit = options.boQuietEmit,
+    }
+    frontGate
+
+-- The wasm twin of `runBuildNativeRoots`, for `medaka test`'s wasm engine: its
+-- synthesized entry sits in a scratch dir, so `boExtraRoots` carries the real
+-- project's roots, `boRealTarget` the file the entry stands for, and
+-- `boStrictEmit` arms `MEDAKA_STRICT=1` for the emitter child.  Like the native
+-- entry it runs under no target profile.
+export
+runBuildWasmRoots : BuildPaths ->
+  String ->
+  BuildOptions ->
+  <IO> Result BuildReport BuildReport
+runBuildWasmRoots paths tmpDir options =
+  let held = !selectedProfile
+  selectedProfile := None
+  let res = runBuildWasmRootsGo paths tmpDir options None
+  selectedProfile := held
+  res
+
+-- The front-end gate runs in the wasm emitter child, so an unset or missing
+-- `MEDAKA_WASM_EMITTER`, or a missing `wasm-tools`, is reported before any
+-- diagnostic about the program: without the emitter there is no gate.
+runBuildWasmRootsGo : BuildPaths ->
+  String ->
+  BuildOptions ->
+  Option GateAsk ->
+  <IO> Result BuildReport BuildReport
+runBuildWasmRootsGo paths tmpDir options frontGate =
   let root = paths.bpRoot
   let inputAbs = paths.bpInput
   let outPath = paths.bpOut
@@ -1255,7 +1291,7 @@ runBuildWasmIn paths tmpDir options frontGate =
   let compilerDir = joinPath root "compiler"
   let stdlibDir = joinPath root "stdlib"
   -- P0-13: see the comment on runBuildNative's inputRoots — same fix.
-  let inputRoots = entrySearchRoots (dirOf inputAbs)
+  let inputRoots = entrySearchRoots (dirOf inputAbs) ++ options.boExtraRoots
   -- Same scratch-path invariant as the native path: the WAT is staged in THIS
   -- invocation's private mktemp dir, not at a globally-shared
   -- /tmp/medaka_build_<output basename>.wat that a concurrent build can clobber.
@@ -1281,12 +1317,12 @@ runBuildWasmIn paths tmpDir options frontGate =
       buildErr
         "error: wasm-tools not found on PATH; install it with `cargo install wasm-tools`"
     Some _ =>
-      match (runEmitterFor
-        frontGate
-        { options | boRealTarget = None }
-        diagPath
-        wasmEmitter
-        emitArgsBase)
+      let (emitProg, emitArgs) =
+        if options.boStrictEmit then
+          withStrictEmit wasmEmitter emitArgsBase
+        else
+          (wasmEmitter, emitArgsBase)
+      match runEmitterFor frontGate options diagPath emitProg emitArgs
         Err e =>
           buildErr
             "error: could not run the wasm emitter `\{wasmEmitter}`: \{e}"
