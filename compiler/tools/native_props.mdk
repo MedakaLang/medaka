@@ -1,19 +1,20 @@
 -- Native property runner.  It deliberately compiles one probe per target, then
 -- lets the driver (below) judge the printed Bool transcript.  A probe never
--- prints a pass/fail label of its own.
+-- prints a pass/fail label of its own.  It builds the probe for either backend
+-- (`tools/probe_backend.mdk`).
 
 import support.path.{hostText, joinPath, baseOf, dirOf, canonicalOrSelf}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
   Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
-  qualifiedLocal
+  programIsCore, qualifiedLocal
 }
 import frontend.desugar.{mapExpr}
-import tools.target_parse.{targetDesugared}
+import tools.target_parse.{targetDesugared, targetRaw}
 import driver.build_cmd.{
   ppBuildReport, makeTempDir, ScratchManifestError(..), scratchProbeManifest,
-  cleanupTempDir, runBuildNativeRoots, probeBuildPaths, BuildOptions(..),
-  probeBuildOptions, defaultMedakaRoot
+  cleanupTempDir, probeBuildPaths, BuildOptions(..), probeBuildOptions,
+  defaultMedakaRoot
 }
 import driver.loader.{
   entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
@@ -22,11 +23,14 @@ import driver.loader.{
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{envOr, joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}
+import tools.probe_backend.{
+  ProbeBackend, buildProbe, probeBuiltHow, probeLabel, runProbe
+}
 import tools.probe_transcript.{
-  runUnderSeed, Chunk(..), Section(..), chunksOf, decodeValue, endTag,
-  firstNonEmptyLine, mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce,
-  renameUserMain, runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
-  sentinelLine, startTag, tagsInOrder, valuePrintExprWith
+  Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
+  mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, renameUserMain,
+  runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix, sentinelLine,
+  startTag, tagsInOrder, valuePrintExprWith
 }
 import tools.printer.{exprToLexableString, ppTy}
 import tools.prop_plan.{
@@ -35,7 +39,7 @@ import tools.prop_plan.{
   PlanVisibility(..), planErrorText, buildPlanEnvModules, planFor, planDef,
   instantiateCtor, typeKeyWord, ctorWeights, listLengthBound, listBoundDecays,
   listLenMax, optionWeights, resultWeights, maxGenDepth, SoftWeight(..),
-  softCtorWeights, intMin, intMax, structuralRngModulus,
+  softCtorWeights, builtinOrigin, intMin, intMax, structuralRngModulus,
   structuralRngMultiplier, structuralRngIncrement, structuralRngMixMultiplier1,
   structuralRngMixMultiplier2, structuralRngWordModulus, structuralRngWordHalf,
   ShrinkAction(..), shrinkActions, IntShrinkStep(..), intShrinkSteps
@@ -65,17 +69,19 @@ expectedTags i (_ :: rest) =
 -- The command path supplies paired raw/runtime declarations so the native
 -- renderer can share identity-aware planning with the evaluator.
 export
-runNativePlannedPropRequests : String ->
+runNativePlannedPropRequests : ProbeBackend ->
+  String ->
   String ->
   List PlanModule ->
   List PropRequest ->
   <IO> List PropResult
-runNativePlannedPropRequests target tsrc modules requests =
+runNativePlannedPropRequests backend target tsrc modules requests =
   runNativePropPlan
+    backend
     target
     tsrc
     modules
-    (planNativePropRequests target tsrc modules requests)
+    (planNativePropRequests backend target tsrc modules requests)
 
 -- The planning half of `runNativePlannedPropRequests`: either every requested
 -- result is already decided (no probe is needed), or the planned laws that a
@@ -87,38 +93,49 @@ export data NativePropPlan =
 -- The plan for the file `target`, whose modules' import spellings are read
 -- from disk; the planning itself is `plannedRequests`.
 export
-planNativePropRequests : String ->
+planNativePropRequests : ProbeBackend ->
+  String ->
   String ->
   List PlanModule ->
   List PropRequest ->
   <IO> NativePropPlan
-planNativePropRequests target tsrc modules requests =
-  plannedRequests (probeImportSpellings target modules) tsrc modules requests
+planNativePropRequests backend target tsrc modules requests =
+  plannedRequests
+    backend
+    (probeImportSpellings target modules)
+    tsrc
+    modules
+    requests
 
-plannedRequests : ImportSpellings ->
+plannedRequests : ProbeBackend ->
+  ImportSpellings ->
   String ->
   List PlanModule ->
   List PropRequest ->
   NativePropPlan
-plannedRequests spellings tsrc modules requests =
+plannedRequests backend spellings tsrc modules requests =
   let props = filterProps (desugarProps tsrc)
   match requestIndex requests omEmpty
     Err duplicate =>
-      NativePropsSettled (nativeProtocolErrors duplicate requests)
+      NativePropsSettled (nativeProtocolErrors backend duplicate requests)
     Ok index => match duplicateSelectedPropName props index omEmpty
       Some duplicate =>
         NativePropsSettled
           (nativeProtocolErrors
+            backend
             "duplicate property declaration name \"\{duplicate}\""
             requests)
       None => match buildPlanEnvModules (plannedRoot modules) modules
         Err e =>
           NativePropsSettled
-            (plannedResults (planCapabilities props index (planErrorText e)) [])
+            (plannedResults
+              backend
+              (planCapabilities props index (planErrorText e))
+              [])
         Ok env =>
           let outcomes = plannedOutcomes env spellings modules props index
           match plannedRunnable outcomes
-            [] => NativePropsSettled (plannedResults outcomes [])
+            [] => NativePropsSettled (plannedResults backend outcomes [])
             runnable => NativePropsToRun env spellings outcomes runnable
 
 -- The rows of a plan that needs no probe.
@@ -129,25 +146,32 @@ nativePropsSettled (NativePropsToRun _ _ _ _) = None
 
 -- The plan run through this engine's own probe.
 export
-runNativePropPlan : String ->
+runNativePropPlan : ProbeBackend ->
+  String ->
   String ->
   List PlanModule ->
   NativePropPlan ->
   <IO> List PropResult
-runNativePropPlan _ _ _ (NativePropsSettled rows) = rows
-runNativePropPlan target tsrc modules (NativePropsToRun env spellings outcomes runnable) =
+runNativePropPlan _ _ _ _ (NativePropsSettled rows) = rows
+runNativePropPlan backend target tsrc modules (NativePropsToRun env spellings outcomes runnable) =
   plannedRowsFrom
+    backend
     outcomes
     runnable
-    (nativeRenderedPlanned target tsrc spellings modules env runnable)
+    (nativeRenderedPlanned backend target tsrc spellings modules env runnable)
 
-plannedRowsFrom : List NativePlanOutcome ->
+plannedRowsFrom : ProbeBackend ->
+  List NativePlanOutcome ->
   List NativePlanOutcome ->
   Result NativeFailure (List PropResult) ->
   List PropResult
-plannedRowsFrom outcomes runnable (Err failure) =
-  plannedResults outcomes (map (nativePlannedFailure failure) runnable)
-plannedRowsFrom outcomes _ (Ok rows) = plannedResults outcomes rows
+plannedRowsFrom backend outcomes runnable (Err failure) =
+  plannedResults
+    backend
+    outcomes
+    (map (nativePlannedFailure backend failure) runnable)
+plannedRowsFrom backend outcomes _ (Ok rows) =
+  plannedResults backend outcomes rows
 
 -- This engine's part of a probe, as `tools/native_probe.mdk` merges it with
 -- the other native arms of the same file: the sentinel prefix, the import
@@ -162,22 +186,24 @@ propSection nonce _ (NativePropsSettled _) = Section {
   secEntry = [],
 }
 propSection nonce modules (NativePropsToRun env spellings _ jobs) =
-  plannedSection nonce spellings modules env jobs
+  plannedSection nonce PlainTarget spellings modules env jobs
 
 -- One probe run's exit code, stdout and stderr, read back as the plan's rows.
 export
-propResultsFromRun : String ->
+propResultsFromRun : ProbeBackend ->
+  String ->
   NativePropPlan ->
   Int ->
   String ->
   String ->
   List PropResult
-propResultsFromRun _ (NativePropsSettled rows) _ _ _ = rows
-propResultsFromRun nonce (NativePropsToRun _ _ outcomes runnable) code stdout stderr =
+propResultsFromRun _ _ (NativePropsSettled rows) _ _ _ = rows
+propResultsFromRun backend nonce (NativePropsToRun _ _ outcomes runnable) code stdout stderr =
   plannedRowsFrom
+    backend
     outcomes
     runnable
-    (plannedRendered nonce runnable code stdout stderr)
+    (plannedRendered backend nonce runnable code stdout stderr)
 plannedRoot : List PlanModule -> String
 plannedRoot [] = ""
 plannedRoot [PlanModule name _ _] = name
@@ -250,7 +276,7 @@ type ImportSpellings = OrdMap (Result String String)
 
 -- The spellings of the path-keyed modules among `modules`, resolved against
 -- the target's search roots and its project's dependencies.  The probe's load
--- (`runBuildNativeRoots`) puts its own directory, which holds only the probe
+-- (`buildProbe`) puts its own directory, which holds only the probe
 -- entry, before those roots and the compiler's source directory before the
 -- stdlib, and adds one dependency on the stdlib, so a spelling that reaches the
 -- file here reaches it in the probe, except the probe entry's own spelling
@@ -343,12 +369,15 @@ data NativeFailure =
   | NativeRuntimeFailure String
   | NativeProtocolFailure String
 
-nativePlannedFailure : NativeFailure -> NativePlanOutcome -> PropResult
-nativePlannedFailure failure (NativeRunnable d r _) =
-  nativeFailure failure (d, r)
-nativePlannedFailure failure _ =
+nativePlannedFailure : ProbeBackend ->
+  NativeFailure ->
+  NativePlanOutcome ->
   PropResult
-    "native"
+nativePlannedFailure backend failure (NativeRunnable d r _) =
+  nativeFailure backend failure (d, r)
+nativePlannedFailure backend failure _ =
+  PropResult
+    (probeLabel backend)
     "<invalid prop>"
     PropErroredResult
     (Some (nativeFailureKind failure))
@@ -356,31 +385,40 @@ nativePlannedFailure failure _ =
     0
     0
 
-plannedResults : List NativePlanOutcome -> List PropResult -> List PropResult
-plannedResults [] _ = []
-plannedResults ((NativeCapability d r message) :: rest) rows =
+plannedResults : ProbeBackend ->
+  List NativePlanOutcome ->
+  List PropResult ->
+  List PropResult
+-- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+plannedResults _ [] _ = []
+plannedResults backend ((NativeCapability d r message) :: rest) rows =
   PropResult
-      "native"
+      (probeLabel backend)
       (propName d)
       PropErroredResult
       (Some PropCapabilityError)
       message
       (propRequestSeed r)
       (propRequestCases r)
-    :: plannedResults rest rows
-plannedResults ((NativeRunnable d r _) :: rest) rows =
-  nativeRowFor (propName d) r rows :: plannedResults rest rows
+    :: plannedResults backend rest rows
+plannedResults backend ((NativeRunnable d r _) :: rest) rows =
+  nativeRowFor backend (propName d) r rows :: plannedResults backend rest rows
 
-nativeRowFor : String -> PropRequest -> List PropResult -> PropResult
-nativeRowFor name r xs0 = go xs0
+nativeRowFor : ProbeBackend ->
+  String ->
+  PropRequest ->
+  List PropResult ->
+  PropResult
+nativeRowFor backend name r xs0 = go xs0
   where
     go [] =
       PropResult
-        "native"
+        (probeLabel backend)
         (propRequestName r)
         PropErroredResult
         (Some PropRuntimeError)
-        "native property runner: the compiled probe omitted this property result"
+        "\{probeLabel backend} property runner: the compiled probe omitted this property result"
         (propRequestSeed r)
         (propRequestCases r)
     go ((row@(PropResult _ rowName _ _ _ _ _)) :: rest) =
@@ -415,18 +453,21 @@ duplicateSelectedPropName ((DProp _ name _ _) :: rest) requests seen =
 duplicateSelectedPropName (_ :: rest) requests seen =
   duplicateSelectedPropName rest requests seen
 
-nativeProtocolErrors : String -> List PropRequest -> List PropResult
-nativeProtocolErrors duplicate requests =
-  map (nativeProtocolError duplicate) requests
+nativeProtocolErrors : ProbeBackend ->
+  String ->
+  List PropRequest ->
+  List PropResult
+nativeProtocolErrors backend duplicate requests =
+  map (nativeProtocolError backend duplicate) requests
 
-nativeProtocolError : String -> PropRequest -> PropResult
-nativeProtocolError duplicate r =
+nativeProtocolError : ProbeBackend -> String -> PropRequest -> PropResult
+nativeProtocolError backend duplicate r =
   PropResult
-    "native"
+    (probeLabel backend)
     (propRequestName r)
     PropErroredResult
     (Some PropProtocolError)
-    "native property runner: \{duplicate}"
+    "\{probeLabel backend} property runner: \{duplicate}"
     (propRequestSeed r)
     (propRequestCases r)
 
@@ -443,19 +484,22 @@ nativeFailureText (NativeBuildFailure text) = text
 nativeFailureText (NativeRuntimeFailure text) = text
 nativeFailureText (NativeProtocolFailure text) = text
 
-nativeFailure : NativeFailure -> (Decl, PropRequest) -> PropResult
-nativeFailure failure (DProp _ name _ _, r) =
+nativeFailure : ProbeBackend ->
+  NativeFailure ->
+  (Decl, PropRequest) ->
   PropResult
-    "native"
+nativeFailure backend failure (DProp _ name _ _, r) =
+  PropResult
+    (probeLabel backend)
     name
     PropErroredResult
     (Some (nativeFailureKind failure))
     (nativeFailureText failure)
     (propRequestSeed r)
     (propRequestCases r)
-nativeFailure failure (_, r) =
+nativeFailure backend failure (_, r) =
   PropResult
-    "native"
+    (probeLabel backend)
     "<invalid prop>"
     PropErroredResult
     (Some (nativeFailureKind failure))
@@ -463,27 +507,29 @@ nativeFailure failure (_, r) =
     (propRequestSeed r)
     (propRequestCases r)
 
-nativeRenderedPlanned : String ->
+nativeRenderedPlanned : ProbeBackend ->
+  String ->
   String ->
   ImportSpellings ->
   List PlanModule ->
   PlanEnv ->
   List NativePlanOutcome ->
   <IO> Result NativeFailure (List PropResult)
-nativeRenderedPlanned target tsrc spellings modules env jobs =
+nativeRenderedPlanned backend target tsrc spellings modules env jobs =
   match makeTempDir ()
     Err e =>
       Err
         (NativeRuntimeFailure
-          "native property runner: could not create a scratch directory: \{e}")
+          "\{probeLabel backend} property runner: could not create a scratch directory: \{e}")
     Ok tmp =>
       let nonce = freshProbeNonce (mintNonce ()) propProbePrefixes tsrc
       let rendered =
-        runInTmpPlanned target tsrc spellings modules env jobs tmp nonce
+        runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce
       cleanupTempDir tmp
       rendered
 
-runInTmpPlanned : String ->
+runInTmpPlanned : ProbeBackend ->
+  String ->
   String ->
   ImportSpellings ->
   List PlanModule ->
@@ -492,7 +538,7 @@ runInTmpPlanned : String ->
   String ->
   String ->
   <IO> Result NativeFailure (List PropResult)
-runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
+runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce =
   let entry = joinPath tmp (scratchEntryName target)
   let out = joinPath tmp "prop_probe"
   match (scratchProbeManifest
@@ -503,70 +549,68 @@ runInTmpPlanned target tsrc spellings modules env jobs tmp nonce =
     Err (ScratchFailure e) =>
       Err
         (NativeBuildFailure
-          "native property runner: could not create the scratch manifest: \{e}")
+          "\{probeLabel backend} property runner: could not create the scratch manifest: \{e}")
     Ok manifest => match writeFile (joinPath tmp "medaka.toml") manifest
       Err e =>
         Err
           (NativeBuildFailure
-            "native property runner: could not write the scratch manifest: \{hostText e}")
+            "\{probeLabel backend} property runner: could not write the scratch manifest: \{hostText e}")
       Ok _ =>
-        match (writeFile
-          entry
-          (plannedProbeSource nonce target tsrc spellings modules env jobs))
+        let written = do
+          _ <- writeCoreShim tmp nonce target tsrc
+          writeFile
+            entry
+            (plannedProbeSource nonce target tsrc spellings modules env jobs)
+        match written
           Err e =>
             Err
               (NativeBuildFailure
-                "native property runner: could not write the probe source: \{hostText e}")
-          Ok _ => buildAndRunPlanned target entry out tmp jobs nonce
+                "\{probeLabel backend} property runner: could not write the probe source: \{hostText e}")
+          Ok _ => buildAndRunPlanned backend target entry out tmp jobs nonce
 
-buildAndRunPlanned : String ->
+buildAndRunPlanned : ProbeBackend ->
+  String ->
   String ->
   String ->
   String ->
   List NativePlanOutcome ->
   String ->
   <IO> Result NativeFailure (List PropResult)
-buildAndRunPlanned target entry out tmp jobs nonce =
+buildAndRunPlanned backend target entry out tmp jobs nonce =
   let paths = probeBuildPaths entry out
-  let root = paths.bpRoot
-  let medaka = paths.bpMedaka
-  let emitter = envOr "MEDAKA_EMITTER" (joinPath root "medaka_emitter")
   let options = { probeBuildOptions |
     boExtraRoots = entrySearchRoots (dirOf target),
     boRealTarget = Some target,
   }
-  match runBuildNativeRoots paths tmp options
+  match buildProbe backend paths tmp options
     Err rep =>
       Err
         (NativeBuildFailure
-          "native property runner: could not build \{target} natively\n\{ppBuildReport rep}")
-    Ok _ => match runUnderSeed [
-      "MEDAKA_ROOT=" ++ root,
-      "MEDAKA=" ++ medaka,
-      "MEDAKA_EMITTER=" ++ emitter,
-      out,
-    ]
+          "\{probeLabel backend} property runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}")
+    Ok _ => match runProbe backend paths []
       Err e =>
         Err
           (NativeRuntimeFailure
-            "native property runner: could not run the compiled probe: \{e}")
-      Ok (code, stdout, stderr) => plannedRendered nonce jobs code stdout stderr
+            "\{probeLabel backend} property runner: could not run the compiled probe: \{e}")
+      Ok (code, stdout, stderr) =>
+        plannedRendered backend nonce jobs code stdout stderr
 
-plannedRendered : String ->
+plannedRendered : ProbeBackend ->
+  String ->
   List NativePlanOutcome ->
   Int ->
   String ->
   String ->
   Result NativeFailure (List PropResult)
-plannedRendered nonce jobs code stdout stderr =
+plannedRendered backend nonce jobs code stdout stderr =
   let props = plannedDeclRequests jobs
   let chunks = chunksOf (noncedPrefix sentinelBase nonce) (splitNl stdout)
   if tagsInOrder (expectedTags 0 props) chunks then
-    Ok (renderAll chunks (abortNote code stderr) 0 props)
+    Ok (renderAll backend chunks (abortNote backend code stderr) 0 props)
   else
     Err
       (NativeProtocolFailure
-        "native property runner: the probe printed a forged or malformed transcript; no property result was trusted")
+        "\{probeLabel backend} property runner: the probe printed a forged or malformed transcript; no property result was trusted")
 
 plannedDeclRequests : List NativePlanOutcome -> List (Decl, PropRequest)
 plannedDeclRequests [] = []
@@ -577,10 +621,10 @@ plannedDeclRequests (_ :: rest) = plannedDeclRequests rest
 scratchEntryName : String -> String
 scratchEntryName target = "prop_" ++ baseOf target
 
-abortNote : Int -> String -> String
-abortNote code stderr =
+abortNote : ProbeBackend -> Int -> String -> String
+abortNote backend code stderr =
   let first = firstNonEmptyLine (splitNl stderr)
-  "native property run ended (probe exit \{intToString code})\{if first == "" then "" else " — " ++ first}"
+  "\{probeLabel backend} property run ended (probe exit \{intToString code})\{if first == "" then "" else " — " ++ first}"
 
 data TranscriptField =
   | FieldMissing
@@ -596,13 +640,14 @@ transcriptField tag chunks = match omLookup tag chunks
     Some text => FieldDecoded text
     None => FieldMalformed
 
-renderAll : List Chunk ->
+renderAll : ProbeBackend ->
+  List Chunk ->
   String ->
   Int ->
   List (Decl, PropRequest) ->
   List PropResult
-renderAll chunks note i requests =
-  renderIndexed (indexNativeChunks chunks omEmpty) note i requests
+renderAll backend chunks note i requests =
+  renderIndexed backend (indexNativeChunks chunks omEmpty) note i requests
 
 indexNativeChunks : List Chunk -> OrdMap Chunk -> OrdMap Chunk
 indexNativeChunks [] index = index
@@ -610,24 +655,26 @@ indexNativeChunks ((chunk@(Chunk tag _ _)) :: rest) index =
   let next = if omHasKey tag index then index else omInsert tag chunk index
   indexNativeChunks rest next
 
-renderIndexed : OrdMap Chunk ->
+renderIndexed : ProbeBackend ->
+  OrdMap Chunk ->
   String ->
   Int ->
   List (Decl, PropRequest) ->
   List PropResult
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-renderIndexed _ _ _ [] = []
-renderIndexed chunks note i ((_, request) :: rest) =
-  classifyNativeFields chunks note request i
-    :: renderIndexed chunks note (i + 1) rest
+renderIndexed _ _ _ _ [] = []
+renderIndexed backend chunks note i ((_, request) :: rest) =
+  classifyNativeFields backend chunks note request i
+    :: renderIndexed backend chunks note (i + 1) rest
 
-classifyNativeFields : OrdMap Chunk ->
+classifyNativeFields : ProbeBackend ->
+  OrdMap Chunk ->
   String ->
   PropRequest ->
   Int ->
   PropResult
-classifyNativeFields chunks note request i =
+classifyNativeFields backend chunks note request i =
   let name = propRequestName request
   let seed = propRequestSeed request
   let cases = propRequestCases request
@@ -637,21 +684,43 @@ classifyNativeFields chunks note request i =
     transcriptField (detailTag i) chunks,
   )
     (FieldMalformed, _, _) =>
-      nativeProtocolError "malformed replay seed in native transcript" request
+      nativeProtocolError
+        backend
+        "malformed replay seed in \{probeLabel backend} transcript"
+        request
     (_, FieldMalformed, _) =>
-      nativeProtocolError "malformed result value in native transcript" request
+      nativeProtocolError
+        backend
+        "malformed result value in \{probeLabel backend} transcript"
+        request
     (_, _, FieldMalformed) =>
-      nativeProtocolError "malformed detail in native transcript" request
+      nativeProtocolError
+        backend
+        "malformed detail in \{probeLabel backend} transcript"
+        request
     (FieldDecoded seedText, _, _) if toInt seedText /= Some seed =>
-      nativeProtocolError "invalid replay seed in native transcript" request
+      nativeProtocolError
+        backend
+        "invalid replay seed in \{probeLabel backend} transcript"
+        request
     (_, FieldDecoded boolText, _) if boolText /= "True"
       && boolText /= "False" =>
-      nativeProtocolError "invalid result value in native transcript" request
+      nativeProtocolError
+        backend
+        "invalid result value in \{probeLabel backend} transcript"
+        request
     (FieldDecoded _, FieldDecoded "True", FieldDecoded detail) =>
-      PropResult "native" name PropPassedResult None detail seed cases
+      PropResult
+        (probeLabel backend)
+        name
+        PropPassedResult
+        None
+        detail
+        seed
+        cases
     (FieldDecoded _, FieldDecoded "False", FieldDecoded detail) =>
       PropResult
-        "native"
+        (probeLabel backend)
         name
         PropFailedResult
         (Some PropLawFalse)
@@ -660,7 +729,7 @@ classifyNativeFields chunks note request i =
         cases
     _ =>
       PropResult
-        "native"
+        (probeLabel backend)
         name
         PropErroredResult
         (Some PropRuntimeError)
@@ -678,6 +747,7 @@ propProbePrefixes = [
   "NpCore_",
   "NpRuntime_",
   "NpModule_",
+  "np_core_",
   runtimeDependencyPrefix,
 ]
 
@@ -690,7 +760,8 @@ plannedProbeSource : String ->
   List NativePlanOutcome ->
   String
 plannedProbeSource nonce target tsrc spellings modules env jobs =
-  let section = plannedSection nonce spellings modules env jobs
+  let section =
+    plannedSection nonce (probeTarget target tsrc) spellings modules env jobs
   joinNl
     (section.secImports
       ++ [probeTargetSource target tsrc, ""]
@@ -699,18 +770,20 @@ plannedProbeSource nonce target tsrc spellings modules env jobs =
       ++ section.secEntry
       ++ [""])
 
+-- [kind]: whether the probe declares the prelude's shape (`probeTarget`).
 plannedSection : String ->
+  ProbeTarget ->
   ImportSpellings ->
   List PlanModule ->
   PlanEnv ->
   List NativePlanOutcome ->
   Section
-plannedSection nonce spellings modules env jobs =
+plannedSection nonce kind spellings modules env jobs =
   let graph = sharedGraph env jobs
   let prefix = genNodePrefix nonce
   Section {
     secPrefix = noncedPrefix sentinelBase nonce,
-    secImports = plannedImports nonce spellings modules graph,
+    secImports = plannedImports nonce kind spellings modules graph,
     secDecls =
       [
           "\{generatedPrefix nonce}state : Ref Int",
@@ -755,7 +828,7 @@ plannedSection nonce spellings modules env jobs =
           "\{generatedPrefix nonce}join_strings sep (x :: xs) = x ++ sep ++ \{generatedPrefix nonce}join_strings sep xs",
           "",
           "\{generatedPrefix nonce}array_to_list arr = \{generatedPrefix nonce}array_to_list_go arr 0",
-          "\{generatedPrefix nonce}array_to_list_go arr i = if i >= \{runtimeAlias nonce}.arrayLength arr then [] else arr[i] :: \{generatedPrefix nonce}array_to_list_go arr (i + 1)",
+          "\{generatedPrefix nonce}array_to_list_go arr i = if i >= \{runtimeAlias nonce}.arrayLength arr then [] else \{subscript nonce kind "arr" "i"} :: \{generatedPrefix nonce}array_to_list_go arr (i + 1)",
           "",
           "\{generatedPrefix nonce}delete_each [] = []",
           "\{generatedPrefix nonce}delete_each (x :: xs) = xs :: \{coreAlias nonce}.map (ys => x :: ys) (\{generatedPrefix nonce}delete_each xs)",
@@ -781,16 +854,56 @@ coreAlias nonce = "NpCore_\{probeNameNonce nonce}"
 generatedPrefix : String -> String
 generatedPrefix nonce = "__np_\{probeNameNonce nonce}_"
 
+-- The probe splices the target's declarations, so a target declaring the
+-- prelude's shape (`programIsCore`) makes the probe the prelude too.  Resolve
+-- seeds no prelude into the prelude, and the prelude cannot import itself, so
+-- such a probe reaches core through `coreShimModule`, an ordinary module that
+-- re-exports it.
+data ProbeTarget = PlainTarget | PreludeShapedTarget
+
+probeTarget : String -> String -> ProbeTarget
+probeTarget target tsrc =
+  if splicesTarget target && programIsCore (targetRaw tsrc) then
+    PreludeShapedTarget
+  else
+    PlainTarget
+
+-- The module the probe imports core's names from.
+coreSource : String -> ProbeTarget -> String
+coreSource _ PlainTarget = "core"
+coreSource nonce PreludeShapedTarget = coreShimModule nonce
+
+coreShimModule : String -> String
+coreShimModule nonce = "np_core_\{probeNameNonce nonce}"
+
+-- `coreShimModule` beside a prelude-shaped probe in [tmp]; no file otherwise.
+writeCoreShim : String -> String -> String -> String -> <IO> Result String Unit
+writeCoreShim tmp nonce target tsrc = match probeTarget target tsrc
+  PreludeShapedTarget =>
+    writeFile
+      (joinPath tmp "\{coreShimModule nonce}.mdk")
+      "export import core.*\n"
+  PlainTarget => Ok ()
+
+-- `arr[i]` as the probe spells it.  In the prelude desugar spells a subscript
+-- with the bare `index` the program itself declares, so a prelude-shaped
+-- probe names core's through its alias.
+subscript : String -> ProbeTarget -> String -> String -> String
+subscript _ PlainTarget arr i = "\{arr}[\{i}]"
+subscript nonce PreludeShapedTarget arr i =
+  "\{coreAlias nonce}.index \{arr} \{i}"
+
 generatedName : String -> String -> String
 generatedName nonce stem = generatedPrefix nonce ++ stem
 
 plannedImports : String ->
+  ProbeTarget ->
   ImportSpellings ->
   List PlanModule ->
   NativeGraph ->
   List String
-plannedImports nonce spellings modules graph =
-  "import core as \{coreAlias nonce}"
+plannedImports nonce kind spellings modules graph =
+  "import \{coreSource nonce kind} as \{coreAlias nonce}"
     :: "import \{runtimeDependencyName nonce}.runtime as \{runtimeAlias nonce}"
     :: map
       (importLine nonce spellings modules)
@@ -895,7 +1008,12 @@ carrierSourceTy : String -> List PlanModule -> Ty -> String
 carrierSourceTy nonce modules carrier =
   ppTy (fst (mapTyFull (qualifyCarrierTy nonce modules) carrier))
 
+-- A prelude-owned type (`Option`, `Result`) stays bare, as `planSourceTy`
+-- writes it: the probe's typechecker does not unify the aliased spelling of a
+-- prelude type with the bare one.
 qualifyCarrierTy : String -> List PlanModule -> Ty -> (Ty, Bool)
+qualifyCarrierTy _ _ (ty@(TyCon { tyConOrigin = o }))
+  | builtinOrigin o = (ty, False)
 qualifyCarrierTy nonce modules (ty@(TyCon { tyConName, tyConOrigin = (OriginModule owner) })) =
   match moduleAlias nonce modules owner
     Some alias => (TyCon { ty | tyConName = "\{alias}.\{tyConName}" }, True)
@@ -2307,7 +2425,10 @@ plannedMainLines nonce (_ :: rest) i = plannedMainLines nonce rest i
 -- compiled in an ordinary entry where core is already the auto-prelude.
 probeTargetSource : String -> String -> String
 probeTargetSource target src =
-  if baseOf target == "core.mdk" then "" else renameUserMain src
+  if splicesTarget target then renameUserMain src else ""
+
+splicesTarget : String -> Bool
+splicesTarget target = baseOf target /= "core.mdk"
 
 fnName : String -> Int -> String
 fnName nonce i = "\{generatedPrefix nonce}prop_\{intToString i}"
@@ -2321,9 +2442,11 @@ fnLines nonce i ps body = [
   "",
 ]
 
--- The body is desugared, so it reaches the prelude's names through desugar's
--- reserved alias, which source text cannot spell; the probe imports core under
--- its own alias instead.
+-- The body is desugared.  An ordinary target's body reaches the prelude's names
+-- through desugar's reserved alias, which source text cannot spell, so the
+-- probe imports core under its own alias instead.  A prelude-shaped target's
+-- sugar names (`index`, `display`) stay bare and bind to the target's own
+-- declarations, which the probe pastes in.
 probeCoreRef : String -> Expr -> Expr
 probeCoreRef nonce (e@(EVar n)) = match stripPrefix (preludeQualified "") n
   Some bare => EVar (qualifiedLocal (coreAlias nonce) bare)

@@ -25,6 +25,19 @@ the wrong branch.
 **Parallel writers, serial by default.** selector-identity's throughput was killed by process,
 not by serialization.
 
+**The unnarrowed CI run on GitHub.** This was `sprint-orchestrator` end-of-sprint step 1b until
+2026-11-28; it moved here because a sprint landing on GitLab never dispatches it (the MR pipeline
+and the merge train run the whole suite). When work lands on GitHub again, the orchestrator does
+this once all slices have landed, in parallel with the review round:
+`gh workflow run ci.yml --ref sprint/<stage>`. PR runs are narrowed; this is the only pre-queue
+execution of the whole suite. It costs about 40 min of wall clock off the critical path, and
+runner-minutes are free on this repo. Its concurrency group is keyed on `github.ref`, so it will
+not cancel the PR's own runs, but a second dispatch on the same branch cancels the first, so
+trigger it once. Read it, and fold its reds into the triage: an unread red run is the failure
+this replaces. Two limits when reading it: CI warns on a C3a fixpoint failure where the local
+script hard-fails, and a break it finds must be attributed by `git log` or bisect rather than by
+the slice that owned it.
+
 **Read the unnarrowed CI run.** One sprint dispatched three slices over a standing red nobody
 read for ~3h.
 

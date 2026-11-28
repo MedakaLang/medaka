@@ -133,6 +133,7 @@ nsCode NsMethod = 2
 nsCode NsCtor = 3
 nsCode NsField = 4
 nsCode NsValue = 5
+nsCode NsEffect = 6
 
 nsOfCode : SexpCursor -> Int -> Ns
 nsOfCode _ 0 = NsType
@@ -141,6 +142,7 @@ nsOfCode _ 2 = NsMethod
 nsOfCode _ 3 = NsCtor
 nsOfCode _ 4 = NsField
 nsOfCode _ 5 = NsValue
+nsOfCode _ 6 = NsEffect
 nsOfCode cur _ = cursorFail cur NsValue
 
 -- The bare atoms `t`, `f` and `z`.

@@ -3,10 +3,10 @@
 A mutable hash table from keys to values.
 
 `HashMap k v` gives `O(1)` average lookup, insertion, and deletion. The
-writing operations, `setInPlace` and `deleteInPlace`, change the table in
-place and return `Unit`; every other operation reads it. Iteration order
-is unspecified. Use `map` instead when you want an immutable value or
-ordered keys.
+writing operations, `setInPlace`, `deleteInPlace`, `insertWithInPlace`,
+and `adjustInPlace`, change the table in place and return `Unit`; every
+other operation reads it. Iteration order is unspecified. Use `map`
+instead when you want an immutable value or ordered keys.
 
 Keys need `Eq` and `Hashable`, and the two must agree: equal keys must
 hash equally. `deriving (Hashable)` gives a key type an instance that
@@ -55,6 +55,20 @@ When a key appears more than once, the later pair wins.
 ```medaka
 > size (fromList [(1, 10), (2, 20), (1, 30)])
 2
+```
+
+### `singleton`
+
+```
+singleton : (Eq k, Hashable k) => k -> v -> HashMap k v
+singleton key val
+```
+
+A table holding the one entry `key => val`.
+
+```medaka
+> get 1 (singleton 1 10)
+Some 10
 ```
 
 ## Query
@@ -143,6 +157,33 @@ Stores `val` at `key`, replacing any existing value.
 
 The table is changed in place and grows as needed.
 
+### `insertWithInPlace`
+
+```
+insertWithInPlace : (Eq k, Hashable k) => (v -> v -> v) -> k -> v -> HashMap k v -> Unit
+insertWithInPlace f key val m
+```
+
+Stores `val` at `key`, combining with the value already there.
+
+When `key` is present the table keeps `f val old`, the new value first, as
+`map.insertWith` does; when it is absent the table keeps `val`. The table is
+changed in place. With `m` holding `1 => 10`, after
+`insertWithInPlace (new old => new * 100 + old) 1 7 m` the call `get 1 m`
+answers `Some 710`.
+
+### `adjustInPlace`
+
+```
+adjustInPlace : (Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> Unit
+adjustInPlace f key m
+```
+
+Replaces the value at `key` with `f` of it, in place.
+
+Nothing happens when the key is absent. With `m` holding `1 => 10`, after
+`adjustInPlace (+ 1) 1 m` the call `get 1 m` answers `Some 11`.
+
 ## Deletion
 
 ### `deleteInPlace`
@@ -155,6 +196,117 @@ deleteInPlace key _
 Removes the entry at `key` from the table, in place.
 
 Nothing happens when the key is absent.
+
+## Combining
+
+### `union`
+
+```
+union : (Eq k, Hashable k) => HashMap k v -> HashMap k v -> HashMap k v
+union a b
+```
+
+A new table holding the entries of both, `a` winning on a shared key.
+
+The result shares nothing mutable with either argument.
+
+```medaka
+> get 1 (union (fromList [(1, 10)]) (fromList [(1, 99), (2, 20)]))
+Some 10
+> size (union (fromList [(1, 10)]) (fromList [(1, 99), (2, 20)]))
+2
+```
+
+### `unionWith`
+
+```
+unionWith : (Eq k, Hashable k) => (v -> v -> v) -> HashMap k v -> HashMap k v -> HashMap k v
+unionWith f a b
+```
+
+A new table holding the entries of both, where a shared key holds
+`f va vb`, the value from `a` first.
+
+The result shares nothing mutable with either argument.
+
+```medaka
+> get 1 (unionWith (-) (fromList [(1, 10)]) (fromList [(1, 3), (2, 20)]))
+Some 7
+```
+
+### `difference`
+
+```
+difference : (Eq k, Hashable k) => HashMap k v -> HashMap k w -> HashMap k v
+difference a b
+```
+
+A new table holding the entries of `a` whose key is not in `b`.
+
+The values of `b` may have any type. The result shares nothing mutable with
+either argument.
+
+```medaka
+> entries (difference (fromList [(1, 10), (2, 20)]) (fromList [(2, "x")]))
+[(1, 10)]
+```
+
+### `intersectionWith`
+
+```
+intersectionWith : (Eq k, Hashable k) => (v -> w -> x) -> HashMap k v -> HashMap k w -> HashMap k x
+intersectionWith f a b
+```
+
+A new table holding `f va vb` for each key present in both `a` and `b`,
+the value from `a` first.
+
+The result shares nothing mutable with either argument.
+
+```medaka
+> entries (intersectionWith (-) (fromList [(1, 10), (2, 20)]) (fromList [(1, 3), (3, 30)]))
+[(1, 7)]
+```
+
+## Transformation
+
+### `filterWithKey`
+
+```
+filterWithKey : (Eq k, Hashable k) => (k -> v -> <e> Bool) -> HashMap k v -> <e> HashMap k v
+filterWithKey p _
+```
+
+A new table holding the entries for which `p key val` is true.
+
+`p` runs once per entry, in an unspecified order, and may have effects.
+The result shares nothing mutable with the argument. `p` sees the table as
+it was when the call began; changes `p` makes to the argument reach the
+argument only.
+
+```medaka
+> entries (filterWithKey (k _ => k > 1) (fromList [(1, 10), (2, 20)]))
+[(2, 20)]
+```
+
+### `mapWithKey`
+
+```
+mapWithKey : (Eq k, Hashable k) => (k -> v -> <e> w) -> HashMap k v -> <e> HashMap k w
+mapWithKey f _
+```
+
+A new table holding `f key val` at each key.
+
+`f` runs once per entry, in an unspecified order, and may have effects.
+The result shares nothing mutable with the argument. `f` sees the table as
+it was when the call began; changes `f` makes to the argument reach the
+argument only.
+
+```medaka
+> entries (mapWithKey (k v => k + v) (fromList [(1, 10)]))
+[(1, 11)]
+```
 
 ## Iteration
 

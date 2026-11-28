@@ -280,6 +280,7 @@ moduleGlobalFrames : List (String, Ref (Value a)) -> EnvFrame (Value a) -> List 
 moduleMethodNames : List Decl -> List String
 moduleMethodNamesOf : Decl -> List String
 modulePathMap : Ref (List (String, String))
+namedCtorFields : String -> List (Value a) -> Option (List (String, Value a))
 narrowMethod : EvalEnv (Value a) -> String -> Value a -> String -> <a> Value a
 narrowToIface : String -> Value a -> Value a
 narrowedWord : EvalEnv (Value a) -> Route -> Value a -> <a> String
@@ -484,6 +485,7 @@ pickByKey : List (Value a) -> String -> <a> Value a
 positionsById : String -> String -> List ((String, String, String), List Int) -> Option (List Int)
 positionsByName : String -> String -> List ((String, String, String), List Int) -> List Int
 ppField : (String, Value a) -> String
+ppRecord : String -> List (String, Value a) -> String
 ppValue : Value a -> String
 ppValueAtom : Value a -> String
 preludeShadowNames : List Decl -> List String
@@ -507,6 +509,7 @@ readCell : Ref (Value a) -> String -> <a> Value a
 readOutput : Unit -> <a> String
 receiverOf : EvalEnv (Value a) -> Route -> List Route -> <a> Value a
 recordCreateVals : String -> List String -> List (String, Value a) -> List (Value a)
+recordCreateValue : String -> List (String, Value a) -> Value a
 reexport : ModExports (Value a) -> List (String, ModExports (Value a)) -> UsePath -> List (String, Ref (Value a))
 refusedCopy : Value <IO> -> String -> <IO> Value <IO>
 reportIfUndecidable : String -> List (Value a) -> Unit

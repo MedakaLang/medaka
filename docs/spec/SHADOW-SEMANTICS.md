@@ -10,7 +10,7 @@ implements this ladder, and the older S1-S9 regime is gone. The earlier
 declarations carry that spelling: a local binder, a top-level function, value or extern,
 an interface method, an imported name, a prelude name. Constructor and type namespaces
 are out of scope (they have their own scoped ladder and ambiguity error,
-`R-AMBIGUOUS-CTOR`). `A.n` (dotted) is a qualified occurrence: it is outside the ladder and is answered by L10.
+`R-AMBIGUOUS-CTOR`; the ladder lives in `name_scope`'s `namespaceBinding`). `A.n` (dotted) is a qualified occurrence: it is outside the ladder and is answered by L10.
 
 ## 1. The ladder (clauses L1-L10)
 

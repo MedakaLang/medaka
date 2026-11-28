@@ -26,6 +26,9 @@
      reached under TWO different dep names, realpath-canonicalized to one
      module id (`app` depends on `sh = "../shared"` directly and on
      `mid = "../mid"`, which itself depends on `core2 = "../shared"`).
+   - `reader/` — one tree per manifest form the one manifest reader
+     (`compiler/support/manifest.mdk`) refuses or reads, read by the
+     `# reader:` rows.
    - `sources/` — git dependencies read from a committed package cache, and
      the dependency values the reader rejects (see its section below).
 
@@ -51,8 +54,10 @@
 import compiler_cli_test_support.{
   chompNewlines, emitterBin, fixtureIn, runMedaka
 }
+import list.{break, drop, dropWhile, lookup, takeWhile}
 import string.{
-  contains, lines, replaceAll, startsWith, trim, unlines, unwords, words
+  contains, lines, replaceAll, startsWith, stripPrefix, stripSuffix, trim,
+  unlines, unwords, words
 }
 import test.{
   Expectation(..), expectAll, expectEqual, expectEqualText,
@@ -2074,7 +2079,7 @@ test "forms: a dependency name that is not an identifier is a fault" =
   formRejected
     "[dependencies]\njson-5 = \"../json5\"\n"
     5
-    "dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."
+    "dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
 
 -- The fault of a TOML spelling of the dependencies that is not read, for the
 -- text [written] of the line or header and the name [name] its example uses.
@@ -2185,16 +2190,17 @@ test "forms: a byte order mark before the section header is skipped" =
   ]
 
 -- Keys of the package section that are called `dependencies` declare nothing.
-test "forms: a package key named dependencies is not a spelling of the dependencies" = withScratchDir
-  (dir =>
-    let manifest =
-      "[package]\nname = \"app\"\ndependencies = \"x\"\n\"dependencies\" = \"y\"\n\n[dependencies]\njson5 = \"../json5\"\n"
-    needs (formProjectOf dir manifest False) (entry =>
-      let env = fetchEnv "\{dir}/cache"
-      expectAll [
-        labelFail "run" (runPrints env entry "json5-dep"),
-        labelFail "build" (builtPrints env entry "json5-dep"),
-      ]))
+test "forms: a package key named dependencies is not a spelling of the dependencies" =
+  formRuns
+    """
+    [package]
+    name = "app"
+    dependencies = "x"
+    "dependencies" = "y"
+
+    [dependencies]
+    json5 = "../json5"
+    """
 
 -- A line with no key, or with no `=`, names nothing, so only its form is
 -- faulted: the directory `<dir>/` that an empty name would "shadow" is not said.
@@ -2220,6 +2226,504 @@ test "forms: a line with no name is faulted by its form alone" = expectAll [
           "no shadow"
           (expectEqual False (contains "has the name of the directory" out))))),
 ]
+
+-- The fault of a `json5` whose value [value] is not a double-quoted string.
+json5NotAString : String -> String
+json5NotAString value =
+  "the value of dependency `json5` is not a double-quoted string: `\{value}`. A dependency is a path, `json5 = \"../json5\"`, or a git source, `json5 = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+
+test "forms: a single-quoted dependency value is a fault at its line" =
+  formRejected "[dependencies]\njson5 = '../j'\n" 5 (json5NotAString "'../j'")
+
+test "forms: a bare dependency value is a fault at its line" =
+  formRejected "[dependencies]\njson5 = bare\n" 5 (json5NotAString "bare")
+
+test "forms: text after a dependency value is a fault at its line" =
+  formRejected
+    "[dependencies]\njson5 = \"../j\" junk\n"
+    5
+    (json5NotAString "\"../j\" junk")
+
+test "forms: a dotted dependency key is a fault at its line" =
+  formRejected
+    "[dependencies]\na.b = \"x\"\n"
+    5
+    "dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+
+test "forms: an inline table as a dependency value is a fault at its line" =
+  formRejected
+    "[dependencies]\njson5 = { x = \"y\" }\n"
+    5
+    (json5NotAString "{ x = \"y\" }")
+
+test "forms: a single-quoted package value is a fault at its line" =
+  formRejected
+    "description = '../j'\n"
+    4
+    "the line `description = '../j'` is not read (unsupported value for key 'description': '../j' (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+
+test "forms: a bare package value is a fault at its line" =
+  formRejected
+    "description = bare\n"
+    4
+    "the line `description = bare` is not read (unsupported value for key 'description': bare (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+
+test "forms: a package line with no equals sign is a fault at its line" =
+  formRejected
+    "description \"../j\"\n"
+    4
+    "the line `description \"../j\"` is not read (expected '=' in: description \"../j\"). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+
+test "forms: text after a package value is a fault at its line" =
+  formRejected
+    "description = \"../j\" junk\n"
+    4
+    "the line `description = \"../j\" junk` is not read (trailing content after value for key 'description': junk). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+
+test "forms: a dotted package key is a fault at its line" =
+  formRejected
+    "a.b = \"x\"\n"
+    4
+    "the line `a.b = \"x\"` is not read (dotted key 'a.b' is not supported: use table headers instead). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+
+test "forms: an inline table as a package value is a fault at its line" =
+  formRejected
+    "description = { x = \"y\" }\n"
+    4
+    "the line `description = { x = \"y\" }` is not read (unsupported value for key 'description': { x = \"y\" } (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+
+-- `check`, `run` and `build` of the project whose whole manifest is [manifest]
+-- accept it: the import of `json5` is the package beside it, and `run` and the
+-- built binary print `json5-dep`.
+formRuns : String -> <Exec, IO> Expectation
+formRuns manifest = withScratchDir (dir => needs (formProjectOf
+  dir
+  manifest
+  False) (entry =>
+  let env = fetchEnv "\{dir}/cache"
+  expectAll [
+    labelFail
+      "check"
+      (exitsZero env "check \{entry}" ["check", entry] (_ _ => pass)),
+    labelFail "run" (runPrints env entry "json5-dep"),
+    labelFail "build" (builtPrints env entry "json5-dep"),
+  ]))
+
+test "forms: a comment after a dependency value is not part of it" =
+  formRuns
+    """
+    [package]
+    name = "app"
+
+    [dependencies]
+    json5 = "../json5" # c
+    """
+
+test "forms: an escape in a dependency path is decoded, and resolves" =
+  formRuns
+    "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"..\\u002Fjson5\"\n"
+
+-- The fault of a `json5` path holding the control character [code], `U+` and
+-- four hex digits.
+json5ControlChar : String -> String
+json5ControlChar code =
+  "the value of dependency `json5` holds a control character (\{code}), which a path cannot hold. Write the path without the escape."
+
+-- A decoded control character would cut the path short where the system reads
+-- it, and a newline would print as a line of its own.
+test "forms: a control character in a dependency path is a fault at its line" = expectAll
+  [
+    formRejected
+      "[dependencies]\njson5 = \"../json5\\u0000\"\n"
+      5
+      (json5ControlChar "U+0000"),
+    formRejected
+      "[dependencies]\njson5 = \"../json5\\n./medaka.toml:1: fake\"\n"
+      5
+      (json5ControlChar "U+000A"),
+  ]
+
+-- The project at [dir]/app whose manifest is [manifest] and whose main imports
+-- nothing, beside the package [dir]/json5: `check`, `run` and `build` reject
+-- it, saying [text] at line [line] of the manifest, and print no line that
+-- starts with the forged text `./medaka.toml:1: fake`.
+unimportedRejected : String -> Int -> String -> <Exec, IO> Expectation
+unimportedRejected manifest line text = withScratchDir
+  (dir => needs (putFiles "\{dir}/json5" [
+    ("core.mdk", helloCore "json5-dep"),
+  ]) (_ => needs (putFiles "\{dir}/app" [
+    ("medaka.toml", manifest),
+    ("main.mdk", "main = println \"ok\"\n"),
+  ]) (_ =>
+    let entry = "\{dir}/app/main.mdk"
+    let said = "\{dir}/app/medaka.toml:\{intToString line}: \{text}"
+    expectAll
+      (map
+        (verb => match verbArgs verb entry
+          Err e => fail "could not make a scratch directory: \{e}"
+          Ok args => exitsOne (fetchEnv
+            "\{dir}/cache") "\{verb} \{entry}" args (out =>
+            labelFail
+              verb
+              (expectAll [
+                expectTextContainsAll [said] out,
+                expectEqual
+                  False
+                  (any (startsWith "./medaka.toml:1: fake") (lines out)),
+              ])))
+        ["check", "run", "build"]))))
+
+test "forms: a control character in a path nothing imports is a fault at its line" = expectAll
+  [
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\njson5 = \"../json5\\u0000/does/not/exist\"\n"
+      4
+      (json5ControlChar "U+0000"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\njson5 = \"../json5\\n./medaka.toml:1: fake\"\n"
+      4
+      (json5ControlChar "U+000A"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\njson5 = \"git+https://h.invalid/o/j\\u0000#0123456789012345678901234567890123456789\"\n"
+      4
+      (json5ControlChar "U+0000"),
+  ]
+
+-- The key's own fault, `QuotedName`, prints the value, so a value holding a
+-- control character is the fault of its line whatever the key is.
+test "forms: a control character in the value of a quoted dependency name is the fault" = expectAll
+  [
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\n\"json5\" = \"../x\\u000A./medaka.toml:1: fake\"\n"
+      4
+      (json5ControlChar "U+000A"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\n'json5' = \"../x\\u000A./medaka.toml:1: fake\"\n"
+      4
+      (json5ControlChar "U+000A"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\n\"json5\" = \"../x\\u0000y\"\n"
+      4
+      (json5ControlChar "U+0000"),
+    unimportedRejected
+      "[package]\nname = \"app\"\n[dependencies]\n'json5' = \"../x\\u0000y\"\n"
+      4
+      (json5ControlChar "U+0000"),
+    formRejected
+      "[dependencies]\n\"json5\" = \"../x\\u000Ay\"\n"
+      5
+      (json5ControlChar "U+000A"),
+    formRejected
+      "[dependencies]\n'json5' = \"../x\\u0000y\"\n"
+      5
+      (json5ControlChar "U+0000"),
+  ]
+
+-- An opener in the section is worded as the section's other values are, and
+-- says that the reading stops there.
+test "forms: a dependency value that opens a multi-line string ends the reading" =
+  formRejected
+    "[dependencies]\njson5 = \"\"\"\nother = \"../nope\"\n\"\"\"\n"
+    5
+    "\{json5NotAString "\"\"\""} The lines after it are not read."
+
+test "forms: a dependencies header with a trailing comment is the section" =
+  formRuns
+    """
+    [package]
+    name = "app"
+
+    [dependencies] # note
+    json5 = "../json5"
+    """
+
+test "forms: a package header with spaces inside its brackets is the section" =
+  formRuns
+    """
+    [ package ]
+    name = "app"
+
+    [dependencies]
+    json5 = "../json5"
+    """
+
+test "forms: a comment after a package value is not part of it" =
+  formRuns
+    """
+    [package]
+    name = "app"
+    description = "x" # c
+
+    [dependencies]
+    json5 = "../json5"
+    """
+
+-- # reader: one probe tree per manifest form (`test/cross_project_fixtures/reader/`)
+--
+-- A refused line is its fault at its line, on every verb that loads; a line the
+-- reader reads is read as its key says.
+
+-- The probe trees, as canonical paths.
+readerDir : Unit -> <IO> String
+readerDir _ =
+  resultOrPanic "readerDir" (canonicalizePath (fixtureIn corpus "reader"))
+
+-- The entry of the probe [probe].
+readerEntry : String -> <IO> String
+readerEntry probe = "\{readerDir ()}/\{probe}/app/main.mdk"
+
+-- `medaka check`, `run` and `build` of the probe [probe] reject it with exit 1,
+-- saying [text] at line [line] of its manifest.
+readerRefused : String -> Int -> String -> <Exec, IO> Expectation
+readerRefused probe line text =
+  let said =
+    "\{readerDir ()}/\{probe}/app/medaka.toml:\{intToString line}: \{text}"
+  rejectedAt (readerEntry probe) [said]
+
+-- The fault of a line that opens a multi-line string under the key [key].
+openerText : String -> String
+openerText key =
+  "`\{key}` opens a multi-line string, which medaka.toml does not read; write it on one line. The lines after it are not read."
+
+test "reader: a multi-line string is refused at its opener" = expectAll [
+  readerRefused "mlstring-plain" 3 (openerText "description"),
+  readerRefused "mlstring-allow" 3 (openerText "description"),
+  readerRefused "mlstring-dep-line" 3 (openerText "notes"),
+]
+
+-- The lines after an opener are not read: a `[dependencies]` line inside the
+-- string is no dependency, and draws no fault of its own.
+test "reader: a dependency line inside a multi-line string is not read" =
+  let entry = readerEntry "mlstring-deps"
+  let opener = openerText "description"
+  let said = "\{readerDir ()}/mlstring-deps/app/medaka.toml:3: \{opener}"
+  exitsOne
+    []
+    "check \{entry}"
+    ["check", entry]
+    (out => expectAll [
+      labelFail "opener" (expectTextContainsAll [said] out),
+      labelFail
+        "no fault at line 4"
+        (expectEqual False (contains "medaka.toml:4:" out)),
+      labelFail
+        "no fault at line 5"
+        (expectEqual False (contains "medaka.toml:5:" out)),
+    ])
+
+test "reader: an unquoted foreign-library value is refused at its line" =
+  readerRefused
+    "ffi-unquoted"
+    4
+    "the line `m = vendor` is not read (unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+
+test "reader: a key with a prime is refused as a dependency name at its line" =
+  readerRefused
+    "prime-key"
+    4
+    "dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
+
+test "reader: text after a quoted dependency value is a fault of its value" =
+  readerRefused "tail-junk" 4 (json5NotAString "\"../json5\" then more")
+
+test "reader: a byte order mark before [target] is skipped, and its profile is read" =
+  rejectedAt (readerEntry "bom-target") ["unknown target `nope`"]
+
+test "reader: an internal-only primitive is refused without the allow-internal key" =
+  rejectedAt (readerEntry "internal-control") ["is an internal-only primitive"]
+
+test "reader: a dependency line with a trailing comment is read" =
+  acceptedAt (readerEntry "control") "json5-core"
+
+test "reader: an escape in a dependency path is decoded before it is read" =
+  acceptedAt (readerEntry "escape-path") "json5-core"
+
+test "reader: a header with a trailing comment is read" =
+  acceptedAt (readerEntry "ffi-header-comment") "ok"
+
+test "reader: a spaced [ lint ] header is read and accepts the file" =
+  acceptedAt (readerEntry "spaced-lint") "ok"
+
+-- `check` and `run` do not read `site-root` or `[foreign-libraries]`: `build`
+-- alone reads them, so a value it cannot read is refused there and accepted
+-- on the other two verbs. `build` says `cannot read `[what]` in <the probe's
+-- manifest>: [said]`, and each of [also] besides.
+buildOnlyRefused : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+buildOnlyRefused probe what said also =
+  let entry = readerEntry probe
+  let manifest = "\{readerDir ()}/\{probe}/app/medaka.toml"
+  let wrapped = "cannot read `\{what}` in \{manifest}: \{said}"
+  expectAll [
+    labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
+    labelFail "run" (runPrints [] entry "ok"),
+    rejectsOn [] (wrapped :: also) entry "build",
+  ]
+
+test "reader: an integer site-root is refused by build and not read by check or run" = buildOnlyRefused
+  "site-root-int"
+  "site-root"
+  "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
+  ["error: emitter failed compiling"]
+
+test "reader: an integer foreign-library value is refused by build and not read by check or run" =
+  buildOnlyRefused
+    "ffi-int"
+    "[foreign-libraries]"
+    "`m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none"
+    []
+
+-- # docs: the messages `docs/spec/MANIFEST.md` quotes
+--
+-- Each bare fenced block under "Unknown content" and "What the reader
+-- accepts" is a message `medaka check` prints, and the comment line above it
+-- (`<!-- fixture: reader/<name> -->` or `<!-- fixture: forms/<name> -->`) names the tree that
+-- prints it: a tree of `reader/`, or a manifest of `docForms` below.  The
+-- page writes a path as `./medaka.toml`, or `<dir>` for the project's
+-- directory; the row spells both as the tree's own absolute path before it
+-- looks for the block in the output.  A word edited in the page, a block with no
+-- fixture, or a fixture that stops printing its block, turns the row red.
+
+-- The text of the manifest of a `forms/` tree: [section] below a `[package]`.
+docForm : String -> String
+docForm section = """
+  [package]
+  name = "app"
+
+  """ ++ section
+
+-- The manifests the page's `forms/<name>` comments name, by name.
+docForms : List (String, String)
+docForms = [
+  ("quoted-key", docForm "[dependencies]\n\"json5\" = \"../json5\"\n"),
+  ("table", docForm "[dependencies.json5]\npath = \"../json5\"\n"),
+  ("no-equals", docForm "[dependencies]\njson5 \"../json5\"\n"),
+  ("not-a-name", docForm "[dependencies]\njson-5 = \"../json5\"\n"),
+  (
+    "control-char",
+    docForm "[dependencies]\njson5 = \"../json5\\u0000\"\n",
+  ),
+  (
+    "top-level",
+    """
+    dependencies.json5 = "../json5"
+
+    [package]
+    name = "app"
+    """,
+  ),
+  (
+    "array-opener",
+    docForm """
+      [package]
+      members = [
+        "a",
+      ]
+      """,
+  ),
+  ("target-no-profile", docForm "[target]\nprofil = \"wasmgc/node\"\n"),
+  (
+    "target-control-char",
+    docForm "[target]\nprofile = \"nope\\u000Aforged: line\"\n",
+  ),
+]
+
+-- The lines of [ls] after the heading [heading], up to the next heading of
+-- level two or three.
+docSection : String -> List String -> List String
+docSection heading ls =
+  ls
+    |> dropWhile (/= heading)
+    |> drop 1
+    |> takeWhile (l => not (startsWith "## " l || startsWith "### " l))
+
+-- The name in a comment line `<!-- fixture: [name] -->`.
+docFixtureOf : String -> String
+docFixtureOf t =
+  let inner = optionOr t (stripPrefix "<!-- fixture: " t)
+  trim (optionOr inner (stripSuffix "-->" inner))
+
+-- The bare fenced blocks of [ls], each with the fixture the comment line above
+-- it names, `None` when it has none.  A fence with a language, or a prose line
+-- between the comment and the fence, does not count.  [named] is the fixture
+-- the last comment line named.
+docBlocks : Option String -> List String -> List (Option String, String)
+docBlocks _ [] = []
+docBlocks named (l :: rest) =
+  let t = trim l
+  if startsWith "<!-- fixture: " t then
+    docBlocks (Some (docFixtureOf t)) rest
+  else if startsWith "```" t then
+    let (body, after) = break (x => trim x == "```") rest
+    let here = if t == "```" then [(named, trim (unlines body))] else []
+    here ++ docBlocks None (drop 1 after)
+  else if t == "" then
+    docBlocks named rest
+  else
+    docBlocks None rest
+
+-- `medaka check` of [entry], in the project at [app], exits 1 and prints the
+-- block [text] as the page writes it.
+docChecked : List String -> String -> String -> String -> <Exec, IO> Expectation
+docChecked env app entry text =
+  let expected =
+    replaceAll
+      "<dir>"
+      app
+      (replaceAll "./medaka.toml" "\{app}/medaka.toml" text)
+  exitsOne
+    env
+    "check \{entry}"
+    ["check", entry]
+    (out => expectTextContainsAll [expected] out)
+
+-- The block [text] checked against the tree [fixture] names.
+docBlockRow : String -> String -> <Exec, IO> Expectation
+docBlockRow fixture text = match stripPrefix "reader/" fixture
+  Some probe =>
+    docChecked [] "\{readerDir ()}/\{probe}/app" (readerEntry probe) text
+  None => match stripPrefix "forms/" fixture
+    Some name => match lookup name docForms
+      Some manifest => withScratchDir (dir => needs (formProjectOf
+        dir
+        manifest
+        False) (entry =>
+        docChecked (fetchEnv "\{dir}/cache") "\{dir}/app" entry text))
+      None => fail "no manifest named `\{fixture}` in docForms"
+    None =>
+      fail
+        "the fixture comment `\{fixture}` is not `reader/<name>` or `forms/<name>`"
+
+-- Every bare block of [section] has a fixture and is printed by it, and the
+-- section holds at least one.
+docSectionRows : List String -> <Exec, IO> Expectation
+docSectionRows section = match docBlocks None section
+  [] => fail "the section holds no fenced message"
+  blocks =>
+    expectAll
+      (map
+        ((fixture, text) => match fixture
+          None =>
+            fail "a fenced message has no fixture comment above it: \{text}"
+          Some name => labelFail name (docBlockRow name text))
+        blocks)
+
+test "docs: the messages MANIFEST.md quotes are what their fixtures print" =
+  match readFile "\{medakaRoot ()}/docs/spec/MANIFEST.md"
+    Err e => fail "could not read docs/spec/MANIFEST.md: \{e}"
+    Ok page =>
+      let ls = lines page
+      expectAll [
+        labelFail
+          "Unknown content"
+          (docSectionRows (docSection "## Unknown content" ls)),
+        labelFail
+          "What the reader accepts"
+          (docSectionRows (docSection "### What the reader accepts" ls)),
+      ]
 
 -- Neither commit is in the cache: the two-roots fault is found without them,
 -- and neither line is reported as not fetched.
@@ -4256,13 +4760,14 @@ test "add: a URL holding a quote, a backslash or a newline is refused before git
       labelFail "no cache entry" (expectEqual [] (namesIn "\{dir}/cache/pkg")),
     ])))))
 
--- A package that gives itself a name that is no import segment is refused, and
--- the refusal shows the name as its manifest wrote it.
-test "add: the refusal of a package's name shows the name as its manifest wrote it" = withScratchDir
+-- A package that gives itself a name that is no dependency name is refused,
+-- and the refusal shows the name as the reader reads it, an escape decoded.  A
+-- name the reader does not read at all names no package.
+test "add: the refusal of a package's name shows the name as the reader reads it" = withScratchDir
   (dir =>
     let env = fetchEnv "\{dir}/cache"
-    let named =
-      i line shown =>
+    let refused =
+      i line needle =>
         let repo = "\{dir}/n\{intToString i}"
         needs (commitFiles repo [
           ("medaka.toml", """
@@ -4277,19 +4782,28 @@ test "add: the refusal of a package's name shows the name as its manifest wrote 
             env
             ["file://\{repo}"]
             1
-            ["the package's name `\{shown}` is not a dependency name"]
+            [needle]
             appManifest)
+    let named =
+      i line shown =>
+        refused i line "the package's name `\{shown}` is not a dependency name"
     needs (writeApp dir []) (_ => expectAll [
-      labelFail "single quotes" (named 1 "name = 'json5'" "'json5'"),
+      labelFail
+        "single quotes"
+        (refused
+          1
+          "name = 'json5'"
+          "cannot be named: its medaka.toml has no `[package] name` line the reader reads (line 2, `name = 'json5'`, is not read); a `name` line must be `name = \"<name>\"`, in double quotes"),
       labelFail "empty" (named 2 "name = \"\"" ""),
       labelFail "dotted" (named 3 "name = \"a.b\"" "a.b"),
       labelFail "dashed" (named 4 "name = \"a-b\"" "a-b"),
-      labelFail "escape" (named 5 "name = \"x\\ny\"" "x\\ny"),
+      labelFail "escape" (named 5 "name = \"x\\ny\"" "x\ny"),
+      labelFail "an apostrophe" (named 6 "name = \"foo'\"" "foo'"),
     ]))
 
 -- A name the graph accepts but `add` will not write: nothing is written, the
 -- name is shown, and the line is left for the user to write under another.
-test "add: a name with a `'`, or a reserved word, is refused with the line to write by hand" = withScratchDir
+test "add: a reserved word is refused with the line to write by hand" = withScratchDir
   (dir =>
     let env = fetchEnv "\{dir}/cache"
     let named =
@@ -4309,9 +4823,6 @@ test "add: a name with a `'`, or a reserved word, is refused with the line to wr
             ]
             appManifest)
     needs (writeApp dir []) (_ => expectAll [
-      labelFail
-        "an apostrophe"
-        (named 1 "foo'" "is not a TOML bare key (it holds a `'`)"),
       labelFail
         "let"
         (named 2 "let" "is a reserved word of the language, so `import let.x`"),

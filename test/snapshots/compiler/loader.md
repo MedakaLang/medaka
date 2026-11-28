@@ -1,5 +1,5 @@
 # META
-source_lines=2627
+source_lines=2614
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -57,17 +57,17 @@ import driver.package_graph.{
   ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
+  Unread(..),
   contextOf,
   declaredContext,
   declaredNamesOf,
-  depValue,
+  faultSites,
   findManifestDir,
   inDependency,
+  isDependenciesSection,
   joinPathL,
-  keyBeforeEq,
   packageCacheRoot,
   packageGraphOf,
-  rawValAfterEq,
   readDepLines,
   readPackageName,
   resolveImport,
@@ -75,19 +75,28 @@ import driver.package_graph.{
   rootOverrides,
   rootPackageDir,
   shadowedBy,
-  unquote,
 }
 import string as Str
 import list.{head, last, take}
+import support.manifest.{
+  ManifestLine(..),
+  Opener(..),
+  controlIn,
+  firstKey,
+  firstKeyWhere,
+  notAString,
+  readManifestAt,
+}
+import toml.{TomlValue(..)}
 import support.util.{
   contains,
+  escOneHex2,
   reverseL,
   startsWith,
   endsWith,
   joinDot,
   joinWith,
   lookupAssoc,
-  splitNl,
   sortUniqS,
   testFileSuffix,
 }
@@ -256,8 +265,9 @@ parentDir = dirOf
 --     parsec = "../parsec"
 --
 -- where each value is a path relative to the project root (the directory
--- holding the manifest) or a git source, `git+<url>#<commit>`.  The scanner
--- and the rules over the packages of a load are `driver/package_graph.mdk`'s.
+-- holding the manifest) or a git source, `git+<url>#<commit>`.  The lines of a
+-- manifest are read by `support/manifest.mdk`; the dependency lines and the
+-- rules over the packages of a load are `driver/package_graph.mdk`'s.
 
 -- `<root>/medaka.toml`'s declared (name, directory) pairs, a path joined onto
 -- [root] and left literal, a git source's directory its cache entry; [] if
@@ -284,49 +294,41 @@ readDeps root = map (l => (l.dlName, l.dlRoot)) (readDepLines root)
 -- the `[dependencies]` shape rather than the bare top-level
 -- `allow-internal = true` shape — a library declaration is inherently a LIST of
 -- named entries each carrying a path, which is exactly what `[dependencies]`
--- already models, and it reuses this file's existing line scanner verbatim.
--- Same no-stdlib hand-rolled scanner style as its neighbour; not a TOML parser.
+-- already models.
 --
 -- ⚠️ This list says what to LINK.  It is deliberately NOT cross-checked against
 -- any `<FFI "lib">` effect parameter in the program: those are author-written
 -- row documentation, a separate fact (sprint decision F8/Q3).
-collectLibs : String -> List String -> List (String, String)
-collectLibs _root [] = []
-collectLibs root (line :: rest) =
-  let t = Str.trimAscii line
-  if t == "[foreign-libraries]" then
-    collectLibsIn root rest
-  else
-    collectLibs root rest
-
-collectLibsIn : String -> List String -> List (String, String)
-collectLibsIn _root [] = []
-collectLibsIn root (line :: rest) =
-  let t = Str.trimAscii line
-  if t == "" || startsWith "#" t then
-    collectLibsIn root rest
-  else if startsWith "[" t then
-    collectLibs root (line :: rest)
-  else
-    let k = keyBeforeEq t
-    if k == "" then
-      collectLibsIn root rest
-    else
-      let v = depValue t
+--
+-- A library whose value is not a string, or holds a control character, is an
+-- `Err`: the key names a directory and nothing else can stand for one.
+collectLibs : String ->
+  List ManifestLine ->
+  Result String (List (String, String))
+collectLibs _root [] = Ok []
+collectLibs root ((KeyLine _ "foreign-libraries" k (TString v) _) :: rest) =
+  match controlIn v
+    Some code => Err (controlCharText k code)
+    None =>
       let dir = if v == "" then "" else joinPathL root v
-      (k, dir) :: collectLibsIn root rest
+      map ((k, dir) :: _) (collectLibs root rest)
+collectLibs _root ((KeyLine _ "foreign-libraries" k _ _) :: _) =
+  Err
+    (notAString
+      k
+      "a search directory, such as `\{k} = \"vendor/lib\"`, or `\"\"` for none")
+collectLibs root (_ :: rest) = collectLibs root rest
 
--- read + parse `<root>/medaka.toml`'s [foreign-libraries]; [] if missing/none.
--- Returns (libName, searchDir) with searchDir == "" when none was given.
+-- The (libName, searchDir) pairs of `<root>/medaka.toml`'s [foreign-libraries],
+-- with searchDir == "" when none was given.  `Ok []` when the manifest is
+-- missing or has no such section; an `Err` naming the manifest when a value
+-- cannot name a directory (`collectLibs`).
 export
-readForeignLibs : String -> <IO> List (String, String)
+readForeignLibs : String -> <IO> Result String (List (String, String))
 readForeignLibs root =
-  let tomlPath = stringConcat [root, "/medaka.toml"]
-  if fileExists tomlPath then match readFile tomlPath
-    Err _ => []
-    Ok src => collectLibs root (splitNl src)
-  else
-    []
+  mapErr
+    (why => "cannot read `[foreign-libraries]` in \{root}/medaka.toml: \{why}")
+    (collectLibs root (manifestLinesAt root))
 
 -- ── F3 Chunk B: entry-scan for the R-MODULE-LOAD `{0,0}` diagnostic ────────
 -- `visitModF` returns a raw `Err (LoadMsg "unknown module: X")` with no
@@ -632,15 +634,35 @@ packageErrorText _ (NoCacheDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."
 packageErrorText _ (LeavesEntry l entry) =
   "\{lineRef l}: dependency `\{l.dlName}` names `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved), outside the fetched repository `\{entry}` that declares it. A path dependency of a fetched package stays inside its repository."
+packageErrorText _ (UnreadLine u) =
+  let at = "\{u.urManifest}:\{intToString u.urLine}"
+  match u.urOpens
+    None =>
+      "\{at}: the line `\{Str.trimAscii u.urText}` is not read (\{u.urReason}). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+    Some opens =>
+      "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
+
+openedKey : Opener -> String
+openedKey (OpensString key) = key
+openedKey (OpensArray key) = key
+
+openedWhat : Opener -> String
+openedWhat (OpensString _) = "string"
+openedWhat (OpensArray _) = "array"
 
 -- Why a line names nothing, and the line to write instead.
 formFaultText : DepLine -> FormFault -> String
-formFaultText l NotAString =
-  "the value of dependency `\{l.dlName}` is not a double-quoted string: `\{l.dlPath}`. A dependency is a path, `\{l.dlName} = \"../\{l.dlName}\"`, or a git source, `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+formFaultText l (NotAString opens) =
+  let stop = match opens
+    Some _ => " The lines after it are not read."
+    None => ""
+  "the value of dependency `\{l.dlName}` is not a double-quoted string: `\{l.dlPath}`. A dependency is a path, `\{l.dlName} = \"../\{l.dlName}\"`, or a git source, `\{l.dlName} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id.\{stop}"
+formFaultText l (ControlChar code) =
+  "the value of dependency `\{l.dlName}` holds a control character (\{codePointText code}), which a path cannot hold. Write the path without the escape."
 formFaultText l DottedName =
   "dependency name `\{l.dlName}` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
 formFaultText l NotAName =
-  "dependency name `\{l.dlName}` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."
+  "dependency name `\{l.dlName}` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
 formFaultText l (QuotedName written) =
   "dependency name `\{written}` is quoted, and a dependency name is written bare, as imports write it. Write `\{l.dlName} = \"\{l.dlPath}\"`."
 formFaultText l TableHeader =
@@ -658,13 +680,26 @@ formFaultText l (NotACommit commit) =
   "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `\{commit}` is not one. Write the id; `git rev-parse \{commit}` prints it."
 
 -- The value a renamed key keeps: the line's own, except that a
--- `[dependencies.<name>]` header, and another spelling of the table, has none
--- and is shown the path of its name.
+-- `[dependencies.<name>]` header, and another spelling of the table, has none,
+-- and a value holding a control character is not printed; each is shown the
+-- path of its name.
 renamedValue : DepLine -> String
 renamedValue l = match l.dlSource
   BadSource TableHeader => "../\{l.dlName}"
   BadSource OtherSpelling => "../\{l.dlName}"
+  BadSource (ControlChar _) => "../\{l.dlName}"
   _ => l.dlPath
+
+-- What a manifest reader says of the value of [key] holding the control
+-- character [code].
+controlCharText : String -> Int -> String
+controlCharText key code =
+  "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
+
+-- A code point below U+0100 as `U+` and four uppercase hex digits.
+export
+codePointText : Int -> String
+codePointText code = "U+00\{Str.toUpper (escOneHex2 code)}"
 
 -- A line's source as the two-roots fault names it: a path as resolved, any
 -- other line as written.
@@ -865,7 +900,7 @@ loadErrorSite target (LoadImport written path target2 site notes) = Some (
 loadErrorSite target (LoadPackages errs notes) = Some (
   RPackageManifest,
   loadErrorMessage (LoadPackages errs notes),
-  optionOr target (map (l => l.dlManifest) (faultLine errs)),
+  optionOr target (faultManifest errs),
   None,
   None,
 )
@@ -874,16 +909,11 @@ loadErrorSite _ _ = None
 -- The manifest a list of package faults belongs to: the first fault's.  Its line is
 -- in the message, and no span is given because the source of the manifest is not
 -- the one the diagnostic would be rendered against.
-faultLine : List PackageError -> Option DepLine
-faultLine [] = None
-faultLine ((TwoRoots a _) :: _) = Some a
-faultLine ((ShadowingName l _) :: _) = Some l
-faultLine ((MissingDirectory l) :: _) = Some l
-faultLine ((NotADirectory l) :: _) = Some l
-faultLine ((BadForm l _) :: _) = Some l
-faultLine ((NotFetched l) :: _) = Some l
-faultLine ((NoCacheDirectory l) :: _) = Some l
-faultLine ((LeavesEntry l _) :: _) = Some l
+faultManifest : List PackageError -> Option String
+faultManifest errs = do
+  err <- head errs
+  (manifest, _) <- head (faultSites err)
+  Some manifest
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -1766,117 +1796,77 @@ entryModIdOf [] = ""
 entryModIdOf [(m, _)] = m
 entryModIdOf (_ :: rest) = entryModIdOf rest
 
+-- The lines of `<root>/medaka.toml`; none when it is missing or unreadable, so
+-- the readers below fall back to their defaults.
+manifestLinesAt : String -> <IO> List ManifestLine
+manifestLinesAt root = optionOr [] (readManifestAt root)
+
 -- Does the project rooted at `root` OPT IN to internal-only externs?  Reads
 -- `<root>/medaka.toml`; False when the file is missing or unreadable, so the
 -- absent-manifest and unreadable-manifest cases both fail CLOSED.
 manifestAllowsInternal : String -> <IO> Bool
-manifestAllowsInternal root =
-  let tomlPath = stringConcat [root, "/medaka.toml"]
-  if fileExists tomlPath then match readFile tomlPath
-    Err _ => False
-    Ok src => scanAllowInternal False (splitNl src)
-  else
-    False
+manifestAllowsInternal root = scanAllowInternal (manifestLinesAt root)
 
--- Scan a medaka.toml's lines for `allow-internal = true`.  The grant requires
--- that exact unquoted boolean token; an optional trailing `#` comment is inert.
--- Quoted strings and every other value decline the privilege.  `inDeps` tracks
--- whether we are currently inside `[dependencies]`, whose entries are SKIPPED: a
--- dep line is `name = "path"`, so a package literally named `allow-internal`
--- must not read as the opt-in.  Every OTHER section is accepted rather than one
--- named header, because the tree is inconsistent about which one a manifest
--- uses — `compiler/medaka.toml` writes `[project]` while `medaka new` and every
--- other in-tree manifest write `[package]` — and keying on either would silently
--- ignore the key in the other.  A key written with any value but `true` reads as
--- "declined", not "keep looking".
-scanAllowInternal : Bool -> List String -> Bool
-scanAllowInternal _ [] = False
-scanAllowInternal inDeps (line :: rest) =
-  let t = Str.trimAscii line
-  let header = match splitOnChar "#" t
-    h :: _ => Str.trimAscii h
-    [] => t
-  if startsWith "[" header then
-    scanAllowInternal (header == "[dependencies]") rest
-  else if inDeps then
-    scanAllowInternal inDeps rest
-  else if keyBeforeEq t
-    == "allow-internal" then match splitOnChar "#" (rawValAfterEq t)
-    value :: _ => Str.trimAscii value == "true"
-    [] => False
-  else
-    scanAllowInternal inDeps rest
+-- Does a manifest's lines say `allow-internal = true`?  The grant requires the
+-- boolean `true`: a string, a number or any other value declines the
+-- privilege, and the first `allow-internal` outside `[dependencies]` decides,
+-- a line of it the reader refused declining too.  `[dependencies]` entries are skipped,
+-- because a dependency line is `name = "path"` and a package may be named
+-- `allow-internal`.  Every OTHER section is accepted rather than one named
+-- header, because the tree is inconsistent about which one a manifest uses --
+-- `compiler/medaka.toml` writes `[project]` while `medaka new` and every other
+-- in-tree manifest write `[package]` -- and keying on either would silently
+-- ignore the key in the other.
+scanAllowInternal : List ManifestLine -> Bool
+scanAllowInternal ls = isTrueKey (firstOutsideDeps "allow-internal" ls)
+
+-- Whether a key's value is the boolean `true`: a missing key, a string, a
+-- number or a line the reader refused is not.
+isTrueKey : Option TomlValue -> Bool
+isTrueKey (Some (TBool True)) = True
+isTrueKey _ = False
+
+-- The value of the first line of [key] in a section other than
+-- `[dependencies]`, none when the reader refused that line.
+firstOutsideDeps : String -> List ManifestLine -> Option TomlValue
+firstOutsideDeps key =
+  firstKeyWhere (section => not (isDependenciesSection section)) key
 
 -- The directory a native build of the project at [root] writes its trap-site
 -- file names relative to: `site-root = "<dir>"` in `<root>/medaka.toml`, read
 -- relative to [root].  A project that names none gets the loader's spelling of
 -- each path, the one `medaka run` prints.  The compiler's manifest names the
--- repository root, so a compiler binary and the seed name `compiler/…` and
--- `stdlib/…` whichever directory built them.  Parsed like `allow-internal`:
--- `[dependencies]` entries are skipped and a trailing `#` comment is inert.
+-- repository root, so a compiler binary and the seed name `compiler/...` and
+-- `stdlib/...` whichever directory built them.  Read like `allow-internal`,
+-- except that a value that is not a string, or holds a control character
+-- (`controlIn`), is an `Err`.
 export
-manifestSiteRoot : String -> <IO> Option String
+manifestSiteRoot : String -> <IO> Result String (Option String)
 manifestSiteRoot root =
-  let tomlPath = stringConcat [root, "/medaka.toml"]
-  if fileExists tomlPath then match readFile tomlPath
-    Err _ => None
-    Ok src => scanSiteRoot False (splitNl src)
-  else
-    None
+  mapErr
+    (why => "cannot read `site-root` in \{root}/medaka.toml: \{why}")
+    (scanSiteRoot (manifestLinesAt root))
 
-scanSiteRoot : Bool -> List String -> Option String
-scanSiteRoot _ [] = None
-scanSiteRoot inDeps (line :: rest) =
-  let t = Str.trimAscii line
-  let header = match splitOnChar "#" t
-    h :: _ => Str.trimAscii h
-    [] => t
-  if startsWith "[" header then
-    scanSiteRoot (header == "[dependencies]") rest
-  else if inDeps then
-    scanSiteRoot inDeps rest
-  else if keyBeforeEq t
-    == "site-root" then match splitOnChar "#" (rawValAfterEq t)
-    value :: _ => Some (unquote (Str.trimAscii value))
-    [] => None
-  else
-    scanSiteRoot inDeps rest
+scanSiteRoot : List ManifestLine -> Result String (Option String)
+scanSiteRoot ls = match firstOutsideDeps "site-root" ls
+  Some (TString dir) => match controlIn dir
+    Some code => Err (controlCharText "site-root" code)
+    None => Ok (Some dir)
+  Some _ =>
+    Err (notAString "site-root" "a directory, such as `site-root = \"..\"`")
+  None => Ok None
 
 -- Does the project rooted at `root` switch on the linter's internal-scope rules
 -- (`[lint]` section, `internal = true`)?  Read like `allow-internal`: False when
--- the manifest is missing, unreadable or states anything but the bare token
+-- the manifest is missing, unreadable or states anything but the boolean
 -- `true`.  The key is only honoured inside `[lint]`, since `internal` is too
 -- common a word to claim in every section.
 export
 manifestLintInternal : String -> <IO> Bool
-manifestLintInternal root =
-  let tomlPath = stringConcat [root, "/medaka.toml"]
-  if fileExists tomlPath then match readFile tomlPath
-    Err _ => False
-    Ok src => scanLintInternal False (splitNl src)
-  else
-    False
+manifestLintInternal root = scanLintInternal (manifestLinesAt root)
 
-scanLintInternal : Bool -> List String -> Bool
-scanLintInternal _ [] = False
-scanLintInternal inLint (line :: rest) =
-  let t = Str.trimAscii line
-  let header = match splitOnChar "#" t
-    h :: _ => Str.trimAscii h
-    [] => t
-  if startsWith "[" header then
-    scanLintInternal (header == "[lint]") rest
-  else if inLint && keyBeforeEq t == "internal" then
-    lineValueIsTrue t
-  else
-    scanLintInternal inLint rest
-
--- True when the text after the `=` is the bare token `true`; a trailing `#`
--- comment is inert.
-lineValueIsTrue : String -> Bool
-lineValueIsTrue t = match splitOnChar "#" (rawValAfterEq t)
-  value :: _ => Str.trimAscii value == "true"
-  [] => False
+scanLintInternal : List ManifestLine -> Bool
+scanLintInternal ls = isTrueKey (firstKey "lint" "internal" ls)
 
 -- A module is trusted when the root of its home is a trusted root, or
 -- when its file lies anywhere under `stdlibRoot`. The second arm is what
@@ -2220,16 +2210,13 @@ packageNotes entry errs = PackageNotes {
 }
 
 citedManifests : PackageError -> List String
-citedManifests (TwoRoots a b) = [a.dlManifest, b.dlManifest]
-citedManifests (ShadowingName l what) = match what.shOwner
-  RootPackage => [l.dlManifest, shadowedManifest what.shPath]
-  _ => [l.dlManifest]
-citedManifests (MissingDirectory l) = [l.dlManifest]
-citedManifests (NotADirectory l) = [l.dlManifest]
-citedManifests (BadForm l _) = [l.dlManifest]
-citedManifests (NotFetched l) = [l.dlManifest]
-citedManifests (NoCacheDirectory l) = [l.dlManifest]
-citedManifests (LeavesEntry l _) = [l.dlManifest]
+citedManifests err =
+  let atFaults = map fst (faultSites err)
+  match err
+    ShadowingName _ what => match what.shOwner
+      RootPackage => atFaults ++ [shadowedManifest what.shPath]
+      _ => atFaults
+    _ => atFaults
 
 -- A requirement of a package that the root manifest replaced, worded for every
 -- surface that prints it: the manifest that holds the requirement and its
@@ -2639,10 +2626,12 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "depValue" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "joinPathL" false) (mem "keyBeforeEq" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "rawValAfterEq" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false) (mem "unquote" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "isDependenciesSection" false) (mem "joinPathL" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "take" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "splitNl" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "controlIn" false) (mem "firstKey" false) (mem "firstKeyWhere" false) (mem "notAString" false) (mem "readManifestAt" false))))
+(DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "escOneHex2" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
 (DTypeSig false "lastOr" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "lastOr" ((PVar "d") (PList)) (EVar "d"))
 (DFunDef false "lastOr" (PWild (PList (PVar "x"))) (EVar "x"))
@@ -2684,14 +2673,13 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "parentDir" () (EVar "dirOf"))
 (DTypeSig true "readDeps" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "readDeps" ((PVar "root")) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "dlName") (EFieldAccess (EVar "l") "dlRoot")))) (EApp (EVar "readDepLines") (EVar "root"))))
-(DTypeSig false "collectLibs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "collectLibs" ((PVar "_root") (PList)) (EListLit))
-(DFunDef false "collectLibs" ((PVar "root") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoExpr (EIf (EBinOp "==" (EVar "t") (ELit (LString "[foreign-libraries]"))) (EApp (EApp (EVar "collectLibsIn") (EVar "root")) (EVar "rest")) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EVar "rest"))))))
-(DTypeSig false "collectLibsIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "collectLibsIn" ((PVar "_root") (PList)) (EListLit))
-(DFunDef false "collectLibsIn" ((PVar "root") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "t") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "#"))) (EVar "t"))) (EApp (EApp (EVar "collectLibsIn") (EVar "root")) (EVar "rest")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "t")) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EBinOp "::" (EVar "line") (EVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "keyBeforeEq") (EVar "t"))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LString ""))) (EApp (EApp (EVar "collectLibsIn") (EVar "root")) (EVar "rest")) (EBlock (DoLet false false (PVar "v") (EApp (EVar "depValue") (EVar "t"))) (DoLet false false (PVar "dir") (EIf (EBinOp "==" (EVar "v") (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "joinPathL") (EVar "root")) (EVar "v")))) (DoExpr (EBinOp "::" (ETuple (EVar "k") (EVar "dir")) (EApp (EApp (EVar "collectLibsIn") (EVar "root")) (EVar "rest")))))))))))))
-(DTypeSig true "readForeignLibs" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "readForeignLibs" ((PVar "root")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/medaka.toml"))))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "collectLibs") (EVar "root")) (EApp (EVar "splitNl") (EVar "src"))))) (EListLit)))))
+(DTypeSig false "collectLibs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "collectLibs" ((PVar "_root") (PList)) (EApp (EVar "Ok") (EListLit)))
+(DFunDef false "collectLibs" ((PVar "root") (PCons (PCon "KeyLine" PWild (PLit (LString "foreign-libraries")) (PVar "k") (PCon "TString" (PVar "v")) PWild) (PVar "rest"))) (EMatch (EApp (EVar "controlIn") (EVar "v")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "controlCharText") (EVar "k")) (EVar "code")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "dir") (EIf (EBinOp "==" (EVar "v") (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "joinPathL") (EVar "root")) (EVar "v")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "k") (EVar "dir")) (EVar "$sec$s")))) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EVar "rest"))))))))
+(DFunDef false "collectLibs" ((PVar "_root") (PCons (PCon "KeyLine" PWild (PLit (LString "foreign-libraries")) (PVar "k") PWild PWild) PWild)) (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (EVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "a search directory, such as `")) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString " = \"vendor/lib\"`, or `\"\"` for none"))))))
+(DFunDef false "collectLibs" ((PVar "root") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EVar "rest")))
+(DTypeSig true "readForeignLibs" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "readForeignLibs" ((PVar "root")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[foreign-libraries]` in ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig true "unknownModuleIdOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "unknownModuleIdOf" ((PVar "msg")) (EBlock (DoLet false false (PVar "prefix") (ELit (LString "unknown module: "))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "msg")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "msg"))) (EVar "msg"))) (EVar "None")))))
 (DTypeSig true "findImportLoc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Loc")))))
@@ -2747,10 +2735,18 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "packageErrorText" ((PVar "notes") (PCon "NotFetched" (PVar "l"))) (EBlock (DoLet false false (PVar "fetchPlace") (EMatch (EApp (EVar "dirOf") (EFieldAccess (EVar "notes") "pnRootManifest")) (arm (PLit (LString ".")) () (ELit (LString "here"))) (arm (PVar "dir") () (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is not fetched: its cache entry `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` does not exist or is empty. Run `medaka fetch` "))) (EApp (EVar "$core.display") (EVar "fetchPlace"))) (ELit (LString " to fetch it."))))))
 (DFunDef false "packageErrorText" (PWild (PCon "NoCacheDirectory" (PVar "l"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."))))
 (DFunDef false "packageErrorText" (PWild (PCon "LeavesEntry" (PVar "l") (PVar "entry"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` names `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` (as written), `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` (resolved), outside the fetched repository `"))) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "` that declares it. A path dependency of a fetched package stays inside its repository."))))
+(DFunDef false "packageErrorText" (PWild (PCon "UnreadLine" (PVar "u"))) (EBlock (DoLet false false (PVar "at") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "u") "urLine")))) (ELit (LString "")))) (DoExpr (EMatch (EFieldAccess (EVar "u") "urOpens") (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": the line `"))) (EApp (EVar "$core.display") (EApp (EVar "Str.trimAscii") (EFieldAccess (EVar "u") "urText")))) (ELit (LString "` is not read ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urReason"))) (ELit (LString "). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line.")))) (arm (PCon "Some" (PVar "opens")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EApp (EVar "openedKey") (EVar "opens")))) (ELit (LString "` opens a multi-line "))) (EApp (EVar "$core.display") (EApp (EVar "openedWhat") (EVar "opens")))) (ELit (LString ", which medaka.toml does not read; write it on one line. The lines after it are not read."))))))))
+(DTypeSig false "openedKey" (TyFun (TyCon "Opener") (TyCon "String")))
+(DFunDef false "openedKey" ((PCon "OpensString" (PVar "key"))) (EVar "key"))
+(DFunDef false "openedKey" ((PCon "OpensArray" (PVar "key"))) (EVar "key"))
+(DTypeSig false "openedWhat" (TyFun (TyCon "Opener") (TyCon "String")))
+(DFunDef false "openedWhat" ((PCon "OpensString" PWild)) (ELit (LString "string")))
+(DFunDef false "openedWhat" ((PCon "OpensArray" PWild)) (ELit (LString "array")))
 (DTypeSig false "formFaultText" (TyFun (TyCon "DepLine") (TyFun (TyCon "FormFault") (TyCon "String"))))
-(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAString")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the value of dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not a double-quoted string: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`. A dependency is a path, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or a git source, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))))
+(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAString" (PVar "opens"))) (EBlock (DoLet false false (PVar "stop") (EMatch (EVar "opens") (arm (PCon "Some" PWild) () (ELit (LString " The lines after it are not read."))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the value of dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not a double-quoted string: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`. A dependency is a path, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or a git source, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))) (EApp (EVar "$core.display") (EVar "stop"))) (ELit (LString ""))))))
+(DFunDef false "formFaultText" ((PVar "l") (PCon "ControlChar" (PVar "code"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the value of dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold. Write the path without the escape."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "DottedName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."))))
-(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."))))
+(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "QuotedName" (PVar "written"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` is quoted, and a dependency name is written bare, as imports write it. Write `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "\"`."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "TableHeader")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` declares dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NoEquals")) (EBinOp "++" (EBinOp "++" (ELit (LString "the line `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`."))))
@@ -2759,7 +2755,11 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NotACommit" (PLit (LString "")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) does not name a commit: a git source ends in `#` and the commit's full 40-digit hex id. Write the id; `git rev-parse <ref>` prints it."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NotACommit" (PVar "commit"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "` is not one. Write the id; `git rev-parse "))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "` prints it."))))
 (DTypeSig false "renamedValue" (TyFun (TyCon "DepLine") (TyCon "String")))
-(DFunDef false "renamedValue" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "BadSource" (PCon "TableHeader")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "OtherSpelling")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))
+(DFunDef false "renamedValue" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "BadSource" (PCon "TableHeader")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "OtherSpelling")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "ControlChar" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))
+(DTypeSig false "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "controlCharText" ((PVar "key") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold; write the path without the escape"))))
+(DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "Str.toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig false "sourceText" (TyFun (TyCon "DepLine") (TyCon "String")))
 (DFunDef false "sourceText" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "PathSource") () (EFieldAccess (EVar "l") "dlRoot")) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))
 (DTypeSig false "twoWhat" (TyFun (TyCon "DepLine") (TyFun (TyCon "DepLine") (TyCon "String"))))
@@ -2822,18 +2822,10 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadTestImport" (PVar "m") (PVar "path") (PVar "site"))) (EApp (EVar "Some") (ETuple (EVar "RTestModuleImport") (EVar "m") (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "site")))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadNotImportable" (PVar "m") (PVar "path") (PVar "site"))) (EApp (EVar "Some") (ETuple (EVar "RModuleLoad") (EVar "m") (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "site")))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadImport" (PVar "written") (PVar "path") (PVar "target2") (PVar "site") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RModuleLoad") (EApp (EApp (EApp (EApp (EVar "importErrorText") (EVar "written")) (EVar "path")) (EVar "target2")) (EVar "notes")) (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "site")))))
-(DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlManifest"))) (EApp (EVar "faultLine") (EVar "errs")))) (EVar "None") (EVar "None"))))
+(DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EVar "faultManifest") (EVar "errs"))) (EVar "None") (EVar "None"))))
 (DFunDef false "loadErrorSite" (PWild PWild) (EVar "None"))
-(DTypeSig false "faultLine" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "DepLine"))))
-(DFunDef false "faultLine" ((PList)) (EVar "None"))
-(DFunDef false "faultLine" ((PCons (PCon "TwoRoots" (PVar "a") PWild) PWild)) (EApp (EVar "Some") (EVar "a")))
-(DFunDef false "faultLine" ((PCons (PCon "ShadowingName" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "MissingDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NotADirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "BadForm" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NotFetched" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NoCacheDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "LeavesEntry" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
+(DTypeSig false "faultManifest" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "faultManifest" ((PVar "errs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EVar "errs"))) (ELam ((PVar "err")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EApp (EVar "faultSites") (EVar "err")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "manifest") PWild) () (EApp (EVar "Some") (EVar "manifest")))))))))
 (DTypeSig false "siteFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyCon "String")))))
 (DFunDef false "siteFile" (PWild (PVar "path") (PCon "Some" PWild)) (EVar "path"))
 (DFunDef false "siteFile" ((PVar "target") PWild (PCon "None")) (EVar "target"))
@@ -2992,23 +2984,25 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "entryModIdOf" ((PList)) (ELit (LString "")))
 (DFunDef false "entryModIdOf" ((PList (PTuple (PVar "m") PWild))) (EVar "m"))
 (DFunDef false "entryModIdOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "entryModIdOf") (EVar "rest")))
+(DTypeSig false "manifestLinesAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ManifestLine")))))
+(DFunDef false "manifestLinesAt" ((PVar "root")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "root"))))
 (DTypeSig false "manifestAllowsInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestAllowsInternal" ((PVar "root")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/medaka.toml"))))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "scanAllowInternal") (EVar "False")) (EApp (EVar "splitNl") (EVar "src"))))) (EVar "False")))))
-(DTypeSig false "scanAllowInternal" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "scanAllowInternal" (PWild (PList)) (EVar "False"))
-(DFunDef false "scanAllowInternal" ((PVar "inDeps") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "header") (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EVar "t")) (arm (PCons (PVar "h") PWild) () (EApp (EVar "Str.trimAscii") (EVar "h"))) (arm (PList) () (EVar "t")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "header")) (EApp (EApp (EVar "scanAllowInternal") (EBinOp "==" (EVar "header") (ELit (LString "[dependencies]")))) (EVar "rest")) (EIf (EVar "inDeps") (EApp (EApp (EVar "scanAllowInternal") (EVar "inDeps")) (EVar "rest")) (EIf (EBinOp "==" (EApp (EVar "keyBeforeEq") (EVar "t")) (ELit (LString "allow-internal"))) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EApp (EVar "rawValAfterEq") (EVar "t"))) (arm (PCons (PVar "value") PWild) () (EBinOp "==" (EApp (EVar "Str.trimAscii") (EVar "value")) (ELit (LString "true")))) (arm (PList) () (EVar "False"))) (EApp (EApp (EVar "scanAllowInternal") (EVar "inDeps")) (EVar "rest"))))))))
-(DTypeSig true "manifestSiteRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "manifestSiteRoot" ((PVar "root")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/medaka.toml"))))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "scanSiteRoot") (EVar "False")) (EApp (EVar "splitNl") (EVar "src"))))) (EVar "None")))))
-(DTypeSig false "scanSiteRoot" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "scanSiteRoot" (PWild (PList)) (EVar "None"))
-(DFunDef false "scanSiteRoot" ((PVar "inDeps") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "header") (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EVar "t")) (arm (PCons (PVar "h") PWild) () (EApp (EVar "Str.trimAscii") (EVar "h"))) (arm (PList) () (EVar "t")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "header")) (EApp (EApp (EVar "scanSiteRoot") (EBinOp "==" (EVar "header") (ELit (LString "[dependencies]")))) (EVar "rest")) (EIf (EVar "inDeps") (EApp (EApp (EVar "scanSiteRoot") (EVar "inDeps")) (EVar "rest")) (EIf (EBinOp "==" (EApp (EVar "keyBeforeEq") (EVar "t")) (ELit (LString "site-root"))) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EApp (EVar "rawValAfterEq") (EVar "t"))) (arm (PCons (PVar "value") PWild) () (EApp (EVar "Some") (EApp (EVar "unquote") (EApp (EVar "Str.trimAscii") (EVar "value"))))) (arm (PList) () (EVar "None"))) (EApp (EApp (EVar "scanSiteRoot") (EVar "inDeps")) (EVar "rest"))))))))
+(DFunDef false "manifestAllowsInternal" ((PVar "root")) (EApp (EVar "scanAllowInternal") (EApp (EVar "manifestLinesAt") (EVar "root"))))
+(DTypeSig false "scanAllowInternal" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyCon "Bool")))
+(DFunDef false "scanAllowInternal" ((PVar "ls")) (EApp (EVar "isTrueKey") (EApp (EApp (EVar "firstOutsideDeps") (ELit (LString "allow-internal"))) (EVar "ls"))))
+(DTypeSig false "isTrueKey" (TyFun (TyApp (TyCon "Option") (TyCon "TomlValue")) (TyCon "Bool")))
+(DFunDef false "isTrueKey" ((PCon "Some" (PCon "TBool" (PCon "True")))) (EVar "True"))
+(DFunDef false "isTrueKey" (PWild) (EVar "False"))
+(DTypeSig false "firstOutsideDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue")))))
+(DFunDef false "firstOutsideDeps" ((PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "section")) (EApp (EVar "not") (EApp (EVar "isDependenciesSection") (EVar "section"))))) (EVar "key")))
+(DTypeSig true "manifestSiteRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "manifestSiteRoot" ((PVar "root")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `site-root` in ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EApp (EVar "scanSiteRoot") (EApp (EVar "manifestLinesAt") (EVar "root")))))
+(DTypeSig false "scanSiteRoot" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "scanSiteRoot" ((PVar "ls")) (EMatch (EApp (EApp (EVar "firstOutsideDeps") (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PCon "TString" (PVar "dir"))) () (EMatch (EApp (EVar "controlIn") (EVar "dir")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "controlCharText") (ELit (LString "site-root"))) (EVar "code")))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "dir")))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig true "manifestLintInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestLintInternal" ((PVar "root")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/medaka.toml"))))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "scanLintInternal") (EVar "False")) (EApp (EVar "splitNl") (EVar "src"))))) (EVar "False")))))
-(DTypeSig false "scanLintInternal" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "scanLintInternal" (PWild (PList)) (EVar "False"))
-(DFunDef false "scanLintInternal" ((PVar "inLint") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "header") (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EVar "t")) (arm (PCons (PVar "h") PWild) () (EApp (EVar "Str.trimAscii") (EVar "h"))) (arm (PList) () (EVar "t")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "header")) (EApp (EApp (EVar "scanLintInternal") (EBinOp "==" (EVar "header") (ELit (LString "[lint]")))) (EVar "rest")) (EIf (EBinOp "&&" (EVar "inLint") (EBinOp "==" (EApp (EVar "keyBeforeEq") (EVar "t")) (ELit (LString "internal")))) (EApp (EVar "lineValueIsTrue") (EVar "t")) (EApp (EApp (EVar "scanLintInternal") (EVar "inLint")) (EVar "rest")))))))
-(DTypeSig false "lineValueIsTrue" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "lineValueIsTrue" ((PVar "t")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EApp (EVar "rawValAfterEq") (EVar "t"))) (arm (PCons (PVar "value") PWild) () (EBinOp "==" (EApp (EVar "Str.trimAscii") (EVar "value")) (ELit (LString "true")))) (arm (PList) () (EVar "False"))))
+(DFunDef false "manifestLintInternal" ((PVar "root")) (EApp (EVar "scanLintInternal") (EApp (EVar "manifestLinesAt") (EVar "root"))))
+(DTypeSig false "scanLintInternal" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyCon "Bool")))
+(DFunDef false "scanLintInternal" ((PVar "ls")) (EApp (EVar "isTrueKey") (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "lint"))) (ELit (LString "internal"))) (EVar "ls"))))
 (DTypeSig false "trustedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "homeRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "moduleHomeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
@@ -3066,14 +3060,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DTypeSig false "packageNotes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyEffect ("IO") None (TyCon "PackageNotes")))))
 (DFunDef false "packageNotes" ((PVar "entry") (PVar "errs")) (ERecordCreate "PackageNotes" ((fa "pnRootManifest" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "packageDirOf") (EVar "entry")))) (ELit (LString "/medaka.toml")))) (fa "pnNames" (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EVar "m") (EApp (EVar "packageNameIn") (EApp (EVar "dirOf") (EVar "m")))))) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "flatMap") (EVar "citedManifests")) (EVar "errs"))))))))
 (DTypeSig false "citedManifests" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "citedManifests" ((PCon "TwoRoots" (PVar "a") (PVar "b"))) (EListLit (EFieldAccess (EVar "a") "dlManifest") (EFieldAccess (EVar "b") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "ShadowingName" (PVar "l") (PVar "what"))) (EMatch (EFieldAccess (EVar "what") "shOwner") (arm (PCon "RootPackage") () (EListLit (EFieldAccess (EVar "l") "dlManifest") (EApp (EVar "shadowedManifest") (EFieldAccess (EVar "what") "shPath")))) (arm PWild () (EListLit (EFieldAccess (EVar "l") "dlManifest")))))
-(DFunDef false "citedManifests" ((PCon "MissingDirectory" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "NotADirectory" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "BadForm" (PVar "l") PWild)) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "NotFetched" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "NoCacheDirectory" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "LeavesEntry" (PVar "l") PWild)) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "citedManifests" ((PVar "err")) (EBlock (DoLet false false (PVar "atFaults") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "faultSites") (EVar "err")))) (DoExpr (EMatch (EVar "err") (arm (PCon "ShadowingName" PWild (PVar "what")) () (EMatch (EFieldAccess (EVar "what") "shOwner") (arm (PCon "RootPackage") () (EBinOp "++" (EVar "atFaults") (EListLit (EApp (EVar "shadowedManifest") (EFieldAccess (EVar "what") "shPath"))))) (arm PWild () (EVar "atFaults")))) (arm PWild () (EVar "atFaults"))))))
 (DData Public "OverrideNote" () ((variant "OverrideNote" (ConNamed (field "onFile" (TyCon "String")) (field "onLine" (TyCon "Int")) (field "onText" (TyCon "String"))))) ())
 (DTypeSig false "overrideNotesOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "OverrideNote")))))
 (DFunDef false "overrideNotesOf" ((PVar "graph")) (EApp (EApp (EVar "map") (EVar "overrideNote")) (EApp (EVar "rootOverrides") (EVar "graph"))))
@@ -3139,10 +3126,12 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "depValue" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "joinPathL" false) (mem "keyBeforeEq" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "rawValAfterEq" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false) (mem "unquote" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "faultSites" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "isDependenciesSection" false) (mem "joinPathL" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "take" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "splitNl" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "controlIn" false) (mem "firstKey" false) (mem "firstKeyWhere" false) (mem "notAString" false) (mem "readManifestAt" false))))
+(DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "escOneHex2" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
 (DTypeSig false "lastOr" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "lastOr" ((PVar "d") (PList)) (EVar "d"))
 (DFunDef false "lastOr" (PWild (PList (PVar "x"))) (EVar "x"))
@@ -3184,14 +3173,13 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "parentDir" () (EVar "dirOf"))
 (DTypeSig true "readDeps" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "readDeps" ((PVar "root")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "dlName") (EFieldAccess (EVar "l") "dlRoot")))) (EApp (EVar "readDepLines") (EVar "root"))))
-(DTypeSig false "collectLibs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "collectLibs" ((PVar "_root") (PList)) (EListLit))
-(DFunDef false "collectLibs" ((PVar "root") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoExpr (EIf (EBinOp "==" (EVar "t") (ELit (LString "[foreign-libraries]"))) (EApp (EApp (EVar "collectLibsIn") (EVar "root")) (EVar "rest")) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EVar "rest"))))))
-(DTypeSig false "collectLibsIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "collectLibsIn" ((PVar "_root") (PList)) (EListLit))
-(DFunDef false "collectLibsIn" ((PVar "root") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "t") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "#"))) (EVar "t"))) (EApp (EApp (EVar "collectLibsIn") (EVar "root")) (EVar "rest")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "t")) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EBinOp "::" (EVar "line") (EVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "keyBeforeEq") (EVar "t"))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LString ""))) (EApp (EApp (EVar "collectLibsIn") (EVar "root")) (EVar "rest")) (EBlock (DoLet false false (PVar "v") (EApp (EVar "depValue") (EVar "t"))) (DoLet false false (PVar "dir") (EIf (EBinOp "==" (EVar "v") (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "joinPathL") (EVar "root")) (EVar "v")))) (DoExpr (EBinOp "::" (ETuple (EVar "k") (EVar "dir")) (EApp (EApp (EVar "collectLibsIn") (EVar "root")) (EVar "rest")))))))))))))
-(DTypeSig true "readForeignLibs" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "readForeignLibs" ((PVar "root")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/medaka.toml"))))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "collectLibs") (EVar "root")) (EApp (EVar "splitNl") (EVar "src"))))) (EListLit)))))
+(DTypeSig false "collectLibs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "collectLibs" ((PVar "_root") (PList)) (EApp (EVar "Ok") (EListLit)))
+(DFunDef false "collectLibs" ((PVar "root") (PCons (PCon "KeyLine" PWild (PLit (LString "foreign-libraries")) (PVar "k") (PCon "TString" (PVar "v")) PWild) (PVar "rest"))) (EMatch (EApp (EVar "controlIn") (EVar "v")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "controlCharText") (EVar "k")) (EVar "code")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "dir") (EIf (EBinOp "==" (EVar "v") (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "joinPathL") (EVar "root")) (EVar "v")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "k") (EVar "dir")) (EVar "$sec$s")))) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EVar "rest"))))))))
+(DFunDef false "collectLibs" ((PVar "_root") (PCons (PCon "KeyLine" PWild (PLit (LString "foreign-libraries")) (PVar "k") PWild PWild) PWild)) (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (EVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "a search directory, such as `")) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString " = \"vendor/lib\"`, or `\"\"` for none"))))))
+(DFunDef false "collectLibs" ((PVar "root") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EVar "rest")))
+(DTypeSig true "readForeignLibs" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "readForeignLibs" ((PVar "root")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `[foreign-libraries]` in ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EApp (EApp (EVar "collectLibs") (EVar "root")) (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig true "unknownModuleIdOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "unknownModuleIdOf" ((PVar "msg")) (EBlock (DoLet false false (PVar "prefix") (ELit (LString "unknown module: "))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "msg")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "msg"))) (EVar "msg"))) (EVar "None")))))
 (DTypeSig true "findImportLoc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Loc")))))
@@ -3247,10 +3235,18 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "packageErrorText" ((PVar "notes") (PCon "NotFetched" (PVar "l"))) (EBlock (DoLet false false (PVar "fetchPlace") (EMatch (EApp (EVar "dirOf") (EFieldAccess (EVar "notes") "pnRootManifest")) (arm (PLit (LString ".")) () (ELit (LString "here"))) (arm (PVar "dir") () (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is not fetched: its cache entry `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` does not exist or is empty. Run `medaka fetch` "))) (EApp (EVar "$core.display") (EVar "fetchPlace"))) (ELit (LString " to fetch it."))))))
 (DFunDef false "packageErrorText" (PWild (PCon "NoCacheDirectory" (PVar "l"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."))))
 (DFunDef false "packageErrorText" (PWild (PCon "LeavesEntry" (PVar "l") (PVar "entry"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` names `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` (as written), `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` (resolved), outside the fetched repository `"))) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "` that declares it. A path dependency of a fetched package stays inside its repository."))))
+(DFunDef false "packageErrorText" (PWild (PCon "UnreadLine" (PVar "u"))) (EBlock (DoLet false false (PVar "at") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "u") "urLine")))) (ELit (LString "")))) (DoExpr (EMatch (EFieldAccess (EVar "u") "urOpens") (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": the line `"))) (EApp (EVar "$core.display") (EApp (EVar "Str.trimAscii") (EFieldAccess (EVar "u") "urText")))) (ELit (LString "` is not read ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urReason"))) (ELit (LString "). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line.")))) (arm (PCon "Some" (PVar "opens")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EApp (EVar "openedKey") (EVar "opens")))) (ELit (LString "` opens a multi-line "))) (EApp (EVar "$core.display") (EApp (EVar "openedWhat") (EVar "opens")))) (ELit (LString ", which medaka.toml does not read; write it on one line. The lines after it are not read."))))))))
+(DTypeSig false "openedKey" (TyFun (TyCon "Opener") (TyCon "String")))
+(DFunDef false "openedKey" ((PCon "OpensString" (PVar "key"))) (EVar "key"))
+(DFunDef false "openedKey" ((PCon "OpensArray" (PVar "key"))) (EVar "key"))
+(DTypeSig false "openedWhat" (TyFun (TyCon "Opener") (TyCon "String")))
+(DFunDef false "openedWhat" ((PCon "OpensString" PWild)) (ELit (LString "string")))
+(DFunDef false "openedWhat" ((PCon "OpensArray" PWild)) (ELit (LString "array")))
 (DTypeSig false "formFaultText" (TyFun (TyCon "DepLine") (TyFun (TyCon "FormFault") (TyCon "String"))))
-(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAString")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the value of dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not a double-quoted string: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`. A dependency is a path, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or a git source, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))))
+(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAString" (PVar "opens"))) (EBlock (DoLet false false (PVar "stop") (EMatch (EVar "opens") (arm (PCon "Some" PWild) () (ELit (LString " The lines after it are not read."))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the value of dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not a double-quoted string: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`. A dependency is a path, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or a git source, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))) (EApp (EVar "$core.display") (EVar "stop"))) (ELit (LString ""))))))
+(DFunDef false "formFaultText" ((PVar "l") (PCon "ControlChar" (PVar "code"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the value of dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold. Write the path without the escape."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "DottedName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."))))
-(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name."))))
+(DFunDef false "formFaultText" ((PVar "l") (PCon "NotAName")) (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "QuotedName" (PVar "written"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "dependency name `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` is quoted, and a dependency name is written bare, as imports write it. Write `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "\"`."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "TableHeader")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` declares dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"../"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "\"`, or `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString " = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NoEquals")) (EBinOp "++" (EBinOp "++" (ELit (LString "the line `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` of the `[dependencies]` section has no `=`. A dependency is `name = \"source\"`: the name, `=`, then a double-quoted path or git source, such as `json5 = \"../json5\"`."))))
@@ -3259,7 +3255,11 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NotACommit" (PLit (LString "")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) does not name a commit: a git source ends in `#` and the commit's full 40-digit hex id. Write the id; `git rev-parse <ref>` prints it."))))
 (DFunDef false "formFaultText" ((PVar "l") (PCon "NotACommit" (PVar "commit"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "dependency `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "` is not one. Write the id; `git rev-parse "))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "` prints it."))))
 (DTypeSig false "renamedValue" (TyFun (TyCon "DepLine") (TyCon "String")))
-(DFunDef false "renamedValue" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "BadSource" (PCon "TableHeader")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "OtherSpelling")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))
+(DFunDef false "renamedValue" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "BadSource" (PCon "TableHeader")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "OtherSpelling")) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm (PCon "BadSource" (PCon "ControlChar" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "../")) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))
+(DTypeSig false "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "controlCharText" ((PVar "key") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold; write the path without the escape"))))
+(DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "Str.toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig false "sourceText" (TyFun (TyCon "DepLine") (TyCon "String")))
 (DFunDef false "sourceText" ((PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "PathSource") () (EFieldAccess (EVar "l") "dlRoot")) (arm PWild () (EFieldAccess (EVar "l") "dlPath"))))
 (DTypeSig false "twoWhat" (TyFun (TyCon "DepLine") (TyFun (TyCon "DepLine") (TyCon "String"))))
@@ -3322,18 +3322,10 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadTestImport" (PVar "m") (PVar "path") (PVar "site"))) (EApp (EVar "Some") (ETuple (EVar "RTestModuleImport") (EVar "m") (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "site")))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadNotImportable" (PVar "m") (PVar "path") (PVar "site"))) (EApp (EVar "Some") (ETuple (EVar "RModuleLoad") (EVar "m") (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "site")))))
 (DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadImport" (PVar "written") (PVar "path") (PVar "target2") (PVar "site") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RModuleLoad") (EApp (EApp (EApp (EApp (EVar "importErrorText") (EVar "written")) (EVar "path")) (EVar "target2")) (EVar "notes")) (EApp (EApp (EApp (EVar "siteFile") (EVar "target")) (EVar "path")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "site")))))
-(DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlManifest"))) (EApp (EVar "faultLine") (EVar "errs")))) (EVar "None") (EVar "None"))))
+(DFunDef false "loadErrorSite" ((PVar "target") (PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EVar "Some") (ETuple (EVar "RPackageManifest") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (EApp (EApp (EVar "optionOr") (EVar "target")) (EApp (EVar "faultManifest") (EVar "errs"))) (EVar "None") (EVar "None"))))
 (DFunDef false "loadErrorSite" (PWild PWild) (EVar "None"))
-(DTypeSig false "faultLine" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "DepLine"))))
-(DFunDef false "faultLine" ((PList)) (EVar "None"))
-(DFunDef false "faultLine" ((PCons (PCon "TwoRoots" (PVar "a") PWild) PWild)) (EApp (EVar "Some") (EVar "a")))
-(DFunDef false "faultLine" ((PCons (PCon "ShadowingName" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "MissingDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NotADirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "BadForm" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NotFetched" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "NoCacheDirectory" (PVar "l")) PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "faultLine" ((PCons (PCon "LeavesEntry" (PVar "l") PWild) PWild)) (EApp (EVar "Some") (EVar "l")))
+(DTypeSig false "faultManifest" (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "faultManifest" ((PVar "errs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EVar "errs"))) (ELam ((PVar "err")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EApp (EVar "faultSites") (EVar "err")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "manifest") PWild) () (EApp (EVar "Some") (EVar "manifest")))))))))
 (DTypeSig false "siteFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyCon "String")))))
 (DFunDef false "siteFile" (PWild (PVar "path") (PCon "Some" PWild)) (EVar "path"))
 (DFunDef false "siteFile" ((PVar "target") PWild (PCon "None")) (EVar "target"))
@@ -3492,23 +3484,25 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "entryModIdOf" ((PList)) (ELit (LString "")))
 (DFunDef false "entryModIdOf" ((PList (PTuple (PVar "m") PWild))) (EVar "m"))
 (DFunDef false "entryModIdOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "entryModIdOf") (EVar "rest")))
+(DTypeSig false "manifestLinesAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ManifestLine")))))
+(DFunDef false "manifestLinesAt" ((PVar "root")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "root"))))
 (DTypeSig false "manifestAllowsInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestAllowsInternal" ((PVar "root")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/medaka.toml"))))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "scanAllowInternal") (EVar "False")) (EApp (EVar "splitNl") (EVar "src"))))) (EVar "False")))))
-(DTypeSig false "scanAllowInternal" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "scanAllowInternal" (PWild (PList)) (EVar "False"))
-(DFunDef false "scanAllowInternal" ((PVar "inDeps") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "header") (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EVar "t")) (arm (PCons (PVar "h") PWild) () (EApp (EVar "Str.trimAscii") (EVar "h"))) (arm (PList) () (EVar "t")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "header")) (EApp (EApp (EVar "scanAllowInternal") (EBinOp "==" (EVar "header") (ELit (LString "[dependencies]")))) (EVar "rest")) (EIf (EVar "inDeps") (EApp (EApp (EVar "scanAllowInternal") (EVar "inDeps")) (EVar "rest")) (EIf (EBinOp "==" (EApp (EVar "keyBeforeEq") (EVar "t")) (ELit (LString "allow-internal"))) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EApp (EVar "rawValAfterEq") (EVar "t"))) (arm (PCons (PVar "value") PWild) () (EBinOp "==" (EApp (EVar "Str.trimAscii") (EVar "value")) (ELit (LString "true")))) (arm (PList) () (EVar "False"))) (EApp (EApp (EVar "scanAllowInternal") (EVar "inDeps")) (EVar "rest"))))))))
-(DTypeSig true "manifestSiteRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "manifestSiteRoot" ((PVar "root")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/medaka.toml"))))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "scanSiteRoot") (EVar "False")) (EApp (EVar "splitNl") (EVar "src"))))) (EVar "None")))))
-(DTypeSig false "scanSiteRoot" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "scanSiteRoot" (PWild (PList)) (EVar "None"))
-(DFunDef false "scanSiteRoot" ((PVar "inDeps") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "header") (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EVar "t")) (arm (PCons (PVar "h") PWild) () (EApp (EVar "Str.trimAscii") (EVar "h"))) (arm (PList) () (EVar "t")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "header")) (EApp (EApp (EVar "scanSiteRoot") (EBinOp "==" (EVar "header") (ELit (LString "[dependencies]")))) (EVar "rest")) (EIf (EVar "inDeps") (EApp (EApp (EVar "scanSiteRoot") (EVar "inDeps")) (EVar "rest")) (EIf (EBinOp "==" (EApp (EVar "keyBeforeEq") (EVar "t")) (ELit (LString "site-root"))) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EApp (EVar "rawValAfterEq") (EVar "t"))) (arm (PCons (PVar "value") PWild) () (EApp (EVar "Some") (EApp (EVar "unquote") (EApp (EVar "Str.trimAscii") (EVar "value"))))) (arm (PList) () (EVar "None"))) (EApp (EApp (EVar "scanSiteRoot") (EVar "inDeps")) (EVar "rest"))))))))
+(DFunDef false "manifestAllowsInternal" ((PVar "root")) (EApp (EVar "scanAllowInternal") (EApp (EVar "manifestLinesAt") (EVar "root"))))
+(DTypeSig false "scanAllowInternal" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyCon "Bool")))
+(DFunDef false "scanAllowInternal" ((PVar "ls")) (EApp (EVar "isTrueKey") (EApp (EApp (EVar "firstOutsideDeps") (ELit (LString "allow-internal"))) (EVar "ls"))))
+(DTypeSig false "isTrueKey" (TyFun (TyApp (TyCon "Option") (TyCon "TomlValue")) (TyCon "Bool")))
+(DFunDef false "isTrueKey" ((PCon "Some" (PCon "TBool" (PCon "True")))) (EVar "True"))
+(DFunDef false "isTrueKey" (PWild) (EVar "False"))
+(DTypeSig false "firstOutsideDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue")))))
+(DFunDef false "firstOutsideDeps" ((PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "section")) (EApp (EVar "not") (EApp (EVar "isDependenciesSection") (EVar "section"))))) (EVar "key")))
+(DTypeSig true "manifestSiteRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "manifestSiteRoot" ((PVar "root")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `site-root` in ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EApp (EVar "scanSiteRoot") (EApp (EVar "manifestLinesAt") (EVar "root")))))
+(DTypeSig false "scanSiteRoot" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "scanSiteRoot" ((PVar "ls")) (EMatch (EApp (EApp (EVar "firstOutsideDeps") (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PCon "TString" (PVar "dir"))) () (EMatch (EApp (EVar "controlIn") (EVar "dir")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "controlCharText") (ELit (LString "site-root"))) (EVar "code")))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "dir")))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig true "manifestLintInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestLintInternal" ((PVar "root")) (EBlock (DoLet false false (PVar "tomlPath") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/medaka.toml"))))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "tomlPath")) (EMatch (EApp (EVar "readFile") (EVar "tomlPath")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "scanLintInternal") (EVar "False")) (EApp (EVar "splitNl") (EVar "src"))))) (EVar "False")))))
-(DTypeSig false "scanLintInternal" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "scanLintInternal" (PWild (PList)) (EVar "False"))
-(DFunDef false "scanLintInternal" ((PVar "inLint") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "Str.trimAscii") (EVar "line"))) (DoLet false false (PVar "header") (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EVar "t")) (arm (PCons (PVar "h") PWild) () (EApp (EVar "Str.trimAscii") (EVar "h"))) (arm (PList) () (EVar "t")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "header")) (EApp (EApp (EVar "scanLintInternal") (EBinOp "==" (EVar "header") (ELit (LString "[lint]")))) (EVar "rest")) (EIf (EBinOp "&&" (EVar "inLint") (EBinOp "==" (EApp (EVar "keyBeforeEq") (EVar "t")) (ELit (LString "internal")))) (EApp (EVar "lineValueIsTrue") (EVar "t")) (EApp (EApp (EVar "scanLintInternal") (EVar "inLint")) (EVar "rest")))))))
-(DTypeSig false "lineValueIsTrue" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "lineValueIsTrue" ((PVar "t")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LString "#"))) (EApp (EVar "rawValAfterEq") (EVar "t"))) (arm (PCons (PVar "value") PWild) () (EBinOp "==" (EApp (EVar "Str.trimAscii") (EVar "value")) (ELit (LString "true")))) (arm (PList) () (EVar "False"))))
+(DFunDef false "manifestLintInternal" ((PVar "root")) (EApp (EVar "scanLintInternal") (EApp (EVar "manifestLinesAt") (EVar "root"))))
+(DTypeSig false "scanLintInternal" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyCon "Bool")))
+(DFunDef false "scanLintInternal" ((PVar "ls")) (EApp (EVar "isTrueKey") (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "lint"))) (ELit (LString "internal"))) (EVar "ls"))))
 (DTypeSig false "trustedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "homeRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "moduleHomeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
@@ -3566,14 +3560,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DTypeSig false "packageNotes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PackageError")) (TyEffect ("IO") None (TyCon "PackageNotes")))))
 (DFunDef false "packageNotes" ((PVar "entry") (PVar "errs")) (ERecordCreate "PackageNotes" ((fa "pnRootManifest" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "packageDirOf") (EVar "entry")))) (ELit (LString "/medaka.toml")))) (fa "pnNames" (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EVar "m") (EApp (EVar "packageNameIn") (EApp (EVar "dirOf") (EVar "m")))))) (EApp (EVar "sortUniqS") (EApp (EApp (EDictApp "flatMap") (EVar "citedManifests")) (EVar "errs"))))))))
 (DTypeSig false "citedManifests" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "citedManifests" ((PCon "TwoRoots" (PVar "a") (PVar "b"))) (EListLit (EFieldAccess (EVar "a") "dlManifest") (EFieldAccess (EVar "b") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "ShadowingName" (PVar "l") (PVar "what"))) (EMatch (EFieldAccess (EVar "what") "shOwner") (arm (PCon "RootPackage") () (EListLit (EFieldAccess (EVar "l") "dlManifest") (EApp (EVar "shadowedManifest") (EFieldAccess (EVar "what") "shPath")))) (arm PWild () (EListLit (EFieldAccess (EVar "l") "dlManifest")))))
-(DFunDef false "citedManifests" ((PCon "MissingDirectory" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "NotADirectory" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "BadForm" (PVar "l") PWild)) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "NotFetched" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "NoCacheDirectory" (PVar "l"))) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
-(DFunDef false "citedManifests" ((PCon "LeavesEntry" (PVar "l") PWild)) (EListLit (EFieldAccess (EVar "l") "dlManifest")))
+(DFunDef false "citedManifests" ((PVar "err")) (EBlock (DoLet false false (PVar "atFaults") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "faultSites") (EVar "err")))) (DoExpr (EMatch (EVar "err") (arm (PCon "ShadowingName" PWild (PVar "what")) () (EMatch (EFieldAccess (EVar "what") "shOwner") (arm (PCon "RootPackage") () (EBinOp "++" (EVar "atFaults") (EListLit (EApp (EVar "shadowedManifest") (EFieldAccess (EVar "what") "shPath"))))) (arm PWild () (EVar "atFaults")))) (arm PWild () (EVar "atFaults"))))))
 (DData Public "OverrideNote" () ((variant "OverrideNote" (ConNamed (field "onFile" (TyCon "String")) (field "onLine" (TyCon "Int")) (field "onText" (TyCon "String"))))) ())
 (DTypeSig false "overrideNotesOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "OverrideNote")))))
 (DFunDef false "overrideNotesOf" ((PVar "graph")) (EApp (EApp (EMethodRef "map") (EVar "overrideNote")) (EApp (EVar "rootOverrides") (EVar "graph"))))

@@ -147,22 +147,27 @@ test "requested pure and missing differ and missing withholds checked publicatio
   let run name =
     checkModulesChainReportFor
       { defaultDriveInputs |
-        diManifestRequests =
-          [ExactEntry EntryKey { moduleId = "", binding = name } HostInvocation],
+        diManifestRequests = [
+          ExactEntry
+            EntryKey { moduleId = "main", binding = name }
+            HostInvocation,
+        ],
       }
       False
       ""
       (Recording [])
-      (resolveGraph (openWalk [] []) [("", desugar (parseLocated "main = ()"))])
+      (resolveGraph (openWalk [] []) [
+        ("main", desugar (parseLocated "main = ()")),
+      ])
   let (pureReport, pureOutputs) = run "main"
   let (missingReport, missingOutputs) = run "nosuch"
   expectEach [
     (
       "pure",
       expectEqual
-        ("", [])
+        ("main", [])
         (lookupManifestView
-          (manifestRequest "" "main" HostInvocation)
+          (manifestRequest "main" "main" HostInvocation)
           pureOutputs),
     ),
     ("pure checked", expectTrue (isSome pureReport.trChecked)),
@@ -171,7 +176,7 @@ test "requested pure and missing differ and missing withholds checked publicatio
       expectEqual
         ("missing", [])
         (lookupManifestView
-          (manifestRequest "" "nosuch" HostInvocation)
+          (manifestRequest "main" "nosuch" HostInvocation)
           missingOutputs),
     ),
     ("missing unchecked", expectFalse (isSome missingReport.trChecked)),

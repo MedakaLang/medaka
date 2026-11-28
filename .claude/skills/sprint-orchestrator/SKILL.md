@@ -144,19 +144,11 @@ in doubt, serial.
       one of the four merge triggers in the per-slice loop's step 2 has
       fired. The contract says resync happens at land.
 
-   b. **Trigger the unnarrowed CI run** on the sprint head:
-      `gh workflow run ci.yml --ref sprint/<stage>`. PR runs are narrowed;
-      this is the only pre-queue execution of the whole suite. It costs
-      ~40 min of wall-clock **in parallel with** the review round, so it is
-      off the critical path, and runner-minutes are free on this repo. Its
-      concurrency group is keyed on `github.ref`, so it will not cancel the
-      PR's own runs — but a second dispatch on the same branch cancels the
-      first, so trigger it once.
-      ⚠️ **Read it, and fold its reds into step 2's triage.** An unread red
-      run is the failure this replaces, not a lesser version of it. Two limits worth knowing when you read it: CI **warns** on a C3a
-      fixpoint failure where the local script hard-fails, and a break it
-      finds must be attributed by `git log`/bisect rather than by the slice
-      that owned it.
+   b. **The full-suite run before the queue.** On GitLab the MR pipeline and
+      the merge train are the full-suite run: read the MR pipeline's reds and
+      fold them into step 2's triage. On GitHub, where PR runs are narrowed,
+      trigger the unnarrowed run instead (`.claude/dossier/sprint.md`,
+      "The unnarrowed CI run on GitHub").
 
    c. **Dispatch ONE `sprint-reviewer`** (opus, `isolation: "worktree"`) with the
       resynced head SHA, the merge-base with main, the contract path, and NOTES.md.
@@ -258,7 +250,10 @@ The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
 
 - **Merge by the reported SHA**, never by branch name; verify a "landed on
   main" claim with `git merge-base --is-ancestor <sha> origin/main`.
-- **Never background a build you then abandon.**
+- **A "Not probed" / "Not covered" line that names something runnable** (a probe, a caller
+  class, a gate by name), in a slice report or an end review, **is run, or struck with a
+  one-line reason, before the next step** (accepting the report, opening the MR). Writing it
+  down as a RECORD item is not a third option.
 - **Issue filing and PR writes are yours alone** — no dispatched agent
   touches `gh` write operations; they draft, you file.
 - **Status to Val**: short, outcome-first, at phase boundaries or when

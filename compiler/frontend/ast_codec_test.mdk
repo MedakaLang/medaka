@@ -259,6 +259,7 @@ nsCode NsMethod = 2
 nsCode NsCtor = 3
 nsCode NsField = 4
 nsCode NsValue = 5
+nsCode NsEffect = 6
 
 ctorTag : String
 ctorTag = "ctor:"

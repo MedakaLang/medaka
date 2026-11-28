@@ -96,14 +96,14 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | GraphRun.ctorExistentialsRef | quantified authority ids of existential constructor binders | graph | GraphRun | recordExistentials | graphLineageRun | GraphCtx | yes | none | - |
 | GraphRun.patternAuthIdsRef | ids of authority variables minted pattern-ranging | graph | GraphRun | freshAuthvarRanged | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.anyExistentialsRef | flag: some constructor with an existential binder was registered | graph | GraphRun | recordExistentials | graphLineageRun | GraphCtx | yes | none | - |
-| GraphRun.goals | the one channel of route-stamped site goals, drained at graph end | graph | GraphRun | dropGoalsSince, pushGoal | graphLineageRun | GraphCtx | no | - | - |
+| GraphRun.goals | the one channel of route-stamped site goals, drained at graph end | graph | GraphRun | pushGoal | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.numlitRefs | numeric literal defaulting channel | graph | GraphRun | pushNumlit | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.numlitN | length of numlitRefs for O(1) marks | graph | GraphRun | pushNumlit | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.activeDictVars | dictionary variables active per tyvar id | graph | GraphRun | registerEachActive, registerEachActiveId, registerImplMethodDictOne, registerOneMethodDict | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.gGiven | given environment keyed by module | graph | GraphRun | pushGiven | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.moduleRanges | per-module channel marks, so the drain cuts a module window | graph | GraphRun | recordModuleStart | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.stampCtxs | one StampCtx per module that finished elaborating, replayed at graph end | graph | GraphRun | drainStampQueue, enqueueStampCtx | graphLineageRun | GraphCtx | no | - | - |
-| GraphRun.goalsN | length of goals for O(1) marks | graph | GraphRun | dropGoalsSince, pushGoal | graphLineageRun | GraphCtx | no | - | - |
+| GraphRun.goalsN | length of goals for O(1) marks | graph | GraphRun | pushGoal | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.evCounter | ordinal source for evidence ids; carried across graph resets through the interners (`Lineage.lnEvCounter`) | process | GraphRun | autoPrintEvidence, freshEvId, graphLineageRun | never (graphLineageRun continues from the interners') | GraphCtx | yes | derived(cpEvidence) | - |
 | GraphRun.evBase | evCounter value when this graph lineage began | graph | GraphRun | graphLineageRun (plain field, re-minted) | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.evJudged | ordinal below which method cells were judged complete | graph | GraphRun | judgeEvidence, graphLineageRun | graphLineageRun | GraphCtx | no | - | - |

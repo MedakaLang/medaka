@@ -205,56 +205,6 @@ RPAREN
 RPAREN
 NEWLINE
 TYPE
-UPPER "ElemStep"
-EQUAL
-UPPER "WideStep"
-LPAREN
-UPPER "Int"
-COMMA
-UPPER "List"
-UPPER "Json"
-RPAREN
-LPAREN
-UPPER "Result"
-UPPER "String"
-LPAREN
-UPPER "List"
-UPPER "Json"
-COMMA
-UPPER "Int"
-RPAREN
-RPAREN
-NEWLINE
-TYPE
-UPPER "MemberStep"
-EQUAL
-UPPER "WideStep"
-LPAREN
-UPPER "Int"
-COMMA
-UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "Json"
-RPAREN
-RPAREN
-LPAREN
-UPPER "Result"
-UPPER "String"
-LPAREN
-UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "Json"
-RPAREN
-COMMA
-UPPER "Int"
-RPAREN
-RPAREN
-NEWLINE
-TYPE
 UPPER "LineStep"
 EQUAL
 UPPER "WideStep"
@@ -1006,6 +956,43 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
+DATA
+UPPER "Walk"
+EQUAL
+UPPER "WalkArray"
+LPAREN
+UPPER "Array"
+UPPER "Json"
+RPAREN
+UPPER "Int"
+PIPE
+UPPER "WalkObject"
+LPAREN
+UPPER "Array"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Json"
+RPAREN
+RPAREN
+UPPER "Int"
+NEWLINE
+TYPE
+UPPER "WriteStep"
+EQUAL
+UPPER "WideStep"
+LPAREN
+UPPER "List"
+UPPER "String"
+COMMA
+UPPER "List"
+UPPER "Walk"
+RPAREN
+LPAREN
+UPPER "List"
+UPPER "String"
+RPAREN
+NEWLINE
 IDENT "stringifyInto"
 COLON
 UPPER "Json"
@@ -1088,19 +1075,25 @@ UPPER "JArray"
 IDENT "arr"
 RPAREN
 IDENT "acc"
-EQUAL
 INDENT
-LET
-IDENT "pieces"
+PIPE
+IDENT "arrayLength"
+IDENT "arr"
+EQ_EQ
+INT 0
+EQUAL
+STRING "[]"
+CONS
+IDENT "acc"
+NEWLINE
+PIPE
+IDENT "otherwise"
 EQUAL
 INDENT
 IDENT "wideFinish"
+IDENT "writeStep"
 LPAREN
-IDENT "arrayPiecesStep"
-IDENT "arr"
-RPAREN
-LPAREN
-IDENT "arrayPiecesInto"
+IDENT "writeElems"
 IDENT "arr"
 INT 0
 LPAREN
@@ -1108,6 +1101,8 @@ STRING "["
 CONS
 IDENT "acc"
 RPAREN
+LBRACKET
+RBRACKET
 LPAREN
 IDENT "itemChunk"
 LPAREN
@@ -1116,10 +1111,6 @@ RPAREN
 RPAREN
 NEWLINE
 DEDENT
-NEWLINE
-STRING "]"
-CONS
-IDENT "pieces"
 NEWLINE
 DEDENT
 NEWLINE
@@ -1129,19 +1120,25 @@ UPPER "JObject"
 IDENT "pairs"
 RPAREN
 IDENT "acc"
-EQUAL
 INDENT
-LET
-IDENT "pieces"
+PIPE
+IDENT "arrayLength"
+IDENT "pairs"
+EQ_EQ
+INT 0
+EQUAL
+STRING "{}"
+CONS
+IDENT "acc"
+NEWLINE
+PIPE
+IDENT "otherwise"
 EQUAL
 INDENT
 IDENT "wideFinish"
+IDENT "writeStep"
 LPAREN
-IDENT "objectPiecesStep"
-IDENT "pairs"
-RPAREN
-LPAREN
-IDENT "objectPiecesInto"
+IDENT "writeMembers"
 IDENT "pairs"
 INT 0
 LPAREN
@@ -1149,6 +1146,8 @@ STRING "{"
 CONS
 IDENT "acc"
 RPAREN
+LBRACKET
+RBRACKET
 LPAREN
 IDENT "itemChunk"
 LPAREN
@@ -1158,59 +1157,146 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-STRING "}"
+DEDENT
+NEWLINE
+IDENT "writeStep"
+COLON
+LPAREN
+UPPER "List"
+UPPER "String"
+COMMA
+UPPER "List"
+UPPER "Walk"
+RPAREN
+ARROW
+UPPER "WriteStep"
+NEWLINE
+IDENT "writeStep"
+LPAREN
+IDENT "acc"
+COMMA
+IDENT "open"
+RPAREN
+EQUAL
+IDENT "writeResume"
+IDENT "acc"
+IDENT "open"
+LPAREN
+IDENT "itemChunk"
+LPAREN
+RPAREN
+RPAREN
+NEWLINE
+IDENT "writeResume"
+COLON
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "Walk"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "WriteStep"
+NEWLINE
+IDENT "writeResume"
+IDENT "acc"
+LBRACKET
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "WideDone"
+IDENT "acc"
+NEWLINE
+IDENT "writeResume"
+IDENT "acc"
+LPAREN
+LPAREN
+UPPER "WalkArray"
+IDENT "arr"
+IDENT "i"
+RPAREN
 CONS
-IDENT "pieces"
+IDENT "rest"
+RPAREN
+IDENT "k"
+EQUAL
+IDENT "writeElems"
+IDENT "arr"
+IDENT "i"
+IDENT "acc"
+IDENT "rest"
+IDENT "k"
+NEWLINE
+IDENT "writeResume"
+IDENT "acc"
+LPAREN
+LPAREN
+UPPER "WalkObject"
+IDENT "pairs"
+IDENT "i"
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "k"
+EQUAL
+INDENT
+IDENT "writeMembers"
+IDENT "pairs"
+IDENT "i"
+IDENT "acc"
+IDENT "rest"
+IDENT "k"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "arrayPiecesInto"
+IDENT "isNested"
 COLON
-UPPER "Array"
 UPPER "Json"
 ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isNested"
+LPAREN
+UPPER "JArray"
+IDENT "arr"
+RPAREN
+EQUAL
+IDENT "arrayLength"
+IDENT "arr"
+GT
+INT 0
+NEWLINE
+IDENT "isNested"
+LPAREN
+UPPER "JObject"
+IDENT "pairs"
+RPAREN
+EQUAL
+IDENT "arrayLength"
+IDENT "pairs"
+GT
+INT 0
+NEWLINE
+IDENT "isNested"
+UNDERSCORE
+EQUAL
+UPPER "False"
+NEWLINE
+IDENT "commaBefore"
+COLON
 UPPER "Int"
 ARROW
 UPPER "List"
 UPPER "String"
 ARROW
-UPPER "Int"
-ARROW
-UPPER "PieceStep"
+UPPER "List"
+UPPER "String"
 NEWLINE
-IDENT "arrayPiecesInto"
-IDENT "arr"
+IDENT "commaBefore"
 IDENT "i"
 IDENT "acc"
-IDENT "k"
-INDENT
-PIPE
-IDENT "i"
-GEQ
-IDENT "arrayLength"
-IDENT "arr"
-EQUAL
-UPPER "WideDone"
-IDENT "acc"
-NEWLINE
-PIPE
-IDENT "k"
-EQ_EQ
-INT 0
-EQUAL
-UPPER "WideMore"
-LPAREN
-IDENT "i"
-COMMA
-IDENT "acc"
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-INDENT
-LET
-IDENT "sep"
 EQUAL
 IF
 IDENT "i"
@@ -1223,7 +1309,109 @@ STRING ","
 CONS
 IDENT "acc"
 NEWLINE
-IDENT "arrayPiecesInto"
+IDENT "writeElems"
+COLON
+UPPER "Array"
+UPPER "Json"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "Walk"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "WriteStep"
+NEWLINE
+IDENT "writeElems"
+IDENT "arr"
+IDENT "i"
+IDENT "acc"
+IDENT "open"
+IDENT "k"
+INDENT
+PIPE
+IDENT "k"
+EQ_EQ
+INT 0
+EQUAL
+UPPER "WideMore"
+LPAREN
+IDENT "acc"
+COMMA
+UPPER "WalkArray"
+IDENT "arr"
+IDENT "i"
+CONS
+IDENT "open"
+RPAREN
+NEWLINE
+PIPE
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "arr"
+EQUAL
+IDENT "writeResume"
+LPAREN
+STRING "]"
+CONS
+IDENT "acc"
+RPAREN
+IDENT "open"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "isNested"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+EQUAL
+INDENT
+IDENT "writeOpen"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+LPAREN
+IDENT "commaBefore"
+IDENT "i"
+IDENT "acc"
+RPAREN
+LPAREN
+UPPER "WalkArray"
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+CONS
+IDENT "open"
+RPAREN
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+IDENT "writeElems"
 IDENT "arr"
 LPAREN
 IDENT "i"
@@ -1237,8 +1425,13 @@ IDENT "arrayGetUnsafe"
 IDENT "i"
 IDENT "arr"
 RPAREN
-IDENT "sep"
+LPAREN
+IDENT "commaBefore"
+IDENT "i"
+IDENT "acc"
 RPAREN
+RPAREN
+IDENT "open"
 LPAREN
 IDENT "k"
 MINUS
@@ -1249,39 +1442,7 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "arrayPiecesStep"
-COLON
-UPPER "Array"
-UPPER "Json"
-ARROW
-LPAREN
-UPPER "Int"
-COMMA
-UPPER "List"
-UPPER "String"
-RPAREN
-ARROW
-UPPER "PieceStep"
-NEWLINE
-IDENT "arrayPiecesStep"
-IDENT "arr"
-LPAREN
-IDENT "i"
-COMMA
-IDENT "acc"
-RPAREN
-EQUAL
-IDENT "arrayPiecesInto"
-IDENT "arr"
-IDENT "i"
-IDENT "acc"
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-NEWLINE
-IDENT "objectPiecesInto"
+IDENT "writeMembers"
 COLON
 UPPER "Array"
 LPAREN
@@ -1298,28 +1459,24 @@ UPPER "List"
 UPPER "String"
 ARROW
 NEWLINE
+UPPER "List"
+UPPER "Walk"
+ARROW
+NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
-UPPER "PieceStep"
+UPPER "WriteStep"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "objectPiecesInto"
+IDENT "writeMembers"
 IDENT "pairs"
 IDENT "i"
 IDENT "acc"
+IDENT "open"
 IDENT "k"
 INDENT
-PIPE
-IDENT "i"
-GEQ
-IDENT "arrayLength"
-IDENT "pairs"
-EQUAL
-UPPER "WideDone"
-IDENT "acc"
-NEWLINE
 PIPE
 IDENT "k"
 EQ_EQ
@@ -1327,9 +1484,32 @@ INT 0
 EQUAL
 UPPER "WideMore"
 LPAREN
-IDENT "i"
-COMMA
 IDENT "acc"
+COMMA
+UPPER "WalkObject"
+IDENT "pairs"
+IDENT "i"
+CONS
+IDENT "open"
+RPAREN
+NEWLINE
+PIPE
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "pairs"
+EQUAL
+IDENT "writeResume"
+LPAREN
+STRING "}"
+CONS
+IDENT "acc"
+RPAREN
+IDENT "open"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
 RPAREN
 NEWLINE
 PIPE
@@ -1344,33 +1524,54 @@ IDENT "i"
 IDENT "pairs"
 NEWLINE
 LET
-IDENT "sep"
-EQUAL
-IF
-IDENT "i"
-EQ_EQ
-INT 0
-THEN
-IDENT "acc"
-ELSE
-STRING ","
-CONS
-IDENT "acc"
-NEWLINE
-LET
 IDENT "keyed"
 EQUAL
-STRING ":"
-CONS
-IDENT "escapeString"
+IDENT "memberKey"
 LPAREN
 IDENT "fst"
 IDENT "p"
 RPAREN
-CONS
-IDENT "sep"
+LPAREN
+IDENT "commaBefore"
+IDENT "i"
+IDENT "acc"
+RPAREN
 NEWLINE
-IDENT "objectPiecesInto"
+IF
+IDENT "isNested"
+LPAREN
+IDENT "snd"
+IDENT "p"
+RPAREN
+THEN
+INDENT
+IDENT "writeOpen"
+LPAREN
+IDENT "snd"
+IDENT "p"
+RPAREN
+IDENT "keyed"
+LPAREN
+UPPER "WalkObject"
+IDENT "pairs"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+CONS
+IDENT "open"
+RPAREN
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "writeMembers"
 IDENT "pairs"
 LPAREN
 IDENT "i"
@@ -1385,6 +1586,7 @@ IDENT "p"
 RPAREN
 IDENT "keyed"
 RPAREN
+IDENT "open"
 LPAREN
 IDENT "k"
 MINUS
@@ -1395,41 +1597,97 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "objectPiecesStep"
+DEDENT
+NEWLINE
+IDENT "writeOpen"
 COLON
-UPPER "Array"
-LPAREN
-UPPER "String"
-COMMA
 UPPER "Json"
-RPAREN
 ARROW
-LPAREN
-UPPER "Int"
-COMMA
 UPPER "List"
 UPPER "String"
-RPAREN
 ARROW
-UPPER "PieceStep"
+UPPER "List"
+UPPER "Walk"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "WriteStep"
 NEWLINE
-IDENT "objectPiecesStep"
-IDENT "pairs"
+IDENT "writeOpen"
 LPAREN
-IDENT "i"
-COMMA
-IDENT "acc"
+UPPER "JArray"
+IDENT "arr"
 RPAREN
+IDENT "acc"
+IDENT "open"
+IDENT "k"
 EQUAL
-IDENT "objectPiecesInto"
-IDENT "pairs"
-IDENT "i"
+IDENT "writeElems"
+IDENT "arr"
+INT 0
+LPAREN
+STRING "["
+CONS
 IDENT "acc"
-LPAREN
-IDENT "itemChunk"
-LPAREN
 RPAREN
+IDENT "open"
+IDENT "k"
+NEWLINE
+IDENT "writeOpen"
+LPAREN
+UPPER "JObject"
+IDENT "pairs"
 RPAREN
+IDENT "acc"
+IDENT "open"
+IDENT "k"
+EQUAL
+IDENT "writeMembers"
+IDENT "pairs"
+INT 0
+LPAREN
+STRING "{"
+CONS
+IDENT "acc"
+RPAREN
+IDENT "open"
+IDENT "k"
+NEWLINE
+IDENT "writeOpen"
+IDENT "j"
+IDENT "acc"
+IDENT "open"
+IDENT "k"
+EQUAL
+IDENT "writeResume"
+LPAREN
+IDENT "stringifyInto"
+IDENT "j"
+IDENT "acc"
+RPAREN
+IDENT "open"
+IDENT "k"
+NEWLINE
+IDENT "memberKey"
+COLON
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+NEWLINE
+IDENT "memberKey"
+IDENT "key"
+IDENT "acc"
+EQUAL
+STRING ":"
+CONS
+IDENT "escapeString"
+IDENT "key"
+CONS
+IDENT "acc"
 NEWLINE
 EXPORT
 NEWLINE
@@ -3429,12 +3687,62 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "parseArray"
+DATA
+UPPER "Open"
+EQUAL
+UPPER "OpenArray"
+LPAREN
+UPPER "List"
+UPPER "Json"
+RPAREN
+PIPE
+UPPER "OpenObject"
+LPAREN
+UPPER "List"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Json"
+RPAREN
+RPAREN
+UPPER "String"
+NEWLINE
+DATA
+UPPER "ReadAt"
+EQUAL
+UPPER "ValueStarts"
+UPPER "Int"
+PIPE
+UPPER "ValueEnds"
+UPPER "Json"
+UPPER "Int"
+NEWLINE
+TYPE
+UPPER "ReadStep"
+EQUAL
+UPPER "WideStep"
+LPAREN
+UPPER "ReadAt"
+COMMA
+UPPER "Int"
+COMMA
+UPPER "List"
+UPPER "Open"
+RPAREN
+LPAREN
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "Json"
+COMMA
+UPPER "Int"
+RPAREN
+RPAREN
+NEWLINE
+IDENT "readValue"
 COLON
 UPPER "Array"
 UPPER "Char"
-ARROW
-UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
@@ -3446,93 +3754,20 @@ COMMA
 UPPER "Int"
 RPAREN
 NEWLINE
-IDENT "parseArray"
+IDENT "readValue"
 IDENT "arr"
-IDENT "d"
-IDENT "i"
+IDENT "j"
 EQUAL
-IDENT "parseArrayAt"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "skipWs"
-IDENT "arr"
-IDENT "i"
-RPAREN
-NEWLINE
-IDENT "parseArrayAt"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Result"
-UPPER "String"
-LPAREN
-UPPER "Json"
-COMMA
-UPPER "Int"
-RPAREN
-NEWLINE
-IDENT "parseArrayAt"
-IDENT "arr"
-IDENT "d"
-IDENT "j"
-INDENT
-PIPE
-IDENT "j"
-LT
-IDENT "arrayLength"
-IDENT "arr"
-AND
-IDENT "arrayGetUnsafe"
-IDENT "j"
-IDENT "arr"
-EQ_EQ
-CHAR "]"
-EQUAL
-INDENT
-UPPER "Ok"
-LPAREN
-UPPER "JArray"
-LPAREN
-IDENT "arrayFromList"
-LBRACKET
-RBRACKET
-RPAREN
-COMMA
-IDENT "j"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-DO
-INDENT
-LPAREN
-IDENT "xs"
-COMMA
-IDENT "k"
-RPAREN
-LARROW
 IDENT "wideFinish"
 LPAREN
-IDENT "parseElemsStep"
+IDENT "readStep"
 IDENT "arr"
-IDENT "d"
 RPAREN
 LPAREN
-IDENT "parseElems"
+IDENT "valueAt"
 IDENT "arr"
-IDENT "d"
 IDENT "j"
+INT 0
 LBRACKET
 RBRACKET
 LPAREN
@@ -3542,123 +3777,69 @@ RPAREN
 RPAREN
 RPAREN
 NEWLINE
-UPPER "Ok"
-LPAREN
-UPPER "JArray"
-LPAREN
-IDENT "arrayFromList"
-LPAREN
-IDENT "reverseWide"
-IDENT "xs"
-RPAREN
-RPAREN
-COMMA
-IDENT "k"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseElems"
+IDENT "readStep"
 COLON
 UPPER "Array"
 UPPER "Char"
 ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "List"
-UPPER "Json"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "ElemStep"
-NEWLINE
-IDENT "parseElems"
-IDENT "arr"
-IDENT "d"
-IDENT "i"
-IDENT "acc"
-IDENT "k"
-EQUAL
-MATCH
-IDENT "parseValue"
-IDENT "arr"
-IDENT "d"
-IDENT "i"
-INDENT
-UPPER "Err"
-IDENT "why"
-FAT_ARROW
-UPPER "WideDone"
 LPAREN
-UPPER "Err"
-IDENT "why"
-RPAREN
-NEWLINE
-UPPER "Ok"
-LPAREN
-IDENT "v"
+UPPER "ReadAt"
 COMMA
-IDENT "j"
-RPAREN
-FAT_ARROW
-IDENT "parseElemsCont"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "skipWs"
-IDENT "arr"
-IDENT "j"
-RPAREN
-LPAREN
-IDENT "v"
-CONS
-IDENT "acc"
-RPAREN
-IDENT "k"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseElemsStep"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-LPAREN
 UPPER "Int"
 COMMA
 UPPER "List"
-UPPER "Json"
+UPPER "Open"
 RPAREN
 ARROW
-UPPER "ElemStep"
+UPPER "ReadStep"
 NEWLINE
-IDENT "parseElemsStep"
+IDENT "readStep"
 IDENT "arr"
-IDENT "d"
 LPAREN
-IDENT "i"
+UPPER "ValueStarts"
+IDENT "j"
 COMMA
-IDENT "acc"
+IDENT "d"
+COMMA
+IDENT "open"
 RPAREN
 EQUAL
-IDENT "parseElems"
+IDENT "valueAt"
 IDENT "arr"
+IDENT "j"
 IDENT "d"
-IDENT "i"
-IDENT "acc"
+IDENT "open"
 LPAREN
 IDENT "itemChunk"
 LPAREN
 RPAREN
 RPAREN
 NEWLINE
-IDENT "parseElemsCont"
+IDENT "readStep"
+IDENT "arr"
+LPAREN
+UPPER "ValueEnds"
+IDENT "v"
+IDENT "m"
+COMMA
+IDENT "d"
+COMMA
+IDENT "open"
+RPAREN
+EQUAL
+IDENT "valueEnds"
+IDENT "arr"
+IDENT "v"
+IDENT "m"
+IDENT "d"
+IDENT "open"
+LPAREN
+IDENT "itemChunk"
+LPAREN
+RPAREN
+RPAREN
+NEWLINE
+IDENT "valueAt"
 COLON
 UPPER "Array"
 UPPER "Char"
@@ -3668,356 +3849,34 @@ ARROW
 UPPER "Int"
 ARROW
 UPPER "List"
-UPPER "Json"
+UPPER "Open"
 ARROW
 UPPER "Int"
 ARROW
-UPPER "ElemStep"
+UPPER "ReadStep"
 NEWLINE
-IDENT "parseElemsCont"
+IDENT "valueAt"
 IDENT "arr"
+IDENT "j"
 IDENT "d"
+IDENT "open"
 IDENT "k"
-IDENT "acc"
-IDENT "budget"
 INDENT
 PIPE
 IDENT "k"
-GEQ
-IDENT "arrayLength"
-IDENT "arr"
-EQUAL
-UPPER "WideDone"
-LPAREN
-UPPER "Err"
-STRING "unterminated array"
-RPAREN
-NEWLINE
-PIPE
-IDENT "arrayGetUnsafe"
-IDENT "k"
-IDENT "arr"
-EQ_EQ
-CHAR ","
-EQUAL
-INDENT
-IF
-IDENT "budget"
 EQ_EQ
 INT 0
-THEN
-INDENT
+EQUAL
 UPPER "WideMore"
 LPAREN
-IDENT "k"
-PLUS
-INT 1
-COMMA
-IDENT "acc"
-RPAREN
-NEWLINE
-DEDENT
-ELSE
-INDENT
-IDENT "parseElems"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "k"
-PLUS
-INT 1
-RPAREN
-IDENT "acc"
-LPAREN
-IDENT "budget"
-MINUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "arrayGetUnsafe"
-IDENT "k"
-IDENT "arr"
-EQ_EQ
-CHAR "]"
-EQUAL
-UPPER "WideDone"
-LPAREN
-UPPER "Ok"
-LPAREN
-IDENT "acc"
-COMMA
-IDENT "k"
-PLUS
-INT 1
-RPAREN
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-UPPER "WideDone"
-LPAREN
-UPPER "Err"
-STRING "expected ',' or ']' in array"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseObject"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Result"
-UPPER "String"
-LPAREN
-UPPER "Json"
-COMMA
-UPPER "Int"
-RPAREN
-NEWLINE
-IDENT "parseObject"
-IDENT "arr"
-IDENT "d"
-IDENT "i"
-EQUAL
-IDENT "parseObjectAt"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "skipWs"
-IDENT "arr"
-IDENT "i"
-RPAREN
-NEWLINE
-IDENT "parseObjectAt"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Result"
-UPPER "String"
-LPAREN
-UPPER "Json"
-COMMA
-UPPER "Int"
-RPAREN
-NEWLINE
-IDENT "parseObjectAt"
-IDENT "arr"
-IDENT "d"
+UPPER "ValueStarts"
 IDENT "j"
-INDENT
-PIPE
-IDENT "j"
-LT
-IDENT "arrayLength"
-IDENT "arr"
-AND
-IDENT "arrayGetUnsafe"
-IDENT "j"
-IDENT "arr"
-EQ_EQ
-CHAR "}"
-EQUAL
-INDENT
-UPPER "Ok"
-LPAREN
-UPPER "JObject"
-LPAREN
-IDENT "arrayFromList"
-LBRACKET
-RBRACKET
-RPAREN
 COMMA
-IDENT "j"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-DO
-INDENT
-LPAREN
-IDENT "ms"
-COMMA
-IDENT "k"
-RPAREN
-LARROW
-IDENT "wideFinish"
-LPAREN
-IDENT "parseMembersStep"
-IDENT "arr"
 IDENT "d"
-RPAREN
-LPAREN
-IDENT "parseMembers"
-IDENT "arr"
-IDENT "d"
-IDENT "j"
-LBRACKET
-RBRACKET
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-RPAREN
-NEWLINE
-UPPER "Ok"
-LPAREN
-UPPER "JObject"
-LPAREN
-IDENT "arrayFromList"
-LPAREN
-IDENT "reverseWide"
-IDENT "ms"
-RPAREN
-RPAREN
 COMMA
-IDENT "k"
+IDENT "open"
 RPAREN
 NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseMembers"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-INDENT
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "Json"
-RPAREN
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "MemberStep"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseMembers"
-IDENT "arr"
-IDENT "d"
-IDENT "i"
-IDENT "acc"
-IDENT "k"
-EQUAL
-IDENT "parseMemberStart"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "skipWs"
-IDENT "arr"
-IDENT "i"
-RPAREN
-IDENT "acc"
-IDENT "k"
-NEWLINE
-IDENT "parseMembersStep"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-LPAREN
-UPPER "Int"
-COMMA
-UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "Json"
-RPAREN
-RPAREN
-ARROW
-UPPER "MemberStep"
-NEWLINE
-IDENT "parseMembersStep"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "i"
-COMMA
-IDENT "acc"
-RPAREN
-EQUAL
-IDENT "parseMembers"
-IDENT "arr"
-IDENT "d"
-IDENT "i"
-IDENT "acc"
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-NEWLINE
-IDENT "parseMemberStart"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-INDENT
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "Json"
-RPAREN
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "MemberStep"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseMemberStart"
-IDENT "arr"
-IDENT "d"
-IDENT "j"
-IDENT "acc"
-IDENT "budget"
-INDENT
 PIPE
 IDENT "j"
 GEQ
@@ -4026,372 +3885,23 @@ IDENT "arr"
 EQUAL
 UPPER "WideDone"
 LPAREN
-UPPER "Err"
-STRING "unterminated object"
-RPAREN
-NEWLINE
-PIPE
-IDENT "arrayGetUnsafe"
-IDENT "j"
-IDENT "arr"
-EQ_EQ
-CHAR "\""
-EQUAL
-MATCH
-IDENT "parseStr"
-IDENT "arr"
-LPAREN
-IDENT "j"
-PLUS
-INT 1
-RPAREN
-INDENT
-UPPER "Err"
-IDENT "why"
-FAT_ARROW
-UPPER "WideDone"
-LPAREN
-UPPER "Err"
-IDENT "why"
-RPAREN
-NEWLINE
-UPPER "Ok"
-LPAREN
-IDENT "key"
-COMMA
-IDENT "k"
-RPAREN
-FAT_ARROW
-IDENT "parseAfterKey"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "skipWs"
-IDENT "arr"
-IDENT "k"
-RPAREN
-IDENT "key"
-IDENT "acc"
-IDENT "budget"
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-UPPER "WideDone"
-LPAREN
-UPPER "Err"
-STRING "expected string key in object"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseAfterKey"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-INDENT
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "String"
-ARROW
-NEWLINE
-UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "Json"
-RPAREN
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "MemberStep"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseAfterKey"
-IDENT "arr"
-IDENT "d"
-IDENT "k"
-IDENT "key"
-IDENT "acc"
-IDENT "budget"
-INDENT
-PIPE
-IDENT "k"
-GEQ
-IDENT "arrayLength"
-IDENT "arr"
-EQUAL
-UPPER "WideDone"
-LPAREN
-UPPER "Err"
-STRING "unterminated object"
-RPAREN
-NEWLINE
-PIPE
-IDENT "arrayGetUnsafe"
-IDENT "k"
-IDENT "arr"
-EQ_EQ
-CHAR ":"
-EQUAL
-MATCH
-IDENT "parseValue"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "k"
-PLUS
-INT 1
-RPAREN
-INDENT
-UPPER "Err"
-IDENT "why"
-FAT_ARROW
-UPPER "WideDone"
-LPAREN
-UPPER "Err"
-IDENT "why"
-RPAREN
-NEWLINE
-UPPER "Ok"
-LPAREN
-IDENT "v"
-COMMA
-IDENT "m"
-RPAREN
-FAT_ARROW
-IDENT "parseMemberCont"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "skipWs"
-IDENT "arr"
-IDENT "m"
-RPAREN
-LPAREN
-LPAREN
-IDENT "key"
-COMMA
-IDENT "v"
-RPAREN
-CONS
-IDENT "acc"
-RPAREN
-IDENT "budget"
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-UPPER "WideDone"
-LPAREN
-UPPER "Err"
-STRING "expected ':' after object key"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseMemberCont"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-INDENT
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "List"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "Json"
-RPAREN
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "MemberStep"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseMemberCont"
-IDENT "arr"
-IDENT "d"
-IDENT "m"
-IDENT "acc"
-IDENT "budget"
-INDENT
-PIPE
-IDENT "m"
-GEQ
-IDENT "arrayLength"
-IDENT "arr"
-EQUAL
-UPPER "WideDone"
-LPAREN
-UPPER "Err"
-STRING "unterminated object"
-RPAREN
-NEWLINE
-PIPE
-IDENT "arrayGetUnsafe"
-IDENT "m"
-IDENT "arr"
-EQ_EQ
-CHAR ","
-EQUAL
-INDENT
-IF
-IDENT "budget"
-EQ_EQ
-INT 0
-THEN
-INDENT
-UPPER "WideMore"
-LPAREN
-IDENT "m"
-PLUS
-INT 1
-COMMA
-IDENT "acc"
-RPAREN
-NEWLINE
-DEDENT
-ELSE
-INDENT
-IDENT "parseMembers"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "m"
-PLUS
-INT 1
-RPAREN
-IDENT "acc"
-LPAREN
-IDENT "budget"
-MINUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "arrayGetUnsafe"
-IDENT "m"
-IDENT "arr"
-EQ_EQ
-CHAR "}"
-EQUAL
-UPPER "WideDone"
-LPAREN
-UPPER "Ok"
-LPAREN
-IDENT "acc"
-COMMA
-IDENT "m"
-PLUS
-INT 1
-RPAREN
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-UPPER "WideDone"
-LPAREN
-UPPER "Err"
-STRING "expected ',' or '}' in object"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseValue"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Result"
-UPPER "String"
-LPAREN
-UPPER "Json"
-COMMA
-UPPER "Int"
-RPAREN
-NEWLINE
-IDENT "parseValue"
-IDENT "arr"
-IDENT "d"
-IDENT "i"
-EQUAL
-IDENT "parseValueAt"
-IDENT "arr"
-IDENT "d"
-LPAREN
-IDENT "skipWs"
-IDENT "arr"
-IDENT "i"
-RPAREN
-NEWLINE
-IDENT "parseValueAt"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Result"
-UPPER "String"
-LPAREN
-UPPER "Json"
-COMMA
-UPPER "Int"
-RPAREN
-NEWLINE
-IDENT "parseValueAt"
-IDENT "arr"
-IDENT "d"
-IDENT "j"
-INDENT
-PIPE
-IDENT "j"
-GEQ
-IDENT "arrayLength"
-IDENT "arr"
-EQUAL
 UPPER "Err"
 STRING "unexpected end of input"
+RPAREN
 NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
-IDENT "dispatchValue"
+IDENT "valueAtChar"
 IDENT "arr"
-IDENT "d"
 IDENT "j"
+IDENT "d"
+IDENT "open"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
 LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "j"
@@ -4400,7 +3910,7 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "dispatchValue"
+IDENT "valueAtChar"
 COLON
 UPPER "Array"
 UPPER "Char"
@@ -4409,20 +3919,21 @@ UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
+UPPER "List"
+UPPER "Open"
+ARROW
+UPPER "Int"
+ARROW
 UPPER "Char"
 ARROW
-UPPER "Result"
-UPPER "String"
-LPAREN
-UPPER "Json"
-COMMA
-UPPER "Int"
-RPAREN
+UPPER "ReadStep"
 NEWLINE
-IDENT "dispatchValue"
+IDENT "valueAtChar"
 IDENT "arr"
-IDENT "d"
 IDENT "j"
+IDENT "d"
+IDENT "open"
+IDENT "k"
 IDENT "c"
 INDENT
 PIPE
@@ -4440,25 +3951,10 @@ IDENT "d"
 GEQ
 IDENT "maxNesting"
 EQUAL
+UPPER "WideDone"
+LPAREN
 UPPER "Err"
 IDENT "nestingMessage"
-NEWLINE
-PIPE
-IDENT "c"
-EQ_EQ
-CHAR "{"
-EQUAL
-IDENT "parseObject"
-IDENT "arr"
-LPAREN
-IDENT "d"
-PLUS
-INT 1
-RPAREN
-LPAREN
-IDENT "j"
-PLUS
-INT 1
 RPAREN
 NEWLINE
 PIPE
@@ -4466,19 +3962,811 @@ IDENT "c"
 EQ_EQ
 CHAR "["
 EQUAL
-IDENT "parseArray"
+IDENT "arrayOpens"
 IDENT "arr"
+LPAREN
+IDENT "skipWs"
+IDENT "arr"
+LPAREN
+IDENT "j"
+PLUS
+INT 1
+RPAREN
+RPAREN
+IDENT "d"
+IDENT "open"
+IDENT "k"
+NEWLINE
+PIPE
+IDENT "c"
+EQ_EQ
+CHAR "{"
+EQUAL
+IDENT "objectOpens"
+IDENT "arr"
+LPAREN
+IDENT "skipWs"
+IDENT "arr"
+LPAREN
+IDENT "j"
+PLUS
+INT 1
+RPAREN
+RPAREN
+IDENT "d"
+IDENT "open"
+IDENT "k"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+MATCH
+IDENT "parseScalar"
+IDENT "arr"
+IDENT "j"
+IDENT "c"
+INDENT
+UPPER "Err"
+IDENT "why"
+FAT_ARROW
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+IDENT "why"
+RPAREN
+NEWLINE
+UPPER "Ok"
+LPAREN
+IDENT "v"
+COMMA
+IDENT "m"
+RPAREN
+FAT_ARROW
+IDENT "valueEnds"
+IDENT "arr"
+IDENT "v"
+IDENT "m"
+IDENT "d"
+IDENT "open"
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "arrayOpens"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "List"
+UPPER "Open"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "ReadStep"
+NEWLINE
+IDENT "arrayOpens"
+IDENT "arr"
+IDENT "i"
+IDENT "d"
+IDENT "open"
+IDENT "k"
+INDENT
+PIPE
+IDENT "i"
+LT
+IDENT "arrayLength"
+IDENT "arr"
+AND
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "]"
+EQUAL
+INDENT
+IDENT "valueEnds"
+IDENT "arr"
+LPAREN
+UPPER "JArray"
+LPAREN
+IDENT "arrayFromList"
+LBRACKET
+RBRACKET
+RPAREN
+RPAREN
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+IDENT "d"
+IDENT "open"
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "valueAt"
+IDENT "arr"
+IDENT "i"
 LPAREN
 IDENT "d"
 PLUS
 INT 1
 RPAREN
 LPAREN
+UPPER "OpenArray"
+LBRACKET
+RBRACKET
+CONS
+IDENT "open"
+RPAREN
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "objectOpens"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "List"
+UPPER "Open"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "ReadStep"
+NEWLINE
+IDENT "objectOpens"
+IDENT "arr"
+IDENT "i"
+IDENT "d"
+IDENT "open"
+IDENT "k"
+INDENT
+PIPE
+IDENT "i"
+LT
+IDENT "arrayLength"
+IDENT "arr"
+AND
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "}"
+EQUAL
+INDENT
+IDENT "valueEnds"
+IDENT "arr"
+LPAREN
+UPPER "JObject"
+LPAREN
+IDENT "arrayFromList"
+LBRACKET
+RBRACKET
+RPAREN
+RPAREN
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+IDENT "d"
+IDENT "open"
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "memberAt"
+IDENT "arr"
+IDENT "i"
+LPAREN
+IDENT "d"
+PLUS
+INT 1
+RPAREN
+LBRACKET
+RBRACKET
+IDENT "open"
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "valueEnds"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Json"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "List"
+UPPER "Open"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "ReadStep"
+NEWLINE
+IDENT "valueEnds"
+IDENT "arr"
+IDENT "v"
+IDENT "m"
+IDENT "d"
+IDENT "open"
+IDENT "k"
+INDENT
+PIPE
+IDENT "k"
+EQ_EQ
+INT 0
+EQUAL
+UPPER "WideMore"
+LPAREN
+UPPER "ValueEnds"
+IDENT "v"
+IDENT "m"
+COMMA
+IDENT "d"
+COMMA
+IDENT "open"
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+MATCH
+IDENT "open"
+INDENT
+LBRACKET
+RBRACKET
+FAT_ARROW
+UPPER "WideDone"
+LPAREN
+UPPER "Ok"
+LPAREN
+IDENT "v"
+COMMA
+IDENT "m"
+RPAREN
+RPAREN
+NEWLINE
+LPAREN
+UPPER "OpenArray"
+IDENT "xs"
+RPAREN
+CONS
+IDENT "rest"
+FAT_ARROW
+INDENT
+IDENT "arrayAfter"
+IDENT "arr"
+LPAREN
+IDENT "skipWs"
+IDENT "arr"
+IDENT "m"
+RPAREN
+IDENT "d"
+LPAREN
+IDENT "v"
+CONS
+IDENT "xs"
+RPAREN
+IDENT "rest"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+LPAREN
+UPPER "OpenObject"
+IDENT "ms"
+IDENT "key"
+RPAREN
+CONS
+IDENT "rest"
+FAT_ARROW
+INDENT
+IDENT "objectAfter"
+IDENT "arr"
+LPAREN
+IDENT "skipWs"
+IDENT "arr"
+IDENT "m"
+RPAREN
+IDENT "d"
+LPAREN
+LPAREN
+IDENT "key"
+COMMA
+IDENT "v"
+RPAREN
+CONS
+IDENT "ms"
+RPAREN
+IDENT "rest"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "arrayAfter"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "List"
+UPPER "Json"
+ARROW
+NEWLINE
+UPPER "List"
+UPPER "Open"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "ReadStep"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "arrayAfter"
+IDENT "arr"
+IDENT "i"
+IDENT "d"
+IDENT "xs"
+IDENT "rest"
+IDENT "k"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "arr"
+EQUAL
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+STRING "unterminated array"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR ","
+EQUAL
+INDENT
+IDENT "valueAt"
+IDENT "arr"
+LPAREN
+IDENT "skipWs"
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+RPAREN
+IDENT "d"
+LPAREN
+UPPER "OpenArray"
+IDENT "xs"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "]"
+EQUAL
+INDENT
+IDENT "valueEnds"
+IDENT "arr"
+LPAREN
+UPPER "JArray"
+LPAREN
+IDENT "arrayFromList"
+LPAREN
+IDENT "reverseWide"
+IDENT "xs"
+RPAREN
+RPAREN
+RPAREN
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "d"
+MINUS
+INT 1
+RPAREN
+IDENT "rest"
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+STRING "expected ',' or ']' in array"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "memberAt"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "List"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Json"
+RPAREN
+ARROW
+NEWLINE
+UPPER "List"
+UPPER "Open"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "ReadStep"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "memberAt"
+IDENT "arr"
+IDENT "i"
+IDENT "d"
+IDENT "ms"
+IDENT "rest"
+IDENT "k"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "arr"
+EQUAL
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+STRING "unterminated object"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "\""
+EQUAL
+MATCH
+IDENT "parseStr"
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+INDENT
+UPPER "Err"
+IDENT "why"
+FAT_ARROW
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+IDENT "why"
+RPAREN
+NEWLINE
+UPPER "Ok"
+LPAREN
+IDENT "key"
+COMMA
+IDENT "j"
+RPAREN
+FAT_ARROW
+INDENT
+IDENT "memberColon"
+IDENT "arr"
+LPAREN
+IDENT "skipWs"
+IDENT "arr"
+IDENT "j"
+RPAREN
+IDENT "d"
+LPAREN
+UPPER "OpenObject"
+IDENT "ms"
+IDENT "key"
+CONS
+IDENT "rest"
+RPAREN
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+STRING "expected string key in object"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "memberColon"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "List"
+UPPER "Open"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "ReadStep"
+NEWLINE
+IDENT "memberColon"
+IDENT "arr"
+IDENT "j"
+IDENT "d"
+IDENT "open"
+IDENT "k"
+INDENT
+PIPE
+IDENT "j"
+GEQ
+IDENT "arrayLength"
+IDENT "arr"
+EQUAL
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+STRING "unterminated object"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "j"
+IDENT "arr"
+EQ_EQ
+CHAR ":"
+EQUAL
+IDENT "valueAt"
+IDENT "arr"
+LPAREN
+IDENT "skipWs"
+IDENT "arr"
+LPAREN
 IDENT "j"
 PLUS
 INT 1
 RPAREN
+RPAREN
+IDENT "d"
+IDENT "open"
+IDENT "k"
 NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+STRING "expected ':' after object key"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "objectAfter"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "List"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Json"
+RPAREN
+ARROW
+NEWLINE
+UPPER "List"
+UPPER "Open"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "ReadStep"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "objectAfter"
+IDENT "arr"
+IDENT "i"
+IDENT "d"
+IDENT "ms"
+IDENT "rest"
+IDENT "k"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "arr"
+EQUAL
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+STRING "unterminated object"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR ","
+EQUAL
+IDENT "memberAt"
+IDENT "arr"
+LPAREN
+IDENT "skipWs"
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+RPAREN
+IDENT "d"
+IDENT "ms"
+IDENT "rest"
+IDENT "k"
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "}"
+EQUAL
+INDENT
+IDENT "valueEnds"
+IDENT "arr"
+LPAREN
+UPPER "JObject"
+LPAREN
+IDENT "arrayFromList"
+LPAREN
+IDENT "reverseWide"
+IDENT "ms"
+RPAREN
+RPAREN
+RPAREN
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "d"
+MINUS
+INT 1
+RPAREN
+IDENT "rest"
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+UPPER "WideDone"
+LPAREN
+UPPER "Err"
+STRING "expected ',' or '}' in object"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseScalar"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "Json"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+IDENT "parseScalar"
+IDENT "arr"
+IDENT "j"
+IDENT "c"
+INDENT
 PIPE
 IDENT "c"
 EQ_EQ
@@ -4623,10 +4911,13 @@ COMMA
 IDENT "j"
 RPAREN
 LARROW
-IDENT "parseValue"
+IDENT "readValue"
+IDENT "arr"
+LPAREN
+IDENT "skipWs"
 IDENT "arr"
 INT 0
-INT 0
+RPAREN
 NEWLINE
 IDENT "ensureEnd"
 IDENT "arr"
@@ -5582,8 +5873,6 @@ IDENT "prettyInto"
 COLON
 UPPER "Int"
 ARROW
-UPPER "Int"
-ARROW
 UPPER "Json"
 ARROW
 UPPER "List"
@@ -5594,89 +5883,214 @@ UPPER "String"
 NEWLINE
 IDENT "prettyInto"
 IDENT "n"
-IDENT "level"
-LPAREN
-UPPER "JArray"
-IDENT "arr"
-RPAREN
-IDENT "acc"
-EQUAL
-IDENT "prettyArray"
-IDENT "n"
-IDENT "level"
-IDENT "arr"
-IDENT "acc"
-NEWLINE
-IDENT "prettyInto"
-IDENT "n"
-IDENT "level"
-LPAREN
-UPPER "JObject"
-IDENT "pairs"
-RPAREN
-IDENT "acc"
-EQUAL
-IDENT "prettyObject"
-IDENT "n"
-IDENT "level"
-IDENT "pairs"
-IDENT "acc"
-NEWLINE
-IDENT "prettyInto"
-UNDERSCORE
-UNDERSCORE
 IDENT "j"
 IDENT "acc"
+INDENT
+PIPE
+IDENT "isNested"
+IDENT "j"
+EQUAL
+INDENT
+IDENT "wideFinish"
+LPAREN
+IDENT "prettyStep"
+IDENT "n"
+RPAREN
+LPAREN
+IDENT "prettyOpen"
+IDENT "n"
+IDENT "j"
+INT 1
+IDENT "acc"
+LBRACKET
+RBRACKET
+LPAREN
+IDENT "itemChunk"
+LPAREN
+RPAREN
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
 EQUAL
 IDENT "stringifyInto"
 IDENT "j"
 IDENT "acc"
 NEWLINE
-IDENT "prettyArray"
+DEDENT
+NEWLINE
+TYPE
+UPPER "PrettyStep"
+EQUAL
+UPPER "WideStep"
+LPAREN
+UPPER "List"
+UPPER "String"
+COMMA
+UPPER "Int"
+COMMA
+UPPER "List"
+UPPER "Walk"
+RPAREN
+LPAREN
+UPPER "List"
+UPPER "String"
+RPAREN
+NEWLINE
+IDENT "prettyStep"
+COLON
+UPPER "Int"
+ARROW
+LPAREN
+UPPER "List"
+UPPER "String"
+COMMA
+UPPER "Int"
+COMMA
+UPPER "List"
+UPPER "Walk"
+RPAREN
+ARROW
+UPPER "PrettyStep"
+NEWLINE
+IDENT "prettyStep"
+IDENT "n"
+LPAREN
+IDENT "acc"
+COMMA
+IDENT "level"
+COMMA
+IDENT "open"
+RPAREN
+EQUAL
+IDENT "prettyResume"
+IDENT "n"
+IDENT "level"
+IDENT "acc"
+IDENT "open"
+LPAREN
+IDENT "itemChunk"
+LPAREN
+RPAREN
+RPAREN
+NEWLINE
+IDENT "prettyResume"
 COLON
 UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
-UPPER "Array"
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "Walk"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "PrettyStep"
+NEWLINE
+IDENT "prettyResume"
+UNDERSCORE
+UNDERSCORE
+IDENT "acc"
+LBRACKET
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "WideDone"
+IDENT "acc"
+NEWLINE
+IDENT "prettyResume"
+IDENT "n"
+IDENT "level"
+IDENT "acc"
+LPAREN
+LPAREN
+UPPER "WalkArray"
+IDENT "arr"
+IDENT "i"
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "k"
+EQUAL
+INDENT
+IDENT "prettyElems"
+IDENT "n"
+IDENT "level"
+IDENT "arr"
+IDENT "i"
+IDENT "acc"
+IDENT "rest"
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "prettyResume"
+IDENT "n"
+IDENT "level"
+IDENT "acc"
+LPAREN
+LPAREN
+UPPER "WalkObject"
+IDENT "pairs"
+IDENT "i"
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "k"
+EQUAL
+INDENT
+IDENT "prettyMembers"
+IDENT "n"
+IDENT "level"
+IDENT "pairs"
+IDENT "i"
+IDENT "acc"
+IDENT "rest"
+IDENT "k"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "prettyOpen"
+COLON
+UPPER "Int"
+ARROW
 UPPER "Json"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "List"
 UPPER "String"
 ARROW
 UPPER "List"
-UPPER "String"
+UPPER "Walk"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "PrettyStep"
 NEWLINE
-IDENT "prettyArray"
-IDENT "n"
-IDENT "level"
-IDENT "arr"
-IDENT "acc"
-INDENT
-PIPE
-IDENT "arrayLength"
-IDENT "arr"
-EQ_EQ
-INT 0
-EQUAL
-STRING "[]"
-CONS
-IDENT "acc"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-INDENT
-LET
-IDENT "first"
-EQUAL
-IDENT "prettyElemsGo"
+IDENT "prettyOpen"
 IDENT "n"
 LPAREN
-IDENT "level"
-PLUS
-INT 1
+UPPER "JArray"
+IDENT "arr"
 RPAREN
+IDENT "level"
+IDENT "acc"
+IDENT "open"
+IDENT "k"
+EQUAL
+INDENT
+IDENT "prettyElems"
+IDENT "n"
+IDENT "level"
 IDENT "arr"
 INT 0
 LPAREN
@@ -5684,90 +6098,26 @@ STRING "["
 CONS
 IDENT "acc"
 RPAREN
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-NEWLINE
-LET
-IDENT "pieces"
-EQUAL
-IDENT "wideFinish"
-LPAREN
-IDENT "prettyElemsStep"
-IDENT "n"
-LPAREN
-IDENT "level"
-PLUS
-INT 1
-RPAREN
-IDENT "arr"
-RPAREN
-IDENT "first"
-NEWLINE
-STRING "]"
-CONS
-IDENT "newlineAt"
-IDENT "n"
-IDENT "level"
-CONS
-IDENT "pieces"
+IDENT "open"
+IDENT "k"
 NEWLINE
 DEDENT
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "prettyObject"
-COLON
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Array"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "Json"
-RPAREN
-ARROW
-UPPER "List"
-UPPER "String"
-ARROW
-UPPER "List"
-UPPER "String"
-NEWLINE
-IDENT "prettyObject"
-IDENT "n"
-IDENT "level"
-IDENT "pairs"
-IDENT "acc"
-INDENT
-PIPE
-IDENT "arrayLength"
-IDENT "pairs"
-EQ_EQ
-INT 0
-EQUAL
-STRING "{}"
-CONS
-IDENT "acc"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-INDENT
-LET
-IDENT "first"
-EQUAL
-INDENT
-IDENT "prettyMembersGo"
+IDENT "prettyOpen"
 IDENT "n"
 LPAREN
-IDENT "level"
-PLUS
-INT 1
+UPPER "JObject"
+IDENT "pairs"
 RPAREN
+IDENT "level"
+IDENT "acc"
+IDENT "open"
+IDENT "k"
+EQUAL
+INDENT
+IDENT "prettyMembers"
+IDENT "n"
+IDENT "level"
 IDENT "pairs"
 INT 0
 LPAREN
@@ -5775,43 +6125,38 @@ STRING "{"
 CONS
 IDENT "acc"
 RPAREN
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
+IDENT "open"
+IDENT "k"
 NEWLINE
 DEDENT
 NEWLINE
-LET
-IDENT "pieces"
+IDENT "prettyOpen"
+IDENT "n"
+IDENT "j"
+IDENT "level"
+IDENT "acc"
+IDENT "open"
+IDENT "k"
 EQUAL
-IDENT "wideFinish"
-LPAREN
-IDENT "prettyMembersStep"
+INDENT
+IDENT "prettyResume"
 IDENT "n"
 LPAREN
 IDENT "level"
-PLUS
+MINUS
 INT 1
 RPAREN
-IDENT "pairs"
+LPAREN
+IDENT "stringifyInto"
+IDENT "j"
+IDENT "acc"
 RPAREN
-IDENT "first"
-NEWLINE
-STRING "}"
-CONS
-IDENT "newlineAt"
-IDENT "n"
-IDENT "level"
-CONS
-IDENT "pieces"
+IDENT "open"
+IDENT "k"
 NEWLINE
 DEDENT
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "prettyElemsGo"
+IDENT "prettyElems"
 COLON
 UPPER "Int"
 ARROW
@@ -5830,30 +6175,26 @@ UPPER "List"
 UPPER "String"
 ARROW
 NEWLINE
+UPPER "List"
+UPPER "Walk"
+ARROW
+NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
-UPPER "PieceStep"
+UPPER "PrettyStep"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "prettyElemsGo"
+IDENT "prettyElems"
 IDENT "n"
 IDENT "level"
 IDENT "arr"
 IDENT "i"
 IDENT "acc"
+IDENT "open"
 IDENT "k"
 INDENT
-PIPE
-IDENT "i"
-GEQ
-IDENT "arrayLength"
-IDENT "arr"
-EQUAL
-UPPER "WideDone"
-IDENT "acc"
-NEWLINE
 PIPE
 IDENT "k"
 EQ_EQ
@@ -5861,10 +6202,99 @@ INT 0
 EQUAL
 UPPER "WideMore"
 LPAREN
-IDENT "i"
+IDENT "acc"
 COMMA
+IDENT "level"
+COMMA
+UPPER "WalkArray"
+IDENT "arr"
+IDENT "i"
+CONS
+IDENT "open"
+RPAREN
+NEWLINE
+PIPE
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "arr"
+EQUAL
+INDENT
+IDENT "prettyResume"
+IDENT "n"
+LPAREN
+IDENT "level"
+MINUS
+INT 1
+RPAREN
+LPAREN
+STRING "]"
+CONS
+IDENT "newlineAt"
+IDENT "n"
+LPAREN
+IDENT "level"
+MINUS
+INT 1
+RPAREN
+CONS
 IDENT "acc"
 RPAREN
+IDENT "open"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "isNested"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+EQUAL
+INDENT
+IDENT "prettyOpen"
+IDENT "n"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+LPAREN
+IDENT "level"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "elemHead"
+IDENT "n"
+IDENT "level"
+IDENT "i"
+IDENT "acc"
+RPAREN
+LPAREN
+UPPER "WalkArray"
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+CONS
+IDENT "open"
+RPAREN
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -5873,10 +6303,7 @@ INDENT
 LET
 IDENT "next"
 EQUAL
-INDENT
-IDENT "prettyInto"
-IDENT "n"
-IDENT "level"
+IDENT "stringifyInto"
 LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "i"
@@ -5890,9 +6317,7 @@ IDENT "i"
 IDENT "acc"
 RPAREN
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "prettyElemsGo"
+IDENT "prettyElems"
 IDENT "n"
 IDENT "level"
 IDENT "arr"
@@ -5902,6 +6327,7 @@ PLUS
 INT 1
 RPAREN
 IDENT "next"
+IDENT "open"
 LPAREN
 IDENT "k"
 MINUS
@@ -5952,50 +6378,7 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "prettyElemsStep"
-COLON
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Array"
-UPPER "Json"
-ARROW
-LPAREN
-UPPER "Int"
-COMMA
-UPPER "List"
-UPPER "String"
-RPAREN
-ARROW
-UPPER "PieceStep"
-NEWLINE
-IDENT "prettyElemsStep"
-IDENT "n"
-IDENT "level"
-IDENT "arr"
-LPAREN
-IDENT "i"
-COMMA
-IDENT "acc"
-RPAREN
-EQUAL
-INDENT
-IDENT "prettyElemsGo"
-IDENT "n"
-IDENT "level"
-IDENT "arr"
-IDENT "i"
-IDENT "acc"
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "prettyMembersGo"
+IDENT "prettyMembers"
 COLON
 UPPER "Int"
 ARROW
@@ -6018,30 +6401,26 @@ UPPER "List"
 UPPER "String"
 ARROW
 NEWLINE
+UPPER "List"
+UPPER "Walk"
+ARROW
+NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
-UPPER "PieceStep"
+UPPER "PrettyStep"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "prettyMembersGo"
+IDENT "prettyMembers"
 IDENT "n"
 IDENT "level"
 IDENT "pairs"
 IDENT "i"
 IDENT "acc"
+IDENT "open"
 IDENT "k"
 INDENT
-PIPE
-IDENT "i"
-GEQ
-IDENT "arrayLength"
-IDENT "pairs"
-EQUAL
-UPPER "WideDone"
-IDENT "acc"
-NEWLINE
 PIPE
 IDENT "k"
 EQ_EQ
@@ -6049,10 +6428,52 @@ INT 0
 EQUAL
 UPPER "WideMore"
 LPAREN
-IDENT "i"
+IDENT "acc"
 COMMA
+IDENT "level"
+COMMA
+UPPER "WalkObject"
+IDENT "pairs"
+IDENT "i"
+CONS
+IDENT "open"
+RPAREN
+NEWLINE
+PIPE
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "pairs"
+EQUAL
+INDENT
+IDENT "prettyResume"
+IDENT "n"
+LPAREN
+IDENT "level"
+MINUS
+INT 1
+RPAREN
+LPAREN
+STRING "}"
+CONS
+IDENT "newlineAt"
+IDENT "n"
+LPAREN
+IDENT "level"
+MINUS
+INT 1
+RPAREN
+CONS
 IDENT "acc"
 RPAREN
+IDENT "open"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -6066,16 +6487,8 @@ IDENT "i"
 IDENT "pairs"
 NEWLINE
 LET
-IDENT "next"
+IDENT "keyed"
 EQUAL
-IDENT "prettyInto"
-IDENT "n"
-IDENT "level"
-LPAREN
-IDENT "snd"
-IDENT "p"
-RPAREN
-LPAREN
 IDENT "memberHead"
 IDENT "n"
 IDENT "level"
@@ -6085,9 +6498,48 @@ IDENT "p"
 RPAREN
 IDENT "i"
 IDENT "acc"
+NEWLINE
+IF
+IDENT "isNested"
+LPAREN
+IDENT "snd"
+IDENT "p"
+RPAREN
+THEN
+INDENT
+IDENT "prettyOpen"
+IDENT "n"
+LPAREN
+IDENT "snd"
+IDENT "p"
+RPAREN
+LPAREN
+IDENT "level"
+PLUS
+INT 1
+RPAREN
+IDENT "keyed"
+LPAREN
+UPPER "WalkObject"
+IDENT "pairs"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+CONS
+IDENT "open"
+RPAREN
+LPAREN
+IDENT "k"
+MINUS
+INT 1
 RPAREN
 NEWLINE
-IDENT "prettyMembersGo"
+DEDENT
+ELSE
+INDENT
+IDENT "prettyMembers"
 IDENT "n"
 IDENT "level"
 IDENT "pairs"
@@ -6096,12 +6548,22 @@ IDENT "i"
 PLUS
 INT 1
 RPAREN
-IDENT "next"
+LPAREN
+IDENT "stringifyInto"
+LPAREN
+IDENT "snd"
+IDENT "p"
+RPAREN
+IDENT "keyed"
+RPAREN
+IDENT "open"
 LPAREN
 IDENT "k"
 MINUS
 INT 1
 RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -6155,59 +6617,6 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "prettyMembersStep"
-COLON
-UPPER "Int"
-ARROW
-INDENT
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Array"
-LPAREN
-UPPER "String"
-COMMA
-UPPER "Json"
-RPAREN
-ARROW
-NEWLINE
-LPAREN
-UPPER "Int"
-COMMA
-UPPER "List"
-UPPER "String"
-RPAREN
-ARROW
-NEWLINE
-UPPER "PieceStep"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "prettyMembersStep"
-IDENT "n"
-IDENT "level"
-IDENT "pairs"
-LPAREN
-IDENT "i"
-COMMA
-IDENT "acc"
-RPAREN
-EQUAL
-INDENT
-IDENT "prettyMembersGo"
-IDENT "n"
-IDENT "level"
-IDENT "pairs"
-IDENT "i"
-IDENT "acc"
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
 EXPORT
 NEWLINE
 IDENT "pretty"
@@ -6232,7 +6641,6 @@ IDENT "max"
 INT 0
 IDENT "n"
 RPAREN
-INT 0
 IDENT "j"
 LBRACKET
 RBRACKET
@@ -6798,7 +7206,198 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+DATA
+UPPER "EqWalk"
+EQUAL
+INDENT
+PIPE
+UPPER "EqArrays"
+LPAREN
+UPPER "Array"
+UPPER "Json"
+RPAREN
+LPAREN
+UPPER "Array"
+UPPER "Json"
+RPAREN
+UPPER "Int"
+NEWLINE
+PIPE
+UPPER "EqObjects"
+LPAREN
+UPPER "Array"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Json"
+RPAREN
+RPAREN
+LPAREN
+UPPER "Array"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Json"
+RPAREN
+RPAREN
+UPPER "Int"
+NEWLINE
+DEDENT
+NEWLINE
+TYPE
+UPPER "EqStep"
+EQUAL
+UPPER "WideStep"
+LPAREN
+UPPER "List"
+UPPER "EqWalk"
+RPAREN
+UPPER "Bool"
+NEWLINE
 IDENT "arrEqJson"
+COLON
+UPPER "Array"
+UPPER "Json"
+ARROW
+UPPER "Array"
+UPPER "Json"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "arrEqJson"
+IDENT "a"
+IDENT "b"
+EQUAL
+IDENT "wideFinish"
+IDENT "eqStep"
+LPAREN
+IDENT "eqElems"
+IDENT "a"
+IDENT "b"
+INT 0
+LBRACKET
+RBRACKET
+LPAREN
+IDENT "itemChunk"
+LPAREN
+RPAREN
+RPAREN
+RPAREN
+NEWLINE
+IDENT "objEqJson"
+COLON
+UPPER "Array"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Json"
+RPAREN
+ARROW
+UPPER "Array"
+LPAREN
+UPPER "String"
+COMMA
+UPPER "Json"
+RPAREN
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "objEqJson"
+IDENT "a"
+IDENT "b"
+EQUAL
+IDENT "wideFinish"
+IDENT "eqStep"
+LPAREN
+IDENT "eqMembers"
+IDENT "a"
+IDENT "b"
+INT 0
+LBRACKET
+RBRACKET
+LPAREN
+IDENT "itemChunk"
+LPAREN
+RPAREN
+RPAREN
+RPAREN
+NEWLINE
+IDENT "eqStep"
+COLON
+UPPER "List"
+UPPER "EqWalk"
+ARROW
+UPPER "EqStep"
+NEWLINE
+IDENT "eqStep"
+IDENT "open"
+EQUAL
+IDENT "eqResume"
+IDENT "open"
+LPAREN
+IDENT "itemChunk"
+LPAREN
+RPAREN
+RPAREN
+NEWLINE
+IDENT "eqResume"
+COLON
+UPPER "List"
+UPPER "EqWalk"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "EqStep"
+NEWLINE
+IDENT "eqResume"
+LBRACKET
+RBRACKET
+UNDERSCORE
+EQUAL
+UPPER "WideDone"
+UPPER "True"
+NEWLINE
+IDENT "eqResume"
+LPAREN
+LPAREN
+UPPER "EqArrays"
+IDENT "a"
+IDENT "b"
+IDENT "i"
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "k"
+EQUAL
+IDENT "eqElems"
+IDENT "a"
+IDENT "b"
+IDENT "i"
+IDENT "rest"
+IDENT "k"
+NEWLINE
+IDENT "eqResume"
+LPAREN
+LPAREN
+UPPER "EqObjects"
+IDENT "a"
+IDENT "b"
+IDENT "i"
+RPAREN
+CONS
+IDENT "rest"
+RPAREN
+IDENT "k"
+EQUAL
+IDENT "eqMembers"
+IDENT "a"
+IDENT "b"
+IDENT "i"
+IDENT "rest"
+IDENT "k"
+NEWLINE
+IDENT "eqElems"
 COLON
 UPPER "Array"
 UPPER "Json"
@@ -6808,58 +7407,88 @@ UPPER "Json"
 ARROW
 UPPER "Int"
 ARROW
-UPPER "Bool"
+UPPER "List"
+UPPER "EqWalk"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "EqStep"
 NEWLINE
-IDENT "arrEqJson"
+IDENT "eqElems"
 IDENT "a"
 IDENT "b"
-IDENT "i0"
-EQUAL
-IDENT "wideFinish"
-IDENT "step"
-LPAREN
-IDENT "go"
-IDENT "i0"
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-RPAREN
-INDENT
-WHERE
-INDENT
-IDENT "step"
 IDENT "i"
-EQUAL
-IDENT "go"
-IDENT "i"
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-NEWLINE
-IDENT "go"
-IDENT "i"
+IDENT "open"
 IDENT "k"
 INDENT
-PIPE
-IDENT "i"
-GEQ
-IDENT "arrayLength"
-IDENT "a"
-EQUAL
-UPPER "WideDone"
-UPPER "True"
-NEWLINE
 PIPE
 IDENT "k"
 EQ_EQ
 INT 0
 EQUAL
 UPPER "WideMore"
+LPAREN
+UPPER "EqArrays"
+IDENT "a"
+IDENT "b"
 IDENT "i"
+CONS
+IDENT "open"
+RPAREN
+NEWLINE
+PIPE
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "a"
+EQUAL
+IDENT "eqResume"
+IDENT "open"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "isNested"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "a"
+RPAREN
+EQUAL
+INDENT
+IDENT "eqOpen"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "a"
+RPAREN
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "b"
+RPAREN
+LPAREN
+UPPER "EqArrays"
+IDENT "a"
+IDENT "b"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+CONS
+IDENT "open"
+RPAREN
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 PIPE
 IDENT "eq"
@@ -6874,17 +7503,23 @@ IDENT "i"
 IDENT "b"
 RPAREN
 EQUAL
-IDENT "go"
+INDENT
+IDENT "eqElems"
+IDENT "a"
+IDENT "b"
 LPAREN
 IDENT "i"
 PLUS
 INT 1
 RPAREN
+IDENT "open"
 LPAREN
 IDENT "k"
 MINUS
 INT 1
 RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -6894,11 +7529,7 @@ UPPER "False"
 NEWLINE
 DEDENT
 NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "objEqJson"
+IDENT "eqMembers"
 COLON
 UPPER "Array"
 LPAREN
@@ -6907,6 +7538,7 @@ COMMA
 UPPER "Json"
 RPAREN
 ARROW
+INDENT
 UPPER "Array"
 LPAREN
 UPPER "String"
@@ -6914,60 +7546,56 @@ COMMA
 UPPER "Json"
 RPAREN
 ARROW
+NEWLINE
 UPPER "Int"
 ARROW
-UPPER "Bool"
 NEWLINE
-IDENT "objEqJson"
+UPPER "List"
+UPPER "EqWalk"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "EqStep"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "eqMembers"
 IDENT "a"
 IDENT "b"
-IDENT "i0"
-EQUAL
-IDENT "wideFinish"
-IDENT "step"
-LPAREN
-IDENT "go"
-IDENT "i0"
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-RPAREN
-INDENT
-WHERE
-INDENT
-IDENT "step"
 IDENT "i"
-EQUAL
-IDENT "go"
-IDENT "i"
-LPAREN
-IDENT "itemChunk"
-LPAREN
-RPAREN
-RPAREN
-NEWLINE
-IDENT "go"
-IDENT "i"
+IDENT "open"
 IDENT "k"
 INDENT
-PIPE
-IDENT "i"
-GEQ
-IDENT "arrayLength"
-IDENT "a"
-EQUAL
-UPPER "WideDone"
-UPPER "True"
-NEWLINE
 PIPE
 IDENT "k"
 EQ_EQ
 INT 0
 EQUAL
 UPPER "WideMore"
+LPAREN
+UPPER "EqObjects"
+IDENT "a"
+IDENT "b"
 IDENT "i"
+CONS
+IDENT "open"
+RPAREN
+NEWLINE
+PIPE
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "a"
+EQUAL
+IDENT "eqResume"
+IDENT "open"
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -6990,10 +7618,54 @@ NEWLINE
 IF
 IDENT "fst"
 IDENT "pa"
-EQ_EQ
+NEQ
 IDENT "fst"
 IDENT "pb"
-AND
+THEN
+INDENT
+UPPER "WideDone"
+UPPER "False"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "isNested"
+LPAREN
+IDENT "snd"
+IDENT "pa"
+RPAREN
+THEN
+INDENT
+IDENT "eqOpen"
+LPAREN
+IDENT "snd"
+IDENT "pa"
+RPAREN
+LPAREN
+IDENT "snd"
+IDENT "pb"
+RPAREN
+LPAREN
+UPPER "EqObjects"
+IDENT "a"
+IDENT "b"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+CONS
+IDENT "open"
+RPAREN
+LPAREN
+IDENT "k"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+IF
 IDENT "eq"
 LPAREN
 IDENT "snd"
@@ -7005,12 +7677,15 @@ IDENT "pb"
 RPAREN
 THEN
 INDENT
-IDENT "go"
+IDENT "eqMembers"
+IDENT "a"
+IDENT "b"
 LPAREN
 IDENT "i"
 PLUS
 INT 1
 RPAREN
+IDENT "open"
 LPAREN
 IDENT "k"
 MINUS
@@ -7029,9 +7704,103 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "eqOpen"
+COLON
+UPPER "Json"
+ARROW
+UPPER "Json"
+ARROW
+UPPER "List"
+UPPER "EqWalk"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "EqStep"
+NEWLINE
+IDENT "eqOpen"
+LPAREN
+UPPER "JArray"
+IDENT "a"
+RPAREN
+LPAREN
+UPPER "JArray"
+IDENT "b"
+RPAREN
+IDENT "open"
+IDENT "k"
+EQUAL
+INDENT
+IF
+IDENT "arrayLength"
+IDENT "a"
+EQ_EQ
+IDENT "arrayLength"
+IDENT "b"
+THEN
+INDENT
+IDENT "eqElems"
+IDENT "a"
+IDENT "b"
+INT 0
+IDENT "open"
+IDENT "k"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+UPPER "WideDone"
+UPPER "False"
+NEWLINE
 DEDENT
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "eqOpen"
+LPAREN
+UPPER "JObject"
+IDENT "a"
+RPAREN
+LPAREN
+UPPER "JObject"
+IDENT "b"
+RPAREN
+IDENT "open"
+IDENT "k"
+EQUAL
+INDENT
+IF
+IDENT "arrayLength"
+IDENT "a"
+EQ_EQ
+IDENT "arrayLength"
+IDENT "b"
+THEN
+INDENT
+IDENT "eqMembers"
+IDENT "a"
+IDENT "b"
+INT 0
+IDENT "open"
+IDENT "k"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+UPPER "WideDone"
+UPPER "False"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "eqOpen"
+UNDERSCORE
+UNDERSCORE
+UNDERSCORE
+UNDERSCORE
+EQUAL
+UPPER "WideDone"
+UPPER "False"
 NEWLINE
 EXPORT
 IMPL
@@ -7120,7 +7889,6 @@ AND
 IDENT "arrEqJson"
 IDENT "a"
 IDENT "b"
-INT 0
 NEWLINE
 IDENT "eq"
 LPAREN
@@ -7141,7 +7909,6 @@ AND
 IDENT "objEqJson"
 IDENT "a"
 IDENT "b"
-INT 0
 NEWLINE
 IDENT "eq"
 UNDERSCORE

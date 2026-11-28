@@ -401,6 +401,7 @@ nsNode NsMethod = SAtom "method"
 nsNode NsCtor = SAtom "ctor"
 nsNode NsField = SAtom "field"
 nsNode NsValue = SAtom "value"
+nsNode NsEffect = SAtom "effect"
 
 identNode : Ident -> SExp
 identNode (Ident ns origin name) = tagged "ident" [
@@ -1076,6 +1077,7 @@ nsHeads = [
   ("ctor", 0),
   ("field", 0),
   ("value", 0),
+  ("effect", 0),
 ]
 
 decNs : Reader Ns
@@ -1085,6 +1087,7 @@ decNs _ (SAtom "method") = Ok NsMethod
 decNs _ (SAtom "ctor") = Ok NsCtor
 decNs _ (SAtom "field") = Ok NsField
 decNs _ (SAtom "value") = Ok NsValue
+decNs _ (SAtom "effect") = Ok NsEffect
 decNs path node = misfit path nsHeads node
 
 decIdent : Reader Ident

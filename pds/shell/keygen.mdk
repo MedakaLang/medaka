@@ -22,6 +22,7 @@ import io.{writeFilePrivate}
 import lib.did_key.{didKeyFromPublicKey}
 import lib.jwt.{serverSecretBytes}
 import lib.sign.{publicKeyCompressed, publicKeyForSecret, secretKeyFromBytes}
+import random.{secureBytes}
 
 {- | How many candidate scalars `keygen` will draw before giving up.
 
@@ -82,17 +83,14 @@ keygenSecretBytes attempts =
     Err _ => keygenSecretBytes (attempts - 1)
     Ok bytes => Ok bytes
 
-{- | A fresh session-token secret, drawn from `osEntropyBytes` for the reason
-   `keygenSecretBytes` gives. Exported so `pds/serve.mdk`'s first-run
-   generation draws it through this same door.
-
-   Door (FFI), masked: `osEntropyBytes` is the runtime's integer-array
-   extern, and every element it returns is a byte by construction. The
-   secret is never scanned, so no step here branches on its value. -}
+{- | A fresh session-token secret, drawn from `random.secureBytes`, the
+   operating system's entropy, for the reason `keygenSecretBytes` gives.
+   Exported so `pds/serve.mdk`'s first-run generation draws it through this
+   same door. The secret is masked into `Bytes` and never scanned, so no step
+   here branches on its value. -}
 export
 tokenSecretBytes : Unit -> <Rand> Bytes
-tokenSecretBytes () =
-  fromArrayAssumeByteDomain (osEntropyBytes serverSecretBytes)
+tokenSecretBytes () = secureBytes serverSecretBytes
 
 -- | How many bytes a secp256k1 secret scalar is.
 signingKeyBytes : Int

@@ -1034,7 +1034,7 @@ identIn m ns name =
     (mkIdent ns (OriginModule m) name)
 
 allNs : List Ns
-allNs = [NsType, NsIface, NsMethod, NsCtor, NsField, NsValue]
+allNs = [NsType, NsIface, NsMethod, NsCtor, NsField, NsValue, NsEffect]
 
 hiddenDecl : (TabKey, (DataVis, List String, List Variant))
 hiddenDecl = (
@@ -1416,7 +1416,7 @@ test "a malformed component is refused at its path" =
       expectEqual
         (Some (
           "tabkey/tkbare.1",
-          "kind: unknown head; expected one of type, iface, method, ctor, field, value",
+          "kind: unknown head; expected one of type, iface, method, ctor, field, value, effect",
         ))
         (refusal (tabKeyOfSExp (node ["tkbare", "kind", "X"]))),
     ),

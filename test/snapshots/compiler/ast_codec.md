@@ -1,5 +1,5 @@
 # META
-source_lines=2177
+source_lines=2179
 stages=DESUGAR,MARK
 # SOURCE
 -- A faithful, fail-closed codec for the elaborated AST and the evidence rows.
@@ -137,6 +137,7 @@ nsCode NsMethod = 2
 nsCode NsCtor = 3
 nsCode NsField = 4
 nsCode NsValue = 5
+nsCode NsEffect = 6
 
 nsOfCode : SexpCursor -> Int -> Ns
 nsOfCode _ 0 = NsType
@@ -145,6 +146,7 @@ nsOfCode _ 2 = NsMethod
 nsOfCode _ 3 = NsCtor
 nsOfCode _ 4 = NsField
 nsOfCode _ 5 = NsValue
+nsOfCode _ 6 = NsEffect
 nsOfCode cur _ = cursorFail cur NsValue
 
 -- The bare atoms `t`, `f` and `z`.
@@ -2233,6 +2235,7 @@ readDeclTagged t cur
 (DFunDef false "nsCode" ((PCon "NsCtor")) (ELit (LInt 3)))
 (DFunDef false "nsCode" ((PCon "NsField")) (ELit (LInt 4)))
 (DFunDef false "nsCode" ((PCon "NsValue")) (ELit (LInt 5)))
+(DFunDef false "nsCode" ((PCon "NsEffect")) (ELit (LInt 6)))
 (DTypeSig false "nsOfCode" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyCon "Ns"))))
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 0))) (EVar "NsType"))
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 1))) (EVar "NsIface"))
@@ -2240,6 +2243,7 @@ readDeclTagged t cur
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 3))) (EVar "NsCtor"))
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 4))) (EVar "NsField"))
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 5))) (EVar "NsValue"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 6))) (EVar "NsEffect"))
 (DFunDef false "nsOfCode" ((PVar "cur") PWild) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "NsValue")))
 (DTypeSig false "isTrueChar" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isTrueChar" ((PVar "c")) (EBinOp "==" (EVar "c") (ELit (LInt 116))))
@@ -2985,6 +2989,7 @@ readDeclTagged t cur
 (DFunDef false "nsCode" ((PCon "NsCtor")) (ELit (LInt 3)))
 (DFunDef false "nsCode" ((PCon "NsField")) (ELit (LInt 4)))
 (DFunDef false "nsCode" ((PCon "NsValue")) (ELit (LInt 5)))
+(DFunDef false "nsCode" ((PCon "NsEffect")) (ELit (LInt 6)))
 (DTypeSig false "nsOfCode" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyCon "Ns"))))
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 0))) (EVar "NsType"))
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 1))) (EVar "NsIface"))
@@ -2992,6 +2997,7 @@ readDeclTagged t cur
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 3))) (EVar "NsCtor"))
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 4))) (EVar "NsField"))
 (DFunDef false "nsOfCode" (PWild (PLit (LInt 5))) (EVar "NsValue"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 6))) (EVar "NsEffect"))
 (DFunDef false "nsOfCode" ((PVar "cur") PWild) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "NsValue")))
 (DTypeSig false "isTrueChar" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isTrueChar" ((PVar "c")) (EBinOp "==" (EVar "c") (ELit (LInt 116))))

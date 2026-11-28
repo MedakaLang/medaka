@@ -1,5 +1,5 @@
 # META
-source_lines=330
+source_lines=383
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable set of distinct elements, keyed by hash.
@@ -22,7 +22,7 @@ stages=DESUGAR,MARK
 -- hash may be NEGATIVE (the fold wraps); `slotOf` masks the sign off before
 -- indexing.
 
--- hash_set/hash_map share identical resize/rehash bodies over DISTINCT ADTs; consolidation needs a shared-core refactor (out of scope).
+-- Four bodies equal their `hash_map.mdk` twins: `collectElems`, `resize`, `maybeResize`, `foldUntilBuckets`. One copy needs a shared bucket-array module (a new file) that both tables import; the stdlib has none.
 -- lint-disable-file rule-duplicate-body
 
 import core.{Ordering(..), Ord, Debug, Display, Foldable, Hashable}
@@ -79,6 +79,14 @@ insertAll [] _ = ()
 insertAll (x :: rest) s =
   insertInPlace x s
   insertAll rest s
+
+{- | A set holding the one element `x`.
+
+   > size (singleton 5)
+   1 -}
+export
+singleton : (Eq a, Hashable a) => a -> HashSet a
+singleton x = fromList [x]
 
 -- # Query
 
@@ -199,6 +207,51 @@ deleteAt x arr idx count =
   if bucketHas x (arrayGetUnsafe idx arr) then
     arraySetUnsafe idx (bucketRemove x (arrayGetUnsafe idx arr)) arr
     count := !count - 1
+
+-- # Combining
+
+{- | A new set holding the elements of both.
+
+   The result shares nothing mutable with either argument.
+
+   > display (union (fromList [1, 2]) (fromList [2, 3]))
+   "HashSet { 1, 2, 3 }" -}
+export
+union : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+union a b =
+  let s = fromList (elemList a)
+  insertAll (elemList b) s
+  s
+
+{- | A new set holding the elements that are in both.
+
+   The result shares nothing mutable with either argument.
+
+   > toList (intersection (fromList [1, 2]) (fromList [2, 3]))
+   [2] -}
+export
+intersection : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+intersection a b = fromList (filter (x => has x b) (elemList a))
+
+{- | A new set holding the elements of `a` that are not in `b`.
+
+   The result shares nothing mutable with either argument.
+
+   > toList (difference (fromList [1, 2]) (fromList [2, 3]))
+   [1] -}
+export
+difference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+difference a b = fromList (filter (x => not (has x b)) (elemList a))
+
+{- | Whether every element of `a` is in `b`.
+
+   > isSubsetOf (fromList [1, 2]) (fromList [1, 2, 3])
+   True
+   > isSubsetOf (fromList [1, 4]) (fromList [1, 2, 3])
+   False -}
+export
+isSubsetOf : (Eq a, Hashable a) => HashSet a -> HashSet a -> Bool
+isSubsetOf a b = size a <= size b && allIn (elemList a) b
 
 -- ── Iteration / folds ───────────────────────────────────────────────────
 
@@ -348,6 +401,8 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DTypeSig false "insertAll" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Unit")))))
 (DFunDef false "insertAll" ((PList) PWild) (ELit LUnit))
 (DFunDef false "insertAll" ((PCons (PVar "x") (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EVar "insertInPlace") (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EVar "insertAll") (EVar "rest")) (EVar "s")))))
+(DTypeSig true "singleton" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyCon "HashSet") (TyVar "a")))))
+(DFunDef false "singleton" ((PVar "x")) (EApp (EVar "fromList") (EListLit (EVar "x"))))
 (DTypeSig true "size" (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "size" ((PCon "HashSet" PWild (PVar "count"))) (EUnOp "!" (EVar "count")))
 (DTypeSig false "bucketHas" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))))
@@ -376,6 +431,14 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DFunDef false "deleteInPlace" ((PVar "x") (PCon "HashSet" (PVar "buckets") (PVar "count"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EVar "slotOf") (EVar "x")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "deleteAt") (EVar "x")) (EVar "arr")) (EVar "idx")) (EVar "count")))))
 (DTypeSig false "deleteAt" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))))
 (DFunDef false "deleteAt" ((PVar "x") (PVar "arr") (PVar "idx") (PVar "count")) (EIf (EApp (EApp (EVar "bucketHas") (EVar "x")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EApp (EApp (EVar "bucketRemove") (EVar "x")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "count")) (EBinOp "-" (EUnOp "!" (EVar "count")) (ELit (LInt 1)))))) (ELit LUnit)))
+(DTypeSig true "union" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
+(DFunDef false "union" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "fromList") (EApp (EVar "elemList") (EVar "a")))) (DoExpr (EApp (EApp (EVar "insertAll") (EApp (EVar "elemList") (EVar "b"))) (EVar "s"))) (DoExpr (EVar "s"))))
+(DTypeSig true "intersection" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
+(DFunDef false "intersection" ((PVar "a") (PVar "b")) (EApp (EVar "fromList") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EApp (EApp (EVar "has") (EVar "x")) (EVar "b")))) (EApp (EVar "elemList") (EVar "a")))))
+(DTypeSig true "difference" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
+(DFunDef false "difference" ((PVar "a") (PVar "b")) (EApp (EVar "fromList") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "x")) (EVar "b"))))) (EApp (EVar "elemList") (EVar "a")))))
+(DTypeSig true "isSubsetOf" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Bool")))))
+(DFunDef false "isSubsetOf" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "<=" (EApp (EVar "size") (EVar "a")) (EApp (EVar "size") (EVar "b"))) (EApp (EApp (EVar "allIn") (EApp (EVar "elemList") (EVar "a"))) (EVar "b"))))
 (DTypeSig false "collectElems" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
 (DFunDef false "collectElems" ((PVar "arr") (PVar "i0") (PVar "n") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "++" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "elemList" (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
@@ -421,6 +484,8 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DTypeSig false "insertAll" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Unit")))))
 (DFunDef false "insertAll" ((PList) PWild) (ELit LUnit))
 (DFunDef false "insertAll" ((PCons (PVar "x") (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EDictApp "insertInPlace") (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EDictApp "insertAll") (EVar "rest")) (EVar "s")))))
+(DTypeSig true "singleton" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyCon "HashSet") (TyVar "a")))))
+(DFunDef false "singleton" ((PVar "x")) (EApp (EDictApp "fromList") (EListLit (EVar "x"))))
 (DTypeSig true "size" (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "size" ((PCon "HashSet" PWild (PVar "count"))) (EUnOp "!" (EDictApp "count")))
 (DTypeSig false "bucketHas" (TyConstrained ((cstr "Eq" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))))
@@ -449,6 +514,14 @@ prop "Display HashSet agrees with Eq and lists elements ascending" (xs : List In
 (DFunDef false "deleteInPlace" ((PVar "x") (PCon "HashSet" (PVar "buckets") (PVar "count"))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "buckets"))) (DoLet false false (PVar "idx") (EApp (EApp (EDictApp "slotOf") (EVar "x")) (EApp (EVar "arrayLength") (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EDictApp "deleteAt") (EVar "x")) (EVar "arr")) (EVar "idx")) (EDictApp "count")))))
 (DTypeSig false "deleteAt" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Unit")))))))
 (DFunDef false "deleteAt" ((PVar "x") (PVar "arr") (PVar "idx") (PVar "count")) (EIf (EApp (EApp (EDictApp "bucketHas") (EVar "x")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "idx")) (EApp (EApp (EDictApp "bucketRemove") (EVar "x")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "idx")) (EVar "arr")))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "setRef") (EDictApp "count")) (EBinOp "-" (EUnOp "!" (EDictApp "count")) (ELit (LInt 1)))))) (ELit LUnit)))
+(DTypeSig true "union" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
+(DFunDef false "union" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "s") (EApp (EDictApp "fromList") (EApp (EVar "elemList") (EVar "a")))) (DoExpr (EApp (EApp (EDictApp "insertAll") (EApp (EVar "elemList") (EVar "b"))) (EVar "s"))) (DoExpr (EVar "s"))))
+(DTypeSig true "intersection" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
+(DFunDef false "intersection" ((PVar "a") (PVar "b")) (EApp (EDictApp "fromList") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EApp (EApp (EDictApp "has") (EVar "x")) (EVar "b")))) (EApp (EVar "elemList") (EVar "a")))))
+(DTypeSig true "difference" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "HashSet") (TyVar "a"))))))
+(DFunDef false "difference" ((PVar "a") (PVar "b")) (EApp (EDictApp "fromList") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EDictApp "has") (EVar "x")) (EVar "b"))))) (EApp (EVar "elemList") (EVar "a")))))
+(DTypeSig true "isSubsetOf" (TyConstrained ((cstr "Eq" (TyVar "a")) (cstr "Hashable" (TyVar "a"))) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyCon "Bool")))))
+(DFunDef false "isSubsetOf" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "<=" (EApp (EVar "size") (EVar "a")) (EApp (EVar "size") (EVar "b"))) (EApp (EApp (EDictApp "allIn") (EApp (EVar "elemList") (EVar "a"))) (EVar "b"))))
 (DTypeSig false "collectElems" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
 (DFunDef false "collectElems" ((PVar "arr") (PVar "i0") (PVar "n") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "++" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "elemList" (TyFun (TyApp (TyCon "HashSet") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))

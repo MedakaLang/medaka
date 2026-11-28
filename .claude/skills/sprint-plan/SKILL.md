@@ -142,6 +142,11 @@ deeper than this measured ~75% rework.
    tree (generators, inline test strings, probe renames, every `*_test.mdk`),
    and a packet's refusal list is that run's output, never a count recalled
    from a grep.
+   A packet that adds a refusal (a panic, an error arm) to a shared function
+   lists the function's callers by class (entry, emitter child, oracle probe,
+   test driver, debug entry), each with its expected verdict, from an `rg` of the
+   function name run at dispatch; a class the `rg` shows and the packet omits is
+   a packet defect.
 5. **Model** — name the selected harness role, model/reasoning and a one-line
    tier justification. **Claude:** three tiers. `haiku` for a mechanical slice
    whose transform, sites and expected values are all written down (a rename
