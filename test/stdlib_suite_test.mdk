@@ -232,7 +232,11 @@ suites = [
   ("path", (34, EvalAndNative)),
   ("percent", (8, EvalAndNative)),
   ("percent_test", (9, EvalAndNative)),
+  ("random", (16, EvalAndNative)),
   ("random_state_test", (3, EvalAndNative)),
+  -- Its `secureBytes` rows reach `osEntropyBytes`, which the interpreter's
+  -- capability policy does not bind, so the eval arm refuses the whole file.
+  ("random_test", (31, NativeCapability)),
   ("regex", (94, EvalAndNative)),
   ("regex_test", (10, EvalAndNative)),
   ("runtime", (4, NativeCapability)),
@@ -614,8 +618,13 @@ test "stdlib/percent.mdk executed >= 8 assertions" = floorExpectation "percent"
 test "stdlib/percent_test.mdk executed >= 9 assertions" =
   floorExpectation "percent_test"
 
+test "stdlib/random.mdk executed >= 16 assertions" = floorExpectation "random"
+
 test "stdlib/random_state_test.mdk executed >= 3 assertions" =
   floorExpectation "random_state_test"
+
+test "stdlib/random_test.mdk executed >= 31 assertions" =
+  floorExpectation "random_test"
 
 test "stdlib/regex.mdk executed >= 94 assertions" = floorExpectation "regex"
 

@@ -1,0 +1,391 @@
+-- Tests for `stdlib/random.mdk`.
+--
+-- The seeded functions are checked for their range, their distribution at a
+-- fixed seed, and their reproducibility; the secure ones for their length,
+-- their alphabet, and for leaving the seeded stream alone. A test that seeds
+-- the generator runs under `withSeed`, which puts the caller's state back
+-- afterwards, because the property generator draws from the same stream. The
+-- rows at the end run each function on 100,000 elements (12,000 bytes for
+-- `secureToken`), the sizes the module promises to handle under `medaka run`.
+-- The evaluator's call depth is limited, so those rows consume their results
+-- with halving sums rather than core walks over the whole list.
+
+import bytes as B
+import list.{head, sort, take}
+import math.{isFinite, isNaN}
+import random.{
+  bool, bytes, choice, float, floatBetween, intBetween, sample, secureBytes,
+  secureToken, shuffle
+}
+import string.{toChars}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual,
+  expectNotEqual, expectTrue
+}
+
+-- Runs `f` from the stream that `setSeed s` starts, and leaves the stream of
+-- the caller where it was.
+withSeed : Int -> (Unit -> <Rand> a) -> <Rand> a
+withSeed s f =
+  let original = randomState ()
+  setSeed s
+  let r = f ()
+  restoreRandomState original
+  r
+
+-- How many of `n` draws fall below `bound`.
+countBelow : Int -> (Unit -> <Rand> Int) -> Int -> <Rand> Int
+countBelow bound draw n = go 0 0
+  where
+    go k acc =
+      if k >= n then
+        acc
+      else
+        go (k + 1) (if draw () < bound then acc + 1 else acc)
+
+-- How many of `n` draws of `draw` fail `ok`.
+countBad : (a -> Bool) -> (Unit -> <Rand> a) -> Int -> <Rand> Int
+countBad ok draw n = go 0 0
+  where
+    go k acc =
+      if k >= n then acc else go (k + 1) (if ok (draw ()) then acc else acc + 1)
+
+-- A count within a fifth of `expected`.
+expectNear : Int -> Int -> Expectation
+expectNear expected actual = expectAll [
+  expectAtLeast (expected - expected / 5) actual,
+  expectAtMost (expected + expected / 5) actual,
+]
+
+-- # Integers
+
+prop "intBetween stays inside its range" (a : Int) (b : Int) =
+  let lo = min a b
+  let hi = max a b
+  let x = intBetween lo hi
+  x >= lo && x <= hi
+
+prop "intBetween answers the lower bound when the range is empty" (a : Int) (b : Int) =
+  let lo = max a b
+  let hi = min a b
+  intBetween lo hi == lo
+
+prop "intBetween over a short range stays inside it" (a : Int) (w : Int) =
+  let lo = a % 1000000
+  let hi = lo + w % 100
+  let x = intBetween lo hi
+  if hi > lo then x >= lo && x <= hi else x == lo
+
+-- Every range whose bounds come from this list, the widest included.
+extremeBounds : List Int
+extremeBounds =
+  [intMinBound, intMinBound + 1, -1, 0, 1, intMaxBound - 1, intMaxBound]
+
+insideRange : Int -> Int -> <Rand> Bool
+insideRange lo hi =
+  let x = intBetween lo hi
+  if lo < hi then x >= lo && x <= hi else x == lo
+
+test "intBetween stays inside every range between the extreme bounds" =
+  expectTrue
+    (all (lo => all (hi => insideRange lo hi) extremeBounds) extremeBounds)
+
+test "intBetween over the widest range reaches both signs" =
+  let below = withSeed 42 (_ =>
+    countBelow 0 (_ => intBetween intMinBound intMaxBound) 1000)
+  expectNear 500 below
+
+test "intBetween of a single value is that value and draws nothing" =
+  let moved = withSeed 42 (_ =>
+    let before = randomState ()
+    let x = intBetween 5 5
+    let y = intBetween intMaxBound intMaxBound
+    let z = intBetween 9 2
+    (x, y, z, before == randomState ()))
+  expectEqual (5, intMaxBound, 9, True) moved
+
+test "intBetween over two values gives each about half the draws" =
+  expectNear 500 (withSeed 42 (_ => countBelow 1 (_ => intBetween 0 1) 1000))
+
+-- The plain extern takes `next_u64 % span`, so a span of 3 * 2^60 puts 6/16 of
+-- its draws below 2^60, and a uniform draw puts 1/3 there.
+biasShare : Unit -> <Rand> Float
+biasShare () =
+  let below =
+    countBelow 1152921504606846976 (_ => intBetween 0 3458764513820540927) 3000
+  intToFloat below / 3000.0
+
+test "intBetween is not biased by a span that is not a power of two" =
+  let share = withSeed 42 biasShare
+  expectAll [expectAtLeast 0.3 share, expectAtMost 0.36 share]
+
+-- The count of each face of a die over `n` rolls, at index 1 to 6.
+rollCounts : Int -> <Rand> Array Int
+rollCounts n =
+  let counts = arrayMake 7 0
+  let roll k =
+    if k <= 0 then
+      ()
+    else
+      let face = intBetween 1 6
+      arraySetUnsafe face (counts[face] + 1) counts
+      roll (k - 1)
+  roll n
+  counts
+
+test "intBetween 1 6 gives every face about a sixth of the draws" =
+  let counts = withSeed 42 (_ => rollCounts 6000)
+  expectAll (map (face => expectNear 1000 counts[face]) [1, 2, 3, 4, 5, 6])
+
+-- # Floats
+
+prop "float is in [0, 1)" (_n : Int) =
+  let x = float ()
+  x >= 0.0 && x < 1.0
+
+prop "float is a multiple of 2^-53" (_n : Int) =
+  let y = float () * 9.007199254740992e+15
+  y == floor y
+
+test "float over 2000 draws spreads across the unit interval" =
+  let lows = withSeed 42 (_ => countBad (>= 0.5) (_ => float ()) 2000)
+  expectNear 1000 lows
+
+prop "floatBetween stays inside its range" (a : Int) (w : Int) =
+  let lo = intToFloat (a % 1000)
+  let hi = lo + intToFloat (w % 1000 + 1)
+  let x = floatBetween lo hi
+  if hi > lo then x >= lo && x < hi else x == lo
+
+nan : Float
+nan = 0.0 / 0.0
+
+inf : Float
+inf = 1.0 / 0.0
+
+test "floatBetween answers the lower bound when the range holds no value" = expectAll
+  [
+    expectEqual 2.5 (floatBetween 2.5 2.5),
+    expectEqual 3.0 (floatBetween 3.0 1.0),
+    expectEqual 1.0 (floatBetween 1.0 nan),
+    expectTrue (isNaN (floatBetween nan 1.0)),
+    expectEqual 0.0 (floatBetween 0.0 inf),
+    expectEqual 0.0 (floatBetween 0.0 (0.0 - inf)),
+    expectEqual (0.0 - inf) (floatBetween (0.0 - inf) 0.0),
+    expectEqual inf (floatBetween inf inf),
+  ]
+
+test "floatBetween with no interior draws nothing" =
+  let unchanged = withSeed 42 (_ =>
+    let before = randomState ()
+    let answers =
+      [floatBetween 2.5 2.5, floatBetween 1.0 nan, floatBetween 0.0 inf]
+    before == randomState () && length answers == 3)
+  expectTrue unchanged
+
+test "floatBetween over two neighbouring floats can only answer the lower one" =
+  expectEqual 1.0 (floatBetween 1.0 1.0000000000000002)
+
+-- The count of draws over the widest finite range that fall outside it or
+-- are not finite, and the count that are negative.
+wideRange : Int -> <Rand> (Int, Int)
+wideRange n = go 0 0 0
+  where
+    lo = 0.0 - 1e+308
+    hi = 1e+308
+    go k bad negative =
+      if k >= n then
+        (bad, negative)
+      else
+        let x = floatBetween lo hi
+        go
+          (k + 1)
+          (if isFinite x && x >= lo && x < hi then bad else bad + 1)
+          (if x < 0.0 then negative + 1 else negative)
+
+test "floatBetween across the widest finite range neither overflows nor leaves it" =
+  let (bad, negative) = withSeed 42 (_ => wideRange 2000)
+  expectAll [expectEqual 0 bad, expectNear 1000 negative]
+
+-- # Booleans and choices
+
+test "bool gives each answer about half the draws" =
+  let trues = withSeed 42 (_ => countBad (b => not b) (_ => bool ()) 2000)
+  expectNear 1000 trues
+
+test "choice of the empty list is None, and of one element that element" = expectAll
+  [
+    expectEqual None (choice ([] : List Int)),
+    expectEqual (Some 7) (choice [7]),
+  ]
+
+prop "choice picks a member of the list" (xs : List Int) = match choice xs
+  None => isEmpty xs
+  Some x => elem x xs
+
+test "choice gives each element about a third of the draws" =
+  let pick _ = optionOr 0 (choice [10, 20, 30])
+  expectNear 1000 (withSeed 42 (_ => countBelow 20 pick 3000))
+
+-- # Shuffles and samples
+
+prop "shuffle is a permutation" (xs : List Int) = sort (shuffle xs) == sort xs
+
+test "shuffle of the empty list and of one element" = expectAll [
+  expectEqual [] (shuffle ([] : List Int)),
+  expectEqual [7] (shuffle [7]),
+]
+
+test "shuffle puts each element first about a third of the time" =
+  let first _ = optionOr 0 (head (shuffle [1, 2, 3]))
+  expectNear 2000 (withSeed 42 (_ => countBelow 2 first 6000))
+
+prop "sample is the prefix of the shuffle from the same state" (xs : List Int) (k : Int) =
+  let n = k % 20
+  let before = randomState ()
+  let drawn = sample n xs
+  restoreRandomState before
+  drawn == take n (shuffle xs)
+
+prop "sample draws distinct positions of the list" (xs : List Int) (k : Int) =
+  let drawn = sample (k % 20) xs
+  length drawn == max 0 (min (k % 20) (length xs))
+
+test "sample with no positive count gives the empty list" = expectAll [
+  expectEqual [] (sample 0 [1, 2, 3]),
+  expectEqual [] (sample (-4) [1, 2, 3]),
+  expectEqual [] (sample 3 ([] : List Int)),
+]
+
+test "sample of more than the list holds is the whole list shuffled" =
+  expectEqual [1, 2, 3] (sort (sample 99 [3, 1, 2]))
+
+-- # Bytes
+
+test "bytes has the length it was asked for" = expectAll [
+  expectEqual 0 (B.length (bytes 0)),
+  expectEqual 0 (B.length (bytes (-3))),
+  expectEqual 1 (B.length (bytes 1)),
+  expectEqual 1000 (B.length (bytes 1000)),
+]
+
+test "bytes repeats under the same seed and differs under another" =
+  let a = withSeed 7 (_ => bytes 64)
+  let b = withSeed 7 (_ => bytes 64)
+  let c = withSeed 8 (_ => bytes 64)
+  expectAll [expectEqual a b, expectNotEqual a c]
+
+test "bytes puts about half of its bytes in the upper half of the range" =
+  let high = withSeed 42 (_ =>
+    fold (n b => if b >= 128 then n + 1 else n) 0 (B.toArray (bytes 4000)))
+  expectNear 2000 high
+
+-- # Secure bytes and tokens
+
+test "secureBytes has the length it was asked for" = expectAll [
+  expectEqual 0 (B.length (secureBytes 0)),
+  expectEqual 0 (B.length (secureBytes (-3))),
+  expectEqual 1 (B.length (secureBytes 1)),
+  expectEqual 1000 (B.length (secureBytes 1000)),
+]
+
+test "secureBytes does not repeat under a seed" =
+  let a = withSeed 7 (_ => secureBytes 32)
+  let b = withSeed 7 (_ => secureBytes 32)
+  expectNotEqual a b
+
+test "secureBytes and secureToken leave the seeded stream where it was" =
+  let unmoved = withSeed 42 (_ =>
+    let before = randomState ()
+    let n = B.length (secureBytes 32)
+    let t = secureToken 8
+    let after = randomState ()
+    before == after && n == 32 && stringLength t == 11)
+  expectTrue unmoved
+
+urlSafe : Char -> Bool
+urlSafe c =
+  c >= 'a' && c <= 'z'
+    || c >= 'A' && c <= 'Z'
+    || c >= '0' && c <= '9'
+    || c == '-'
+    || c == '_'
+
+prop "secureToken is URL-safe and ceil(4n/3) characters long" (k : Int) =
+  let n = k % 100
+  let token = secureToken n
+  stringLength token == (if n <= 0 then 0 else (4 * n + 2) / 3)
+    && all urlSafe (toChars token)
+
+test "secureToken of no bytes is empty" = expectAll [
+  expectEqual "" (secureToken 0),
+  expectEqual "" (secureToken (-1)),
+]
+
+-- # The size the module promises under `medaka run`
+
+big : Int
+big = 100000
+
+-- The sum of `f i` for `i` from `lo0` up to but not including `hi0`, split in
+-- halves so the call depth is logarithmic in the range.
+sumOver : (Int -> Int) -> Int -> Int -> Int
+sumOver f lo0 hi0 = go lo0 hi0
+  where
+    go lo hi
+      | hi - lo <= 256 = direct lo hi 0
+      | otherwise =
+        let mid = lo + (hi - lo) / 2
+        go lo mid + go mid hi
+    direct i hi acc = if i >= hi then acc else direct (i + 1) hi (acc + f i)
+
+-- Whether the list holds 1..=big exactly once each (its sum and its sum of
+-- squares agree with those of 1..=big), and how many positions differ from
+-- the sorted order.
+permutationFacts : List Int -> (Int, Int, Int, Int)
+permutationFacts xs =
+  let arr = arrayFromList xs
+  let n = arrayLength arr
+  (
+    n,
+    sumOver (i => arr[i]) 0 n,
+    sumOver (i => arr[i] * arr[i]) 0 n,
+    sumOver (i => if arr[i] == i + 1 then 0 else 1) 0 n,
+  )
+
+-- The facts of 1..=big, apart from the moved count.
+bigSum : Int
+bigSum = big * (big + 1) / 2
+
+bigSquares : Int
+bigSquares = big * (big + 1) * (2 * big + 1) / 6
+
+expectPermutation : (Int, Int, Int, Int) -> Expectation
+expectPermutation (n, total, squares, moved) = expectAll [
+  expectEqual big n,
+  expectEqual bigSum total,
+  expectEqual bigSquares squares,
+  expectAtLeast (big - 1000) moved,
+]
+
+test "shuffle of 100000 elements is a permutation that moved nearly all of them" =
+  expectPermutation (permutationFacts (shuffle [1..=big]))
+
+test "sample of 100000 from 100000 elements is a permutation that moved nearly all of them" =
+  expectPermutation (permutationFacts (sample big [1..=big]))
+
+test "sample of 50000 from 100000 elements holds 50000 distinct elements" =
+  let (n, total, _, _) = permutationFacts (sample 50000 [1..=big])
+  expectAll [expectEqual 50000 n, expectAtMost bigSum total]
+
+test "choice of 100000 elements is one of them" = match choice [1..=big]
+  Some x => expectAll [expectAtLeast 1 x, expectAtMost big x]
+  None => expectTrue False
+
+test "bytes of 100000 and secureBytes of 100000 have that length" = expectAll [
+  expectEqual big (B.length (bytes big)),
+  expectEqual big (B.length (secureBytes big)),
+]
+
+test "secureToken of 12000 bytes is 16000 characters" =
+  expectEqual 16000 (stringLength (secureToken 12000))
