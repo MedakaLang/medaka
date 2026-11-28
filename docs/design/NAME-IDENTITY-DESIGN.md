@@ -22,7 +22,7 @@ every stage that needs to know what the string means keeps a scope of its own.
 |---|---|---|
 | resolve, the check | a `Scope` of local names plus an `Env` of bare-name sets; returns errors, no tree | `checkExpr`, `frontend/resolve.mdk` |
 | resolve, the stamps | a second scope walk, `stampExpr`, called from the typechecker per binding group; a local gets the sentinel `0` | `resolve.mdk:4790`, `types/tc_module.mdk:624` |
-| `name_scope` | the ladder for values and methods, rungs 2 to 5; names its own module `""` | `frontend/name_scope.mdk` |
+| `name_scope` | the ladder for values and methods, rungs 2 to 5, and each other namespace's rule (constructors, types, interfaces, effect labels: `namespaceBinding`); told its module's key, so its answers are `Ident`s | `frontend/name_scope.mdk` |
 | the typechecker | re-reads the import declarations: about fifty functions in `tc_scope`, `tc_env`, `tc_module`, `tc_decls`, `tc_init`, `tc_unify` and `typecheck` take a `DUse` list | `importFormRows` (`tc_scope.mdk:240`), `importDefinersOf` (`tc_module.mdk:2795`) |
 | the mark pass | its own `bound` map; renames local `let` binders; asks `name_scope` through the mangler's surfaces, not resolve's | `rewriteArgScoped` (`tc_mark.mdk:377`), `unitScopesOf` (`tc_mark.mdk:715`), `scopeClassFrom` (`tc_mark.mdk:729`) |
 | the dependency graph | its own `bound` set | `freeEVars` (`tc_groups.mdk:1054`) |
