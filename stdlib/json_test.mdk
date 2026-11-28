@@ -541,6 +541,10 @@ test "atPath reads index 29999 and refuses a step of 30000 digits" = expectAll [
 -- bracket: `d` levels, each with `w` scalars before the nested value, around
 -- an innermost `1`. The texts below are built with `repeat` and `join`.
 
+-- The deepest nesting `parse` accepts (`maxNesting` in json.mdk).
+wideDepth : Int
+wideDepth = 2048
+
 wideArrayOpen : Int -> String
 wideArrayOpen w =
   if w == 0 then "[" else stringConcat ["[", join "," (replicate w "0"), ","]
@@ -605,10 +609,13 @@ wideInnermost down levels j = match down j
   None => None
 
 wideParseRow : (Int -> String) -> (Json -> Option Json) -> Expectation
-wideParseRow text down =
+wideParseRow text down = wideParseRowAt wideDepth text down
+
+wideParseRowAt : Int -> (Int -> String) -> (Json -> Option Json) -> Expectation
+wideParseRowAt depth text down =
   expectOkThen
-    (j => expectEqual (Some (JInt 1)) (wideInnermost down 2048 j))
-    (parse (text 2048))
+    (j => expectEqual (Some (JInt 1)) (wideInnermost down depth j))
+    (parse (text depth))
 
 wideWriteRow : String -> String -> Json -> Expectation
 wideWriteRow compact spread j = expectAll [
@@ -648,108 +655,205 @@ test "parse reads an object 2048 deep with 80 scalar members before each bracket
 
 test "parse refuses an array and an object 2049 deep with 5 scalars before each bracket" = expectAll
   [
-    expectEqual tooDeep (parse (wideArrayText 2049 5)),
-    expectEqual tooDeep (parse (wideObjectText 2049 5)),
+    expectEqual tooDeep (parse (wideArrayText (wideDepth + 1) 5)),
+    expectEqual tooDeep (parse (wideObjectText (wideDepth + 1) 5)),
   ]
 
 test "parse refuses an array and an object 2049 deep with 31 scalars before each bracket" = expectAll
   [
-    expectEqual tooDeep (parse (wideArrayText 2049 31)),
-    expectEqual tooDeep (parse (wideObjectText 2049 31)),
+    expectEqual tooDeep (parse (wideArrayText (wideDepth + 1) 31)),
+    expectEqual tooDeep (parse (wideObjectText (wideDepth + 1) 31)),
   ]
 
 test "stringify and pretty write an array 2048 deep with 5 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 5)
-    (wideArrayPretty 2048 5)
-    (wideArrayValue 2048 5)
+    (wideArrayText wideDepth 5)
+    (wideArrayPretty wideDepth 5)
+    (wideArrayValue wideDepth 5)
 
 test "stringify and pretty write an array 2048 deep with 20 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 20)
-    (wideArrayPretty 2048 20)
-    (wideArrayValue 2048 20)
+    (wideArrayText wideDepth 20)
+    (wideArrayPretty wideDepth 20)
+    (wideArrayValue wideDepth 20)
 
 test "stringify and pretty write an array 2048 deep with 31 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 31)
-    (wideArrayPretty 2048 31)
-    (wideArrayValue 2048 31)
+    (wideArrayText wideDepth 31)
+    (wideArrayPretty wideDepth 31)
+    (wideArrayValue wideDepth 31)
 
 test "stringify and pretty write an array 2048 deep with 64 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 64)
-    (wideArrayPretty 2048 64)
-    (wideArrayValue 2048 64)
+    (wideArrayText wideDepth 64)
+    (wideArrayPretty wideDepth 64)
+    (wideArrayValue wideDepth 64)
 
 test "stringify and pretty write an array 2048 deep with 200 scalars before each bracket" =
   wideWriteRow
-    (wideArrayText 2048 200)
-    (wideArrayPretty 2048 200)
-    (wideArrayValue 2048 200)
+    (wideArrayText wideDepth 200)
+    (wideArrayPretty wideDepth 200)
+    (wideArrayValue wideDepth 200)
 
 test "stringify and pretty write an object 2048 deep with 5 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 5)
-    (wideObjectPretty 2048 5)
-    (wideObjectValue 2048 5)
+    (wideObjectText wideDepth 5)
+    (wideObjectPretty wideDepth 5)
+    (wideObjectValue wideDepth 5)
 
 test "stringify and pretty write an object 2048 deep with 20 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 20)
-    (wideObjectPretty 2048 20)
-    (wideObjectValue 2048 20)
+    (wideObjectText wideDepth 20)
+    (wideObjectPretty wideDepth 20)
+    (wideObjectValue wideDepth 20)
 
 test "stringify and pretty write an object 2048 deep with 31 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 31)
-    (wideObjectPretty 2048 31)
-    (wideObjectValue 2048 31)
+    (wideObjectText wideDepth 31)
+    (wideObjectPretty wideDepth 31)
+    (wideObjectValue wideDepth 31)
 
 test "stringify and pretty write an object 2048 deep with 64 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 64)
-    (wideObjectPretty 2048 64)
-    (wideObjectValue 2048 64)
+    (wideObjectText wideDepth 64)
+    (wideObjectPretty wideDepth 64)
+    (wideObjectValue wideDepth 64)
 
 test "stringify and pretty write an object 2048 deep with 80 scalar members before each bracket" =
   wideWriteRow
-    (wideObjectText 2048 80)
-    (wideObjectPretty 2048 80)
-    (wideObjectValue 2048 80)
+    (wideObjectText wideDepth 80)
+    (wideObjectPretty wideDepth 80)
+    (wideObjectValue wideDepth 80)
 
 test "equality compares an array 2048 deep with 5 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 5) (wideArrayValue 2048 5)
+  expectEqual (wideArrayValue wideDepth 5) (wideArrayValue wideDepth 5)
 
 test "equality compares an array 2048 deep with 20 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 20) (wideArrayValue 2048 20)
+  expectEqual (wideArrayValue wideDepth 20) (wideArrayValue wideDepth 20)
 
 test "equality compares an array 2048 deep with 31 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 31) (wideArrayValue 2048 31)
+  expectEqual (wideArrayValue wideDepth 31) (wideArrayValue wideDepth 31)
 
 test "equality compares an array 2048 deep with 64 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 64) (wideArrayValue 2048 64)
+  expectEqual (wideArrayValue wideDepth 64) (wideArrayValue wideDepth 64)
 
 test "equality compares an array 2048 deep with 200 scalars before each bracket" =
-  expectEqual (wideArrayValue 2048 200) (wideArrayValue 2048 200)
+  expectEqual (wideArrayValue wideDepth 200) (wideArrayValue wideDepth 200)
 
 test "equality compares an object 2048 deep with 5 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 5) (wideObjectValue 2048 5)
+  expectEqual (wideObjectValue wideDepth 5) (wideObjectValue wideDepth 5)
 
 test "equality compares an object 2048 deep with 20 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 20) (wideObjectValue 2048 20)
+  expectEqual (wideObjectValue wideDepth 20) (wideObjectValue wideDepth 20)
 
 test "equality compares an object 2048 deep with 31 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 31) (wideObjectValue 2048 31)
+  expectEqual (wideObjectValue wideDepth 31) (wideObjectValue wideDepth 31)
 
 test "equality compares an object 2048 deep with 64 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 64) (wideObjectValue 2048 64)
+  expectEqual (wideObjectValue wideDepth 64) (wideObjectValue wideDepth 64)
 
 test "equality compares an object 2048 deep with 80 scalar members before each bracket" =
-  expectEqual (wideObjectValue 2048 80) (wideObjectValue 2048 80)
+  expectEqual (wideObjectValue wideDepth 80) (wideObjectValue wideDepth 80)
 
 test "equality tells an array and an object 2048 deep from one level shorter" = expectAll
   [
-    expectNotEqual (wideArrayValue 2048 20) (wideArrayValue 2047 20),
-    expectNotEqual (wideObjectValue 2048 20) (wideObjectValue 2047 20),
+    expectNotEqual
+      (wideArrayValue wideDepth 20)
+      (wideArrayValue (wideDepth - 1) 20),
+    expectNotEqual
+      (wideObjectValue wideDepth 20)
+      (wideObjectValue (wideDepth - 1) 20),
+  ]
+
+-- Bracketed siblings: `w` one-member objects before each nested value. The
+-- nested value is the level's last bracket, which a level descends into from
+-- its own frame.
+
+oneObjectText : String
+oneObjectText = "{\"a\":1}"
+
+-- `oneObjectText` as `pretty 0` writes it.
+oneObjectPretty : String
+oneObjectPretty = "{\n\"a\": 1\n}"
+
+objectsArrayText : Int -> Int -> String
+objectsArrayText d w =
+  let open = stringConcat ["[", join "," (replicate w oneObjectText), ","]
+  stringConcat [repeat d open, "1", repeat d "]"]
+
+objectsArrayPretty : Int -> Int -> String
+objectsArrayPretty d w =
+  let open =
+    stringConcat ["[\n", join ",\n" (replicate w oneObjectPretty), ",\n"]
+  stringConcat [repeat d open, "1", repeat d "\n]"]
+
+objectsArrayValue : Int -> Int -> Json
+objectsArrayValue 0 _ = JInt 1
+objectsArrayValue d w =
+  JArray
+    (arrayFromList
+      (replicate w (jObject [("a", JInt 1)]) ++ [objectsArrayValue (d - 1) w]))
+
+objectMember : String -> Int -> String
+objectMember sib i = stringConcat ["\"k", intToString i, "\":", sib]
+
+objectsObjectText : Int -> Int -> String
+objectsObjectText d w =
+  let members = join "," (map (objectMember oneObjectText) [1..=w])
+  stringConcat [
+    repeat d (stringConcat ["{", members, ",\"n\":"]),
+    "1",
+    repeat d "}",
+  ]
+
+objectsObjectPretty : Int -> Int -> String
+objectsObjectPretty d w =
+  let member i = stringConcat ["\"k", intToString i, "\": ", oneObjectPretty]
+  let open = stringConcat ["{\n", join ",\n" (map member [1..=w]), ",\n\"n\": "]
+  stringConcat [repeat d open, "1", repeat d "\n}"]
+
+objectsObjectValue : Int -> Int -> Json
+objectsObjectValue 0 _ = JInt 1
+objectsObjectValue d w =
+  JObject
+    (arrayFromList
+      (map
+          (i => (stringConcat ["k", intToString i], jObject [("a", JInt 1)]))
+          [1..=w]
+        ++ [("n", objectsObjectValue (d - 1) w)]))
+
+-- The objects beside the innermost nested value are one bracket deeper, so
+-- the deepest text `parse` accepts is one level shorter.
+test "parse reads an array 2047 deep with 16 objects before each bracket and refuses one 2048 deep" = expectAll
+  [
+    wideParseRowAt (wideDepth - 1) (d => objectsArrayText d 16) (at 16),
+    expectEqual tooDeep (parse (objectsArrayText wideDepth 16)),
+  ]
+
+test "parse reads an object 2047 deep with 16 object members before each bracket and refuses one 2048 deep" = expectAll
+  [
+    wideParseRowAt (wideDepth - 1) (d => objectsObjectText d 16) (get "n"),
+    expectEqual tooDeep (parse (objectsObjectText wideDepth 16)),
+  ]
+
+test "stringify and pretty write an array 2048 deep with 16 objects before each bracket" =
+  wideWriteRow
+    (objectsArrayText wideDepth 16)
+    (objectsArrayPretty wideDepth 16)
+    (objectsArrayValue wideDepth 16)
+
+test "stringify and pretty write an object 2048 deep with 16 object members before each bracket" =
+  wideWriteRow
+    (objectsObjectText wideDepth 16)
+    (objectsObjectPretty wideDepth 16)
+    (objectsObjectValue wideDepth 16)
+
+test "equality compares an array and an object 2048 deep with 16 objects before each bracket" = expectAll
+  [
+    expectEqual
+      (objectsArrayValue wideDepth 16)
+      (objectsArrayValue wideDepth 16),
+    expectEqual
+      (objectsObjectValue wideDepth 16)
+      (objectsObjectValue wideDepth 16),
   ]
