@@ -1,0 +1,328 @@
+-- Tests for `stdlib/heap.mdk`.
+--
+-- Every operation is checked against a sorted list, which is the reference
+-- reading of a heap: the elements in ascending order. The rows at the end
+-- run each operation on 100,000 elements, the size the module promises to
+-- handle under `medaka run`. The evaluator's call depth is limited, so those
+-- rows build their inputs in chunks and consume results with `fold` and
+-- `size` rather than with core walks over the whole list.
+
+import list.{Down(..), drop, head, replicate, sort}
+import test.{
+  expectAll, expectEqual, expectNone, expectNotEqual, expectSome, expectTrue
+}
+import heap.{Heap, fromList, merge, peek, pop, push, size}
+
+-- # The reference reading
+
+-- The elements popped one at a time, in the order popped.
+drain : Heap Int -> List Int
+drain h = match pop h
+  None => []
+  Some (x, rest) => x :: drain rest
+
+-- The heap reached by pushing the elements one at a time.
+pushedAll : List Int -> Heap Int
+pushedAll xs = fold (acc x => push x acc) empty xs
+
+-- # Fixed cases
+
+test "the empty heap has no smallest element" = expectAll [
+  expectNone (peek (empty : Heap Int)),
+  expectNone (map fst (pop (empty : Heap Int))),
+  expectEqual 0 (size (empty : Heap Int)),
+  expectTrue (isEmpty (empty : Heap Int)),
+  expectEqual [] (toList (empty : Heap Int)),
+]
+
+test "a heap of one element" =
+  let h = fromList [7]
+  expectAll [
+    expectEqual (Some 7) (peek h),
+    expectEqual (Some 7) (map fst (pop h)),
+    expectEqual (Some 0) (map (size << snd) (pop h)),
+    expectEqual 1 (size h),
+  ]
+
+test "pops come out smallest first" =
+  expectEqual
+    [1, 1, 2, 3, 4, 5, 5, 6, 9]
+    (drain (fromList [3, 1, 4, 1, 5, 9, 2, 6, 5]))
+
+test "a heap built by pushes holds the same elements as one built by fromList" = expectAll
+  [
+    expectEqual [1, 2, 3, 4, 5] (toList (pushedAll [5, 3, 1, 4, 2])),
+    expectEqual (fromList [5, 3, 1, 4, 2]) (pushedAll [2, 4, 1, 3, 5]),
+  ]
+
+test "popping an old version again gives the same answer" =
+  let h = fromList [4, 2, 6, 1, 3]
+  let again = match pop h
+    None => []
+    Some (_, rest) => toList rest
+  expectAll [
+    expectEqual (Some 1) (map fst (pop h)),
+    expectEqual [2, 3, 4, 6] again,
+    expectEqual (Some 1) (map fst (pop h)),
+    expectEqual [2, 3, 4, 6] again,
+    expectEqual [1, 2, 3, 4, 6] (toList h),
+    expectEqual 5 (size h),
+  ]
+
+test "pushing and merging leave their arguments alone" =
+  let a = fromList [3, 1]
+  let b = fromList [4, 2]
+  let pushed = push 0 a
+  let merged = merge a b
+  expectAll [
+    expectEqual [1, 3] (toList a),
+    expectEqual [2, 4] (toList b),
+    expectEqual [0, 1, 3] (toList pushed),
+    expectEqual [1, 2, 3, 4] (toList merged),
+  ]
+
+test "fold and foldRight walk smallest to largest" =
+  let h = fromList [3, 1, 2]
+  expectAll [
+    expectEqual [1, 2, 3] (fold (acc x => acc ++ [x]) [] h),
+    expectEqual [1, 2, 3] (foldRight (::) [] h),
+    expectEqual 123 (fold (acc x => acc * 10 + x) 0 h),
+    expectEqual 321 (foldRight (x acc => acc * 10 + x) 0 h),
+    expectEqual 3 (length h),
+    expectEqual 6 (sum h),
+    expectTrue (elem 2 h),
+  ]
+
+test "debug and display render fromList and the elements, smallest first" = expectAll
+  [
+    expectEqual "fromList [1, 2]" (debug (fromList [2, 1])),
+    expectEqual "fromList [\"a\", \"b\"]" (debug (fromList ["b", "a"])),
+    expectEqual "fromList [a, b]" (display (fromList ["b", "a"])),
+    expectEqual "fromList []" (debug (empty : Heap Int)),
+  ]
+
+test "equal heaps are equal whatever the insertion order" = expectAll [
+  expectEqual (fromList [1, 2, 3]) (fromList [3, 1, 2]),
+  expectEqual (fromList [1, 2, 3]) (pushedAll [2, 3, 1]),
+  expectEqual (empty : Heap Int) (fromList []),
+]
+
+test "heaps with different contents are not equal" = expectAll [
+  expectNotEqual (fromList [1, 2, 3]) (fromList [1, 2, 4]),
+  expectNotEqual (fromList [1, 2, 3]) (fromList [1, 2]),
+  expectNotEqual (fromList [1, 2, 3]) empty,
+  expectNotEqual (fromList [1, 1, 2]) (fromList [1, 2, 2]),
+]
+
+test "a heap of Down pops the largest first" =
+  let h = fromList (map Down [3, 1, 4, 1, 5])
+  expectAll [
+    expectEqual (Some (Down 5)) (peek h),
+    expectEqual [Down 5, Down 4, Down 3, Down 1, Down 1] (toList h),
+    expectSome (pop h),
+  ]
+
+test "append merges and empty is its identity" =
+  let a = fromList [5, 1]
+  let b = fromList [4, 2]
+  expectAll [
+    expectEqual [1, 2, 4, 5] (toList (a ++ b)),
+    expectEqual a (empty ++ a),
+    expectEqual a (a ++ empty),
+  ]
+
+-- # Properties
+
+prop "toList is the sorted list" (xs : List Int) =
+  toList (fromList xs) == sort xs
+
+prop "repeated pops give the sorted list" (xs : List Int) =
+  drain (fromList xs) == sort xs
+
+prop "a heap built by pushes pops the sorted list" (xs : List Int) =
+  drain (pushedAll xs) == sort xs
+
+prop "push adds one element" (xs : List Int) (x : Int) =
+  let h = push x (fromList xs)
+  toList h == sort (x :: xs) && size h == length xs + 1
+
+prop "merge is the sorted concatenation" (xs : List Int) (ys : List Int) =
+  let h = merge (fromList xs) (fromList ys)
+  toList h == sort (xs ++ ys) && size h == length xs + length ys
+
+prop "peek is the minimum" (xs : List Int) =
+  peek (fromList xs) == head (sort xs)
+
+prop "size is the length" (xs : List Int) = size (fromList xs) == length xs
+
+prop "pop returns the minimum and the rest" (xs : List Int) =
+  match pop (fromList xs)
+    None => isEmpty xs
+    Some (x, rest) =>
+      Some x == head (sort xs) && toList rest == drop 1 (sort xs)
+
+prop "equality does not depend on insertion order" (xs : List Int) =
+  fromList xs == pushedAll xs && fromList xs == fromList (sort xs)
+
+prop "equality notices a different element" (xs : List Int) (x : Int) =
+  push x (fromList xs) /= fromList xs
+
+prop "popping an old version again gives the same answer" (xs : List Int) =
+  let h = fromList xs
+  map fst (pop h) == map fst (pop h) && toList h == sort xs
+
+prop "append is associative" (xs : List Int) (ys : List Int) (zs : List Int) =
+  let a = fromList xs
+  let b = fromList ys
+  let c = fromList zs
+  a ++ b ++ c == a ++ (b ++ c)
+
+prop "empty is the identity for append" (xs : List Int) =
+  let a = fromList xs
+  empty ++ a == a && a ++ empty == a
+
+prop "a heap of Down pops the maximum first" (xs : List Int) =
+  toList (fromList (map Down xs)) == sort (map Down xs)
+
+-- # One hundred thousand elements
+
+-- The list `[f 0, ..., f (n - 1)]`, built in chunks so no call goes deeper
+-- than one chunk and the chunk loop.
+tabulate : Int -> (Int -> a) -> List a
+tabulate n f = chunksFrom ((n - 1) / 200 * 200) []
+  where
+    chunksFrom lo acc
+      | lo < 0 = acc
+      | otherwise = chunksFrom (lo - 200) (fillDown lo (min n (lo + 200)) acc)
+    fillDown lo hi acc =
+      if hi <= lo then acc else fillDown lo (hi - 1) (f (hi - 1) :: acc)
+
+big : Int
+big = 100000
+
+-- The sum of 1..=big.
+bigSum : Int
+bigSum = big * (big + 1) / 2
+
+-- The four heaps share their elements 1..=big, except `allSeven`. `scrambled`
+-- lists them in an order unrelated to their size (7919 is prime and does not
+-- divide 100000, so the multiples are distinct).
+ascending : Heap Int
+ascending = fromList [1..=big]
+
+descending : Heap Int
+descending = fromList (tabulate big (big - _))
+
+scrambled : Heap Int
+scrambled = fromList (tabulate big (i => i * 7919 % big + 1))
+
+allSeven : Heap Int
+allSeven = fromList (replicate big 7)
+
+-- One step of `walked`: the previous element, whether the order held so far,
+-- and the running sum.
+walkStep : (Int, Bool, Int) -> Int -> (Int, Bool, Int)
+walkStep (prev, ok, total) x = (x, ok && prev <= x, total + x)
+
+-- Whether the elements come out in non-decreasing order, and their sum, from
+-- one walk.
+walked : Heap Int -> (Bool, Int)
+walked h = match fold walkStep (intMinBound, True, 0) h
+  (_, ordered, total) => (ordered, total)
+
+test "fromList of 100000 elements in ascending, descending and scrambled order" = expectAll
+  [
+    expectEqual big (size ascending),
+    expectEqual (Some 1) (peek ascending),
+    expectEqual (True, bigSum) (walked ascending),
+    expectEqual big (size descending),
+    expectEqual (Some 1) (peek descending),
+    expectEqual big (size scrambled),
+    expectEqual (Some 1) (peek scrambled),
+    expectEqual (True, bigSum) (walked scrambled),
+  ]
+
+test "fromList of 100000 equal elements" = expectAll [
+  expectEqual big (size allSeven),
+  expectEqual (Some 7) (peek allSeven),
+  expectEqual (True, big * 7) (walked allSeven),
+]
+
+test "push onto 100000 elements" =
+  let pushed = push 0 scrambled
+  expectAll [
+    expectEqual (big + 1) (size pushed),
+    expectEqual (Some 0) (peek pushed),
+    expectEqual (Some 1) (peek scrambled),
+    expectEqual (Some 1) (peek (push 1 allSeven)),
+    expectEqual (Some 7) (peek (push 9 allSeven)),
+  ]
+
+-- The element a heap shows after its smallest is popped.
+secondSmallest : Heap Int -> Option Int
+secondSmallest h = do
+  (_, rest) <- pop h
+  peek rest
+
+test "pop from 100000 elements" = expectAll [
+  expectEqual (Some 1) (map fst (pop scrambled)),
+  expectEqual (Some (big - 1)) (map (size << snd) (pop scrambled)),
+  expectEqual (Some 2) (secondSmallest scrambled),
+  expectEqual (Some 2) (secondSmallest descending),
+  expectEqual (Some 7) (secondSmallest allSeven),
+  expectEqual big (size scrambled),
+]
+
+test "merge of two heaps of 100000 elements" =
+  let both = merge ascending ascending
+  expectAll [
+    expectEqual (2 * big) (size both),
+    expectEqual (Some 1) (peek both),
+    expectEqual (Some 1) (secondSmallest both),
+    expectEqual (2 * bigSum) (fold (+) 0 both),
+    expectEqual (2 * big) (size (ascending ++ scrambled)),
+  ]
+
+test "toList, foldRight and length of 100000 elements" =
+  let listed = arrayFromList (toList scrambled)
+  let backwards = arrayFromList (foldRight (::) [] descending)
+  expectAll [
+    expectEqual big (length scrambled),
+    expectEqual big (arrayLength listed),
+    expectEqual 1 listed[0],
+    expectEqual big listed[big - 1],
+    expectEqual big (arrayLength backwards),
+    expectEqual 1 backwards[0],
+    expectEqual big backwards[big - 1],
+    expectEqual bigSum (foldRight (+) 0 ascending),
+  ]
+
+-- `debug` of 100000 elements is not run-safe, so these report whether two
+-- heaps are equal as a word instead of rendering the heaps.
+sameness : Heap Int -> Heap Int -> String
+sameness a b = if a == b then "equal" else "different"
+
+test "equality of heaps of 100000 elements" = expectAll [
+  expectEqual "equal" (sameness ascending descending),
+  expectEqual "equal" (sameness ascending ascending),
+  expectEqual "different" (sameness ascending (push 1 descending)),
+  expectEqual
+    "different"
+    (sameness ascending (fromList (tabulate big (i => i)))),
+  expectEqual "different" (sameness allSeven ascending),
+  expectEqual "equal" (sameness (empty : Heap Int) (fromList [])),
+]
+
+-- The text is 488895 digits for 1..=100000, a two-character separator after
+-- all but the last, and `fromList [` and `]` around them.
+test "debug and display of 100000 elements return" = expectAll [
+  expectEqual 688904 (stringLength (debug ascending)),
+  expectEqual 688904 (stringLength (display ascending)),
+]
+
+test "a heap of Down of 100000 elements pops the largest first" =
+  let h = fromList (tabulate big (i => Down (i + 1)))
+  expectAll [
+    expectEqual (Some (Down big)) (peek h),
+    expectEqual big (size h),
+  ]
