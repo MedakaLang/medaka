@@ -15,16 +15,17 @@ import frontend.ast.{
   TyConOrigin(..), Ty(..), UsePath(..), Ident(..), Ns(..), identOriginBuiltin,
   noBinderId, noDeclLoc, PropParam(..)
 }
+import frontend.ast_codec.{declsSExp}
 import frontend.desugar_cache.{desugaredPrelude}
 import string as S
-import support.sexp_value.{SexpError(..)}
+import support.sexp_value.{SexpError(..), renderSExp}
 import types.framed_test_support.{testKeyAt, withDigestOf}
 import types.interface_frame as Framing
 import types.interface_frame.{InterfaceFault(..)}
 import types.prelude_elab.{
   PreludeElab(..), preludeElabOf, encodeElabFile, readElabFile, elabKeyOf,
-  seedPreludeElab, preludeElabCacheRef, formatVersion, binderSpan, relocDecls,
-  readElabKey, readElabFileGated, readElabKeyGated, BinderRun(..)
+  seedPreludeElab, preludeElabCacheRef, formatVersion, binderSpan, binderRunIs,
+  relocDecls, readElabKey, readElabFileGated, readElabKeyGated, BinderRun(..)
 }
 import types.interface_frame.{noGate}
 import types.prelude_interface.{InterfaceKey(..), keysMatch}
@@ -532,7 +533,7 @@ exprRows =
       ("EMapLit", EMapLit "M" [(var, binding)]),
       ("ESetLit", ESetLit "S" [binding]),
       ("EAsPat", EAsPat "x" binding),
-      ("ERef local", ERef "x" (Local minted)),
+      ("ERef local", ELam [boundVar] (ERef "x" (Local minted))),
     ]
 
 -- Nodes that hold no binder.  The expression and pattern leaves sit beside one
@@ -620,3 +621,75 @@ test "a tree whose minted binder ordinals have a gap is refused on read" =
         "counters/binders: the binder count or base disagrees with the trees' minted ids"
         (why (readElabFile (encodeElabFile testKey pe)))),
   ]
+
+-- Binder SITES are what the census counts: an occurrence names a binder, and an
+-- or-pattern's alternatives share the first one's ids, so each is one site.
+siteVar : String -> Int -> Pat
+siteVar x i = PVar x noDeclLoc (BinderId "" i)
+
+occurrenceOf : Int -> Expr
+occurrenceOf i = ERef "x" (Local (BinderId "" i))
+
+withOccurrences : List Pat -> Decl
+withOccurrences ps =
+  bodyOf (ELam ps (ETuple [occurrenceOf 0, occurrenceOf 0, occurrenceOf 1]))
+
+test "trees holding occurrence references have the run of their binders" =
+  let d = withOccurrences [siteVar "x" 0, siteVar "y" 1]
+  expectAll [
+    labelFail
+      "the run is the two sites"
+      (expectEqual
+        (Some BinderRun { brFirst = 0, brCount = 2 })
+        (binderSpan [d])),
+    labelFail
+      "the census accepts that run"
+      (expectTrue (binderRunIs BinderRun { brFirst = 0, brCount = 2 } [d])),
+  ]
+
+test "a duplicated binder id is refused with occurrence references present" =
+  let sameRun = withOccurrences [siteVar "x" 0, siteVar "y" 0]
+  let gapped = withOccurrences [siteVar "x" 0, siteVar "y" 0, siteVar "z" 2]
+  expectAll [
+    labelFail
+      "two sites of one id leave no run"
+      (expectEqual None (binderSpan [sameRun])),
+    labelFail
+      "two sites of one id are not the one-binder run"
+      (expectTrue
+        (not (binderRunIs BinderRun { brFirst = 0, brCount = 1 } [sameRun]))),
+    labelFail
+      "a repeat beside a gap has the span of its size and is not that run"
+      (expectEqual
+        (Some BinderRun { brFirst = 0, brCount = 3 })
+        (binderSpan [gapped])),
+    labelFail
+      "the census refuses the repeat"
+      (expectTrue
+        (not (binderRunIs BinderRun { brFirst = 0, brCount = 3 } [gapped]))),
+  ]
+
+test "an or-pattern's shared binder is one site" =
+  let d = withOccurrences [POr [siteVar "x" 0, siteVar "x" 0], siteVar "y" 1]
+  expectAll [
+    labelFail
+      "the alternatives count once"
+      (expectEqual
+        (Some BinderRun { brFirst = 0, brCount = 2 })
+        (binderSpan [d])),
+    labelFail
+      "and the census accepts that run"
+      (expectTrue (binderRunIs BinderRun { brFirst = 0, brCount = 2 } [d])),
+  ]
+
+test "relocation moves an occurrence with its binder, though it is no site" =
+  let d = withOccurrences [siteVar "x" 0, siteVar "y" 1]
+  expectEqual
+    (renderSExp
+      (declsSExp [
+        bodyOf
+          (ELam
+            [siteVar "x" 7, siteVar "y" 8]
+            (ETuple [occurrenceOf 7, occurrenceOf 7, occurrenceOf 8])),
+      ]))
+    (renderSExp (declsSExp (relocDecls 7 [d])))

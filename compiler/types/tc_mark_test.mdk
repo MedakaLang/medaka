@@ -9,13 +9,18 @@
 -- the shadow fixtures live in `tc_shadow_test`.
 
 import test.{
+  expectAll,
   expectEqual,
+  labelFail,
 }
 import frontend.ast.{
   Decl(..),
+  DoStmt(..),
   EvId(..),
   Expr(..),
+  NameRef(..),
   Ns(..),
+  Pat,
   Route(..),
   TyConOrigin(..),
   mkIdent,
@@ -27,7 +32,12 @@ import frontend.parser.{
   parse,
   parseLocated,
 }
+import frontend.resolve.{
+  stampDeclWith,
+  stampTopScope,
+}
 import support.ordmap.{
+  OrdMap,
   omEmpty,
   omInsert,
   omKeys,
@@ -68,6 +78,7 @@ import types.tc_types.{
   GraphCtx(..),
   MarkCtx(..),
   MarkSets(..),
+  ModuleMarking(..),
   ScopeClass(..),
   AliasKeyBinding(..),
 }
@@ -83,6 +94,7 @@ import types.tc_occurrence_test.{
   nodesOf,
   routeWord,
   groupedOf,
+  groupedOfDecls,
 }
 import list.{
   sort,
@@ -167,6 +179,105 @@ test "a name in the return-position set becomes a method occurrence with a fresh
       Ok c => expectEqual ("", None) (c.ecIface.value, c.ecArity.value)
       Err message => expectEqual "a minted cell" message
     _ => expectEqual "one method occurrence" "other"
+
+-- ── a stamped occurrence is marked as its spelling is ────────────────────
+
+-- [src]'s clauses with every occurrence of a binder stamped (`ERef`), as the
+-- module driver stamps a module before it marks it.
+stampedAs : ModuleCtx ->
+  ModuleMarking ->
+  List String ->
+  String ->
+  OrdMap (List (List Pat, Expr))
+stampedAs m mm members src =
+  let decls = desugar (parse src)
+  let (top, _) = stampTopScope "m" decls
+  markGroupClauses
+    mm
+    (envFor m)
+    members
+    (groupedOfDecls (map (stampDeclWith top) decls))
+
+-- The same clauses, left spelled with `EVar`.
+spelledAs : ModuleCtx ->
+  ModuleMarking ->
+  List String ->
+  String ->
+  OrdMap (List (List Pat, Expr))
+spelledAs m mm members src =
+  markGroupClauses mm (envFor m) members (groupedOfDecls (desugar (parse src)))
+
+-- The `ERef` occurrences [e] still holds, by the binder each names.
+refsIn : Expr -> List String
+refsIn (ERef _ (Local _)) = ["local"]
+refsIn (ERef _ (Global _)) = ["global"]
+refsIn (ELoc _ e | ELam _ e) = refsIn e
+refsIn (EApp f x) = refsIn f ++ refsIn x
+-- lint-disable-next-line rule-walker-wildcard
+refsIn _ = []
+
+test "a stamped occurrence of a method name is marked as its EVar spelling is" =
+  let src = "make y = y\nf x = make x"
+  let spelled = spelledAs (scoped ()) (marking ["make"] [] []) ["f"] src
+  let stamped = stampedAs (scoped ()) (marking ["make"] [] []) ["f"] src
+  expectAll [
+    labelFail
+      "the same nodes"
+      (expectEqual
+        (kindsOf (flatMap nodesOf (bodiesOf "f" spelled)))
+        (kindsOf (flatMap nodesOf (bodiesOf "f" stamped)))),
+    labelFail
+      "a method occurrence"
+      (expectEqual
+        ["method"]
+        (kindsOf (flatMap nodesOf (bodiesOf "f" stamped)))),
+  ]
+
+test "a stamped occurrence of a local that shadows a method stays a variable" =
+  let src = "g make = make"
+  let marks = marking ["make"] [] ["make"]
+  let spelled = spelledAs (scoped ()) marks ["g"] src
+  let stamped = stampedAs (scoped ()) marks ["g"] src
+  expectAll [
+    labelFail
+      "no marked node, as for the EVar spelling"
+      (expectEqual
+        (kindsOf (flatMap nodesOf (bodiesOf "g" spelled)))
+        (kindsOf (flatMap nodesOf (bodiesOf "g" stamped)))),
+    labelFail
+      "and the stamp is kept on the occurrence"
+      (expectEqual [["local"]] (map refsIn (bodiesOf "g" stamped))),
+  ]
+
+-- The names the dictionary applications [e] holds carry, looking through a block.
+dictsIn : Expr -> List String
+dictsIn (EDictAt n _) = [n]
+dictsIn (ELoc _ e | ELam _ e) = dictsIn e
+dictsIn (EApp f x) = dictsIn f ++ dictsIn x
+dictsIn (EBlock stmts) = flatMap stmtDicts stmts
+-- lint-disable-next-line rule-walker-wildcard
+dictsIn _ = []
+
+stmtDicts : DoStmt -> List String
+stmtDicts (DoExpr e | DoLet _ _ _ e _) = dictsIn e
+stmtDicts _ = []
+
+test "a stamped occurrence of a dictionary-renamed local is a dictionary application" =
+  let src = "f y =\n  let g = y\n  g"
+  let spelled = spelledAs (scoped ()) (marking [] [] []) ["f"] src
+  let stamped = stampedAs (scoped ()) (marking [] [] []) ["f"] src
+  expectAll [
+    labelFail
+      "the same renamed local, as for the EVar spelling"
+      (expectEqual
+        (map (/= "g") (flatMap dictsIn (bodiesOf "f" spelled)))
+        (map (/= "g") (flatMap dictsIn (bodiesOf "f" stamped)))),
+    labelFail
+      "one dictionary occurrence, of a name the source does not spell"
+      (expectEqual
+        [True]
+        (map (/= "g") (flatMap dictsIn (bodiesOf "f" stamped)))),
+  ]
 
 test "a name in the dictionary set becomes a dictionary application unless a parameter binds it" =
   let m = scoped ()

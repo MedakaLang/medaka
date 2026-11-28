@@ -365,7 +365,6 @@ splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 stampArm : StampEnv -> Arm -> Arm
 stampBinders : Map String TyConOrigin -> List (String, KindAnn) -> List (String, KindAnn)
 stampClause : StampEnv -> FunClause -> FunClause
-stampClauseWith : Map String NameRef -> (List Pat, Expr) -> (List Pat, Expr)
 stampDecl : StampEnv -> Decl -> Decl
 stampDeclKinds : Map String TyConOrigin -> Decl -> Decl
 stampDeclOrigin : String -> Decl -> Decl

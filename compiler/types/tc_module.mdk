@@ -1,7 +1,7 @@
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
 -- bodies, final checks, the graph-end entry that runs the stamp queue's drain with the sticky
--- type-error cells restored (`checkGraphFinish`; the queue itself is `tc_stamp`), the binding-id
--- stamping of a module's clauses and tail declarations (`stampGroupClauses`, `stampTailDecls`),
+-- type-error cells restored (`checkGraphFinish`; the queue itself is `tc_stamp`), the
+-- scope-invariant check of the stamped bodies (`groupRefFaults`, `tailRefFaults`),
 -- and the registration of imported declarations (the import-overlay rows: `registerImportOverlay`,
 -- `overlay*`, `cached*`, `importOverlayDecls`, `oracleImportDecls*`, `reexported*Decl`,
 -- `useDefinerRows`). The mark pass, including the module's begin and finish rows
@@ -15,7 +15,7 @@
 -- Closure rule: this module may not import `types.typecheck`.
 
 import types.tc_mark.{
-  beginModuleMarking, finishModuleMarking, mapGroupClauses, markGroupClauses,
+  beginModuleMarking, finishModuleMarking, markGroupClauses,
   markRecursiveOccurrences, scopeClassIn
 }
 import support.diag_codes.{DiagCode(..)}
@@ -193,8 +193,8 @@ import types.tc_foreign.{
   ffiStampMode
 }
 import frontend.resolve.{
-  externTyOriginScope, firstExprLoc, stampClauseWith, stampDeclWith,
-  stampTopScope, stampTyOrigins
+  externTyOriginScope, firstExprLoc, stampDeclWith, stampTopScope,
+  stampTyOrigins
 }
 import list.{findMap}
 import types.effect_bindings.{newBindingSummary}
@@ -621,21 +621,15 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- off the PRELUDE's own `DInterface` decls before any body is inferred (the operator
   -- handlers consult them during inference).  See `seedBuiltinClasses`.
   seedBuiltinClasses gctx mid prog
-  -- #837: stamp binding ids on the program the bodies are INFERRED from.  `prog`
-  -- itself stays unstamped for the pre-inference analyses (shadows/key table/…),
-  -- which do not need ids; only the inferred bodies (defs + impl/default/prop/test)
-  -- carry `ERef`, and schemeDefIdsRef feeds registerSchemeObligations the top-level
-  -- members' ids.  Flat: a single walk (top-level frame built over the whole `prog`,
-  -- so a user body referencing a prelude fn gets the prelude fn's id), then split
-  -- back into core/user slices for the two-phase Flat inference.  Module: the
-  -- scope alone is minted here; each binding group is MARKED and then stamped as the
-  -- schedule reaches it (`processSCC`), and the tail bodies after the groups, so
-  -- `progS` is the module's UNMARKED, unstamped tree and `progT` below its inferred
-  -- twin.  The Flat callers marked their whole program before this call.
+  -- #837: the module is stamped once, here, before it is marked: every surviving
+  -- `EVar` that names a local binder or one of the module's own top-level values
+  -- becomes `ERef`, and the one stamped tree is marked, inferred and returned.  The
+  -- mark pass reads an `ERef n _` as it reads `EVar n`.  `schemeDefIdsRef` feeds
+  -- registerSchemeObligations the top-level members' ids.
   let stampRes =
     let (top, ids) = stampTopScope mid prog
     beginModuleMarking mctx mid prog top moduleSeed
-    (prog, ids)
+    (map (stampDeclWith top) prog, ids)
   let progS = fst stampRes
   -- #907: index name→id as an OrdMap (was a List scanned linearly per rendered
   -- scheme in ownContext / per SCC member in registerSchemeObligations → O(decls²)).
@@ -1022,16 +1016,13 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- spelled like a method resolves to the value in a tail body too.  Marking and
   -- inference read this one env.
   let tailEnv = extendTermBindings envGlobal topSchemes
-  -- Module: the marked tree this call returns (the groups' marked clauses written
-  -- back, the tail bodies marked with the module's final dict-name set) and its
-  -- stamped twin, which the tail-body inference below reads.  Flat: `progS` is both.
+  -- The marked tree this call returns (the groups' marked clauses written back, the
+  -- tail bodies marked with the module's final dict-name set); the tail-body
+  -- inference below reads it too.
   let progOut = match mctx.mcCells.markingRef.value
     Some mm => finishModuleMarking mm tailEnv groupedOut progS
     None => progS
-  let progT = match mctx.mcCells.markingRef.value
-    Some mm => stampTailDecls mm.mmTop progOut
-    None => progS
-  reportRefFaults mctx (tailRefFaults mctx.mcCells.markingRef.value progT)
+  reportRefFaults mctx (tailRefFaults mctx.mcCells.markingRef.value progOut)
   -- The module path runs a single inference pass; core is checked as its own
   -- invocation, which isolates the prelude's method bodies from a user binding
   -- that shadows an interface method (List Int vs Int).
@@ -1046,10 +1037,10 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     implDecls
     (fst classEnvHere)
     (snd classEnvHere)
-    progT
-  inferDefaultBodies tailEnv progT
-  inferPropBodies tailEnv progT
-  inferTestBodies tailEnv progT
+    progOut
+  inferDefaultBodies tailEnv progOut
+  inferPropBodies tailEnv progOut
+  inferTestBodies tailEnv progOut
   -- (#3) cross-module dict-threading SNAPSHOT — MODULE ONLY (flat SKIPS: running it would
   -- pollute the cross-module accumulators with a phantom single-file attribution).
 
@@ -1663,20 +1654,14 @@ processSCC outer sigs grouped0 members =
   -- The group's own checks (generalization, defaulting, its signatures'
   -- coverage) are located at its members' clause bodies.
   let env = envAtIfSome (membersSpanLoc grouped0 members) outer
-  -- Marking on the schedule (ARCH §E): a Module-arm group is marked HERE, after
-  -- every group it depends on has generalized, with the dict-name set as it stands;
-  -- inference reads the stamped twin of the marked clauses.  Flat (`None`): the
-  -- caller marked and stamped the whole program, the map is used as given.
+  -- Marking on the schedule (ARCH §E): a group is marked HERE, after every group it
+  -- depends on has generalized, with the dict-name set as it stands.  The clauses
+  -- were stamped with the module, so inference reads the marked clauses.
   let marking = env.teDyn.dcModule.mcCells.markingRef.value
   let grouped = match marking
     Some mm => markGroupClauses mm env members grouped0
     None => grouped0
-  let groupedStamped = match marking
-    Some mm => stampGroupClauses mm members grouped
-    None => grouped
-  reportRefFaults
-    env.teDyn.dcModule
-    (groupRefFaults marking members groupedStamped)
+  reportRefFaults env.teDyn.dcModule (groupRefFaults marking members grouped)
   enterLevel env.teDyn.dcModule ()
   beginEffectSummaryScope env.teDyn.dcModule ()
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
@@ -1687,7 +1672,7 @@ processSCC outer sigs grouped0 members =
     scopeMembers
       env.teDyn.dcModule
       (captureScope env.teDyn.dcModule ())
-      groupedStamped
+      grouped
       placeholders
   let (regs, sigTvMaps) = preunifySigsEx env.teDyn.dcModule scopedMembers
   let savedRigidEffects = env.teDyn.dcModule.mcCells.rigidEffvarsRef.value
@@ -1719,13 +1704,13 @@ processSCC outer sigs grouped0 members =
   -- top-level `g` in a later body (a phantom `Num a =>` on types/numlit_bidir's
   -- signed fn).  Registration/lookup now key by (name, binding-id), so a top-level
   -- `g`'s use keys (g, its-id) and can never match a where-helper `g`'s (g, 0) entry.
-  inferMembers groupEnv sigs groupedStamped scopedMembers
+  inferMembers groupEnv sigs grouped scopedMembers
   each (member => checkRecursiveValue env.teDyn member.smOwned) scopedMembers
   resolvePendingJoins env.teDyn env.teDyn.dcModule.mcCells.currentLevel.value
   let residuals =
     finishEffectSummaryScopeKeeping
       env.teDyn.dcModule
-      (quantifiableAuthorities env2 groupedStamped scopedMembers)
+      (quantifiableAuthorities env2 grouped scopedMembers)
       (fold (acc member => memberEffectRoots member acc) Tip scopedMembers)
       (fold
         (acc member =>
@@ -1735,7 +1720,7 @@ processSCC outer sigs grouped0 members =
   env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
   env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
   checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
-  checkSigsFixedByExpansive env2 groupedStamped scopedMembers sigTvMaps
+  checkSigsFixedByExpansive env2 grouped scopedMembers sigTvMaps
   registerConstraintRegs env.teDyn.dcModule regs
   flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
   exitLevel env.teDyn.dcModule ()
@@ -1802,13 +1787,13 @@ processSCC outer sigs grouped0 members =
     sccSchemes
       env2
       sigs
-      groupedStamped
+      grouped
       (isLetrecGroup members)
       residuals
       0
       scopedMembers
   let scopedSchemes = alignScopedSchemes scopedMembers schemes
-  checkSigsOverExpansive env2 groupedStamped sigTvMaps
+  checkSigsOverExpansive env2 grouped sigTvMaps
   -- #23 two-hop forward: also record constraints FORWARDED from a constrained
   -- callee (living on the call delta, never in addedObls) into schemeObligationsRef,
   -- so a caller of this group re-instantiates them and its own group can ground the
@@ -3314,25 +3299,9 @@ checkGraphFinish mctx =
   mctx.mcGraph.typeErrorsStickyDiags := savedStickyDiags
   holes
 
--- The stamped twin of the group's marked clauses — what inference reads.  Binding
--- ids are minted over the module's declaration heads (`stampTopScope`), so stamping
--- one group at a time yields the ids the module-wide table assigns.
-stampGroupClauses : ModuleMarking ->
-  List String ->
-  OrdMap (List (List Pat, Expr)) ->
-  OrdMap (List (List Pat, Expr))
-stampGroupClauses mm members grouped =
-  mapGroupClauses (stampClauseWith mm.mmTop) members grouped
-
--- The stamped twin of the tail declarations, for their inference; binding groups
--- were stamped as the schedule reached them and are not walked again.
-stampTailDecls : OrdMap NameRef -> List Decl -> List Decl
-stampTailDecls top decls = map (stampTailDecl top) decls
-
 -- The scope invariants of the bodies stamping produced, reported as internal errors.
 -- A binding group's clauses and the tail declarations are checked; a `DFunDef` and a
--- `DLetGroup` in the tail list were stamped with their group and pass through
--- `stampTailDecl` unchanged, so they are not read here.
+-- `DLetGroup` in the tail list are checked with their group, so the tail check skips them.
 groupRefFaults : Option ModuleMarking ->
   List String ->
   OrdMap (List (List Pat, Expr)) ->
@@ -3362,9 +3331,3 @@ reportRefFaults mctx faults =
     (f =>
       pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f))
     faults
-
-stampTailDecl : OrdMap NameRef -> Decl -> Decl
-stampTailDecl _ (d@(DFunDef _ _ _ _ _ _)) = d
-stampTailDecl _ (d@(DLetGroup _ _)) = d
-stampTailDecl top (DAttrib attrs d) = DAttrib attrs (stampTailDecl top d)
-stampTailDecl top d = stampDeclWith top d

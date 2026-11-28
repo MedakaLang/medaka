@@ -11,6 +11,7 @@ countersProblem : PreludeElab -> Option (String, String)
 coveredText : PreludeElab -> String
 decodeBody : InterfaceKey -> Counters -> String -> Result InterfaceFault (InterfaceKey, PreludeElab)
 decodeCovered : InterfaceKey -> String -> Result InterfaceFault (InterfaceKey, PreludeElab)
+eachBinderSite : (BinderId -> Unit) -> List Decl -> Unit
 elabKeyOf : InterfaceKey -> InterfaceKey
 encodeElabFile : InterfaceKey -> PreludeElab -> String
 evidenceHighWater : List EvEntry -> Int
@@ -57,5 +58,17 @@ renderElabFault : InterfaceFault -> String
 rowsProblem : Array Bool -> Int -> List EvEntry -> Option String
 seedPreludeElab : (Int, Int) -> PreludeElab -> Unit
 sexpBinder : BinderRow -> SExp
+siteArm : (BinderId -> Unit) -> Arm -> Unit
+siteAssign : (BinderId -> Unit) -> FieldAssign -> Unit
+siteBind : (BinderId -> Unit) -> LetBind -> Unit
+siteClause : (BinderId -> Unit) -> FunClause -> Unit
+siteDecl : (BinderId -> Unit) -> Decl -> Unit
+siteExpr : (BinderId -> Unit) -> Expr -> Unit
+siteExprs : (BinderId -> Unit) -> List Expr -> Unit
+siteGuard : (BinderId -> Unit) -> Guard -> Unit
+siteGuardArm : (BinderId -> Unit) -> GuardArm -> Unit
+siteIfaceMethod : (BinderId -> Unit) -> IfaceMethod -> Unit
+sitePats : (BinderId -> Unit) -> List Pat -> Unit
+siteStmt : (BinderId -> Unit) -> DoStmt -> Unit
 treeSitesProblem : PreludeElab -> Option (String, String)
 withShippedRows : Option PreludeElab -> List EvEntry -> Map Int BinderRow -> (List EvEntry, Map Int BinderRow)

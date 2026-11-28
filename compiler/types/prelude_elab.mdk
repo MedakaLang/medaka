@@ -35,7 +35,8 @@ import frontend.ast.{
   Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..), EvTable,
   Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
   NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
-  MethodDefault(..), Pat(..), PropParam(..), RecPatField(..), Section(..)
+  MethodDefault(..), Pat(..), PropParam(..), RecPatField(..), Section(..),
+  patBinders
 }
 import frontend.ast_codec.{
   declsSExp, evEntriesSExp, readBinderId, readBool, readDecls, readEvEntries,
@@ -555,6 +556,132 @@ relocInterp : (BinderId -> BinderId) -> InterpPart -> InterpPart
 relocInterp o (InterpExpr e) = InterpExpr (relocExpr o e)
 relocInterp _ (p@(InterpStr _)) = p
 
+-- [visit] on the binder id of every binder SITE of [decls]: a parameter, `let`,
+-- `where`, match-arm, guard-bind or do-bind pattern variable, a let-bound
+-- function's, a top-level function's and a property parameter's.  An occurrence
+-- (`ERef n (Local b)`) is no site, and an or-pattern is one site per name: its
+-- later alternatives share the first one's ids (`patBinders`).  Binders sit only
+-- in the declaration kinds named here; `relocDecl` names every kind, so a new
+-- kind that carries one is placed there first.
+eachBinderSite : (BinderId -> Unit) -> List Decl -> Unit
+eachBinderSite visit decls = each (siteDecl visit) decls
+
+siteDecl : (BinderId -> Unit) -> Decl -> Unit
+siteDecl visit (DFunDef _ _ ps e _ bid) =
+  visit bid
+  sitePats visit ps
+  siteExpr visit e
+siteDecl visit (DLetGroup _ binds) = each (siteBind visit) binds
+siteDecl visit (DInterface { methods, ... }) =
+  each (siteIfaceMethod visit) methods
+siteDecl visit (DImpl { methods, ... }) =
+  each
+    (m => match m
+      ImplMethod _ ps e =>
+        sitePats visit ps
+        siteExpr visit e)
+    methods
+siteDecl visit (DProp _ _ params body) =
+  each
+    (param => match param
+      PropParam _ _ b _ => visit b)
+    params
+  siteExpr visit body
+siteDecl visit (DTest _ _ body) = siteExpr visit body
+siteDecl visit (DAttrib _ d) = siteDecl visit d
+siteDecl _ _ = ()
+
+siteIfaceMethod : (BinderId -> Unit) -> IfaceMethod -> Unit
+siteIfaceMethod visit (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
+  each (siteClause visit) clauses
+siteIfaceMethod _ _ = ()
+
+siteBind : (BinderId -> Unit) -> LetBind -> Unit
+siteBind visit (LetBind _ clauses _ bid) =
+  visit bid
+  each (siteClause visit) clauses
+
+siteClause : (BinderId -> Unit) -> FunClause -> Unit
+siteClause visit (FunClause ps b) =
+  sitePats visit ps
+  siteExpr visit b
+
+sitePats : (BinderId -> Unit) -> List Pat -> Unit
+sitePats visit ps = each (p => each (nb => visit (snd nb)) (patBinders p)) ps
+
+siteExpr : (BinderId -> Unit) -> Expr -> Unit
+siteExpr visit (ELam ps b) =
+  sitePats visit ps
+  siteExpr visit b
+siteExpr visit (ELet _ _ p e1 e2) =
+  sitePats visit [p]
+  siteExpr visit e1
+  siteExpr visit e2
+siteExpr visit (ELetGroup bs e2) =
+  each (siteBind visit) bs
+  siteExpr visit e2
+siteExpr visit (EMatch e0 arms) =
+  siteExpr visit e0
+  each (siteArm visit) arms
+siteExpr visit (EGuards arms) = each (siteGuardArm visit) arms
+siteExpr visit (EBlock stmts | EDo _ stmts) = each (siteStmt visit) stmts
+siteExpr visit (ELoc _ x | EDoOrigin _ x | EAnnot x _ | EHeadAnnot x _) =
+  siteExpr visit x
+siteExpr visit (EApp a b | EIndex a b | EInfix _ a b | EBinOp _ a b _) =
+  siteExprs visit [a, b]
+siteExpr visit (EIf c t el) = siteExprs visit [c, t, el]
+siteExpr visit (EUnOp _ a _ | EFieldAccess a _ _ | EAsPat _ a) =
+  siteExpr visit a
+siteExpr visit (ERecordCreate _ fs) = each (siteAssign visit) fs
+siteExpr visit (ERecordUpdate x fs _ | EVariantUpdate _ x fs) =
+  siteExpr visit x
+  each (siteAssign visit) fs
+siteExpr visit (EArrayLit es | EListLit es | ETuple es | ESetLit _ es | EOrPat es) =
+  siteExprs visit es
+siteExpr visit (ERangeList lo hi _ | ERangeArray lo hi _) =
+  siteExprs visit [lo, hi]
+siteExpr visit (ESlice x lo hi _) = siteExprs visit [x, lo, hi]
+siteExpr visit (EStringInterp parts) =
+  each
+    (part => match part
+      InterpExpr e => siteExpr visit e
+      InterpStr _ => ())
+    parts
+siteExpr visit (ESection (SecRight _ x | SecLeft x _)) = siteExpr visit x
+siteExpr visit (EMapLit _ kvs) = each ((k, v) => siteExprs visit [k, v]) kvs
+siteExpr _ (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+  ()
+
+siteExprs : (BinderId -> Unit) -> List Expr -> Unit
+siteExprs visit es = each (siteExpr visit) es
+
+siteArm : (BinderId -> Unit) -> Arm -> Unit
+siteArm visit (Arm p gs b) =
+  sitePats visit [p]
+  each (siteGuard visit) gs
+  siteExpr visit b
+
+siteGuard : (BinderId -> Unit) -> Guard -> Unit
+siteGuard visit (GBool e) = siteExpr visit e
+siteGuard visit (GBind p e) =
+  sitePats visit [p]
+  siteExpr visit e
+
+siteGuardArm : (BinderId -> Unit) -> GuardArm -> Unit
+siteGuardArm visit (GuardArm gs b) =
+  each (siteGuard visit) gs
+  siteExpr visit b
+
+siteStmt : (BinderId -> Unit) -> DoStmt -> Unit
+siteStmt visit (DoExpr e | DoAssign _ e | DoFieldAssign _ _ e) =
+  siteExpr visit e
+siteStmt visit (DoBind p e | DoLet _ _ p e _) =
+  sitePats visit [p]
+  siteExpr visit e
+
+siteAssign : (BinderId -> Unit) -> FieldAssign -> Unit
+siteAssign visit (FieldAssign _ v) = siteExpr visit v
+
 -- The ordinals a tree minted: the first of them and how many there are.
 public export data BinderRun = BinderRun {
   brFirst : Int,
@@ -562,8 +689,7 @@ public export data BinderRun = BinderRun {
 } deriving (Eq, Debug)
 
 -- The run [decls] minted (`BinderRun 0 0` for none), or `None` when the minted
--- ordinals are not one contiguous run.  The walk that relocates is the census:
--- [note] hands every id back unchanged.
+-- ordinals of its binder sites are not one contiguous run.
 export
 binderSpan : List Decl -> Option BinderRun
 binderSpan decls =
@@ -576,9 +702,8 @@ binderSpan decls =
         if lo.value < 0 || i < lo.value then lo := i
         if i > hi.value then hi := i
         count := count.value + 1
-        bid
-      _ => bid
-  let _ = mapBinders note decls
+      _ => ()
+  eachBinderSite note decls
   if count.value == 0 then
     Some BinderRun { brFirst = 0, brCount = 0 }
   else if hi.value - lo.value + 1 == count.value then
@@ -591,9 +716,9 @@ binderSpan decls =
 maxBinderRun : Int
 maxBinderRun = 4194304
 
--- Whether the minted binder ordinals of [decls] are exactly [run]'s ordinals,
--- each once: in range, no repeat, and so no gap.  `binderSpan` sees only the
--- run's ends and its size, which a changed or duplicated id leaves alone.
+-- Whether the minted binder ordinals of [decls]' binder sites are exactly [run]'s
+-- ordinals, each once: in range, no repeat, and so no gap.  `binderSpan` sees only
+-- the run's ends and its size, which a changed or duplicated id leaves alone.
 export
 binderRunIs : BinderRun -> List Decl -> Bool
 binderRunIs run decls
@@ -613,9 +738,8 @@ binderRunIs run decls
           else
             arraySetUnsafe j True seen
           taken := taken.value + 1
-          bid
-        _ => bid
-    let _ = mapBinders note decls
+        _ => ()
+    eachBinderSite note decls
     ok.value && taken.value == count
 
 -- [decls] with every minted binder ordinal moved by [offset].

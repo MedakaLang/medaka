@@ -374,7 +374,8 @@ boundOfList : List String -> OrdMap String
 boundOfList ns = boundInsert ns omEmpty
 
 -- the core scope-threaded rewrite.  `bound` is the set of names in scope as
--- locals at this node.  At an EVar: the rp arm is scope-blind (unchanged); the
+-- locals at this node.  An `ERef n _` (the module is stamped before it is marked) is
+-- marked as `EVar n` is.  At that occurrence: the rp arm is scope-blind (unchanged); the
 -- arg-position (`an`) and constrained-fn (`dn`) arms fire only when the name is
 -- NOT shadowed by a local.  Binders
 -- (ELam/ELet/ELetGroup/EMatch arms/EBlock/EDo + the where/do/guard
@@ -383,15 +384,15 @@ boundOfList ns = boundInsert ns omEmpty
 rewriteArgScoped : ModuleCtx -> ArgRw -> OrdMap String -> Expr -> Expr
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (EVar n)
+rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (e@(EVar n | ERef n _))
   | omHasKey n bound = match omLookup n bound
-    Some "" => EVar n
+    Some "" => e
     Some renamed => EDictAt renamed (freshEvId mctx ())
-    None => EVar n
+    None => e
   | omHasKey n rp || omHasKey n an = EMethodAt n (mintMethodCell mctx)
   | omHasKey n dn = mintDictAt mctx onDict n
   | granted n = mintGrantOnly mctx n
-  | otherwise = EVar n
+  | otherwise = e
 -- A grant-only use of a member its group has just promoted becomes that member's
 -- dictionary application, under the same id.
 rewriteArgScoped mctx (ArgRw _ dn _ onDict _) _ (EDictAt n ev)
@@ -400,9 +401,6 @@ rewriteArgScoped mctx (ArgRw _ dn _ onDict _) _ (EDictAt n ev)
     onDict n ev
     EDictAt n ev
   | otherwise = EDictAt n ev
--- No `ERef` arm: every marker runs BEFORE resolve's binding-id stamp (the Flat
--- arm's whole-program pre-pass, and the schedule's per-group `markGroupClauses` →
--- `stampGroupClauses`), so a stamped occurrence never reaches this rewrite.
 -- binders
 rewriteArgScoped mctx rw bound (ELam ps body) =
   ELam ps (rewriteArgScoped mctx rw (boundInsert (patVarsListTc ps) bound) body)
@@ -521,7 +519,7 @@ rewriteArgScoped mctx _ _ (ENumLit n ev lx) =
 rewriteArgScoped mctx _ _ (EWideLit hi lo ev lx) =
   EWideLit hi lo (mintedOr (mintOpSite mctx) ev) lx
 -- leaves (ELit / EMethodRef / EDictApp / EVarAt / EMethodAt / EDictAt / SecBare)
-rewriteArgScoped _mctx _ _ (e@(ESection _ | ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _)) =
+rewriteArgScoped _mctx _ _ (e@(ESection _ | ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _)) =
   e
 
 rewriteArgField : ModuleCtx ->
