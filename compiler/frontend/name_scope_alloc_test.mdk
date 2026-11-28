@@ -1,18 +1,22 @@
 import frontend.name_scope.{
   NameBinding(..), NameRung(..), NameScope, bareBinding, nameScopeOf
 }
-import frontend.ast.{Ident(..), Ns(..)}
+import frontend.ast.{Ident, Ns(..), TyConOrigin(..), mkIdent}
 import frontend.visibility.{ValueDecl(..), coreExports}
 import test.{expectAll, expectAtMost, expectEqual}
 
-lookupMany : NameScope -> Int -> Int -> Int
-lookupMany _ 0 found = found
-lookupMany scope n found =
-  let name = if isEven n then "value127" else "absent"
-  let hit = match bareBinding scope name
-    Some (Bound RungPrelude (Ident NsValue _ "value127")) => 1
-    _ => 0
-  lookupMany scope (n - 1) (found + hit)
+-- The hits among [n] lookups, a hit being the prelude declaration [want]
+-- answering `value127`.
+lookupMany : NameScope -> Ident -> Int -> Int
+lookupMany scope want n0 = go n0 0
+  where
+    go 0 found = found
+    go n found =
+      let name = if isEven n then "value127" else "absent"
+      let hit = match bareBinding scope name
+        Some (Bound RungPrelude i) if i == want => 1
+        _ => 0
+      go (n - 1) (found + hit)
 
 test "repeated prelude hits and misses stay within the lookup allocation budget" =
   let surface = coreExports []
@@ -23,7 +27,11 @@ test "repeated prelude hits and misses stay within the lookup allocation budget"
         (name, ValueDecl { vdModule = "core", vdName = name, vdNs = NsValue }))
       [0..=127]
   let scope = nameScopeOf "main" [] [] { surface | expValueOrigins = origins }
+  let want =
+    optionOrPanic
+      "empty module key"
+      (mkIdent NsValue (OriginModule "core") "value127")
   let before = allocBytes ()
-  let found = lookupMany scope 4096 0
+  let found = lookupMany scope want 4096
   let allocated = allocBytes () - before
   expectAll [expectEqual 2048 found, expectAtMost 2097152.0 allocated]

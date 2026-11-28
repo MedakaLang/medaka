@@ -30,6 +30,7 @@ import frontend.ast.{
   Decl(..),
   ExternDecl(..),
   Ns(..),
+  qualifiedLocal,
 }
 import list.{head, last}
 import support.ordmap.{
@@ -56,6 +57,7 @@ import support.util.{
   isNonEmptyL,
   lenKey,
   selfBinding,
+  splitOnChar,
 }
 
 export
@@ -505,6 +507,81 @@ expandMemberNames exp (m@(UseMember name True loc _))
   | otherwise = match typeCtorsOf name exp
     Some ctors => (name, useMemberLocal m, loc) :: map (c => (c, c, loc)) ctors
     None => [(name, useMemberLocal m, loc)]
+
+-- ── what an import binds ───────────────────────────────────────────────────
+-- Resolve's import fold and the module's scope (`frontend.name_scope`) both
+-- read these, so a name the scope finds ambiguous is a name resolve bound.
+
+-- The name a single dotted import `import m.n` binds; a path of one component
+-- names a module and binds no name.
+export
+singleImportName : List String -> Option String
+singleImportName ns = if listLen ns > 1 then last ns else None
+
+-- Every local spelling one import binds, in every namespace but the effect
+-- labels, which every import of a module installs whatever its form: a member
+-- list its locals, a dotted name its last component, a wildcard every exported
+-- name, and `import m as A` every exported name as `A.name` and nothing bare.
+-- A consumer narrows them to one export namespace with `filterNsInSetFor`.
+export
+pathBoundNames : UsePath -> ModuleExports -> List String
+pathBoundNames (UseName ns) _ = match singleImportName ns
+  Some n => [n]
+  None => []
+pathBoundNames (UseGroup _ members) exp =
+  map ((_, local, _) => local) (flatMap (expandMemberNames exp) members)
+pathBoundNames (UseWild _) exp = wildBoundNames exp
+pathBoundNames (UseAlias _ a) exp = map (qualifiedLocal a) (wildBoundNames exp)
+
+-- What a wildcard or an alias binds.  The form never decides what a name
+-- means, so it is every namespace a member list can name: each
+-- exported value, type and interface, and each exported constructor but a
+-- `newtype`'s.  A `newtype`'s constructor never leaves its module, and a
+-- wildcard names no member to refuse it at, so it is left out silently, as an
+-- abstract type's constructors are by never being exported.
+wildBoundNames : ModuleExports -> List String
+wildBoundNames exp =
+  exp.expValues
+    ++ exp.expTypes
+    ++ exp.expInterfaces
+    ++ filterList
+      (c => not (contains c (map fst exp.expNewtypeCtors)))
+      exp.expCtors
+
+-- The spelling the aliased module knows a name by: `A.Leaf` is `Leaf` under
+-- `import m as A`, and every other form binds a name under its own spelling.
+-- A prefix that is not this path's alias is left alone, so a neighbouring
+-- import's alias never shortens a name this path binds.
+export
+useBaseName : UsePath -> String -> String
+useBaseName (UseAlias _ a) n = match splitOnChar '.' n
+  [p, base] if p == a => base
+  _ => n
+useBaseName _ n = n
+
+-- The [names] one import binds whose unaliased spelling is a member of
+-- [domain], one export namespace's set, each kept under its local spelling.
+-- An `export import m.*` chain grows both with depth, so membership is a set
+-- lookup.
+export
+filterNsInSetFor : UsePath -> OrdMap Unit -> List String -> List String
+filterNsInSetFor path domain names =
+  filterList (n => omHasKey (useBaseName path n) domain) names
+
+-- Each name's distinct declaring modules, in first-row order, from (name,
+-- declaring module) rows.
+export
+originsByName : List (String, String) -> OrdMap (List String)
+originsByName rows = fold (m (n, d) => addProvenance m n d) omEmpty rows
+
+-- An `export import m.*` chain grows a module's rows with its depth, so the
+-- rows are folded into a map keyed by name: a list rescanned per name is cubic
+-- over the chain.
+addProvenance : OrdMap (List String) -> String -> String -> OrdMap (List String)
+addProvenance prov n mid = match omLookup n prov
+  None => omInsert n [mid] prov
+  Some mids =>
+    if contains mid mids then prov else omInsert n (mids ++ [mid]) prov
 
 -- A value declaration as an export surface carries it: the declaring module,
 -- the name it is declared under there, and whether it is a plain value

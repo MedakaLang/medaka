@@ -1,3 +1,4 @@
+addProvenance : Map String (List String) -> String -> String -> Map String (List String)
 aliasImportSites : List Decl -> List AliasSite
 bindsNonCtorExport : ModuleExports -> String -> Bool
 buildExportsWith : ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
@@ -33,6 +34,7 @@ exportedValueNames : List Decl -> List String
 exportsIn : ExpNs a -> ModuleExports -> List a
 fieldOwnersOf : List Decl -> List (String, String)
 filterInSet : Map String Unit -> List String -> List String
+filterNsInSetFor : UsePath -> Map String Unit -> List String -> List String
 findExports : String -> Map String ModuleExports -> Option ModuleExports
 fullExportsOf : ModuleExports -> Map String ModuleExports -> String -> List Decl -> ModuleExports
 ifaceMethodNm : IfaceMethod -> String
@@ -66,10 +68,12 @@ nsTypeOrigins : ExpNs (String, String)
 nsTypes : ExpNs String
 nsValueOrigins : ExpNs (String, ValueDecl)
 nsValues : ExpNs String
+originsByName : List (String, String) -> Map String (List String)
 overPubUse : ModuleExports -> Map String ModuleExports -> (UsePath -> ModuleExports -> List a) -> UsePath -> List a
 ownSettled : List (String, ValueDecl) -> List (String, ValueDecl) -> List (String, ValueDecl)
 ownValueRow : String -> Ns -> String -> (String, ValueDecl)
 ownersForTypes : Map String Unit -> List (String, String) -> List (String, String)
+pathBoundNames : UsePath -> ModuleExports -> List String
 plainUsePaths : List Decl -> List UsePath
 preludeValueNames : List Decl -> List String
 privilegedCarry : ModuleExports -> ModuleExports -> UsePath -> List String
@@ -81,11 +85,13 @@ reexportBindings : UsePath -> ModuleExports -> List (String, String)
 reexportOrigins : UsePath -> ModuleExports -> List String
 ruleOf : ExportView -> ExpNs a -> Decl -> List a
 scanDecls : (Decl -> List a) -> List Decl -> List a
+singleImportName : List String -> Option String
 subjectOf : List SiblingPair -> String -> Option String
 typeCtorsAllOf : List Decl -> List (String, List String)
 typeCtorsOf : String -> ModuleExports -> Option (List String)
 typeOfCtor : String -> ModuleExports -> Option String
 unrenamedPath : UsePath -> UsePath
+useBaseName : UsePath -> String -> String
 useMemberName : UseMember -> String
 useModId : UsePath -> String
 useModuleIds : List Decl -> List String
@@ -95,6 +101,7 @@ valueRowKey : (String, ValueDecl) -> String
 variantFieldOwners : Variant -> List (String, String)
 viewFor : List SiblingPair -> String -> String -> ExportView
 viewOf : Option String -> String -> ExportView
+wildBoundNames : ModuleExports -> List String
 withSubjectView : ModuleExports -> Map String ModuleExports -> Option (String, List Decl) -> Map String ModuleExports
 withoutShadowedWild : Map String Unit -> (a -> String) -> (Decl -> List a) -> List Decl -> List a
 writtenImportsOf : List Decl -> List Decl

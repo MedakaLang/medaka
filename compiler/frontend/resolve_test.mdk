@@ -1332,7 +1332,9 @@ graphSexps mods =
     |> map resErrorSexp
 
 -- One spelling of each of the four scope-answered namespaces beside values,
--- declared differently by `a` and by `b`.
+-- declared differently by `a` and by `b`: the modules `name_scope_test.mdk`'s
+-- `spacesA` and `spacesB` declare, kept equal by hand because a test module
+-- imported by another loses its sibling view, so neither can import the other.
 spaceModules : List (String, String)
 spaceModules = [
   (
@@ -1353,8 +1355,8 @@ export effect E
   ),
 ]
 
--- Expected verdicts are the namespace census's rule table (S-stepb-census M2):
--- an explicit and a wildcard import are one rung, a bare import installs
+-- Expected verdicts are the namespace ladder (`name_scope.importRung`): an
+-- explicit and a wildcard import are one rung, a bare import installs
 -- labels, an own declaration answers silently, a label is reported by its
 -- declaring module.
 test "a constructor, type, interface or label occurrence is decided by its namespace's ladder" =
@@ -1367,51 +1369,95 @@ test "a constructor, type, interface or label occurrence is decided by its names
           "(AmbiguousType \"T\" \"a\" \"b\")",
           "(AmbiguousConstructor \"Node\" \"a\" \"b\")",
         ]
-        (main "import a.{T(..)}\nimport b.*\n\nf : T -> Int\nf (Node n) = n\n"),
+        (main """import a.{T(..)}
+import b.*
+
+f : T -> Int
+f (Node n) = n
+"""),
     ),
     (
       "type, explicit beside wildcard",
       expectEqual
         ["(AmbiguousType \"T\" \"a\" \"b\")"]
-        (main "import a.{T}\nimport b.*\n\ng : T -> Int\ng _ = 0\n"),
+        (main """import a.{T}
+import b.*
+
+g : T -> Int
+g _ = 0
+"""),
     ),
     (
       "interface, explicit beside wildcard",
       expectEqual
         ["(AmbiguousInterface \"I\" \"a\" \"b\")"]
-        (main "import a.{I}\nimport b.*\n\nh : I x => x -> Int\nh _ = 0\n"),
+        (main """import a.{I}
+import b.*
+
+h : I x => x -> Int
+h _ = 0
+"""),
     ),
     (
       "label, explicit beside wildcard",
       expectEqual
         ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
-        (main "import a.{E}\nimport b.*\n\nk : Int -> <E> Int\nk x = x\n"),
+        (main """import a.{E}
+import b.*
+
+k : Int -> <E> Int
+k x = x
+"""),
     ),
     (
       "label, two bare imports",
       expectEqual
         ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
-        (main "import a\nimport b\n\nk : Int -> <E> Int\nk x = x\n"),
+        (main """import a
+import b
+
+k : Int -> <E> Int
+k x = x
+"""),
     ),
     (
       "own constructor and type over both imports",
       expectEqual
         []
         (main
-          "import a.{T(..)}\nimport b.*\n\ndata T = Node Int\n\nf : T -> Int\nf (Node n) = n\n"),
+          """import a.{T(..)}
+import b.*
+
+data T = Node Int
+
+f : T -> Int
+f (Node n) = n
+"""),
     ),
     (
       "own label over both imports",
       expectEqual
         []
         (main
-          "import a.{E}\nimport b.*\n\neffect E\n\nk : Int -> <E> Int\nk x = x\n"),
+          """import a.{E}
+import b.*
+
+effect E
+
+k : Int -> <E> Int
+k x = x
+"""),
     ),
     (
       "a label declared twice by the module",
       expectEqual
         []
-        (main "effect E\neffect E\n\nk : Int -> <E> Int\nk x = x\n"),
+        (main """effect E
+effect E
+
+k : Int -> <E> Int
+k x = x
+"""),
     ),
     (
       "a label through a hub is reported by its declaring module",
@@ -1423,7 +1469,12 @@ test "a constructor, type, interface or label occurrence is decided by its names
               ("hub", "export import a.*\n"),
               (
                 "main",
-                "import hub.*\nimport b.*\n\nk : Int -> <E> Int\nk x = x\n",
+                """import hub.*
+import b.*
+
+k : Int -> <E> Int
+k x = x
+""",
               ),
             ])),
     ),

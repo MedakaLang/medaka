@@ -1,5 +1,5 @@
 # META
-source_lines=6674
+source_lines=6594
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -167,6 +167,11 @@ import frontend.visibility.{
   ExportView(..),
   directUnder,
   carriedPaths,
+  pathBoundNames,
+  singleImportName,
+  useBaseName,
+  filterNsInSetFor,
+  originsByName,
 }
 import frontend.name_scope.{
   ImportedSurface(..),
@@ -841,7 +846,7 @@ ambiguousCtorErrors env n loc = match aliasShadowedCtorMod env n
 --
 -- TYPE FIRST because it is the more specific reading of a head that IS a type name;
 -- the constructor peer is the fallback that reaches the constructor-only spelling
--- the type namespace is structurally unable to see (#1253).
+-- the type namespace is structurally unable to see.
 ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
 ambiguousHeadErrors env n loc = match ambiguousTypeErrors env n loc
   [] => ambiguousCtorErrors env n loc
@@ -1292,9 +1297,9 @@ ambigMods env n = match env.bareScope
 
 -- The modules that brought the two or more declarations the imports bind [n]
 -- to in [ns], a constructor, type, interface or effect-label namespace, when
--- they bind it ambiguously (#674, #1110).  Each namespace is answered apart, so
--- an interface and a type of one spelling, which one file may declare, never
--- contest each other (`test/references_fixtures/iface_ty_collide`, #1044).
+-- they bind it ambiguously.  Each namespace is answered apart, so an interface
+-- and a type of one spelling, which one file may declare, never contest each
+-- other (`test/references_fixtures/iface_ty_collide`).
 importAmbiguity : Env -> Ns -> String -> Option (List String)
 importAmbiguity env ns n = do
   s <- env.bareScope
@@ -1304,7 +1309,7 @@ importAmbiguity env ns n = do
 
 -- The modules a constructor occurrence [n] is contested between: the imports
 -- that bind it ambiguously, else the post-strip collision its spelling strips
--- onto (#1287).
+-- onto, a table apart from the scope until it keys on `Ident` (#1319).
 ctorAmbiguity : Env -> String -> Option (List String)
 ctorAmbiguity env n = match importAmbiguity env NsCtor n
   Some mods => Some mods
@@ -2155,9 +2160,10 @@ checkClauseBody env pats body =
 --
 -- No `contains iface env.interfaces` guard is needed to keep this from
 -- double-reporting alongside `UnknownInterface`: the scope's interface namespace and
--- `env.interfaces`' `iaIfaces` are filtered from the SAME `expInterfaces` over the
--- same names an import binds, so an ambiguous interface is necessarily in scope
--- and the two verdicts are mutually exclusive by construction.
+-- `env.interfaces`' `iaIfaces` both narrow one import's `pathBoundNames` to its
+-- module's exported interfaces through `filterNsInSetFor` (`frontend/visibility.mdk`
+-- holds the one definition of each), so an ambiguous interface is necessarily in
+-- scope and the two verdicts are mutually exclusive.
 --
 -- An ambiguous head names no single interface, so its methods are not checked
 -- for membership: `ifaceMethodsOf` would answer for whichever same-named
@@ -3466,29 +3472,7 @@ singleFileImportErrors (_ :: rest) = singleFileImportErrors rest
 -- interface, threaded into the next module's `known` set by the driver.
 -- ══════════════════════════════════════════════════════════════════════════
 
--- ── alias-aware namespace narrowing (#1287) ────────────────────────────────
--- `import m as A` binds every name m exports as `A.name` (`importedNamesMM`), so
--- a consumer narrowing those names to ONE export namespace cannot test them
--- against m's BARE export list directly — a dotted name matches nothing there.
--- This tests the UNALIASED base and keeps the dotted spelling, which is the
--- name every later scope, diagnostic and ambiguity set has to agree on.  Under
--- every other import form the base IS the name, so it is exactly `filterInSet`
--- there.
-filterNsInSetFor : UsePath -> OrdMap Unit -> List String -> List String
-filterNsInSetFor path domain names =
-  filterList (n => omHasKey (useBaseName path n) domain) names
-
--- The spelling the ALIASED MODULE knows a name by: `A.Leaf` → `Leaf` under
--- `import m as A`, the name itself under every other form.  A prefix that is not
--- THIS path's alias is left alone, so a neighbouring import's alias can never
--- shorten a name this path binds.
-useBaseName : UsePath -> String -> String
-useBaseName (UseAlias _ a) n = match splitOnChar '.' n
-  [p, base] if p == a => base
-  _ => n
-useBaseName _ n = n
-
--- The inverse: the spelling THIS FILE knows an exported name by.
+-- The spelling THIS FILE knows an exported name by, `useBaseName`'s inverse.
 useLocalName : UsePath -> String -> String
 useLocalName (UseAlias _ a) n = qualifiedLocal a n
 useLocalName _ n = n
@@ -3509,68 +3493,28 @@ usePathLocsOf ((DUse _ path loc) :: rest) = (path, loc) :: usePathLocsOf rest
 usePathLocsOf (_ :: rest) = usePathLocsOf rest
 
 -- ── imported_names + expand_member ─────────────────────────────────────────
--- Names a use-path brings into scope, plus the privacy / abstract-ctor errors.
+-- Names a use-path brings into scope (`pathBoundNames`), plus the privacy and
+-- abstract-constructor errors.  The namespaces of an alias-qualified name are
+-- told apart downstream by its spelling, which the grammar separates: a
+-- qualified value is a field access, whose field is lowercase; a qualified
+-- type, constructor or interface is `Upper.Upper`.  Every consumer that narrows
+-- the names to one export namespace (`realImport`'s `ia*` fields,
+-- `importNamesIn`) does it through `filterNsInSetFor`, so an alias-qualified
+-- name takes part in the use-time ambiguity checks under the spelling the
+-- author wrote.
 importedNamesMM : UsePath -> ModuleExports -> (List String, List ResError)
-importedNamesMM (UseName ns) exp =
-  if listLen ns > 1 then
-    let nm = lastOf ns
-    ([nm], pubErr exp nm)
-  else
-    ([], [])
-importedNamesMM (UseGroup _ members) exp =
-  let expanded = flatMap (expandMemberNames exp) members
-  let names = map localOfExpanded expanded
-  let expandErrs = flatMap (expandMemberErrs exp) members
-  (names, expandErrs ++ flatMap (pubErrExpanded exp) expanded)
--- `.*` binds every namespace the selective member list can name, so the import
--- FORM never decides what a name means (#1251).  `expInterfaces` is load-bearing
--- in all four interface occurrence positions — a `=>` predicate, an `impl` head,
--- an impl `requires` and a superinterface — and also carries the interface's
--- METHOD list, since `importedIfaceMethods` scopes each path's methods by the
--- interface names THAT PATH binds.  Effect labels are absent because they are not
--- gated on this list at all: `importedEffects` installs every label a module
--- exports on ANY import of it.
---
--- #1311: `.*` silently excludes a private newtype's ctor from `expCtors` —
--- same silent treatment a VisAbstract data type's ctors already get here (they
--- are simply never IN `expCtors` to begin with).  No diagnostic on a wildcard
--- import: the user never named the ctor, so there is no import member to
--- locate a refusal on — same reasoning `.*` already applies to abstract data.
-importedNamesMM (UseWild _) exp = (
-  exp.expValues
-    ++ exp.expTypes
-    ++ exp.expInterfaces
-    ++ filterList
-      (c => not (contains c (map fst exp.expNewtypeCtors)))
-      exp.expCtors,
-  [],
-)
--- `import m as A` binds every name m exports — values, types, constructors and
--- interfaces — as `A.name`, and nothing unqualified (#2412, #1287).  The
--- namespaces are told apart downstream by the spelling of the right-hand side,
--- which the grammar separates: a qualified value is a field access, whose field
--- is lowercase; a qualified type, constructor or interface is `Upper.Upper`.
---
--- A newtype's ctor is excluded, exactly as the `UseWild` arm above excludes
--- it: `expNewtypeCtors` is module-private by construction (#1311), and an alias
--- is a spelling, never a widening of what m exports.
---
--- Every namespace-narrowing consumer (`realImport`'s five `ia*` fields,
--- `importNamesIn`) narrows `names` through `filterNsInSetFor`,
--- which compares each name's unaliased base against the bare export list and
--- keeps the dotted spelling.  So an alias-qualified name does participate in the
--- use-time ambiguity machinery, under the name the author wrote.
-importedNamesMM (UseAlias _ a) exp = (
-  map
-    (qualifiedLocal a)
-    (exp.expValues
-      ++ exp.expTypes
-      ++ exp.expInterfaces
-      ++ filterList
-        (c => not (contains c (map fst exp.expNewtypeCtors)))
-        exp.expCtors),
-  [],
-)
+importedNamesMM path exp = (pathBoundNames path exp, importNameErrors path exp)
+
+-- A wildcard or an alias names no member, so only a dotted name and a member
+-- list can name a private or withheld export.
+importNameErrors : UsePath -> ModuleExports -> List ResError
+importNameErrors (UseName ns) exp = match singleImportName ns
+  Some n => pubErr exp n
+  None => []
+importNameErrors (UseGroup _ members) exp =
+  flatMap (expandMemberErrs exp) members
+    ++ flatMap (pubErrExpanded exp) (flatMap (expandMemberNames exp) members)
+importNameErrors _ _ = []
 
 pubErr : ModuleExports -> String -> List ResError
 pubErr exp n =
@@ -3588,9 +3532,6 @@ pubErrLoc exp (n, loc) =
     []
   else
     [PrivateNameAccess n exp.modId (Some loc) (suggestExportName exp n)]
-
-localOfExpanded : (String, String, Loc) -> String
-localOfExpanded (_, local, _) = local
 
 -- privacy is checked against the ORIGIN name, with the member's own Loc.
 pubErrExpanded : ModuleExports -> (String, String, Loc) -> List ResError
@@ -3657,20 +3598,6 @@ collectImports : OrdMap ModuleExports -> List Decl -> ImportAdds
 collectImports known prog = foldImports known (usePathLocsOf prog)
 
 -- ── use-time ambiguity (MAP-SET-AMBIGUITY-DESIGN.md) ───────────────────────
--- Register one (name, mid) into a name→[mid] MAP, deduping mids (mids kept in
--- append order).  #925/#926: this was a `List (String, List String)` assoc rescanned
--- per name (`addProvenance rest` rebuilds the spine to find the key) → O(names^2) per
--- module → CUBIC ALLOC over an `export import m.*` re-export chain (each module's
--- provenance grows with depth).  An OrdMap keyed by name makes each insert O(log n).
--- Byte-identical: `omLookup`/`omInsert` preserve exactly the (name → append-ordered,
--- deduped mids) association the old assoc built; only the map's key ORDER differs from
--- insertion order, and provenance is consumed ONLY by `lookupAssoc`, which is
--- order-independent.
-addProvenance : OrdMap (List String) -> String -> String -> OrdMap (List String)
-addProvenance prov n mid = match omLookup n prov
-  None => omInsert n [mid] prov
-  Some mids =>
-    if contains mid mids then prov else omInsert n (mids ++ [mid]) prov
 
 -- Provenance keyed by DECLARATION: each import contributes (local name,
 -- declaration key) pairs, and an import is recorded against a name only when it
@@ -3753,11 +3680,11 @@ keepAmbiguous sameMod ((n, mids) :: rest)
 -- constructor at exit 0.
 --
 -- Only the stripped spellings are entered, never the bare name they strip onto.
--- A bare occurrence is decided by the module's scope (`importAmbiguity`), where an
--- alias import binds no bare spelling: `import mb as B` alongside `import ma.{T(..)}` must
--- leave a bare `Node` meaning ma's, exactly as it did before aliases reached
--- constructors, because nothing strips mb's into the table unless `B.Node` is
--- written -- and if it is written, it is that occurrence that is rejected.
+-- A bare occurrence is decided by the module's scope (`importAmbiguity`), where
+-- an alias import binds no bare spelling: `import mb as B` alongside
+-- `import ma.{T(..)}` must leave a bare `Node` meaning ma's, because nothing
+-- strips mb's into the table unless `B.Node` is written -- and if it is
+-- written, it is that occurrence that is rejected.
 -- Only an alias import strips a spelling, so a module that writes none has no
 -- such collision.
 strippedCtorAmbiguity : OrdMap ModuleExports ->
@@ -3969,10 +3896,10 @@ abstractlyExportedTypes exp = exp.expAbstractData
 
 -- ── the names an import binds, by declaration ──────────────────────────────
 -- What the post-strip constructor collision, the alias-shadow peer, an import's
--- interface methods and the exhaustiveness oracle's declarations read: the names each non-`core` import
--- binds in one export namespace, with the declarations they denote.  The bare
--- and alias-qualified ambiguity of every namespace is the module's scope's
--- (`frontend/name_scope.mdk`).
+-- interface methods and the exhaustiveness oracle's declarations read: the
+-- names each non-`core` import binds in one export namespace, with the
+-- declarations they denote.  The bare and alias-qualified ambiguity of every
+-- namespace is the module's scope's (`frontend/name_scope.mdk`).
 
 -- The names one non-core import contributes to ONE export namespace (re-export
 -- safe), read through the namespace's member set.
@@ -4033,19 +3960,12 @@ importNameOrigins setOf originNs known path =
   match findExports (useModId path) known
     None => []
     Some exp =>
-      let origins = originsByName omEmpty (exportsIn originNs exp)
+      let origins = originsByName (exportsIn originNs exp)
       map
         (n =>
           let base = useBaseName path n
           (n, base, optionOr [exp.modId] (omLookup base origins)))
         (importNamesIn setOf known path)
-
--- name → its distinct declaring modules, in first-occurrence order.
-originsByName : OrdMap (List String) ->
-  List (String, String) ->
-  OrdMap (List String)
-originsByName acc [] = acc
-originsByName acc ((n, m) :: rest) = originsByName (addProvenance acc n m) rest
 
 unmergedDecl : (String -> String) ->
   (String, String, List String) ->
@@ -6685,7 +6605,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "selfBinding" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "filterInSet" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsCtors" false) (mem "nsTypeCtors" false) (mem "nsFieldOwners" false) (mem "nsInterfaces" false) (mem "nsCtorOrigins" false) (mem "nsEffects" false) (mem "nsNewtypeCtors" false) (mem "exportsIn" false) (mem "directIn" false) (mem "buildExportsWith" false) (mem "pubIfaceMethodSets" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "filterInSet" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsCtors" false) (mem "nsTypeCtors" false) (mem "nsFieldOwners" false) (mem "nsInterfaces" false) (mem "nsCtorOrigins" false) (mem "nsEffects" false) (mem "nsNewtypeCtors" false) (mem "exportsIn" false) (mem "directIn" false) (mem "buildExportsWith" false) (mem "pubIfaceMethodSets" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "filterNsInSetFor" false) (mem "originsByName" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameCollision" true) (mem "NameRung" true) (mem "NameScope" false) (mem "bindingImporters" false) (mem "importedSurfaces" false) (mem "PreludeNames" false) (mem "nameScopeWith" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "ownCollisions" false) (mem "preludeNamesOf" false) (mem "scopeCollisions" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectNone" false) (mem "expectTrue" false))))
 (DData Public "AmbigDecl" () ((variant "AmbigDecl" (ConNamed (field "adModule" (TyCon "String")) (field "adName" (TyCon "String")) (field "adAlone" (TyCon "Bool"))))) ())
@@ -7562,11 +7482,6 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "singleFileImportErrors" ((PList)) (EListLit))
 (DFunDef false "singleFileImportErrors" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EBinOp "==" (EVar "mid") (ELit (LString "")))) (EApp (EVar "singleFileImportErrors") (EVar "rest")) (EBinOp "::" (EApp (EApp (EVar "UnknownModule") (EVar "mid")) (EVar "None")) (EApp (EVar "singleFileImportErrors") (EVar "rest")))))))
 (DFunDef false "singleFileImportErrors" ((PCons PWild (PVar "rest"))) (EApp (EVar "singleFileImportErrors") (EVar "rest")))
-(DTypeSig false "filterNsInSetFor" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "filterNsInSetFor" ((PVar "path") (PVar "domain") (PVar "names")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (EVar "domain")))) (EVar "names")))
-(DTypeSig false "useBaseName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "useBaseName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "p") (PVar "base")) ((GBool (EBinOp "==" (EVar "p") (EVar "a")))) (EVar "base")) (arm PWild () (EVar "n"))))
-(DFunDef false "useBaseName" (PWild (PVar "n")) (EVar "n"))
 (DTypeSig false "useLocalName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useLocalName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")))
 (DFunDef false "useLocalName" (PWild (PVar "n")) (EVar "n"))
@@ -7579,16 +7494,15 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "usePathLocsOf" ((PCons (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "path") (EVar "loc")) (EApp (EVar "usePathLocsOf") (EVar "rest"))))
 (DFunDef false "usePathLocsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "usePathLocsOf") (EVar "rest")))
 (DTypeSig false "importedNamesMM" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "importedNamesMM" ((PCon "UseName" (PVar "ns")) (PVar "exp")) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "nm") (EApp (EVar "lastOf") (EVar "ns"))) (DoExpr (ETuple (EListLit (EVar "nm")) (EApp (EApp (EVar "pubErr") (EVar "exp")) (EVar "nm"))))) (ETuple (EListLit) (EListLit))))
-(DFunDef false "importedNamesMM" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EBlock (DoLet false false (PVar "expanded") (EApp (EApp (EVar "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (EVar "localOfExpanded")) (EVar "expanded"))) (DoLet false false (PVar "expandErrs") (EApp (EApp (EVar "flatMap") (EApp (EVar "expandMemberErrs") (EVar "exp"))) (EVar "members"))) (DoExpr (ETuple (EVar "names") (EBinOp "++" (EVar "expandErrs") (EApp (EApp (EVar "flatMap") (EApp (EVar "pubErrExpanded") (EVar "exp"))) (EVar "expanded")))))))
-(DFunDef false "importedNamesMM" ((PCon "UseWild" PWild) (PVar "exp")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expInterfaces")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "c")) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "exp") "expNewtypeCtors")))))) (EFieldAccess (EVar "exp") "expCtors"))) (EListLit)))
-(DFunDef false "importedNamesMM" ((PCon "UseAlias" PWild (PVar "a")) (PVar "exp")) (ETuple (EApp (EApp (EVar "map") (EApp (EVar "qualifiedLocal") (EVar "a"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expInterfaces")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "c")) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "exp") "expNewtypeCtors")))))) (EFieldAccess (EVar "exp") "expCtors")))) (EListLit)))
+(DFunDef false "importedNamesMM" ((PVar "path") (PVar "exp")) (ETuple (EApp (EApp (EVar "pathBoundNames") (EVar "path")) (EVar "exp")) (EApp (EApp (EVar "importNameErrors") (EVar "path")) (EVar "exp"))))
+(DTypeSig false "importNameErrors" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "ResError")))))
+(DFunDef false "importNameErrors" ((PCon "UseName" (PVar "ns")) (PVar "exp")) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "n")) () (EApp (EApp (EVar "pubErr") (EVar "exp")) (EVar "n"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "importNameErrors" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "expandMemberErrs") (EVar "exp"))) (EVar "members")) (EApp (EApp (EVar "flatMap") (EApp (EVar "pubErrExpanded") (EVar "exp"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members")))))
+(DFunDef false "importNameErrors" (PWild PWild) (EListLit))
 (DTypeSig false "pubErr" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErr" ((PVar "exp") (PVar "n")) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "None")) (EApp (EApp (EVar "suggestExportName") (EVar "exp")) (EVar "n"))))))
 (DTypeSig false "pubErrLoc" (TyFun (TyCon "ModuleExports") (TyFun (TyTuple (TyCon "String") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErrLoc" ((PVar "exp") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))) (EApp (EApp (EVar "suggestExportName") (EVar "exp")) (EVar "n"))))))
-(DTypeSig false "localOfExpanded" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Loc")) (TyCon "String")))
-(DFunDef false "localOfExpanded" ((PTuple PWild (PVar "local") PWild)) (EVar "local"))
 (DTypeSig false "pubErrExpanded" (TyFun (TyCon "ModuleExports") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErrExpanded" ((PVar "exp") (PTuple (PVar "origin") PWild (PVar "loc"))) (EApp (EApp (EVar "pubErrLoc") (EVar "exp")) (ETuple (EVar "origin") (EVar "loc"))))
 (DTypeSig false "expandMemberErrs" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -7601,8 +7515,6 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "mergeAdds" ((PVar "a") (PVar "b")) (ERecordCreate "ImportAdds" ((fa "iaImported" (EBinOp "++" (EFieldAccess (EVar "a") "iaImported") (EFieldAccess (EVar "b") "iaImported"))) (fa "iaValues" (EBinOp "++" (EFieldAccess (EVar "a") "iaValues") (EFieldAccess (EVar "b") "iaValues"))) (fa "iaTypes" (EBinOp "++" (EFieldAccess (EVar "a") "iaTypes") (EFieldAccess (EVar "b") "iaTypes"))) (fa "iaCtors" (EBinOp "++" (EFieldAccess (EVar "a") "iaCtors") (EFieldAccess (EVar "b") "iaCtors"))) (fa "iaIfaces" (EBinOp "++" (EFieldAccess (EVar "a") "iaIfaces") (EFieldAccess (EVar "b") "iaIfaces"))) (fa "iaFieldOwners" (EBinOp "++" (EFieldAccess (EVar "a") "iaFieldOwners") (EFieldAccess (EVar "b") "iaFieldOwners"))) (fa "iaErrors" (EBinOp "++" (EFieldAccess (EVar "a") "iaErrors") (EFieldAccess (EVar "b") "iaErrors"))))))
 (DTypeSig false "collectImports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImportAdds"))))
 (DFunDef false "collectImports" ((PVar "known") (PVar "prog")) (EApp (EApp (EVar "foldImports") (EVar "known")) (EApp (EVar "usePathLocsOf") (EVar "prog"))))
-(DTypeSig false "addProvenance" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "addProvenance" ((PVar "prov") (PVar "n") (PVar "mid")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "prov")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EListLit (EVar "mid"))) (EVar "prov"))) (arm (PCon "Some" (PVar "mids")) () (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "mids")) (EVar "prov") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "mids") (EListLit (EVar "mid")))) (EVar "prov"))))))
 (DTypeSig false "foldDeclProvenance" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "foldDeclProvenance" ((PVar "localOf") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PTuple (PVar "p") (PVar "origins")) (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "p"))) (DoLet false false (PVar "acc2") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "acc") (EApp (EApp (EApp (EVar "addDeclProvenance") (EVar "acc")) (EVar "mid")) (EApp (EApp (EVar "flatMap") (EApp (EVar "unmergedDecl") (EApp (EVar "localOf") (EVar "p")))) (EVar "origins"))))) (DoExpr (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
 (DTypeSig false "addDeclProvenance" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
@@ -7664,10 +7576,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "provenanceOver" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "provenanceOver" ((PVar "localOf") (PVar "rows")) (EBlock (DoLet false false (PVar "acc") (EApp (EApp (EApp (EVar "foldDeclProvenance") (EVar "localOf")) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "rows"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EVar "foldMergedProvenance") (EVar "localOf")) (EVar "acc")) (EVar "rows"))))))
 (DTypeSig false "importNameOrigins" (TyFun (TyFun (TyCon "ModuleExports") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "importNameOrigins" ((PVar "setOf") (PVar "originNs") (PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PVar "origins") (EApp (EApp (EVar "originsByName") (EVar "omEmpty")) (EApp (EApp (EVar "exportsIn") (EVar "originNs")) (EVar "exp")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "origins")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "setOf")) (EVar "known")) (EVar "path"))))))))
-(DTypeSig false "originsByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "originsByName" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "originsByName" ((PVar "acc") (PCons (PTuple (PVar "n") (PVar "m")) (PVar "rest"))) (EApp (EApp (EVar "originsByName") (EApp (EApp (EApp (EVar "addProvenance") (EVar "acc")) (EVar "n")) (EVar "m"))) (EVar "rest")))
+(DFunDef false "importNameOrigins" ((PVar "setOf") (PVar "originNs") (PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PVar "origins") (EApp (EVar "originsByName") (EApp (EApp (EVar "exportsIn") (EVar "originNs")) (EVar "exp")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "origins")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "setOf")) (EVar "known")) (EVar "path"))))))))
 (DTypeSig false "unmergedDecl" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "unmergedDecl" ((PVar "localOf") (PTuple (PVar "n") (PVar "base") (PList (PVar "m")))) (EListLit (ETuple (EApp (EVar "localOf") (EVar "n")) (EApp (EVar "declKey") (ETuple (EVar "m") (EVar "base"))))))
 (DFunDef false "unmergedDecl" (PWild PWild) (EListLit))
@@ -8258,7 +8167,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "selfBinding" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "filterInSet" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsCtors" false) (mem "nsTypeCtors" false) (mem "nsFieldOwners" false) (mem "nsInterfaces" false) (mem "nsCtorOrigins" false) (mem "nsEffects" false) (mem "nsNewtypeCtors" false) (mem "exportsIn" false) (mem "directIn" false) (mem "buildExportsWith" false) (mem "pubIfaceMethodSets" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "filterInSet" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsCtors" false) (mem "nsTypeCtors" false) (mem "nsFieldOwners" false) (mem "nsInterfaces" false) (mem "nsCtorOrigins" false) (mem "nsEffects" false) (mem "nsNewtypeCtors" false) (mem "exportsIn" false) (mem "directIn" false) (mem "buildExportsWith" false) (mem "pubIfaceMethodSets" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "filterNsInSetFor" false) (mem "originsByName" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "ImportedSurface" true) (mem "NameBinding" true) (mem "NameCollision" true) (mem "NameRung" true) (mem "NameScope" false) (mem "bindingImporters" false) (mem "importedSurfaces" false) (mem "PreludeNames" false) (mem "nameScopeWith" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "ownCollisions" false) (mem "preludeNamesOf" false) (mem "scopeCollisions" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectNone" false) (mem "expectTrue" false))))
 (DData Public "AmbigDecl" () ((variant "AmbigDecl" (ConNamed (field "adModule" (TyCon "String")) (field "adName" (TyCon "String")) (field "adAlone" (TyCon "Bool"))))) ())
@@ -9135,11 +9044,6 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "singleFileImportErrors" ((PList)) (EListLit))
 (DFunDef false "singleFileImportErrors" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EBinOp "==" (EVar "mid") (ELit (LString "")))) (EApp (EVar "singleFileImportErrors") (EVar "rest")) (EBinOp "::" (EApp (EApp (EVar "UnknownModule") (EVar "mid")) (EVar "None")) (EApp (EVar "singleFileImportErrors") (EVar "rest")))))))
 (DFunDef false "singleFileImportErrors" ((PCons PWild (PVar "rest"))) (EApp (EVar "singleFileImportErrors") (EVar "rest")))
-(DTypeSig false "filterNsInSetFor" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "filterNsInSetFor" ((PVar "path") (PVar "domain") (PVar "names")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (EVar "domain")))) (EVar "names")))
-(DTypeSig false "useBaseName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "useBaseName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "p") (PVar "base")) ((GBool (EBinOp "==" (EVar "p") (EVar "a")))) (EVar "base")) (arm PWild () (EVar "n"))))
-(DFunDef false "useBaseName" (PWild (PVar "n")) (EVar "n"))
 (DTypeSig false "useLocalName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useLocalName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")))
 (DFunDef false "useLocalName" (PWild (PVar "n")) (EVar "n"))
@@ -9152,16 +9056,15 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "usePathLocsOf" ((PCons (PCon "DUse" PWild (PVar "path") (PVar "loc")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "path") (EVar "loc")) (EApp (EVar "usePathLocsOf") (EVar "rest"))))
 (DFunDef false "usePathLocsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "usePathLocsOf") (EVar "rest")))
 (DTypeSig false "importedNamesMM" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "importedNamesMM" ((PCon "UseName" (PVar "ns")) (PVar "exp")) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "nm") (EApp (EVar "lastOf") (EVar "ns"))) (DoExpr (ETuple (EListLit (EVar "nm")) (EApp (EApp (EVar "pubErr") (EVar "exp")) (EVar "nm"))))) (ETuple (EListLit) (EListLit))))
-(DFunDef false "importedNamesMM" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EBlock (DoLet false false (PVar "expanded") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members"))) (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (EVar "localOfExpanded")) (EVar "expanded"))) (DoLet false false (PVar "expandErrs") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "expandMemberErrs") (EVar "exp"))) (EVar "members"))) (DoExpr (ETuple (EVar "names") (EBinOp "++" (EVar "expandErrs") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "pubErrExpanded") (EVar "exp"))) (EVar "expanded")))))))
-(DFunDef false "importedNamesMM" ((PCon "UseWild" PWild) (PVar "exp")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expInterfaces")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "c")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "exp") "expNewtypeCtors")))))) (EFieldAccess (EVar "exp") "expCtors"))) (EListLit)))
-(DFunDef false "importedNamesMM" ((PCon "UseAlias" PWild (PVar "a")) (PVar "exp")) (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "qualifiedLocal") (EVar "a"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expInterfaces")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "c")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "exp") "expNewtypeCtors")))))) (EFieldAccess (EVar "exp") "expCtors")))) (EListLit)))
+(DFunDef false "importedNamesMM" ((PVar "path") (PVar "exp")) (ETuple (EApp (EApp (EVar "pathBoundNames") (EVar "path")) (EVar "exp")) (EApp (EApp (EVar "importNameErrors") (EVar "path")) (EVar "exp"))))
+(DTypeSig false "importNameErrors" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "ResError")))))
+(DFunDef false "importNameErrors" ((PCon "UseName" (PVar "ns")) (PVar "exp")) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "n")) () (EApp (EApp (EVar "pubErr") (EVar "exp")) (EVar "n"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "importNameErrors" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "expandMemberErrs") (EVar "exp"))) (EVar "members")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "pubErrExpanded") (EVar "exp"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members")))))
+(DFunDef false "importNameErrors" (PWild PWild) (EListLit))
 (DTypeSig false "pubErr" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErr" ((PVar "exp") (PVar "n")) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EVar "None")) (EApp (EApp (EVar "suggestExportName") (EVar "exp")) (EVar "n"))))))
 (DTypeSig false "pubErrLoc" (TyFun (TyCon "ModuleExports") (TyFun (TyTuple (TyCon "String") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErrLoc" ((PVar "exp") (PTuple (PVar "n") (PVar "loc"))) (EIf (EApp (EApp (EVar "isPubExp") (EVar "exp")) (EVar "n")) (EListLit) (EListLit (EApp (EApp (EApp (EApp (EVar "PrivateNameAccess") (EVar "n")) (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "Some") (EVar "loc"))) (EApp (EApp (EVar "suggestExportName") (EVar "exp")) (EVar "n"))))))
-(DTypeSig false "localOfExpanded" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Loc")) (TyCon "String")))
-(DFunDef false "localOfExpanded" ((PTuple PWild (PVar "local") PWild)) (EVar "local"))
 (DTypeSig false "pubErrExpanded" (TyFun (TyCon "ModuleExports") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "pubErrExpanded" ((PVar "exp") (PTuple (PVar "origin") PWild (PVar "loc"))) (EApp (EApp (EVar "pubErrLoc") (EVar "exp")) (ETuple (EVar "origin") (EVar "loc"))))
 (DTypeSig false "expandMemberErrs" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -9174,8 +9077,6 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "mergeAdds" ((PVar "a") (PVar "b")) (ERecordCreate "ImportAdds" ((fa "iaImported" (EBinOp "++" (EFieldAccess (EVar "a") "iaImported") (EFieldAccess (EVar "b") "iaImported"))) (fa "iaValues" (EBinOp "++" (EFieldAccess (EVar "a") "iaValues") (EFieldAccess (EVar "b") "iaValues"))) (fa "iaTypes" (EBinOp "++" (EFieldAccess (EVar "a") "iaTypes") (EFieldAccess (EVar "b") "iaTypes"))) (fa "iaCtors" (EBinOp "++" (EFieldAccess (EVar "a") "iaCtors") (EFieldAccess (EVar "b") "iaCtors"))) (fa "iaIfaces" (EBinOp "++" (EFieldAccess (EVar "a") "iaIfaces") (EFieldAccess (EVar "b") "iaIfaces"))) (fa "iaFieldOwners" (EBinOp "++" (EFieldAccess (EVar "a") "iaFieldOwners") (EFieldAccess (EVar "b") "iaFieldOwners"))) (fa "iaErrors" (EBinOp "++" (EFieldAccess (EVar "a") "iaErrors") (EFieldAccess (EVar "b") "iaErrors"))))))
 (DTypeSig false "collectImports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImportAdds"))))
 (DFunDef false "collectImports" ((PVar "known") (PVar "prog")) (EApp (EApp (EVar "foldImports") (EVar "known")) (EApp (EVar "usePathLocsOf") (EVar "prog"))))
-(DTypeSig false "addProvenance" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "addProvenance" ((PVar "prov") (PVar "n") (PVar "mid")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "prov")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EListLit (EVar "mid"))) (EVar "prov"))) (arm (PCon "Some" (PVar "mids")) () (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "mids")) (EVar "prov") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "mids") (EListLit (EVar "mid")))) (EVar "prov"))))))
 (DTypeSig false "foldDeclProvenance" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "foldDeclProvenance" ((PVar "localOf") (PVar "acc0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PTuple (PVar "p") (PVar "origins")) (PVar "rest"))) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "p"))) (DoLet false false (PVar "acc2") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "acc") (EApp (EApp (EApp (EVar "addDeclProvenance") (EVar "acc")) (EVar "mid")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unmergedDecl") (EApp (EVar "localOf") (EVar "p")))) (EVar "origins"))))) (DoExpr (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
 (DTypeSig false "addDeclProvenance" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
@@ -9237,10 +9138,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "provenanceOver" (TyFun (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "provenanceOver" ((PVar "localOf") (PVar "rows")) (EBlock (DoLet false false (PVar "acc") (EApp (EApp (EApp (EVar "foldDeclProvenance") (EVar "localOf")) (ETuple (EVar "omEmpty") (EVar "omEmpty"))) (EVar "rows"))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EApp (EVar "foldMergedProvenance") (EVar "localOf")) (EVar "acc")) (EVar "rows"))))))
 (DTypeSig false "importNameOrigins" (TyFun (TyFun (TyCon "ModuleExports") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "importNameOrigins" ((PVar "setOf") (PVar "originNs") (PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PVar "origins") (EApp (EApp (EVar "originsByName") (EVar "omEmpty")) (EApp (EApp (EVar "exportsIn") (EVar "originNs")) (EVar "exp")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "origins")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "setOf")) (EVar "known")) (EVar "path"))))))))
-(DTypeSig false "originsByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "originsByName" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "originsByName" ((PVar "acc") (PCons (PTuple (PVar "n") (PVar "m")) (PVar "rest"))) (EApp (EApp (EVar "originsByName") (EApp (EApp (EApp (EVar "addProvenance") (EVar "acc")) (EVar "n")) (EVar "m"))) (EVar "rest")))
+(DFunDef false "importNameOrigins" ((PVar "setOf") (PVar "originNs") (PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PVar "origins") (EApp (EVar "originsByName") (EApp (EApp (EVar "exportsIn") (EVar "originNs")) (EVar "exp")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "origins")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "setOf")) (EVar "known")) (EVar "path"))))))))
 (DTypeSig false "unmergedDecl" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "unmergedDecl" ((PVar "localOf") (PTuple (PVar "n") (PVar "base") (PList (PVar "m")))) (EListLit (ETuple (EApp (EVar "localOf") (EVar "n")) (EApp (EVar "declKey") (ETuple (EVar "m") (EVar "base"))))))
 (DFunDef false "unmergedDecl" (PWild PWild) (EListLit))

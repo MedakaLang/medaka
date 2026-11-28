@@ -404,6 +404,20 @@ main = baz
     ),
   ]
 
+-- No identity carries the empty module key, so a row a surface says that key
+-- declares denotes no declaration, in the value ladder or in any namespace.
+test "a surface row declared under the empty module key binds nothing" =
+  let known = knownOf [("", spacesA ++ valueA)]
+  let prog = declsOf """
+import a.*
+main = 0
+"""
+  let surfaces = flatMap (importedSurfaces (_ => findExports "" known)) prog
+  let scope = nameScopeOf mainKey prog surfaces prelude
+  expectEqual
+    [None, None, None, None, None]
+    (bareBinding scope "foo" :: spaceAnswers scope)
+
 test "C8: an explicit import beats a wildcard of a different declaration, in either order" =
   let mods = [("a", valueA), ("b", valueB)]
   let first = scopeOf mods """
@@ -838,13 +852,13 @@ main = 0
   ]
 
 -- ── the constructor, type, interface and effect-label ladder ────────────────
--- Expected answers are the rule table of the namespace census
--- (S-stepb-census M2): the module's own declaration answers over every import
--- without a collision, every unaliased import is one rung, the prelude is no
--- rung, and every import of a module installs its labels.
+-- Expected answers are the namespace ladder `importRung` states: the module's
+-- own declaration answers over every import without a collision, every
+-- unaliased import is one rung, the prelude is no rung, and every import of a
+-- module installs its labels.
 
 -- One spelling of each of the four namespaces, declared differently by `a`
--- and by `b`.
+-- and by `b`; `resolve_test.mdk`'s `spaceModules` declares the same two.
 spacesA : String
 spacesA =
   """
@@ -886,7 +900,7 @@ boundIn : NameRung -> List Ident -> NameBinding
 boundIn rung [i] = Bound rung i
 boundIn rung ids = Ambiguous rung ids
 
-test "M2: an explicit and a wildcard import bind the four namespaces at one rung" =
+test "an explicit and a wildcard import bind the four namespaces at one rung" =
   let scope =
     scopeOf
       [("a", spacesA), ("b", spacesB)]
@@ -908,7 +922,7 @@ main = 0
     ),
   ]
 
-test "M2: one declaration reached by two paths is one binding in every namespace" =
+test "one declaration reached by two paths is one binding in every namespace" =
   let scope =
     scopeOf
       [("a", spacesA), ("hub", "export import a.*\n")]
@@ -919,7 +933,7 @@ main = 0
 """
   expectEqual (eachSpace (boundIn RungImport) ["a"]) (spaceAnswers scope)
 
-test "M2: an own declaration answers over every import, with no collision" =
+test "an own declaration answers over every import, with no collision" =
   let scope =
     scopeOf
       [("a", spacesA), ("b", spacesB)]
@@ -944,7 +958,7 @@ main = 0
     ),
   ]
 
-test "M2: a label declared twice by the module is one declaration, with no collision" =
+test "a label declared twice by the module is one declaration, with no collision" =
   let scope = scopeOf [] """
 effect E
 effect E
@@ -960,7 +974,7 @@ main = 0
     ("no collision", expectEqual [] (collisionRows scope)),
   ]
 
-test "M2: the prelude is no rung of the four namespaces" =
+test "the prelude is no rung of the four namespaces" =
   let foldable = """
 export interface Foldable t where
   len : t -> Int
@@ -987,7 +1001,7 @@ main = 0
     ),
   ]
 
-test "M2: a bare import binds no constructor, type or interface and installs its labels" =
+test "a bare import binds no constructor, type or interface and installs its labels" =
   let scope =
     scopeOf [("a", spacesA), ("b", spacesB)] """
 import a
@@ -1011,7 +1025,7 @@ main = 0
     ),
   ]
 
-test "M2: a label is brought by its declaring module, a constructor by its importing one" =
+test "a label is brought by its declaring module, a constructor by its importing one" =
   let scope =
     scopeOf
       [("a", spacesA), ("b", spacesB), ("hub", "export import a.*\n")]
@@ -1028,13 +1042,15 @@ main = 0
     ),
   ]
 
-test "M2: two declarations one hub re-exports are each brought by their declaring module" =
+test "two declarations one hub re-exports are each brought by their declaring module" =
   let scope =
     scopeOf
       [
         ("p", "public export data T = Node Int\n"),
         ("g", "public export data U = Node String\n"),
-        ("hub", "export import p.*\nexport import g.*\n"),
+        ("hub", """export import p.*
+export import g.*
+"""),
       ]
       """
 import hub.*

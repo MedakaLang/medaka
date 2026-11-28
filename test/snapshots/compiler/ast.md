@@ -1,5 +1,5 @@
 # META
-source_lines=3123
+source_lines=3124
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -217,7 +217,8 @@ defaultReceiverDict method = "$self_\{method}"
 -- collision surfaces (a type name, an interface name, an interface method
 -- name, a data/newtype constructor name, a record field name, and an ordinary
 -- top-level value name) and an effect label, seven independent
--- spellings-may-collide domains.  MEASURED 2026-08-03, exit 0: `data Cfg = MkCfg { size : Int }`
+-- spellings-may-collide domains.  MEASURED 2026-08-03, exit 0:
+-- `data Cfg = MkCfg { size : Int }`
 -- plus `interface Sizeable a where size : a -> Int` in one file checks
 -- clean — `size` names two different declarations, in the FIELD and METHOD
 -- namespaces, without colliding as declarations.  ONE `Ns`-tagged `Ident`
