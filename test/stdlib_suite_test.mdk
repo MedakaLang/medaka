@@ -182,6 +182,7 @@ suites = [
   -- reference reading, and the overrun and overlong cases. A sibling, so
   -- importing `bytes` does not import `test` with it.
   ("bytes_test", (7, EvalAndNative)),
+  ("container_alloc_test", (5, EvalAndNative)),
   ("core", (155, Eval)),
   ("core_stack_test", (8, NativeSpeed)),
   ("core_test", (137, EvalAndNative)),
@@ -200,9 +201,9 @@ suites = [
   ("grapheme", (5, EvalAndNative)),
   ("grapheme_test", (8, EvalAndNative)),
   ("hash_map", (32, EvalAndNative)),
-  ("hash_map_test", (54, EvalAndNative)),
+  ("hash_map_test", (53, EvalAndNative)),
   ("hash_set", (19, EvalAndNative)),
-  ("hash_set_test", (26, EvalAndNative)),
+  ("hash_set_test", (25, EvalAndNative)),
   ("heap", (14, EvalAndNative)),
   ("heap_test", (36, EvalAndNative)),
   ("hex", (17, EvalAndNative)),
@@ -220,7 +221,7 @@ suites = [
   ("json_decode_test", (12, EvalAndNative)),
   ("list", (158, EvalAndNative)),
   ("list_test", (7, EvalAndNative)),
-  ("map_test", (5, EvalAndNative)),
+  ("map_test", (11, EvalAndNative)),
   ("math", (61, EvalAndNative)),
   ("math_test", (19, EvalAndNative)),
   ("mut_bytes", (16, EvalAndNative)),
@@ -241,7 +242,7 @@ suites = [
   ("seq", (11, EvalAndNative)),
   ("seq_test", (13, EvalAndNative)),
   ("set", (64, EvalAndNative)),
-  ("set_test", (3, EvalAndNative)),
+  ("set_test", (6, EvalAndNative)),
   ("string_test", (21, EvalAndNative)),
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
   -- doctests and props importing it never runs. Neither of the two vehicles
@@ -264,7 +265,7 @@ suites = [
   ("u8", (29, EvalAndNative)),
   ("validation", (20, EvalAndNative)),
   ("vector", (32, EvalAndNative)),
-  ("vector_test", (7, EvalAndNative)),
+  ("vector_test", (10, EvalAndNative)),
 ]
 
 rosterNames : List String
@@ -505,6 +506,9 @@ test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
 test "stdlib/bytes_test.mdk executed >= 7 assertions" =
   floorExpectation "bytes_test"
 
+test "stdlib/container_alloc_test.mdk executed >= 5 assertions" =
+  floorExpectation "container_alloc_test"
+
 test "stdlib/core.mdk executed >= 155 assertions" = floorExpectation "core"
 
 test "stdlib/core_stack_test.mdk executed >= 8 assertions" =
@@ -553,13 +557,13 @@ test "stdlib/grapheme_test.mdk executed >= 8 assertions" =
 test "stdlib/hash_map.mdk executed >= 32 assertions" =
   floorExpectation "hash_map"
 
-test "stdlib/hash_map_test.mdk executed >= 54 assertions" =
+test "stdlib/hash_map_test.mdk executed >= 53 assertions" =
   floorExpectation "hash_map_test"
 
 test "stdlib/hash_set.mdk executed >= 19 assertions" =
   floorExpectation "hash_set"
 
-test "stdlib/hash_set_test.mdk executed >= 26 assertions" =
+test "stdlib/hash_set_test.mdk executed >= 25 assertions" =
   floorExpectation "hash_set_test"
 
 test "stdlib/heap.mdk executed >= 14 assertions" = floorExpectation "heap"
@@ -593,7 +597,7 @@ test "stdlib/list.mdk executed >= 158 assertions" = floorExpectation "list"
 test "stdlib/list_test.mdk executed >= 7 assertions" =
   floorExpectation "list_test"
 
-test "stdlib/map_test.mdk executed >= 5 assertions" =
+test "stdlib/map_test.mdk executed >= 11 assertions" =
   floorExpectation "map_test"
 
 test "stdlib/math.mdk executed >= 61 assertions" = floorExpectation "math"
@@ -641,7 +645,7 @@ test "stdlib/seq_test.mdk executed >= 13 assertions" =
 
 test "stdlib/set.mdk executed >= 64 assertions" = floorExpectation "set"
 
-test "stdlib/set_test.mdk executed >= 3 assertions" =
+test "stdlib/set_test.mdk executed >= 6 assertions" =
   floorExpectation "set_test"
 
 test "stdlib/string_test.mdk executed >= 21 assertions" =
@@ -688,7 +692,7 @@ test "stdlib/validation.mdk executed >= 20 assertions" =
 
 test "stdlib/vector.mdk executed >= 32 assertions" = floorExpectation "vector"
 
-test "stdlib/vector_test.mdk executed >= 7 assertions" =
+test "stdlib/vector_test.mdk executed >= 10 assertions" =
   floorExpectation "vector_test"
 
 -- # The zero-assertion pins
