@@ -27,7 +27,7 @@ stages=DESUGAR,MARK
 -- line, since its single-application body can't soft-break) and the recursion
 -- base-cases (`reinsertAll`, `collectBuckets`), where `| i >= n` reads best.
 
--- hash_map/hash_set share identical resize/rehash bodies over DISTINCT ADTs; consolidation needs a shared-core refactor (out of scope).
+-- Four bodies equal their `hash_set.mdk` twins: `collectBuckets`, `resize`, `maybeResize`, `foldUntilBuckets`. One copy needs a shared bucket-array module (a new file) that both tables import; the stdlib has none.
 -- lint-disable-file rule-duplicate-body
 
 import core.{Ordering(..), Ord, Debug, Display, Option, Hashable, Index}
