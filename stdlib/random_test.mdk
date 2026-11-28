@@ -10,14 +10,14 @@
 -- The functions that read OS entropy are tested in `random_secure_test.mdk`.
 
 import bytes as B
-import list.{head, sort, take}
+import list.{head, nub, sort, take}
 import math.{isFinite, isNaN}
 import random.{
   bool, bytes, choice, float, floatBetween, intBetween, sample, shuffle
 }
 import test.{
-  Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual,
-  expectNotEqual, expectTrue
+  Expectation, expectAll, expectAtLeast, expectAtMost, expectEach, expectEqual,
+  expectNotEqual, expectTrue, fail
 }
 
 -- Runs `f` from the stream that `setSeed s` starts, and leaves the stream of
@@ -30,22 +30,12 @@ withSeed s f =
   restoreRandomState original
   r
 
--- How many of `n` draws fall below `bound`.
-countBelow : Int -> (Unit -> <Rand> Int) -> Int -> <Rand> Int
-countBelow bound draw n = go 0 0
+-- How many of `n` draws of `draw` satisfy `p`.
+countWhere : (a -> Bool) -> (Unit -> <Rand> a) -> Int -> <Rand> Int
+countWhere p draw n = go 0 0
   where
     go k acc =
-      if k >= n then
-        acc
-      else
-        go (k + 1) (if draw () < bound then acc + 1 else acc)
-
--- How many of `n` draws of `draw` fail `ok`.
-countBad : (a -> Bool) -> (Unit -> <Rand> a) -> Int -> <Rand> Int
-countBad ok draw n = go 0 0
-  where
-    go k acc =
-      if k >= n then acc else go (k + 1) (if ok (draw ()) then acc else acc + 1)
+      if k >= n then acc else go (k + 1) (if p (draw ()) then acc + 1 else acc)
 
 -- A count within a fifth of `expected`.
 expectNear : Int -> Int -> Expectation
@@ -56,11 +46,15 @@ expectNear expected actual = expectAll [
 
 -- # Integers
 
+-- Whether `x` is a possible answer of `intBetween lo hi`: inside the range, or
+-- the lower bound when the range holds no value.
+inRange : Int -> Int -> Int -> Bool
+inRange lo hi x = if lo < hi then x >= lo && x <= hi else x == lo
+
 prop "intBetween stays inside its range" (a : Int) (b : Int) =
   let lo = min a b
   let hi = max a b
-  let x = intBetween lo hi
-  x >= lo && x <= hi
+  inRange lo hi (intBetween lo hi)
 
 prop "intBetween answers the lower bound when the range is empty" (a : Int) (b : Int) =
   let lo = max a b
@@ -70,26 +64,31 @@ prop "intBetween answers the lower bound when the range is empty" (a : Int) (b :
 prop "intBetween over a short range stays inside it" (a : Int) (w : Int) =
   let lo = a % 1000000
   let hi = lo + w % 100
-  let x = intBetween lo hi
-  if hi > lo then x >= lo && x <= hi else x == lo
+  inRange lo hi (intBetween lo hi)
 
 -- Every range whose bounds come from this list, the widest included.
 extremeBounds : List Int
 extremeBounds =
   [intMinBound, intMinBound + 1, -1, 0, 1, intMaxBound - 1, intMaxBound]
 
-insideRange : Int -> Int -> <Rand> Bool
+-- The same check as `inRange`, one `Expectation` for a draw from `lo` to `hi`.
+insideRange : Int -> Int -> <Rand> Expectation
 insideRange lo hi =
   let x = intBetween lo hi
-  if lo < hi then x >= lo && x <= hi else x == lo
+  if lo < hi then
+    expectAll [expectAtLeast lo x, expectAtMost hi x]
+  else
+    expectEqual lo x
 
 test "intBetween stays inside every range between the extreme bounds" =
-  expectTrue
-    (all (lo => all (hi => insideRange lo hi) extremeBounds) extremeBounds)
+  expectEach
+    (flatMap
+      (lo => map (hi => ("\{lo} to \{hi}", insideRange lo hi)) extremeBounds)
+      extremeBounds)
 
 test "intBetween over the widest range reaches both signs" =
   let below = withSeed 42 (_ =>
-    countBelow 0 (_ => intBetween intMinBound intMaxBound) 1000)
+    countWhere (< 0) (_ => intBetween intMinBound intMaxBound) 1000)
   expectNear 500 below
 
 test "intBetween of a single value is that value and draws nothing" =
@@ -102,14 +101,19 @@ test "intBetween of a single value is that value and draws nothing" =
   expectEqual (5, intMaxBound, 9, True) moved
 
 test "intBetween over two values gives each about half the draws" =
-  expectNear 500 (withSeed 42 (_ => countBelow 1 (_ => intBetween 0 1) 1000))
+  expectNear
+    500
+    (withSeed 42 (_ => countWhere (< 1) (_ => intBetween 0 1) 1000))
 
 -- The plain extern takes `next_u64 % span`, so a span of 3 * 2^60 puts 6/16 of
 -- its draws below 2^60, and a uniform draw puts 1/3 there.
 biasShare : Unit -> <Rand> Float
 biasShare () =
   let below =
-    countBelow 1152921504606846976 (_ => intBetween 0 3458764513820540927) 3000
+    countWhere
+      (< 1152921504606846976)
+      (_ => intBetween 0 3458764513820540927)
+      3000
   intToFloat below / 3000.0
 
 test "intBetween is not biased by a span that is not a power of two" =
@@ -145,7 +149,7 @@ prop "float is a multiple of 2^-53" (_n : Int) =
   y == floor y
 
 test "float over 2000 draws spreads across the unit interval" =
-  let lows = withSeed 42 (_ => countBad (>= 0.5) (_ => float ()) 2000)
+  let lows = withSeed 42 (_ => countWhere (< 0.5) (_ => float ()) 2000)
   expectNear 1000 lows
 
 prop "floatBetween stays inside its range" (a : Int) (w : Int) =
@@ -173,12 +177,12 @@ test "floatBetween answers the lower bound when the range holds no value" = expe
   ]
 
 test "floatBetween with no interior draws nothing" =
-  let unchanged = withSeed 42 (_ =>
+  let (unmoved, answered) = withSeed 42 (_ =>
     let before = randomState ()
     let answers =
       [floatBetween 2.5 2.5, floatBetween 1.0 nan, floatBetween 0.0 inf]
-    before == randomState () && length answers == 3)
-  expectTrue unchanged
+    (before == randomState (), length answers))
+  expectEqual (True, 3) (unmoved, answered)
 
 test "floatBetween over two neighbouring floats can only answer the lower one" =
   expectEqual 1.0 (floatBetween 1.0 1.0000000000000002)
@@ -207,7 +211,7 @@ test "floatBetween across the widest finite range neither overflows nor leaves i
 -- # Booleans and choices
 
 test "bool gives each answer about half the draws" =
-  let trues = withSeed 42 (_ => countBad (b => not b) (_ => bool ()) 2000)
+  let trues = withSeed 42 (_ => countWhere (b => b) (_ => bool ()) 2000)
   expectNear 1000 trues
 
 test "choice of the empty list is None, and of one element that element" = expectAll
@@ -222,7 +226,7 @@ prop "choice picks a member of the list" (xs : List Int) = match choice xs
 
 test "choice gives each element about a third of the draws" =
   let pick _ = optionOr 0 (choice [10, 20, 30])
-  expectNear 1000 (withSeed 42 (_ => countBelow 20 pick 3000))
+  expectNear 1000 (withSeed 42 (_ => countWhere (< 20) pick 3000))
 
 -- # Shuffles and samples
 
@@ -235,7 +239,7 @@ test "shuffle of the empty list and of one element" = expectAll [
 
 test "shuffle puts each element first about a third of the time" =
   let first _ = optionOr 0 (head (shuffle [1, 2, 3]))
-  expectNear 2000 (withSeed 42 (_ => countBelow 2 first 6000))
+  expectNear 2000 (withSeed 42 (_ => countWhere (< 2) first 6000))
 
 prop "sample is the prefix of the shuffle from the same state" (xs : List Int) (k : Int) =
   let n = k % 20
@@ -245,8 +249,11 @@ prop "sample is the prefix of the shuffle from the same state" (xs : List Int) (
   drawn == take n (shuffle xs)
 
 prop "sample draws distinct positions of the list" (xs : List Int) (k : Int) =
-  let drawn = sample (k % 20) xs
-  length drawn == max 0 (min (k % 20) (length xs))
+  let positions = [1..=length xs]
+  let drawn = sample (k % 20) positions
+  nub drawn == drawn
+    && length drawn == max 0 (min (k % 20) (length xs))
+    && all (p => elem p positions) drawn
 
 test "sample with no positive count gives the empty list" = expectAll [
   expectEqual [] (sample 0 [1, 2, 3]),
@@ -294,19 +301,37 @@ sumOver f lo0 hi0 = go lo0 hi0
         go lo mid + go mid hi
     direct i hi acc = if i >= hi then acc else direct (i + 1) hi (acc + f i)
 
--- Whether the list holds 1..=big exactly once each (its sum and its sum of
--- squares agree with those of 1..=big), and how many positions differ from
--- the sorted order.
-permutationFacts : List Int -> (Int, Int, Int, Int)
+-- What `permutationFacts` measures of a list of values from 1..=big: `count`
+-- elements, whose sum is `total` and whose squares sum to `squares`, with
+-- `distinct` different values, `moved` of them away from their place in the
+-- sorted order 1, 2, 3, and so on.
+data PermutationFacts = PermutationFacts {
+  count : Int,
+  total : Int,
+  squares : Int,
+  moved : Int,
+  distinct : Int,
+}
+
+-- Answers 1 when `x` is not marked yet, and marks it.
+firstSeen : Array Int -> Int -> Int
+firstSeen marks x =
+  let fresh = marks[x] == 0
+  arraySetUnsafe x 1 marks
+  if fresh then 1 else 0
+
+permutationFacts : List Int -> PermutationFacts
 permutationFacts xs =
   let arr = arrayFromList xs
   let n = arrayLength arr
-  (
-    n,
-    sumOver (i => arr[i]) 0 n,
-    sumOver (i => arr[i] * arr[i]) 0 n,
-    sumOver (i => if arr[i] == i + 1 then 0 else 1) 0 n,
-  )
+  let marks = arrayMake (big + 1) 0
+  PermutationFacts {
+    count = n,
+    total = sumOver (i => arr[i]) 0 n,
+    squares = sumOver (i => arr[i] * arr[i]) 0 n,
+    moved = sumOver (i => if arr[i] == i + 1 then 0 else 1) 0 n,
+    distinct = sumOver (i => firstSeen marks arr[i]) 0 n,
+  }
 
 -- The facts of 1..=big, apart from the moved count.
 bigSum : Int
@@ -315,12 +340,13 @@ bigSum = big * (big + 1) / 2
 bigSquares : Int
 bigSquares = big * (big + 1) * (2 * big + 1) / 6
 
-expectPermutation : (Int, Int, Int, Int) -> Expectation
-expectPermutation (n, total, squares, moved) = expectAll [
-  expectEqual big n,
-  expectEqual bigSum total,
-  expectEqual bigSquares squares,
-  expectAtLeast (big - 1000) moved,
+expectPermutation : PermutationFacts -> Expectation
+expectPermutation facts = expectAll [
+  expectEqual big facts.count,
+  expectEqual bigSum facts.total,
+  expectEqual bigSquares facts.squares,
+  expectEqual big facts.distinct,
+  expectAtLeast (big - 1000) facts.moved,
 ]
 
 test "shuffle of 100000 elements is a permutation that moved nearly all of them" =
@@ -330,9 +356,15 @@ test "sample of 100000 from 100000 elements is a permutation that moved nearly a
   expectPermutation (permutationFacts (sample big [1..=big]))
 
 test "sample of 50000 from 100000 elements holds 50000 distinct elements" =
-  let (n, total, _, _) = permutationFacts (sample 50000 [1..=big])
-  expectAll [expectEqual 50000 n, expectAtMost bigSum total]
+  let facts = permutationFacts (sample 50000 [1..=big])
+  expectAll [
+    expectEqual 50000 facts.count,
+    expectEqual 50000 facts.distinct,
+    expectAtMost bigSum facts.total,
+  ]
 
 test "choice of 100000 elements is one of them" = match choice [1..=big]
   Some x => expectAll [expectAtLeast 1 x, expectAtMost big x]
-  None => expectTrue False
+  None => fail "choice of a non-empty list answered None"
+
+test "bytes of 100000 has that length" = expectEqual big (B.length (bytes big))

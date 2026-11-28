@@ -1,17 +1,18 @@
 # META
-source_lines=235
+source_lines=240
 stages=DESUGAR,MARK
 # SOURCE
 {- | Random values: integers and floats in a range, choices, shuffles and
    samples from the seeded stream, and bytes from the operating system's
    entropy.
 
-   Every function but `secureBytes` and `secureToken` draws from the seeded stream that
-   `setSeed`, `randomState` and `restoreRandomState` control: the same seed
-   gives the same values on every engine, and without a seed each run draws a
-   different stream. The seeded stream is not for secrets. `secureBytes` and `secureToken` read the operating system's
-   entropy instead, which a seed never reaches and which they never draw
-   from the seeded stream.
+   Every function but `secureBytes` and `secureToken` draws from the seeded
+   stream that `setSeed`, `randomState` and `restoreRandomState` control: the
+   same seed gives the same values on every engine, and without a seed each
+   run draws a different stream. The seeded stream is not for secrets.
+   `secureBytes` and `secureToken` read the operating system's entropy
+   instead, which a seed never reaches and which they never draw from the
+   seeded stream.
 
    A range that holds no value (`lo >= hi`, or a `Float` bound that is not
    finite) answers its lower bound without drawing, and a count of zero or
@@ -40,10 +41,10 @@ drawUpTo d = go ()
       let v = randomInt 0 (maskCovering d)
       if v <= d then v else go ()
 
--- A span of `2^62` values or more (an `Int` is 63 bits wide, so only a range
--- with a negative lower bound and a positive upper bound) draws from the
--- whole `Int` range and keeps the draws inside `[lo, hi]`, at least half of
--- them.
+-- A span of `2^62 + 1` values or more (an `Int` is 63 bits wide, so only a
+-- range with a negative lower bound and a positive upper bound; a span of
+-- `2^62` values still has a `checkedSub hi lo`) draws from the whole `Int`
+-- range and keeps the draws inside `[lo, hi]`, at least half of them.
 drawWide : Int -> Int -> <Rand> Int
 drawWide lo hi = go ()
   where
@@ -78,8 +79,8 @@ unitSteps = 9007199254740992
    the seeded stream. This is not the prelude's `randomFloat`, whose range is
    `[-1, 1)`.
 
-   > let x = float () in x >= 0.0 && x < 1.0
-   True -}
+   > (_ => float ()) (setSeed 42)
+   0.7248717246943267 -}
 export
 float : Unit -> <Rand> Float
 float () = intToFloat (intBetween 0 (unitSteps - 1)) / intToFloat unitSteps
@@ -91,8 +92,8 @@ float () = intToFloat (intBetween 0 (unitSteps - 1)) / intToFloat unitSteps
 
    > floatBetween 2.5 2.5
    2.5
-   > let x = floatBetween 1.0 2.0 in x >= 1.0 && x < 2.0
-   True -}
+   > (_ => floatBetween 1.0 2.0) (setSeed 42)
+   1.7248717246943266 -}
 export
 floatBetween : Float -> Float -> <Rand> Float
 floatBetween lo hi
@@ -106,7 +107,7 @@ floatBetween lo hi
 
 {- | A fair coin, drawn from the seeded stream.
 
-   > (_ => bool ()) (setSeed 42) == (_ => bool ()) (setSeed 42)
+   > (_ => bool ()) (setSeed 42)
    True -}
 export
 bool : Unit -> <Rand> Bool
@@ -126,15 +127,19 @@ choice xs =
   let arr = arrayFromList xs
   Some arr[intBetween 0 (arrayLength arr - 1)]
 
+-- The largest range that `eachIndex` and `consRange` hand to a direct loop.
+leafSize : Int
+leafSize = 256
+
 -- Runs `f i` for each `i` from `lo0` up to but not including `hi0`, in
--- increasing order. The range splits in halves down to 256 indices, which a
--- direct loop runs, so the call depth is logarithmic in the range; a loop with
--- a frame per index overflows the evaluator's stack at 30,000 indices.
+-- increasing order. The range splits in halves down to `leafSize` indices,
+-- which a direct loop runs, so the call depth is logarithmic in the range; a
+-- loop with a frame per index overflows the evaluator's call-depth limit.
 eachIndex : Int -> Int -> (Int -> <e> Unit) -> <e> Unit
 eachIndex lo0 hi0 f = go lo0 hi0
   where
     go lo hi
-      | hi - lo <= 256 = direct lo hi
+      | hi - lo <= leafSize = direct lo hi
       | otherwise =
         let mid = lo + (hi - lo) / 2
         go lo mid
@@ -148,12 +153,12 @@ eachIndex lo0 hi0 f = go lo0 hi0
 
 -- The elements `lo` up to but not including `hi` of the array, consed onto
 -- `tail`. It splits like `eachIndex`: `Foldable Array`'s `toList` overflows
--- the evaluator's stack at 100,000 elements.
+-- the evaluator's call-depth limit on a long array.
 consRange : Array a -> Int -> Int -> List a -> List a
 consRange arr lo0 hi0 tail0 = go lo0 hi0 tail0
   where
     go lo hi tail
-      | hi - lo <= 256 = direct lo (hi - 1) tail
+      | hi - lo <= leafSize = direct lo (hi - 1) tail
       | otherwise =
         let mid = lo + (hi - lo) / 2
         go lo mid (go mid hi tail)
@@ -202,8 +207,8 @@ sample k xs = shufflePrefix k xs
    reads the operating system's entropy instead. `n <= 0` gives empty
    `Bytes`.
 
-   > (_ => bytes 4) (setSeed 7) == (_ => bytes 4) (setSeed 7)
-   True -}
+   > (_ => bytes 4) (setSeed 7)
+   Bytes "d71c02cb" -}
 export
 bytes : Int -> <Rand> Bytes
 bytes n
@@ -218,8 +223,8 @@ bytes n
    does not move `randomState`. Nothing branches on the bytes. `n <= 0` gives
    empty `Bytes`. Panics when the host's entropy source fails.
 
-   > secureBytes 0 == bytes 0
-   True -}
+   > secureBytes 0
+   Bytes "" -}
 export
 secureBytes : Int -> <Rand> Bytes
 secureBytes n =
@@ -262,10 +267,12 @@ secureToken n = encodeUrlSafeUnpadded (secureBytes n)
 (DTypeSig true "choice" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "choice" ((PList)) (EVar "None"))
 (DFunDef false "choice" ((PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "$core.index") (EVar "arr")) (EApp (EApp (EVar "intBetween") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))))))))
+(DTypeSig false "leafSize" (TyCon "Int"))
+(DFunDef false "leafSize" () (ELit (LInt 256)))
 (DTypeSig false "eachIndex" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit"))) (TyEffect () (Some "e") (TyCon "Unit"))))))
-(DFunDef false "eachIndex" ((PVar "lo0") (PVar "hi0") (PVar "f")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 256))) (EApp (EApp (EVar "direct") (EVar "lo")) (EVar "hi")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))) (DoExpr (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (ELit LUnit) (EBlock (DoExpr (EApp (EVar "f") (EVar "i"))) (DoExpr (EApp (EApp (EVar "direct") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi")))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
+(DFunDef false "eachIndex" ((PVar "lo0") (PVar "hi0") (PVar "f")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (EVar "leafSize")) (EApp (EApp (EVar "direct") (EVar "lo")) (EVar "hi")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))) (DoExpr (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (ELit LUnit) (EBlock (DoExpr (EApp (EVar "f") (EVar "i"))) (DoExpr (EApp (EApp (EVar "direct") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi")))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
 (DTypeSig false "consRange" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "consRange" ((PVar "arr") (PVar "lo0") (PVar "hi0") (PVar "tail0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 256))) (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "tail")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EApp (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")) (EVar "tail"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "lo") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "arr")) (EVar "i")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0")) (EVar "tail0"))))
+(DFunDef false "consRange" ((PVar "arr") (PVar "lo0") (PVar "hi0") (PVar "tail0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (EVar "leafSize")) (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "tail")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EApp (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")) (EVar "tail"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "lo") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "arr")) (EVar "i")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0")) (EVar "tail0"))))
 (DTypeSig false "shufflePrefix" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "shufflePrefix" ((PVar "k") (PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "arr"))) (DoLet false false (PVar "m") (EApp (EApp (EVar "min") (EVar "k")) (EVar "n"))) (DoExpr (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 0))) (EListLit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "eachIndex") (ELit (LInt 0))) (EVar "m")) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "swap") (EVar "i")) (EApp (EApp (EVar "intBetween") (EVar "i")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EVar "arr"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "consRange") (EVar "arr")) (ELit (LInt 0))) (EVar "m")) (EListLit))))))))
 (DTypeSig true "shuffle" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a")))))
@@ -303,10 +310,12 @@ secureToken n = encodeUrlSafeUnpadded (secureBytes n)
 (DTypeSig true "choice" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "choice" ((PList)) (EVar "None"))
 (DFunDef false "choice" ((PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "$core.index") (EVar "arr")) (EApp (EApp (EVar "intBetween") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "arrayLength") (EVar "arr")) (ELit (LInt 1)))))))))
+(DTypeSig false "leafSize" (TyCon "Int"))
+(DFunDef false "leafSize" () (ELit (LInt 256)))
 (DTypeSig false "eachIndex" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit"))) (TyEffect () (Some "e") (TyCon "Unit"))))))
-(DFunDef false "eachIndex" ((PVar "lo0") (PVar "hi0") (PVar "f")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 256))) (EApp (EApp (EVar "direct") (EVar "lo")) (EVar "hi")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))) (DoExpr (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (ELit LUnit) (EBlock (DoExpr (EApp (EVar "f") (EVar "i"))) (DoExpr (EApp (EApp (EVar "direct") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi")))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
+(DFunDef false "eachIndex" ((PVar "lo0") (PVar "hi0") (PVar "f")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (EVar "leafSize")) (EApp (EApp (EVar "direct") (EVar "lo")) (EVar "hi")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))) (DoExpr (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "i") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (ELit LUnit) (EBlock (DoExpr (EApp (EVar "f") (EVar "i"))) (DoExpr (EApp (EApp (EVar "direct") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "hi")))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
 (DTypeSig false "consRange" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "consRange" ((PVar "arr") (PVar "lo0") (PVar "hi0") (PVar "tail0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 256))) (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "tail")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EApp (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")) (EVar "tail"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "lo") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "arr")) (EVar "i")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0")) (EVar "tail0"))))
+(DFunDef false "consRange" ((PVar "arr") (PVar "lo0") (PVar "hi0") (PVar "tail0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi") (PVar "tail")) (EIf (EBinOp "<=" (EBinOp "-" (EVar "hi") (EVar "lo")) (EVar "leafSize")) (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "tail")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EApp (EApp (EApp (EVar "go") (EVar "mid")) (EVar "hi")) (EVar "tail"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "direct" (clause ((PVar "lo") (PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "direct") (EVar "lo")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "$core.index") (EVar "arr")) (EVar "i")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0")) (EVar "tail0"))))
 (DTypeSig false "shufflePrefix" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "shufflePrefix" ((PVar "k") (PVar "xs")) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "arr"))) (DoLet false false (PVar "m") (EApp (EApp (EMethodRef "min") (EVar "k")) (EVar "n"))) (DoExpr (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 0))) (EListLit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "eachIndex") (ELit (LInt 0))) (EVar "m")) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "swap") (EVar "i")) (EApp (EApp (EVar "intBetween") (EVar "i")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EVar "arr"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "consRange") (EVar "arr")) (ELit (LInt 0))) (EVar "m")) (EListLit))))))))
 (DTypeSig true "shuffle" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a")))))
