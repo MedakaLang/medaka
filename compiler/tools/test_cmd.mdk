@@ -5022,14 +5022,17 @@ export
 testHelpText : String
 testHelpText = stringConcat [
   "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
-  "  medaka test [--native | --engines eval,native] [--json] [--filter <substring>]\n",
-  "              [--seed <n>] [--cases <n>] [file.mdk | dir]\n", "\n",
+  "  medaka test [--native | --engines eval,native,wasm] [--json]\n",
+  "              [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk | dir]\n",
+  "\n",
   "  --native            run doctests, properties and `test \"…\"` decls through a\n",
   "                      compiled native binary (the default; shorthand\n",
   "                      for --engines native)\n",
-  "  --engines e1,e2,...  run the listed engine set (known: eval, native);\n",
-  "                      exit code is the AND across engines. `eval` is\n",
-  "                      the interpreter; property tests follow this selection\n",
+  "  --engines e1,e2,...  run the listed engine set (known: eval, native,\n",
+  "                      wasm); exit code is the AND across engines. `eval`\n",
+  "                      is the interpreter; `wasm` builds each probe for\n",
+  "                      wasmgc/node and runs it under node; property tests\n",
+  "                      follow this selection\n",
   "  --json               emit a {\"file\":...,\"engine\":...,\"doctests\":...,\n",
   "                      \"properties\":...,\"tests\":...,\"summary\":...} JSON\n",
   "                      object instead of human text (single file.mdk target\n",
@@ -5056,6 +5059,11 @@ testHelpText = stringConcat [
   "(nothing on stdout).\n", "\n",
   "--native and --engines are mutually exclusive. With neither, the default\n",
   "is the native backend alone.\n", "\n",
+  "--engines wasm needs MEDAKA_WASM_EMITTER set to a wasm emitter (build one\n",
+  "with `sh test/wasm/build_wasm_oracle.sh`), wasm-tools and node on PATH, and\n",
+  "<root>/test/wasm/run.js, where <root> is MEDAKA_ROOT, else the directory of\n",
+  "the medaka binary. A missing piece is reported once per file, before\n",
+  "anything is built, and that file fails.\n", "\n",
   "With no target, tests the project containing the current directory: the\n",
   "nearest directory at or above it with a medaka.toml, walked like a dir\n",
   "target. Outside any project, pass a file.mdk or dir target.\n"
@@ -5084,7 +5092,10 @@ testArgSpec =
     (spec "test" [
       switch ["--native"] "shorthand for --engines native",
       switch ["--json"] "emit the structured-diagnostics envelope",
-      value ["--engines"] "eval,native" "engines to run each example under",
+      value
+        ["--engines"]
+        "eval,native,wasm"
+        "engines to run each example under",
       value ["--filter"] "SUBSTRING" "run only matching examples",
       value ["--seed"] "N" "seed the property RNG",
       value ["--cases"] "N" "property cases per test",

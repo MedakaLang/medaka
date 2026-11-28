@@ -118,7 +118,7 @@ Two columns are worth knowing by name. **run** is `medaka run`, and
 primitives are `refused`, printing is `canned` because the output is captured,
 and `sleepMs` returns at once, so that an example cannot depend on the machine it
 runs on. Plain `medaka test` compiles the file and runs it natively, which is the
-**native** column.
+**native** column; `medaka test --engines wasm` is the **wasm** column.
 
 ## Target profiles
 
