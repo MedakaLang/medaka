@@ -18,7 +18,6 @@ import test.{
 }
 import frontend.ast.{
   Decl(..),
-  DoStmt(..),
   EvId(..),
   Expr(..),
   NameRef(..),
@@ -27,6 +26,9 @@ import frontend.ast.{
   Route(..),
   TyConOrigin(..),
   mkIdent,
+}
+import frontend.ast_walk.{
+  childExprs,
 }
 import frontend.desugar.{
   desugar,
@@ -218,13 +220,12 @@ spelledAs m mm members src =
 refsIn : Expr -> List String
 refsIn (ERef _ (Local _)) = ["local"]
 refsIn (ERef _ (Global _)) = ["global"]
-refsIn (ELoc _ e | ELam _ e) = refsIn e
-refsIn (EApp f x) = refsIn f ++ refsIn x
--- lint-disable-next-line rule-walker-wildcard
-refsIn _ = []
+refsIn e = flatMap refsIn (childExprs e)
 
 test "a stamped occurrence of a method name is marked as its EVar spelling is" =
-  let src = "make y = y\nf x = make x"
+  let src = """
+make y = y
+f x = make x"""
   let spelled = spelledAs (scoped ()) (marking ["make"] [] []) ["f"] src
   let stamped = stampedAs (scoped ()) (marking ["make"] [] []) ["f"] src
   expectAll [
@@ -256,34 +257,30 @@ test "a stamped occurrence of a local that shadows a method stays a variable" =
       (expectEqual [["local"]] (map refsIn (bodiesOf "g" stamped))),
   ]
 
--- The names the dictionary applications [e] holds carry, looking through a block.
+-- The names the dictionary applications [e] holds carry.
 dictsIn : Expr -> List String
 dictsIn (EDictAt n _) = [n]
-dictsIn (ELoc _ e | ELam _ e) = dictsIn e
-dictsIn (EApp f x) = dictsIn f ++ dictsIn x
-dictsIn (EBlock stmts) = flatMap stmtDicts stmts
--- lint-disable-next-line rule-walker-wildcard
-dictsIn _ = []
+dictsIn e = flatMap dictsIn (childExprs e)
 
-stmtDicts : DoStmt -> List String
-stmtDicts (DoExpr e | DoLet _ _ _ e _) = dictsIn e
-stmtDicts _ = []
+-- For each dictionary application in [f]'s clauses, whether its name is not the
+-- source's `g`.
+renamedIn : OrdMap (List (List Pat, Expr)) -> List Bool
+renamedIn clauses = bodiesOf "f" clauses |> flatMap dictsIn |> map (/= "g")
 
 test "a stamped occurrence of a dictionary-renamed local is a dictionary application" =
-  let src = "f y =\n  let g = y\n  g"
+  let src = """
+f y =
+  let g = y
+  g"""
   let spelled = spelledAs (scoped ()) (marking [] [] []) ["f"] src
   let stamped = stampedAs (scoped ()) (marking [] [] []) ["f"] src
   expectAll [
     labelFail
       "the same renamed local, as for the EVar spelling"
-      (expectEqual
-        (map (/= "g") (flatMap dictsIn (bodiesOf "f" spelled)))
-        (map (/= "g") (flatMap dictsIn (bodiesOf "f" stamped)))),
+      (expectEqual (renamedIn spelled) (renamedIn stamped)),
     labelFail
       "one dictionary occurrence, of a name the source does not spell"
-      (expectEqual
-        [True]
-        (map (/= "g") (flatMap dictsIn (bodiesOf "f" stamped)))),
+      (expectEqual [True] (renamedIn stamped)),
   ]
 
 test "a name in the dictionary set becomes a dictionary application unless a parameter binds it" =
@@ -642,7 +639,9 @@ import ma.{mth as m2}
   ),
 ]
 
--- What the scopes resolve builds for the graph [units], against [prelude], answer.
+-- What the scopes resolve builds for the graph [units], against [prelude], answer:
+-- the scope answers a drive of [units] fills its inputs with.
+export
 answersOf : List Decl -> List (String, List Decl) -> ScopeAnswers
 answersOf prelude units =
   scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] prelude) units))
@@ -696,14 +695,22 @@ export interface Display a where
 
 test "L2: a value an importer binds over a prelude method's spelling is a value, the prelude's method elsewhere, and core answers nothing" =
   let units = [
-    ("core", parse "display : Int -> String\ndisplay _ = \"core\"\n"),
+    ("core", parse """
+display : Int -> String
+display _ = "core"
+"""),
     ("lib", parse """
 export
 display : Int -> String
 display _ = "lib"
 """),
-    ("user", parse "import lib.{display}\nshown = display 1\n"),
-    ("other", parse "shown = display 1\n"),
+    ("user", parse """
+import lib.{display}
+shown = display 1
+"""),
+    ("other", parse """
+shown = display 1
+"""),
   ]
   let scopeClass = (answersOf displayPrelude units).saScopeClass
   expectEqual

@@ -625,7 +625,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- off the PRELUDE's own `DInterface` decls before any body is inferred (the operator
   -- handlers consult them during inference).  See `seedBuiltinClasses`.
   seedBuiltinClasses gctx mid prog
-  -- #837: the module is stamped once, here, before it is marked: every surviving
+  -- The module is stamped once, here, before it is marked: every surviving
   -- `EVar` that names a local binder or one of the module's own top-level values
   -- becomes `ERef`, and the one stamped tree is marked, inferred and returned.  The
   -- mark pass reads an `ERef n _` as it reads `EVar n`.  `schemeDefIdsRef` feeds

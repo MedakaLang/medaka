@@ -1693,15 +1693,22 @@ test "the entry resolved again is the appended graph resolved whole" =
     ),
   ]
 
--- A single file's scope (SHADOW-SEMANTICS L2), as the resolved program keeps it: its
--- own declaration answers at the own rung under the key its door scoped it by, a
--- prelude name at the prelude rung.
+-- The identity of value [n] declared in module [m].
 declIdentOf : String -> String -> Option Ident
 declIdentOf m n = mkIdent NsValue (OriginModule m) n
 
+-- A single file's scope (SHADOW-SEMANTICS L2), as the resolved program keeps it: its
+-- own declaration answers at the own rung under the key its door scoped it by, a
+-- prelude name at the prelude rung.
 test "a single file's scope answers its own value at the own rung under its key and a prelude value at the prelude rung" =
-  let core = desugar (parse "optionOr : a -> Option a -> a\noptionOr d _ = d\n")
-  let prog = desugar (parse "baz = 0\nmain = baz\n")
+  let core = desugar (parse """
+optionOr : a -> Option a -> a
+optionOr d _ = d
+""")
+  let prog = desugar (parse """
+baz = 0
+main = baz
+""")
   match (omLookup
     "main"
     (resolvedScopes (resolveFile (openWalk [] core) "main" prog)))
@@ -1722,13 +1729,19 @@ test "a single file's scope answers its own value at the own rung under its key 
       ("unbound", expectNone (bareBinding scope "nothing")),
     ]
 
-test "resolveProgram scopes a file that declares a value under the user module and reports what it did unscoped" = expectEach
+test "resolveProgram reports no error for a file's own value and the unbound error for a name it does not declare" = expectEach
   [
-    ("clean", expectEqual [] (splitGroupMessages "baz = 0\nmain = baz\n")),
+    ("clean", expectEqual [] (splitGroupMessages """
+baz = 0
+main = baz
+""")),
     (
       "unbound",
       expectEqual
         ["unbound variable `nothing`"]
-        (splitGroupMessages "baz = 0\nmain = nothing\n"),
+        (splitGroupMessages """
+baz = 0
+main = nothing
+"""),
     ),
   ]

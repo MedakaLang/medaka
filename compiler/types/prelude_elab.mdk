@@ -35,8 +35,7 @@ import frontend.ast.{
   Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..), EvTable,
   Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
   NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
-  MethodDefault(..), Pat(..), PropParam(..), RecPatField(..), Section(..),
-  patBinders
+  MethodDefault(..), Pat(..), PropParam(..), RecPatField(..), Section(..)
 }
 import frontend.ast_codec.{
   declsSExp, evEntriesSExp, readBinderId, readBool, readDecls, readEvEntries,
@@ -405,30 +404,53 @@ readElabKeyGated gate text = map fst (checkedElab gate text)
 -- less the file's.  Desugar mints core's ordinals in one contiguous run, so the
 -- reader's core holds exactly the file's count of them from its first.
 
+-- What the binder walk does at each binder id it meets: [bhSite] where a binder
+-- is introduced (a pattern variable, a function's, a let-bound function's or a
+-- property parameter's id), [bhOccurrence] where one introduced elsewhere is
+-- named again: an `ERef n (Local b)`, and every id of an or-pattern's later
+-- alternatives, which share the first one's (`patBinders`).
+data BinderHooks = BinderHooks {
+  bhSite : BinderId -> BinderId,
+  bhOccurrence : BinderId -> BinderId,
+}
+
 -- [decls] with [f] applied to every binder id they carry, minted or not.  The
 -- walkers name every constructor, so one added to the AST is a non-exhaustive
 -- match here until it is placed: the arms that carry no binder hand their node
 -- back unchanged.
 mapBinders : (BinderId -> BinderId) -> List Decl -> List Decl
-mapBinders f decls = map (relocDecl f) decls
+mapBinders f decls =
+  map (relocDecl BinderHooks { bhSite = f, bhOccurrence = f }) decls
+
+-- [visit] on the binder id of every binder site of [decls], each once: the walk
+-- `mapBinders` makes, with every occurrence handed back unvisited.
+eachBinderSite : (BinderId -> Unit) -> List Decl -> Unit
+eachBinderSite visit decls =
+  let site =
+    bid =>
+      visit bid
+      bid
+  let _ =
+    map (relocDecl BinderHooks { bhSite = site, bhOccurrence = identity }) decls
+  ()
 
 -- A minted ordinal moved by [offset]; an unminted id stays unminted.
 relocId : Int -> BinderId -> BinderId
 relocId offset (BinderId m i) =
   if i < 0 then BinderId m i else BinderId m (i + offset)
 
-relocDecl : (BinderId -> BinderId) -> Decl -> Decl
-relocDecl o (DFunDef pub n ps e site bid) =
-  DFunDef pub n (map (relocPat o) ps) (relocExpr o e) site (o bid)
-relocDecl o (DLetGroup pub binds) = DLetGroup pub (map (relocBind o) binds)
-relocDecl o (d@(DInterface { methods, ... })) =
-  DInterface { d | methods = map (relocIfaceMethod o) methods }
-relocDecl o (d@(DImpl { methods, ... })) =
-  DImpl { d | methods = map (relocImplMethod o) methods }
-relocDecl o (DProp pub name params body) =
-  DProp pub name (map (relocPropParam o) params) (relocExpr o body)
-relocDecl o (DTest pub name body) = DTest pub name (relocExpr o body)
-relocDecl o (DAttrib attrs d) = DAttrib attrs (relocDecl o d)
+relocDecl : BinderHooks -> Decl -> Decl
+relocDecl h (DFunDef pub n ps e site bid) =
+  DFunDef pub n (map (relocPat h) ps) (relocExpr h e) site (h.bhSite bid)
+relocDecl h (DLetGroup pub binds) = DLetGroup pub (map (relocBind h) binds)
+relocDecl h (d@(DInterface { methods, ... })) =
+  DInterface { d | methods = map (relocIfaceMethod h) methods }
+relocDecl h (d@(DImpl { methods, ... })) =
+  DImpl { d | methods = map (relocImplMethod h) methods }
+relocDecl h (DProp pub name params body) =
+  DProp pub name (map (relocPropParam h) params) (relocExpr h body)
+relocDecl h (DTest pub name body) = DTest pub name (relocExpr h body)
+relocDecl h (DAttrib attrs d) = DAttrib attrs (relocDecl h d)
 relocDecl _ (d@(DTypeSig _ _ _ _)) = d
 relocDecl _ (d@(DExtern _)) = d
 relocDecl _ (d@(DData {})) = d
@@ -437,250 +459,126 @@ relocDecl _ (d@(DEffect _ _ _ _ _ _)) = d
 relocDecl _ (d@(DTypeAlias {})) = d
 relocDecl _ (d@(DNewtype {})) = d
 
-relocPropParam : (BinderId -> BinderId) -> PropParam -> PropParam
-relocPropParam o (PropParam x l b ty) = PropParam x l (o b) ty
+relocPropParam : BinderHooks -> PropParam -> PropParam
+relocPropParam h (PropParam x l b ty) = PropParam x l (h.bhSite b) ty
 
-relocIfaceMethod : (BinderId -> BinderId) -> IfaceMethod -> IfaceMethod
-relocIfaceMethod o (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
-  IfaceMethod n ty (Some (MethodDefault (map (relocClause o) clauses))) mloc
+relocIfaceMethod : BinderHooks -> IfaceMethod -> IfaceMethod
+relocIfaceMethod h (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
+  IfaceMethod n ty (Some (MethodDefault (map (relocClause h) clauses))) mloc
 relocIfaceMethod _ (m@(IfaceMethod _ _ None _)) = m
 
-relocImplMethod : (BinderId -> BinderId) -> ImplMethod -> ImplMethod
-relocImplMethod o (ImplMethod n ps e) =
-  ImplMethod n (map (relocPat o) ps) (relocExpr o e)
+relocImplMethod : BinderHooks -> ImplMethod -> ImplMethod
+relocImplMethod h (ImplMethod n ps e) =
+  ImplMethod n (map (relocPat h) ps) (relocExpr h e)
 
-relocBind : (BinderId -> BinderId) -> LetBind -> LetBind
-relocBind o (LetBind n clauses site bid) =
-  LetBind n (map (relocClause o) clauses) site (o bid)
+relocBind : BinderHooks -> LetBind -> LetBind
+relocBind h (LetBind n clauses site bid) =
+  LetBind n (map (relocClause h) clauses) site (h.bhSite bid)
 
-relocClause : (BinderId -> BinderId) -> FunClause -> FunClause
-relocClause o (FunClause ps b) = FunClause (map (relocPat o) ps) (relocExpr o b)
+relocClause : BinderHooks -> FunClause -> FunClause
+relocClause h (FunClause ps b) = FunClause (map (relocPat h) ps) (relocExpr h b)
 
-relocPat : (BinderId -> BinderId) -> Pat -> Pat
-relocPat o (PVar n l bid) = PVar n l (o bid)
-relocPat o (PAs n l bid p) = PAs n l (o bid) (relocPat o p)
-relocPat o (PAnn p t) = PAnn (relocPat o p) t
-relocPat o (PCon c ps) = PCon c (map (relocPat o) ps)
-relocPat o (PCons h t) = PCons (relocPat o h) (relocPat o t)
-relocPat o (PTuple ps) = PTuple (map (relocPat o) ps)
-relocPat o (PList ps) = PList (map (relocPat o) ps)
-relocPat o (POr ps) = POr (map (relocPat o) ps)
-relocPat o (PRec c fields open) = PRec c (map (relocField o) fields) open
+relocPat : BinderHooks -> Pat -> Pat
+relocPat h (PVar n l bid) = PVar n l (h.bhSite bid)
+relocPat h (PAs n l bid p) = PAs n l (h.bhSite bid) (relocPat h p)
+relocPat h (PAnn p t) = PAnn (relocPat h p) t
+relocPat h (PCon c ps) = PCon c (map (relocPat h) ps)
+relocPat h (PCons hd tl) = PCons (relocPat h hd) (relocPat h tl)
+relocPat h (PTuple ps) = PTuple (map (relocPat h) ps)
+relocPat h (PList ps) = PList (map (relocPat h) ps)
+relocPat h (POr (p :: ps)) =
+  POr (relocPat h p :: map (relocPat { h | bhSite = h.bhOccurrence }) ps)
+relocPat h (PRec c fields open) = PRec c (map (relocField h) fields) open
 relocPat _ PWild = PWild
+relocPat _ (p@(POr [])) = p
 relocPat _ (p@(PLit _)) = p
 relocPat _ (p@(PRng _ _ _)) = p
 
-relocField : (BinderId -> BinderId) -> RecPatField -> RecPatField
-relocField o (RecPatField n l bid sub) =
-  RecPatField n l (o bid) (map (relocPat o) sub)
+relocField : BinderHooks -> RecPatField -> RecPatField
+relocField h (RecPatField n l bid sub) =
+  RecPatField n l (h.bhSite bid) (map (relocPat h) sub)
 
-relocExpr : (BinderId -> BinderId) -> Expr -> Expr
-relocExpr o (ELam ps b) = ELam (map (relocPat o) ps) (relocExpr o b)
-relocExpr o (ELet l r p e1 e2) =
-  ELet l r (relocPat o p) (relocExpr o e1) (relocExpr o e2)
-relocExpr o (ELetGroup bs e2) =
-  ELetGroup (map (relocBind o) bs) (relocExpr o e2)
-relocExpr o (EMatch e0 arms) = EMatch (relocExpr o e0) (map (relocArm o) arms)
-relocExpr o (EGuards arms) = EGuards (map (relocGuardArm o) arms)
-relocExpr o (EBlock stmts) = EBlock (map (relocStmt o) stmts)
-relocExpr o (EDo d stmts) = EDo d (map (relocStmt o) stmts)
-relocExpr o (ELoc l x) = ELoc l (relocExpr o x)
-relocExpr o (EDoOrigin l x) = EDoOrigin l (relocExpr o x)
-relocExpr o (EApp a b) = EApp (relocExpr o a) (relocExpr o b)
-relocExpr o (EIf c t el) = EIf (relocExpr o c) (relocExpr o t) (relocExpr o el)
-relocExpr o (EBinOp op a b r) = EBinOp op (relocExpr o a) (relocExpr o b) r
-relocExpr o (EUnOp op a r) = EUnOp op (relocExpr o a) r
-relocExpr o (EInfix op a b) = EInfix op (relocExpr o a) (relocExpr o b)
-relocExpr o (EFieldAccess x n r) = EFieldAccess (relocExpr o x) n r
-relocExpr o (ERecordCreate n fs) = ERecordCreate n (map (relocAssign o) fs)
-relocExpr o (ERecordUpdate x fs r) =
-  ERecordUpdate (relocExpr o x) (map (relocAssign o) fs) r
-relocExpr o (EVariantUpdate c x fs) =
-  EVariantUpdate c (relocExpr o x) (map (relocAssign o) fs)
-relocExpr o (EArrayLit es) = EArrayLit (map (relocExpr o) es)
-relocExpr o (EListLit es) = EListLit (map (relocExpr o) es)
-relocExpr o (ETuple es) = ETuple (map (relocExpr o) es)
-relocExpr o (EIndex x i) = EIndex (relocExpr o x) (relocExpr o i)
-relocExpr o (ERangeList lo hi incl) =
-  ERangeList (relocExpr o lo) (relocExpr o hi) incl
-relocExpr o (ERangeArray lo hi incl) =
-  ERangeArray (relocExpr o lo) (relocExpr o hi) incl
-relocExpr o (ESlice x lo hi incl) =
-  ESlice (relocExpr o x) (relocExpr o lo) (relocExpr o hi) incl
-relocExpr o (EAnnot x t) = EAnnot (relocExpr o x) t
-relocExpr o (EHeadAnnot x t) = EHeadAnnot (relocExpr o x) t
-relocExpr o (EStringInterp parts) = EStringInterp (map (relocInterp o) parts)
-relocExpr o (ESection (SecRight op x)) = ESection (SecRight op (relocExpr o x))
-relocExpr o (ESection (SecLeft x op)) = ESection (SecLeft (relocExpr o x) op)
-relocExpr o (EMapLit n kvs) =
-  EMapLit n (map ((k, v) => (relocExpr o k, relocExpr o v)) kvs)
-relocExpr o (ESetLit n es) = ESetLit n (map (relocExpr o) es)
-relocExpr o (EAsPat n x) = EAsPat n (relocExpr o x)
-relocExpr o (EOrPat es) = EOrPat (map (relocExpr o) es)
+relocExpr : BinderHooks -> Expr -> Expr
+relocExpr h (ELam ps b) = ELam (map (relocPat h) ps) (relocExpr h b)
+relocExpr h (ELet l r p e1 e2) =
+  ELet l r (relocPat h p) (relocExpr h e1) (relocExpr h e2)
+relocExpr h (ELetGroup bs e2) =
+  ELetGroup (map (relocBind h) bs) (relocExpr h e2)
+relocExpr h (EMatch e0 arms) = EMatch (relocExpr h e0) (map (relocArm h) arms)
+relocExpr h (EGuards arms) = EGuards (map (relocGuardArm h) arms)
+relocExpr h (EBlock stmts) = EBlock (map (relocStmt h) stmts)
+relocExpr h (EDo d stmts) = EDo d (map (relocStmt h) stmts)
+relocExpr h (ELoc l x) = ELoc l (relocExpr h x)
+relocExpr h (EDoOrigin l x) = EDoOrigin l (relocExpr h x)
+relocExpr h (EApp a b) = EApp (relocExpr h a) (relocExpr h b)
+relocExpr h (EIf c t el) = EIf (relocExpr h c) (relocExpr h t) (relocExpr h el)
+relocExpr h (EBinOp op a b r) = EBinOp op (relocExpr h a) (relocExpr h b) r
+relocExpr h (EUnOp op a r) = EUnOp op (relocExpr h a) r
+relocExpr h (EInfix op a b) = EInfix op (relocExpr h a) (relocExpr h b)
+relocExpr h (EFieldAccess x n r) = EFieldAccess (relocExpr h x) n r
+relocExpr h (ERecordCreate n fs) = ERecordCreate n (map (relocAssign h) fs)
+relocExpr h (ERecordUpdate x fs r) =
+  ERecordUpdate (relocExpr h x) (map (relocAssign h) fs) r
+relocExpr h (EVariantUpdate c x fs) =
+  EVariantUpdate c (relocExpr h x) (map (relocAssign h) fs)
+relocExpr h (EArrayLit es) = EArrayLit (map (relocExpr h) es)
+relocExpr h (EListLit es) = EListLit (map (relocExpr h) es)
+relocExpr h (ETuple es) = ETuple (map (relocExpr h) es)
+relocExpr h (EIndex x i) = EIndex (relocExpr h x) (relocExpr h i)
+relocExpr h (ERangeList lo hi incl) =
+  ERangeList (relocExpr h lo) (relocExpr h hi) incl
+relocExpr h (ERangeArray lo hi incl) =
+  ERangeArray (relocExpr h lo) (relocExpr h hi) incl
+relocExpr h (ESlice x lo hi incl) =
+  ESlice (relocExpr h x) (relocExpr h lo) (relocExpr h hi) incl
+relocExpr h (EAnnot x t) = EAnnot (relocExpr h x) t
+relocExpr h (EHeadAnnot x t) = EHeadAnnot (relocExpr h x) t
+relocExpr h (EStringInterp parts) = EStringInterp (map (relocInterp h) parts)
+relocExpr h (ESection (SecRight op x)) = ESection (SecRight op (relocExpr h x))
+relocExpr h (ESection (SecLeft x op)) = ESection (SecLeft (relocExpr h x) op)
+relocExpr h (EMapLit n kvs) =
+  EMapLit n (map ((k, v) => (relocExpr h k, relocExpr h v)) kvs)
+relocExpr h (ESetLit n es) = ESetLit n (map (relocExpr h) es)
+relocExpr h (EAsPat n x) = EAsPat n (relocExpr h x)
+relocExpr h (EOrPat es) = EOrPat (map (relocExpr h) es)
 relocExpr _ (e@(ELit _)) = e
 relocExpr _ (e@(EVar _)) = e
 relocExpr _ (e@(ESection (SecBare _))) = e
 relocExpr _ (e@(EMethodRef _)) = e
 relocExpr _ (e@(EDictApp _)) = e
 relocExpr _ (e@(EVarAt _ _)) = e
-relocExpr o (ERef n (Local b)) = ERef n (Local (o b))
+relocExpr h (ERef n (Local b)) = ERef n (Local (h.bhOccurrence b))
 relocExpr _ (e@(ERef _ (Global _))) = e
 relocExpr _ (e@(EMethodAt _ _)) = e
 relocExpr _ (e@(EDictAt _ _)) = e
 relocExpr _ (e@(ENumLit _ _ _)) = e
 relocExpr _ (e@(EWideLit _ _ _ _)) = e
 
-relocArm : (BinderId -> BinderId) -> Arm -> Arm
-relocArm o (Arm p gs b) =
-  Arm (relocPat o p) (map (relocGuard o) gs) (relocExpr o b)
+relocArm : BinderHooks -> Arm -> Arm
+relocArm h (Arm p gs b) =
+  Arm (relocPat h p) (map (relocGuard h) gs) (relocExpr h b)
 
-relocGuard : (BinderId -> BinderId) -> Guard -> Guard
-relocGuard o (GBool e) = GBool (relocExpr o e)
-relocGuard o (GBind p e) = GBind (relocPat o p) (relocExpr o e)
+relocGuard : BinderHooks -> Guard -> Guard
+relocGuard h (GBool e) = GBool (relocExpr h e)
+relocGuard h (GBind p e) = GBind (relocPat h p) (relocExpr h e)
 
-relocGuardArm : (BinderId -> BinderId) -> GuardArm -> GuardArm
-relocGuardArm o (GuardArm gs b) =
-  GuardArm (map (relocGuard o) gs) (relocExpr o b)
+relocGuardArm : BinderHooks -> GuardArm -> GuardArm
+relocGuardArm h (GuardArm gs b) =
+  GuardArm (map (relocGuard h) gs) (relocExpr h b)
 
-relocStmt : (BinderId -> BinderId) -> DoStmt -> DoStmt
-relocStmt o (DoExpr e) = DoExpr (relocExpr o e)
-relocStmt o (DoBind p e) = DoBind (relocPat o p) (relocExpr o e)
-relocStmt o (DoLet m r p e site) = DoLet m r (relocPat o p) (relocExpr o e) site
-relocStmt o (DoAssign x e) = DoAssign x (relocExpr o e)
-relocStmt o (DoFieldAssign x fs e) = DoFieldAssign x fs (relocExpr o e)
+relocStmt : BinderHooks -> DoStmt -> DoStmt
+relocStmt h (DoExpr e) = DoExpr (relocExpr h e)
+relocStmt h (DoBind p e) = DoBind (relocPat h p) (relocExpr h e)
+relocStmt h (DoLet m r p e site) = DoLet m r (relocPat h p) (relocExpr h e) site
+relocStmt h (DoAssign x e) = DoAssign x (relocExpr h e)
+relocStmt h (DoFieldAssign x fs e) = DoFieldAssign x fs (relocExpr h e)
 
-relocAssign : (BinderId -> BinderId) -> FieldAssign -> FieldAssign
-relocAssign o (FieldAssign n v) = FieldAssign n (relocExpr o v)
+relocAssign : BinderHooks -> FieldAssign -> FieldAssign
+relocAssign h (FieldAssign n v) = FieldAssign n (relocExpr h v)
 
-relocInterp : (BinderId -> BinderId) -> InterpPart -> InterpPart
-relocInterp o (InterpExpr e) = InterpExpr (relocExpr o e)
+relocInterp : BinderHooks -> InterpPart -> InterpPart
+relocInterp h (InterpExpr e) = InterpExpr (relocExpr h e)
 relocInterp _ (p@(InterpStr _)) = p
-
--- [visit] on the binder id of every binder SITE of [decls]: a parameter, `let`,
--- `where`, match-arm, guard-bind or do-bind pattern variable, a let-bound
--- function's, a top-level function's and a property parameter's.  An occurrence
--- (`ERef n (Local b)`) is no site, and an or-pattern is one site per name: its
--- later alternatives share the first one's ids (`patBinders`).  Binders sit only
--- in the declaration kinds named here; `relocDecl` names every kind, so a new
--- kind that carries one is placed there first.
-eachBinderSite : (BinderId -> Unit) -> List Decl -> Unit
-eachBinderSite visit decls = each (siteDecl visit) decls
-
-siteDecl : (BinderId -> Unit) -> Decl -> Unit
-siteDecl visit (DFunDef _ _ ps e _ bid) =
-  visit bid
-  sitePats visit ps
-  siteExpr visit e
-siteDecl visit (DLetGroup _ binds) = each (siteBind visit) binds
-siteDecl visit (DInterface { methods, ... }) =
-  each (siteIfaceMethod visit) methods
-siteDecl visit (DImpl { methods, ... }) =
-  each
-    (m => match m
-      ImplMethod _ ps e =>
-        sitePats visit ps
-        siteExpr visit e)
-    methods
-siteDecl visit (DProp _ _ params body) =
-  each
-    (param => match param
-      PropParam _ _ b _ => visit b)
-    params
-  siteExpr visit body
-siteDecl visit (DTest _ _ body) = siteExpr visit body
-siteDecl visit (DAttrib _ d) = siteDecl visit d
-siteDecl _ _ = ()
-
-siteIfaceMethod : (BinderId -> Unit) -> IfaceMethod -> Unit
-siteIfaceMethod visit (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
-  each (siteClause visit) clauses
-siteIfaceMethod _ _ = ()
-
-siteBind : (BinderId -> Unit) -> LetBind -> Unit
-siteBind visit (LetBind _ clauses _ bid) =
-  visit bid
-  each (siteClause visit) clauses
-
-siteClause : (BinderId -> Unit) -> FunClause -> Unit
-siteClause visit (FunClause ps b) =
-  sitePats visit ps
-  siteExpr visit b
-
-sitePats : (BinderId -> Unit) -> List Pat -> Unit
-sitePats visit ps = each (p => each (nb => visit (snd nb)) (patBinders p)) ps
-
-siteExpr : (BinderId -> Unit) -> Expr -> Unit
-siteExpr visit (ELam ps b) =
-  sitePats visit ps
-  siteExpr visit b
-siteExpr visit (ELet _ _ p e1 e2) =
-  sitePats visit [p]
-  siteExpr visit e1
-  siteExpr visit e2
-siteExpr visit (ELetGroup bs e2) =
-  each (siteBind visit) bs
-  siteExpr visit e2
-siteExpr visit (EMatch e0 arms) =
-  siteExpr visit e0
-  each (siteArm visit) arms
-siteExpr visit (EGuards arms) = each (siteGuardArm visit) arms
-siteExpr visit (EBlock stmts | EDo _ stmts) = each (siteStmt visit) stmts
-siteExpr visit (ELoc _ x | EDoOrigin _ x | EAnnot x _ | EHeadAnnot x _) =
-  siteExpr visit x
-siteExpr visit (EApp a b | EIndex a b | EInfix _ a b | EBinOp _ a b _) =
-  siteExprs visit [a, b]
-siteExpr visit (EIf c t el) = siteExprs visit [c, t, el]
-siteExpr visit (EUnOp _ a _ | EFieldAccess a _ _ | EAsPat _ a) =
-  siteExpr visit a
-siteExpr visit (ERecordCreate _ fs) = each (siteAssign visit) fs
-siteExpr visit (ERecordUpdate x fs _ | EVariantUpdate _ x fs) =
-  siteExpr visit x
-  each (siteAssign visit) fs
-siteExpr visit (EArrayLit es | EListLit es | ETuple es | ESetLit _ es | EOrPat es) =
-  siteExprs visit es
-siteExpr visit (ERangeList lo hi _ | ERangeArray lo hi _) =
-  siteExprs visit [lo, hi]
-siteExpr visit (ESlice x lo hi _) = siteExprs visit [x, lo, hi]
-siteExpr visit (EStringInterp parts) =
-  each
-    (part => match part
-      InterpExpr e => siteExpr visit e
-      InterpStr _ => ())
-    parts
-siteExpr visit (ESection (SecRight _ x | SecLeft x _)) = siteExpr visit x
-siteExpr visit (EMapLit _ kvs) = each ((k, v) => siteExprs visit [k, v]) kvs
-siteExpr _ (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  ()
-
-siteExprs : (BinderId -> Unit) -> List Expr -> Unit
-siteExprs visit es = each (siteExpr visit) es
-
-siteArm : (BinderId -> Unit) -> Arm -> Unit
-siteArm visit (Arm p gs b) =
-  sitePats visit [p]
-  each (siteGuard visit) gs
-  siteExpr visit b
-
-siteGuard : (BinderId -> Unit) -> Guard -> Unit
-siteGuard visit (GBool e) = siteExpr visit e
-siteGuard visit (GBind p e) =
-  sitePats visit [p]
-  siteExpr visit e
-
-siteGuardArm : (BinderId -> Unit) -> GuardArm -> Unit
-siteGuardArm visit (GuardArm gs b) =
-  each (siteGuard visit) gs
-  siteExpr visit b
-
-siteStmt : (BinderId -> Unit) -> DoStmt -> Unit
-siteStmt visit (DoExpr e | DoAssign _ e | DoFieldAssign _ _ e) =
-  siteExpr visit e
-siteStmt visit (DoBind p e | DoLet _ _ p e _) =
-  sitePats visit [p]
-  siteExpr visit e
-
-siteAssign : (BinderId -> Unit) -> FieldAssign -> Unit
-siteAssign visit (FieldAssign _ v) = siteExpr visit v
 
 -- The ordinals a tree minted: the first of them and how many there are.
 public export data BinderRun = BinderRun {

@@ -499,7 +499,7 @@ public export data Env = Env {
   effects : List String,  -- to do per field mention — the wide-record resolve quadratic (#984).  The
   imported : OrdMap Unit,  -- plain `fieldOwners` list is kept only for the rare `ownsAnyField` error path.
   importedModuleValues : List (String, List String),
-  bareScope : Option NameScope,  -- the module's bare-name ladder
+  bareScope : NameScope,  -- the module's bare-name ladder
   exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
   strippedCtorAmbiguous : List (String, List String),
   ctorAliasShadow : List (String, String),
@@ -1249,13 +1249,11 @@ isModId n (mid, _) = mid == n
 -- or, for a dotted spelling `A.n`, by the surfaces of the imports aliased `A`.
 -- Two at the module's own rung are a declaration error, reported where declared.
 ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
-ambiguousBinding env n = do
-  s <- env.bareScope
-  match occurrenceBinding s n
-    Some (Ambiguous RungExplicit ts) => Some (RungExplicit, ts)
-    Some (Ambiguous RungWild ts) => Some (RungWild, ts)
-    Some (Ambiguous RungQualified ts) => Some (RungQualified, ts)
-    _ => None
+ambiguousBinding env n = match occurrenceBinding env.bareScope n
+  Some (Ambiguous RungExplicit ts) => Some (RungExplicit, ts)
+  Some (Ambiguous RungWild ts) => Some (RungWild, ts)
+  Some (Ambiguous RungQualified ts) => Some (RungQualified, ts)
+  _ => None
 
 -- The error for an occurrence `ambiguousBinding` holds.
 ambiguityErrors : Option Loc ->
@@ -1287,9 +1285,7 @@ ambigDecl env t =
   }
 
 ambigMods : Env -> String -> List String
-ambigMods env n = match env.bareScope
-  Some s => bindingImporters s NsValue n
-  None => []
+ambigMods env n = bindingImporters env.bareScope NsValue n
 
 -- The modules that brought the two or more declarations the imports bind [n]
 -- to in [ns], a constructor, type, interface or effect-label namespace, when
@@ -1297,11 +1293,9 @@ ambigMods env n = match env.bareScope
 -- and a type of one spelling, which one file may declare, never contest each
 -- other (`test/references_fixtures/iface_ty_collide`).
 importAmbiguity : Env -> Ns -> String -> Option (List String)
-importAmbiguity env ns n = do
-  s <- env.bareScope
-  match namespaceBinding s ns n
-    Some (Ambiguous _ _) => Some (bindingImporters s ns n)
-    _ => None
+importAmbiguity env ns n = match namespaceBinding env.bareScope ns n
+  Some (Ambiguous _ _) => Some (bindingImporters env.bareScope ns n)
+  _ => None
 
 -- The modules a constructor occurrence [n] is contested between: the imports
 -- that bind it ambiguously, else the post-strip collision its spelling strips
@@ -2373,7 +2367,7 @@ buildEnv scope runtimeDecls preludeDecls prog internalGuard =
     effects = effectNames prog,
     imported = importedM,
     importedModuleValues = [],
-    bareScope = Some scope,
+    bareScope = scope,
     exportsOf = _ => None,
     strippedCtorAmbiguous = [],
     ctorAliasShadow = [],
@@ -4361,7 +4355,7 @@ buildEnvMM scope ps known prog internalGuard =
     effects = effectNames prog ++ impEffects,
     imported = importedM,
     importedModuleValues = impModValues,
-    bareScope = Some scope,
+    bareScope = scope,
     exportsOf = surfaceOfModule ps known,
     strippedCtorAmbiguous = strippedCtorAmbiguity known prog,
     ctorAliasShadow = aliasShadowedCtors known prog,
@@ -4878,7 +4872,8 @@ resolvedExports : ResolvedModule -> Option ModuleExports
 resolvedExports (ResolvedModule _ _ _ exp _) = exp
 
 -- Each module's scope by module id: the scope resolve judged the module's names
--- in, which a drive of the program reads instead of building its own.
+-- in, and the one a drive of the program marks them by, so the two answer every
+-- bare name alike.
 export
 resolvedScopes : ResolvedProgram -> OrdMap NameScope
 resolvedScopes (ResolvedProgram _ _ _ mods) =

@@ -36,39 +36,27 @@ readElabKey : String -> Result InterfaceFault InterfaceKey
 readElabKeyGated : (InterfaceKey -> Option String) -> String -> Result InterfaceFault InterfaceKey
 readRuntimeType : SexpCursor -> RuntimeType
 referencedRows : List Decl -> List EvEntry -> List EvEntry
-relocArm : (BinderId -> BinderId) -> Arm -> Arm
-relocAssign : (BinderId -> BinderId) -> FieldAssign -> FieldAssign
-relocBind : (BinderId -> BinderId) -> LetBind -> LetBind
-relocClause : (BinderId -> BinderId) -> FunClause -> FunClause
-relocDecl : (BinderId -> BinderId) -> Decl -> Decl
+relocArm : BinderHooks -> Arm -> Arm
+relocAssign : BinderHooks -> FieldAssign -> FieldAssign
+relocBind : BinderHooks -> LetBind -> LetBind
+relocClause : BinderHooks -> FunClause -> FunClause
+relocDecl : BinderHooks -> Decl -> Decl
 relocDecls : Int -> List Decl -> List Decl
-relocExpr : (BinderId -> BinderId) -> Expr -> Expr
-relocField : (BinderId -> BinderId) -> RecPatField -> RecPatField
-relocGuard : (BinderId -> BinderId) -> Guard -> Guard
-relocGuardArm : (BinderId -> BinderId) -> GuardArm -> GuardArm
+relocExpr : BinderHooks -> Expr -> Expr
+relocField : BinderHooks -> RecPatField -> RecPatField
+relocGuard : BinderHooks -> Guard -> Guard
+relocGuardArm : BinderHooks -> GuardArm -> GuardArm
 relocId : Int -> BinderId -> BinderId
-relocIfaceMethod : (BinderId -> BinderId) -> IfaceMethod -> IfaceMethod
-relocImplMethod : (BinderId -> BinderId) -> ImplMethod -> ImplMethod
-relocInterp : (BinderId -> BinderId) -> InterpPart -> InterpPart
-relocPat : (BinderId -> BinderId) -> Pat -> Pat
-relocPropParam : (BinderId -> BinderId) -> PropParam -> PropParam
-relocStmt : (BinderId -> BinderId) -> DoStmt -> DoStmt
+relocIfaceMethod : BinderHooks -> IfaceMethod -> IfaceMethod
+relocImplMethod : BinderHooks -> ImplMethod -> ImplMethod
+relocInterp : BinderHooks -> InterpPart -> InterpPart
+relocPat : BinderHooks -> Pat -> Pat
+relocPropParam : BinderHooks -> PropParam -> PropParam
+relocStmt : BinderHooks -> DoStmt -> DoStmt
 relocated : Int -> PreludeElab -> PreludeElab
 renderElabFault : InterfaceFault -> String
 rowsProblem : Array Bool -> Int -> List EvEntry -> Option String
 seedPreludeElab : (Int, Int) -> PreludeElab -> Unit
 sexpBinder : BinderRow -> SExp
-siteArm : (BinderId -> Unit) -> Arm -> Unit
-siteAssign : (BinderId -> Unit) -> FieldAssign -> Unit
-siteBind : (BinderId -> Unit) -> LetBind -> Unit
-siteClause : (BinderId -> Unit) -> FunClause -> Unit
-siteDecl : (BinderId -> Unit) -> Decl -> Unit
-siteExpr : (BinderId -> Unit) -> Expr -> Unit
-siteExprs : (BinderId -> Unit) -> List Expr -> Unit
-siteGuard : (BinderId -> Unit) -> Guard -> Unit
-siteGuardArm : (BinderId -> Unit) -> GuardArm -> Unit
-siteIfaceMethod : (BinderId -> Unit) -> IfaceMethod -> Unit
-sitePats : (BinderId -> Unit) -> List Pat -> Unit
-siteStmt : (BinderId -> Unit) -> DoStmt -> Unit
 treeSitesProblem : PreludeElab -> Option (String, String)
 withShippedRows : Option PreludeElab -> List EvEntry -> Map Int BinderRow -> (List EvEntry, Map Int BinderRow)

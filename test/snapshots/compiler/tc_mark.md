@@ -1,5 +1,5 @@
 # META
-source_lines=1151
+source_lines=1153
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -705,7 +705,9 @@ scopeAnswersOf scopes =
     saAliasKey = aliasKeyFrom userScopes,
   }
 
--- The drive's scope answers, or the gap that left a drive without them.
+-- The drive's scope answers, or the gap that left a drive without them.  It is
+-- `toResult` with the panic's text, a function of its own so a test can read that
+-- text: a `test` cannot catch the panic `markSetsOf` raises on the gap.
 scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
 scopeAnswersIn (Some found) = Ok found
 scopeAnswersIn None =

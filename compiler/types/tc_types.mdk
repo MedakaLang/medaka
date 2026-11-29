@@ -3340,7 +3340,7 @@ public export data ModuleSeed = ModuleSeed {
 -- compute the mark sets, and run the core pass.  `graphPreamble` below is the
 -- function; `checkModules` reads three of its components.
 --
--- #1110: the caller acquires type-constructor identity FIRST
+-- The caller acquires type-constructor identity FIRST
 -- (`stampGraphTyOrigins`, the resolve→typecheck channel) and hands this preamble
 -- the ALREADY-STAMPED prelude and modules.  It is not done here, where one line
 -- would serve both callers: each caller stamps first and hands the stamped decls
@@ -3365,9 +3365,9 @@ public export data ModuleSeed = ModuleSeed {
 -- its imports' did not, and core's cannot change under a process.  So the
 -- prelude's own contribution to each is derived once and RESUMED -- the envelope
 -- fold from its accumulator (`DeclEnvAcc`), the three graph identity indexes from
--- core's rows, the mark sets from core's decl-level facts.  MEASURED on the
--- `import list` warm analyze of ruling 7's LSP proxy: the preamble was
--- 49.6M of 97.2M Ir, of which `buildDeclEnvs` 33.2M and `markSetsOf` 11.3M.
+-- core's rows, the mark sets from core's decl-level facts.  On a warm analyze
+-- the preamble is a large share of the work, most of it `buildDeclEnvs` and
+-- `markSetsOf`.
 --
 -- The key is the SAME `desugaredPreludeKey` generation pair `checkCoreMemoized`
 -- uses, and for the same reason: the AST carries mutable Refs and no equality, so
