@@ -1601,9 +1601,9 @@ kind = "native"
 migration = "done"
 run = "test/cross_project_deps_test.mdk"
 oracles = []
-sources = ["compiler/driver/loader.mdk", "compiler/driver/package_graph.mdk", "compiler/support/manifest.mdk", "compiler/support/path.mdk", "compiler/tools/add_cmd.mdk", "compiler/tools/fetch_cmd.mdk", "docs/spec/MANIFEST.md", "test/compiler_cli_test_support.mdk", "test/cross_project_deps_test.mdk"]
+sources = ["compiler/driver/build_cmd.mdk", "compiler/driver/link_libraries.mdk", "compiler/driver/loader.mdk", "compiler/driver/package_graph.mdk", "compiler/support/manifest.mdk", "compiler/support/path.mdk", "compiler/tools/add_cmd.mdk", "compiler/tools/fetch_cmd.mdk", "docs/spec/MANIFEST.md", "test/compiler_cli_test_support.mdk", "test/cross_project_deps_test.mdk"]
 corpus = ["test/cross_project_fixtures"]
-toolchain = []
+toolchain = ["clang", "ar"]
 link = "production"
 
 [[gate]]

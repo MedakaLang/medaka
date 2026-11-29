@@ -8,7 +8,7 @@
 import test_process.{
   medakaBin, medakaRoot, underRoot, boundedVerb, withScratchDir
 }
-import compiler_cli_test_support.{boundedInTree}
+import compiler_cli_test_support.{boundedInTree, writeTree}
 import fs.{mkdirAll, fixtureFiles}
 import string.{contains, endsWith, lines, trimRight, words}
 import list.{filter}
@@ -57,6 +57,20 @@ graded : Result String a ->
 graded (Err e) _ = fail e
 graded (Ok v) k = k v
 
+-- The probe's C half compiled to the object [out], which is returned.
+compileProbe : String -> <Exec, IO, FileRead, FileWrite> Result String String
+compileProbe out = do
+  _ <- okOutput
+    "compile ffi_abi_probe.c"
+    (boundedVerb "clang" [
+      "-O2",
+      "-c",
+      "\{fixDir ()}/ffi_abi_probe.c",
+      "-o",
+      out,
+    ])
+  Ok out
+
 -- The linkable runtime+fixture object: the runtime built with the plain link
 -- (MEDAKA_NO_LTO, since `ld -r` cannot merge ThinLTO bitcode), the probe's C half,
 -- merged by `ld -r`.
@@ -65,15 +79,7 @@ buildCombined w = do
   _ <- okOutput
     "--emit-rt-obj"
     (medakaEnv ["MEDAKA_NO_LTO=1"] ["build", "--emit-rt-obj", "\{w}/rt.o"])
-  _ <- okOutput
-    "compile ffi_abi_probe.c"
-    (boundedVerb "clang" [
-      "-O2",
-      "-c",
-      "\{fixDir ()}/ffi_abi_probe.c",
-      "-o",
-      "\{w}/probe.o",
-    ])
+  _ <- compileProbe "\{w}/probe.o"
   _ <- okOutput
     "ld -r"
     (boundedVerb "ld" [
@@ -143,15 +149,8 @@ linkProject p = do
   Ok "\{p}/main.mdk"
 
 cell3 : String -> <Exec, IO, FileRead, FileWrite> Expectation
-cell3 w = graded (linkProject "\{w}/proj") (mainPath => graded (okOutput
-  "compile probe_lib"
-  (boundedVerb "clang" [
-    "-O2",
-    "-c",
-    "\{fixDir ()}/ffi_abi_probe.c",
-    "-o",
-    "\{w}/probe_lib.o",
-  ])) (_ => graded (okOutput
+cell3 w = graded (linkProject "\{w}/proj") (mainPath => graded (compileProbe
+  "\{w}/probe_lib.o") (_ => graded (okOutput
   "ar rcs libffiprobe.a"
   (boundedVerb "ar" [
     "rcs",
@@ -1012,26 +1011,13 @@ test "raw constant globals and lexical shadows win; unshadowed builtins retain t
         ))
         rawConstantRows)))))
 
--- # Cells 19-31: the library a `[foreign-libraries]` line names reaches the link
--- line of the package graph (B-FFI-LIB-NOT-FOUND; the rules of link_libraries.mdk).
--- The library `twice` is `libtwice.a`, the probe's object archived as cell 3 does,
--- and the extern `ffiAddInts` doubles a value through a dependency's `dbl`, so a
--- row that links prints the doubled number. Each row writes its trees in scratch,
--- builds its entry with `medaka build`, and grades the exit code and the output.
-
--- The probe's object, compiled once for the rows that archive it.
-graphObject : String -> <Exec, IO, FileRead, FileWrite> Result String String
-graphObject w = do
-  _ <- okOutput
-    "compile ffi_abi_probe.c"
-    (boundedVerb "clang" [
-      "-O2",
-      "-c",
-      "\{fixDir ()}/ffi_abi_probe.c",
-      "-o",
-      "\{w}/graph_probe.o",
-    ])
-  Ok "\{w}/graph_probe.o"
+-- # Foreign libraries through the package graph: the library a
+-- `[foreign-libraries]` line names reaches the link line (B-FFI-LIB-NOT-FOUND;
+-- the rules of link_libraries.mdk). The library `twice` is `libtwice.a`, the
+-- probe's object archived as cell 3 does, and the extern `ffiAddInts` doubles a
+-- value through a dependency's `dbl`, so a row that links prints the doubled
+-- number. Each row writes its trees in scratch, builds its entry with
+-- `medaka build`, and grades the exit code and the output.
 
 -- `lib<name>.a` in [dir], holding the probe's object [obj].
 graphArchiveNamed : String ->
@@ -1051,60 +1037,141 @@ graphArchive : String ->
   <Exec, IO, FileRead, FileWrite> Result String Unit
 graphArchive = graphArchiveNamed "twice"
 
--- Each (directory, files) pair is written in turn; a directory is made if need be.
-graphWrite : List (String, List (String, String)) ->
-  <Exec, IO, FileRead, FileWrite> Result String Unit
-graphWrite [] = Ok ()
-graphWrite ((dir, files) :: rest) = do
-  _ <- ffiWriteProject dir files
-  graphWrite rest
-
 -- `dep`'s module: `dbl` doubles through the probe's `ffiAddInts`.
 graphDepLib : String
 graphDepLib =
-  "extern ffiAddInts : Int -> Int -> <FFI \"c\"> Int\n\nexport\ndbl : Int -> <FFI \"c\"> Int\ndbl x = ffiAddInts x x\n"
+  """
+  extern ffiAddInts : Int -> Int -> <FFI "c"> Int
+
+  export
+  dbl : Int -> <FFI "c"> Int
+  dbl x = ffiAddInts x x
+  """
 
 -- `mid`'s module: `quad` doubles twice, through `dep`.
 graphMidLib : String
 graphMidLib =
-  "import dep.lib.t.{dbl}\n\nexport\nquad : Int -> <FFI \"c\"> Int\nquad x = dbl (dbl x)\n"
+  """
+  import dep.lib.t.{dbl}
+
+  export
+  quad : Int -> <FFI "c"> Int
+  quad x = dbl (dbl x)
+  """
 
 -- The entry of a root that imports `dep` (prints 42), and of one that imports `mid` (prints 40).
 graphDepMain : String
 graphDepMain =
-  "import dep.lib.t.{dbl}\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (dbl 21)\n"
+  """
+  import dep.lib.t.{dbl}
+
+  main : <IO, FFI "c*"> Unit
+  main = println (dbl 21)
+  """
 
 graphMidMain : String
 graphMidMain =
-  "import mid.lib.m.{quad}\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (quad 10)\n"
+  """
+  import mid.lib.m.{quad}
+
+  main : <IO, FFI "c*"> Unit
+  main = println (quad 10)
+  """
+
+-- The entry of a root that imports `dep` and gives `dbl` a string: a type error.
+graphMistypedMain : String
+graphMistypedMain =
+  """
+  import dep.lib.t.{dbl}
+
+  main : <IO, FFI "c"> Unit
+  main = println (dbl "x")
+  """
 
 -- The root's own library: an extern the root's `twice` line supplies (prints 42).
 graphRootMain : String
 graphRootMain =
-  "extern ffiAddInts : Int -> Int -> <FFI \"c\"> Int\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (ffiAddInts 21 21)\n"
+  """
+  extern ffiAddInts : Int -> Int -> <FFI "c"> Int
 
--- Manifests. `dep` declares `twice = "vendor"`, or `twice = ""`.
+  main : <IO, FFI "c*"> Unit
+  main = println (ffiAddInts 21 21)
+  """
+
+-- An entry that calls libm's `cbrt`.
+graphKeyMain : String
+graphKeyMain =
+  """
+  extern cbrt : Float -> <FFI "c"> Float
+
+  main : <IO, FFI "c"> Unit
+  main = println (cbrt 27.0)
+  """
+
+-- The manifest of package [name] whose `[foreign-libraries]` section is [body].
+graphManifestOf : String -> String -> String
+graphManifestOf name body =
+  "[package]\nname = \"\{name}\"\n\n[foreign-libraries]\n\{body}"
+
+-- Manifests. `dep` declares `twice = "vendor"`, or `twice = ""`; the root
+-- declares `dep`, or `mid` (which declares `dep`), or `twice = "vendor"` itself.
 graphDepVendor : String
-graphDepVendor =
-  "[package]\nname = \"dep\"\n\n[foreign-libraries]\ntwice = \"vendor\"\n"
+graphDepVendor = graphManifestOf "dep" "twice = \"vendor\"\n"
 
 graphDepBlank : String
-graphDepBlank =
-  "[package]\nname = \"dep\"\n\n[foreign-libraries]\ntwice = \"\"\n"
+graphDepBlank = graphManifestOf "dep" "twice = \"\"\n"
+
+graphAppOwnLib : String
+graphAppOwnLib = graphManifestOf "app" "twice = \"vendor\"\n"
 
 graphApp : String
-graphApp = "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n"
+graphApp = """
+  [package]
+  name = "app"
+
+  [dependencies]
+  dep = "../dep"
+  """
 
 graphAppMid : String
-graphAppMid = "[package]\nname = \"app\"\n\n[dependencies]\nmid = \"../mid\"\n"
+graphAppMid = """
+  [package]
+  name = "app"
+
+  [dependencies]
+  mid = "../mid"
+  """
 
 graphMid : String
-graphMid = "[package]\nname = \"mid\"\n\n[dependencies]\ndep = \"../dep\"\n"
+graphMid = """
+  [package]
+  name = "mid"
+
+  [dependencies]
+  dep = "../dep"
+  """
 
 -- [manifest] with a root `twice` line naming the directory [dir].
 graphRootLib : String -> String -> String
 graphRootLib manifest dir =
   manifest ++ "\n[foreign-libraries]\ntwice = \"\{dir}\"\n"
+
+-- The files of `dep` (its manifest is [manifest]), of `mid`, and of the root `app`
+-- (its manifest is [manifest], its entry [main]), below one row's directory.
+graphDepFiles : String -> List (String, String)
+graphDepFiles manifest = [
+  ("dep/medaka.toml", manifest),
+  ("dep/lib/t.mdk", graphDepLib),
+]
+
+graphMidFiles : List (String, String)
+graphMidFiles = [("mid/medaka.toml", graphMid), ("mid/lib/m.mdk", graphMidLib)]
+
+graphAppFiles : String -> String -> List (String, String)
+graphAppFiles manifest main = [
+  ("app/medaka.toml", manifest),
+  ("app/main.mdk", main),
+]
 
 -- `medaka build [entry] -o [bin]` under [envs]: its exit code and its output.
 graphBuild : List String ->
@@ -1179,265 +1246,203 @@ graphRuns notes bin want (Ok (got, log)) =
       graphPrints bin want,
     ]
 
--- f1: `dep` declares `twice = "vendor"` and the root says nothing, so the archive
--- in `dep` is not searched: B-FFI-LIB-NOT-FOUND, at `dep`'s manifest, no emitter.
-graphF1Tree : String ->
+-- What a row's build comes to: refused with the needles (and no note), refused
+-- before any emitter runs, or linked, saying the notes and printing the output.
+data GraphWant =
+  | GraphRefused (List String)
+  | GraphRefusedBeforeEmitter (List String)
+  | GraphLinks (List String) String
+
+-- One row: the files it writes below its directory (each with its path there), the
+-- directory that gets `libtwice.a` if any, the environment of the build, and
+-- what the build comes to. The entry is always `app/main.mdk`.
+data GraphRow = GraphRow {
+  grFiles : List (String, String),
+  grArchive : Option String,
+  grEnvs : List String,
+  grWant : GraphWant,
+}
+
+-- The build of the entry under [bin] graded as [want] says.
+graphGrade : GraphWant ->
+  List String ->
   String ->
-  <Exec, IO, FileRead, FileWrite> Result String Unit
-graphF1Tree w obj = do
-  _ <- graphWrite [
-    ("\{w}/f1/dep", [("medaka.toml", graphDepVendor)]),
-    ("\{w}/f1/dep/lib", [("t.mdk", graphDepLib)]),
-    ("\{w}/f1/app", [("medaka.toml", graphApp), ("main.mdk", graphDepMain)]),
-  ]
-  graphArchive obj "\{w}/f1/dep/vendor"
+  String ->
+  <Exec, IO> Expectation
+graphGrade (GraphRefused needles) envs entry bin =
+  graphFails 1 needles (graphBuild envs entry bin)
+graphGrade (GraphRefusedBeforeEmitter needles) envs entry bin =
+  graphFailsNoEmitter 1 needles (graphBuild ("MEDAKA_PERF=1" :: envs) entry bin)
+graphGrade (GraphLinks notes want) envs entry bin =
+  graphRuns notes bin want (graphBuild envs entry bin)
 
-graphF1 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphF1 w obj = graded (graphF1Tree w obj) (_ =>
-  graphFailsNoEmitter
-    1
-    [
-      "B-FFI-LIB-NOT-FOUND",
-      "foreign library `twice` not found",
-      "dep/medaka.toml:5",
-      "twice = \"../dep/vendor\"",
-    ]
-    (graphBuild ["MEDAKA_PERF=1"] "\{w}/f1/app/main.mdk" "\{w}/f1.bin"))
+-- The row [mk] builds for the directory `<w>/<slug>`: its files written, its
+-- archive made from the probe's object [obj], its build graded.
+graphRow : String ->
+  String ->
+  String ->
+  (String -> GraphRow) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+graphRow w obj slug mk =
+  let dir = "\{w}/\{slug}"
+  let row = mk dir
+  graded (writeTree dir row.grFiles) (_ =>
+    graded
+      (match row.grArchive
+        None => Ok ()
+        Some rel => graphArchive obj "\{dir}/\{rel}")
+      (_ =>
+        graphGrade row.grWant row.grEnvs "\{dir}/app/main.mdk" "\{dir}.bin"))
 
--- f2: f1 plus the root's `twice = "../dep/vendor"`: links, prints 42, no note.
-graphF2 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphF2 w obj = graded (graphWrite [
-  ("\{w}/f2/dep", [("medaka.toml", graphDepVendor)]),
-  ("\{w}/f2/dep/lib", [("t.mdk", graphDepLib)]),
-  (
-    "\{w}/f2/app",
-    [
-      ("medaka.toml", graphRootLib graphApp "../dep/vendor"),
-      ("main.mdk", graphDepMain),
-    ],
-  ),
-]) (_ => graded (graphArchive obj "\{w}/f2/dep/vendor") (_ =>
-  graphRuns
-    []
-    "\{w}/f2.bin"
-    "42"
-    (graphBuild [] "\{w}/f2/app/main.mdk" "\{w}/f2.bin")))
+-- `dep` declares `twice = "vendor"` and the root says nothing, so the archive
+-- in `dep` is not searched: B-FFI-LIB-NOT-FOUND, at `dep`'s manifest, no emitter.
+graphDepLibraryNotFound : String -> GraphRow
+graphDepLibraryNotFound _ = GraphRow {
+  grFiles = graphDepFiles graphDepVendor ++ graphAppFiles graphApp graphDepMain,
+  grArchive = Some "dep/vendor",
+  grEnvs = [],
+  grWant = GraphRefusedBeforeEmitter [
+    "B-FFI-LIB-NOT-FOUND",
+    "foreign library `twice` not found",
+    "dep/medaka.toml:5",
+    "twice = \"../dep/vendor\"",
+  ],
+}
 
--- f3: `dep` declares `twice = ""` and the archive is on LIBRARY_PATH: links, prints 42, no note.
-graphF3 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphF3 w obj = graded (graphWrite [
-  ("\{w}/f3/dep", [("medaka.toml", graphDepBlank)]),
-  ("\{w}/f3/dep/lib", [("t.mdk", graphDepLib)]),
-  ("\{w}/f3/app", [("medaka.toml", graphApp), ("main.mdk", graphDepMain)]),
-]) (_ => graded (graphArchive obj "\{w}/f3/libpath") (_ =>
-  graphRuns
-    []
-    "\{w}/f3.bin"
-    "42"
-    (graphBuild
-      ["LIBRARY_PATH=\{w}/f3/libpath"]
-      "\{w}/f3/app/main.mdk"
-      "\{w}/f3.bin")))
+-- The root's `twice = "../dep/vendor"` names the directory of `dep`'s library: it
+-- links, prints 42, no note.
+graphRootLineFindsLibrary : String -> GraphRow
+graphRootLineFindsLibrary _ = GraphRow {
+  grFiles =
+    graphDepFiles graphDepVendor
+      ++ graphAppFiles (graphRootLib graphApp "../dep/vendor") graphDepMain,
+  grArchive = Some "dep/vendor",
+  grEnvs = [],
+  grWant = GraphLinks [] "42",
+}
 
--- f4: app -> mid -> dep, with `dep`'s `twice = "vendor"` and no root line: not found, naming `dep`'s manifest.
-graphF4 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphF4 w obj = graded (graphWrite [
-  ("\{w}/f4/dep", [("medaka.toml", graphDepVendor)]),
-  ("\{w}/f4/dep/lib", [("t.mdk", graphDepLib)]),
-  ("\{w}/f4/mid", [("medaka.toml", graphMid)]),
-  ("\{w}/f4/mid/lib", [("m.mdk", graphMidLib)]),
-  ("\{w}/f4/app", [("medaka.toml", graphAppMid), ("main.mdk", graphMidMain)]),
-]) (_ => graded (graphArchive obj "\{w}/f4/dep/vendor") (_ =>
-  graphFails
-    1
-    [
-      "B-FFI-LIB-NOT-FOUND", "foreign library `twice` not found",
-      "dep/medaka.toml:5"
-    ]
-    (graphBuild [] "\{w}/f4/app/main.mdk" "\{w}/f4.bin")))
+-- `dep` declares `twice = ""` and the archive is on LIBRARY_PATH: links, prints 42, no note.
+graphLibraryPathFindsLibrary : String -> GraphRow
+graphLibraryPathFindsLibrary dir = GraphRow {
+  grFiles = graphDepFiles graphDepBlank ++ graphAppFiles graphApp graphDepMain,
+  grArchive = Some "libpath",
+  grEnvs = ["LIBRARY_PATH=\{dir}/libpath"],
+  grWant = GraphLinks [] "42",
+}
 
--- f6: `dep` declares `twice = "vendor"` and the root never imports it: still not found, at `dep`'s manifest.
-graphF6 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphF6 w obj = graded (graphWrite [
-  ("\{w}/f6/dep", [("medaka.toml", graphDepVendor)]),
-  ("\{w}/f6/dep/lib", [("t.mdk", graphDepLib)]),
-  (
-    "\{w}/f6/app",
-    [("medaka.toml", graphApp), ("main.mdk", "main = println 7\n")],
-  ),
-]) (_ => graded (graphArchive obj "\{w}/f6/dep/vendor") (_ =>
-  graphFails
-    1
-    [
-      "B-FFI-LIB-NOT-FOUND", "foreign library `twice` not found",
-      "dep/medaka.toml:5"
-    ]
-    (graphBuild [] "\{w}/f6/app/main.mdk" "\{w}/f6.bin")))
+-- app -> mid -> dep, with `dep`'s `twice = "vendor"` and no root line: not found, naming `dep`'s manifest.
+graphTransitiveLibraryNotFound : String -> GraphRow
+graphTransitiveLibraryNotFound _ = GraphRow {
+  grFiles =
+    graphDepFiles graphDepVendor
+      ++ graphMidFiles
+      ++ graphAppFiles graphAppMid graphMidMain,
+  grArchive = Some "dep/vendor",
+  grEnvs = [],
+  grWant = GraphRefused [
+    "B-FFI-LIB-NOT-FOUND",
+    "foreign library `twice` not found",
+    "dep/medaka.toml:5",
+  ],
+}
 
--- f8: the root's `twice = "/nonexist"` decides for every package: not found in /nonexist, the root's line, no note.
-graphF8 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphF8 w obj = graded (graphWrite [
-  ("\{w}/f8/dep", [("medaka.toml", graphDepVendor)]),
-  ("\{w}/f8/dep/lib", [("t.mdk", graphDepLib)]),
-  (
-    "\{w}/f8/app",
-    [
-      ("medaka.toml", graphRootLib graphApp "/nonexist"),
-      ("main.mdk", graphDepMain),
-    ],
-  ),
-]) (_ => graded (graphArchive obj "\{w}/f8/dep/vendor") (_ =>
-  graphFails
-    1
-    [
-      "not found in /nonexist",
-      "under [foreign-libraries] in \{w}/f8/app/medaka.toml",
-    ]
-    (graphBuild [] "\{w}/f8/app/main.mdk" "\{w}/f8.bin")))
+-- `dep` declares `twice = "vendor"` and the root never imports it: still not found, at `dep`'s manifest.
+graphUnimportedLibraryNotFound : String -> GraphRow
+graphUnimportedLibraryNotFound _ = GraphRow {
+  grFiles =
+    graphDepFiles graphDepVendor ++ graphAppFiles graphApp "main = println 7\n",
+  grArchive = Some "dep/vendor",
+  grEnvs = [],
+  grWant = GraphRefused [
+    "B-FFI-LIB-NOT-FOUND",
+    "foreign library `twice` not found",
+    "dep/medaka.toml:5",
+  ],
+}
 
--- f12: the root's own `twice = "vendor"` and its archive: links, prints 42, no note.
-graphF12 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphF12 w obj = graded (graphWrite [
-  (
-    "\{w}/f12/app",
-    [
-      (
-        "medaka.toml",
-        "[package]\nname = \"app\"\n\n[foreign-libraries]\ntwice = \"vendor\"\n",
-      ),
-      ("main.mdk", graphRootMain),
-    ],
-  ),
-]) (_ => graded (graphArchive obj "\{w}/f12/app/vendor") (_ =>
-  graphRuns
-    []
-    "\{w}/f12.bin"
-    "42"
-    (graphBuild [] "\{w}/f12/app/main.mdk" "\{w}/f12.bin")))
+-- The root's `twice = "/nonexist"` decides for every package: not found in /nonexist, the root's line, no note.
+graphRootLineDecides : String -> GraphRow
+graphRootLineDecides dir = GraphRow {
+  grFiles =
+    graphDepFiles graphDepVendor
+      ++ graphAppFiles (graphRootLib graphApp "/nonexist") graphDepMain,
+  grArchive = Some "dep/vendor",
+  grEnvs = [],
+  grWant = GraphRefused [
+    "not found in /nonexist",
+    "under [foreign-libraries] in \{dir}/app/medaka.toml",
+  ],
+}
 
--- f16: f4 plus the root's `twice = "../dep/vendor"`: links, prints 40, no note.
-graphF16 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphF16 w obj = graded (graphWrite [
-  ("\{w}/f16/dep", [("medaka.toml", graphDepVendor)]),
-  ("\{w}/f16/dep/lib", [("t.mdk", graphDepLib)]),
-  ("\{w}/f16/mid", [("medaka.toml", graphMid)]),
-  ("\{w}/f16/mid/lib", [("m.mdk", graphMidLib)]),
-  (
-    "\{w}/f16/app",
-    [
-      ("medaka.toml", graphRootLib graphAppMid "../dep/vendor"),
-      ("main.mdk", graphMidMain),
-    ],
-  ),
-]) (_ => graded (graphArchive obj "\{w}/f16/dep/vendor") (_ =>
-  graphRuns
-    []
-    "\{w}/f16.bin"
-    "40"
-    (graphBuild [] "\{w}/f16/app/main.mdk" "\{w}/f16.bin")))
+-- The root's own `twice = "vendor"` and its archive: links, prints 42, no note.
+graphRootOwnLibraryLinks : String -> GraphRow
+graphRootOwnLibraryLinks _ = GraphRow {
+  grFiles = graphAppFiles graphAppOwnLib graphRootMain,
+  grArchive = Some "app/vendor",
+  grEnvs = [],
+  grWant = GraphLinks [] "42",
+}
 
--- f17: `dep` declares `twice = "vendor"` with no archive there, the archive is on
+-- app -> mid -> dep with the root's `twice = "../dep/vendor"`: links, prints 40, no note.
+graphTransitiveRootLineLinks : String -> GraphRow
+graphTransitiveRootLineLinks _ = GraphRow {
+  grFiles =
+    graphDepFiles graphDepVendor
+      ++ graphMidFiles
+      ++ graphAppFiles (graphRootLib graphAppMid "../dep/vendor") graphMidMain,
+  grArchive = Some "dep/vendor",
+  grEnvs = [],
+  grWant = GraphLinks [] "40",
+}
+
+-- `dep` declares `twice = "vendor"` with no archive there, the archive is on
 -- LIBRARY_PATH: links and prints 42, with one note naming `dep`'s vendor and the root line.
-graphF17 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphF17 w obj = graded (graphWrite [
-  ("\{w}/f17/dep", [("medaka.toml", graphDepVendor)]),
-  ("\{w}/f17/dep/lib", [("t.mdk", graphDepLib)]),
-  ("\{w}/f17/app", [("medaka.toml", graphApp), ("main.mdk", graphDepMain)]),
-]) (_ => graded (graphArchive obj "\{w}/f17/libpath") (_ =>
-  graphRuns
-    [
-      "the directory `vendor` of the foreign library `twice` is not searched",
-      "dep/medaka.toml:5",
-      "twice = \"../dep/vendor\"",
-    ]
-    "\{w}/f17.bin"
-    "42"
-    (graphBuild
-      ["LIBRARY_PATH=\{w}/f17/libpath"]
-      "\{w}/f17/app/main.mdk"
-      "\{w}/f17.bin")))
+graphLibraryPathNote : String -> GraphRow
+graphLibraryPathNote dir = GraphRow {
+  grFiles = graphDepFiles graphDepVendor ++ graphAppFiles graphApp graphDepMain,
+  grArchive = Some "libpath",
+  grEnvs = ["LIBRARY_PATH=\{dir}/libpath"],
+  grWant =
+    GraphLinks
+      [
+        "the directory `vendor` of the foreign library `twice` is not searched",
+        "dep/medaka.toml:5",
+        "twice = \"../dep/vendor\"",
+      ]
+      "42",
+}
 
--- o3: a non-string library value is read before any emitter runs: the fault alone.
-graphO3 : String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphO3 w = graded (graphWrite [
-  (
-    "\{w}/o3/app",
-    [
-      (
-        "medaka.toml",
-        "[package]\nname = \"app\"\n\n[foreign-libraries]\nm = 5\n",
-      ),
-      ("main.mdk", "main = println 1\n"),
-    ],
-  ),
-]) (_ =>
-  graphFailsNoEmitter
-    1
-    ["`m` is not a string"]
-    (graphBuild ["MEDAKA_PERF=1"] "\{w}/o3/app/main.mdk" "\{w}/o3.bin"))
+-- A root whose only file is `app`, declaring [body] under `[foreign-libraries]`
+-- and printing 1: refused before any emitter runs, saying [needles].
+graphOwnLibraryRefused : String -> List String -> GraphRow
+graphOwnLibraryRefused body needles = GraphRow {
+  grFiles = graphAppFiles (graphManifestOf "app" body) "main = println 1\n",
+  grArchive = None,
+  grEnvs = [],
+  grWant = GraphRefusedBeforeEmitter needles,
+}
 
--- o4: a missing library is refused before any emitter runs: the fault alone.
-graphO4 : String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphO4 w = graded (graphWrite [
-  (
-    "\{w}/o4/app",
-    [
-      (
-        "medaka.toml",
-        "[package]\nname = \"app\"\n\n[foreign-libraries]\nnonexistent_xyz = \"\"\n",
-      ),
-      ("main.mdk", "main = println 1\n"),
-    ],
-  ),
-]) (_ =>
-  graphFailsNoEmitter
-    1
-    ["B-FFI-LIB-NOT-FOUND", "nonexistent_xyz"]
-    (graphBuild ["MEDAKA_PERF=1"] "\{w}/o4/app/main.mdk" "\{w}/o4.bin"))
+-- A non-string library value is read before any emitter runs: the fault alone.
+graphNonStringLibraryRefused : String -> GraphRow
+graphNonStringLibraryRefused _ =
+  graphOwnLibraryRefused "m = 5\n" ["`m` is not a string"]
 
--- k1 and k3: a quoted library key is the library's name, not a bare key read as junk:
+-- A missing library is refused before any emitter runs: the fault alone.
+graphMissingLibraryRefused : String -> GraphRow
+graphMissingLibraryRefused _ = graphOwnLibraryRefused
+  "nonexistent_xyz = \"\"\n"
+  ["B-FFI-LIB-NOT-FOUND", "nonexistent_xyz"]
+
+-- A quoted library key is the library's name, not a bare key read as junk:
 -- `"stdc++" = ""` and `"m" = ""` link, and the program prints the cube root.
-graphKeyMain : String
-graphKeyMain =
-  "extern cbrt : Float -> <FFI \"c\"> Float\n\nmain : <IO, FFI \"c\"> Unit\nmain = println (cbrt 27.0)\n"
-
-graphK1 : String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphK1 w = graded (graphWrite [
-  (
-    "\{w}/k1/app",
-    [
-      (
-        "medaka.toml",
-        "[package]\nname = \"app\"\n\n[foreign-libraries]\n\"stdc++\" = \"\"\n",
-      ),
-      ("main.mdk", graphKeyMain),
-    ],
-  ),
-]) (_ =>
-  graphRuns
-    []
-    "\{w}/k1.bin"
-    "3.0000000000000004"
-    (graphBuild [] "\{w}/k1/app/main.mdk" "\{w}/k1.bin"))
-
-graphK3 : String -> <Exec, IO, FileRead, FileWrite> Expectation
-graphK3 w = graded (graphWrite [
-  (
-    "\{w}/k3/app",
-    [
-      (
-        "medaka.toml",
-        "[package]\nname = \"app\"\n\n[foreign-libraries]\n\"m\" = \"\"\n",
-      ),
-      ("main.mdk", graphKeyMain),
-    ],
-  ),
-]) (_ =>
-  graphRuns
-    []
-    "\{w}/k3.bin"
-    "3.0000000000000004"
-    (graphBuild [] "\{w}/k3/app/main.mdk" "\{w}/k3.bin"))
+graphQuotedKeyLinks : String -> String -> GraphRow
+graphQuotedKeyLinks key _ = GraphRow {
+  grFiles =
+    graphAppFiles (graphManifestOf "app" "\"\{key}\" = \"\"\n") graphKeyMain,
+  grArchive = None,
+  grEnvs = [],
+  grWant = GraphLinks [] "3.0000000000000004",
+}
 
 -- A library name that holds a control character is refused, whichever manifest of
 -- the graph holds it, before any emitter runs: the argument list of the linker
@@ -1450,28 +1455,13 @@ graphControlName w obj escaped =
   let rootTree = "\{w}/control-root"
   let depTree = "\{w}/control-dep"
   let line = "\"\{escaped}\" = \"vendor\"\n"
-  graded (graphWrite [
-    (
-      "\{rootTree}/app",
-      [
-        (
-          "medaka.toml",
-          "[package]\nname = \"app\"\n\n[foreign-libraries]\n\{line}",
-        ),
-        ("main.mdk", graphRootMain),
-      ],
-    ),
-    (
-      "\{depTree}/dep",
-      [
-        (
-          "medaka.toml",
-          "[package]\nname = \"dep\"\n\n[foreign-libraries]\n\{line}",
-        ),
-      ],
-    ),
-    ("\{depTree}/dep/lib", [("t.mdk", graphDepLib)]),
-    ("\{depTree}/app", [("medaka.toml", graphApp), ("main.mdk", graphDepMain)]),
+  graded (writeTree w [
+    ("control-root/app/medaka.toml", graphManifestOf "app" line),
+    ("control-root/app/main.mdk", graphRootMain),
+    ("control-dep/dep/medaka.toml", graphManifestOf "dep" line),
+    ("control-dep/dep/lib/t.mdk", graphDepLib),
+    ("control-dep/app/medaka.toml", graphApp),
+    ("control-dep/app/main.mdk", graphDepMain),
   ]) (_ => graded (graphArchive obj "\{rootTree}/app/vendor") (_ => expectAll [
     graphFailsNoEmitter
       1
@@ -1502,19 +1492,11 @@ graphQuotedRemedy : String ->
 graphQuotedRemedy w obj =
   let dir = "\{w}/quoted-remedy"
   let remedy = "\"tw+ice\" = \"../dep/vendor\""
-  graded (graphWrite [
-    (
-      "\{dir}/dep",
-      [
-        (
-          "medaka.toml",
-          "[package]\nname = \"dep\"\n\n[foreign-libraries]\n\"tw+ice\" = \"vendor\"\n",
-        ),
-      ],
-    ),
-    ("\{dir}/dep/lib", [("t.mdk", graphDepLib)]),
-    ("\{dir}/app", [("medaka.toml", graphApp), ("main.mdk", graphDepMain)]),
-  ]) (_ => graded (graphArchiveNamed
+  let depManifest = graphManifestOf "dep" "\"tw+ice\" = \"vendor\"\n"
+  graded (writeTree
+    dir
+    (graphDepFiles depManifest
+      ++ graphAppFiles graphApp graphDepMain)) (_ => graded (graphArchiveNamed
     "tw+ice"
     obj
     "\{dir}/dep/vendor") (_ => expectAll [
@@ -1522,11 +1504,8 @@ graphQuotedRemedy w obj =
       1
       ["write `\{remedy}` under [foreign-libraries]"]
       (graphBuild [] "\{dir}/app/main.mdk" "\{dir}/before.bin"),
-    graded (graphWrite [
-      (
-        "\{dir}/app",
-        [("medaka.toml", graphApp ++ "\n[foreign-libraries]\n\{remedy}\n")],
-      ),
+    graded (writeTree dir [
+      ("app/medaka.toml", graphApp ++ "\n[foreign-libraries]\n\{remedy}\n"),
     ]) (_ =>
       graphRuns
         []
@@ -1541,27 +1520,11 @@ graphQuotedRemedy w obj =
 graphNoCompiler : String -> <Exec, IO, FileRead, FileWrite> Expectation
 graphNoCompiler w =
   let dir = "\{w}/no-compiler"
-  graded (graphWrite [
-    (
-      "\{dir}/declared",
-      [
-        (
-          "medaka.toml",
-          "[package]\nname = \"app\"\n\n[foreign-libraries]\ntwice = \"vendor\"\n",
-        ),
-        ("main.mdk", graphRootMain),
-      ],
-    ),
-    (
-      "\{dir}/faulty",
-      [
-        (
-          "medaka.toml",
-          "[package]\nname = \"app\"\n\n[foreign-libraries]\ntwice = 5\n",
-        ),
-        ("main.mdk", graphRootMain),
-      ],
-    ),
+  graded (writeTree dir [
+    ("declared/medaka.toml", graphAppOwnLib),
+    ("declared/main.mdk", graphRootMain),
+    ("faulty/medaka.toml", graphManifestOf "app" "twice = 5\n"),
+    ("faulty/main.mdk", graphRootMain),
   ]) (_ => expectAll [
     graphFails
       1
@@ -1586,20 +1549,12 @@ graphJsonNoteOnFailure : String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 graphJsonNoteOnFailure w obj =
   let dir = "\{w}/json-note"
-  graded (graphWrite [
-    ("\{dir}/dep", [("medaka.toml", graphDepVendor)]),
-    ("\{dir}/dep/lib", [("t.mdk", graphDepLib)]),
-    (
-      "\{dir}/app",
-      [
-        ("medaka.toml", graphApp),
-        (
-          "main.mdk",
-          "import dep.lib.t.{dbl}\n\nmain : <IO, FFI \"c\"> Unit\nmain = println (dbl \"x\")\n",
-        ),
-      ],
-    ),
-  ]) (_ => graded (graphArchive obj "\{dir}/libpath") (_ =>
+  graded (writeTree
+    dir
+    (graphDepFiles graphDepVendor
+      ++ graphAppFiles graphApp graphMistypedMain)) (_ => graded (graphArchive
+    obj
+    "\{dir}/libpath") (_ =>
     graphJsonFails
       (medakaEnv
         ["LIBRARY_PATH=\{dir}/libpath"]
@@ -1614,21 +1569,68 @@ graphJsonFails (Ok (code, out, _)) =
   else
     expectTextContainsAll ["T-TYPE-MISMATCH", "W-FFI-LIB-DIR-UNUSED"] out
 
-test "diff_compiler_llvm_ffi cells 19-31: foreign libraries reach the link line through the package graph, and faults stop before the emitter" = withScratchDir
-  (w => graded (graphObject w) (obj => expectEach [
-    ("graph f1 declared library, not searched", graphF1 w obj),
-    ("graph f2 root line names the directory", graphF2 w obj),
-    ("graph f3 empty library, archive on LIBRARY_PATH", graphF3 w obj),
-    ("graph f4 transitive dependency's library", graphF4 w obj),
-    ("graph f6 declared, never imported", graphF6 w obj),
-    ("graph f8 root line decides", graphF8 w obj),
-    ("graph f12 root's own library", graphF12 w obj),
-    ("graph f16 transitive, root line", graphF16 w obj),
-    ("graph f17 note on LIBRARY_PATH", graphF17 w obj),
-    ("order o3 non-string library", graphO3 w),
-    ("order o4 missing library", graphO4 w),
-    ("keys k1 quoted stdc++", graphK1 w),
-    ("keys k3 quoted m", graphK3 w),
+test "diff_compiler_llvm_ffi: foreign libraries reach the link line through the package graph, and faults stop before the emitter" = withScratchDir
+  (w => graded (compileProbe "\{w}/graph_probe.o") (obj => expectEach [
+    (
+      "a dependency's library is not found when the root names no directory",
+      graphRow w obj "dep-library-not-found" graphDepLibraryNotFound,
+    ),
+    (
+      "the root's line names the directory of a dependency's library",
+      graphRow w obj "root-line-finds-library" graphRootLineFindsLibrary,
+    ),
+    (
+      "an empty library line finds the archive on LIBRARY_PATH",
+      graphRow w obj "library-path-finds-library" graphLibraryPathFindsLibrary,
+    ),
+    (
+      "a transitive dependency's library is not found when the root names no directory",
+      graphRow
+        w
+        obj
+        "transitive-library-not-found"
+        graphTransitiveLibraryNotFound,
+    ),
+    (
+      "a dependency's library is required although the root imports none of it",
+      graphRow
+        w
+        obj
+        "unimported-library-not-found"
+        graphUnimportedLibraryNotFound,
+    ),
+    (
+      "the root's line decides the directory for every package",
+      graphRow w obj "root-line-decides" graphRootLineDecides,
+    ),
+    (
+      "the root's own library links",
+      graphRow w obj "root-own-library-links" graphRootOwnLibraryLinks,
+    ),
+    (
+      "a transitive dependency's library links through the root's line",
+      graphRow w obj "transitive-root-line-links" graphTransitiveRootLineLinks,
+    ),
+    (
+      "a library found on LIBRARY_PATH draws a note naming the unused directory",
+      graphRow w obj "library-path-note" graphLibraryPathNote,
+    ),
+    (
+      "a non-string library value is refused before any emitter runs",
+      graphRow w obj "non-string-library-refused" graphNonStringLibraryRefused,
+    ),
+    (
+      "a missing library is refused before any emitter runs",
+      graphRow w obj "missing-library-refused" graphMissingLibraryRefused,
+    ),
+    (
+      "a quoted library key `stdc++` is the library's name",
+      graphRow w obj "quoted-key-stdcxx" (graphQuotedKeyLinks "stdc++"),
+    ),
+    (
+      "a quoted library key `m` is the library's name",
+      graphRow w obj "quoted-key-m" (graphQuotedKeyLinks "m"),
+    ),
     (
       "a library name holding a NUL is refused",
       graphControlName w obj "twice\\u0000junk",

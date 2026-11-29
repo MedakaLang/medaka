@@ -216,7 +216,7 @@ test "a key that is no TOML key is refused and says to quote it" = expectEach [
   ),
 ]
 
-test "a quoted key that is empty or holds a dot is refused" = expectEach [
+test "a key that is empty or dotted is refused" = expectEach [
   ("empty", expectErrContains "empty key" (parse "\"\" = 1")),
   ("a dot", expectErrContains "key 'a.b' holds a '.'" (parse "\"a.b\" = 1")),
   (

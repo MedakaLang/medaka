@@ -219,7 +219,7 @@ mean is a manifest fault at that line, on every verb, and never a guess:
   except under `["dependencies"]`, whose lines are read as those of `[dependencies]`.
 - A key, in every section, and each segment of a header, is a TOML key: a bare key of
   letters, digits, `_` and `-`; a basic-quoted key, whose escapes are decoded; or a
-  literal-quoted key. So `"m" = ""`, `'m' = ""` and `"m" = ""` are all the key `m`,
+  literal-quoted key. So `"m" = ""` and `'m' = ""` are both the key `m`,
   and `["target"]` is the table `target`. Any other key text is a refused line, at its
   line, and the reason says to write the key in quotes (`stdc++ = ""`). A key or segment
   that decodes to nothing or holds a `.` is refused too (`"" = ""`, `"a.b" = ""`): the
