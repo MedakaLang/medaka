@@ -412,19 +412,33 @@ export impl Ord (Vector a) requires Ord a where
   compare (Vector ba la) (Vector bb lb) =
     compareFrom !ba !bb (min !la !lb) (compare !la !lb)
 
--- Both walks below run in chunks of 1024 elements: the outer loop recurses
--- once per chunk and the inner loop once per element of a chunk, so
+-- Both walks below run in chunks of `chunkLen ()` elements: the outer loop
+-- recurses once per chunk and the inner loop once per element of a chunk, so
 -- `medaka run` (no tail-call optimisation) never recurses once per element.
+-- `chunkLen` is a function because a top-level `Int` value referenced from an
+-- instance method is rejected as a value-initialisation cycle
+-- (MedakaLang/medaka#5413).
+chunkLen : Unit -> Int
+chunkLen () = 1024
+
+-- The state after `block lo hi` has run over each chunk `[lo, hi)` of `[0, n)`
+-- in order, starting from `start` and stopping early once `finished` holds.
+chunkedWalk : Int -> s -> (Int -> Int -> s -> s) -> (s -> Bool) -> s
+chunkedWalk n start block finished = outer 0 start
+  where
+    outer lo state =
+      if lo >= n || finished state then
+        state
+      else
+        outer (lo + chunkLen ()) (block lo (min n (lo + chunkLen ())) state)
+
 -- `tie` is the answer when the shared prefix `[0, n)` compares equal.
 compareFrom : Ord a => Array a -> Array a -> Int -> Ordering -> Ordering
-compareFrom xs ys n tie = outer 0
+compareFrom xs ys n tie = settle (chunkedWalk n Eq (lo hi _ => inner lo hi) differs)
   where
-    outer lo =
-      if lo >= n then
-        tie
-      else match inner lo (min n (lo + 1024))
-        Eq => outer (lo + 1024)
-        r => r
+    differs r = r /= Eq
+    settle Eq = tie
+    settle r = r
     inner i hi =
       if i >= hi then
         Eq
@@ -446,18 +460,13 @@ export impl Hashable (Vector a) requires Hashable a where
   hash (Vector backing len) = hashFrom !backing !len
 
 hashFrom : Hashable a => Array a -> Int -> Int
-hashFrom arr n = outer 0 0
+hashFrom arr n = chunkedWalk n 0 inner (_ => False)
   where
-    outer acc lo =
-      if lo >= n then
+    inner lo hi acc =
+      if lo >= hi then
         acc
       else
-        outer (inner acc lo (min n (lo + 1024))) (lo + 1024)
-    inner acc i hi =
-      if i >= hi then
-        acc
-      else
-        inner (derivedHashStep acc (hash (arrayGetUnsafe i arr))) (i + 1) hi
+        inner (lo + 1) hi (derivedHashStep acc (hash (arrayGetUnsafe lo arr)))
 
 {- | `debug` renders a vector as `fromList [x, ...]`.
 

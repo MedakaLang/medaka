@@ -177,7 +177,7 @@ roster = [
   ("list", Runs 171),
   ("list_test", Runs 7),
   ("map", Runs 100),
-  ("map_test", Runs 21),
+  ("map_test", Runs 22),
   ("math", Runs 88),
   ("math_test", Runs 19),
   ("mut_bytes", Runs 18),

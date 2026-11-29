@@ -1,5 +1,5 @@
 # META
-source_lines=1457
+source_lines=1464
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -593,6 +593,10 @@ valuesOnto (Bin _ _ v l r) acc = valuesOnto l (v :: valuesOnto r acc)
    [11, 22] -}
 export
 mapWithKey : (k -> v -> <e> w) -> Map k v -> <e> Map k w
+-- The `let` chain fixes the order the callback runs in: left subtree, this
+-- entry, right subtree. A single `Bin s k (f k v) (go l) (go r)` leaves the
+-- argument evaluation order, and with it the order of the callback's effects,
+-- to the engine.
 mapWithKey _f Tip = Tip
 mapWithKey f (Bin s k v l r) =
   let l2 = mapWithKey f l
@@ -695,6 +699,7 @@ splitLookup k (Bin _ k2 v2 l r) = match compare k k2
    [2, 3] -}
 export
 filterWithKey : Ord k => (k -> v -> <e> Bool) -> Map k v -> <e> Map k v
+-- Same order, same reason as `mapWithKey`: left, this entry, right.
 filterWithKey _p Tip = Tip
 filterWithKey p (Bin _ k v l r) =
   let l2 = filterWithKey p l
@@ -824,6 +829,7 @@ intersection a b = intersectionWith (x _ => x) a b
    > values (map (n => n * 10) (fromList [(1, 1), (2, 2)]))
    [10, 20] -}
 export impl Mappable (Map k) where
+  -- Same order, same reason as `mapWithKey`: left, this entry, right.
   map _f Tip = Tip
   map f (Bin s k v l r) =
     let l2 = map f l
@@ -835,6 +841,7 @@ export impl Mappable (Map k) where
    entries that survive. The function runs once per entry, in ascending key
    order. `filterWithKey` is the form that also sees the key. -}
 export impl Filterable (Map k) where
+  -- Same order, same reason as `mapWithKey`: left, this entry, right.
   filterMap _f Tip = Tip
   filterMap f (Bin _ k v l r) =
     let l2 = filterMap f l
