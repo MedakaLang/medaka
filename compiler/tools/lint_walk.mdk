@@ -41,9 +41,14 @@ import frontend.parser.{
 import driver.loader.{
   entrySearchRoots,
   canonicalPathId,
+  LoadError,
   findProjectRootOrSelf,
+  loadErrorMessage,
+  loadErrorSite,
   moduleFileOf,
+  packageFaultsOf,
   readDeps,
+  targetSearchRoots,
 }
 import driver.package_graph.{entryDirOf}
 import support.cli_targets.{collectMdkFiles}
@@ -768,6 +773,31 @@ indexForRostersIn : String ->
   List String ->
   <IO> Result StdlibIndexError StdlibIndex
 indexForRostersIn sdir shardDir roster projects root keepAll only disable paths =
+  match packageFaultIn sdir paths
+    Some err => Err err
+    None =>
+      indexForRostersChecked
+        sdir
+        shardDir
+        roster
+        projects
+        root
+        keepAll
+        only
+        disable
+        paths
+
+indexForRostersChecked : String ->
+  String ->
+  List Rule ->
+  List ProjectRule ->
+  String ->
+  Bool ->
+  List String ->
+  List String ->
+  List String ->
+  <IO> Result StdlibIndexError StdlibIndex
+indexForRostersChecked sdir shardDir roster projects root keepAll only disable paths =
   let only2 = if keepAll then [] else only
   let disable2 = if keepAll then [] else disable
   if anyActive needsProjectIndex roster only2 disable2
@@ -813,6 +843,42 @@ projectRootsOf sdir paths = nub (map (projectRootOfPath sdir) paths)
 projectRootOfPath : String -> String -> <IO> String
 projectRootOfPath sdir path =
   canonicalOrSelf (entryDirOf sdir path) |> findProjectRootOrSelf
+
+-- The package faults of the projects the linted `paths` belong to, worded as
+-- `medaka check` words them: one `packageFaultsOf` call per project root, asked
+-- of the first path under it, the faults of every faulty project joined, and
+-- the diagnostic attributed to the manifest the first fault cites.  A project
+-- whose packages are invalid has no index to build and no file to lint.
+packageFaultIn : String -> List String -> <IO> Option StdlibIndexError
+packageFaultIn sdir paths =
+  let faults = packageFaultsGo sdir paths
+  match faults
+    [] => None
+    (path, fault) :: _ =>
+      let msg = joinNl (map (f => loadErrorMessage (snd f)) faults)
+      map
+        ((code, _, file, _, loc) => StdlibIndexError {
+          path = file,
+          source = "",
+          diagnostic = Diag SevError (Coded code) msg loc None None,
+        })
+        (loadErrorSite path fault)
+
+packageFaultsGo : String -> List String -> <IO> List (String, LoadError)
+packageFaultsGo sdir paths = go paths
+  where
+    seen = HS.fromList ([] : List String)
+    go [] = []
+    go (path :: rest) =
+      let root = projectRootOfPath sdir path
+      if HS.has root seen then
+        go rest
+      else
+        HS.insertInPlace root seen
+        let here = match packageFaultsOf path (targetSearchRoots sdir path)
+          Some fault => [(path, fault)]
+          None => []
+        here ++ go rest
 
 anyPathWild : List String -> <IO> Bool
 anyPathWild [] = False

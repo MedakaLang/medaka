@@ -346,3 +346,69 @@ malformedDocIn dir =
 
 test "medaka doc reports malformed single-file input" =
   withScratchDir malformedDocIn
+
+-- A project whose package graph is rejected has no page: `doc` prints the
+-- load error's own text, the line `medaka check` prints, and exits 1, also for a
+-- file that imports nothing.  `ok/` is the clean control.
+docInProject : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
+docInProject dir manifest main = do
+  _ <- boundedVerb "mkdir" ["-p", dir]
+  _ <- writeFile "\{dir}/medaka.toml" manifest
+  _ <- writeFile "\{dir}/main.mdk" main
+  boundedVerb (medakaBin ()) ["doc", "\{dir}/main.mdk"]
+
+faultRow : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> (String, Expectation)
+faultRow label manifest main needles = (
+  label,
+  withScratchDir (dir => match docInProject "\{dir}/p" manifest main
+    Err e => fail "could not stage or run: \{e}"
+    Ok (1, _, err) => expectAll [
+      expectTextContainsAll needles err,
+      expectFalse (hasSubstr "unresolved import graph" err),
+    ]
+    Ok (code, _, err) =>
+      fail "doc exited \{intToString code}, wanted 1: \{err}"),
+)
+
+test "medaka doc of a project with a package fault prints the fault and exits 1" = expectEach
+  [
+    faultRow
+      "a path dependency whose directory is missing, in a file with no import"
+      "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+      "main = println \"hi\"\n"
+      ["medaka.toml:5: dependency `x` names a directory that does not exist"],
+    faultRow
+      "a git dependency that is not fetched"
+      "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567\"\n"
+      "import json5.core as J\nmain = println J.v\n"
+      [
+        "dependency `json5`",
+        "is not fetched",
+        "Run `medaka fetch`",
+      ],
+    faultRow
+      "a manifest line that is refused"
+      "[package]\nname = \"app\"\nkey = \"\"\"\nabc\n\"\"\"\n"
+      "main = println \"hi\"\n"
+      ["`key` opens a multi-line string"],
+    (
+      "a clean project still renders its page",
+      withScratchDir
+        (dir =>
+          match (docInProject
+            "\{dir}/p"
+            "[package]\nname = \"app\"\n"
+            "main = println \"hi\"\n")
+            Err e => fail "could not stage or run: \{e}"
+            Ok (0, out, _) => expectTextContainsAll ["# main"] out
+            Ok (code, _, err) =>
+              fail "doc exited \{intToString code}, wanted 0: \{err}"),
+    ),
+  ]

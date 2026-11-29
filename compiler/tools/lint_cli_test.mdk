@@ -387,3 +387,91 @@ test "a dot-dot or symlinked path to the file gets the same discard verdict as t
               graded 0 reportsUnitDiscard (run "../q2link/main.mdk"),
             ),
           ])
+
+-- A project whose package graph is rejected is not linted: each fault prints as
+-- `medaka check` prints it and the run exits 1, whatever the roster needs.
+-- `fault/` names a dependency directory that does not exist, `ok/` is clean.
+stageFault : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageFault dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/fault", "\{dir}/ok"]
+  _ <- writeFile
+    "\{dir}/fault/medaka.toml"
+    "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+  _ <- writeFile "\{dir}/fault/main.mdk" "main = println \"hi\"\n"
+  _ <- writeFile "\{dir}/ok/medaka.toml" "[package]\nname = \"app\"\n"
+  writeFile "\{dir}/ok/main.mdk" "main = println \"hi\"\n"
+
+missingDep : String
+missingDep = "names a directory that does not exist"
+
+test "lint of a project whose dependency directory is missing prints the fault and exits 1" = withScratchDir
+  (dir => match stageFault dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ => expectEach [
+      (
+        "the fault is check's line, and the walk's own message is gone",
+        graded
+          1
+          (out =>
+            contains "./medaka.toml:5: dependency `x` \{missingDep}" out
+              && not (contains "cannot list directory" out))
+          (lintIn "\{dir}/fault" ["main.mdk"]),
+      ),
+      (
+        "a roster that reads no index is refused too",
+        graded
+          1
+          (contains missingDep)
+          (lintIn "\{dir}/fault" ["--only=rule-not-eq", "main.mdk"]),
+      ),
+      (
+        "--json carries the fault as R-PACKAGE-MANIFEST",
+        graded
+          1
+          (out => contains "R-PACKAGE-MANIFEST" out && contains missingDep out)
+          (lintIn "\{dir}/fault" ["--json", "main.mdk"]),
+      ),
+      (
+        "a clean project is linted as before",
+        graded
+          0
+          (out => not (contains "medaka.toml" out))
+          (lintIn "\{dir}/ok" ["main.mdk"]),
+      ),
+    ])
+
+test "lint of a project with a git dependency that is not fetched says to fetch it" = withScratchDir
+  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/g1"]
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      match (writeFile
+        "\{dir}/g1/medaka.toml"
+        "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567\"\n")
+        Err e => fail "could not stage the scratch tree: \{e}"
+        Ok _ => match writeFile "\{dir}/g1/main.mdk" "main = println \"hi\"\n"
+          Err e => fail "could not stage the scratch tree: \{e}"
+          Ok _ =>
+            graded
+              1
+              (out =>
+                contains "dependency `json5`" out
+                  && contains "is not fetched" out
+                  && contains "Run `medaka fetch` here to fetch it." out
+                  && not (contains "cannot list directory" out))
+              (lintIn "\{dir}/g1" ["main.mdk"]))
+
+test "lint of a project whose manifest line is refused prints the refusal and exits 1" = withScratchDir
+  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/r1"]
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      match (writeFile
+        "\{dir}/r1/medaka.toml"
+        "[package]\nname = \"app\"\nkey = \"\"\"\nabc\n\"\"\"\n")
+        Err e => fail "could not stage the scratch tree: \{e}"
+        Ok _ => match writeFile "\{dir}/r1/main.mdk" "main = println \"hi\"\n"
+          Err e => fail "could not stage the scratch tree: \{e}"
+          Ok _ =>
+            graded
+              1
+              (contains "`key` opens a multi-line string")
+              (lintIn "\{dir}/r1" ["main.mdk"]))
