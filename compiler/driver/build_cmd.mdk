@@ -42,12 +42,13 @@ import driver.loader.{
   findProjectRootOrSelf,
   loadErrorMessage,
   packageFaultsOf,
+  entryFileOf,
   readDeps,
-  readForeignLibs,
   targetEntryRoots,
   targetSearchRoots,
 }
-import driver.package_graph.{entryDirOf}
+import driver.package_graph.{entryDirOf, graphPackages, packageGraphOf}
+import driver.link_libraries.{ForeignLib(..), LinkPlan(..), linkPlanOf}
 import support.path.{
   dirOf, baseOf, cacheRootOf, chopExt, joinPath, canonicalOrSelf
 }
@@ -1138,88 +1139,137 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
       withPreludeCompiler emitProg2 emitArgs2
     else
       (emitProg2, emitArgs2)
-  -- `[perf] emit-ir`: the emitter subprocess alone.  The CLI's single `emit` row
-  -- (medaka_cli.mdk) covers this WHOLE function and is deliberately kept as the
-  -- total; these sub-rows decompose it (emit-ir + rt-obj + clang) so a slow build
-  -- names its own culprit instead of reporting one opaque 1.4 s number.
-  let perfOn = perfEnabled ()
-  let tEmit0 = now ()
-  let diagPath = joinPath tmpDir "diag.json"
-  let emitRes = runEmitterFor frontGate options diagPath emitProg emitArgs
-  let tEmit1 = now ()
-  emitPhase perfOn "emit-ir" (tEmit1 - tEmit0) inputAbs
-  match emitRes
-    Err e => buildErr "error: could not run the emitter `\{emitProg}`: \{e}"
-    Ok (code, irRaw, emitRaw) =>
-      let emitErr = forwardStageLines emitRaw
-      let envelope = askedEnvelope frontGate diagPath
-      if code == emitDiagExitCode then
-        refusedWith envelope (dropTrailingNewline emitErr)
-      else if code /= 0 then
-        buildErr "error: emitter failed compiling \{inputAbs}\n\{emitErr}"
+  -- The build's packages and the libraries they declare are judged before the
+  -- emitter runs, so a fault in them prints alone.
+  match linkInputsOf frontGate cc tmpDir stdlibDir inputAbs inputHome
+    Err status => buildErr status
+    Ok (projRoot, plan) =>
+      -- A note goes to stderr before the emitter's own lines on the plain
+      -- route; the `--json` route keeps stderr empty and carries it on the
+      -- report.
+      each ePutStrLn (if options.boQuietEmit then [] else plan.lpNotes)
+      let planNotes =
+        if options.boQuietEmit then
+          map (n => mkDiag SevWarning WFfiLibDirUnused n None) plan.lpNotes
+        else
+          []
+      -- `[perf] emit-ir`: the emitter subprocess alone.  The CLI's single `emit` row
+      -- (medaka_cli.mdk) covers this WHOLE function and is deliberately kept as the
+      -- total; these sub-rows decompose it (emit-ir + rt-obj + clang) so a slow build
+      -- names its own culprit instead of reporting one opaque 1.4 s number.
+      let perfOn = perfEnabled ()
+      let tEmit0 = now ()
+      let diagPath = joinPath tmpDir "diag.json"
+      let emitRes = runEmitterFor frontGate options diagPath emitProg emitArgs
+      let tEmit1 = now ()
+      emitPhase perfOn "emit-ir" (tEmit1 - tEmit0) inputAbs
+      match emitRes
+        Err e => buildErr "error: could not run the emitter `\{emitProg}`: \{e}"
+        Ok (code, irRaw, emitRaw) =>
+          let emitErr = forwardStageLines emitRaw
+          let envelope = askedEnvelope frontGate diagPath
+          if code == emitDiagExitCode then
+            refusedWith envelope (dropTrailingNewline emitErr)
+          else if code /= 0 then
+            buildErr "error: emitter failed compiling \{inputAbs}\n\{emitErr}"
+          else
+            -- The child is the build's only typecheck, so its warnings go out here,
+            -- on stderr, before clang runs and before the `built <in> -> <out>` line
+            -- — the order `check` uses and a build log reads in.  Not on the `--json`
+            -- route, where the envelope already carries them; see `boQuietEmit`.
+            forwardEmitterStderr options.boQuietEmit emitErr
+            let ir = stripTrailingUnit irRaw
+            if stringLength ir == 0 then
+              buildErr
+                "error: emitter produced empty IR for \{inputAbs}\n\{emitErr}"
+            else if not (nativeIrMatchesAbi root ir) then
+              buildErr nativeAbiError
+            else if isNone (probeClang cc) then
+              buildErr (clangMissingError cc)
+            else match writeFile llPath (programModuleName ++ ir)
+              Err e => buildErr (couldNotWrite "IR" e)
+              Ok _ =>
+                -- --keep-ir / MEDAKA_KEEP_IR: copy the IR to a predictable path next
+                -- to the output binary AFTER clangLink returns (success or failure —
+                -- a clang failure is exactly the case where seeing the IR matters
+                -- most), not before.  This is deliberate, not incidental: two
+                -- concurrent builds of DIFFERENT programs sharing one `-o` each run
+                -- an independent last-write-wins race on outPath (pre-existing,
+                -- inherent to sharing an output path) AND, if we copied the .ll
+                -- first, a SEPARATE independent race on outPath++".ll" — the two
+                -- races can pick different "winners", pairing build A's binary with
+                -- build B's kept IR (silently misleading — measured empirically:
+                -- ~1/3 of trials crossed when the .ll copy ran before clangLink).
+                -- Writing the copy immediately after clangLink returns collapses the
+                -- two races to nearly the same instant in each process's timeline,
+                -- so whichever build's clang finishes last is also the one most
+                -- likely to finish its .ll copy last. This narrows, but for a
+                -- same-`-o` race cannot fully eliminate, the crossing window — see
+                -- the concurrency note on effectiveKeepIr for why builds to
+                -- DISTINCT `-o` paths (the normal, sane usage) have NO such race at
+                -- all.
+                let res =
+                  clangLink
+                    LinkJob {
+                      ljCc = cc,
+                      ljRtC = rtC,
+                      ljLlPath = llPath,
+                      ljOut = outPath,
+                      ljInput = inputAbs,
+                      ljTmpDir = tmpDir,
+                      ljProfile = options.boProfile,
+                    }
+                    projRoot
+                    plan.lpLibs
+                    options.boStamp
+                let (keptIr, keepNotes) =
+                  if effectiveKeepIr options.boKeepIr then
+                    keepIrOutcome (outPath ++ ".ll") ir
+                  else
+                    (None, [])
+                withEnvelopeOk
+                  envelope
+                  (withBuildNotes keptIr "" (planNotes ++ keepNotes) res)
+
+-- The directory of the build's root package, which the provenance stamp reads,
+-- and the plan of the link, for a `build` whose emitter child runs the front
+-- gate ([frontGate] `Some`).  A fault of the packages is the status `check`
+-- prints for it, except on the `--json` route, where the child's envelope
+-- carries it; a value that cannot name a directory, or a library the linker
+-- does not find, is its own error.
+-- [inputHome] is the directory the entry's package is found from.
+linkInputsOf : Option GateAsk ->
+  String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String (String, LinkPlan)
+-- The native test engines build in a scratch project, whose manifest names no
+-- libraries: their link carries none.
+linkInputsOf None _ _ _ _ inputHome = Ok (inputHome, noLinkPlan)
+linkInputsOf (Some ask) cc tmpDir stdlibDir inputAbs inputHome =
+  let roots = targetSearchRoots stdlibDir inputAbs
+  match packageGraphOf (entryFileOf roots inputAbs) roots
+    Err _ =>
+      if ask.askDiagJson then
+        Ok (inputHome, noLinkPlan)
       else
-        -- The child is the build's only typecheck, so its warnings go out here,
-        -- on stderr, before clang runs and before the `built <in> -> <out>` line
-        -- — the order `check` uses and a build log reads in.  Not on the `--json`
-        -- route, where the envelope already carries them; see `boQuietEmit`.
-        forwardEmitterStderr options.boQuietEmit emitErr
-        let ir = stripTrailingUnit irRaw
-        if stringLength ir == 0 then
-          buildErr
-            "error: emitter produced empty IR for \{inputAbs}\n\{emitErr}"
-        else if not (nativeIrMatchesAbi root ir) then
-          buildErr nativeAbiError
-        else if isNone (probeClang cc) then
-          buildErr (clangMissingError cc)
-        else match writeFile llPath (programModuleName ++ ir)
-          Err e => buildErr (couldNotWrite "IR" e)
-          Ok _ =>
-            -- --keep-ir / MEDAKA_KEEP_IR: copy the IR to a predictable path next
-            -- to the output binary AFTER clangLink returns (success or failure —
-            -- a clang failure is exactly the case where seeing the IR matters
-            -- most), not before.  This is deliberate, not incidental: two
-            -- concurrent builds of DIFFERENT programs sharing one `-o` each run
-            -- an independent last-write-wins race on outPath (pre-existing,
-            -- inherent to sharing an output path) AND, if we copied the .ll
-            -- first, a SEPARATE independent race on outPath++".ll" — the two
-            -- races can pick different "winners", pairing build A's binary with
-            -- build B's kept IR (silently misleading — measured empirically:
-            -- ~1/3 of trials crossed when the .ll copy ran before clangLink).
-            -- Writing the copy immediately after clangLink returns collapses the
-            -- two races to nearly the same instant in each process's timeline,
-            -- so whichever build's clang finishes last is also the one most
-            -- likely to finish its .ll copy last. This narrows, but for a
-            -- same-`-o` race cannot fully eliminate, the crossing window — see
-            -- the concurrency note on effectiveKeepIr for why builds to
-            -- DISTINCT `-o` paths (the normal, sane usage) have NO such race at
-            -- all.
-            -- Foreign libraries declared by the PROJECT's medaka.toml (not `root`,
-            -- which is the medaka install root that supplies runtime.mdk/core.mdk):
-            -- the project root is found by walking up from the directory the
-            -- entry's package is found from, as the load's roots are.
-            let ffiRoot = findProjectRootOrSelf inputHome
-            let res = match readForeignLibs ffiRoot
-              Err why => buildErr "error: \{why}"
-              Ok libs =>
-                clangLink
-                  LinkJob {
-                    ljCc = cc,
-                    ljRtC = rtC,
-                    ljLlPath = llPath,
-                    ljOut = outPath,
-                    ljInput = inputAbs,
-                    ljTmpDir = tmpDir,
-                    ljProfile = options.boProfile,
-                  }
-                  ffiRoot
-                  libs
-                  options.boStamp
-            let (keptIr, keepNotes) =
-              if effectiveKeepIr options.boKeepIr then
-                keepIrOutcome (outPath ++ ".ll") ir
-              else
-                (None, [])
-            withEnvelopeOk envelope (withBuildNotes keptIr "" keepNotes res)
+        Err
+          (optionOr "" (map loadErrorMessage (packageFaultsOf inputAbs roots)))
+    Ok g =>
+      let root = match graphPackages g
+        r :: _ => r
+        [] => inputHome
+      match linkPlanOf g
+        Err why => Err "error: \{why}"
+        Ok plan =>
+          let missing =
+            foreignLibErr cc tmpDir "\{root}/medaka.toml" plan.lpLibs
+          if missing == "" then Ok (root, plan) else Err missing
+
+noLinkPlan : LinkPlan
+noLinkPlan = LinkPlan { lpLibs = [], lpNotes = [] }
 
 -- ---- wasm (WasmGC + wasm-tools) target ----
 -- Structurally identical to runBuildNative: run the emitter (here the WasmGC
@@ -1575,34 +1625,35 @@ data LinkJob = LinkJob {
 
 -- STEP 2: clang the IR + C runtime + Boehm GC into a native binary.
 --
--- FOREIGN LIBRARIES (medaka.toml `[foreign-libraries]`, loader.readForeignLibs).
--- Declared libraries are PROBED first, then threaded onto the link as
--- `-L<dir>`/`-l<name>` immediately after the object inputs (so they can resolve
--- the objects' undefined symbols) and before the GC libs.  With NO declared
--- libraries the flag list is `[]` and the probe is skipped outright, so the
--- clang argv is byte-identical to the pre-FFI one.
+-- FOREIGN LIBRARIES (the link plan, `driver/link_libraries.mdk`).  The
+-- libraries were probed before the emitter ran (`foreignLibErr`); here they are
+-- threaded onto the link as `-L<dir>`/`-l<name>` immediately after the object
+-- inputs (so they can resolve the objects' undefined symbols) and before the GC
+-- libs.  With NO libraries the flag list is `[]`, so the clang argv is
+-- byte-identical to the pre-FFI one.
 clangLink : LinkJob ->
   String ->
-  List (String, String) ->
+  List ForeignLib ->
   Bool ->
   <IO> Result BuildReport BuildReport
 clangLink job projRoot libs stampBuild =
-  let libErr = foreignLibErr job.ljCc job.ljTmpDir projRoot libs
-  if libErr /= "" then
-    buildErr libErr
-  else match provenanceObject stampBuild job.ljCc job.ljTmpDir projRoot
+  match provenanceObject stampBuild job.ljCc job.ljTmpDir projRoot
     Err e => buildErr e
     Ok provObj => clangLinkGo job (libLinkFlags libs) provObj
 
--- `-L<dir>`/`-l<name>` for each declared library, in declaration order.  A
--- library with no search directory contributes `-l<name>` alone.
-libLinkFlags : List (String, String) -> List String
+-- `-L<dir>`/`-l<name>` for each library, in link order.  A library with no
+-- search directory contributes `-l<name>` alone.
+libLinkFlags : List ForeignLib -> List String
 libLinkFlags [] = []
-libLinkFlags ((name, dir) :: rest) =
-  let here = if dir == "" then ["-l\{name}"] else ["-L\{dir}", "-l\{name}"]
+libLinkFlags (lib :: rest) =
+  let here =
+    if lib.flDir == "" then
+      ["-l\{lib.flName}"]
+    else
+      ["-L\{lib.flDir}", "-l\{lib.flName}"]
   here ++ libLinkFlags rest
 
--- Pre-link existence probe for each declared foreign library; "" when all
+-- Pre-link existence probe for each foreign library; "" when all
 -- resolve.  WHY A PROBE AND NOT STDERR-SCRAPING: `ld: library not found for
 -- -lfoo` is one of several per-platform, per-linker spellings, and by the time
 -- it appears it is mixed into whatever else the real link reported — matching
@@ -1615,60 +1666,60 @@ libLinkFlags ((name, dir) :: rest) =
 -- real link will ask, deterministically, with no wording dependency — and the
 -- diagnostic below is then ours, not clang's.
 --
--- Cost: one trivial clang invocation per DECLARED library.  A project with no
--- `[foreign-libraries]` section pays nothing (the [] clause returns before the
--- probe source is even written).
-foreignLibErr : String ->
-  String ->
-  String ->
-  List (String, String) ->
-  <IO> String
+-- Cost: one trivial clang invocation per library.  A build whose packages
+-- declare none pays nothing (the [] clause returns before the probe source is
+-- even written).  [rootManifest] is the root package's manifest.
+foreignLibErr : String -> String -> String -> List ForeignLib -> <IO> String
 foreignLibErr _ _ _ [] = ""
-foreignLibErr cc tmpDir projRoot libs =
+foreignLibErr cc tmpDir rootManifest libs =
   let probeC = joinPath tmpDir "ffi_lib_probe.c"
   match writeFile probeC "int main(void) { return 0; }\n"
     Err e => couldNotWrite "the foreign-library probe source" e
-    Ok _ => foreignLibErrGo cc tmpDir projRoot probeC libs
+    Ok _ => foreignLibErrGo cc tmpDir rootManifest probeC libs
 
 foreignLibErrGo : String ->
   String ->
   String ->
   String ->
-  List (String, String) ->
+  List ForeignLib ->
   <IO> String
-foreignLibErrGo cc tmpDir projRoot probeC xs0 = go xs0
+foreignLibErrGo cc tmpDir rootManifest probeC xs0 = go xs0
   where
     go [] = ""
-    go ((name, dir) :: rest) =
+    go (lib :: rest) =
       let probeOut = joinPath tmpDir "ffi_lib_probe.out"
-      match (runCommand
-        cc
-        ([probeC, "-o", probeOut] ++ libLinkFlags [(name, dir)]))
+      match runCommand cc ([probeC, "-o", probeOut] ++ libLinkFlags [lib])
         Err e =>
-          "error: could not run \{cc} to check the foreign library `\{name}`: \{e}"
+          "error: could not run \{cc} to check the foreign library `\{lib.flName}`: \{e}"
         -- bucket-adjacent, not fail-open and not converted: a probe failure here
         -- deliberately replaces the probe's own stderr with missingLibMsg, a
-        -- purpose-built diagnostic naming the library/manifest key/searched
+        -- purpose-built diagnostic naming the library/manifest line/searched
         -- dirs — intentional UX, not lost information.
         Ok (0, _, _) => go rest
-        Ok (_, _, _) => missingLibMsg projRoot name dir
+        Ok (_, _, _) => missingLibMsg rootManifest lib
 
--- The missing-library diagnostic: names the library, the manifest KEY that
--- declared it, the file that key lives in, where we looked, and the edit that
--- fixes it — instead of clang's bare `ld: library not found for -lfoo`.
-missingLibMsg : String -> String -> String -> String
-missingLibMsg projRoot name dir =
+-- The missing-library diagnostic: names the library, where we looked, the
+-- manifest line that declared it, and the edit to the root manifest
+-- [rootManifest] that fixes it — instead of clang's bare `ld: library not found
+-- for -lfoo`.  A library a dependency declares is searched for in no directory
+-- of its own, so the edit is a root line: the dependency's directory spelled
+-- from the root project when there is one (`flRemedy`).
+missingLibMsg : String -> ForeignLib -> String
+missingLibMsg rootManifest lib =
+  let name = lib.flName
   let searched =
-    if dir == "" then
+    if lib.flDir == "" then
       "the linker's default search path"
     else
-      "\{dir} or on the linker's default search path"
-  stringConcat [
-    "error [B-FFI-LIB-NOT-FOUND]: foreign library `", name, "` not found in ",
-    searched, "; point the key `", name, "` under [foreign-libraries] in ",
-    projRoot, "/medaka.toml", " at the directory holding it, such as `", name,
-    " = \"vendor/lib\"`"
-  ]
+      "\{lib.flDir} or on the linker's default search path"
+  let fix =
+    if lib.flManifest == rootManifest then
+      "point the key `\{name}` under [foreign-libraries] in \{rootManifest} at the directory holding it, such as `\{name} = \"vendor/lib\"`"
+    else if lib.flRemedy == "" then
+      "it is declared at \{lib.flManifest}:\{intToString lib.flLine}; point the key `\{name}` under [foreign-libraries] in \{rootManifest} at the directory holding it, such as `\{name} = \"vendor/lib\"`"
+    else
+      "it is declared at \{lib.flManifest}:\{intToString lib.flLine}, whose directory is not searched; write `\{name} = \"\{lib.flRemedy}\"` under [foreign-libraries] in \{rootManifest}"
+  "error [\{BFfiLibNotFound}]: foreign library `\{name}` not found in \{searched}; \{fix}"
 
 -- ---- build provenance (`medaka build --stamp-build`, issue #2960) ---------
 -- runtime/medaka_rt.c defines mdk_build_{fingerprint,commit,date}_str WEAK and

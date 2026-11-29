@@ -63,7 +63,6 @@ import driver.package_graph.{
   findManifestDir,
   inDependency,
   isDependenciesSection,
-  joinPathL,
   packageCacheRoot,
   packageGraphOf,
   readDepLines,
@@ -79,6 +78,8 @@ import list.{head, last, take}
 import support.manifest.{
   ManifestLine(..),
   Opener(..),
+  codePointText,
+  controlCharText,
   controlIn,
   firstKey,
   firstKeyWhere,
@@ -88,7 +89,6 @@ import support.manifest.{
 import toml.{TomlValue(..)}
 import support.util.{
   contains,
-  escOneHex2,
   reverseL,
   startsWith,
   endsWith,
@@ -282,60 +282,6 @@ parentDir = dirOf
 export
 readDeps : String -> <IO> List (String, String)
 readDeps root = map (l => (l.dlName, l.dlRoot)) (readDepLines root)
-
--- ── foreign libraries (medaka.toml [foreign-libraries]) ─────────────────────
---
--- A project's `medaka.toml` may declare the foreign (C) libraries its `<FFI>`
--- externs need, so that `medaka build` can thread them onto the link line:
---
---     [foreign-libraries]
---     m = ""
---     mylib = "vendor/lib"
---
--- The KEY is the linker's library name — exactly the `<name>` of `-l<name>`,
--- so `m` means libm, not the file name.  The VALUE is an optional search
--- directory (`-L`), relative to the project root (the directory holding the
--- medaka.toml) unless absolute; `""` means "wherever the linker already looks".
---
--- Shape choice: a `[section]` with one `key = "value"` entry per library, i.e.
--- the `[dependencies]` shape rather than the bare top-level
--- `allow-internal = true` shape — a library declaration is inherently a LIST of
--- named entries each carrying a path, which is exactly what `[dependencies]`
--- already models.
---
--- ⚠️ This list says what to LINK.  It is deliberately NOT cross-checked against
--- any `<FFI "lib">` effect parameter in the program: those are author-written
--- row documentation, a separate fact (sprint decision F8/Q3).
---
--- A library whose value is not a string, or holds a control character, is an
--- `Err`: the key names a directory and nothing else can stand for one.
-collectLibs : String ->
-  List ManifestLine ->
-  Result String (List (String, String))
-collectLibs _root [] = Ok []
-collectLibs root ((KeyLine _ "foreign-libraries" k (TString v) _) :: rest) =
-  match controlIn v
-    Some code => Err (controlCharText k code)
-    None =>
-      let dir = if v == "" then "" else joinPathL root v
-      map ((k, dir) :: _) (collectLibs root rest)
-collectLibs _root ((KeyLine _ "foreign-libraries" k _ _) :: _) =
-  Err
-    (notAString
-      k
-      "a search directory, such as `\{k} = \"vendor/lib\"`, or `\"\"` for none")
-collectLibs root (_ :: rest) = collectLibs root rest
-
--- The (libName, searchDir) pairs of `<root>/medaka.toml`'s [foreign-libraries],
--- with searchDir == "" when none was given.  `Ok []` when the manifest is
--- missing or has no such section; an `Err` naming the manifest when a value
--- cannot name a directory (`collectLibs`).
-export
-readForeignLibs : String -> <IO> Result String (List (String, String))
-readForeignLibs root =
-  mapErr
-    (why => "cannot read `[foreign-libraries]` in \{root}/medaka.toml: \{why}")
-    (collectLibs root (manifestLinesAt root))
 
 -- ── F3 Chunk B: entry-scan for the R-MODULE-LOAD `{0,0}` diagnostic ────────
 -- `visitModF` returns a raw `Err (LoadMsg "unknown module: X")` with no
@@ -713,17 +659,6 @@ renamedValue l = match l.dlSource
   BadSource OtherSpelling => "../\{l.dlName}"
   BadSource (ControlChar _) => "../\{l.dlName}"
   _ => l.dlPath
-
--- What a manifest reader says of the value of [key] holding the control
--- character [code].
-controlCharText : String -> Int -> String
-controlCharText key code =
-  "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
-
--- A code point below U+0100 as `U+` and four uppercase hex digits.
-export
-codePointText : Int -> String
-codePointText code = "U+00\{Str.toUpper (escOneHex2 code)}"
 
 -- A line's source as the two-roots fault names it: a path as resolved, any
 -- other line as written.

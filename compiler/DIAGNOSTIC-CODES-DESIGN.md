@@ -90,6 +90,7 @@ The tables below stay as narrative.
 <!-- registry:begin -->
 | Code | Status | Meaning |
 |---|---|---|
+| `B-FFI-LIB-NOT-FOUND` | live | `medaka build`: a foreign library the build's packages declare is not found by the linker; names the library, the manifest line that decided it, where it was searched and the root line to write (`compiler/driver/build_cmd.mdk`, `missingLibMsg`) |
 | `E-AMBIGUOUS-DISPATCH` | live | dispatch on a receiver type with more than one impl at that head is undecidable |
 | `E-CYCLIC-VALUE` | retired | a value read itself while being forced; every engine initialises values strictly and `check` rejects the cycle with `T-CYCLIC-VALUE` |
 | `E-DIV-ZERO` | live | integer division by zero |
@@ -288,6 +289,7 @@ The tables below stay as narrative.
 | `T-UNROUTED-DISPATCH` | live | unrouted dispatch (evidence hole) |
 | `T-UPDATE-MULTI-CTOR` | live | record update on a multi-constructor type |
 | `T-WRITTEN-KIND-MISMATCH` | live | a written type applied to the wrong number of arguments, or whose kind is not the one its position takes |
+| `W-FFI-LIB-DIR-UNUSED` | live | `medaka build`: a dependency's `[foreign-libraries]` line gives a directory the root manifest does not replace; the directory is not searched, and the note names the root line that would search it (`compiler/driver/link_libraries.mdk`). A warning, so the exit status is unchanged |
 | `W-GUARD-INEXHAUSTIVE` | live | guards may not be exhaustive (exhaust) |
 | `W-INCOMPARABLE-IMPLS` | live | **`⊑`-incomparable impls** (warning) |
 | `W-KEEP-IR-FAILED` | live | `medaka build`'s best-effort `--keep-ir` copy could not be written; the build itself succeeded |

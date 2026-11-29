@@ -967,6 +967,7 @@ factsFetched fetched reqs = Facts {
   fCachePkg = Some "/cache/pkg",
   fPackages = packageFacts fetched reqs packages,
   fUnread = omEmpty,
+  fDirs = omEmpty,
 }
 
 -- The lines of each of the packages [ps], from [reqs].

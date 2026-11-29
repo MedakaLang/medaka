@@ -29,7 +29,7 @@ this doc specifies is still NOT done, deliberately:
   goes back to naming NO shape — never leave it recommending one that silently
   drops the data ([W-QUIETER]).**
 * **Linkage** — landed (S-ffi-linkage, #2075). A `[foreign-libraries]` table in
-  `medaka.toml` (`readForeignLibs`/`libLinkFlags`, `compiler/driver/build_cmd.mdk`)
+  `medaka.toml` (`readForeignLibs`, `compiler/driver/link_libraries.mdk`; `libLinkFlags`, `compiler/driver/build_cmd.mdk`)
   links a named library by searching its declared directory, falling back to the
   linker's default search path; a missing library is a located
   `B-FFI-LIB-NOT-FOUND` diagnostic naming the library, key, and manifest path —

@@ -64,18 +64,18 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 | `[package]` | `entry` | string | none | Not consulted by any verb |
 | `[workspace]` | `members` | array of strings | none | Not consulted |
 | `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:265` | Declares a dependency; see the next section |
-| `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/loader.mdk:312` | Libraries `medaka build` links; see below |
+| `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/link_libraries.mdk:116` | Libraries `medaka build` links; see below |
 | `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:307` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
-| `[lint]` | `internal` | the boolean `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1892` | Turns on the linter's internal-scope rules for every file of the project |
-| any section but `[dependencies]` | `allow-internal` | the boolean `true` | `scanAllowInternal`, `compiler/driver/loader.mdk:1844` | Lets the entry project's own modules use internal-only externs |
-| any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `scanSiteRoot`, `compiler/driver/loader.mdk:1874` | The directory a native build names trap sites relative to |
+| `[lint]` | `internal` | the boolean `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1827` | Turns on the linter's internal-scope rules for every file of the project |
+| any section but `[dependencies]` | `allow-internal` | the boolean `true` | `scanAllowInternal`, `compiler/driver/loader.mdk:1779` | Lets the entry project's own modules use internal-only externs |
+| any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `scanSiteRoot`, `compiler/driver/loader.mdk:1809` | The directory a native build names trap sites relative to |
 
 `allow-internal` and `site-root` are accepted before any section header, in
 `[package]`, in `[project]` or in `[lint]`; only the `[dependencies]` section is
 skipped, because a dependency line is `name = "path"` and a package may be named
 `allow-internal`. Each is read from the project root of the entry, never from a
 dependency's manifest: a dependency is not trusted for internal externs whatever
-its manifest says (`projectTrustedMods`, `compiler/driver/loader.mdk:1738`).
+its manifest says (`projectTrustedMods`, `compiler/driver/loader.mdk:1673`).
 `internal` is honoured only inside `[lint]`.
 
 A boolean key (`allow-internal`, `[lint] internal`) is true only when its value is the
@@ -1486,7 +1486,7 @@ mylib = "vendor/lib"
 The key is the linker's library name, the `<name>` of `-l<name>`; the value is an
 optional search directory (`-L`), relative to the project root unless absolute,
 and `""` means wherever the linker already looks (`collectLibs`,
-`compiler/driver/loader.mdk:312`; `readForeignLibs`, `:334`). The keys are the lines of
+`compiler/driver/link_libraries.mdk:116`; `readForeignLibs`, `:107`). The keys are the lines of
 the section `foreign-libraries`, read from the reader's lines, so a blank line and a
 `#` line are no key; the section ends at the next header.
 
@@ -1526,10 +1526,10 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/package_graph.mdk:243` `readDepLines`, `:265` `scanDeps` | `[dependencies]`, and the faults of a refused line outside it |
 | `compiler/driver/package_graph.mdk:417` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`); it reads the result back |
 | `compiler/driver/package_graph.mdk:248` `readPackageName`, `:254` `packageNameOf` | `[package] name`: the first `name` key of `[package]` whose value is a string |
-| `compiler/driver/loader.mdk:334` `readForeignLibs`, `:312` `collectLibs` | `[foreign-libraries]` |
-| `compiler/driver/loader.mdk:1831` `manifestAllowsInternal`, `:1844` `scanAllowInternal` | `allow-internal` |
-| `compiler/driver/loader.mdk:1868` `manifestSiteRoot`, `:1874` `scanSiteRoot` | `site-root` |
-| `compiler/driver/loader.mdk:1889` `manifestLintInternal`, `:1892` `scanLintInternal` | `[lint] internal` |
+| `compiler/driver/link_libraries.mdk:107` `readForeignLibs`, `:116` `collectLibs` | `[foreign-libraries]` |
+| `compiler/driver/loader.mdk:1766` `manifestAllowsInternal`, `:1779` `scanAllowInternal` | `allow-internal` |
+| `compiler/driver/loader.mdk:1803` `manifestSiteRoot`, `:1809` `scanSiteRoot` | `site-root` |
+| `compiler/driver/loader.mdk:1824` `manifestLintInternal`, `:1827` `scanLintInternal` | `[lint] internal` |
 | `compiler/driver/profile_select.mdk:29` `manifestProfileOf`, `compiler/support/manifest.mdk:307` `targetProfile` | `[target] profile` |
 | `compiler/tools/test_cmd.mdk:679` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
 
@@ -1537,7 +1537,7 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 starts: the directory of the entry, or the directory of its real path when that lies in
 another package (see "The entry file and the other doors"). `findProjectRoot` and
 `findManifestDir` walk up from it, and the loader's walk starts from the file it reads as
-the entry (`entryFileOf`, `compiler/driver/loader.mdk:508`), which lies in that directory.
+the entry (`entryFileOf`, `compiler/driver/loader.mdk:454`), which lies in that directory.
 
 `readDeps` (`compiler/driver/loader.mdk:283`) is the loader's projection of the
 `[dependencies]` lines as `(name, directory)` pairs; for a git line the directory is
@@ -1546,8 +1546,8 @@ walk (`compiler/tools/lint_walk.mdk:960`, `compiler/tools/gate_cmd.mdk:2512` and
 `:3223`, `compiler/tools/test_cmd.mdk:2489`, `compiler/tools/native_props.mdk:292`,
 `compiler/driver/diagnostics.mdk:3548`, `compiler/driver/vm_probe.mdk:278`,
 `compiler/driver/build_cmd.mdk:413` and `:435`, and the loader's own walk and
-`projectTrustedMods` and `stdlibOwnedMods`, `compiler/driver/loader.mdk:1158`, `:1746`,
-`:1785` and `:2429`).
+`projectTrustedMods` and `stdlibOwnedMods`, `compiler/driver/loader.mdk:1093`, `:1681`,
+`:1720` and `:2364`).
 
 Writers: `medaka add` edits one line of a manifest (`runAdd`,
 `compiler/tools/add_cmd.mdk:106`; the edit is `setDependencyLine`,

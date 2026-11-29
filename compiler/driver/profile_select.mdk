@@ -4,9 +4,11 @@
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
 import support.path.{hostText, canonicalOrSelf}
-import support.manifest.{controlIn, targetProfile, readManifestText}
+import support.manifest.{
+  codePointText, controlIn, targetProfile, readManifestText
+}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
-import driver.loader.{findProjectRoot, codePointText}
+import driver.loader.{findProjectRoot}
 import driver.package_graph.{entryDirOf}
 
 -- The `medaka.toml` of the project holding `entry`, whose package is found from

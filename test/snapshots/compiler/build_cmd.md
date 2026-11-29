@@ -1,5 +1,5 @@
 # META
-source_lines=2473
+source_lines=2524
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -46,12 +46,13 @@ import driver.loader.{
   findProjectRootOrSelf,
   loadErrorMessage,
   packageFaultsOf,
+  entryFileOf,
   readDeps,
-  readForeignLibs,
   targetEntryRoots,
   targetSearchRoots,
 }
-import driver.package_graph.{entryDirOf}
+import driver.package_graph.{entryDirOf, graphPackages, packageGraphOf}
+import driver.link_libraries.{ForeignLib(..), LinkPlan(..), linkPlanOf}
 import support.path.{
   dirOf, baseOf, cacheRootOf, chopExt, joinPath, canonicalOrSelf
 }
@@ -1142,88 +1143,137 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
       withPreludeCompiler emitProg2 emitArgs2
     else
       (emitProg2, emitArgs2)
-  -- `[perf] emit-ir`: the emitter subprocess alone.  The CLI's single `emit` row
-  -- (medaka_cli.mdk) covers this WHOLE function and is deliberately kept as the
-  -- total; these sub-rows decompose it (emit-ir + rt-obj + clang) so a slow build
-  -- names its own culprit instead of reporting one opaque 1.4 s number.
-  let perfOn = perfEnabled ()
-  let tEmit0 = now ()
-  let diagPath = joinPath tmpDir "diag.json"
-  let emitRes = runEmitterFor frontGate options diagPath emitProg emitArgs
-  let tEmit1 = now ()
-  emitPhase perfOn "emit-ir" (tEmit1 - tEmit0) inputAbs
-  match emitRes
-    Err e => buildErr "error: could not run the emitter `\{emitProg}`: \{e}"
-    Ok (code, irRaw, emitRaw) =>
-      let emitErr = forwardStageLines emitRaw
-      let envelope = askedEnvelope frontGate diagPath
-      if code == emitDiagExitCode then
-        refusedWith envelope (dropTrailingNewline emitErr)
-      else if code /= 0 then
-        buildErr "error: emitter failed compiling \{inputAbs}\n\{emitErr}"
+  -- The build's packages and the libraries they declare are judged before the
+  -- emitter runs, so a fault in them prints alone.
+  match linkInputsOf frontGate cc tmpDir stdlibDir inputAbs inputHome
+    Err status => buildErr status
+    Ok (projRoot, plan) =>
+      -- A note goes to stderr before the emitter's own lines on the plain
+      -- route; the `--json` route keeps stderr empty and carries it on the
+      -- report.
+      each ePutStrLn (if options.boQuietEmit then [] else plan.lpNotes)
+      let planNotes =
+        if options.boQuietEmit then
+          map (n => mkDiag SevWarning WFfiLibDirUnused n None) plan.lpNotes
+        else
+          []
+      -- `[perf] emit-ir`: the emitter subprocess alone.  The CLI's single `emit` row
+      -- (medaka_cli.mdk) covers this WHOLE function and is deliberately kept as the
+      -- total; these sub-rows decompose it (emit-ir + rt-obj + clang) so a slow build
+      -- names its own culprit instead of reporting one opaque 1.4 s number.
+      let perfOn = perfEnabled ()
+      let tEmit0 = now ()
+      let diagPath = joinPath tmpDir "diag.json"
+      let emitRes = runEmitterFor frontGate options diagPath emitProg emitArgs
+      let tEmit1 = now ()
+      emitPhase perfOn "emit-ir" (tEmit1 - tEmit0) inputAbs
+      match emitRes
+        Err e => buildErr "error: could not run the emitter `\{emitProg}`: \{e}"
+        Ok (code, irRaw, emitRaw) =>
+          let emitErr = forwardStageLines emitRaw
+          let envelope = askedEnvelope frontGate diagPath
+          if code == emitDiagExitCode then
+            refusedWith envelope (dropTrailingNewline emitErr)
+          else if code /= 0 then
+            buildErr "error: emitter failed compiling \{inputAbs}\n\{emitErr}"
+          else
+            -- The child is the build's only typecheck, so its warnings go out here,
+            -- on stderr, before clang runs and before the `built <in> -> <out>` line
+            -- — the order `check` uses and a build log reads in.  Not on the `--json`
+            -- route, where the envelope already carries them; see `boQuietEmit`.
+            forwardEmitterStderr options.boQuietEmit emitErr
+            let ir = stripTrailingUnit irRaw
+            if stringLength ir == 0 then
+              buildErr
+                "error: emitter produced empty IR for \{inputAbs}\n\{emitErr}"
+            else if not (nativeIrMatchesAbi root ir) then
+              buildErr nativeAbiError
+            else if isNone (probeClang cc) then
+              buildErr (clangMissingError cc)
+            else match writeFile llPath (programModuleName ++ ir)
+              Err e => buildErr (couldNotWrite "IR" e)
+              Ok _ =>
+                -- --keep-ir / MEDAKA_KEEP_IR: copy the IR to a predictable path next
+                -- to the output binary AFTER clangLink returns (success or failure —
+                -- a clang failure is exactly the case where seeing the IR matters
+                -- most), not before.  This is deliberate, not incidental: two
+                -- concurrent builds of DIFFERENT programs sharing one `-o` each run
+                -- an independent last-write-wins race on outPath (pre-existing,
+                -- inherent to sharing an output path) AND, if we copied the .ll
+                -- first, a SEPARATE independent race on outPath++".ll" — the two
+                -- races can pick different "winners", pairing build A's binary with
+                -- build B's kept IR (silently misleading — measured empirically:
+                -- ~1/3 of trials crossed when the .ll copy ran before clangLink).
+                -- Writing the copy immediately after clangLink returns collapses the
+                -- two races to nearly the same instant in each process's timeline,
+                -- so whichever build's clang finishes last is also the one most
+                -- likely to finish its .ll copy last. This narrows, but for a
+                -- same-`-o` race cannot fully eliminate, the crossing window — see
+                -- the concurrency note on effectiveKeepIr for why builds to
+                -- DISTINCT `-o` paths (the normal, sane usage) have NO such race at
+                -- all.
+                let res =
+                  clangLink
+                    LinkJob {
+                      ljCc = cc,
+                      ljRtC = rtC,
+                      ljLlPath = llPath,
+                      ljOut = outPath,
+                      ljInput = inputAbs,
+                      ljTmpDir = tmpDir,
+                      ljProfile = options.boProfile,
+                    }
+                    projRoot
+                    plan.lpLibs
+                    options.boStamp
+                let (keptIr, keepNotes) =
+                  if effectiveKeepIr options.boKeepIr then
+                    keepIrOutcome (outPath ++ ".ll") ir
+                  else
+                    (None, [])
+                withEnvelopeOk
+                  envelope
+                  (withBuildNotes keptIr "" (planNotes ++ keepNotes) res)
+
+-- The directory of the build's root package, which the provenance stamp reads,
+-- and the plan of the link, for a `build` whose emitter child runs the front
+-- gate ([frontGate] `Some`).  A fault of the packages is the status `check`
+-- prints for it, except on the `--json` route, where the child's envelope
+-- carries it; a value that cannot name a directory, or a library the linker
+-- does not find, is its own error.
+-- [inputHome] is the directory the entry's package is found from.
+linkInputsOf : Option GateAsk ->
+  String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String (String, LinkPlan)
+-- The native test engines build in a scratch project, whose manifest names no
+-- libraries: their link carries none.
+linkInputsOf None _ _ _ _ inputHome = Ok (inputHome, noLinkPlan)
+linkInputsOf (Some ask) cc tmpDir stdlibDir inputAbs inputHome =
+  let roots = targetSearchRoots stdlibDir inputAbs
+  match packageGraphOf (entryFileOf roots inputAbs) roots
+    Err _ =>
+      if ask.askDiagJson then
+        Ok (inputHome, noLinkPlan)
       else
-        -- The child is the build's only typecheck, so its warnings go out here,
-        -- on stderr, before clang runs and before the `built <in> -> <out>` line
-        -- — the order `check` uses and a build log reads in.  Not on the `--json`
-        -- route, where the envelope already carries them; see `boQuietEmit`.
-        forwardEmitterStderr options.boQuietEmit emitErr
-        let ir = stripTrailingUnit irRaw
-        if stringLength ir == 0 then
-          buildErr
-            "error: emitter produced empty IR for \{inputAbs}\n\{emitErr}"
-        else if not (nativeIrMatchesAbi root ir) then
-          buildErr nativeAbiError
-        else if isNone (probeClang cc) then
-          buildErr (clangMissingError cc)
-        else match writeFile llPath (programModuleName ++ ir)
-          Err e => buildErr (couldNotWrite "IR" e)
-          Ok _ =>
-            -- --keep-ir / MEDAKA_KEEP_IR: copy the IR to a predictable path next
-            -- to the output binary AFTER clangLink returns (success or failure —
-            -- a clang failure is exactly the case where seeing the IR matters
-            -- most), not before.  This is deliberate, not incidental: two
-            -- concurrent builds of DIFFERENT programs sharing one `-o` each run
-            -- an independent last-write-wins race on outPath (pre-existing,
-            -- inherent to sharing an output path) AND, if we copied the .ll
-            -- first, a SEPARATE independent race on outPath++".ll" — the two
-            -- races can pick different "winners", pairing build A's binary with
-            -- build B's kept IR (silently misleading — measured empirically:
-            -- ~1/3 of trials crossed when the .ll copy ran before clangLink).
-            -- Writing the copy immediately after clangLink returns collapses the
-            -- two races to nearly the same instant in each process's timeline,
-            -- so whichever build's clang finishes last is also the one most
-            -- likely to finish its .ll copy last. This narrows, but for a
-            -- same-`-o` race cannot fully eliminate, the crossing window — see
-            -- the concurrency note on effectiveKeepIr for why builds to
-            -- DISTINCT `-o` paths (the normal, sane usage) have NO such race at
-            -- all.
-            -- Foreign libraries declared by the PROJECT's medaka.toml (not `root`,
-            -- which is the medaka install root that supplies runtime.mdk/core.mdk):
-            -- the project root is found by walking up from the directory the
-            -- entry's package is found from, as the load's roots are.
-            let ffiRoot = findProjectRootOrSelf inputHome
-            let res = match readForeignLibs ffiRoot
-              Err why => buildErr "error: \{why}"
-              Ok libs =>
-                clangLink
-                  LinkJob {
-                    ljCc = cc,
-                    ljRtC = rtC,
-                    ljLlPath = llPath,
-                    ljOut = outPath,
-                    ljInput = inputAbs,
-                    ljTmpDir = tmpDir,
-                    ljProfile = options.boProfile,
-                  }
-                  ffiRoot
-                  libs
-                  options.boStamp
-            let (keptIr, keepNotes) =
-              if effectiveKeepIr options.boKeepIr then
-                keepIrOutcome (outPath ++ ".ll") ir
-              else
-                (None, [])
-            withEnvelopeOk envelope (withBuildNotes keptIr "" keepNotes res)
+        Err
+          (optionOr "" (map loadErrorMessage (packageFaultsOf inputAbs roots)))
+    Ok g =>
+      let root = match graphPackages g
+        r :: _ => r
+        [] => inputHome
+      match linkPlanOf g
+        Err why => Err "error: \{why}"
+        Ok plan =>
+          let missing =
+            foreignLibErr cc tmpDir "\{root}/medaka.toml" plan.lpLibs
+          if missing == "" then Ok (root, plan) else Err missing
+
+noLinkPlan : LinkPlan
+noLinkPlan = LinkPlan { lpLibs = [], lpNotes = [] }
 
 -- ---- wasm (WasmGC + wasm-tools) target ----
 -- Structurally identical to runBuildNative: run the emitter (here the WasmGC
@@ -1579,34 +1629,35 @@ data LinkJob = LinkJob {
 
 -- STEP 2: clang the IR + C runtime + Boehm GC into a native binary.
 --
--- FOREIGN LIBRARIES (medaka.toml `[foreign-libraries]`, loader.readForeignLibs).
--- Declared libraries are PROBED first, then threaded onto the link as
--- `-L<dir>`/`-l<name>` immediately after the object inputs (so they can resolve
--- the objects' undefined symbols) and before the GC libs.  With NO declared
--- libraries the flag list is `[]` and the probe is skipped outright, so the
--- clang argv is byte-identical to the pre-FFI one.
+-- FOREIGN LIBRARIES (the link plan, `driver/link_libraries.mdk`).  The
+-- libraries were probed before the emitter ran (`foreignLibErr`); here they are
+-- threaded onto the link as `-L<dir>`/`-l<name>` immediately after the object
+-- inputs (so they can resolve the objects' undefined symbols) and before the GC
+-- libs.  With NO libraries the flag list is `[]`, so the clang argv is
+-- byte-identical to the pre-FFI one.
 clangLink : LinkJob ->
   String ->
-  List (String, String) ->
+  List ForeignLib ->
   Bool ->
   <IO> Result BuildReport BuildReport
 clangLink job projRoot libs stampBuild =
-  let libErr = foreignLibErr job.ljCc job.ljTmpDir projRoot libs
-  if libErr /= "" then
-    buildErr libErr
-  else match provenanceObject stampBuild job.ljCc job.ljTmpDir projRoot
+  match provenanceObject stampBuild job.ljCc job.ljTmpDir projRoot
     Err e => buildErr e
     Ok provObj => clangLinkGo job (libLinkFlags libs) provObj
 
--- `-L<dir>`/`-l<name>` for each declared library, in declaration order.  A
--- library with no search directory contributes `-l<name>` alone.
-libLinkFlags : List (String, String) -> List String
+-- `-L<dir>`/`-l<name>` for each library, in link order.  A library with no
+-- search directory contributes `-l<name>` alone.
+libLinkFlags : List ForeignLib -> List String
 libLinkFlags [] = []
-libLinkFlags ((name, dir) :: rest) =
-  let here = if dir == "" then ["-l\{name}"] else ["-L\{dir}", "-l\{name}"]
+libLinkFlags (lib :: rest) =
+  let here =
+    if lib.flDir == "" then
+      ["-l\{lib.flName}"]
+    else
+      ["-L\{lib.flDir}", "-l\{lib.flName}"]
   here ++ libLinkFlags rest
 
--- Pre-link existence probe for each declared foreign library; "" when all
+-- Pre-link existence probe for each foreign library; "" when all
 -- resolve.  WHY A PROBE AND NOT STDERR-SCRAPING: `ld: library not found for
 -- -lfoo` is one of several per-platform, per-linker spellings, and by the time
 -- it appears it is mixed into whatever else the real link reported — matching
@@ -1619,60 +1670,60 @@ libLinkFlags ((name, dir) :: rest) =
 -- real link will ask, deterministically, with no wording dependency — and the
 -- diagnostic below is then ours, not clang's.
 --
--- Cost: one trivial clang invocation per DECLARED library.  A project with no
--- `[foreign-libraries]` section pays nothing (the [] clause returns before the
--- probe source is even written).
-foreignLibErr : String ->
-  String ->
-  String ->
-  List (String, String) ->
-  <IO> String
+-- Cost: one trivial clang invocation per library.  A build whose packages
+-- declare none pays nothing (the [] clause returns before the probe source is
+-- even written).  [rootManifest] is the root package's manifest.
+foreignLibErr : String -> String -> String -> List ForeignLib -> <IO> String
 foreignLibErr _ _ _ [] = ""
-foreignLibErr cc tmpDir projRoot libs =
+foreignLibErr cc tmpDir rootManifest libs =
   let probeC = joinPath tmpDir "ffi_lib_probe.c"
   match writeFile probeC "int main(void) { return 0; }\n"
     Err e => couldNotWrite "the foreign-library probe source" e
-    Ok _ => foreignLibErrGo cc tmpDir projRoot probeC libs
+    Ok _ => foreignLibErrGo cc tmpDir rootManifest probeC libs
 
 foreignLibErrGo : String ->
   String ->
   String ->
   String ->
-  List (String, String) ->
+  List ForeignLib ->
   <IO> String
-foreignLibErrGo cc tmpDir projRoot probeC xs0 = go xs0
+foreignLibErrGo cc tmpDir rootManifest probeC xs0 = go xs0
   where
     go [] = ""
-    go ((name, dir) :: rest) =
+    go (lib :: rest) =
       let probeOut = joinPath tmpDir "ffi_lib_probe.out"
-      match (runCommand
-        cc
-        ([probeC, "-o", probeOut] ++ libLinkFlags [(name, dir)]))
+      match runCommand cc ([probeC, "-o", probeOut] ++ libLinkFlags [lib])
         Err e =>
-          "error: could not run \{cc} to check the foreign library `\{name}`: \{e}"
+          "error: could not run \{cc} to check the foreign library `\{lib.flName}`: \{e}"
         -- bucket-adjacent, not fail-open and not converted: a probe failure here
         -- deliberately replaces the probe's own stderr with missingLibMsg, a
-        -- purpose-built diagnostic naming the library/manifest key/searched
+        -- purpose-built diagnostic naming the library/manifest line/searched
         -- dirs — intentional UX, not lost information.
         Ok (0, _, _) => go rest
-        Ok (_, _, _) => missingLibMsg projRoot name dir
+        Ok (_, _, _) => missingLibMsg rootManifest lib
 
--- The missing-library diagnostic: names the library, the manifest KEY that
--- declared it, the file that key lives in, where we looked, and the edit that
--- fixes it — instead of clang's bare `ld: library not found for -lfoo`.
-missingLibMsg : String -> String -> String -> String
-missingLibMsg projRoot name dir =
+-- The missing-library diagnostic: names the library, where we looked, the
+-- manifest line that declared it, and the edit to the root manifest
+-- [rootManifest] that fixes it — instead of clang's bare `ld: library not found
+-- for -lfoo`.  A library a dependency declares is searched for in no directory
+-- of its own, so the edit is a root line: the dependency's directory spelled
+-- from the root project when there is one (`flRemedy`).
+missingLibMsg : String -> ForeignLib -> String
+missingLibMsg rootManifest lib =
+  let name = lib.flName
   let searched =
-    if dir == "" then
+    if lib.flDir == "" then
       "the linker's default search path"
     else
-      "\{dir} or on the linker's default search path"
-  stringConcat [
-    "error [B-FFI-LIB-NOT-FOUND]: foreign library `", name, "` not found in ",
-    searched, "; point the key `", name, "` under [foreign-libraries] in ",
-    projRoot, "/medaka.toml", " at the directory holding it, such as `", name,
-    " = \"vendor/lib\"`"
-  ]
+      "\{lib.flDir} or on the linker's default search path"
+  let fix =
+    if lib.flManifest == rootManifest then
+      "point the key `\{name}` under [foreign-libraries] in \{rootManifest} at the directory holding it, such as `\{name} = \"vendor/lib\"`"
+    else if lib.flRemedy == "" then
+      "it is declared at \{lib.flManifest}:\{intToString lib.flLine}; point the key `\{name}` under [foreign-libraries] in \{rootManifest} at the directory holding it, such as `\{name} = \"vendor/lib\"`"
+    else
+      "it is declared at \{lib.flManifest}:\{intToString lib.flLine}, whose directory is not searched; write `\{name} = \"\{lib.flRemedy}\"` under [foreign-libraries] in \{rootManifest}"
+  "error [\{BFfiLibNotFound}]: foreign library `\{name}` not found in \{searched}; \{fix}"
 
 -- ---- build provenance (`medaka build --stamp-build`, issue #2960) ---------
 -- runtime/medaka_rt.c defines mdk_build_{fingerprint,commit,date}_str WEAK and
@@ -2486,8 +2537,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "readForeignLibs" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "entryFileOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "graphPackages" false) (mem "packageGraphOf" false))))
+(DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true) (mem "LinkPlan" true) (mem "linkPlanOf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "cacheRootOf" false) (mem "chopExt" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "notePreludeParse" false))))
@@ -2669,7 +2721,12 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "underNoProfile" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a"))))
 (DFunDef false "underNoProfile" ((PVar "build")) (EBlock (DoLet false false (PVar "held") (EUnOp "!" (EVar "selectedProfile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoLet false false (PVar "res") (EApp (EVar "build") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "held"))) (DoExpr (EVar "res"))))
 (DTypeSig false "runBuildNativeRootsGo" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
-(DFunDef false "runBuildNativeRootsGo" ((PVar "paths") (PVar "tmpDir") (PVar "options") (PVar "frontGate")) (EBlock (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "inputAbs") (EFieldAccess (EVar "paths") "bpInput")) (DoLet false false (PVar "outPath") (EFieldAccess (EVar "paths") "bpOut")) (DoLet false false (PVar "cc") (EFieldAccess (EVar "paths") "bpCc")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler/entries/llvm_emit_modules_main.mdk")))) (DoLet false false (PVar "runtimeP") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib/runtime.mdk")))) (DoLet false false (PVar "preludeP") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib/core.mdk")))) (DoLet false false (PVar "rtC") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "runtime/medaka_rt.c")))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoLet false false (PVar "inputHome") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "inputAbs"))) (DoLet false false (PVar "inputRoots") (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "inputAbs")) (EFieldAccess (EVar "options") "boExtraRoots"))) (DoLet false false (PVar "llPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "program.ll")))) (DoLet false false (PVar "emitArgsBase") (EBinOp "++" (EBinOp "++" (EListLit (EVar "runtimeP") (EVar "preludeP") (EVar "inputAbs")) (EVar "inputRoots")) (EListLit (EVar "compilerDir") (EVar "stdlibDir")))) (DoLet false false (PVar "emitter2") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EVar "defaultMedakaEmitter") (ELit LUnit)))) (DoLet false false (PVar "useNative") (EBinOp "/=" (EVar "emitter2") (ELit (LString "")))) (DoLet false false (PVar "emitProg0") (EIf (EVar "useNative") (EVar "emitter2") (EFieldAccess (EVar "paths") "bpMedaka"))) (DoLet false false (PVar "emitArgs0") (EIf (EVar "useNative") (EVar "emitArgsBase") (EBinOp "::" (ELit (LString "run")) (EBinOp "::" (EVar "emitter") (EVar "emitArgsBase"))))) (DoLet false false (PTuple (PVar "emitProg1") (PVar "emitArgs1")) (EIf (EBinOp "==" (EApp (EVar "preludeObjOf") (ELit LUnit)) (ELit (LString ""))) (ETuple (EVar "emitProg0") (EVar "emitArgs0")) (EApp (EApp (EApp (EVar "withEmitHalf") (ELit (LString "program"))) (EVar "emitProg0")) (EVar "emitArgs0")))) (DoLet false false (PTuple (PVar "emitProg2") (PVar "emitArgs2")) (EIf (EFieldAccess (EVar "options") "boStrictEmit") (EApp (EApp (EVar "withStrictEmit") (EVar "emitProg1")) (EVar "emitArgs1")) (ETuple (EVar "emitProg1") (EVar "emitArgs1")))) (DoLet false false (PTuple (PVar "emitProg") (PVar "emitArgs")) (EIf (EVar "useNative") (EApp (EApp (EVar "withPreludeCompiler") (EVar "emitProg2")) (EVar "emitArgs2")) (ETuple (EVar "emitProg2") (EVar "emitArgs2")))) (DoLet false false (PVar "perfOn") (EApp (EVar "perfEnabled") (ELit LUnit))) (DoLet false false (PVar "tEmit0") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "diagPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "diag.json")))) (DoLet false false (PVar "emitRes") (EApp (EApp (EApp (EApp (EApp (EVar "runEmitterFor") (EVar "frontGate")) (EVar "options")) (EVar "diagPath")) (EVar "emitProg")) (EVar "emitArgs"))) (DoLet false false (PVar "tEmit1") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "emit-ir"))) (EBinOp "-" (EVar "tEmit1") (EVar "tEmit0"))) (EVar "inputAbs"))) (DoExpr (EMatch (EVar "emitRes") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not run the emitter `")) (EApp (EVar "$core.display") (EVar "emitProg"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "irRaw") (PVar "emitRaw"))) () (EBlock (DoLet false false (PVar "emitErr") (EApp (EVar "forwardStageLines") (EVar "emitRaw"))) (DoLet false false (PVar "envelope") (EApp (EApp (EVar "askedEnvelope") (EVar "frontGate")) (EVar "diagPath"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (EVar "emitDiagExitCode")) (EApp (EApp (EVar "refusedWith") (EVar "envelope")) (EApp (EVar "dropTrailingNewline") (EVar "emitErr"))) (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: emitter failed compiling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "emitErr"))) (ELit (LString "")))) (EBlock (DoExpr (EApp (EApp (EVar "forwardEmitterStderr") (EFieldAccess (EVar "options") "boQuietEmit")) (EVar "emitErr"))) (DoLet false false (PVar "ir") (EApp (EVar "stripTrailingUnit") (EVar "irRaw"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "ir")) (ELit (LInt 0))) (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: emitter produced empty IR for ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "emitErr"))) (ELit (LString "")))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "nativeIrMatchesAbi") (EVar "root")) (EVar "ir"))) (EApp (EVar "buildErr") (EVar "nativeAbiError")) (EIf (EApp (EVar "isNone") (EApp (EVar "probeClang") (EVar "cc"))) (EApp (EVar "buildErr") (EApp (EVar "clangMissingError") (EVar "cc"))) (EMatch (EApp (EApp (EVar "writeFile") (EVar "llPath")) (EBinOp "++" (EVar "programModuleName") (EVar "ir"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EApp (EApp (EVar "couldNotWrite") (ELit (LString "IR"))) (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "ffiRoot") (EApp (EVar "findProjectRootOrSelf") (EVar "inputHome"))) (DoLet false false (PVar "res") (EMatch (EApp (EVar "readForeignLibs") (EVar "ffiRoot")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "libs")) () (EApp (EApp (EApp (EApp (EVar "clangLink") (ERecordCreate "LinkJob" ((fa "ljCc" (EVar "cc")) (fa "ljRtC" (EVar "rtC")) (fa "ljLlPath" (EVar "llPath")) (fa "ljOut" (EVar "outPath")) (fa "ljInput" (EVar "inputAbs")) (fa "ljTmpDir" (EVar "tmpDir")) (fa "ljProfile" (EFieldAccess (EVar "options") "boProfile"))))) (EVar "ffiRoot")) (EVar "libs")) (EFieldAccess (EVar "options") "boStamp"))))) (DoLet false false (PTuple (PVar "keptIr") (PVar "keepNotes")) (EIf (EApp (EVar "effectiveKeepIr") (EFieldAccess (EVar "options") "boKeepIr")) (EApp (EApp (EVar "keepIrOutcome") (EBinOp "++" (EVar "outPath") (ELit (LString ".ll")))) (EVar "ir")) (ETuple (EVar "None") (EListLit)))) (DoExpr (EApp (EApp (EVar "withEnvelopeOk") (EVar "envelope")) (EApp (EApp (EApp (EApp (EVar "withBuildNotes") (EVar "keptIr")) (ELit (LString ""))) (EVar "keepNotes")) (EVar "res")))))))))))))))))))))
+(DFunDef false "runBuildNativeRootsGo" ((PVar "paths") (PVar "tmpDir") (PVar "options") (PVar "frontGate")) (EBlock (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "inputAbs") (EFieldAccess (EVar "paths") "bpInput")) (DoLet false false (PVar "outPath") (EFieldAccess (EVar "paths") "bpOut")) (DoLet false false (PVar "cc") (EFieldAccess (EVar "paths") "bpCc")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler/entries/llvm_emit_modules_main.mdk")))) (DoLet false false (PVar "runtimeP") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib/runtime.mdk")))) (DoLet false false (PVar "preludeP") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib/core.mdk")))) (DoLet false false (PVar "rtC") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "runtime/medaka_rt.c")))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoLet false false (PVar "inputHome") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "inputAbs"))) (DoLet false false (PVar "inputRoots") (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "inputAbs")) (EFieldAccess (EVar "options") "boExtraRoots"))) (DoLet false false (PVar "llPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "program.ll")))) (DoLet false false (PVar "emitArgsBase") (EBinOp "++" (EBinOp "++" (EListLit (EVar "runtimeP") (EVar "preludeP") (EVar "inputAbs")) (EVar "inputRoots")) (EListLit (EVar "compilerDir") (EVar "stdlibDir")))) (DoLet false false (PVar "emitter2") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EVar "defaultMedakaEmitter") (ELit LUnit)))) (DoLet false false (PVar "useNative") (EBinOp "/=" (EVar "emitter2") (ELit (LString "")))) (DoLet false false (PVar "emitProg0") (EIf (EVar "useNative") (EVar "emitter2") (EFieldAccess (EVar "paths") "bpMedaka"))) (DoLet false false (PVar "emitArgs0") (EIf (EVar "useNative") (EVar "emitArgsBase") (EBinOp "::" (ELit (LString "run")) (EBinOp "::" (EVar "emitter") (EVar "emitArgsBase"))))) (DoLet false false (PTuple (PVar "emitProg1") (PVar "emitArgs1")) (EIf (EBinOp "==" (EApp (EVar "preludeObjOf") (ELit LUnit)) (ELit (LString ""))) (ETuple (EVar "emitProg0") (EVar "emitArgs0")) (EApp (EApp (EApp (EVar "withEmitHalf") (ELit (LString "program"))) (EVar "emitProg0")) (EVar "emitArgs0")))) (DoLet false false (PTuple (PVar "emitProg2") (PVar "emitArgs2")) (EIf (EFieldAccess (EVar "options") "boStrictEmit") (EApp (EApp (EVar "withStrictEmit") (EVar "emitProg1")) (EVar "emitArgs1")) (ETuple (EVar "emitProg1") (EVar "emitArgs1")))) (DoLet false false (PTuple (PVar "emitProg") (PVar "emitArgs")) (EIf (EVar "useNative") (EApp (EApp (EVar "withPreludeCompiler") (EVar "emitProg2")) (EVar "emitArgs2")) (ETuple (EVar "emitProg2") (EVar "emitArgs2")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "linkInputsOf") (EVar "frontGate")) (EVar "cc")) (EVar "tmpDir")) (EVar "stdlibDir")) (EVar "inputAbs")) (EVar "inputHome")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "buildErr") (EVar "status"))) (arm (PCon "Ok" (PTuple (PVar "projRoot") (PVar "plan"))) () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EIf (EFieldAccess (EVar "options") "boQuietEmit") (EListLit) (EFieldAccess (EVar "plan") "lpNotes")))) (DoLet false false (PVar "planNotes") (EIf (EFieldAccess (EVar "options") "boQuietEmit") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "WFfiLibDirUnused")) (EVar "n")) (EVar "None")))) (EFieldAccess (EVar "plan") "lpNotes")) (EListLit))) (DoLet false false (PVar "perfOn") (EApp (EVar "perfEnabled") (ELit LUnit))) (DoLet false false (PVar "tEmit0") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "diagPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "diag.json")))) (DoLet false false (PVar "emitRes") (EApp (EApp (EApp (EApp (EApp (EVar "runEmitterFor") (EVar "frontGate")) (EVar "options")) (EVar "diagPath")) (EVar "emitProg")) (EVar "emitArgs"))) (DoLet false false (PVar "tEmit1") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "emit-ir"))) (EBinOp "-" (EVar "tEmit1") (EVar "tEmit0"))) (EVar "inputAbs"))) (DoExpr (EMatch (EVar "emitRes") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not run the emitter `")) (EApp (EVar "$core.display") (EVar "emitProg"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "irRaw") (PVar "emitRaw"))) () (EBlock (DoLet false false (PVar "emitErr") (EApp (EVar "forwardStageLines") (EVar "emitRaw"))) (DoLet false false (PVar "envelope") (EApp (EApp (EVar "askedEnvelope") (EVar "frontGate")) (EVar "diagPath"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (EVar "emitDiagExitCode")) (EApp (EApp (EVar "refusedWith") (EVar "envelope")) (EApp (EVar "dropTrailingNewline") (EVar "emitErr"))) (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: emitter failed compiling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "emitErr"))) (ELit (LString "")))) (EBlock (DoExpr (EApp (EApp (EVar "forwardEmitterStderr") (EFieldAccess (EVar "options") "boQuietEmit")) (EVar "emitErr"))) (DoLet false false (PVar "ir") (EApp (EVar "stripTrailingUnit") (EVar "irRaw"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "ir")) (ELit (LInt 0))) (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: emitter produced empty IR for ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "emitErr"))) (ELit (LString "")))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "nativeIrMatchesAbi") (EVar "root")) (EVar "ir"))) (EApp (EVar "buildErr") (EVar "nativeAbiError")) (EIf (EApp (EVar "isNone") (EApp (EVar "probeClang") (EVar "cc"))) (EApp (EVar "buildErr") (EApp (EVar "clangMissingError") (EVar "cc"))) (EMatch (EApp (EApp (EVar "writeFile") (EVar "llPath")) (EBinOp "++" (EVar "programModuleName") (EVar "ir"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EApp (EApp (EVar "couldNotWrite") (ELit (LString "IR"))) (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "res") (EApp (EApp (EApp (EApp (EVar "clangLink") (ERecordCreate "LinkJob" ((fa "ljCc" (EVar "cc")) (fa "ljRtC" (EVar "rtC")) (fa "ljLlPath" (EVar "llPath")) (fa "ljOut" (EVar "outPath")) (fa "ljInput" (EVar "inputAbs")) (fa "ljTmpDir" (EVar "tmpDir")) (fa "ljProfile" (EFieldAccess (EVar "options") "boProfile"))))) (EVar "projRoot")) (EFieldAccess (EVar "plan") "lpLibs")) (EFieldAccess (EVar "options") "boStamp"))) (DoLet false false (PTuple (PVar "keptIr") (PVar "keepNotes")) (EIf (EApp (EVar "effectiveKeepIr") (EFieldAccess (EVar "options") "boKeepIr")) (EApp (EApp (EVar "keepIrOutcome") (EBinOp "++" (EVar "outPath") (ELit (LString ".ll")))) (EVar "ir")) (ETuple (EVar "None") (EListLit)))) (DoExpr (EApp (EApp (EVar "withEnvelopeOk") (EVar "envelope")) (EApp (EApp (EApp (EApp (EVar "withBuildNotes") (EVar "keptIr")) (ELit (LString ""))) (EBinOp "++" (EVar "planNotes") (EVar "keepNotes"))) (EVar "res")))))))))))))))))))))))))
+(DTypeSig false "linkInputsOf" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))))
+(DFunDef false "linkInputsOf" ((PCon "None") PWild PWild PWild PWild (PVar "inputHome")) (EApp (EVar "Ok") (ETuple (EVar "inputHome") (EVar "noLinkPlan"))))
+(DFunDef false "linkInputsOf" ((PCon "Some" (PVar "ask")) (PVar "cc") (PVar "tmpDir") (PVar "stdlibDir") (PVar "inputAbs") (PVar "inputHome")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "inputAbs"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOf") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "inputAbs"))) (EVar "roots")) (arm (PCon "Err" PWild) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (ETuple (EVar "inputHome") (EVar "noLinkPlan"))) (EApp (EVar "Err") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "loadErrorMessage")) (EApp (EApp (EVar "packageFaultsOf") (EVar "inputAbs")) (EVar "roots"))))))) (arm (PCon "Ok" (PVar "g")) () (EBlock (DoLet false false (PVar "root") (EMatch (EApp (EVar "graphPackages") (EVar "g")) (arm (PCons (PVar "r") PWild) () (EVar "r")) (arm (PList) () (EVar "inputHome")))) (DoExpr (EMatch (EApp (EVar "linkPlanOf") (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "plan")) () (EBlock (DoLet false false (PVar "missing") (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EVar "cc")) (EVar "tmpDir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (EFieldAccess (EVar "plan") "lpLibs"))) (DoExpr (EIf (EBinOp "==" (EVar "missing") (ELit (LString ""))) (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan"))) (EApp (EVar "Err") (EVar "missing"))))))))))))))
+(DTypeSig false "noLinkPlan" (TyCon "LinkPlan"))
+(DFunDef false "noLinkPlan" () (ERecordCreate "LinkPlan" ((fa "lpLibs" (EListLit)) (fa "lpNotes" (EListLit)))))
 (DTypeSig false "runBuildWasm" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "runBuildWasm" ((PVar "paths") (PVar "options") (PVar "frontGate")) (EApp (EVar "withBuildScratch") (ELam ((PVar "tmpDir")) (EApp (EApp (EApp (EApp (EVar "runBuildWasmIn") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "frontGate")))))
 (DTypeSig false "runBuildWasmIn" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
@@ -2718,18 +2775,18 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "resolveProfile" (TyFun (TyCon "BuildProfile") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "resolveProfile" ((PVar "profile")) (EApp (EApp (EApp (EVar "profileClang") (EVar "profile")) (EApp (EVar "clangOptFlag") (ELit LUnit))) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_TEST_CLANG_OPT"))) (ELit (LString "")))))
 (DData Private "LinkJob" () ((variant "LinkJob" (ConNamed (field "ljCc" (TyCon "String")) (field "ljRtC" (TyCon "String")) (field "ljLlPath" (TyCon "String")) (field "ljOut" (TyCon "String")) (field "ljInput" (TyCon "String")) (field "ljTmpDir" (TyCon "String")) (field "ljProfile" (TyCon "BuildProfile"))))) ())
-(DTypeSig false "clangLink" (TyFun (TyCon "LinkJob") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
-(DFunDef false "clangLink" ((PVar "job") (PVar "projRoot") (PVar "libs") (PVar "stampBuild")) (EBlock (DoLet false false (PVar "libErr") (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EFieldAccess (EVar "job") "ljCc")) (EFieldAccess (EVar "job") "ljTmpDir")) (EVar "projRoot")) (EVar "libs"))) (DoExpr (EIf (EBinOp "/=" (EVar "libErr") (ELit (LString ""))) (EApp (EVar "buildErr") (EVar "libErr")) (EMatch (EApp (EApp (EApp (EApp (EVar "provenanceObject") (EVar "stampBuild")) (EFieldAccess (EVar "job") "ljCc")) (EFieldAccess (EVar "job") "ljTmpDir")) (EVar "projRoot")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EVar "e"))) (arm (PCon "Ok" (PVar "provObj")) () (EApp (EApp (EApp (EVar "clangLinkGo") (EVar "job")) (EApp (EVar "libLinkFlags") (EVar "libs"))) (EVar "provObj"))))))))
-(DTypeSig false "libLinkFlags" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "clangLink" (TyFun (TyCon "LinkJob") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
+(DFunDef false "clangLink" ((PVar "job") (PVar "projRoot") (PVar "libs") (PVar "stampBuild")) (EMatch (EApp (EApp (EApp (EApp (EVar "provenanceObject") (EVar "stampBuild")) (EFieldAccess (EVar "job") "ljCc")) (EFieldAccess (EVar "job") "ljTmpDir")) (EVar "projRoot")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EVar "e"))) (arm (PCon "Ok" (PVar "provObj")) () (EApp (EApp (EApp (EVar "clangLinkGo") (EVar "job")) (EApp (EVar "libLinkFlags") (EVar "libs"))) (EVar "provObj")))))
+(DTypeSig false "libLinkFlags" (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "libLinkFlags" ((PList)) (EListLit))
-(DFunDef false "libLinkFlags" ((PCons (PTuple (PVar "name") (PVar "dir")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-l")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-L")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "-l")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "libLinkFlags") (EVar "rest"))))))
-(DTypeSig false "foreignLibErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyCon "String")))))))
+(DFunDef false "libLinkFlags" ((PCons (PVar "lib") (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flDir") (ELit (LString ""))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-l")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString "")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-L")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flDir"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "-l")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "libLinkFlags") (EVar "rest"))))))
+(DTypeSig false "foreignLibErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "foreignLibErr" (PWild PWild PWild (PList)) (ELit (LString "")))
-(DFunDef false "foreignLibErr" ((PVar "cc") (PVar "tmpDir") (PVar "projRoot") (PVar "libs")) (EBlock (DoLet false false (PVar "probeC") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "ffi_lib_probe.c")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "probeC")) (ELit (LString "int main(void) { return 0; }\n"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "couldNotWrite") (ELit (LString "the foreign-library probe source"))) (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "foreignLibErrGo") (EVar "cc")) (EVar "tmpDir")) (EVar "projRoot")) (EVar "probeC")) (EVar "libs")))))))
-(DTypeSig false "foreignLibErrGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyCon "String"))))))))
-(DFunDef false "foreignLibErrGo" ((PVar "cc") (PVar "tmpDir") (PVar "projRoot") (PVar "probeC") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString ""))) (clause ((PCons (PTuple (PVar "name") (PVar "dir")) (PVar "rest"))) (EBlock (DoLet false false (PVar "probeOut") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "ffi_lib_probe.out")))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EBinOp "++" (EListLit (EVar "probeC") (ELit (LString "-o")) (EVar "probeOut")) (EApp (EVar "libLinkFlags") (EListLit (ETuple (EVar "name") (EVar "dir")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not run ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " to check the foreign library `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Ok" (PTuple PWild PWild PWild)) () (EApp (EApp (EApp (EVar "missingLibMsg") (EVar "projRoot")) (EVar "name")) (EVar "dir"))))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "missingLibMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "missingLibMsg" ((PVar "projRoot") (PVar "name") (PVar "dir")) (EBlock (DoLet false false (PVar "searched") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "the linker's default search path")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString " or on the linker's default search path"))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (ELit (LString "error [B-FFI-LIB-NOT-FOUND]: foreign library `")) (EVar "name") (ELit (LString "` not found in ")) (EVar "searched") (ELit (LString "; point the key `")) (EVar "name") (ELit (LString "` under [foreign-libraries] in ")) (EVar "projRoot") (ELit (LString "/medaka.toml")) (ELit (LString " at the directory holding it, such as `")) (EVar "name") (ELit (LString " = \"vendor/lib\"`")))))))
+(DFunDef false "foreignLibErr" ((PVar "cc") (PVar "tmpDir") (PVar "rootManifest") (PVar "libs")) (EBlock (DoLet false false (PVar "probeC") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "ffi_lib_probe.c")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "probeC")) (ELit (LString "int main(void) { return 0; }\n"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "couldNotWrite") (ELit (LString "the foreign-library probe source"))) (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "foreignLibErrGo") (EVar "cc")) (EVar "tmpDir")) (EVar "rootManifest")) (EVar "probeC")) (EVar "libs")))))))
+(DTypeSig false "foreignLibErrGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyEffect ("IO") None (TyCon "String"))))))))
+(DFunDef false "foreignLibErrGo" ((PVar "cc") (PVar "tmpDir") (PVar "rootManifest") (PVar "probeC") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString ""))) (clause ((PCons (PVar "lib") (PVar "rest"))) (EBlock (DoLet false false (PVar "probeOut") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "ffi_lib_probe.out")))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EBinOp "++" (EListLit (EVar "probeC") (ELit (LString "-o")) (EVar "probeOut")) (EApp (EVar "libLinkFlags") (EListLit (EVar "lib"))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not run ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " to check the foreign library `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Ok" (PTuple PWild PWild PWild)) () (EApp (EApp (EVar "missingLibMsg") (EVar "rootManifest")) (EVar "lib"))))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "missingLibMsg" (TyFun (TyCon "String") (TyFun (TyCon "ForeignLib") (TyCon "String"))))
+(DFunDef false "missingLibMsg" ((PVar "rootManifest") (PVar "lib")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EVar "lib") "flName")) (DoLet false false (PVar "searched") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flDir") (ELit (LString ""))) (ELit (LString "the linker's default search path")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flDir"))) (ELit (LString " or on the linker's default search path"))))) (DoLet false false (PVar "fix") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flManifest") (EVar "rootManifest")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "point the key `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` under [foreign-libraries] in "))) (EApp (EVar "$core.display") (EVar "rootManifest"))) (ELit (LString " at the directory holding it, such as `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = \"vendor/lib\"`"))) (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flRemedy") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "it is declared at ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lib") "flLine")))) (ELit (LString "; point the key `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` under [foreign-libraries] in "))) (EApp (EVar "$core.display") (EVar "rootManifest"))) (ELit (LString " at the directory holding it, such as `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = \"vendor/lib\"`"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "it is declared at ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lib") "flLine")))) (ELit (LString ", whose directory is not searched; write `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flRemedy"))) (ELit (LString "\"` under [foreign-libraries] in "))) (EApp (EVar "$core.display") (EVar "rootManifest"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error [")) (EApp (EVar "$core.display") (EVar "BFfiLibNotFound"))) (ELit (LString "]: foreign library `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` not found in "))) (EApp (EVar "$core.display") (EVar "searched"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "fix"))) (ELit (LString ""))))))
 (DTypeSig false "provenanceObject" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
 (DFunDef false "provenanceObject" ((PCon "False") PWild PWild PWild) (EApp (EVar "Ok") (ELit (LString ""))))
 (DFunDef false "provenanceObject" ((PCon "True") (PVar "cc") (PVar "tmpDir") (PVar "projRoot")) (EBlock (DoLet false false (PVar "provC") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "provenance.c")))) (DoLet false false (PVar "provO") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "provenance.o")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "provC")) (EApp (EVar "provenanceSource") (EVar "projRoot"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "couldNotWrite") (ELit (LString "the build-provenance source"))) (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "ccArgs") (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "clangOptFlag") (ELit LUnit)) (ELit (LString "-c"))) (EVar "gcSectionsCflags")) (EListLit (EVar "provC") (ELit (LString "-o")) (EVar "provO")))) (DoExpr (EMatch (EApp (EApp (EVar "runCommandOk") (EVar "cc")) (EVar "ccArgs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: compiling the build-provenance stamp failed\n")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "provO")))))))))))
@@ -2794,8 +2851,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "readForeignLibs" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "entryFileOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "graphPackages" false) (mem "packageGraphOf" false))))
+(DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true) (mem "LinkPlan" true) (mem "linkPlanOf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "cacheRootOf" false) (mem "chopExt" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "notePreludeParse" false))))
@@ -2977,7 +3035,12 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "underNoProfile" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a"))))
 (DFunDef false "underNoProfile" ((PVar "build")) (EBlock (DoLet false false (PVar "held") (EUnOp "!" (EVar "selectedProfile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoLet false false (PVar "res") (EApp (EVar "build") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "held"))) (DoExpr (EVar "res"))))
 (DTypeSig false "runBuildNativeRootsGo" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
-(DFunDef false "runBuildNativeRootsGo" ((PVar "paths") (PVar "tmpDir") (PVar "options") (PVar "frontGate")) (EBlock (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "inputAbs") (EFieldAccess (EVar "paths") "bpInput")) (DoLet false false (PVar "outPath") (EFieldAccess (EVar "paths") "bpOut")) (DoLet false false (PVar "cc") (EFieldAccess (EVar "paths") "bpCc")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler/entries/llvm_emit_modules_main.mdk")))) (DoLet false false (PVar "runtimeP") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib/runtime.mdk")))) (DoLet false false (PVar "preludeP") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib/core.mdk")))) (DoLet false false (PVar "rtC") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "runtime/medaka_rt.c")))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoLet false false (PVar "inputHome") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "inputAbs"))) (DoLet false false (PVar "inputRoots") (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "inputAbs")) (EFieldAccess (EVar "options") "boExtraRoots"))) (DoLet false false (PVar "llPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "program.ll")))) (DoLet false false (PVar "emitArgsBase") (EBinOp "++" (EBinOp "++" (EListLit (EVar "runtimeP") (EVar "preludeP") (EVar "inputAbs")) (EVar "inputRoots")) (EListLit (EVar "compilerDir") (EVar "stdlibDir")))) (DoLet false false (PVar "emitter2") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EVar "defaultMedakaEmitter") (ELit LUnit)))) (DoLet false false (PVar "useNative") (EBinOp "/=" (EVar "emitter2") (ELit (LString "")))) (DoLet false false (PVar "emitProg0") (EIf (EVar "useNative") (EVar "emitter2") (EFieldAccess (EVar "paths") "bpMedaka"))) (DoLet false false (PVar "emitArgs0") (EIf (EVar "useNative") (EVar "emitArgsBase") (EBinOp "::" (ELit (LString "run")) (EBinOp "::" (EVar "emitter") (EVar "emitArgsBase"))))) (DoLet false false (PTuple (PVar "emitProg1") (PVar "emitArgs1")) (EIf (EBinOp "==" (EApp (EVar "preludeObjOf") (ELit LUnit)) (ELit (LString ""))) (ETuple (EVar "emitProg0") (EVar "emitArgs0")) (EApp (EApp (EApp (EVar "withEmitHalf") (ELit (LString "program"))) (EVar "emitProg0")) (EVar "emitArgs0")))) (DoLet false false (PTuple (PVar "emitProg2") (PVar "emitArgs2")) (EIf (EFieldAccess (EVar "options") "boStrictEmit") (EApp (EApp (EVar "withStrictEmit") (EVar "emitProg1")) (EVar "emitArgs1")) (ETuple (EVar "emitProg1") (EVar "emitArgs1")))) (DoLet false false (PTuple (PVar "emitProg") (PVar "emitArgs")) (EIf (EVar "useNative") (EApp (EApp (EVar "withPreludeCompiler") (EVar "emitProg2")) (EVar "emitArgs2")) (ETuple (EVar "emitProg2") (EVar "emitArgs2")))) (DoLet false false (PVar "perfOn") (EApp (EVar "perfEnabled") (ELit LUnit))) (DoLet false false (PVar "tEmit0") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "diagPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "diag.json")))) (DoLet false false (PVar "emitRes") (EApp (EApp (EApp (EApp (EApp (EVar "runEmitterFor") (EVar "frontGate")) (EVar "options")) (EVar "diagPath")) (EVar "emitProg")) (EVar "emitArgs"))) (DoLet false false (PVar "tEmit1") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "emit-ir"))) (EBinOp "-" (EVar "tEmit1") (EVar "tEmit0"))) (EVar "inputAbs"))) (DoExpr (EMatch (EVar "emitRes") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not run the emitter `")) (EApp (EVar "$core.display") (EVar "emitProg"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "irRaw") (PVar "emitRaw"))) () (EBlock (DoLet false false (PVar "emitErr") (EApp (EVar "forwardStageLines") (EVar "emitRaw"))) (DoLet false false (PVar "envelope") (EApp (EApp (EVar "askedEnvelope") (EVar "frontGate")) (EVar "diagPath"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (EVar "emitDiagExitCode")) (EApp (EApp (EVar "refusedWith") (EVar "envelope")) (EApp (EVar "dropTrailingNewline") (EVar "emitErr"))) (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: emitter failed compiling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "emitErr"))) (ELit (LString "")))) (EBlock (DoExpr (EApp (EApp (EVar "forwardEmitterStderr") (EFieldAccess (EVar "options") "boQuietEmit")) (EVar "emitErr"))) (DoLet false false (PVar "ir") (EApp (EVar "stripTrailingUnit") (EVar "irRaw"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "ir")) (ELit (LInt 0))) (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: emitter produced empty IR for ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "emitErr"))) (ELit (LString "")))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "nativeIrMatchesAbi") (EVar "root")) (EVar "ir"))) (EApp (EVar "buildErr") (EVar "nativeAbiError")) (EIf (EApp (EVar "isNone") (EApp (EVar "probeClang") (EVar "cc"))) (EApp (EVar "buildErr") (EApp (EVar "clangMissingError") (EVar "cc"))) (EMatch (EApp (EApp (EVar "writeFile") (EVar "llPath")) (EBinOp "++" (EVar "programModuleName") (EVar "ir"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EApp (EApp (EVar "couldNotWrite") (ELit (LString "IR"))) (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "ffiRoot") (EApp (EVar "findProjectRootOrSelf") (EVar "inputHome"))) (DoLet false false (PVar "res") (EMatch (EApp (EVar "readForeignLibs") (EVar "ffiRoot")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "libs")) () (EApp (EApp (EApp (EApp (EVar "clangLink") (ERecordCreate "LinkJob" ((fa "ljCc" (EVar "cc")) (fa "ljRtC" (EVar "rtC")) (fa "ljLlPath" (EVar "llPath")) (fa "ljOut" (EVar "outPath")) (fa "ljInput" (EVar "inputAbs")) (fa "ljTmpDir" (EVar "tmpDir")) (fa "ljProfile" (EFieldAccess (EVar "options") "boProfile"))))) (EVar "ffiRoot")) (EVar "libs")) (EFieldAccess (EVar "options") "boStamp"))))) (DoLet false false (PTuple (PVar "keptIr") (PVar "keepNotes")) (EIf (EApp (EVar "effectiveKeepIr") (EFieldAccess (EVar "options") "boKeepIr")) (EApp (EApp (EVar "keepIrOutcome") (EBinOp "++" (EVar "outPath") (ELit (LString ".ll")))) (EVar "ir")) (ETuple (EVar "None") (EListLit)))) (DoExpr (EApp (EApp (EVar "withEnvelopeOk") (EVar "envelope")) (EApp (EApp (EApp (EApp (EVar "withBuildNotes") (EVar "keptIr")) (ELit (LString ""))) (EVar "keepNotes")) (EVar "res")))))))))))))))))))))
+(DFunDef false "runBuildNativeRootsGo" ((PVar "paths") (PVar "tmpDir") (PVar "options") (PVar "frontGate")) (EBlock (DoLet false false (PVar "root") (EFieldAccess (EVar "paths") "bpRoot")) (DoLet false false (PVar "inputAbs") (EFieldAccess (EVar "paths") "bpInput")) (DoLet false false (PVar "outPath") (EFieldAccess (EVar "paths") "bpOut")) (DoLet false false (PVar "cc") (EFieldAccess (EVar "paths") "bpCc")) (DoLet false false (PVar "emitter") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler/entries/llvm_emit_modules_main.mdk")))) (DoLet false false (PVar "runtimeP") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib/runtime.mdk")))) (DoLet false false (PVar "preludeP") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib/core.mdk")))) (DoLet false false (PVar "rtC") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "runtime/medaka_rt.c")))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoLet false false (PVar "inputHome") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "inputAbs"))) (DoLet false false (PVar "inputRoots") (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "inputAbs")) (EFieldAccess (EVar "options") "boExtraRoots"))) (DoLet false false (PVar "llPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "program.ll")))) (DoLet false false (PVar "emitArgsBase") (EBinOp "++" (EBinOp "++" (EListLit (EVar "runtimeP") (EVar "preludeP") (EVar "inputAbs")) (EVar "inputRoots")) (EListLit (EVar "compilerDir") (EVar "stdlibDir")))) (DoLet false false (PVar "emitter2") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_EMITTER"))) (EApp (EVar "defaultMedakaEmitter") (ELit LUnit)))) (DoLet false false (PVar "useNative") (EBinOp "/=" (EVar "emitter2") (ELit (LString "")))) (DoLet false false (PVar "emitProg0") (EIf (EVar "useNative") (EVar "emitter2") (EFieldAccess (EVar "paths") "bpMedaka"))) (DoLet false false (PVar "emitArgs0") (EIf (EVar "useNative") (EVar "emitArgsBase") (EBinOp "::" (ELit (LString "run")) (EBinOp "::" (EVar "emitter") (EVar "emitArgsBase"))))) (DoLet false false (PTuple (PVar "emitProg1") (PVar "emitArgs1")) (EIf (EBinOp "==" (EApp (EVar "preludeObjOf") (ELit LUnit)) (ELit (LString ""))) (ETuple (EVar "emitProg0") (EVar "emitArgs0")) (EApp (EApp (EApp (EVar "withEmitHalf") (ELit (LString "program"))) (EVar "emitProg0")) (EVar "emitArgs0")))) (DoLet false false (PTuple (PVar "emitProg2") (PVar "emitArgs2")) (EIf (EFieldAccess (EVar "options") "boStrictEmit") (EApp (EApp (EVar "withStrictEmit") (EVar "emitProg1")) (EVar "emitArgs1")) (ETuple (EVar "emitProg1") (EVar "emitArgs1")))) (DoLet false false (PTuple (PVar "emitProg") (PVar "emitArgs")) (EIf (EVar "useNative") (EApp (EApp (EVar "withPreludeCompiler") (EVar "emitProg2")) (EVar "emitArgs2")) (ETuple (EVar "emitProg2") (EVar "emitArgs2")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "linkInputsOf") (EVar "frontGate")) (EVar "cc")) (EVar "tmpDir")) (EVar "stdlibDir")) (EVar "inputAbs")) (EVar "inputHome")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "buildErr") (EVar "status"))) (arm (PCon "Ok" (PTuple (PVar "projRoot") (PVar "plan"))) () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EIf (EFieldAccess (EVar "options") "boQuietEmit") (EListLit) (EFieldAccess (EVar "plan") "lpNotes")))) (DoLet false false (PVar "planNotes") (EIf (EFieldAccess (EVar "options") "boQuietEmit") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "WFfiLibDirUnused")) (EVar "n")) (EVar "None")))) (EFieldAccess (EVar "plan") "lpNotes")) (EListLit))) (DoLet false false (PVar "perfOn") (EApp (EVar "perfEnabled") (ELit LUnit))) (DoLet false false (PVar "tEmit0") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "diagPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "diag.json")))) (DoLet false false (PVar "emitRes") (EApp (EApp (EApp (EApp (EApp (EVar "runEmitterFor") (EVar "frontGate")) (EVar "options")) (EVar "diagPath")) (EVar "emitProg")) (EVar "emitArgs"))) (DoLet false false (PVar "tEmit1") (EApp (EVar "now") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EVar "perfOn")) (ELit (LString "emit-ir"))) (EBinOp "-" (EVar "tEmit1") (EVar "tEmit0"))) (EVar "inputAbs"))) (DoExpr (EMatch (EVar "emitRes") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not run the emitter `")) (EApp (EVar "$core.display") (EVar "emitProg"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "irRaw") (PVar "emitRaw"))) () (EBlock (DoLet false false (PVar "emitErr") (EApp (EVar "forwardStageLines") (EVar "emitRaw"))) (DoLet false false (PVar "envelope") (EApp (EApp (EVar "askedEnvelope") (EVar "frontGate")) (EVar "diagPath"))) (DoExpr (EIf (EBinOp "==" (EVar "code") (EVar "emitDiagExitCode")) (EApp (EApp (EVar "refusedWith") (EVar "envelope")) (EApp (EVar "dropTrailingNewline") (EVar "emitErr"))) (EIf (EBinOp "/=" (EVar "code") (ELit (LInt 0))) (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: emitter failed compiling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "emitErr"))) (ELit (LString "")))) (EBlock (DoExpr (EApp (EApp (EVar "forwardEmitterStderr") (EFieldAccess (EVar "options") "boQuietEmit")) (EVar "emitErr"))) (DoLet false false (PVar "ir") (EApp (EVar "stripTrailingUnit") (EVar "irRaw"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "ir")) (ELit (LInt 0))) (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: emitter produced empty IR for ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "emitErr"))) (ELit (LString "")))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "nativeIrMatchesAbi") (EVar "root")) (EVar "ir"))) (EApp (EVar "buildErr") (EVar "nativeAbiError")) (EIf (EApp (EVar "isNone") (EApp (EVar "probeClang") (EVar "cc"))) (EApp (EVar "buildErr") (EApp (EVar "clangMissingError") (EVar "cc"))) (EMatch (EApp (EApp (EVar "writeFile") (EVar "llPath")) (EBinOp "++" (EVar "programModuleName") (EVar "ir"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EApp (EApp (EVar "couldNotWrite") (ELit (LString "IR"))) (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "res") (EApp (EApp (EApp (EApp (EVar "clangLink") (ERecordCreate "LinkJob" ((fa "ljCc" (EVar "cc")) (fa "ljRtC" (EVar "rtC")) (fa "ljLlPath" (EVar "llPath")) (fa "ljOut" (EVar "outPath")) (fa "ljInput" (EVar "inputAbs")) (fa "ljTmpDir" (EVar "tmpDir")) (fa "ljProfile" (EFieldAccess (EVar "options") "boProfile"))))) (EVar "projRoot")) (EFieldAccess (EVar "plan") "lpLibs")) (EFieldAccess (EVar "options") "boStamp"))) (DoLet false false (PTuple (PVar "keptIr") (PVar "keepNotes")) (EIf (EApp (EVar "effectiveKeepIr") (EFieldAccess (EVar "options") "boKeepIr")) (EApp (EApp (EVar "keepIrOutcome") (EBinOp "++" (EVar "outPath") (ELit (LString ".ll")))) (EVar "ir")) (ETuple (EVar "None") (EListLit)))) (DoExpr (EApp (EApp (EVar "withEnvelopeOk") (EVar "envelope")) (EApp (EApp (EApp (EApp (EVar "withBuildNotes") (EVar "keptIr")) (ELit (LString ""))) (EBinOp "++" (EVar "planNotes") (EVar "keepNotes"))) (EVar "res")))))))))))))))))))))))))
+(DTypeSig false "linkInputsOf" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))))
+(DFunDef false "linkInputsOf" ((PCon "None") PWild PWild PWild PWild (PVar "inputHome")) (EApp (EVar "Ok") (ETuple (EVar "inputHome") (EVar "noLinkPlan"))))
+(DFunDef false "linkInputsOf" ((PCon "Some" (PVar "ask")) (PVar "cc") (PVar "tmpDir") (PVar "stdlibDir") (PVar "inputAbs") (PVar "inputHome")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "inputAbs"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOf") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "inputAbs"))) (EVar "roots")) (arm (PCon "Err" PWild) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (ETuple (EVar "inputHome") (EVar "noLinkPlan"))) (EApp (EVar "Err") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "loadErrorMessage")) (EApp (EApp (EVar "packageFaultsOf") (EVar "inputAbs")) (EVar "roots"))))))) (arm (PCon "Ok" (PVar "g")) () (EBlock (DoLet false false (PVar "root") (EMatch (EApp (EVar "graphPackages") (EVar "g")) (arm (PCons (PVar "r") PWild) () (EVar "r")) (arm (PList) () (EVar "inputHome")))) (DoExpr (EMatch (EApp (EVar "linkPlanOf") (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "plan")) () (EBlock (DoLet false false (PVar "missing") (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EVar "cc")) (EVar "tmpDir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (EFieldAccess (EVar "plan") "lpLibs"))) (DoExpr (EIf (EBinOp "==" (EVar "missing") (ELit (LString ""))) (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan"))) (EApp (EVar "Err") (EVar "missing"))))))))))))))
+(DTypeSig false "noLinkPlan" (TyCon "LinkPlan"))
+(DFunDef false "noLinkPlan" () (ERecordCreate "LinkPlan" ((fa "lpLibs" (EListLit)) (fa "lpNotes" (EListLit)))))
 (DTypeSig false "runBuildWasm" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "runBuildWasm" ((PVar "paths") (PVar "options") (PVar "frontGate")) (EApp (EVar "withBuildScratch") (ELam ((PVar "tmpDir")) (EApp (EApp (EApp (EApp (EVar "runBuildWasmIn") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "frontGate")))))
 (DTypeSig false "runBuildWasmIn" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
@@ -3026,18 +3089,18 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "resolveProfile" (TyFun (TyCon "BuildProfile") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "resolveProfile" ((PVar "profile")) (EApp (EApp (EApp (EVar "profileClang") (EVar "profile")) (EApp (EVar "clangOptFlag") (ELit LUnit))) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_TEST_CLANG_OPT"))) (ELit (LString "")))))
 (DData Private "LinkJob" () ((variant "LinkJob" (ConNamed (field "ljCc" (TyCon "String")) (field "ljRtC" (TyCon "String")) (field "ljLlPath" (TyCon "String")) (field "ljOut" (TyCon "String")) (field "ljInput" (TyCon "String")) (field "ljTmpDir" (TyCon "String")) (field "ljProfile" (TyCon "BuildProfile"))))) ())
-(DTypeSig false "clangLink" (TyFun (TyCon "LinkJob") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
-(DFunDef false "clangLink" ((PVar "job") (PVar "projRoot") (PVar "libs") (PVar "stampBuild")) (EBlock (DoLet false false (PVar "libErr") (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EFieldAccess (EVar "job") "ljCc")) (EFieldAccess (EVar "job") "ljTmpDir")) (EVar "projRoot")) (EVar "libs"))) (DoExpr (EIf (EBinOp "/=" (EVar "libErr") (ELit (LString ""))) (EApp (EVar "buildErr") (EVar "libErr")) (EMatch (EApp (EApp (EApp (EApp (EVar "provenanceObject") (EVar "stampBuild")) (EFieldAccess (EVar "job") "ljCc")) (EFieldAccess (EVar "job") "ljTmpDir")) (EVar "projRoot")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EVar "e"))) (arm (PCon "Ok" (PVar "provObj")) () (EApp (EApp (EApp (EVar "clangLinkGo") (EVar "job")) (EApp (EVar "libLinkFlags") (EVar "libs"))) (EVar "provObj"))))))))
-(DTypeSig false "libLinkFlags" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "clangLink" (TyFun (TyCon "LinkJob") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyFun (TyCon "Bool") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
+(DFunDef false "clangLink" ((PVar "job") (PVar "projRoot") (PVar "libs") (PVar "stampBuild")) (EMatch (EApp (EApp (EApp (EApp (EVar "provenanceObject") (EVar "stampBuild")) (EFieldAccess (EVar "job") "ljCc")) (EFieldAccess (EVar "job") "ljTmpDir")) (EVar "projRoot")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EVar "e"))) (arm (PCon "Ok" (PVar "provObj")) () (EApp (EApp (EApp (EVar "clangLinkGo") (EVar "job")) (EApp (EVar "libLinkFlags") (EVar "libs"))) (EVar "provObj")))))
+(DTypeSig false "libLinkFlags" (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "libLinkFlags" ((PList)) (EListLit))
-(DFunDef false "libLinkFlags" ((PCons (PTuple (PVar "name") (PVar "dir")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-l")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-L")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "-l")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "libLinkFlags") (EVar "rest"))))))
-(DTypeSig false "foreignLibErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyCon "String")))))))
+(DFunDef false "libLinkFlags" ((PCons (PVar "lib") (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flDir") (ELit (LString ""))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-l")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString "")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-L")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flDir"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "-l")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "libLinkFlags") (EVar "rest"))))))
+(DTypeSig false "foreignLibErr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "foreignLibErr" (PWild PWild PWild (PList)) (ELit (LString "")))
-(DFunDef false "foreignLibErr" ((PVar "cc") (PVar "tmpDir") (PVar "projRoot") (PVar "libs")) (EBlock (DoLet false false (PVar "probeC") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "ffi_lib_probe.c")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "probeC")) (ELit (LString "int main(void) { return 0; }\n"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "couldNotWrite") (ELit (LString "the foreign-library probe source"))) (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "foreignLibErrGo") (EVar "cc")) (EVar "tmpDir")) (EVar "projRoot")) (EVar "probeC")) (EVar "libs")))))))
-(DTypeSig false "foreignLibErrGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyCon "String"))))))))
-(DFunDef false "foreignLibErrGo" ((PVar "cc") (PVar "tmpDir") (PVar "projRoot") (PVar "probeC") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString ""))) (clause ((PCons (PTuple (PVar "name") (PVar "dir")) (PVar "rest"))) (EBlock (DoLet false false (PVar "probeOut") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "ffi_lib_probe.out")))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EBinOp "++" (EListLit (EVar "probeC") (ELit (LString "-o")) (EVar "probeOut")) (EApp (EVar "libLinkFlags") (EListLit (ETuple (EVar "name") (EVar "dir")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not run ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " to check the foreign library `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Ok" (PTuple PWild PWild PWild)) () (EApp (EApp (EApp (EVar "missingLibMsg") (EVar "projRoot")) (EVar "name")) (EVar "dir"))))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "missingLibMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "missingLibMsg" ((PVar "projRoot") (PVar "name") (PVar "dir")) (EBlock (DoLet false false (PVar "searched") (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "the linker's default search path")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString " or on the linker's default search path"))))) (DoExpr (EApp (EVar "stringConcat") (EListLit (ELit (LString "error [B-FFI-LIB-NOT-FOUND]: foreign library `")) (EVar "name") (ELit (LString "` not found in ")) (EVar "searched") (ELit (LString "; point the key `")) (EVar "name") (ELit (LString "` under [foreign-libraries] in ")) (EVar "projRoot") (ELit (LString "/medaka.toml")) (ELit (LString " at the directory holding it, such as `")) (EVar "name") (ELit (LString " = \"vendor/lib\"`")))))))
+(DFunDef false "foreignLibErr" ((PVar "cc") (PVar "tmpDir") (PVar "rootManifest") (PVar "libs")) (EBlock (DoLet false false (PVar "probeC") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "ffi_lib_probe.c")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "probeC")) (ELit (LString "int main(void) { return 0; }\n"))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "couldNotWrite") (ELit (LString "the foreign-library probe source"))) (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "foreignLibErrGo") (EVar "cc")) (EVar "tmpDir")) (EVar "rootManifest")) (EVar "probeC")) (EVar "libs")))))))
+(DTypeSig false "foreignLibErrGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyEffect ("IO") None (TyCon "String"))))))))
+(DFunDef false "foreignLibErrGo" ((PVar "cc") (PVar "tmpDir") (PVar "rootManifest") (PVar "probeC") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString ""))) (clause ((PCons (PVar "lib") (PVar "rest"))) (EBlock (DoLet false false (PVar "probeOut") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "ffi_lib_probe.out")))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EBinOp "++" (EListLit (EVar "probeC") (ELit (LString "-o")) (EVar "probeOut")) (EApp (EVar "libLinkFlags") (EListLit (EVar "lib"))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not run ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " to check the foreign library `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flName"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Ok" (PTuple PWild PWild PWild)) () (EApp (EApp (EVar "missingLibMsg") (EVar "rootManifest")) (EVar "lib"))))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "missingLibMsg" (TyFun (TyCon "String") (TyFun (TyCon "ForeignLib") (TyCon "String"))))
+(DFunDef false "missingLibMsg" ((PVar "rootManifest") (PVar "lib")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EVar "lib") "flName")) (DoLet false false (PVar "searched") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flDir") (ELit (LString ""))) (ELit (LString "the linker's default search path")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flDir"))) (ELit (LString " or on the linker's default search path"))))) (DoLet false false (PVar "fix") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flManifest") (EVar "rootManifest")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "point the key `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` under [foreign-libraries] in "))) (EApp (EVar "$core.display") (EVar "rootManifest"))) (ELit (LString " at the directory holding it, such as `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = \"vendor/lib\"`"))) (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flRemedy") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "it is declared at ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lib") "flLine")))) (ELit (LString "; point the key `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` under [foreign-libraries] in "))) (EApp (EVar "$core.display") (EVar "rootManifest"))) (ELit (LString " at the directory holding it, such as `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = \"vendor/lib\"`"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "it is declared at ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lib") "flLine")))) (ELit (LString ", whose directory is not searched; write `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "flRemedy"))) (ELit (LString "\"` under [foreign-libraries] in "))) (EApp (EVar "$core.display") (EVar "rootManifest"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error [")) (EApp (EVar "$core.display") (EVar "BFfiLibNotFound"))) (ELit (LString "]: foreign library `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` not found in "))) (EApp (EVar "$core.display") (EVar "searched"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "fix"))) (ELit (LString ""))))))
 (DTypeSig false "provenanceObject" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
 (DFunDef false "provenanceObject" ((PCon "False") PWild PWild PWild) (EApp (EVar "Ok") (ELit (LString ""))))
 (DFunDef false "provenanceObject" ((PCon "True") (PVar "cc") (PVar "tmpDir") (PVar "projRoot")) (EBlock (DoLet false false (PVar "provC") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "provenance.c")))) (DoLet false false (PVar "provO") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "provenance.o")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "provC")) (EApp (EVar "provenanceSource") (EVar "projRoot"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "couldNotWrite") (ELit (LString "the build-provenance source"))) (EVar "e")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "ccArgs") (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "clangOptFlag") (ELit LUnit)) (ELit (LString "-c"))) (EVar "gcSectionsCflags")) (EListLit (EVar "provC") (ELit (LString "-o")) (EVar "provO")))) (DoExpr (EMatch (EApp (EApp (EVar "runCommandOk") (EVar "cc")) (EVar "ccArgs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: compiling the build-provenance stamp failed\n")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "provO")))))))))))
