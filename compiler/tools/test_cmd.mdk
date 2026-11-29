@@ -2221,10 +2221,12 @@ armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
   | probeBackendOf engine == Some backend = Some arms
 armResultsFor _ _ = None
 
+filterMatchedNothingText : String -> String
+filterMatchedNothingText target =
+  "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
+
 filterMatchedNothingNotice : String -> <IO> Unit
-filterMatchedNothingNotice target =
-  ePutStrLn
-    "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
+filterMatchedNothingNotice target = ePutStrLn (filterMatchedNothingText target)
 
 -- ── doctest phase ────────────────────────────────────────────────────────────
 
@@ -5703,10 +5705,19 @@ testFilesGo engines _ _ _ cases filterOpt seedOpt files acc =
     childJobsPrefix (min jobs (length files)) jobs
       ++ childGcMarkersPrefix (envOr "GC_MARKERS" "") jobs
   let argvs = map (seedEnvArgs () ++ prefix ++ [medaka] ++ _) childArgvs
-  if jobs <= 1 then
-    testFilesSerial "env" files argvs acc
-  else
-    testFilesReport files (runCommandBatch "env" jobs argvs) acc
+  let (failedSoFar, seenSoFar) = acc
+  let (failed, seen, matched) =
+    if jobs <= 1 then
+      testFilesSerial "env" files argvs (failedSoFar, seenSoFar, False)
+    else
+      testFilesReport
+        files
+        (runCommandBatch "env" jobs argvs)
+        (failedSoFar, seenSoFar, False)
+  -- With `--filter`, a directory run fails when no file matched anything: a
+  -- file whose tests all miss the filter is not a failure, but a filter that
+  -- misses every file is as much an error as it is for a single file.
+  (failed || isSome filterOpt && not matched, seen)
 
 -- The `env` assignment that splits the core budget (an explicit
 -- MEDAKA_TEST_JOBS, else every core) between the `outer` children that run at
@@ -5728,26 +5739,32 @@ childGcMarkersPrefix caller budget =
 testFilesSerial : String ->
   List String ->
   List (List String) ->
-  (Bool, Bool) ->
-  <IO> (Bool, Bool)
-testFilesSerial medaka (f :: rest) (argv :: argvs) (failedSoFar, seenSoFar) =
-  let (failed, seen) =
-    testFilesReport [f] [runCommand medaka argv] (False, False)
-  testFilesSerial medaka rest argvs (failedSoFar || failed, seenSoFar || seen)
+  (Bool, Bool, Bool) ->
+  <IO> (Bool, Bool, Bool)
+testFilesSerial medaka (f :: rest) (argv :: argvs) (failedSoFar, seenSoFar, matchedSoFar) =
+  let (failed, seen, matched) =
+    testFilesReport [f] [runCommand medaka argv] (False, False, False)
+  testFilesSerial medaka rest argvs (
+    failedSoFar || failed,
+    seenSoFar || seen,
+    matchedSoFar || matched,
+  )
 testFilesSerial _ _ _ acc = acc
 
 -- Prints each file's captured child result in input order, so a concurrent
 -- batch reads exactly like the serial walk it replaces. The result is (some
--- file failed, some child printed a seed line).
+-- file failed, some child printed a seed line, some child was not one that
+-- matched nothing). A child that matched nothing under `--filter` is neither a
+-- failure nor a dead runner; its own notice line still prints.
 testFilesReport : List String ->
   List (Result String (Int, String, String)) ->
-  (Bool, Bool) ->
-  <IO> (Bool, Bool)
-testFilesReport (f :: rest) (r :: results) (failedSoFar, seenSoFar) =
-  let (ok, seen) = match r
+  (Bool, Bool, Bool) ->
+  <IO> (Bool, Bool, Bool)
+testFilesReport (f :: rest) (r :: results) (failedSoFar, seenSoFar, matchedSoFar) =
+  let (ok, seen, matched) = match r
     Err e =>
       ePutStrLn "medaka test: \{f}: failed to start test runner: \{e}"
-      (False, False)
+      (False, False, True)
     Ok (code, out, err) =>
       let (shown, seenLine) = dropSeedLine out
       putStr shown
@@ -5760,16 +5777,32 @@ testFilesReport (f :: rest) (r :: results) (failedSoFar, seenSoFar) =
       -- before any stderr write for it (or the next file) can occur.
       flushStdout ()
       if code == 0 then
-        (True, seenLine)
+        (True, seenLine, True)
       else
         let (shownErr, seenNote) = dropSeedLine err
         ePutStr shownErr
-        if childDied f code out then
+        let missed = childMatchedNothing f code out err
+        if not missed && childDied f code out then
           ePutStrLn
             "medaka test: \{f}: test runner died (child exited \{intToString code})"
-        (False, seenLine || seenNote)
-  testFilesReport rest results (failedSoFar || not ok, seenSoFar || seen)
+        (missed, seenLine || seenNote, not missed)
+  testFilesReport rest results (
+    failedSoFar || not ok,
+    seenSoFar || seen,
+    matchedSoFar || matched,
+  )
 testFilesReport _ _ acc = acc
+
+-- A child matched nothing iff it printed the one notice for its file, closed no
+-- report and exited 1. The notice is the child's only signal, and a file of
+-- `test "…"` decls without doctests skips the whole-file typecheck, so an
+-- unselected ill-typed or panicking test is a miss too; a parse error or a
+-- failed typecheck gate prints no notice and keeps its death line.
+childMatchedNothing : String -> Int -> String -> String -> Bool
+childMatchedNothing file code out err =
+  code == 1
+    && not (anyList (reportClosingLine file) (splitNl out))
+    && anyList (== filterMatchedNothingText file) (splitNl err)
 
 -- A child that exits 1 after closing its report only found failing tests; any
 -- other status, or no closing line on its stdout, means it did not finish.
