@@ -1341,6 +1341,7 @@ Operations on `String` and `Char`.
 - [`toUpper`](string.md#toupper)
 - [`toLower`](string.md#tolower)
 - [`equalsIgnoreCaseAscii`](string.md#equalsignorecaseascii)
+- [`asciiLowerCode`](string.md#asciilowercode)
 - [`capitalize`](string.md#capitalize)
 - [`replace`](string.md#replace)
 - [`replaceOnce`](string.md#replaceonce)

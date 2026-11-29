@@ -78,7 +78,7 @@ import core.{
   Hashable,
 }
 import array.{findIndex, fromList}
-import string.{toDigit}
+import string.{asciiLowerCode, toDigit}
 import u8 as U8
 
 {- | The byte-string type.
@@ -731,16 +731,9 @@ foldedEqGo a b i n =
   if i >= n then
     True
   else
-    let x = asciiFoldByte (byteBlockGetUnsafe i a)
-    let y = asciiFoldByte (byteBlockGetUnsafe i b)
+    let x = asciiLowerCode (byteBlockGetUnsafe i a)
+    let y = asciiLowerCode (byteBlockGetUnsafe i b)
     if x == y then foldedEqGo a b (i + 1) n else False
-
-asciiFoldByte : Int -> Int
--- Spelled apart from asciiFold in string.mdk and lowerCode in
--- sqlite/lib/sqlite.mdk: no module exports the fold, and an identical body
--- trips rule-duplicate-body at the sqlite site, which this file cannot
--- suppress.
-asciiFoldByte c = if c < 65 || c > 90 then c else c + 32
 
 -- The prelude's compound fold, `acc * 33 + hash byte`, one `derivedHashStep`
 -- per byte.
