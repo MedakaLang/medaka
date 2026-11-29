@@ -39,15 +39,19 @@ import driver.interface_files.{
 }
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
+  findProjectRoot,
   findProjectRootOrSelf,
   loadErrorMessage,
+  manifestSiteRoot,
   packageFaultsOf,
   entryFileOf,
   readDeps,
   targetEntryRoots,
   targetSearchRoots,
 }
-import driver.package_graph.{entryDirOf, graphPackages, packageGraphOf}
+import driver.package_graph.{
+  PackageGraph, entryDirOf, graphPackages, packageGraphOf
+}
 import driver.link_libraries.{ForeignLib(..), LinkPlan(..), linkPlanOf}
 import support.path.{
   dirOf, baseOf, cacheRootOf, chopExt, joinPath, canonicalOrSelf
@@ -1231,13 +1235,49 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
                   envelope
                   (withBuildNotes keptIr "" (planNotes ++ keepNotes) res)
 
--- The directory of the build's root package, which the provenance stamp reads,
--- and the plan of the link, for a `build` whose emitter child runs the front
--- gate ([frontGate] `Some`).  A fault of the packages is the status `check`
--- prints for it, except on the `--json` route, where the child's envelope
--- carries it; a value that cannot name a directory, or a library the linker
--- does not find, is its own error.
+-- What `build` judges before any target-specific step, on either target: the
+-- graph of the packages and the project's `site-root`, for a `build` whose
+-- emitter child runs the front gate ([frontGate] `Some`).  A fault of the
+-- packages is the status `check` prints for it, `site-root`'s is the reader's
+-- own sentence; each ends the build alone.  The `--json` route leaves both to
+-- the child, whose envelope carries the packages' fault (`R-PACKAGE-MANIFEST`):
+-- printing it here would turn it into `R-BUILD-FAILED`.  `Ok None` = no graph
+-- to plan from.
 -- [inputHome] is the directory the entry's package is found from.
+judgedFirst : Option GateAsk ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String (Option PackageGraph)
+judgedFirst None _ _ _ = Ok None
+judgedFirst (Some ask) stdlibDir inputAbs inputHome =
+  let roots = targetSearchRoots stdlibDir inputAbs
+  match packageGraphOf (entryFileOf roots inputAbs) roots
+    Err _ =>
+      if ask.askDiagJson then
+        Ok None
+      else
+        Err
+          (optionOr "" (map loadErrorMessage (packageFaultsOf inputAbs roots)))
+    Ok g =>
+      if ask.askDiagJson then
+        Ok (Some g)
+      else match siteRootFault inputHome
+        Some why => Err "error: \{why}"
+        None => Ok (Some g)
+
+-- The reason the entry's project cannot name its `site-root`, the read the
+-- emitter children make (`entries/entry_support.mdk`) before they stamp trap sites.
+siteRootFault : String -> <IO> Option String
+siteRootFault inputHome = do
+  projectRoot <- findProjectRoot inputHome
+  match manifestSiteRoot projectRoot
+    Err why => Some why
+    Ok _ => None
+
+-- The directory of the build's root package, which the provenance stamp reads,
+-- and the plan of the link.  A value that cannot name a directory, or a library
+-- the linker does not find, is its own error.
 linkInputsOf : Option GateAsk ->
   String ->
   String ->
@@ -1247,17 +1287,11 @@ linkInputsOf : Option GateAsk ->
   <IO> Result String (String, LinkPlan)
 -- The native test engines build in a scratch project, whose manifest names no
 -- libraries: their link carries none.
-linkInputsOf None _ _ _ _ inputHome = Ok (inputHome, noLinkPlan)
-linkInputsOf (Some ask) cc tmpDir stdlibDir inputAbs inputHome =
-  let roots = targetSearchRoots stdlibDir inputAbs
-  match packageGraphOf (entryFileOf roots inputAbs) roots
-    Err _ =>
-      if ask.askDiagJson then
-        Ok (inputHome, noLinkPlan)
-      else
-        Err
-          (optionOr "" (map loadErrorMessage (packageFaultsOf inputAbs roots)))
-    Ok g =>
+linkInputsOf frontGate cc tmpDir stdlibDir inputAbs inputHome =
+  match judgedFirst frontGate stdlibDir inputAbs inputHome
+    Err status => Err status
+    Ok None => Ok (inputHome, noLinkPlan)
+    Ok (Some g) =>
       let root = match graphPackages g
         r :: _ => r
         [] => inputHome
@@ -1370,7 +1404,14 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
   -- here; without this, runCommand fails with a bare "No such file or directory"
   -- that names neither the variable nor the fix.
   let edgeOutErr = edgeOutPathError outPath
-  if isSome edgeOutErr then
+  let judged =
+    judgedFirst frontGate stdlibDir inputAbs (entryDirOf stdlibDir inputAbs)
+  let judgedErr = match judged
+    Err status => Some status
+    Ok _ => None
+  if isSome judgedErr then
+    buildErr (optionOr "" judgedErr)
+  else if isSome edgeOutErr then
     buildErr (optionOr "" edgeOutErr)
   else if wasmEmitter == "" then
     buildErr ("error: " ++ wasmEmitterUnset "--target wasm")

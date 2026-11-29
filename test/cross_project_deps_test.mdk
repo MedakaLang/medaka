@@ -2654,11 +2654,12 @@ buildOnlyRefused probe what said also =
     rejectsOn [] (wrapped :: also) entry "build",
   ]
 
-test "reader: an integer site-root is refused by build and not read by check or run" = buildOnlyRefused
-  "site-root-int"
-  "site-root"
-  "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
-  ["error: emitter failed compiling"]
+test "reader: an integer site-root is refused by build and not read by check or run" =
+  buildOnlyRefused
+    "site-root-int"
+    "site-root"
+    "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
+    []
 
 test "reader: an integer foreign-library value is refused by build and not read by check or run" =
   buildOnlyRefused
