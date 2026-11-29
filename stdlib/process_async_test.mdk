@@ -365,34 +365,44 @@ test "zero grace goes straight to Kill" = expectTrue (match stopSleeper 0
   Some (Killed _) => True
   _ => False)
 
+-- The child prints a line once its TERM trap is installed. Without that
+-- handshake the Terminate can land first and end the shell, which reads as
+-- `Stopped`, not as a child that ignores Terminate.
 stubborn : SpawnOptions
-stubborn =
-  { options | argv = ["-c", "trap '' TERM; exec sleep 30"], group = OwnGroup }
+stubborn = { options |
+  argv = ["-c", "trap '' TERM; echo ready; exec sleep 30"],
+  stdout = Piped,
+  group = OwnGroup,
+}
 
 deadlineIn : Int -> <Clock, Exec "/bin/sh"> Deadline <Clock, Exec "/bin/sh">
 deadlineIn ms = runAsync (after (millis ms))
 
-stopStubborn : (Int, Int) -> <Clock, Exec "/bin/sh"> Option StopResult
+-- The stop result and the milliseconds `terminateUntil` took, measured after
+-- the child has proved it ignores Terminate.
+stopStubborn : (Int, Int) -> <Clock, Exec "/bin/sh"> Option (StopResult, Int)
 stopStubborn (deadlineMs, graceMs) =
   let start = deadlineIn 5000
   match runAsync (startUntil "/bin/sh" stubborn start (newCancelToken ()))
     Ok (Started p) =>
+      let ready =
+        runAsync
+          (readUntil p ChildStdout 16 (deadlineIn 5000) (newCancelToken ()))
       let deadline = deadlineIn deadlineMs
+      let t0 = monotonic ()
       let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
-      match (stopped, dispose p)
-        (Ok result, Ok _) => Some result
+      let ms = floatToInt ((monotonic () - t0) * 1000.0)
+      match (ready, stopped, dispose p)
+        (Ok (Read _), Ok result, Ok _) => Some (result, ms)
         _ => None
     _ => None
 
-test "the Terminate grace wait ends at the caller deadline" =
-  let t0 = monotonic ()
-  let result = stopStubborn (1000, 3000)
-  let ms = floatToInt ((monotonic () - t0) * 1000.0)
-  expectTrue (match result
-    Some (Killed _) => ms < 2500
+test "the Terminate grace wait ends at the caller deadline" = expectTrue
+  (match stopStubborn (1000, 3000)
+    Some (Killed _, ms) => ms < 2500
     _ => False)
 
 test "an expired deadline still observes the child reaped by Kill" = expectTrue
   (match stopStubborn (-1, 0)
-    Some (Killed _) => True
+    Some (Killed _, _) => True
     _ => False)
