@@ -1,5 +1,5 @@
 # META
-source_lines=786
+source_lines=808
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable set of distinct elements, ordered by `Ord`.
@@ -426,6 +426,28 @@ splitMember x (Bin _ y l r) = match compare x y
     let (below, found, above) = splitMember x r
     (link y l below, found, above)
   Eq => (l, True, r)
+
+-- # Filtering
+
+{- | The elements that satisfy the predicate. The predicate is called once per
+   element, in ascending order.
+
+   `Set` has no `Filterable` instance: `Filterable` requires `Mappable`, and a
+   set cannot be mapped without `Ord` on the result.
+
+   This `filter` shadows the prelude's `filter` under `import set.*` and
+   `import set.{filter}`.
+
+   > toList (filter (n => n % 2 == 0) (fromList [1, 2, 3, 4]))
+   [2, 4] -}
+export
+filter : (a -> <e> Bool) -> Set a -> <e> Set a
+filter _p Tip = Tip
+filter p (Bin _ x l r) =
+  let l2 = filter p l
+  let keep = p x
+  let r2 = filter p r
+  if keep then link x l2 r2 else link2 l2 r2
 
 -- # Set algebra
 
@@ -906,6 +928,9 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DTypeSig false "splitMember" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyTuple (TyApp (TyCon "Set") (TyVar "a")) (TyCon "Bool") (TyApp (TyCon "Set") (TyVar "a")))))))
 (DFunDef false "splitMember" ((PVar "_x") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "False") (EVar "Tip")))
 (DFunDef false "splitMember" ((PVar "x") (PCon "Bin" PWild (PVar "y") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EVar "compare") (EVar "x")) (EVar "y")) (arm (PCon "Lt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "splitMember") (EVar "x")) (EVar "l"))) (DoExpr (ETuple (EVar "below") (EVar "found") (EApp (EApp (EApp (EVar "link") (EVar "y")) (EVar "above")) (EVar "r")))))) (arm (PCon "Gt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EVar "splitMember") (EVar "x")) (EVar "r"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "link") (EVar "y")) (EVar "l")) (EVar "below")) (EVar "found") (EVar "above"))))) (arm (PCon "Eq") () (ETuple (EVar "l") (EVar "True") (EVar "r")))))
+(DTypeSig true "filter" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Set") (TyVar "a"))))))
+(DFunDef false "filter" ((PVar "_p") (PCon "Tip")) (EVar "Tip"))
+(DFunDef false "filter" ((PVar "p") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EVar "filter") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EVar "p") (EVar "x"))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "filter") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (EApp (EApp (EApp (EVar "link") (EVar "x")) (EVar "l2")) (EVar "r2")) (EApp (EApp (EVar "link2") (EVar "l2")) (EVar "r2"))))))
 (DTypeSig true "union" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "union" ((PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "union" ((PVar "a") (PCon "Tip")) (EVar "a"))
@@ -1103,6 +1128,9 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DTypeSig false "splitMember" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyTuple (TyApp (TyCon "Set") (TyVar "a")) (TyCon "Bool") (TyApp (TyCon "Set") (TyVar "a")))))))
 (DFunDef false "splitMember" ((PVar "_x") (PCon "Tip")) (ETuple (EVar "Tip") (EVar "False") (EVar "Tip")))
 (DFunDef false "splitMember" ((PVar "x") (PCon "Bin" PWild (PVar "y") (PVar "l") (PVar "r"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "x")) (EVar "y")) (arm (PCon "Lt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EDictApp "splitMember") (EVar "x")) (EVar "l"))) (DoExpr (ETuple (EVar "below") (EVar "found") (EApp (EApp (EApp (EVar "link") (EVar "y")) (EVar "above")) (EVar "r")))))) (arm (PCon "Gt") () (EBlock (DoLet false false (PTuple (PVar "below") (PVar "found") (PVar "above")) (EApp (EApp (EDictApp "splitMember") (EVar "x")) (EVar "r"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "link") (EVar "y")) (EVar "l")) (EVar "below")) (EVar "found") (EVar "above"))))) (arm (PCon "Eq") () (ETuple (EVar "l") (EVar "True") (EVar "r")))))
+(DTypeSig true "filter#shadow" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Set") (TyVar "a"))))))
+(DFunDef false "filter#shadow" ((PVar "_p") (PCon "Tip")) (EVar "Tip"))
+(DFunDef false "filter#shadow" ((PVar "p") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EBlock (DoLet false false (PVar "l2") (EApp (EApp (EVar "filter#shadow") (EVar "p")) (EVar "l"))) (DoLet false false (PVar "keep") (EApp (EVar "p") (EVar "x"))) (DoLet false false (PVar "r2") (EApp (EApp (EVar "filter#shadow") (EVar "p")) (EVar "r"))) (DoExpr (EIf (EVar "keep") (EApp (EApp (EApp (EVar "link") (EVar "x")) (EVar "l2")) (EVar "r2")) (EApp (EApp (EVar "link2") (EVar "l2")) (EVar "r2"))))))
 (DTypeSig true "union" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "union" ((PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "union" ((PVar "a") (PCon "Tip")) (EVar "a"))

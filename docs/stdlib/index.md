@@ -1279,6 +1279,7 @@ An immutable set of distinct elements, ordered by `Ord`.
 - [`getMax`](set.md#getmax)
 - [`deleteMin`](set.md#deletemin)
 - [`deleteMax`](set.md#deletemax)
+- [`filter`](set.md#filter)
 - [`union`](set.md#union)
 - [`intersection`](set.md#intersection)
 - [`difference`](set.md#difference)
