@@ -15,16 +15,20 @@ codeOf : Result String a -> String
 codeOf (Ok _) = "Ok"
 codeOf (Err e) = errCode e
 
+-- `file.txt`, a regular file; `adir`, a directory; `dangling`, a link to nothing.
+buildDataDirFixtures : String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+buildDataDirFixtures root = do
+  () <- writeFile (joinPath root "file.txt") "x"
+  () <- makeDir (joinPath root "adir")
+  _ <- runVerb "ln" ["-s", "nowhere", joinPath root "dangling"]
+  Ok ()
+
 withDataDir : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withDataDir check = withScratchDir
-  (dir => match writeFile (joinPath dir "file.txt") "x"
-    Err e => fail "could not write the fixture: \{e}"
-    Ok () => match makeDir (joinPath dir "adir")
-      Err e => fail "could not make the fixture directory: \{e}"
-      Ok () => match runVerb "ln" ["-s", "nowhere", joinPath dir "dangling"]
-        Err e => fail "could not link the fixture: \{e}"
-        Ok _ => check dir)
+withDataDir check = withScratchDir (dir => match buildDataDirFixtures dir
+  Err e => fail "could not build the fixtures: \{e}"
+  Ok _ => check dir)
 
 test "ensureDirIn of a regular file is an EEXIST Err" = withDataDir (dir =>
   expectEqual "EEXIST" (codeOf (ensureDirIn dir (joinPath dir "file.txt"))))

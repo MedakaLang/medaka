@@ -205,7 +205,8 @@ Creates a directory and every missing parent, like `mkdir -p`.
 A directory that already exists, or a link to one, is not an error. A
 path that holds anything else (a regular file, a dangling link, a link to
 a file) is an `Err` carrying the host's `EEXIST` text, as `mkdir -p`
-reports it. A path below a regular file is an `ENOTDIR` `Err`.
+reports it. A path below a regular file is an `ENOTDIR` `Err`. A path
+below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`.
 
 ### `mkdirAllDurably`
 
