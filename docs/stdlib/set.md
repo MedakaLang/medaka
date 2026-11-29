@@ -218,6 +218,29 @@ Unchanged when the set is empty.
 [1, 2]
 ```
 
+## Filtering
+
+### `filter`
+
+```
+filter : (a -> <e> Bool) -> Set a -> <e> Set a
+filter _p _
+```
+
+The elements that satisfy the predicate. The predicate is called once per
+element, in ascending order.
+
+`Set` has no `Filterable` instance, so the prelude `filter` does not take a
+set.
+
+This `filter` shadows the prelude's `filter` under `import set.*` and
+`import set.{filter}`.
+
+```medaka
+> toList (filter (n => n % 2 == 0) (fromList [1, 2, 3, 4]))
+[2, 4]
+```
+
 ## Set algebra
 
 ### `union`

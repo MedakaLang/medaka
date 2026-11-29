@@ -221,12 +221,13 @@ suites = [
   ("json_decode_test", (12, EvalAndNative)),
   ("list", (158, EvalAndNative)),
   ("list_test", (7, EvalAndNative)),
-  ("map_test", (22, EvalAndNative)),
+  ("map_test", (33, EvalAndNative)),
   ("math", (61, EvalAndNative)),
   ("math_test", (19, EvalAndNative)),
   ("mut_bytes", (16, EvalAndNative)),
   ("net", (3, EvalAndNative)),
-  ("nonempty", (15, EvalAndNative)),
+  ("nonempty", (18, EvalAndNative)),
+  ("nonempty_test", (8, EvalAndNative)),
   ("path", (34, EvalAndNative)),
   ("percent", (8, EvalAndNative)),
   ("percent_test", (9, EvalAndNative)),
@@ -241,8 +242,8 @@ suites = [
   ("runtime", (4, NativeCapability)),
   ("seq", (11, EvalAndNative)),
   ("seq_test", (13, EvalAndNative)),
-  ("set", (64, EvalAndNative)),
-  ("set_test", (6, EvalAndNative)),
+  ("set", (69, EvalAndNative)),
+  ("set_test", (13, EvalAndNative)),
   ("string_test", (21, EvalAndNative)),
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
   -- doctests and props importing it never runs. Neither of the two vehicles
@@ -597,7 +598,7 @@ test "stdlib/list.mdk executed >= 158 assertions" = floorExpectation "list"
 test "stdlib/list_test.mdk executed >= 7 assertions" =
   floorExpectation "list_test"
 
-test "stdlib/map_test.mdk executed >= 22 assertions" =
+test "stdlib/map_test.mdk executed >= 33 assertions" =
   floorExpectation "map_test"
 
 test "stdlib/math.mdk executed >= 61 assertions" = floorExpectation "math"
@@ -610,8 +611,11 @@ test "stdlib/mut_bytes.mdk executed >= 16 assertions" =
 
 test "stdlib/net.mdk executed >= 3 assertions" = floorExpectation "net"
 
-test "stdlib/nonempty.mdk executed >= 15 assertions" =
+test "stdlib/nonempty.mdk executed >= 18 assertions" =
   floorExpectation "nonempty"
+
+test "stdlib/nonempty_test.mdk executed >= 8 assertions" =
+  floorExpectation "nonempty_test"
 
 test "stdlib/path.mdk executed >= 34 assertions" = floorExpectation "path"
 
@@ -643,9 +647,9 @@ test "stdlib/seq.mdk executed >= 11 assertions" = floorExpectation "seq"
 test "stdlib/seq_test.mdk executed >= 13 assertions" =
   floorExpectation "seq_test"
 
-test "stdlib/set.mdk executed >= 64 assertions" = floorExpectation "set"
+test "stdlib/set.mdk executed >= 69 assertions" = floorExpectation "set"
 
-test "stdlib/set_test.mdk executed >= 6 assertions" =
+test "stdlib/set_test.mdk executed >= 13 assertions" =
   floorExpectation "set_test"
 
 test "stdlib/string_test.mdk executed >= 21 assertions" =

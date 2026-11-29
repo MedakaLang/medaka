@@ -230,7 +230,6 @@ Family: a sprint that changes how a value read compiles on the bytecode VM and p
 Family: a sprint whose slices add a `test/gates.toml` row while work lands through the GitLab merge train. First sighting: `interp-v3-5-vm-parity` (MR !36, 2026-11-26). Delete this section when MedakaLang/medaka#5369 closes.
 
 - **The contract owes the cost row as the last item before arming `mr.sh land`.** Take the shard's timing artifact from the first MR pipeline, run `sh test/gate_cost_ingest.sh --allow-event local --allow-missing-job-wall <report>` after filling the report's four empty provenance fields with that pipeline's real identifiers (Val's option 1a, 2026-11-26), then `medaka gate balance && make gen-ci && sh scripts/gitlab_sync_shards.sh --write && medaka gate verify`, and commit with a `Gate-Budget-Override: uncosted:<name>` trailer. Do not unregister the gate: `medaka gate verify` refuses the orphaned test file.
-- **Fill the report's four provenance fields with `sed` on its own bytes, never a JSON round trip, and read the ingest's `gates:` line.** The ingest counts one gate row per line, and a re-serialised report is recorded as `gates: 0` with exit 0. Stopgap until MedakaLang/medaka#5449 (gate_cost_ingest admits a report with zero gate rows) lands; then delete this bullet. Sighting: stdlib-wasm-suites (NOTES, cost row `caa989fe5`).
 
 ## Interface files (per-module `.mdki`) sprints
 
