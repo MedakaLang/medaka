@@ -60,7 +60,6 @@ import tools.target_parse.{
   targetExamples,
 }
 import frontend.desugar_cache.{desugaredPrelude}
-import frontend.parser.{parseLocated}
 import frontend.resolve.{
   ResError,
   ResolvedProgram,
@@ -81,10 +80,6 @@ import driver.loader.{
   loadProgramFilesLocatedCachedSourcesE,
   modIdToPath,
   loadErrorMessage,
-  loadErrorSite,
-  unknownModuleIdOf,
-  findImportLoc,
-  availableModulesHint,
   LoadError(..),
   targetSearchRoots,
   canonicalPathId,
@@ -273,6 +268,8 @@ import driver.diagnostics.{
   mkDiag,
   Severity(..),
   DiagId(..),
+  loadErrorDiag,
+  ppDiagOrBare,
   ppDiagCliSrc,
   ppDiagCliLines,
   srcLinesArr,
@@ -920,41 +917,8 @@ gatedDrive sibling rsrc csrc chainKey sources mods written drive =
 loadGate : String -> String -> LoadError -> <IO> Option TestReportError
 loadGate stdlibDir target le =
   let tsrc = resultOr "" (readSource target)
-  let sources = match le
-    LoadParseFailed path src _ => omInsert path src omEmpty
-    LoadMsg _ => omInsert target tsrc omEmpty
-    _ => match loadErrorSite target le
-      Some (_, _, file, Some src, _) => omInsert file src omEmpty
-      _ => omEmpty
-  diagnosticGate sources (loadErrorDiags stdlibDir tsrc target le)
-
--- `medaka check`'s reading of a load message (`moduleLoadErrText`,
--- `checkJsonLoadErr`): an unknown module carries the available-modules hint and
--- the location of its import line; any other message stands as it is.
-loadErrorDiags : String ->
-  String ->
-  String ->
-  LoadError ->
-  <IO> List (String, List Diag)
-loadErrorDiags _ _ _ (LoadParseFailed mpath _ pe) =
-  [(mpath, [parseErrDiag mpath pe])]
-loadErrorDiags stdlibDir tsrc target (LoadMsg e) = match unknownModuleIdOf e
-  None => [(target, [mkDiag SevError RModuleLoad e None])]
-  Some mid => [
-    (
-      target,
-      [
-        mkDiag
-          SevError
-          RModuleLoad
-          (e ++ availableModulesHint stdlibDir)
-          (findImportLoc mid (parseLocated tsrc)),
-      ],
-    ),
-  ]
-loadErrorDiags _ _ target le = match loadErrorSite target le
-  Some (code, e, file, _, loc) => [(file, [mkDiag SevError code e loc])]
-  None => []
+  let (file, src, d) = loadErrorDiag stdlibDir tsrc target le
+  diagnosticGate (omInsert file src omEmpty) [(file, [d])]
 
 diagnosticGate : OrdMap String ->
   List (String, List Diag) ->
@@ -977,17 +941,8 @@ renderFileErrors : (String, String, List Diag) -> List String
 renderFileErrors (path, src, diags) =
   -- #2044: split the source ONCE, not once per diagnostic.
   map
-    (renderFileError (ppDiagCliLines (srcLinesArr src) path))
+    (ppDiagOrBare (ppDiagCliLines (srcLinesArr src) path))
     (filter diagIsError diags)
-
--- A load fault with no location prints as the bare message, as `medaka check`
--- prints it (`moduleLoadErrText`); every other diagnostic takes the located
--- envelope.
-renderFileError : (Diag -> String) -> Diag -> String
-renderFileError _ (Diag _ (Coded RModuleLoad) msg None _ _) = msg
-renderFileError _ (Diag _ (Coded RPackageManifest) msg None _ _) = msg
-renderFileError _ (Diag _ (Coded RTestModuleImport) msg None _ _) = msg
-renderFileError render d = render d
 
 typecheckGateFail : String -> String -> String
 typecheckGateFail target errText =

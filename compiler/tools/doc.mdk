@@ -66,13 +66,12 @@ import support.util.{
 }
 import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
-import driver.diagnostics.{projectEntrySchemes, freshLoad}
-import driver.loader.{
-  canonicalPathId, loadErrorMessage, loadProgramFilesLocatedE
-}
+import driver.diagnostics.{projectEntrySchemes, freshLoad, loadErrorText}
+import driver.loader.{canonicalPathId, loadProgramFilesLocatedE, readSource}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray}
 import args.{ArgSpec, spec, value, withStrictDash}
+import list.{last}
 import set as S
 import string.{toLower, trimAscii}
 import regex.{
@@ -1876,12 +1875,17 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
       []
     Some schemes => pubSchemes schemes
 
--- What the failed load of [filename] reports as its own text, the line
--- `medaka check` prints for a package fault; the generic line stands only when
--- the second load does not fail.
+-- What the failed load of [filename] reports, as `medaka check` prints it; the
+-- generic line stands only when the second load does not fail.  The stdlib is
+-- the last search root and [filename] was read by the load that just failed.
 loadFailureText : String -> List String -> <IO> String
 loadFailureText filename roots =
   match loadProgramFilesLocatedE (_ => None) filename roots
-    Err le => loadErrorMessage le
+    Err le =>
+      loadErrorText
+        (optionOr "" (last roots))
+        (resultOr "" (readSource filename))
+        filename
+        le
     Ok _ =>
       "medaka doc: '\{filename}' has an unresolved import graph (missing or cyclic import) — signatures unavailable"

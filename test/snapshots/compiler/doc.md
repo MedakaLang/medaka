@@ -1,5 +1,5 @@
 # META
-source_lines=1887
+source_lines=1891
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -70,13 +70,12 @@ import support.util.{
 }
 import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
-import driver.diagnostics.{projectEntrySchemes, freshLoad}
-import driver.loader.{
-  canonicalPathId, loadErrorMessage, loadProgramFilesLocatedE
-}
+import driver.diagnostics.{projectEntrySchemes, freshLoad, loadErrorText}
+import driver.loader.{canonicalPathId, loadProgramFilesLocatedE, readSource}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray}
 import args.{ArgSpec, spec, value, withStrictDash}
+import list.{last}
 import set as S
 import string.{toLower, trimAscii}
 import regex.{
@@ -1880,13 +1879,18 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
       []
     Some schemes => pubSchemes schemes
 
--- What the failed load of [filename] reports as its own text, the line
--- `medaka check` prints for a package fault; the generic line stands only when
--- the second load does not fail.
+-- What the failed load of [filename] reports, as `medaka check` prints it; the
+-- generic line stands only when the second load does not fail.  The stdlib is
+-- the last search root and [filename] was read by the load that just failed.
 loadFailureText : String -> List String -> <IO> String
 loadFailureText filename roots =
   match loadProgramFilesLocatedE (_ => None) filename roots
-    Err le => loadErrorMessage le
+    Err le =>
+      loadErrorText
+        (optionOr "" (last roots))
+        (resultOr "" (readSource filename))
+        filename
+        le
     Ok _ =>
       "medaka doc: '\{filename}' has an unresolved import graph (missing or cyclic import) — signatures unavailable"
 # DESUGAR
@@ -1900,11 +1904,12 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false) (mem "loadErrorMessage" false) (mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false) (mem "loadErrorText" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false) (mem "loadProgramFilesLocatedE" false) (mem "readSource" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("string") ((mem "toLower" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
@@ -2354,7 +2359,7 @@ loadFailureText filename roots =
 (DTypeSig false "docSchemesFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))))
 (DFunDef false "docSchemesFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "filename") (PVar "roots") (PVar "_rawUser")) (EMatch (EApp (EVar "projectEntrySchemes") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "loadFailureText") (EVar "filename")) (EVar "roots")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EListLit)))) (arm (PCon "Some" (PVar "schemes")) () (EApp (EVar "pubSchemes") (EVar "schemes")))))
 (DTypeSig false "loadFailureText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
-(DFunDef false "loadFailureText" ((PVar "filename") (PVar "roots")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (EApp (EVar "loadErrorMessage") (EVar "le"))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka doc: '")) (EApp (EVar "$core.display") (EVar "filename"))) (ELit (LString "' has an unresolved import graph (missing or cyclic import) — signatures unavailable"))))))
+(DFunDef false "loadFailureText" ((PVar "filename") (PVar "roots")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "roots")))) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "filename")))) (EVar "filename")) (EVar "le"))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka doc: '")) (EApp (EVar "$core.display") (EVar "filename"))) (ELit (LString "' has an unresolved import graph (missing or cyclic import) — signatures unavailable"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "collectComments" false) (mem "commentLine" false) (mem "commentText" false))))
@@ -2366,11 +2371,12 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false) (mem "loadErrorMessage" false) (mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false) (mem "loadErrorText" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "canonicalPathId" false) (mem "loadProgramFilesLocatedE" false) (mem "readSource" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "dataDerivers" false) (mem "newtypeDerivers" false) (mem "typeKindedParams" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("string") ((mem "toLower" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
@@ -2820,4 +2826,4 @@ loadFailureText filename roots =
 (DTypeSig false "docSchemesFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))))
 (DFunDef false "docSchemesFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "filename") (PVar "roots") (PVar "_rawUser")) (EMatch (EApp (EVar "projectEntrySchemes") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "loadFailureText") (EVar "filename")) (EVar "roots")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1)))) (DoExpr (EListLit)))) (arm (PCon "Some" (PVar "schemes")) () (EApp (EVar "pubSchemes") (EVar "schemes")))))
 (DTypeSig false "loadFailureText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))
-(DFunDef false "loadFailureText" ((PVar "filename") (PVar "roots")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (EApp (EVar "loadErrorMessage") (EVar "le"))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka doc: '")) (EApp (EVar "$core.display") (EVar "filename"))) (ELit (LString "' has an unresolved import graph (missing or cyclic import) — signatures unavailable"))))))
+(DFunDef false "loadFailureText" ((PVar "filename") (PVar "roots")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "filename")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "roots")))) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readSource") (EVar "filename")))) (EVar "filename")) (EVar "le"))) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "medaka doc: '")) (EApp (EVar "$core.display") (EVar "filename"))) (ELit (LString "' has an unresolved import graph (missing or cyclic import) — signatures unavailable"))))))

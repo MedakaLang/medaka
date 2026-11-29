@@ -446,3 +446,70 @@ test "medaka doc of a project with a package fault prints the fault and exits 1"
               fail "doc exited \{intToString code}, wanted 0: \{err}"),
     ),
   ]
+
+-- An import fault prints as `medaka check` prints it: the file and line of the
+-- import, a caret under it, the available modules for an unknown module.  Each
+-- file is `(directory under the scratch dir, name, text)`; the page is asked of
+-- `app/main.mdk`.
+stageFiles : String ->
+  List (String, String, String) ->
+  <IO, FileRead, FileWrite> Result String Unit
+stageFiles _ [] = Ok ()
+stageFiles dir ((sub, name, text) :: rest) = do
+  _ <- mkdirAll "\{dir}/\{sub}"
+  _ <- writeFile "\{dir}/\{sub}/\{name}" text
+  stageFiles dir rest
+
+importFaultRow : String ->
+  List (String, String, String) ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> (String, Expectation)
+importFaultRow label files needles = (
+  label,
+  withScratchDir (dir => match stageFiles dir files
+    Err e => fail "could not stage: \{e}"
+    Ok _ => match boundedVerb (medakaBin ()) ["doc", "\{dir}/app/main.mdk"]
+      Err e => fail "could not spawn medaka doc: \{e}"
+      Ok (1, _, err) => expectAll [
+        expectTextContainsAll needles err,
+        expectFalse (hasSubstr "unresolved import graph" err),
+      ]
+      Ok (code, _, err) =>
+        fail "doc exited \{intToString code}, wanted 1: \{err}"),
+)
+
+test "medaka doc of a file with an import fault prints it located, as check does" = expectEach
+  [
+    importFaultRow
+      "an unknown module in the entry"
+      [
+        ("app", "medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app", "main.mdk", "import nosuch.mod as N\nmain = println \"hi\"\n"),
+      ]
+      [
+        "main.mdk:1:0: unknown module: nosuch.mod; available modules:",
+        "1 | import nosuch.mod as N",
+      ],
+    importFaultRow
+      "a cycle"
+      [
+        ("app", "medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app", "a.mdk", "import b.{w}\nexport\nv = 1\n"),
+        ("app", "b.mdk", "import a.{v}\nexport\nw = 1\n"),
+        ("app", "main.mdk", "import a.{v}\nmain = println v\n"),
+      ]
+      ["b.mdk:1:0: cyclic dependency: a", "1 | import a.{v}"],
+    importFaultRow
+      "an unknown module imported by a module of a dependency"
+      [
+        (
+          "app",
+          "medaka.toml",
+          "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+        ),
+        ("d", "medaka.toml", "[package]\nname = \"d\"\n"),
+        ("d", "m.mdk", "import nosuch3\nexport\nv = 1\n"),
+        ("app", "main.mdk", "import d.m as Dm\nmain = println Dm.v\n"),
+      ]
+      ["m.mdk:1:0: import `nosuch3`", "1 | import nosuch3"],
+  ]

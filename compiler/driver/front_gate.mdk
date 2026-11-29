@@ -1,5 +1,4 @@
 import support.path.{hostText, dirOf}
-import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- compiler/driver/front_gate.mdk — the front-end error renderers the CLI verbs
 -- share, and `build`'s front-end gate, which the emitter child runs
@@ -8,10 +7,9 @@ import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 -- stdlib directory is a parameter.  So a caller that is not the CLI dispatcher
 -- (the emitter child) can import this module without `medaka_cli.mdk`.
 
-import frontend.ast.{Decl, Loc(..)}
+import frontend.ast.{Decl}
 import json.{Json(..), parse, stringify}
 import frontend.parser.{
-  parseLocated,
   parseResult,
   ParseError,
   parseErrorDiagnostic,
@@ -26,9 +24,7 @@ import frontend.resolve.{
 }
 import driver.diagnostics.{
   CheckJson(..),
-  Diag(..),
-  DiagId(..),
-  Severity(..),
+  Diag,
   cjDiagnostic,
   cjGraphParts,
   cjLoadFailure,
@@ -43,6 +39,7 @@ import driver.diagnostics.{
   hintResErrorPairs,
   mainEntryError,
   ppDiagCliLines,
+  loadErrorText,
   ppDiagCliSrc,
   ppMainEntryError,
   ppResolveErrorsByFile,
@@ -53,16 +50,12 @@ import driver.diagnostics.{
 import driver.loader.{
   LoadError(..),
   OverrideNote,
-  loadErrorSite,
   dropPathTriple,
   targetSearchRoots,
   loadProgramFilesLocatedNotesE,
   modIdToPath,
   projectTrustedMods,
   readSource,
-  unknownModuleIdOf,
-  findImportLoc,
-  availableModulesHint,
 }
 import support.util.{joinNl, splitLast}
 import support.stage_count.{stageExit}
@@ -79,54 +72,6 @@ export
 ppParseError : String -> String -> ParseError -> String
 ppParseError src file e =
   ppDiagCliSrc src file (parseDiagnosticToDiag file (parseErrorDiagnostic e))
-
--- F3 Chunk B (R-MODULE-LOAD): the loader's `Err "unknown module: X"` carries no
--- location (see loader.mdk's entry-scan doc comment).  `tsrc` is already known
--- to parse (the caller re-checks `parseResult` in its loader-failure arm), so
--- re-parse it with `parseLocated` (real ELoc/DUse spans) and look up the failing modId's own
--- `import` statement; render through the shared carat formatter when found,
--- else fall back to the bare message (unchanged behaviour).
--- F: an `unknown module` message additionally carries an "available modules:
--- ..." suffix (enumerated from `roots` via loader's `availableModulesHint`) so
--- the message itself names the available modules, whatever the renderer does
--- with the structured "help".  Other loader errors (cycle / unreadable file) are
--- unaffected: `unknownModuleIdOf` gates the hint to the one message shape it
--- applies to.
--- A parse/lex error inside an IMPORTED module (#100) renders exactly as though
--- that module had been checked directly: `ppParseError` against the module's OWN
--- source and path, so the file, line/col, caret and `P-*`/`L-*` code all name the
--- module that is actually broken rather than the entry that imported it.
--- `mpath` is LOADER-MINTED (`./bad.mdk` for a module beside an entry
--- named with no directory part), unlike every other `ppParseError` call site,
--- which passes the CLI's own target string.  Same one-file-two-spellings defect
--- the resolve and type-error channels had; `ppDiagCliLines` (which `ppParseError`
--- renders through) applies the `displayPath` answer for every arm, so nothing is
--- normalised here.  `msrc` is deliberately the module's OWN source, so the caret
--- keeps naming the module that is actually broken (#100).
-export
-moduleLoadErrText : String -> String -> String -> LoadError -> <IO> String
-moduleLoadErrText _ _ _ (LoadParseFailed mpath msrc e) =
-  ppParseError msrc mpath e
-moduleLoadErrText tsrc target stdlibDir (LoadMsg lmsg) =
-  match unknownModuleIdOf lmsg
-    None => lmsg
-    Some mid =>
-      let msg = lmsg ++ availableModulesHint stdlibDir
-      match findImportLoc mid (parseLocated tsrc)
-        None => msg
-        Some loc =>
-          ppDiagCliSrc
-            tsrc
-            target
-            (Diag SevError (Coded RModuleLoad) msg (Some loc) None None)
-moduleLoadErrText _ target _ le = match loadErrorSite target le
-  Some (code, lmsg, file, Some csrc, Some loc) =>
-    ppDiagCliSrc
-      csrc
-      file
-      (Diag SevError (Coded code) lmsg (Some loc) None None)
-  Some (_, lmsg, _, _, _) => lmsg
-  None => ""
 
 -- ── the `build` front-end gate ───────────────────────────────────────────────
 -- `medaka build` sets this variable on the emitter child it spawns, and
@@ -223,7 +168,7 @@ loadRefusal stdlibDir entry lerr = match readSource entry
   Err e => e
   Ok tsrc => match parseResult tsrc
     Err e => ppParseError tsrc entry e
-    Ok _ => moduleLoadErrText tsrc entry stdlibDir lerr
+    Ok _ => loadErrorText stdlibDir tsrc entry lerr
 
 -- Resolve's verdict, by module count.  One module: the errors of the raw-tree
 -- surface passes (`surfaceErrors`), against the entry file.  A graph: each
