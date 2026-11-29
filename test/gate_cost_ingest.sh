@@ -287,6 +287,14 @@ for r in $reports; do
     continue
   fi
   ngates="$(grep -c '^    {"name": ' "$r" || true)"
+  # Two counts: a row the one-per-line reader cannot see (a re-serialised report
+  # puts rows on other lines, or all on one) is otherwise silently absent, read as
+  # zero gates. Every "name": key in the file must be a row the reader sees.
+  nkeys="$(grep -o '"name":' "$r" | wc -l | tr -d ' ')"
+  if [ "$nkeys" != "$ngates" ]; then
+    echo "gate_cost_ingest: REFUSED — $r has $nkeys gate name(s) but $ngates one-per-line row(s) (the reader expects one {\"name\": ...} object per line); nothing written."
+    exit 1
+  fi
   # jobs / parallel / rowElapsedMs (#2208): recorded per-run (this line IS one
   # runs[] entry), never merged or averaged across runs — see the module
   # header. Not part of admission: a report missing them (an older producer)
