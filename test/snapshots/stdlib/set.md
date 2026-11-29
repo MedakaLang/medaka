@@ -1,5 +1,5 @@
 # META
-source_lines=808
+source_lines=811
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable set of distinct elements, ordered by `Ord`.
@@ -429,11 +429,14 @@ splitMember x (Bin _ y l r) = match compare x y
 
 -- # Filtering
 
+-- `Filterable` requires `Mappable`, and a set cannot be mapped without `Ord`
+-- on the result, so `Set` has no `Filterable` instance.
+
 {- | The elements that satisfy the predicate. The predicate is called once per
    element, in ascending order.
 
-   `Set` has no `Filterable` instance: `Filterable` requires `Mappable`, and a
-   set cannot be mapped without `Ord` on the result.
+   `Set` has no `Filterable` instance, so the prelude `filter` does not take a
+   set.
 
    This `filter` shadows the prelude's `filter` under `import set.*` and
    `import set.{filter}`.

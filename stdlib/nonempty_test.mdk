@@ -62,15 +62,18 @@ test "last and reduce match the closed forms at the chunk boundaries" =
 
 -- # Size
 
+big : Int
+big = 100000
+
 test "last and reduce over 100000 elements" =
-  let ne = NonEmpty 1 [2..=100000]
+  let ne = NonEmpty 1 [2..=big]
   expectEqual
-    (100000, 5000050000, -5000049998)
+    (big, big * (big + 1) / 2, 2 - big * (big + 1) / 2)
     (N.last ne, N.reduce (+) ne, N.reduce (-) ne)
 
 -- `tail` is checked without a core walk over the 99,999-element tail: its
 -- head and its last element are what show it kept the whole list.
 
 test "tail over 100000 elements keeps its head and its last element" =
-  let rest = N.tail (NonEmpty 1 [2..=100000])
-  expectEqual (Some 2, 100000) (L.head rest, N.last (NonEmpty 0 rest))
+  let rest = N.tail (NonEmpty 1 [2..=big])
+  expectEqual (Some 2, big) (L.head rest, N.last (NonEmpty 0 rest))

@@ -1,5 +1,5 @@
 # META
-source_lines=76
+source_lines=79
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `last`, `tail` and `reduce` in `stdlib/nonempty.mdk`.
@@ -66,18 +66,21 @@ test "last and reduce match the closed forms at the chunk boundaries" =
 
 -- # Size
 
+big : Int
+big = 100000
+
 test "last and reduce over 100000 elements" =
-  let ne = NonEmpty 1 [2..=100000]
+  let ne = NonEmpty 1 [2..=big]
   expectEqual
-    (100000, 5000050000, -5000049998)
+    (big, big * (big + 1) / 2, 2 - big * (big + 1) / 2)
     (N.last ne, N.reduce (+) ne, N.reduce (-) ne)
 
 -- `tail` is checked without a core walk over the 99,999-element tail: its
 -- head and its last element are what show it kept the whole list.
 
 test "tail over 100000 elements keeps its head and its last element" =
-  let rest = N.tail (NonEmpty 1 [2..=100000])
-  expectEqual (Some 2, 100000) (L.head rest, N.last (NonEmpty 0 rest))
+  let rest = N.tail (NonEmpty 1 [2..=big])
+  expectEqual (Some 2, big) (L.head rest, N.last (NonEmpty 0 rest))
 # DESUGAR
 (DUse false (UseAlias ("nonempty") "N"))
 (DUse false (UseGroup ("nonempty") ((mem "NonEmpty" true))))
@@ -93,8 +96,10 @@ test "tail over 100000 elements keeps its head and its last element" =
 (DTypeSig false "boundaryCheck" (TyFun (TyCon "Int") (TyCon "Expectation")))
 (DFunDef false "boundaryCheck" ((PVar "n")) (EBlock (DoLet false false (PVar "ne") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (EVar "n") true))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "n") (EApp (EVar "closedDiff") (EVar "n")))) (ETuple (EApp (EVar "N.last") (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")))))))
 (DTest false "last and reduce match the closed forms at the chunk boundaries" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (EVar "boundaryCheck")) (EListLit (ELit (LInt 1024)) (ELit (LInt 1025)) (ELit (LInt 1026)) (ELit (LInt 2049))))))
-(DTest false "last and reduce over 100000 elements" (EBlock (DoLet false false (PVar "ne") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (ELit (LInt 100000)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 100000)) (ELit (LInt 5000050000)) (EUnOp "-" (ELit (LInt 5000049998))))) (ETuple (EApp (EVar "N.last") (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")))))))
-(DTest false "tail over 100000 elements keeps its head and its last element" (EBlock (DoLet false false (PVar "rest") (EApp (EVar "N.tail") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (ELit (LInt 100000)) true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 2))) (ELit (LInt 100000)))) (ETuple (EApp (EVar "L.head") (EVar "rest")) (EApp (EVar "N.last") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 0))) (EVar "rest"))))))))
+(DTypeSig false "big" (TyCon "Int"))
+(DFunDef false "big" () (ELit (LInt 100000)))
+(DTest false "last and reduce over 100000 elements" (EBlock (DoLet false false (PVar "ne") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (EVar "big") true))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2))) (EBinOp "-" (ELit (LInt 2)) (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2)))))) (ETuple (EApp (EVar "N.last") (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")))))))
+(DTest false "tail over 100000 elements keeps its head and its last element" (EBlock (DoLet false false (PVar "rest") (EApp (EVar "N.tail") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (EVar "big") true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 2))) (EVar "big"))) (ETuple (EApp (EVar "L.head") (EVar "rest")) (EApp (EVar "N.last") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 0))) (EVar "rest"))))))))
 # MARK
 (DUse false (UseAlias ("nonempty") "N"))
 (DUse false (UseGroup ("nonempty") ((mem "NonEmpty" true))))
@@ -110,5 +115,7 @@ test "tail over 100000 elements keeps its head and its last element" =
 (DTypeSig false "boundaryCheck" (TyFun (TyCon "Int") (TyCon "Expectation")))
 (DFunDef false "boundaryCheck" ((PVar "n")) (EBlock (DoLet false false (PVar "ne") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (EVar "n") true))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "n") (EApp (EVar "closedDiff") (EVar "n")))) (ETuple (EApp (EVar "N.last") (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")))))))
 (DTest false "last and reduce match the closed forms at the chunk boundaries" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (EVar "boundaryCheck")) (EListLit (ELit (LInt 1024)) (ELit (LInt 1025)) (ELit (LInt 1026)) (ELit (LInt 2049))))))
-(DTest false "last and reduce over 100000 elements" (EBlock (DoLet false false (PVar "ne") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (ELit (LInt 100000)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 100000)) (ELit (LInt 5000050000)) (EUnOp "-" (ELit (LInt 5000049998))))) (ETuple (EApp (EVar "N.last") (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")))))))
-(DTest false "tail over 100000 elements keeps its head and its last element" (EBlock (DoLet false false (PVar "rest") (EApp (EVar "N.tail") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (ELit (LInt 100000)) true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 2))) (ELit (LInt 100000)))) (ETuple (EApp (EVar "L.head") (EVar "rest")) (EApp (EVar "N.last") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 0))) (EVar "rest"))))))))
+(DTypeSig false "big" (TyCon "Int"))
+(DFunDef false "big" () (ELit (LInt 100000)))
+(DTest false "last and reduce over 100000 elements" (EBlock (DoLet false false (PVar "ne") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (EVar "big") true))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2))) (EBinOp "-" (ELit (LInt 2)) (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2)))))) (ETuple (EApp (EVar "N.last") (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")) (EApp (EApp (EVar "N.reduce") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "ne")))))))
+(DTest false "tail over 100000 elements keeps its head and its last element" (EBlock (DoLet false false (PVar "rest") (EApp (EVar "N.tail") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 1))) (ERangeList (ELit (LInt 2)) (EVar "big") true)))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 2))) (EVar "big"))) (ETuple (EApp (EVar "L.head") (EVar "rest")) (EApp (EVar "N.last") (EApp (EApp (EVar "NonEmpty") (ELit (LInt 0))) (EVar "rest"))))))))
