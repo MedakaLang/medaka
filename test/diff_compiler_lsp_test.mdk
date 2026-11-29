@@ -3223,3 +3223,45 @@ test "an open file that links into a nested package is loaded in that package" =
                 (stringify (jArray (flatMap diagsOf (take 1 (reverse pubs))))),
             ),
           ])
+
+-- # An open file whose import names no module
+
+unknownImportSrc : String
+unknownImportSrc = "-- entry\nimport nosuch.mod as N\n\nmain = 1\n"
+
+-- The project analysis reads an unknown module as `medaka check` does: the
+-- message carries the available modules, and the diagnostic sits on the
+-- `import` line, not at the top of the file.
+test "an open file importing an unknown module is published at its import line with the available modules" = withScratchDir
+  (dir => match layOut "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("e.mdk", unknownImportSrc),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/e.mdk"
+      let (errors, out) = drive [
+        initCaps,
+        didOpenMsg uri unknownImportSrc,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let pubs = filter (p => uriOf p == uri) (publishes objs)
+          let diags = flatMap diagsOf (take 1 pubs)
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the message names the available modules",
+              expectTextContainsAll
+                ["unknown module: nosuch.mod; available modules:"]
+                (stringify (jArray diags)),
+            ),
+            (
+              "the range starts on the import line",
+              expectEqual
+                [Some (JInt 1)]
+                (map (dig ["range", "start", "line"]) diags),
+            ),
+          ])

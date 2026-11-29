@@ -750,6 +750,17 @@ test "a cycle located by check --json names the importer file with a range" =
       "\"range\":{\"end\"",
     ]
 
+test "an unknown module located by check --json carries the available modules in the message and as help" =
+  cycleTreeRun
+    "unknown_json"
+    [("e.mdk", "import nosuch.mod as N\n\nmain = 1\n")]
+    ["check", "--json", "@e.mdk"]
+    [
+      "\"message\":\"unknown module: nosuch.mod; available modules:",
+      "\"help\":\"available modules:",
+      "\"range\":{\"end\"",
+    ]
+
 test "a cycle through a src-prefixed project module is located" =
   cycleTreeRun
     "cycle_src"

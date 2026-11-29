@@ -165,12 +165,13 @@ import driver.front_gate.{
   GateAsk(..),
   cliStdlibExports,
   envelopeWithNotes,
-  moduleLoadErrText,
   ppParseError,
 }
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
   CheckSeed,
+  ppDiagOrBare,
+  loadErrorText,
   desugaredModPairs,
   preludeDriveInputs,
   CheckDrive(..),
@@ -881,7 +882,7 @@ runCheckCmd argv =
                   Err e => dieMsg (ppParseError tsrc target e)
                   Ok _ =>
                     emitAbortTotal ()
-                    ePutStrLn (moduleLoadErrText tsrc target stdlibDir lerr)
+                    ePutStrLn (loadErrorText stdlibDir tsrc target lerr)
                     stageExit 1
                 Ok (modsWithPath, notes) =>
                   emitOverrideNotes notes
@@ -2823,7 +2824,7 @@ runRunCmd argv =
       -- Structurally identical decls → eval output byte-identical.
       -- PARSE-ERROR-LOCATION Stage 1: surface a located parse error on the
       -- ENTRY file.  An IMPORTED module's parse error is located by the loader
-      -- itself (#100) and rendered by moduleLoadErrText, so neither one is a
+      -- itself (#100) and rendered by `loadErrorText`, so neither one is a
       -- bare `parse error` panic any more.  The entry is re-parsed only in the
       -- loader's failure arm below, so valid input pays no second parse.
       let tsrc = if isStdin then stdinText else readFileSafe target
@@ -2831,7 +2832,7 @@ runRunCmd argv =
       -- them at the load site.  They were already being carried here and
       -- discarded one line later, which is why every imported module's
       -- resolve error had to fall back to the entry file's path.
-      -- `moduleLoadErrText` renders in `<IO>`, so this step stays a local
+      -- `loadErrorText` renders in `<IO>`, so this step stays a local
       -- match rather than composing through `orExit`/`mapErr` (both fixed to
       -- a pure error-rendering function).
       let readEntry = stdinReadOverride stdinText
@@ -2841,7 +2842,7 @@ runRunCmd argv =
             reportShippedHeaders (deferredInto jsonMode) prelude
             let _ =
               orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
-            runAbort (moduleLoadErrText tsrc target stdlibDir lerr)
+            runAbort (loadErrorText stdlibDir tsrc target lerr)
             panic "unreachable"
           Ok (mp, notes) =>
             -- `run --json` keeps stderr for its envelope, so the note has no channel there.
@@ -3633,7 +3634,7 @@ analyzeTarget verb target fn =
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => match parseResult tsrc
       Err e => Err (ppParseError tsrc target e)
-      Ok _ => Err (moduleLoadErrText tsrc target stdlibDir lerr)
+      Ok _ => Err (loadErrorText stdlibDir tsrc target lerr)
     Ok modsWithPath =>
       analyzeLoaded prelude target roots stdlibDir fn modsWithPath
 
@@ -4020,11 +4021,9 @@ runLintTargets a =
         exemptArg
         files
 
--- A package fault found for the linted paths prints as the bare message, as
--- `medaka check` prints it; any other index error takes the located envelope.
+-- A package fault found for the linted paths prints as `medaka check` prints it.
 lintIndexErrorText : String -> String -> Diag -> String
-lintIndexErrorText _ _ (Diag _ (Coded RPackageManifest) msg None _ _) = msg
-lintIndexErrorText source path d = ppDiagCliSrc source path d
+lintIndexErrorText source path d = ppDiagOrBare (ppDiagCliSrc source path) d
 
 runLintWithIndex : StdlibIndex ->
   Args ->
