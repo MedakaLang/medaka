@@ -499,9 +499,9 @@ if [ "$TEST_WIRED" = 1 ]; then
 
   # 3. Flags behave as with an explicit target: --filter narrows the walk, and
   #    stdout AND exit code match `medaka test <root>` with the same flags. The
-  #    exit code is compared, not fixed: a directory run currently fails a file
-  #    whose tests all miss the filter (top.mdk here), and that is the explicit
-  #    target's behavior to keep or change, not this path's.
+  #    exit code is compared, not fixed: a directory run passes a file whose
+  #    tests all miss the filter (top.mdk here) while another file matched, and
+  #    both paths must agree on that.
   nt_run "$nt/proj/sub" --engines eval --filter inner --seed 7 --cases 5
   nt_flag_out=$nt_out; nt_flag_rc=$nt_rc
   nt_run "$nt/noproj" --engines eval --filter inner --seed 7 --cases 5 "$proj_root"
