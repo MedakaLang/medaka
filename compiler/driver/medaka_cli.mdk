@@ -86,7 +86,7 @@ import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
 import support.path.{
-  baseOf, chopExt, dirOf, joinPath, canonicalOrSelf, hostText
+  baseOf, chopExt, dirOf, joinPath, canonicalOrSelf, hostText, pathFailure
 }
 import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
@@ -3427,7 +3427,7 @@ runDocLibraryTargets outDir targets =
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
-    _ <- mapErr hostText (ensureOutDir outDir)
+    _ <- mapErr (pathFailure "medaka doc: --out" outDir) (ensureOutDir outDir)
     -- A `*_test.mdk` sibling holds a module's tests, not library surface, so
     -- the library reference has no page for it ([P-TEST-SIBLING]).
     mds <- collectModuleDocs
