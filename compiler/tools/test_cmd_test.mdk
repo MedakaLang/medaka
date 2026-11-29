@@ -242,21 +242,35 @@ mainAfterHelperDiags _ =
 test "trees elaborated before a helper diagnostics drive still evaluate" =
   expectEqual 7 (mainAfterHelperDiags ())
 
+-- The programs the directory-run fixtures write: one test that fails, one that
+-- passes, and one that does not parse.
+dirFailingSrc : String
+dirFailingSrc =
+  """
+import test.{expectEqual}
+
+test "bad" = expectEqual (1 + 1) 3
+"""
+
+dirPassingSrc : String
+dirPassingSrc = """
+import test.{expectEqual}
+
+test "fine" = expectEqual 2 2
+"""
+
+dirBrokenSrc : String
+dirBrokenSrc = "test \"broken\" = (\n"
+
 dirWithPassFailBroken : String -> <FileWrite> Result String Unit
 dirWithPassFailBroken dir = do
-  _ <- writeFile
-    "\{dir}/a_ok_test.mdk"
-    "import test.{expectEqual}\n\ntest \"fine\" = expectEqual (1 + 1) 2\n"
-  _ <- writeFile
-    "\{dir}/b_fail_test.mdk"
-    "import test.{expectEqual}\n\ntest \"bad\" = expectEqual (1 + 1) 3\n"
-  _ <- writeFile "\{dir}/c_broken_test.mdk" "test \"broken\" = (\n"
+  _ <- writeFile "\{dir}/a_ok_test.mdk" dirPassingSrc
+  _ <- writeFile "\{dir}/b_fail_test.mdk" dirFailingSrc
+  _ <- writeFile "\{dir}/c_broken_test.mdk" dirBrokenSrc
   _ <- writeFile
     "\{dir}/e_prop_fail_test.mdk"
     "prop \"bad\" (n : Int) = n < 0\n"
-  writeFile
-    "\{dir}/d_ok_test.mdk"
-    "import test.{expectEqual}\n\ntest \"also fine\" = expectEqual (2 + 2) 4\n"
+  writeFile "\{dir}/d_ok_test.mdk" dirPassingSrc
 
 appearsBefore : String -> String -> String -> Expectation
 appearsBefore first second text = match (
@@ -290,22 +304,14 @@ dirRun = dirRunWith []
 
 dirWithFailAndPass : String -> <FileWrite> Result String Unit
 dirWithFailAndPass dir = do
-  _ <- writeFile
-    "\{dir}/a_fail_test.mdk"
-    "import test.{expectEqual}\n\ntest \"bad\" = expectEqual (1 + 1) 3\n"
-  writeFile
-    "\{dir}/b_pass_test.mdk"
-    "import test.{expectEqual}\n\ntest \"fine\" = expectEqual 2 2\n"
+  _ <- writeFile "\{dir}/a_fail_test.mdk" dirFailingSrc
+  writeFile "\{dir}/b_pass_test.mdk" dirPassingSrc
 
 dirWithMissBrokenHit : String -> <FileWrite> Result String Unit
 dirWithMissBrokenHit dir = do
-  _ <- writeFile
-    "\{dir}/a_miss_test.mdk"
-    "import test.{expectEqual}\n\ntest \"bad\" = expectEqual (1 + 1) 3\n"
-  _ <- writeFile "\{dir}/b_broken_test.mdk" "test \"broken\" = (\n"
-  writeFile
-    "\{dir}/c_hit_test.mdk"
-    "import test.{expectEqual}\n\ntest \"fine\" = expectEqual 2 2\n"
+  _ <- writeFile "\{dir}/a_miss_test.mdk" dirFailingSrc
+  _ <- writeFile "\{dir}/b_broken_test.mdk" dirBrokenSrc
+  writeFile "\{dir}/c_hit_test.mdk" dirPassingSrc
 
 -- Serial and concurrent directory runs of one filter, both as (code, stdout,
 -- stderr), judged by `check` after the two agree on all three.

@@ -5703,18 +5703,22 @@ testFilesGo engines _ _ _ cases filterOpt seedOpt files acc =
       ++ childGcMarkersPrefix (envOr "GC_MARKERS" "") jobs
   let argvs = map (seedEnvArgs () ++ prefix ++ [medaka] ++ _) childArgvs
   let (failedSoFar, seenSoFar) = acc
-  let (failed, seen, matched) =
+  let (WalkOutcome failed seen notMissed) =
     if jobs <= 1 then
-      testFilesSerial "env" files argvs (failedSoFar, seenSoFar, False)
+      testFilesSerial
+        "env"
+        files
+        argvs
+        (WalkOutcome failedSoFar seenSoFar False)
     else
       testFilesReport
         files
         (runCommandBatch "env" jobs argvs)
-        (failedSoFar, seenSoFar, False)
+        (WalkOutcome failedSoFar seenSoFar False)
   -- With `--filter`, a directory run fails when no file matched anything: a
   -- file whose tests all miss the filter is not a failure, but a filter that
   -- misses every file is as much an error as it is for a single file.
-  (failed || isSome filterOpt && not matched, seen)
+  (failed || isSome filterOpt && not notMissed, seen)
 
 -- The `env` assignment that splits the core budget (an explicit
 -- MEDAKA_TEST_JOBS, else every core) between the `outer` children that run at
@@ -5730,38 +5734,47 @@ childGcMarkersPrefix : String -> Int -> List String
 childGcMarkersPrefix caller budget =
   if caller /= "" || budget <= 1 then [] else ["GC_MARKERS=1"]
 
+-- What a directory walk has found so far: some file failed, some child printed
+-- a seed line, and some child was not a filter miss. A child that did not start
+-- or that died is not a miss, so only a child that ran and matched nothing
+-- leaves the last field False.
+data WalkOutcome = WalkOutcome {
+  walkFailed : Bool,
+  walkSeed : Bool,
+  walkNotMissed : Bool,
+}
+
+walkJoin : WalkOutcome -> WalkOutcome -> WalkOutcome
+walkJoin (WalkOutcome f s n) (WalkOutcome f2 s2 n2) =
+  WalkOutcome (f || f2) (s || s2) (n || n2)
+
 -- One child at a time, each file's result printed as it completes, so a hang
 -- or kill part-way keeps the earlier files' output. A batch prints nothing
 -- until every file finishes.
 testFilesSerial : String ->
   List String ->
   List (List String) ->
-  (Bool, Bool, Bool) ->
-  <IO> (Bool, Bool, Bool)
-testFilesSerial medaka (f :: rest) (argv :: argvs) (failedSoFar, seenSoFar, matchedSoFar) =
-  let (failed, seen, matched) =
-    testFilesReport [f] [runCommand medaka argv] (False, False, False)
-  testFilesSerial medaka rest argvs (
-    failedSoFar || failed,
-    seenSoFar || seen,
-    matchedSoFar || matched,
-  )
+  WalkOutcome ->
+  <IO> WalkOutcome
+testFilesSerial medaka (f :: rest) (argv :: argvs) acc =
+  let one =
+    testFilesReport [f] [runCommand medaka argv] (WalkOutcome False False False)
+  testFilesSerial medaka rest argvs (walkJoin acc one)
 testFilesSerial _ _ _ acc = acc
 
 -- Prints each file's captured child result in input order, so a concurrent
--- batch reads exactly like the serial walk it replaces. The result is (some
--- file failed, some child printed a seed line, some child was not one that
--- matched nothing). A child that matched nothing under `--filter` is neither a
--- failure nor a dead runner; its own notice line still prints.
+-- batch reads exactly like the serial walk it replaces. A child that matched
+-- nothing under `--filter` is neither a failure nor a dead runner; its own
+-- notice line still prints.
 testFilesReport : List String ->
   List (Result String (Int, String, String)) ->
-  (Bool, Bool, Bool) ->
-  <IO> (Bool, Bool, Bool)
-testFilesReport (f :: rest) (r :: results) (failedSoFar, seenSoFar, matchedSoFar) =
-  let (ok, seen, matched) = match r
+  WalkOutcome ->
+  <IO> WalkOutcome
+testFilesReport (f :: rest) (r :: results) acc =
+  let one = match r
     Err e =>
       ePutStrLn "medaka test: \{f}: failed to start test runner: \{e}"
-      (False, False, True)
+      WalkOutcome True False True
     Ok (code, out, err) =>
       let (shown, seenLine) = dropSeedLine out
       putStr shown
@@ -5774,7 +5787,7 @@ testFilesReport (f :: rest) (r :: results) (failedSoFar, seenSoFar, matchedSoFar
       -- before any stderr write for it (or the next file) can occur.
       flushStdout ()
       if code == 0 then
-        (True, seenLine, True)
+        WalkOutcome False seenLine True
       else
         let (shownErr, seenNote) = dropSeedLine err
         ePutStr shownErr
@@ -5782,12 +5795,8 @@ testFilesReport (f :: rest) (r :: results) (failedSoFar, seenSoFar, matchedSoFar
         if not missed && childDied f code out then
           ePutStrLn
             "medaka test: \{f}: test runner died (child exited \{intToString code})"
-        (missed, seenLine || seenNote, not missed)
-  testFilesReport rest results (
-    failedSoFar || not ok,
-    seenSoFar || seen,
-    matchedSoFar || matched,
-  )
+        WalkOutcome (not missed) (seenLine || seenNote) (not missed)
+  testFilesReport rest results (walkJoin acc one)
 testFilesReport _ _ acc = acc
 
 -- A child matched nothing iff it printed the one notice for its file, closed no
