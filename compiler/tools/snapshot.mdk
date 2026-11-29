@@ -795,7 +795,7 @@ workerOne : String ->
   <IO> Unit
 workerOne root sel runtimeDecls coreDecls path =
   putLineFlush "BEGIN \{path}"
-  let _ = match carryProjectProfile None path
+  let _ = match carryProjectProfile None "\{root}/stdlib" path
     Err msg => emitDiagSection root "CRASH" "\{msg}\n"
     Ok _ => ()
   workerRender root sel runtimeDecls coreDecls path

@@ -55,7 +55,7 @@ import driver.loader.{
   OverrideNote,
   loadErrorSite,
   dropPathTriple,
-  entrySearchRoots,
+  targetSearchRoots,
   loadProgramFilesLocatedNotesE,
   modIdToPath,
   projectTrustedMods,
@@ -178,7 +178,7 @@ frontGate : Bool ->
   String ->
   <IO> Result String FrontGraph
 frontGate allowInternal stdlibDir rsrc csrc entry =
-  let roots = entrySearchRoots (dirOf entry) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir entry
   match loadProgramFilesLocatedNotesE (_ => None) entry roots
     Err lerr => Err (loadRefusal stdlibDir entry lerr)
     Ok (mods, notes) =>
@@ -352,7 +352,7 @@ frontGateJson : Bool ->
   String ->
   <IO> Result CheckJson (List (String, String, List Decl), JsonFront)
 frontGateJson allowInternal stdlibDir entry =
-  let roots = entrySearchRoots (dirOf entry) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir entry
   match loadProgramFilesLocatedNotesE (_ => None) entry roots
     Err lerr => Err (cjLoadFailure entry (readFileSafe entry) stdlibDir lerr)
     Ok (mods, notes) =>

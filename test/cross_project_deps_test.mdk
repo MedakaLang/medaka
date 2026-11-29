@@ -3853,9 +3853,10 @@ test "fetch: a commit with an empty tree is a fault, fetched once" = withScratch
               labelFail "fetch calls" (expectEqual 1 (fetchCalls log)),
             ])))))))
 
--- `lnk.mdk` is a symlink to a file of another project: the project of a source
--- file is that of the directory it is written in, as for `check`.
-test "fetch: a symlinked source file is looked for in the directory it is written in" = withScratchDir
+-- `other/lnk.mdk` is a symlink to `app`'s entry: the project of a source file
+-- is the one its real path lies in, as for `check`, so `app`'s dependency is
+-- fetched.
+test "fetch: a symlinked source file is looked for in the project its real path lies in" = withScratchDir
   (dir =>
     let cache = "\{dir}/cache"
     needs (json5At dir "fetched-value") (c => needs (appOn
@@ -3866,14 +3867,14 @@ test "fetch: a symlinked source file is looked for in the directory it is writte
       ("main.mdk", "main = 1\n"),
     ]) (_ => needs (spawnOut "ln" [
       "-s",
-      "../other/main.mdk",
-      "\{dir}/app/lnk.mdk",
-    ]) (_ => match runFrom dir (fetchEnv cache) ["fetch", "app/lnk.mdk"]
+      "../app/main.mdk",
+      "\{dir}/other/lnk.mdk",
+    ]) (_ => match runFrom dir (fetchEnv cache) ["fetch", "other/lnk.mdk"]
       Err e => fail "could not run `medaka fetch`: \{e}"
       Ok (code, out) =>
         if code /= 0 then
           fail
-            "medaka fetch app/lnk.mdk: exit \{intToString code}: \{debug out}"
+            "medaka fetch other/lnk.mdk: exit \{intToString code}: \{debug out}"
         else
           expectAll [
             labelFail

@@ -34,7 +34,7 @@ import ir.core_ir_lower.{ctorFieldTypeNames, noInlineFnNames}
 import ir.core_pass.{defaultPassConfig}
 import types.tc_types.{ElabResult}
 import frontend.ast.{externDecls}
-import support.path.{dirOf}
+import driver.package_graph.{entryDirOf}
 import test_process.{
   medakaRoot, scratchDir, boundedVerb, boundedVerbSeconds, buildWithGc
 }
@@ -268,13 +268,14 @@ runVmSplit mode libs entryPath arguments = do
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
   let catalog =
     join "\n" (filter (startsWith "export extern data ") (lines coreSource))
+  let home = entryDirOf (medakaRoot () ++ "/stdlib") entryPath
   let roots = match mode
-    PreludeFree => [dirOf entryPath]
-    WithPrelude => [dirOf entryPath, medakaRoot () ++ "/stdlib"]
+    PreludeFree => [home]
+    WithPrelude => [home, medakaRoot () ++ "/stdlib"]
   loaded <- mapErr
     loadErrorMessage
     (loadProgramFilesLocatedE (_ => None) entryPath roots)
-  let deps = readDeps (findProjectRootOrSelf (dirOf entryPath))
+  let deps = readDeps (findProjectRootOrSelf home)
   let libKeys = map (lib => (lib, libraryKey deps roots lib)) libs
   let unknown =
     filter ((_, key) => not (any ((name, _, _) => name == key) loaded)) libKeys

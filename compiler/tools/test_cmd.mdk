@@ -347,19 +347,20 @@ runTest engines runtimeP coreP target roots cases filterOpt
     ePutStrLn
       "error: `core.mdk` must be the one beside `runtime.mdk`, got `\{coreP}`"
     False
-  | otherwise = match prepareTarget engines target
+  | otherwise = match prepareTarget engines (dirOf runtimeP) target
     Err line =>
       ePutStrLn line
       False
     Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
 
 -- What a target needs before anything is built, in the order it is checked:
--- every selected engine's tools, then the target's project profile.  The first
--- failure, as the error line to print.
-prepareTarget : List Engine -> String -> <IO> Result String Unit
-prepareTarget engines target = match enginesReady engines
+-- every selected engine's tools, then the target's project profile, read with
+-- the stdlib directory [stdlibDir].  The first failure, as the error line to
+-- print.
+prepareTarget : List Engine -> String -> String -> <IO> Result String Unit
+prepareTarget engines stdlibDir target = match enginesReady engines
   Err m => Err (engineNotReady target m)
-  Ok _ => match carryProjectProfile None target
+  Ok _ => match carryProjectProfile None stdlibDir target
     Err m => Err ("error: " ++ m)
     Ok _ => Ok ()
 
@@ -3100,7 +3101,7 @@ runTestGradedReportParts : List Engine ->
   Bool ->
   <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
 runTestGradedReportParts engines runtimeSrc coreSrc target tsrc userDecls stdlibDir cases filterOpt includeTestDecls =
-  match prepareTarget engines target
+  match prepareTarget engines stdlibDir target
     Err line => (Some (TestSetupError line), [], [], [], False)
     Ok _ =>
       gradedReportUnderProfile
