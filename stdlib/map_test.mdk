@@ -194,14 +194,21 @@ prop "unions of three maps is union nested to the right" (xs : List (Int, Int)) 
 prop "unions of three maps is well formed" (xs : List (Int, Int)) (ys : List (Int, Int)) (zs : List (Int, Int)) =
   M.wellFormed (M.unions [M.fromList xs, M.fromList ys, M.fromList zs])
 
--- The list `[f 0, ..., f (n - 1)]`, built in chunks of 250 so no call goes
--- deeper than one chunk and the chunk loop.
+-- The same chunked builder as `tabulate` in `heap_test.mdk`, with its own chunk
+-- size. One shared copy would need a new stdlib export: no module both test
+-- files import can hold it without one.
+chunk : Int
+chunk = 250
+
+-- The list `[f 0, ..., f (n - 1)]`, built in chunks so no call goes deeper
+-- than one chunk and the chunk loop.
 tabulate : Int -> (Int -> a) -> List a
-tabulate n f = chunksFrom ((n - 1) / 250 * 250) []
+tabulate n f = chunksFrom ((n - 1) / chunk * chunk) []
   where
     chunksFrom lo acc
       | lo < 0 = acc
-      | otherwise = chunksFrom (lo - 250) (fillDown lo (min n (lo + 250)) acc)
+      | otherwise =
+        chunksFrom (lo - chunk) (fillDown lo (min n (lo + chunk)) acc)
     fillDown lo hi acc =
       if hi <= lo then acc else fillDown lo (hi - 1) (f (hi - 1) :: acc)
 
@@ -229,10 +236,15 @@ test "unions keeps the earliest value across 2048 maps" = overlapAt 2048
 
 -- # One hundred thousand maps
 
+big : Int
+big = 100000
+
 test "unions of 100000 singletons" =
-  let u = M.unions (tabulate 100000 (i => M.singleton i i))
-  expectEqual (100000, Some 0, Some 99999) (M.size u, M.get 0 u, M.get 99999 u)
+  let u = M.unions (tabulate big (i => M.singleton i i))
+  expectEqual
+    (big, Some 0, Some (big - 1))
+    (M.size u, M.get 0 u, M.get (big - 1) u)
 
 test "unions of 100000 maps on 1000 keys keeps the earliest" =
-  let w = M.unions (tabulate 100000 (i => M.singleton (i % 1000) i))
+  let w = M.unions (tabulate big (i => M.singleton (i % 1000) i))
   expectEqual (1000, Some 7, Some 999) (M.size w, M.get 7 w, M.get 999 w)

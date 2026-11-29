@@ -230,8 +230,8 @@ filter _p _
 The elements that satisfy the predicate. The predicate is called once per
 element, in ascending order.
 
-`Set` has no `Filterable` instance: `Filterable` requires `Mappable`, and a
-set cannot be mapped without `Ord` on the result.
+`Set` has no `Filterable` instance, so the prelude `filter` does not take a
+set.
 
 This `filter` shadows the prelude's `filter` under `import set.*` and
 `import set.{filter}`.

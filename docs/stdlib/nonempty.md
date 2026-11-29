@@ -104,8 +104,8 @@ reduce : (a -> a -> <e> a) -> NonEmpty a -> <e> a
 reduce f _
 ```
 
-Combines the elements from the left, starting from the first:
-`reduce f (NonEmpty x1 [x2, x3])` is `f (f x1 x2) x3`.
+A left fold seeded with the first element, so `reduce f (NonEmpty x1 [x2, x3])`
+is `f (f x1 x2) x3`.
 
 ```medaka
 > reduce (a b => a - b) (NonEmpty 10 [1, 2])
