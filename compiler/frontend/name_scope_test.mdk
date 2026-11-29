@@ -33,6 +33,7 @@ import frontend.name_scope.{
   preludeNamesOf,
   qualifiedBinding,
   scopeCollisions,
+  spellingNs,
 }
 import frontend.parser.{parseLocated}
 import frontend.visibility.{
@@ -855,8 +856,8 @@ main = 0
 -- Expected answers are the namespace ladder: `importRung` states the import
 -- rungs and the label rule (every unaliased import is one rung, every import
 -- of a module installs its labels); the module's own declaration answering over
--- every import without a collision, and the prelude being no rung, are the
--- scope's own.
+-- every import without a collision, and the prelude being a rung of the
+-- constructor namespace alone, are the scope's own.
 
 -- One spelling of each of the four namespaces, declared differently by `a`
 -- and by `b`; `resolve_test.mdk`'s `spaceModules` declares the same two.
@@ -1156,12 +1157,65 @@ main = 0
     ("no collision", expectEqual [] (collisionRows scope)),
   ]
 
-test "the prelude is no rung of the four namespaces" =
+-- A prelude declaring a type and its constructors and an interface, for the
+-- prelude-rung cells.
+ctorPrelude : ModuleExports
+ctorPrelude =
+  coreExports
+    (declsOf
+      """
+public export data Opt a = Has a | Nix
+export interface Foldable t where
+  len : t -> Int
+""")
+
+-- The scope of [src] against `ctorPrelude`, beside the modules [mods].
+ctorPreludeScope : List (String, String) -> String -> NameScope
+ctorPreludeScope mods src =
+  let prog = declsOf src
+  nameScopeOf mainKey prog (surfacesOf (knownOf mods) prog) ctorPrelude
+
+test "the prelude is a rung of the constructor namespace only, below every own declaration and import" =
   let foldable = """
 export interface Foldable t where
   len : t -> Int
 """
+  let alone = ctorPreludeScope [] "main = 0\n"
   expectEach [
+    (
+      "a prelude constructor alone",
+      expectEqual
+        [Some (Bound RungPrelude (declId NsCtor "core" "Has")), None, None]
+        [
+          namespaceBinding alone NsCtor "Has",
+          namespaceBinding alone NsType "Opt",
+          namespaceBinding alone NsIface "Foldable",
+        ],
+    ),
+    (
+      "the prelude answers no dotted constructor",
+      expectEqual None (namespaceBinding alone NsCtor "C.Has"),
+    ),
+    (
+      "an own constructor answers over it",
+      expectEqual
+        (Some (Bound RungOwn (declId NsCtor mainKey "Has")))
+        (namespaceBinding
+          (ctorPreludeScope [] "data Mine = Has Int\nmain = 0\n")
+          NsCtor
+          "Has"),
+    ),
+    (
+      "an imported constructor answers over it",
+      expectEqual
+        (Some (Bound RungImport (declId NsCtor "m" "Has")))
+        (namespaceBinding
+          (ctorPreludeScope
+            [("m", "public export data Theirs = Has Int\n")]
+            "import m.*\nmain = 0\n")
+          NsCtor
+          "Has"),
+    ),
     (
       "a prelude interface alone",
       expectEqual
@@ -1182,6 +1236,26 @@ main = 0
           "Foldable"),
     ),
   ]
+
+test "an alias binds a constructor under its dotted spelling and binds no bare one" =
+  let scope = scopeOf [("a", spacesA)] "import a as L\nmain = 0\n"
+  expectEach [
+    (
+      "the written spelling",
+      expectEqual
+        (Some (Bound RungQualified (declId NsCtor "a" "Node")))
+        (namespaceBinding scope NsCtor "L.Node"),
+    ),
+    (
+      "the shortened spelling",
+      expectEqual None (namespaceBinding scope NsCtor "Node"),
+    ),
+  ]
+
+test "a spelling names a constructor when the name after its last dot begins upper-case" =
+  expectEqual
+    [NsCtor, NsCtor, NsValue, NsValue, NsValue, NsValue]
+    (map spellingNs ["Some", "L.Node", "f", "L.f", "$core.display", ""])
 
 test "a bare import binds no constructor, type or interface and installs its labels" =
   let scope =

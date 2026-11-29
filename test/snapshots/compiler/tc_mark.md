@@ -1,5 +1,5 @@
 # META
-source_lines=1166
+source_lines=1169
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -118,7 +118,9 @@ import frontend.name_scope.{
   NameBinding(..),
   NameScope,
   bareBinding,
+  namespaceBinding,
   occurrenceBinding,
+  spellingNs,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -729,12 +731,13 @@ aliasKeyFrom scopes mid k = match omLookup mid scopes
   Some scope => aliasKeyOf (occurrenceBinding scope k)
   None => AliasKeyUnknown
 
--- The declaration module [mid]'s scope binds [n], bare or dotted, to: none when
--- the scope binds nothing there or two declarations (a reported resolve error).
+-- The declaration module [mid]'s scope binds [n], bare or dotted, to, in the
+-- namespace its spelling names (`spellingNs`): none when the scope binds nothing
+-- there or two declarations (a reported resolve error).
 referenceFrom : OrdMap NameScope -> String -> String -> Option NameRef
 referenceFrom scopes mid n = do
   scope <- omLookup mid scopes
-  referenceOf (occurrenceBinding scope n)
+  referenceOf (namespaceBinding scope (spellingNs n) n)
 
 referenceOf : Option NameBinding -> Option NameRef
 referenceOf (Some (Bound _ i)) = Some (Global i)
@@ -1184,7 +1187,7 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("types" "chain_key") ((mem "constrainedSigName" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "occurrenceBinding" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "spellingNs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
@@ -1348,7 +1351,7 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "aliasKeyFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
 (DFunDef false "aliasKeyFrom" ((PVar "scopes") (PVar "mid") (PVar "k")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "aliasKeyOf") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "k")))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
 (DTypeSig false "referenceFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))
-(DFunDef false "referenceFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes"))) (ELam ((PVar "scope")) (EApp (EVar "referenceOf") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "n"))))))
+(DFunDef false "referenceFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes"))) (ELam ((PVar "scope")) (EApp (EVar "referenceOf") (EApp (EApp (EApp (EVar "namespaceBinding") (EVar "scope")) (EApp (EVar "spellingNs") (EVar "n"))) (EVar "n"))))))
 (DTypeSig false "referenceOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyApp (TyCon "Option") (TyCon "NameRef"))))
 (DFunDef false "referenceOf" ((PCon "Some" (PCon "Bound" PWild (PVar "i")))) (EApp (EVar "Some") (EApp (EVar "Global") (EVar "i"))))
 (DFunDef false "referenceOf" (PWild) (EVar "None"))
@@ -1426,7 +1429,7 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("types" "chain_key") ((mem "constrainedSigName" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "occurrenceBinding" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "spellingNs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
@@ -1590,7 +1593,7 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "aliasKeyFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
 (DFunDef false "aliasKeyFrom" ((PVar "scopes") (PVar "mid") (PVar "k")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "aliasKeyOf") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "k")))) (arm (PCon "None") () (EVar "AliasKeyUnknown"))))
 (DTypeSig false "referenceFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))
-(DFunDef false "referenceFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes"))) (ELam ((PVar "scope")) (EApp (EVar "referenceOf") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "n"))))))
+(DFunDef false "referenceFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes"))) (ELam ((PVar "scope")) (EApp (EVar "referenceOf") (EApp (EApp (EApp (EVar "namespaceBinding") (EVar "scope")) (EApp (EVar "spellingNs") (EVar "n"))) (EVar "n"))))))
 (DTypeSig false "referenceOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyApp (TyCon "Option") (TyCon "NameRef"))))
 (DFunDef false "referenceOf" ((PCon "Some" (PCon "Bound" PWild (PVar "i")))) (EApp (EVar "Some") (EApp (EVar "Global") (EVar "i"))))
 (DFunDef false "referenceOf" (PWild) (EVar "None"))

@@ -66,7 +66,7 @@ inputsOfParsed : (String -> List Decl) ->
   InitInputs
 inputsOfParsed parser mods imported =
   let parsed = map (m => (fst m, desugar (parser (snd m)))) mods
-  let stamped = snd (stampGraphTyOrigins [] [] parsed)
+  let stamped = snd (stampGraphTyOrigins [] (_ _ => None) [] parsed)
   let g = (fresh ()).mcGraph
   g.declEnvsRef :=
     buildDeclEnvs

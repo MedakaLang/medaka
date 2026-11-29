@@ -114,7 +114,9 @@ import frontend.name_scope.{
   NameBinding(..),
   NameScope,
   bareBinding,
+  namespaceBinding,
   occurrenceBinding,
+  spellingNs,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -725,12 +727,13 @@ aliasKeyFrom scopes mid k = match omLookup mid scopes
   Some scope => aliasKeyOf (occurrenceBinding scope k)
   None => AliasKeyUnknown
 
--- The declaration module [mid]'s scope binds [n], bare or dotted, to: none when
--- the scope binds nothing there or two declarations (a reported resolve error).
+-- The declaration module [mid]'s scope binds [n], bare or dotted, to, in the
+-- namespace its spelling names (`spellingNs`): none when the scope binds nothing
+-- there or two declarations (a reported resolve error).
 referenceFrom : OrdMap NameScope -> String -> String -> Option NameRef
 referenceFrom scopes mid n = do
   scope <- omLookup mid scopes
-  referenceOf (occurrenceBinding scope n)
+  referenceOf (namespaceBinding scope (spellingNs n) n)
 
 referenceOf : Option NameBinding -> Option NameRef
 referenceOf (Some (Bound _ i)) = Some (Global i)

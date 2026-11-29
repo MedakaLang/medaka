@@ -68,6 +68,7 @@ import frontend.resolve.{
   openWalk,
   sugQueryOf,
   stampDeclWith,
+  stampGraphTyOrigins,
   stampTopScope,
 }
 import frontend.ast.{
@@ -1022,13 +1023,15 @@ test "an imported or prelude name stays a bare EVar" =
 
 -- ── stamped references: what the module's scope answers ──────────────────
 
--- The prelude of the scope cells: a value `optionOr`, and the `display` that a string
--- interpolation is spelled `$core.display` for.
+-- The prelude of the scope cells: a value `optionOr`, the `display` that a string
+-- interpolation is spelled `$core.display` for, and the constructors of `Option`.
 scopeCore : List Decl
 scopeCore =
   desugar
     (parse
       """
+public export data Option a = Some a | None
+
 optionOr : a -> Option a -> a
 optionOr d _ = d
 
@@ -1036,8 +1039,9 @@ display : a -> String
 display _ = ""
 """)
 
--- `lib` and `other` each export `shared`.  `main` imports `lib`'s `explicitV` by
--- name, all of `lib` and all of `other` by wildcard, and `lib` under the alias `L`.
+-- `lib` and `other` each export `shared`.  `main` imports `lib`'s `explicitV` and
+-- `third`'s `Third(..)` by name, all of `lib` and all of `other` by wildcard, and
+-- `lib` under the alias `L`, and declares a constructor of its own.
 scopeGraph : List (String, List Decl)
 scopeGraph = [
   (
@@ -1060,21 +1064,29 @@ shared = 3
   ),
   (
     "other",
-    desugar (parse """
+    desugar
+      (parse
+        """
 export
 shared : Int
 shared = 4
+
+public export data Other = Wild Int
 """),
   ),
+  ("third", desugar (parse "public export data Third = Exp Int\n")),
   (
     "main",
     desugar
       (parse
         ("""
 import lib.{explicitV}
+import third.{Third(..)}
 import lib.*
 import other.*
 import lib as L
+
+data Mine = Own Int
 
 useExplicit = explicitV
 useWild = wildV
@@ -1089,6 +1101,11 @@ interface Shape a where
   area : a -> Int
 
 useMethod = area
+
+useOwnCtor = Own 1
+useExplicitCtor = Exp 2
+useWildCtor = Wild 3
+useUnboundCtor = Nowhere
 """
           ++ "useCore = \"\\{1}\"\n")),
   ),
@@ -1195,8 +1212,68 @@ test "a local binder shadowing an imported name stays Local, and an ambiguous or
     ("ambiguous: still EVar", expectEqual 1 (bareVarsOf "shared" decls)),
     ("unbound: no reference", expectEqual [] (refsOf "nowhere" decls)),
     ("unbound: still EVar", expectEqual 1 (bareVarsOf "nowhere" decls)),
-    ("a constructor: no reference", expectEqual [] (refsOf "None" decls)),
-    ("a constructor: still EVar", expectEqual 1 (bareVarsOf "None" decls)),
+    (
+      "unbound constructor: no reference",
+      expectEqual [] (refsOf "Nowhere" decls),
+    ),
+    (
+      "unbound constructor: still EVar",
+      expectEqual 1 (bareVarsOf "Nowhere" decls),
+    ),
+  ]
+
+-- The identity of constructor [n] declared in module [m], as the scope binds it.
+ctorIdent : String -> String -> List NameRef
+ctorIdent m n = match mkIdent NsCtor (OriginModule m) n
+  Some i => [Global i]
+  None => []
+
+test "an own, explicitly imported, wildcard-imported and prelude constructor holds the identity the module's scope binds" =
+  let decls = stampedOver "main"
+  expectEach [
+    ("own", expectEqual (ctorIdent "main" "Own") (refsOf "Own" decls)),
+    ("explicit", expectEqual (ctorIdent "third" "Exp") (refsOf "Exp" decls)),
+    ("wildcard", expectEqual (ctorIdent "other" "Wild") (refsOf "Wild" decls)),
+    ("prelude", expectEqual (ctorIdent "core" "None") (refsOf "None" decls)),
+  ]
+
+-- `main` reaches `lib`'s constructors only through the alias `L`: nothing binds a bare
+-- `Node`.
+aliasOnlyGraph : List (String, List Decl)
+aliasOnlyGraph = [
+  (
+    "lib",
+    desugar (parse "public export data Tree = Leaf | Node Int\n"),
+  ),
+  ("main", desugar (parse "import lib as L\n\nuseAlias = L.Node 5\n")),
+]
+
+test "an alias-qualified constructor the strip shortens holds the identity its written spelling names" =
+  let answers =
+    scopeAnswersOf
+      (resolvedScopes (resolveGraph (openWalk [] scopeCore) aliasOnlyGraph))
+  let mainOf mods = optionOr [] (lookupAssoc "main" mods)
+  let stamped =
+    mainOf
+      (snd
+        (stampGraphTyOrigins [] answers.saReference scopeCore aliasOnlyGraph))
+  let unanswered =
+    mainOf (snd (stampGraphTyOrigins [] (_ _ => None) scopeCore aliasOnlyGraph))
+  expectEach [
+    (
+      "lib's Node",
+      expectEqual (ctorIdent "lib" "Node") (refsOf "Node" stamped),
+    ),
+    (
+      "no EVar left",
+      expectEqual
+        [0, 0]
+        [bareVarsOf "Node" stamped, bareVarsOf "L.Node" stamped],
+    ),
+    (
+      "no answer: shortened, unstamped",
+      expectEqual 1 (bareVarsOf "Node" unanswered),
+    ),
   ]
 
 test "a test driver whose module has no scope gets no answer and every imported name stays EVar" =

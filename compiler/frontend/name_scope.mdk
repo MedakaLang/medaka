@@ -6,7 +6,8 @@
 -- `A.n` by the export surfaces of every import aliased `A` (L10).  Constructors,
 -- types, interfaces and effect labels have their own ladder (the same document's
 -- scope note): the module's own declaration answers over every import, an
--- explicit import over a wildcard one, and the prelude is no rung; every import
+-- explicit import over a wildcard one, and the prelude is a rung of the
+-- constructor namespace only, below every import; every import
 -- of a module, a bare `import m` included, installs its effect labels, at the
 -- explicit rung only when it names the label; and every unaliased import binds
 -- a constructor at one rung.  `importRung` states the rung each import form
@@ -67,6 +68,7 @@ import support.ordmap.{
   omLookup,
   restrictedPairs,
 }
+import string.{drop, nextChar, startCursor}
 import support.util.{
   contains,
   dedup,
@@ -134,7 +136,7 @@ public export data NameCollision = NameCollision {
 }
 
 -- `scBound` holds rungs 2 to 4; `scPrelude` holds the prelude bindings prepared
--- for this scope. `scImporters` holds, for a name an import answers, the importing
+-- for this scope and `scPreludeCtors` the prelude's constructors. `scImporters` holds, for a name an import answers, the importing
 -- module of each declaration that rung binds it to, in import order.
 -- `scAliases` holds, for each module alias, the surface of every import under
 -- it, in import order; a dotted spelling is answered from it when asked, so a
@@ -147,6 +149,7 @@ export data NameScope = NameScope {
   scImporters : OrdMap (List String),
   scCollisions : List NameCollision,
   scPrelude : OrdMap NameBinding,
+  scPreludeCtors : OrdMap NameBinding,
   scAliases : OrdMap (List AliasSurface),
   scSpaces : Ref (Option (List (Ns, OrdMap SpaceRow))),
   scSpacesOf : Unit -> List (Ns, OrdMap SpaceRow),
@@ -177,13 +180,19 @@ data Brought = Brought { brTarget : Ident, brModule : String }
 data RungRow = RungRow { rrName : String, rrBrought : List Brought }
 
 -- The part of a scope that depends on the prelude's surface alone: its
--- bare-name bindings.  A caller scoping several modules against one prelude
--- builds it once.
-export data PreludeNames = PreludeNames { pnBindings : OrdMap NameBinding }
+-- bare-name bindings, values and constructors apart.  A caller scoping several
+-- modules against one prelude builds it once.
+export data PreludeNames = PreludeNames {
+  pnBindings : OrdMap NameBinding,
+  pnCtors : OrdMap NameBinding,
+}
 
 export
 preludeNamesOf : ModuleExports -> PreludeNames
-preludeNamesOf prelude = PreludeNames { pnBindings = preludeBindings prelude }
+preludeNamesOf prelude = PreludeNames {
+  pnBindings = preludeBindings prelude,
+  pnCtors = preludeCtorBindings prelude,
+}
 
 -- The scope of the module keyed [key] from its declarations, its import
 -- declarations with the surfaces they name, and the prelude's surface.  [key]
@@ -227,6 +236,7 @@ nameScopeWith key prelude prog surfaces =
         ++ importClashes bound binds
         ++ spaceClashes prog surfaces,
     scPrelude = prelude.pnBindings,
+    scPreludeCtors = prelude.pnCtors,
     scAliases = fold insertAlias omEmpty surfaces,
     scSpaces = Ref None,
     scSpacesOf = _ => spaceTables key prog surfaces,
@@ -265,14 +275,32 @@ occurrenceBinding scope spelling = match bareBinding scope spelling
 
 -- The binding of [spelling], bare or dotted, in [ns]: a value or a method by
 -- the value ladder (`occurrenceBinding`), a constructor, type, interface or
--- effect label by its namespace's ladder (`importRung`).  The prelude binds
--- none of those four here, and no field is scoped.
+-- effect label by its namespace's ladder (`importRung`).  The prelude answers
+-- a bare constructor no own declaration or import binds, and no type,
+-- interface or label; no field is scoped.
 export
 namespaceBinding : NameScope -> Ns -> String -> Option NameBinding
 namespaceBinding scope NsValue spelling = occurrenceBinding scope spelling
 namespaceBinding scope NsMethod spelling = occurrenceBinding scope spelling
+namespaceBinding scope NsCtor spelling = match spaceRow scope NsCtor spelling
+  Some row => Some (rungBinding row.srRung row.srBrought)
+  None => omLookup spelling scope.scPreludeCtors
 namespaceBinding scope ns spelling =
   map (row => rungBinding row.srRung row.srBrought) (spaceRow scope ns spelling)
+
+-- The namespace an expression occurrence's [spelling] names: a constructor
+-- when the name after its last `.` begins with an upper-case letter (`Some`,
+-- `L.Node`), else a value or a method (`f`, `L.f`, `$core.display`).
+export
+spellingNs : String -> Ns
+spellingNs spelling = match stringLastIndexOf "." spelling
+  Some i => initialNs (drop (i + 1) spelling)
+  None => initialNs spelling
+
+initialNs : String -> Ns
+initialNs name = match nextChar (startCursor name)
+  Some (c, _) => if charIsUpper c then NsCtor else NsValue
+  None => NsValue
 
 -- Every collision in the module, each kind in source order: the duplicate
 -- declarations, the explicit imports of an own value or method, then those of
@@ -821,6 +849,21 @@ qualifiedBrought scope q = match splitOnChar '.' q
   _ => []
 
 -- ── rung 5: the prelude ────────────────────────────────────────────────────
+
+-- Each prelude constructor, at the prelude rung, by its first origin.  A
+-- program constructor cannot reuse a prelude constructor's spelling, so in an
+-- accepted program this rung never meets an own or imported constructor.
+preludeCtorBindings : ModuleExports -> OrdMap NameBinding
+preludeCtorBindings prelude =
+  fold
+    (m (n, definer) =>
+      if omHasKey n m then
+        m
+      else match mkIdent NsCtor (OriginModule definer) n
+        Some i => omInsert n (Bound RungPrelude i) m
+        None => m)
+    omEmpty
+    prelude.expCtorOrigins
 
 -- The first origin of a prelude name answers; import ambiguity is handled by
 -- the separate explicit and wildcard rungs.

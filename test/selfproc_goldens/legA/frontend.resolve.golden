@@ -372,12 +372,12 @@ stampDecl : StampEnv -> Decl -> Decl
 stampDeclKinds : Map String TyConOrigin -> Decl -> Decl
 stampDeclOrigin : String -> Decl -> Decl
 stampDeclOrigins : String -> List Decl -> List Decl
-stampDeclTyOrigins : List String -> Map String TyConOrigin -> Decl -> Decl
+stampDeclTyOrigins : List String -> Map String TyConOrigin -> (String -> Option NameRef) -> Decl -> Decl
 stampDeclWith : (String -> Option NameRef) -> Map String NameRef -> Decl -> Decl
 stampEffAtoms : Map String TyConOrigin -> List EffAtomTy -> (List EffAtomTy, Bool)
 stampExpr : StampEnv -> Expr -> Expr
 stampFieldAssign : StampEnv -> FieldAssign -> FieldAssign
-stampGraphTyOrigins : List SiblingPair -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
+stampGraphTyOrigins : List SiblingPair -> (String -> String -> Option NameRef) -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 stampGuardArm : StampEnv -> GuardArm -> GuardArm
 stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
 stampHeadWith : Ty -> TyConOrigin -> (Ty, Bool)
@@ -391,12 +391,13 @@ stampLet : StampEnv -> Loc -> Bool -> Pat -> Expr -> Expr -> Expr
 stampLetBind : StampEnv -> LetBind -> LetBind
 stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
 stampLookup : String -> StampEnv -> Option NameRef
-stampOneModule : List (String, String) -> Map String (List (String, String)) -> String -> List Decl -> List Decl
+stampOneModule : List (String, String) -> Map String (List (String, String)) -> String -> (String -> Option NameRef) -> List Decl -> List Decl
 stampSection : StampEnv -> Section -> Section
 stampStmts : StampEnv -> List DoStmt -> List DoStmt
 stampTopScope : String -> List Decl -> (Map String NameRef, List (String, Int))
 stampTyHead : List String -> Map String TyConOrigin -> Ty -> (Ty, Bool)
 stampTyOrigins : Map String TyConOrigin -> List Decl -> List Decl
+stampTyOriginsWith : (String -> Option NameRef) -> Map String TyConOrigin -> List Decl -> List Decl
 startsUpper : String -> Bool
 stmtLoc : DoStmt -> Option Loc
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
@@ -433,12 +434,13 @@ unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unionStr : List String -> List String -> List String
 unionStrGo : List String -> List String -> List String -> List String
 unmergedDecl : (String -> String) -> (String, String, List String) -> List (String, String)
-unqualAliasDecl : List String -> Map String TyConOrigin -> Decl -> Decl
+unqualAliasDecl : List String -> Map String TyConOrigin -> (String -> Option NameRef) -> Decl -> Decl
 unqualAliasTyName : List String -> String -> String
 unqualArm : AliasCtx -> Arm -> Arm
 unqualClause : AliasCtx -> FunClause -> FunClause
 unqualConstraint : AliasCtx -> Constraint -> Constraint
 unqualCtor : AliasCtx -> String -> String
+unqualCtorOcc : AliasCtx -> String -> Expr
 unqualDecl : AliasCtx -> Decl -> Decl
 unqualExpr : AliasCtx -> Expr -> Expr
 unqualFieldAssign : AliasCtx -> FieldAssign -> FieldAssign

@@ -1,5 +1,5 @@
 # META
-source_lines=6649
+source_lines=6689
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -4896,10 +4896,11 @@ resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 -- `where`, pattern, guard-bind or do-bind binder, `Global` the identity of one of
 -- the module's own top-level value binders; a name neither holds is answered by
 -- the module's scope (`stampDeclWith`'s `reference`: an imported, prelude,
--- `$core.n`, qualified `A.n` or own-method name is `Global` its declaration, the
--- spelling unchanged).  A name no binder holds and the scope binds to none or to
--- two declarations (a reported resolve error), a constructor and a hint stay a
--- plain `EVar`.
+-- `$core.n`, qualified `A.n` or own-method name, and a constructor, is `Global` its
+-- declaration, the spelling unchanged).  An alias-qualified constructor reaches
+-- this walk already stamped by the alias strip (`unqualCtorOcc`).  A name no
+-- binder holds and the scope binds to none or to two declarations (a reported
+-- resolve error), and a hint stay a plain `EVar`.
 --
 -- Typecheck reads the top-level case as the integer id its `schemeObligationsRef`
 -- keys by (name, id): a `Global` occurrence takes the id `schemeDefIdsRef` holds for
@@ -5665,8 +5666,16 @@ bindOneOrigin definers key local = match omLookup key definers
 -- annotations inside bodies.
 export
 stampTyOrigins : OrdMap TyConOrigin -> List Decl -> List Decl
-stampTyOrigins scope decls =
-  map (stampDeclTyOrigins (moduleAliasNames decls) scope) decls
+stampTyOrigins = stampTyOriginsWith (_ => None)
+
+-- `stampTyOrigins` with [reference], the declaration the module's scope binds a
+-- spelling to, which an alias-qualified constructor the strip shortens keeps.
+stampTyOriginsWith : (String -> Option NameRef) ->
+  OrdMap TyConOrigin ->
+  List Decl ->
+  List Decl
+stampTyOriginsWith reference scope decls =
+  map (stampDeclTyOrigins (moduleAliasNames decls) scope reference) decls
 
 -- The module aliases `decls` declares (`import m as A` → `"A"`), which is what
 -- tells an alias-qualified type head (#2412) from an ordinary one.  Derived from
@@ -5693,11 +5702,16 @@ aliasOfUsePath _ = []
 -- `Ty`-position or interface-occurrence callback can reach.  It runs AFTER the
 -- stamping and not before — see its own comment — and it is the identity on a
 -- module that declares no `import … as`, which is almost all of them.
-stampDeclTyOrigins : List String -> OrdMap TyConOrigin -> Decl -> Decl
-stampDeclTyOrigins aliases scope d =
+stampDeclTyOrigins : List String ->
+  OrdMap TyConOrigin ->
+  (String -> Option NameRef) ->
+  Decl ->
+  Decl
+stampDeclTyOrigins aliases scope reference d =
   unqualAliasDecl
     aliases
     scope
+    reference
     (stampDeclKinds
       scope
       (mapOriginsInDecl
@@ -5851,25 +5865,48 @@ stampHeadWith t o = (TyCon { t | tyConOrigin = o }, True)
 -- failure mode `aliasStampHead` guards against on the type side, and the flat
 -- drivers get the same protection for free: `flatTyOriginScope` attributes no
 -- import, so its scope carries no alias row and nothing is stripped there.
-unqualAliasDecl : List String -> OrdMap TyConOrigin -> Decl -> Decl
-unqualAliasDecl [] _ d = d
-unqualAliasDecl aliases scope d = unqualDecl (aliasCtx aliases scope) d
+unqualAliasDecl : List String ->
+  OrdMap TyConOrigin ->
+  (String -> Option NameRef) ->
+  Decl ->
+  Decl
+unqualAliasDecl [] _ _ d = d
+unqualAliasDecl aliases scope reference d =
+  unqualDecl { aliasCtx aliases scope | acReference = reference } d
 
--- The aliases this module declares plus the scope that says what each aliased
--- module exports — threaded as one value so the walk below carries one parameter
--- instead of two.
+-- The aliases this module declares, the scope that says what each aliased
+-- module exports and the declaration the module's scope binds a spelling to,
+-- threaded as one value so the walk below carries one parameter instead of three.
+-- A context with no reference answers none.
 data AliasCtx = AliasCtx {
   acAliases : List String,
   acScope : OrdMap TyConOrigin,
+  acReference : String -> Option NameRef,
 }
 
 aliasCtx : List String -> OrdMap TyConOrigin -> AliasCtx
-aliasCtx aliases scope = AliasCtx { acAliases = aliases, acScope = scope }
+aliasCtx aliases scope = AliasCtx {
+  acAliases = aliases,
+  acScope = scope,
+  acReference = _ => None,
+}
 
 -- A constructor-only position: `EVar`/`PCon`.  A qualified VALUE (`A.f`) has a
 -- lowercase base and is in no `ctor:` row, so it passes through untouched.
 unqualCtor : AliasCtx -> String -> String
 unqualCtor ctx n = unqualIfExported ctx n (omHasKey (ctorKey n) ctx.acScope)
+
+-- A constructor occurrence the strip shortens, `A.C` to `C`, is stamped with the
+-- declaration the scope binds the WRITTEN spelling to: the shortened spelling is
+-- bound by no import of the alias alone, and may name another declaration.
+unqualCtorOcc : AliasCtx -> String -> Expr
+unqualCtorOcc ctx n =
+  let base = unqualCtor ctx n
+  if base == n then
+    EVar n
+  else match ctx.acReference n
+    Some r => ERef base r
+    None => EVar base
 
 -- A record/map/set head names a TYPE **or one of its CONSTRUCTORS** — the same
 -- two sets `recPatHead` and `recCreateHead` consult, and for the same reason.
@@ -5969,7 +6006,7 @@ unqualExpr _ (EMethodAt name ev) = EMethodAt name ev
 unqualExpr _ (EDictAt name r) = EDictAt name r
 unqualExpr ctx (EVarAt n a) = EVarAt (unqualCtor ctx n) a
 unqualExpr ctx (ERef n r) = ERef (unqualCtor ctx n) r
-unqualExpr ctx (EVar n) = EVar (unqualCtor ctx n)
+unqualExpr ctx (EVar n) = unqualCtorOcc ctx n
 unqualExpr ctx (EApp f x) = EApp (unqualExpr ctx f) (unqualExpr ctx x)
 unqualExpr ctx (ELam pats body) =
   ELam (map (unqualPat ctx) pats) (unqualExpr ctx body)
@@ -6467,16 +6504,17 @@ interfaceNamesOf (_ :: rest) = interfaceNamesOf rest
 -- `ModuleExports`.  Returns the stamped prelude and the stamped modules.
 export
 stampGraphTyOrigins : List SiblingPair ->
+  (String -> String -> Option NameRef) ->
   List Decl ->
   List (String, List Decl) ->
   (List Decl, List (String, List Decl))
-stampGraphTyOrigins sibling coreDecls modules =
+stampGraphTyOrigins sibling reference coreDecls modules =
   stageBump "typecheck.drive"
   let coreTypes =
     map (typeDeclaredIn "core") (dataRecordNames coreDecls)
       ++ map (ifaceDeclaredIn "core") (interfaceNamesOf coreDecls)
       ++ map (effectDeclaredIn "core") (effectNames coreDecls)
-  let coreS = stampOneModule coreTypes omEmpty "core" coreDecls
+  let coreS = stampOneModule coreTypes omEmpty "core" (_ => None) coreDecls
   -- A test sibling's occurrences are stamped against its subject's full view
   -- (`importerSubject`); every module's exports for the modules after it are
   -- its exported view.
@@ -6488,7 +6526,7 @@ stampGraphTyOrigins sibling coreDecls modules =
         None => known
         Some (subject, sprog) =>
           omInsert subject (originsUnder FullView known subject sprog) known
-      (mid, stampOneModule coreTypes seen mid prog)
+      (mid, stampOneModule coreTypes seen mid (reference mid) prog)
         :: go (omInsert mid (typeOriginExports known mid prog) known) rest
   (coreS, go omEmpty modules)
 
@@ -6501,10 +6539,12 @@ stampGraphTyOrigins sibling coreDecls modules =
 stampOneModule : List (String, String) ->
   OrdMap (List (String, String)) ->
   String ->
+  (String -> Option NameRef) ->
   List Decl ->
   List Decl
-stampOneModule coreTypes known mid prog =
-  stampTyOrigins
+stampOneModule coreTypes known mid reference prog =
+  stampTyOriginsWith
+    reference
     (tyOriginScope coreTypes known mid prog)
     (stampDeclOrigins mid prog)
 
@@ -7974,14 +8014,16 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "bindOneOrigin" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "bindOneOrigin" ((PVar "definers") (PVar "key") (PVar "local")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "definers")) (arm (PCon "Some" (PVar "definer")) () (EListLit (ETuple (EVar "local") (EVar "definer")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "stampTyOrigins" (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "stampTyOrigins" ((PVar "scope") (PVar "decls")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "stampDeclTyOrigins") (EApp (EVar "moduleAliasNames") (EVar "decls"))) (EVar "scope"))) (EVar "decls")))
+(DFunDef false "stampTyOrigins" () (EApp (EVar "stampTyOriginsWith") (ELam (PWild) (EVar "None"))))
+(DTypeSig false "stampTyOriginsWith" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "stampTyOriginsWith" ((PVar "reference") (PVar "scope") (PVar "decls")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "stampDeclTyOrigins") (EApp (EVar "moduleAliasNames") (EVar "decls"))) (EVar "scope")) (EVar "reference"))) (EVar "decls")))
 (DTypeSig false "moduleAliasNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "moduleAliasNames" ((PVar "decls")) (EApp (EApp (EVar "flatMap") (EVar "aliasOfUsePath")) (EApp (EVar "usePathsOf") (EVar "decls"))))
 (DTypeSig false "aliasOfUsePath" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "aliasOfUsePath" ((PCon "UseAlias" PWild (PVar "a"))) (EListLit (EVar "a")))
 (DFunDef false "aliasOfUsePath" (PWild) (EListLit))
-(DTypeSig false "stampDeclTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyCon "Decl") (TyCon "Decl")))))
-(DFunDef false "stampDeclTyOrigins" ((PVar "aliases") (PVar "scope") (PVar "d")) (EApp (EApp (EApp (EVar "unqualAliasDecl") (EVar "aliases")) (EVar "scope")) (EApp (EApp (EVar "stampDeclKinds") (EVar "scope")) (EApp (EApp (EApp (EVar "mapOriginsInDecl") (EApp (EApp (EVar "stampTyHead") (EVar "aliases")) (EVar "scope"))) (EApp (EVar "fillIfaceOccOrigin") (EVar "scope"))) (EVar "d")))))
+(DTypeSig false "stampDeclTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))))
+(DFunDef false "stampDeclTyOrigins" ((PVar "aliases") (PVar "scope") (PVar "reference") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "unqualAliasDecl") (EVar "aliases")) (EVar "scope")) (EVar "reference")) (EApp (EApp (EVar "stampDeclKinds") (EVar "scope")) (EApp (EApp (EApp (EVar "mapOriginsInDecl") (EApp (EApp (EVar "stampTyHead") (EVar "aliases")) (EVar "scope"))) (EApp (EVar "fillIfaceOccOrigin") (EVar "scope"))) (EVar "d")))))
 (DTypeSig false "stampDeclKinds" (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "stampDeclKinds" ((PVar "scope") (PAs "d" (PRec "DData" ((rf "dataParamKinds" None) (rf "dataCtorBinders" None)) false))) (EVariantUpdate "DData" (EVar "d") ((fa "dataParamKinds" (EApp (EApp (EVar "map") (EApp (EVar "stampKindOpt") (EVar "scope"))) (EVar "dataParamKinds"))) (fa "dataCtorBinders" (EApp (EApp (EVar "map") (EApp (EVar "stampBinders") (EVar "scope"))) (EVar "dataCtorBinders"))))))
 (DFunDef false "stampDeclKinds" ((PVar "scope") (PAs "d" (PRec "DNewtype" ((rf "newtypeParamKinds" None) (rf "newtypeCtorBinders" None)) false))) (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeParamKinds" (EApp (EApp (EVar "map") (EApp (EVar "stampKindOpt") (EVar "scope"))) (EVar "newtypeParamKinds"))) (fa "newtypeCtorBinders" (EApp (EApp (EVar "stampBinders") (EVar "scope")) (EVar "newtypeCtorBinders"))))))
@@ -8019,14 +8061,16 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "stampHeadWith" (TyFun (TyCon "Ty") (TyFun (TyCon "TyConOrigin") (TyTuple (TyCon "Ty") (TyCon "Bool")))))
 (DFunDef false "stampHeadWith" ((PVar "t") (PCon "OriginUnresolved")) (ETuple (EVar "t") (EVar "False")))
 (DFunDef false "stampHeadWith" ((PVar "t") (PVar "o")) (ETuple (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConOrigin" (EVar "o")))) (EVar "True")))
-(DTypeSig false "unqualAliasDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyCon "Decl") (TyCon "Decl")))))
-(DFunDef false "unqualAliasDecl" ((PList) PWild (PVar "d")) (EVar "d"))
-(DFunDef false "unqualAliasDecl" ((PVar "aliases") (PVar "scope") (PVar "d")) (EApp (EApp (EVar "unqualDecl") (EApp (EApp (EVar "aliasCtx") (EVar "aliases")) (EVar "scope"))) (EVar "d")))
-(DData Private "AliasCtx" () ((variant "AliasCtx" (ConNamed (field "acAliases" (TyApp (TyCon "List") (TyCon "String"))) (field "acScope" (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")))))) ())
+(DTypeSig false "unqualAliasDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))))
+(DFunDef false "unqualAliasDecl" ((PList) PWild PWild (PVar "d")) (EVar "d"))
+(DFunDef false "unqualAliasDecl" ((PVar "aliases") (PVar "scope") (PVar "reference") (PVar "d")) (EApp (EApp (EVar "unqualDecl") (ERecordUpdate (EApp (EApp (EVar "aliasCtx") (EVar "aliases")) (EVar "scope")) ((fa "acReference" (EVar "reference"))))) (EVar "d")))
+(DData Private "AliasCtx" () ((variant "AliasCtx" (ConNamed (field "acAliases" (TyApp (TyCon "List") (TyCon "String"))) (field "acScope" (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))) (field "acReference" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))) ())
 (DTypeSig false "aliasCtx" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyCon "AliasCtx"))))
-(DFunDef false "aliasCtx" ((PVar "aliases") (PVar "scope")) (ERecordCreate "AliasCtx" ((fa "acAliases" (EVar "aliases")) (fa "acScope" (EVar "scope")))))
+(DFunDef false "aliasCtx" ((PVar "aliases") (PVar "scope")) (ERecordCreate "AliasCtx" ((fa "acAliases" (EVar "aliases")) (fa "acScope" (EVar "scope")) (fa "acReference" (ELam (PWild) (EVar "None"))))))
 (DTypeSig false "unqualCtor" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unqualCtor" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope"))))
+(DTypeSig false "unqualCtorOcc" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "Expr"))))
+(DFunDef false "unqualCtorOcc" ((PVar "ctx") (PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "base") (EVar "n")) (EApp (EVar "EVar") (EVar "n")) (EMatch (EApp (EFieldAccess (EVar "ctx") "acReference") (EVar "n")) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "ERef") (EVar "base")) (EVar "r"))) (arm (PCon "None") () (EApp (EVar "EVar") (EVar "base"))))))))
 (DTypeSig false "unqualHead" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unqualHead" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "ctx") "acScope")))))
 (DTypeSig false "unqualIfaceName" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
@@ -8079,7 +8123,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r"))) (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (EVar "a")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERef" (PVar "n") (PVar "r"))) (EApp (EApp (EVar "ERef") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (EVar "r")))
-(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVar" (PVar "n"))) (EApp (EVar "EVar") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))))
+(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "unqualCtorOcc") (EVar "ctx")) (EVar "n")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "f"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "x"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EApp (EApp (EVar "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "pats"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "body"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ELet" (PVar "m") (PVar "r") (PVar "p") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e1"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e2"))))
@@ -8196,10 +8240,10 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "interfaceNamesOf" ((PCons (PRec "DInterface" ((rf "name" (PVar "n")) (rf "ifaceOrigin" PWild)) false) (PVar "rest"))) (EBinOp "::" (EVar "n") (EApp (EVar "interfaceNamesOf") (EVar "rest"))))
 (DFunDef false "interfaceNamesOf" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "interfaceNamesOf") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "interfaceNamesOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "interfaceNamesOf") (EVar "rest")))
-(DTypeSig true "stampGraphTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "stampGraphTyOrigins" ((PVar "sibling") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false false (PVar "coreTypes") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EVar "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))) (EApp (EApp (EVar "map") (EApp (EVar "effectDeclaredIn") (ELit (LString "core")))) (EApp (EVar "effectNames") (EVar "coreDecls"))))) (DoLet false false (PVar "coreS") (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "omEmpty")) (ELit (LString "core"))) (EVar "coreDecls"))) (DoLet false false (PVar "subjectOf") (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "modules"))) (DoLet false true (PVar "go") (ELam ((PVar "known")) (ELam ((PVar "ms")) (EMatch (EVar "ms") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest")) () (EBlock (DoLet false false (PVar "seen") (EMatch (EApp (EVar "subjectOf") (EVar "mid")) (arm (PCon "None") () (EVar "known")) (arm (PCon "Some" (PTuple (PVar "subject") (PVar "sprog"))) () (EApp (EApp (EApp (EVar "omInsert") (EVar "subject")) (EApp (EApp (EApp (EApp (EVar "originsUnder") (EVar "FullView")) (EVar "known")) (EVar "subject")) (EVar "sprog"))) (EVar "known"))))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "seen")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EVar "typeOriginExports") (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest")))))))))) (DoExpr (ETuple (EVar "coreS") (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "modules"))))))
-(DTypeSig false "stampOneModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "stampOneModule" ((PVar "coreTypes") (PVar "known") (PVar "mid") (PVar "prog")) (EApp (EApp (EVar "stampTyOrigins") (EApp (EApp (EApp (EApp (EVar "tyOriginScope") (EVar "coreTypes")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
+(DTypeSig true "stampGraphTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DFunDef false "stampGraphTyOrigins" ((PVar "sibling") (PVar "reference") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false false (PVar "coreTypes") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EVar "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))) (EApp (EApp (EVar "map") (EApp (EVar "effectDeclaredIn") (ELit (LString "core")))) (EApp (EVar "effectNames") (EVar "coreDecls"))))) (DoLet false false (PVar "coreS") (EApp (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "omEmpty")) (ELit (LString "core"))) (ELam (PWild) (EVar "None"))) (EVar "coreDecls"))) (DoLet false false (PVar "subjectOf") (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "modules"))) (DoLet false true (PVar "go") (ELam ((PVar "known")) (ELam ((PVar "ms")) (EMatch (EVar "ms") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest")) () (EBlock (DoLet false false (PVar "seen") (EMatch (EApp (EVar "subjectOf") (EVar "mid")) (arm (PCon "None") () (EVar "known")) (arm (PCon "Some" (PTuple (PVar "subject") (PVar "sprog"))) () (EApp (EApp (EApp (EVar "omInsert") (EVar "subject")) (EApp (EApp (EApp (EApp (EVar "originsUnder") (EVar "FullView")) (EVar "known")) (EVar "subject")) (EVar "sprog"))) (EVar "known"))))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "seen")) (EVar "mid")) (EApp (EVar "reference") (EVar "mid"))) (EVar "prog"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EVar "typeOriginExports") (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest")))))))))) (DoExpr (ETuple (EVar "coreS") (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "modules"))))))
+(DTypeSig false "stampOneModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "stampOneModule" ((PVar "coreTypes") (PVar "known") (PVar "mid") (PVar "reference") (PVar "prog")) (EApp (EApp (EApp (EVar "stampTyOriginsWith") (EVar "reference")) (EApp (EApp (EApp (EApp (EVar "tyOriginScope") (EVar "coreTypes")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
 (DTypeSig false "flatTyOriginScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))))
 (DFunDef false "flatTyOriginScope" ((PVar "coreDecls")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "importedTyOrigin")) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EVar "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))))) (EApp (EApp (EVar "omFromPairs") (EVar "builtinTyOrigins")) (EVar "omEmpty"))))
 (DTypeSig true "externTyOriginScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))))
@@ -9541,14 +9585,16 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "bindOneOrigin" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "bindOneOrigin" ((PVar "definers") (PVar "key") (PVar "local")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "definers")) (arm (PCon "Some" (PVar "definer")) () (EListLit (ETuple (EVar "local") (EVar "definer")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "stampTyOrigins" (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "stampTyOrigins" ((PVar "scope") (PVar "decls")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "stampDeclTyOrigins") (EApp (EVar "moduleAliasNames") (EVar "decls"))) (EVar "scope"))) (EVar "decls")))
+(DFunDef false "stampTyOrigins" () (EApp (EVar "stampTyOriginsWith") (ELam (PWild) (EVar "None"))))
+(DTypeSig false "stampTyOriginsWith" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "stampTyOriginsWith" ((PVar "reference") (PVar "scope") (PVar "decls")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "stampDeclTyOrigins") (EApp (EVar "moduleAliasNames") (EVar "decls"))) (EVar "scope")) (EVar "reference"))) (EVar "decls")))
 (DTypeSig false "moduleAliasNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "moduleAliasNames" ((PVar "decls")) (EApp (EApp (EDictApp "flatMap") (EVar "aliasOfUsePath")) (EApp (EVar "usePathsOf") (EVar "decls"))))
 (DTypeSig false "aliasOfUsePath" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "aliasOfUsePath" ((PCon "UseAlias" PWild (PVar "a"))) (EListLit (EVar "a")))
 (DFunDef false "aliasOfUsePath" (PWild) (EListLit))
-(DTypeSig false "stampDeclTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyCon "Decl") (TyCon "Decl")))))
-(DFunDef false "stampDeclTyOrigins" ((PVar "aliases") (PVar "scope") (PVar "d")) (EApp (EApp (EApp (EVar "unqualAliasDecl") (EVar "aliases")) (EVar "scope")) (EApp (EApp (EVar "stampDeclKinds") (EVar "scope")) (EApp (EApp (EApp (EVar "mapOriginsInDecl") (EApp (EApp (EVar "stampTyHead") (EVar "aliases")) (EVar "scope"))) (EApp (EVar "fillIfaceOccOrigin") (EVar "scope"))) (EVar "d")))))
+(DTypeSig false "stampDeclTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))))
+(DFunDef false "stampDeclTyOrigins" ((PVar "aliases") (PVar "scope") (PVar "reference") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "unqualAliasDecl") (EVar "aliases")) (EVar "scope")) (EVar "reference")) (EApp (EApp (EVar "stampDeclKinds") (EVar "scope")) (EApp (EApp (EApp (EVar "mapOriginsInDecl") (EApp (EApp (EVar "stampTyHead") (EVar "aliases")) (EVar "scope"))) (EApp (EVar "fillIfaceOccOrigin") (EVar "scope"))) (EVar "d")))))
 (DTypeSig false "stampDeclKinds" (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "stampDeclKinds" ((PVar "scope") (PAs "d" (PRec "DData" ((rf "dataParamKinds" None) (rf "dataCtorBinders" None)) false))) (EVariantUpdate "DData" (EVar "d") ((fa "dataParamKinds" (EApp (EApp (EMethodRef "map") (EApp (EVar "stampKindOpt") (EVar "scope"))) (EVar "dataParamKinds"))) (fa "dataCtorBinders" (EApp (EApp (EMethodRef "map") (EApp (EVar "stampBinders") (EVar "scope"))) (EVar "dataCtorBinders"))))))
 (DFunDef false "stampDeclKinds" ((PVar "scope") (PAs "d" (PRec "DNewtype" ((rf "newtypeParamKinds" None) (rf "newtypeCtorBinders" None)) false))) (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeParamKinds" (EApp (EApp (EMethodRef "map") (EApp (EVar "stampKindOpt") (EVar "scope"))) (EVar "newtypeParamKinds"))) (fa "newtypeCtorBinders" (EApp (EApp (EVar "stampBinders") (EVar "scope")) (EVar "newtypeCtorBinders"))))))
@@ -9586,14 +9632,16 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "stampHeadWith" (TyFun (TyCon "Ty") (TyFun (TyCon "TyConOrigin") (TyTuple (TyCon "Ty") (TyCon "Bool")))))
 (DFunDef false "stampHeadWith" ((PVar "t") (PCon "OriginUnresolved")) (ETuple (EVar "t") (EVar "False")))
 (DFunDef false "stampHeadWith" ((PVar "t") (PVar "o")) (ETuple (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConOrigin" (EVar "o")))) (EVar "True")))
-(DTypeSig false "unqualAliasDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyCon "Decl") (TyCon "Decl")))))
-(DFunDef false "unqualAliasDecl" ((PList) PWild (PVar "d")) (EVar "d"))
-(DFunDef false "unqualAliasDecl" ((PVar "aliases") (PVar "scope") (PVar "d")) (EApp (EApp (EVar "unqualDecl") (EApp (EApp (EVar "aliasCtx") (EVar "aliases")) (EVar "scope"))) (EVar "d")))
-(DData Private "AliasCtx" () ((variant "AliasCtx" (ConNamed (field "acAliases" (TyApp (TyCon "List") (TyCon "String"))) (field "acScope" (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")))))) ())
+(DTypeSig false "unqualAliasDecl" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "Decl") (TyCon "Decl"))))))
+(DFunDef false "unqualAliasDecl" ((PList) PWild PWild (PVar "d")) (EVar "d"))
+(DFunDef false "unqualAliasDecl" ((PVar "aliases") (PVar "scope") (PVar "reference") (PVar "d")) (EApp (EApp (EVar "unqualDecl") (ERecordUpdate (EApp (EApp (EVar "aliasCtx") (EVar "aliases")) (EVar "scope")) ((fa "acReference" (EVar "reference"))))) (EVar "d")))
+(DData Private "AliasCtx" () ((variant "AliasCtx" (ConNamed (field "acAliases" (TyApp (TyCon "List") (TyCon "String"))) (field "acScope" (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))) (field "acReference" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))) ())
 (DTypeSig false "aliasCtx" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyCon "AliasCtx"))))
-(DFunDef false "aliasCtx" ((PVar "aliases") (PVar "scope")) (ERecordCreate "AliasCtx" ((fa "acAliases" (EVar "aliases")) (fa "acScope" (EVar "scope")))))
+(DFunDef false "aliasCtx" ((PVar "aliases") (PVar "scope")) (ERecordCreate "AliasCtx" ((fa "acAliases" (EVar "aliases")) (fa "acScope" (EVar "scope")) (fa "acReference" (ELam (PWild) (EVar "None"))))))
 (DTypeSig false "unqualCtor" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unqualCtor" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope"))))
+(DTypeSig false "unqualCtorOcc" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "Expr"))))
+(DFunDef false "unqualCtorOcc" ((PVar "ctx") (PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "base") (EVar "n")) (EApp (EVar "EVar") (EVar "n")) (EMatch (EApp (EFieldAccess (EVar "ctx") "acReference") (EVar "n")) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "ERef") (EVar "base")) (EVar "r"))) (arm (PCon "None") () (EApp (EVar "EVar") (EVar "base"))))))))
 (DTypeSig false "unqualHead" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "unqualHead" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "ctx") "acScope")))))
 (DTypeSig false "unqualIfaceName" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
@@ -9646,7 +9694,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r"))) (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (EVar "a")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERef" (PVar "n") (PVar "r"))) (EApp (EApp (EVar "ERef") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (EVar "r")))
-(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVar" (PVar "n"))) (EApp (EVar "EVar") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))))
+(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "unqualCtorOcc") (EVar "ctx")) (EVar "n")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "f"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "x"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "pats"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "body"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ELet" (PVar "m") (PVar "r") (PVar "p") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e1"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e2"))))
@@ -9763,10 +9811,10 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "interfaceNamesOf" ((PCons (PRec "DInterface" ((rf "name" (PVar "n")) (rf "ifaceOrigin" PWild)) false) (PVar "rest"))) (EBinOp "::" (EVar "n") (EApp (EVar "interfaceNamesOf") (EVar "rest"))))
 (DFunDef false "interfaceNamesOf" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "interfaceNamesOf") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "interfaceNamesOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "interfaceNamesOf") (EVar "rest")))
-(DTypeSig true "stampGraphTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "stampGraphTyOrigins" ((PVar "sibling") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false false (PVar "coreTypes") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "effectDeclaredIn") (ELit (LString "core")))) (EApp (EVar "effectNames") (EVar "coreDecls"))))) (DoLet false false (PVar "coreS") (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "omEmpty")) (ELit (LString "core"))) (EVar "coreDecls"))) (DoLet false false (PVar "subjectOf") (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "modules"))) (DoLet false true (PVar "go") (ELam ((PVar "known")) (ELam ((PVar "ms")) (EMatch (EVar "ms") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest")) () (EBlock (DoLet false false (PVar "seen") (EMatch (EApp (EVar "subjectOf") (EVar "mid")) (arm (PCon "None") () (EVar "known")) (arm (PCon "Some" (PTuple (PVar "subject") (PVar "sprog"))) () (EApp (EApp (EApp (EVar "omInsert") (EVar "subject")) (EApp (EApp (EApp (EApp (EVar "originsUnder") (EVar "FullView")) (EVar "known")) (EVar "subject")) (EVar "sprog"))) (EVar "known"))))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "seen")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EVar "typeOriginExports") (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest")))))))))) (DoExpr (ETuple (EVar "coreS") (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "modules"))))))
-(DTypeSig false "stampOneModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "stampOneModule" ((PVar "coreTypes") (PVar "known") (PVar "mid") (PVar "prog")) (EApp (EApp (EVar "stampTyOrigins") (EApp (EApp (EApp (EApp (EVar "tyOriginScope") (EVar "coreTypes")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
+(DTypeSig true "stampGraphTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DFunDef false "stampGraphTyOrigins" ((PVar "sibling") (PVar "reference") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false false (PVar "coreTypes") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "effectDeclaredIn") (ELit (LString "core")))) (EApp (EVar "effectNames") (EVar "coreDecls"))))) (DoLet false false (PVar "coreS") (EApp (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "omEmpty")) (ELit (LString "core"))) (ELam (PWild) (EVar "None"))) (EVar "coreDecls"))) (DoLet false false (PVar "subjectOf") (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "modules"))) (DoLet false true (PVar "go") (ELam ((PVar "known")) (ELam ((PVar "ms")) (EMatch (EVar "ms") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest")) () (EBlock (DoLet false false (PVar "seen") (EMatch (EApp (EVar "subjectOf") (EVar "mid")) (arm (PCon "None") () (EVar "known")) (arm (PCon "Some" (PTuple (PVar "subject") (PVar "sprog"))) () (EApp (EApp (EApp (EVar "omInsert") (EVar "subject")) (EApp (EApp (EApp (EApp (EVar "originsUnder") (EVar "FullView")) (EVar "known")) (EVar "subject")) (EVar "sprog"))) (EVar "known"))))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "seen")) (EVar "mid")) (EApp (EVar "reference") (EVar "mid"))) (EVar "prog"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EVar "typeOriginExports") (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest")))))))))) (DoExpr (ETuple (EVar "coreS") (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "modules"))))))
+(DTypeSig false "stampOneModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "stampOneModule" ((PVar "coreTypes") (PVar "known") (PVar "mid") (PVar "reference") (PVar "prog")) (EApp (EApp (EApp (EVar "stampTyOriginsWith") (EVar "reference")) (EApp (EApp (EApp (EApp (EVar "tyOriginScope") (EVar "coreTypes")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
 (DTypeSig false "flatTyOriginScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))))
 (DFunDef false "flatTyOriginScope" ((PVar "coreDecls")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "importedTyOrigin")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))))) (EApp (EApp (EVar "omFromPairs") (EVar "builtinTyOrigins")) (EVar "omEmpty"))))
 (DTypeSig true "externTyOriginScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))))

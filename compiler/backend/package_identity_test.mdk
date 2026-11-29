@@ -114,7 +114,7 @@ test "stamped module types have distinct owners" =
     ("b", desugar (parse "public export data T = B\n")),
     ("app", desugar (parse "main = 1\n")),
   ]
-  let (_, stamped) = stampGraphTyOrigins [] [] units
+  let (_, stamped) = stampGraphTyOrigins [] (_ _ => None) [] units
   let (_, renamed) = mangleUnits [] stamped
   expectOkThen
     (plan => expectAll [

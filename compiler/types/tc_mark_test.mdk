@@ -747,6 +747,52 @@ test "a spelling names the declaration the scope of the module id asked binds it
     ("core, which no scope answers for", expectNone (reference "core" "coreV")),
   ]
 
+-- `lib` exports a value and a constructor spelled alike but for case; `user` imports all
+-- of `lib`, and `lib` again under the alias `L`, against a prelude declaring `Option`.
+spellingUnits : List (String, List Decl)
+spellingUnits = [
+  (
+    "lib",
+    parse """
+export
+node : Int
+node = 1
+
+public export data Tree = Node Int
+""",
+  ),
+  ("user", parse "import lib.*\nimport lib as L\n"),
+]
+
+test "a spelling names a declaration of the namespace its case says, bare, alias-qualified or from the prelude" =
+  let reference =
+    (answersOf
+      (parse "public export data Option a = Some a | None\n")
+      spellingUnits).saReference
+  let identOf ns m n = map Global (mkIdent ns (OriginModule m) n)
+  expectEach [
+    (
+      "a value",
+      expectEqual (identOf NsValue "lib" "node") (reference "user" "node"),
+    ),
+    (
+      "a constructor",
+      expectEqual (identOf NsCtor "lib" "Node") (reference "user" "Node"),
+    ),
+    (
+      "an alias-qualified value",
+      expectEqual (identOf NsValue "lib" "node") (reference "user" "L.node"),
+    ),
+    (
+      "an alias-qualified constructor",
+      expectEqual (identOf NsCtor "lib" "Node") (reference "user" "L.Node"),
+    ),
+    (
+      "a prelude constructor",
+      expectEqual (identOf NsCtor "core" "None") (reference "user" "None"),
+    ),
+  ]
+
 -- ── bare names ────────────────────────────────────────────────────────────
 
 -- The prelude declares the method `display`; `lib` exports a value of that spelling, and a
