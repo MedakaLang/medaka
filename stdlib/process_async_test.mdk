@@ -2,7 +2,7 @@ import async.{Async, runAsync, sleep, expiredNow, spawn, liftIO, yield}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
   OutputStream(..), ProcessError(..), closeStdin, dispose, submit, abortStart,
-  LaunchProgress(..), StartError(..)
+  LaunchProgress(..), StartError(..), ProcessSignal(..), signal
 }
 import process_async.{
   newCancelToken, cancel, cancelled, after, deadlineWait, startUntil, waitUntil,
@@ -333,15 +333,47 @@ test "a backpressured worker does not prevent another worker or status progress"
 sleeper : SpawnOptions
 sleeper = { options | argv = ["30"] }
 
+-- The bound, in milliseconds, that every start and every cleanup wait ends at.
+boundMs : Int
+boundMs = 5000
+
+deadlineIn : Int -> <Clock | e> Deadline <Clock | e>
+deadlineIn ms = runAsync (after (millis ms))
+
+-- A child the stop left running (`KillTimedOut`, or a stop that errored) is
+-- sent `Kill` and waited for under `boundMs`, so a failing test leaks no
+-- process. A child the stop already ended is left alone.
+reapAfterStop : Process p ->
+  Result ProcessError StopResult ->
+  <Clock, Exec p> Unit
+reapAfterStop _ (Ok (Stopped _)) = ()
+reapAfterStop _ (Ok (Killed _)) = ()
+reapAfterStop p _ =
+  bestEffort "the child may already be gone" (signal p Kill)
+  bestEffort
+    "the wait only reaps; dispose reports whether the child ended"
+    (runAsync (waitUntil p (deadlineIn boundMs) (newCancelToken ())))
+
+-- The stop's answer, the milliseconds the stop took, and the dispose's answer,
+-- each reported apart. Only the stop is timed.
+stopAndDispose : Process p ->
+  Int ->
+  Deadline <Clock, Exec p | e> ->
+  <Clock, Exec p | e> (Result ProcessError StopResult, Int, Result ProcessError Unit)
+stopAndDispose p graceMs deadline =
+  let t0 = monotonic ()
+  let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
+  let ms = floatToInt ((monotonic () - t0) * 1000.0)
+  reapAfterStop p stopped
+  (stopped, ms, dispose p)
+
 stopSleeper : Int -> <Clock, Exec "/bin/sleep"> Option StopResult
 stopSleeper graceMs =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = deadlineIn boundMs
   match runAsync (startUntil "/bin/sleep" sleeper deadline (newCancelToken ()))
-    Ok (Started p) =>
-      let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
-      match (stopped, dispose p)
-        (Ok result, Ok _) => Some result
-        _ => None
+    Ok (Started p) => match stopAndDispose p graceMs deadline
+      (Ok result, _, Ok _) => Some result
+      _ => None
     _ => None
 
 test "terminate on a disposed handle is ProcessClosed" =
@@ -372,41 +404,33 @@ stubborn = { options |
   group = OwnGroup,
 }
 
-deadlineIn : Int -> <Clock, Exec "/bin/sh"> Deadline <Clock, Exec "/bin/sh">
-deadlineIn ms = runAsync (after (millis ms))
-
 -- The child reports readiness once its TERM trap is installed, so a Terminate
 -- sent after the read cannot land before the trap. A child that never reports
--- ends the start at its 5000 ms deadline, is killed, and gives None. Only the
--- stop is timed.
-stopStubborn : (Int, Int) -> <Clock, Exec "/bin/sh"> Option (StopResult, Int)
+-- ends the start at its `boundMs` deadline, is killed, and gives an `Err`.
+-- A stop that ends in `KillTimedOut` is still an `Ok`, so the row can name it.
+stopStubborn : (Int, Int) ->
+  <Clock, Exec "/bin/sh"> Result String (StopResult, Int)
 stopStubborn (deadlineMs, graceMs) =
-  let start = deadlineIn 5000
+  let start = deadlineIn boundMs
   match runAsync (startUntil "/bin/sh" stubborn start (newCancelToken ()))
     Ok (Started p) =>
-      let ready =
-        runAsync (readUntil p ChildStdout 100 start (newCancelToken ()))
-      match ready
-        Ok (Read _) =>
-          let deadline = deadlineIn deadlineMs
-          let t0 = monotonic ()
-          let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
-          let ms = floatToInt ((monotonic () - t0) * 1000.0)
-          match (stopped, dispose p)
-            (Ok result, Ok _) => Some (result, ms)
-            _ => None
+      match runAsync (readUntil p ChildStdout 100 start (newCancelToken ()))
+        Ok (Read _) => match stopAndDispose p graceMs (deadlineIn deadlineMs)
+          (Ok KillTimedOut, ms, _) => Ok (KillTimedOut, ms)
+          (Ok result, ms, Ok _) => Ok (result, ms)
+          (Ok result, _, Err _) =>
+            Err "\{showResult result}, then dispose failed"
+          (Err _, _, _) => Err "the stop answered an error"
         _ =>
-          bestEffort
-            "the child never reported ready; its stop is cleanup only"
-            (runAsync (terminateUntil p (millis 0) (deadlineIn 5000)))
-          bestEffort "the child is being abandoned" (dispose p)
-          None
-    _ => None
+          match stopAndDispose p 0 (deadlineIn boundMs)
+            (_, _, disposed) =>
+              bestEffort "the child is being abandoned" disposed
+          Err "the child never reported ready within \{intToString boundMs} ms"
+    _ => Err "the child did not start"
 
 showStatus : ExitStatus -> String
 showStatus (Exited code) = "Exited \{intToString code}"
-showStatus (Signalled signal core) =
-  "Signalled \{intToString signal} \{debug core}"
+showStatus (Signalled sig core) = "Signalled \{intToString sig} \{debug core}"
 
 showResult : StopResult -> String
 showResult (Stopped status) = "Stopped \{showStatus status}"
@@ -414,16 +438,17 @@ showResult (Killed status) = "Killed \{showStatus status}"
 showResult KillTimedOut = "KillTimedOut"
 
 test "the Terminate grace wait ends at the caller deadline" =
-  match stopStubborn (1000, 10000)
-    Some (result, ms) =>
+  let grace = 10000
+  match stopStubborn (1000, grace)
+    Ok (result, ms) =>
       labelFail
         "\{showResult result} after \{intToString ms} ms"
         (expectTrue (match result
-          Killed _ => ms < 10000
+          Killed _ => ms < grace
           _ => False))
-    None => fail "the child never reported ready, or its stop or dispose failed"
+    Err why => fail why
 
 test "an expired deadline still observes the child reaped by Kill" = expectTrue
   (match stopStubborn (-1, 0)
-    Some (Killed _, _) => True
+    Ok (Killed _, _) => True
     _ => False)
