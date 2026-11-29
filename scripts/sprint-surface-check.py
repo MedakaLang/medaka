@@ -8,12 +8,15 @@ usage: sprint-surface-check.py <base> <head> <SURFACE.md>
 <base> and <head> are git revisions (read as <rev>:docs/stdlib/inventory.json from the current
 directory's repository) or paths to an inventory.json file.
 
-A SURFACE.md row is any backticked `{...}` span on one line that mentions "module": it is parsed
-as JSON, whatever its spacing or key order, and must be an object with "module", "name" and
-"signature". A span that mentions "module" but does not parse, a row missing one of the three
-keys, and two rows for one (module, name) are unreadable input (exit 2), as is an inventory with
-two entries for one (module, name). A row whose (module, name) already exists at the base is an
-expected CHANGE to that signature; any other row is an expected ADDITION.
+A SURFACE.md row is a backticked span on one line whose text starts with `{` or `[` (spaces or
+tabs allowed just inside the ticks) and mentions "module", "name" or "signature". It is parsed as
+JSON, whatever its spacing or key order. It may be one object or a JSON list of objects, and every
+object must have "module", "name" and "signature". A candidate span that does not parse, a list
+item that is not an object, an object missing one of the three keys, and two rows for one
+(module, name) are unreadable input (exit 2), as is an inventory with two entries for one
+(module, name). A span that mentions none of the three keys (prose such as `{ r | f = v }`) is
+ignored. A row whose (module, name) already exists at the base is an expected CHANGE to that
+signature; any other row is an expected ADDITION.
 
 Exit codes:
   0  EXACT: every added and changed row is a SURFACE.md row with its exact signature, every
@@ -77,25 +80,30 @@ def inv(rev):
     return index(p.stdout, f"{rev}:docs/stdlib/inventory.json")
 
 
+ROW_SPAN = re.compile(r"`[ \t]*([\[{][^`\n]*[\]}])[ \t]*`")
+ROW_KEYS = ("module", "name", "signature")
+
+
 def parse_surface(text, where):
     want = {}
-    for m in re.finditer(r"`(\{[^`\n]*\})`", text):
+    for m in ROW_SPAN.finditer(text):
         span = m.group(1)
-        if '"module"' not in span:
+        if not any(f'"{k}"' in span for k in ROW_KEYS):
             continue
         try:
-            r = json.loads(span)
+            rows = json.loads(span)
         except ValueError as e:
             raise Unreadable(f"{where}: unparseable SURFACE row {span}: {e}")
-        if not isinstance(r, dict):
-            raise Unreadable(f"{where}: SURFACE row is not an object: {span}")
-        for k in ("module", "name", "signature"):
-            if k not in r:
-                raise Unreadable(f"{where}: SURFACE row lacks \"{k}\": {span}")
-        key = (r["module"], r["name"])
-        if key in want:
-            raise Unreadable(f"{where}: two SURFACE rows for {key[0]}.{key[1]}")
-        want[key] = r["signature"]
+        for r in (rows if isinstance(rows, list) else [rows]):
+            if not isinstance(r, dict):
+                raise Unreadable(f"{where}: SURFACE row is not an object: {span}")
+            for k in ROW_KEYS:
+                if k not in r:
+                    raise Unreadable(f"{where}: SURFACE row lacks \"{k}\": {span}")
+            key = (r["module"], r["name"])
+            if key in want:
+                raise Unreadable(f"{where}: two SURFACE rows for {key[0]}.{key[1]}")
+            want[key] = r["signature"]
     if not want:
         raise Unreadable(f"{where}: no SURFACE rows")
     return want
@@ -187,6 +195,25 @@ CASES = [
      2, "two SURFACE rows for sample.pad", None),
     ("duplicate inventory key", [], [PAD, PAD], [PAD],
      2, "two entries for sample.pad", None),
+    ("row with no module key", [], [PAD],
+     surface_text(PAD) + '\n`{"name": "nomod", "signature": "Int"}`',
+     2, 'lacks "module"', None),
+    ("misspelled key", [], [PAD],
+     surface_text(PAD) + '\n`{"mod": "sample", "name": "misspelled", "signature": "Int"}`',
+     2, 'lacks "module"', None),
+    ("array-wrapped row", [], [PAD],
+     surface_text(PAD) + '\n`[{"module": "sample", "name": "arr", "signature": "Int"}]`',
+     1, "verdict: 1 DISCREPANCIES", "MISSING"),
+    ("leading space inside ticks", [], [PAD],
+     surface_text(PAD) + '\n` {"module": "sample", "name": "lead", "signature": "Int"}`',
+     1, "verdict: 1 DISCREPANCIES", "MISSING"),
+    ("stray backtick before a row", [], [PAD],
+     surface_text(PAD) + '\na stray ` tick then `{"module": "sample", "name": "stray", "signature": "Int"}` row',
+     1, "verdict: 1 DISCREPANCIES", "MISSING"),
+    ("prose code spans ignored", [], [PAD, row("prose", "Int")],
+     surface_text(PAD) + '\nUse `{ r | f = v }` and `[1, 2, 3]` freely.\n'
+     '`{"module": "sample", "name": "prose", "signature": "Int"}`',
+     0, "verdict: EXACT", None),
 ]
 
 
