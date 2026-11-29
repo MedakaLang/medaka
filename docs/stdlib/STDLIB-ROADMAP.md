@@ -65,15 +65,17 @@ would call them: `map.alter`, `update`, `mapKeys`, `partition`, `fromListWith`, 
 `list.windows`, `zipLongest`, `maximumOn`, `minimumOn`. `set.isDisjoint` is the first to
 add when a caller appears.
 
-### Waiting on a decision
+### Decided, not yet built
 
 - The `IoError` type (`MedakaLang/medaka#3756`): after 0.1.0, by Val's ruling.
-- `list.tabulate`, a run-safe list builder two test files now each carry
-  (`MedakaLang/medaka#5473`).
-- Whether the seeded `randomInt` stream may change to remove its modulo bias
-  (`MedakaLang/medaka#5441`).
-- A literal constant read through an impl method is rejected as an initialisation cycle
-  (`MedakaLang/medaka#5413`), which is a question for the specification.
+- The `randomInt` builtin becomes exactly uniform on every engine, and the seeded stream
+  changes once, before 0.1.0 (`MedakaLang/medaka#5441`, ruled 2026-11-29).
+- A dispatch site whose instance is statically resolved depends only on the impl it
+  resolved to, so a literal constant is no longer rejected as an initialisation cycle
+  (`MedakaLang/medaka#5413`; adopted under decision triage, a specification amendment).
+- No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
+  copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
+  adopted under decision triage).
 
 ### Limits a library author meets today
 
@@ -215,7 +217,7 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 | Queue, deque, priority queue | `deque` and `heap` | Rust `VecDeque`/`BinaryHeap`, Python `deque`/`heapq`, Go `container/heap`, OCaml `Queue` | solid; no keyed heap |
 | Lazy sequences | `seq`, 10 names | Rust `Iterator`, Elixir `Stream`, OCaml `Seq`, Python `itertools` | thin, and blocked on `MedakaLang/medaka#4513` (iteration protocol) |
 | `nonempty` | 9 names, with `last`, `tail` and `reduce` | Haskell `Data.List.NonEmpty` | thin, and unused in the tree; held: `cons`, `reverse`, grouping into non-empty groups |
-| Graph algorithms | reachability and Tarjan's components, private and string-keyed, in `compiler/support/graph.mdk` and `scc.mdk` | Haskell `Data.Graph`, Python `graphlib` | missing from the public surface |
+| Graph algorithms | reachability and Tarjan's components, private and string-keyed, in `compiler/support/graph.mdk` and `scc.mdk` | Haskell Data.Graph, Python graphlib | missing from the public surface |
 | Numbers | `Int`, `Float`, `U8` to `U64`, `I32`, `I64`, checked arithmetic, `math` | same | solid; no arbitrary-precision integer, rational or decimal |
 | Random | the `random` module: ranges, `choice`, `shuffle`, `sample`, bytes, entropy-backed tokens, all in `<Rand>` | Elm `Random`, Python `random` and `secrets`, Go `math/rand/v2` | solid for effectful use; no generator as a value |
 
@@ -433,6 +435,7 @@ Ruled by Val since, each through the surface review:
 | 2026-11-28 | `Ord (Vector a)` and `Hashable (Vector a)` are added; `Hashable` on `HashMap` and `HashSet` is declined | `MedakaLang/medaka#425` |
 | 2026-11-28 | No `Foldable` method for `any` and `elem`; the cost is the optimizer's | `MedakaLang/medaka#5451`, `MedakaLang/medaka#4546` |
 | 2026-11-28 | `string.asciiLowerCode`; `core.derivedDebugWrap` | `MedakaLang/medaka#5452`, `MedakaLang/medaka#5434` |
+| 2026-11-29 | The `randomInt` builtin is fixed and its seeded stream may change, before 0.1.0 | `MedakaLang/medaka#5441` |
 | 2026-11-28 and 29 | The three container-fill tables: `map.unions`, `set.filter`; `nonempty.last`, `tail`, `reduce`; `array.partitionPoint`, `list.unsnoc`, `isSortedBy`, `isSorted` | `MedakaLang/medaka#5464` |
 
 Adopted under decision triage while building, and still overturnable: `medaka test
