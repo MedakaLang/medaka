@@ -45,3 +45,5 @@ stdlib/args.mdk: 41/41 passed
 Testing "Eq Args discriminates every field" [eval] ... OK (100 tests passed)
 Testing "Eq ArgSpec reaches through FlagSpec and Arity" [eval] ... OK (100 tests passed)
 Testing "Debug ArgSpec agrees with Eq" [eval] ... OK (100 tests passed)
+
+stdlib/args.mdk: total 44/44 passed

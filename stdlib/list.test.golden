@@ -172,3 +172,5 @@ Testing "span agrees with a plain reference on all, none, mixed, [] and singleto
 Testing "break agrees with a plain reference on all, none, mixed, [] and singletons" [eval] ... OK (100 tests passed)
 Testing "findIndices agrees with a plain reference on all, none, mixed, [] and singletons" [eval] ... OK (100 tests passed)
 Testing "elemIndices agrees with the plain findIndices reference on [] and singletons" [eval] ... OK (100 tests passed)
+
+stdlib/list.mdk: total 171/171 passed

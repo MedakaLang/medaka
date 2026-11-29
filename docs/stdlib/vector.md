@@ -21,7 +21,7 @@ data Vector a
 The vector type. Its fields are the backing array and the element
 count, both mutable.
 
-Instances: [`Index`](#index-vector-a-int-a), [`IndexMut`](#indexmut-vector-a-int-a), [`Foldable`](#foldable-vector), [`Eq`](#eq-vector-a), [`Debug`](#debug-vector-a), [`Display`](#display-vector-a)
+Instances: [`Index`](#index-vector-a-int-a), [`IndexMut`](#indexmut-vector-a-int-a), [`Foldable`](#foldable-vector), [`Eq`](#eq-vector-a), [`Ord`](#ord-vector-a), [`Hashable`](#hashable-vector-a), [`Debug`](#debug-vector-a), [`Display`](#display-vector-a)
 
 ## Construction
 
@@ -388,6 +388,45 @@ Capacity does not matter.
 
 ```medaka
 > eq (fromList [1, 2, 3]) (fromList [1, 2, 3])
+True
+```
+
+### `Ord (Vector a)`
+
+```
+impl Ord (Vector a) requires Ord a
+```
+
+Vectors compare lexicographically over their elements, and a strict
+prefix sorts first. Capacity does not matter, so this agrees with `Eq`:
+`compare a b` is `Eq` exactly when `a == b`, for an element type whose
+`Ord` agrees with its `Eq` (`Float` NaN does not, as for `List` and
+`Array`).
+
+A vector used as a Map key (or Set element) and then mutated in place
+breaks that container's order.
+
+```medaka
+> compare (fromList [1, 2]) (fromList [1, 2, 0])
+Lt
+```
+
+### `Hashable (Vector a)`
+
+```
+impl Hashable (Vector a) requires Hashable a
+```
+
+A vector hashes as the list of its elements does: `0`, then
+`derivedHashStep acc (hash x)` for each element in index order. A vector,
+an array and a list of the same elements hash equally, and capacity does
+not matter, so equal vectors hash equally.
+
+A vector used as a HashMap key (or HashSet element) and then mutated
+is lost in its bucket.
+
+```medaka
+> hash (fromList [1, 2, 3]) == hash [1, 2, 3]
 True
 ```
 

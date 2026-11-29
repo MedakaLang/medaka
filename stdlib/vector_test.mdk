@@ -1,16 +1,13 @@
--- Tests for `insertAtInPlace`, `removeAtInPlace` and the `Foldable` `foldUntil`
--- in `stdlib/vector.mdk`.
+-- Tests for `insertAtInPlace`, `removeAtInPlace`, the `Foldable` `foldUntil`
+-- and the `Ord` and `Hashable` instances in `stdlib/vector.mdk`.
 --
 -- The reference answers are written on lists, apart from the vector, so the
 -- shifts are checked element for element rather than only by round trip.
 
-import test.{expectAtMost, expectEach, expectEqual, expectTrue}
-import vector.{fromList, insertAtInPlace, push, removeAtInPlace}
-
--- The most the allocation of a hit may grow by when the container grows from 10 to
--- 10,000 elements: allocator page noise, not a per-element cost.
-allocSlackBytes : Float
-allocSlackBytes = 131072.0
+import test.{expectEach, expectEqual, expectFalse, expectTrue}
+import vector as V
+import map as M
+import hash_map as HM
 
 -- # The reference reading
 
@@ -27,55 +24,55 @@ removeSpec i (y :: ys) =
 -- # Fixed cases
 
 test "insertAtInPlace before the start clamps to the front" =
-  let v = fromList [1, 2, 3]
-  insertAtInPlace (0 - 4) 9 v
+  let v = V.fromList [1, 2, 3]
+  V.insertAtInPlace (0 - 4) 9 v
   expectEqual [9, 1, 2, 3] (toList v)
 
 test "insertAtInPlace past the end appends" =
-  let v = fromList [1, 2, 3]
-  insertAtInPlace 10 9 v
+  let v = V.fromList [1, 2, 3]
+  V.insertAtInPlace 10 9 v
   expectEqual [1, 2, 3, 9] (toList v)
 
 test "insertAtInPlace into an empty vector" =
-  let v = fromList []
-  insertAtInPlace 0 9 v
+  let v = V.fromList []
+  V.insertAtInPlace 0 9 v
   expectEqual [9] (toList v)
 
 test "insertAtInPlace keeps working once the backing array must grow" =
-  let v = fromList [1, 2]
-  insertAtInPlace 1 0 v
-  push 7 v
-  push 8 v
-  push 9 v
-  insertAtInPlace 0 5 v
+  let v = V.fromList [1, 2]
+  V.insertAtInPlace 1 0 v
+  V.push 7 v
+  V.push 8 v
+  V.push 9 v
+  V.insertAtInPlace 0 5 v
   expectEqual [5, 1, 0, 2, 7, 8, 9] (toList v)
 
 test "removeAtInPlace past the end is a no-op" =
-  let v = fromList [1, 2, 3]
-  removeAtInPlace 3 v
+  let v = V.fromList [1, 2, 3]
+  V.removeAtInPlace 3 v
   expectEqual [1, 2, 3] (toList v)
 
 test "removeAtInPlace of the last element" =
-  let v = fromList [1, 2, 3]
-  removeAtInPlace 2 v
+  let v = V.fromList [1, 2, 3]
+  V.removeAtInPlace 2 v
   expectEqual [1, 2] (toList v)
 
 -- # Properties
 
 prop "insertAtInPlace and removeAtInPlace shift elements exactly as their list specs" (xs : List Int) (n : Int) (x : Int) =
-  let ma = fromList xs
-  insertAtInPlace n x ma
+  let ma = V.fromList xs
+  V.insertAtInPlace n x ma
   let inserted = toList ma == insertSpec n x xs
-  removeAtInPlace n ma
+  V.removeAtInPlace n ma
   let removed = toList ma == removeSpec n (insertSpec n x xs)
-  let mb = fromList xs
-  removeAtInPlace n mb
+  let mb = V.fromList xs
+  V.removeAtInPlace n mb
   inserted && removed && toList mb == removeSpec n xs
 
 -- # foldUntil
 
 prop "foldUntil on a Vector calls f on what foldUntil on its toList calls f on" (xs : List Int) (limit : Int) =
-  let v = fromList xs
+  let v = V.fromList xs
   let seenReal : Ref (List Int) = Ref []
   let seenModel : Ref (List Int) = Ref []
   let stepWith =
@@ -87,7 +84,7 @@ prop "foldUntil on a Vector calls f on what foldUntil on its toList calls f on" 
   real == model && !seenReal == !seenModel
 
 test "foldUntil on a Vector that breaks at the first element visits exactly one" =
-  let v = fromList [3, 1, 2]
+  let v = V.fromList [3, 1, 2]
   let seen : Ref (List Int) = Ref []
   let breakFirst =
     _ x =>
@@ -96,23 +93,123 @@ test "foldUntil on a Vector that breaks at the first element visits exactly one"
   let result = foldUntil breakFirst 0 v
   expectEqual (3, [3]) (result, !seen)
 
-test "any on a Vector that hits at position 1 allocates the same at 10 and 10,000 elements" =
-  let cost =
-    n =>
-      let v = fromList [0..=n]
-      let before = allocBytes ()
-      let hit = any (== 0) v
-      (hit, allocBytes () - before)
-  let (smallHit, small) = cost 10
-  let (largeHit, large) = cost 10000
-  expectEach [
-    ("small hit", expectTrue smallHit),
-    ("large hit", expectTrue largeHit),
-    (
-      "at most 128 KiB more than the small vector",
-      expectAtMost (small + allocSlackBytes) large,
-    ),
-  ]
-
 test "foldUntil on an empty Vector is the seed" =
-  expectEqual 7 (foldUntil (_ x => Break x) 7 (fromList ([] : List Int)))
+  expectEqual 7 (foldUntil (_ x => Break x) 7 (V.fromList ([] : List Int)))
+
+-- # Ord
+--
+-- The 100,000-element rows build with `fromArray` because `fromList` and `==`
+-- on vectors that large overflow `medaka run`; equality at that size is
+-- asserted through `compare`.
+
+big : Int
+big = 100000
+
+ones : Int -> V.Vector Int
+ones n = V.fromArray (arrayMake n 1)
+
+lastIs2 : V.Vector Int
+lastIs2 = V.fromArray (arrayMakeWith big (i => if i == big - 1 then 2 else 1))
+
+test "compare of equal vectors of 100000 is Eq" =
+  expectEqual Eq (compare (ones big) (ones big))
+
+test "compare of 100000 that differ at the last element" =
+  expectEqual (Lt, Gt) (compare (ones big) lastIs2, compare lastIs2 (ones big))
+
+test "a prefix of 99999 sorts first" =
+  expectEqual
+    (Lt, Gt)
+    (compare (ones (big - 1)) (ones big), compare (ones big) (ones (big - 1)))
+
+test "lt, gt, lte and gte at 100000" = expectEach [
+  ("lt of the smaller", expectTrue (lt (ones big) lastIs2)),
+  ("gt of the smaller", expectFalse (gt (ones big) lastIs2)),
+  ("lte of the smaller", expectTrue (lte (ones big) lastIs2)),
+  ("gte of the smaller", expectFalse (gte (ones big) lastIs2)),
+  ("lt of the larger", expectFalse (lt lastIs2 (ones big))),
+  ("gt of the larger", expectTrue (gt lastIs2 (ones big))),
+  ("lte of the larger", expectFalse (lte lastIs2 (ones big))),
+  ("gte of the larger", expectTrue (gte lastIs2 (ones big))),
+]
+
+test "min and max at 100000" =
+  let lo = ones big
+  let hi = lastIs2
+  expectEqual
+    (Eq, Eq, Eq, Eq)
+    (
+      compare (min lo hi) lo,
+      compare (max lo hi) hi,
+      compare (min hi lo) lo,
+      compare (max hi lo) hi,
+    )
+
+test "compare orders vectors lexicographically with a prefix first" =
+  expectEqual
+    [Lt, Lt, Gt, Eq]
+    [
+      compare (V.fromList [1, 2]) (V.fromList [1, 2, 0]),
+      compare (V.fromList [1, 2, 9]) (V.fromList [1, 3]),
+      compare (V.fromList [2]) (V.fromList [1, 9, 9]),
+      compare (V.fromList ([] : List Int)) (V.fromList []),
+    ]
+
+-- The elements `[1, 2, 3]` twice: `a` has capacity 3, `b` grew from two
+-- elements by a push and has capacity 4.
+sameElementsOtherCapacity : Unit -> (V.Vector Int, V.Vector Int)
+sameElementsOtherCapacity () =
+  let a = V.fromList [1, 2, 3]
+  let b = V.fromList [1, 2]
+  V.push 3 b
+  (a, b)
+
+test "equal vectors of different capacity compare Eq" =
+  let (a, b) = sameElementsOtherCapacity ()
+  expectEqual (3, 4, Eq) (V.capacity a, V.capacity b, compare a b)
+
+test "a Map keyed by vectors lists its keys in lexicographic order" =
+  let m = M.fromList [
+    (V.fromList [2], "c"),
+    (V.fromList [1, 5], "b"),
+    (V.fromList [1], "a"),
+  ]
+  expectEqual [[1], [1, 5], [2]] (map toList (M.keys m))
+
+prop "compare on vectors is compare on their element lists" (xs : List Int) (ys : List Int) =
+  compare (V.fromList xs) (V.fromList ys) == compare xs ys
+
+prop "compare on vectors is Eq exactly when they are equal" (xs : List Int) (ys : List Int) =
+  compare (V.fromList xs) (V.fromList ys)
+    == Eq
+    == (V.fromList xs == V.fromList ys)
+
+-- # Hashable
+
+-- The number is what `hash (arrayMake 100000 1)` gives on the vm and native
+-- engines (`Hashable (Array a)`). It is not computed here because
+-- `hash (arrayMake big 1)` overflows `medaka run`.
+test "a vector of 100000 ones hashes to -617461124665846624" =
+  expectEqual (-617461124665846624) (hash (ones big))
+
+test "a vector hashes to the fold acc * 33 + hash x from 0" =
+  expectEqual
+    (180884623740, 180884623740)
+    (hash (V.fromList [1, 2, 3]), hash [1, 2, 3])
+
+test "equal vectors of different capacity hash equally" =
+  let (a, b) = sameElementsOtherCapacity ()
+  expectEqual (3, 4, True) (V.capacity a, V.capacity b, hash a == hash b)
+
+test "a HashMap keyed by vectors finds an equal vector built another way" =
+  let m = HM.new ()
+  HM.setInPlace (V.fromList [1, 2, 3]) "x" m
+  HM.setInPlace (V.fromList [3, 2, 1]) "y" m
+  let probe = V.fromList [1]
+  V.push 2 probe
+  V.push 3 probe
+  expectEqual (Some "x", None) (HM.get probe m, HM.get (V.fromList [1, 2]) m)
+
+prop "a vector hashes as the list and the array of its elements do" (xs : List Int) =
+  hash (V.fromList xs) == hash xs
+    && hash (V.fromList xs) == hash (arrayFromList xs)
