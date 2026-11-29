@@ -16,7 +16,7 @@ import test.{
 import array as A
 import map.{Map}
 import list.{lookup, reverse}
-import string.{repeat}
+import string.{repeat, stripPrefix}
 
 -- # Debug and Display of lists
 
@@ -996,7 +996,7 @@ test "debug of Some around hand-written text with a literal after an equals sign
 
 -- The rendering `Some <field>` gives, with `ctor` in place of `Some`.
 asCtor : String -> String -> String
-asCtor ctor shown = ctor ++ stringSlice 4 (stringLength shown) shown
+asCtor ctor shown = ctor ++ optionOr shown (stripPrefix "Some" shown)
 
 test "debug of a derived constructor wraps a bracket in a string like Some does" = expectAll
   [

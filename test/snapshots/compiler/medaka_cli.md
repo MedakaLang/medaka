@@ -3527,7 +3527,7 @@ writeLibraryFile : String -> String -> String -> <IO> Unit
 writeLibraryFile outDir name contents =
   match writeFile (joinPath outDir name) contents
     Ok _ => ()
-    Err msg => dieMsg (hostText msg)
+    Err msg => dieMsg (pathFailure "medaka doc:" (joinPath outDir name) msg)
 
 -- ── check-policy ───────────────────────────────────────────────────────────
 -- WS-1a of EFFECTS-CONFORMANCE-ROADMAP.md.  Mirrors bin/main.ml's `check-policy`
@@ -5045,7 +5045,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "writeLibraryPages" (PWild (PList)) (ELit LUnit))
 (DFunDef false "writeLibraryPages" ((PVar "outDir") (PCons (PVar "md") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "writeLibraryFile") (EVar "outDir")) (EBinOp "++" (EApp (EVar "mdName") (EVar "md")) (ELit (LString ".md")))) (EApp (EVar "renderModulePage") (EVar "md")))) (DoExpr (EApp (EApp (EVar "writeLibraryPages") (EVar "outDir")) (EVar "rest")))))
 (DTypeSig false "writeLibraryFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "writeLibraryFile" ((PVar "outDir") (PVar "name") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EApp (EVar "hostText") (EVar "msg"))))))
+(DFunDef false "writeLibraryFile" ((PVar "outDir") (PVar "name") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "pathFailure") (ELit (LString "medaka doc:"))) (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "msg"))))))
 (DTypeSig false "checkPolicyHelpText" (TyCon "String"))
 (DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use\n")) (ELit (LString "                     (default: Cache,Log)\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request. Exit 0 on accept, 1 on reject.\n")))))
 (DTypeSig false "policyArgSpec" (TyCon "ArgSpec"))
@@ -5585,7 +5585,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "writeLibraryPages" (PWild (PList)) (ELit LUnit))
 (DFunDef false "writeLibraryPages" ((PVar "outDir") (PCons (PVar "md") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "writeLibraryFile") (EVar "outDir")) (EBinOp "++" (EApp (EVar "mdName") (EVar "md")) (ELit (LString ".md")))) (EApp (EVar "renderModulePage") (EVar "md")))) (DoExpr (EApp (EApp (EVar "writeLibraryPages") (EVar "outDir")) (EVar "rest")))))
 (DTypeSig false "writeLibraryFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "writeLibraryFile" ((PVar "outDir") (PVar "name") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EApp (EVar "hostText") (EVar "msg"))))))
+(DFunDef false "writeLibraryFile" ((PVar "outDir") (PVar "name") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "contents")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EApp (EApp (EApp (EVar "pathFailure") (ELit (LString "medaka doc:"))) (EApp (EApp (EVar "joinPath") (EVar "outDir")) (EVar "name"))) (EVar "msg"))))))
 (DTypeSig false "checkPolicyHelpText" (TyCon "String"))
 (DFunDef false "checkPolicyHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check-policy — Check a plugin's inferred effects against an allow-list\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check-policy <file.mdk> [--allow L1,L2,...] [--fn name]\n")) (ELit (LString "\n")) (ELit (LString "  --allow L1,L2,...  effect labels the plugin is permitted to use\n")) (ELit (LString "                     (default: Cache,Log)\n")) (ELit (LString "  --fn name          the function whose inferred effect row is checked\n")) (ELit (LString "                     (default: transform)\n")) (ELit (LString "\n")) (ELit (LString "Prints an accept/reject header; on accept, also runs the plugin on a\n")) (ELit (LString "sample request. Exit 0 on accept, 1 on reject.\n")))))
 (DTypeSig false "policyArgSpec" (TyCon "ArgSpec"))
