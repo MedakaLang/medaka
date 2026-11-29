@@ -1417,7 +1417,10 @@ directory that does not exist:
 ```
 
 `medaka mcp`'s `medaka_lint` returns the same diagnostic, code `R-PACKAGE-MANIFEST`, with
-`isError:true`.
+`isError:true`. Files of several faulty projects give one diagnostic per project, in
+`lint --json` and in `medaka_lint`, each filed under its own manifest; a faulty project
+refuses the whole invocation, so the files of the clean projects in the same run are not
+linted.
 
 ### Codes
 

@@ -882,7 +882,7 @@ runCheckCmd argv =
                   Err e => dieMsg (ppParseError tsrc target e)
                   Ok _ =>
                     emitAbortTotal ()
-                    ePutStrLn (loadErrorText stdlibDir tsrc target lerr)
+                    ePutStrLn (loadErrorText (Some stdlibDir) tsrc target lerr)
                     stageExit 1
                 Ok (modsWithPath, notes) =>
                   emitOverrideNotes notes
@@ -2842,7 +2842,7 @@ runRunCmd argv =
             reportShippedHeaders (deferredInto jsonMode) prelude
             let _ =
               orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
-            runAbort (loadErrorText stdlibDir tsrc target lerr)
+            runAbort (loadErrorText (Some stdlibDir) tsrc target lerr)
             panic "unreachable"
           Ok (mp, notes) =>
             -- `run --json` keeps stderr for its envelope, so the note has no channel there.
@@ -3634,7 +3634,7 @@ analyzeTarget verb target fn =
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => match parseResult tsrc
       Err e => Err (ppParseError tsrc target e)
-      Ok _ => Err (loadErrorText stdlibDir tsrc target lerr)
+      Ok _ => Err (loadErrorText (Some stdlibDir) tsrc target lerr)
     Ok modsWithPath =>
       analyzeLoaded prelude target roots stdlibDir fn modsWithPath
 
@@ -4001,11 +4001,19 @@ runLintTargets a =
   -- every later `--cache` read.
   let indexResult = indexForRun (flag "--cache" a) onlyNames disableNames files
   match indexResult
-    Err (StdlibIndexError { path, source, diagnostic }) =>
+    Err faults =>
       if jsonMode then
-        putStr (cjAllToJson [(path, source, [diagnostic])])
+        putStr
+          (cjAllToJson
+            (map
+              ((StdlibIndexError { path, source, diagnostic }) =>
+                (path, source, [diagnostic]))
+              faults))
       else
-        ePutStrLn (lintIndexErrorText source path diagnostic)
+        each
+          ((StdlibIndexError { path, source, diagnostic }) =>
+            ePutStrLn (lintIndexErrorText source path diagnostic))
+          faults
       stageExit 1
     Ok stdlibIdx =>
       runLintWithIndex

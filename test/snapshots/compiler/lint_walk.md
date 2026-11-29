@@ -1,5 +1,5 @@
 # META
-source_lines=1912
+source_lines=1883
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_walk.mdk — the lint runner: `lintProgram*` and the one
@@ -45,7 +45,6 @@ import frontend.parser.{
 import driver.loader.{
   targetEntryRoots,
   canonicalPathId,
-  LoadError,
   findProjectRootOrSelf,
   loadErrorMessage,
   loadErrorSite,
@@ -93,7 +92,7 @@ import support.util.{
 }
 import hash_map.{HashMap, new, get, setInPlace, has}
 import hash_set as HS
-import list.{take, drop, indexed, nub}
+import list.{take, drop, indexed, nub, nubBy}
 import string.{indexOf, lines, split as splitString}
 import array.{fromList}
 import tools.printer.{declToString}
@@ -712,7 +711,7 @@ indexForRun : Bool ->
   List String ->
   List String ->
   List String ->
-  <IO> Result StdlibIndexError StdlibIndex
+  <IO> Result (List StdlibIndexError) StdlibIndex
 indexForRun keepAll only disable paths =
   indexForRoster allRules "" keepAll only disable paths
 
@@ -725,7 +724,7 @@ indexForRoster : List Rule ->
   List String ->
   List String ->
   List String ->
-  <IO> Result StdlibIndexError StdlibIndex
+  <IO> Result (List StdlibIndexError) StdlibIndex
 indexForRoster roster root keepAll only disable paths =
   indexForRosterIn
     (lintStdlibDir ())
@@ -749,7 +748,7 @@ indexForRosterIn : String ->
   List String ->
   List String ->
   List String ->
-  <IO> Result StdlibIndexError StdlibIndex
+  <IO> Result (List StdlibIndexError) StdlibIndex
 indexForRosterIn sdir shardDir roster root keepAll only disable paths =
   indexForRostersIn
     sdir
@@ -774,49 +773,29 @@ indexForRostersIn : String ->
   List String ->
   List String ->
   List String ->
-  <IO> Result StdlibIndexError StdlibIndex
+  <IO> Result (List StdlibIndexError) StdlibIndex
 indexForRostersIn sdir shardDir roster projects root keepAll only disable paths =
-  match packageFaultIn sdir paths
-    Some err => Err err
-    None =>
-      indexForRostersChecked
-        sdir
-        shardDir
-        roster
-        projects
-        root
-        keepAll
-        only
-        disable
-        paths
-
-indexForRostersChecked : String ->
-  String ->
-  List Rule ->
-  List ProjectRule ->
-  String ->
-  Bool ->
-  List String ->
-  List String ->
-  List String ->
-  <IO> Result StdlibIndexError StdlibIndex
-indexForRostersChecked sdir shardDir roster projects root keepAll only disable paths =
-  let only2 = if keepAll then [] else only
-  let disable2 = if keepAll then [] else disable
-  if anyActive needsProjectIndex roster only2 disable2
-    || anyProjectActive needsProjectIndex projects only2 disable2 then
-    buildProjectIndexResultRootsIn sdir shardDir (if root == "" then
-      projectRootsOf sdir paths
-    else
-      [canonicalOrSelf root])
-  else if anyActive needsStdlibIndex roster only2 disable2
-    || anyProjectActive needsStdlibIndex projects only2 disable2
-    || (anyActive needsWildIndex roster only2 disable2
-        || anyProjectActive needsWildIndex projects only2 disable2)
-      && anyPathWild paths then
-    buildStdlibIndexResultIn sdir shardDir
-  else
-    Ok emptyStdlibIndex
+  match packageFaultsIn sdir paths
+    [] =>
+      let only2 = if keepAll then [] else only
+      let disable2 = if keepAll then [] else disable
+      let built =
+        if anyActive needsProjectIndex roster only2 disable2
+          || anyProjectActive needsProjectIndex projects only2 disable2 then
+          buildProjectIndexResultRootsIn sdir shardDir (if root == "" then
+            projectRootsOf sdir paths
+          else
+            [canonicalOrSelf root])
+        else if anyActive needsStdlibIndex roster only2 disable2
+          || anyProjectActive needsStdlibIndex projects only2 disable2
+          || (anyActive needsWildIndex roster only2 disable2
+              || anyProjectActive needsWildIndex projects only2 disable2)
+            && anyPathWild paths then
+          buildStdlibIndexResultIn sdir shardDir
+        else
+          Ok emptyStdlibIndex
+      mapErr (e => [e]) built
+    faults => Err faults
 
 -- Whether some project rule that survives `--only`/`--disable` has the need
 -- `declares` tests for.
@@ -849,39 +828,31 @@ projectRootOfPath sdir path =
 
 -- The package faults of the projects the linted `paths` belong to, worded as
 -- `medaka check` words them: one `packageFaultsOf` call per project root, asked
--- of the first path under it, the faults of every faulty project joined, and
--- the diagnostic attributed to the manifest the first fault cites.  A project
--- whose packages are invalid has no index to build and no file to lint.
-packageFaultIn : String -> List String -> <IO> Option StdlibIndexError
-packageFaultIn sdir paths =
-  let faults = packageFaultsGo sdir paths
-  match faults
-    [] => None
-    (path, fault) :: _ =>
-      let msg = joinNl (map (f => loadErrorMessage (snd f)) faults)
-      map
-        ((code, _, file, _, loc) => StdlibIndexError {
+-- of the first path under it, and one diagnostic per faulty project, attributed
+-- to the manifest its fault cites.  A project whose packages are invalid has no
+-- index to build and no file to lint, and one faulty project refuses the whole
+-- run.
+packageFaultsIn : String -> List String -> <IO> List StdlibIndexError
+packageFaultsIn sdir paths =
+  let byRoot = map (p => (projectRootOfPath sdir p, p)) paths
+  flatMap
+    (rp => packageFaultOf sdir (snd rp))
+    (nubBy (a b => fst a == fst b) byRoot)
+
+packageFaultOf : String -> String -> <IO> List StdlibIndexError
+packageFaultOf sdir path =
+  match packageFaultsOf path (targetSearchRoots sdir path)
+    None => []
+    Some fault => match loadErrorSite path fault
+      None => []
+      Some (code, _, file, _, loc) => [
+        StdlibIndexError {
           path = file,
           source = "",
-          diagnostic = Diag SevError (Coded code) msg loc None None,
-        })
-        (loadErrorSite path fault)
-
-packageFaultsGo : String -> List String -> <IO> List (String, LoadError)
-packageFaultsGo sdir paths = go paths
-  where
-    seen = HS.fromList ([] : List String)
-    go [] = []
-    go (path :: rest) =
-      let root = projectRootOfPath sdir path
-      if HS.has root seen then
-        go rest
-      else
-        HS.insertInPlace root seen
-        let here = match packageFaultsOf path (targetSearchRoots sdir path)
-          Some fault => [(path, fault)]
-          None => []
-        here ++ go rest
+          diagnostic =
+            Diag SevError (Coded code) (loadErrorMessage fault) loc None None,
+        },
+      ]
 
 anyPathWild : List String -> <IO> Bool
 anyPathWild [] = False
@@ -1919,7 +1890,7 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false) (mem "IfaceMethod" true) (mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Pat" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "ExprKind" true) (mem "childExprs" false) (mem "declBodies" false) (mem "exprKind" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "parseWithPositions" false) (mem "parseResultPairs" false) (mem "parseWithPositionsOptPairs" false) (mem "prescanErrorPairs" false) (mem "ParseError" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false) (mem "canonicalPathId" false) (mem "LoadError" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "loadErrorSite" false) (mem "moduleFileOf" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false) (mem "canonicalPathId" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "loadErrorSite" false) (mem "moduleFileOf" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "collectMdkFiles" false))))
 (DUse false (UseGroup ("tools" "lint_cache") ((mem "ruleSetStamp" false))))
@@ -1928,7 +1899,7 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "joinNl" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "reverseL" false) (mem "splitNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "nub" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "nub" false) (mem "nubBy" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "lines" false) (mem "split" false "splitString"))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
@@ -2070,16 +2041,14 @@ appendIfPath file diag (path, src, diags) =
 (DFunDef false "anyActive" ((PVar "declares") (PVar "roster") (PVar "only") (PVar "disable")) (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "activeWith") (EVar "declares")) (EVar "only")) (EVar "disable"))) (EVar "roster")))
 (DTypeSig false "activeWith" (TyFun (TyFun (TyCon "RuleMeta") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Rule") (TyCon "Bool"))))))
 (DFunDef false "activeWith" ((PVar "declares") (PVar "only") (PVar "disable") (PVar "r")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "declares") (EFieldAccess (EVar "r") "meta")) (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "only")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "r") "name")) (EVar "only")))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "r") "name")) (EVar "disable")))))
-(DTypeSig true "indexForRun" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex"))))))))
+(DTypeSig true "indexForRun" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "StdlibIndexError"))) (TyCon "StdlibIndex"))))))))
 (DFunDef false "indexForRun" ((PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexForRoster") (EVar "allRules")) (ELit (LString ""))) (EVar "keepAll")) (EVar "only")) (EVar "disable")) (EVar "paths")))
-(DTypeSig true "indexForRoster" (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex"))))))))))
+(DTypeSig true "indexForRoster" (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "StdlibIndexError"))) (TyCon "StdlibIndex"))))))))))
 (DFunDef false "indexForRoster" ((PVar "roster") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexForRosterIn") (EApp (EVar "lintStdlibDir") (ELit LUnit))) (EApp (EVar "stdlibShardDir") (ELit LUnit))) (EVar "roster")) (EVar "root")) (EVar "keepAll")) (EVar "only")) (EVar "disable")) (EVar "paths")))
-(DTypeSig true "indexForRosterIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex"))))))))))))
+(DTypeSig true "indexForRosterIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "StdlibIndexError"))) (TyCon "StdlibIndex"))))))))))))
 (DFunDef false "indexForRosterIn" ((PVar "sdir") (PVar "shardDir") (PVar "roster") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexForRostersIn") (EVar "sdir")) (EVar "shardDir")) (EVar "roster")) (EVar "allProjectRules")) (EVar "root")) (EVar "keepAll")) (EVar "only")) (EVar "disable")) (EVar "paths")))
-(DTypeSig true "indexForRostersIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex")))))))))))))
-(DFunDef false "indexForRostersIn" ((PVar "sdir") (PVar "shardDir") (PVar "roster") (PVar "projects") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EMatch (EApp (EApp (EVar "packageFaultIn") (EVar "sdir")) (EVar "paths")) (arm (PCon "Some" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexForRostersChecked") (EVar "sdir")) (EVar "shardDir")) (EVar "roster")) (EVar "projects")) (EVar "root")) (EVar "keepAll")) (EVar "only")) (EVar "disable")) (EVar "paths")))))
-(DTypeSig false "indexForRostersChecked" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex")))))))))))))
-(DFunDef false "indexForRostersChecked" ((PVar "sdir") (PVar "shardDir") (PVar "roster") (PVar "projects") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EBlock (DoLet false false (PVar "only2") (EIf (EVar "keepAll") (EListLit) (EVar "only"))) (DoLet false false (PVar "disable2") (EIf (EVar "keepAll") (EListLit) (EVar "disable"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsProjectIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsProjectIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EApp (EApp (EApp (EVar "buildProjectIndexResultRootsIn") (EVar "sdir")) (EVar "shardDir")) (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EApp (EApp (EVar "projectRootsOf") (EVar "sdir")) (EVar "paths")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsStdlibIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsStdlibIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EBinOp "&&" (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsWildIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsWildIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EApp (EVar "anyPathWild") (EVar "paths")))) (EApp (EApp (EVar "buildStdlibIndexResultIn") (EVar "sdir")) (EVar "shardDir")) (EApp (EVar "Ok") (EVar "emptyStdlibIndex")))))))
+(DTypeSig true "indexForRostersIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "StdlibIndexError"))) (TyCon "StdlibIndex")))))))))))))
+(DFunDef false "indexForRostersIn" ((PVar "sdir") (PVar "shardDir") (PVar "roster") (PVar "projects") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EMatch (EApp (EApp (EVar "packageFaultsIn") (EVar "sdir")) (EVar "paths")) (arm (PList) () (EBlock (DoLet false false (PVar "only2") (EIf (EVar "keepAll") (EListLit) (EVar "only"))) (DoLet false false (PVar "disable2") (EIf (EVar "keepAll") (EListLit) (EVar "disable"))) (DoLet false false (PVar "built") (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsProjectIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsProjectIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EApp (EApp (EApp (EVar "buildProjectIndexResultRootsIn") (EVar "sdir")) (EVar "shardDir")) (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EApp (EApp (EVar "projectRootsOf") (EVar "sdir")) (EVar "paths")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsStdlibIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsStdlibIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EBinOp "&&" (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsWildIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsWildIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EApp (EVar "anyPathWild") (EVar "paths")))) (EApp (EApp (EVar "buildStdlibIndexResultIn") (EVar "sdir")) (EVar "shardDir")) (EApp (EVar "Ok") (EVar "emptyStdlibIndex"))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EListLit (EVar "e")))) (EVar "built"))))) (arm (PVar "faults") () (EApp (EVar "Err") (EVar "faults")))))
 (DTypeSig false "anyProjectActive" (TyFun (TyFun (TyCon "RuleMeta") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))
 (DFunDef false "anyProjectActive" ((PVar "declares") (PVar "projects") (PVar "only") (PVar "disable")) (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "projectActiveWith") (EVar "declares")) (EVar "only")) (EVar "disable"))) (EVar "projects")))
 (DTypeSig false "projectActiveWith" (TyFun (TyFun (TyCon "RuleMeta") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ProjectRule") (TyCon "Bool"))))))
@@ -2088,10 +2057,10 @@ appendIfPath file diag (path, src, diags) =
 (DFunDef false "projectRootsOf" ((PVar "sdir") (PVar "paths")) (EApp (EVar "nub") (EApp (EApp (EVar "map") (EApp (EVar "projectRootOfPath") (EVar "sdir"))) (EVar "paths"))))
 (DTypeSig false "projectRootOfPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "projectRootOfPath" ((PVar "sdir") (PVar "path")) (EBinOp "|>" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "sdir")) (EVar "path"))) (EVar "findProjectRootOrSelf")))
-(DTypeSig false "packageFaultIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "StdlibIndexError"))))))
-(DFunDef false "packageFaultIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "faults") (EApp (EApp (EVar "packageFaultsGo") (EVar "sdir")) (EVar "paths"))) (DoExpr (EMatch (EVar "faults") (arm (PList) () (EVar "None")) (arm (PCons (PTuple (PVar "path") (PVar "fault")) PWild) () (EBlock (DoLet false false (PVar "msg") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EApp (EVar "loadErrorMessage") (EApp (EVar "snd") (EVar "f"))))) (EVar "faults")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "code") PWild (PVar "file") PWild (PVar "loc"))) (ERecordCreate "StdlibIndexError" ((fa "path" (EVar "file")) (fa "source" (ELit (LString ""))) (fa "diagnostic" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "None")) (EVar "None"))))))) (EApp (EApp (EVar "loadErrorSite") (EVar "path")) (EVar "fault"))))))))))
-(DTypeSig false "packageFaultsGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "LoadError")))))))
-(DFunDef false "packageFaultsGo" ((PVar "sdir") (PVar "paths")) (ELetGroup ((lgb "seen" (clause () (EApp (EVar "HS.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "String")))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "path") (PVar "rest"))) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "path"))) (DoExpr (EIf (EApp (EApp (EVar "HS.has") (EVar "root")) (EVar "seen")) (EApp (EVar "go") (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EVar "HS.insertInPlace") (EVar "root")) (EVar "seen"))) (DoLet false false (PVar "here") (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "sdir")) (EVar "path"))) (arm (PCon "Some" (PVar "fault")) () (EListLit (ETuple (EVar "path") (EVar "fault")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "paths"))))
+(DTypeSig false "packageFaultsIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
+(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "byRoot") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))) (EVar "paths"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "rp")) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EApp (EVar "snd") (EVar "rp"))))) (EApp (EApp (EVar "nubBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))))
+(DTypeSig false "packageFaultOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
+(DFunDef false "packageFaultOf" ((PVar "sdir") (PVar "path")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "sdir")) (EVar "path"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "fault")) () (EMatch (EApp (EApp (EVar "loadErrorSite") (EVar "path")) (EVar "fault")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "code") PWild (PVar "file") PWild (PVar "loc"))) () (EListLit (ERecordCreate "StdlibIndexError" ((fa "path" (EVar "file")) (fa "source" (ELit (LString ""))) (fa "diagnostic" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "loadErrorMessage") (EVar "fault"))) (EVar "loc")) (EVar "None")) (EVar "None")))))))))))
 (DTypeSig false "anyPathWild" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "anyPathWild" ((PList)) (EVar "False"))
 (DFunDef false "anyPathWild" ((PCons (PVar "p") (PVar "rest"))) (EBinOp "||" (EApp (EVar "sourceHasWildImport") (EApp (EVar "readFileSafe") (EVar "p"))) (EApp (EVar "anyPathWild") (EVar "rest"))))
@@ -2329,7 +2298,7 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false) (mem "IfaceMethod" true) (mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Pat" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "ExprKind" true) (mem "childExprs" false) (mem "declBodies" false) (mem "exprKind" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "parseWithPositions" false) (mem "parseResultPairs" false) (mem "parseWithPositionsOptPairs" false) (mem "prescanErrorPairs" false) (mem "ParseError" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false) (mem "canonicalPathId" false) (mem "LoadError" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "loadErrorSite" false) (mem "moduleFileOf" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false) (mem "canonicalPathId" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "loadErrorSite" false) (mem "moduleFileOf" false) (mem "packageFaultsOf" false) (mem "readDeps" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "collectMdkFiles" false))))
 (DUse false (UseGroup ("tools" "lint_cache") ((mem "ruleSetStamp" false))))
@@ -2338,7 +2307,7 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "joinNl" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "reverseL" false) (mem "splitNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "setInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "nub" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "nub" false) (mem "nubBy" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "lines" false) (mem "split" false "splitString"))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
@@ -2480,16 +2449,14 @@ appendIfPath file diag (path, src, diags) =
 (DFunDef false "anyActive" ((PVar "declares") (PVar "roster") (PVar "only") (PVar "disable")) (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "activeWith") (EVar "declares")) (EVar "only")) (EVar "disable"))) (EVar "roster")))
 (DTypeSig false "activeWith" (TyFun (TyFun (TyCon "RuleMeta") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Rule") (TyCon "Bool"))))))
 (DFunDef false "activeWith" ((PVar "declares") (PVar "only") (PVar "disable") (PVar "r")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "declares") (EFieldAccess (EVar "r") "meta")) (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "only")) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "r") "name")) (EVar "only")))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "r") "name")) (EVar "disable")))))
-(DTypeSig true "indexForRun" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex"))))))))
+(DTypeSig true "indexForRun" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "StdlibIndexError"))) (TyCon "StdlibIndex"))))))))
 (DFunDef false "indexForRun" ((PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexForRoster") (EVar "allRules")) (ELit (LString ""))) (EVar "keepAll")) (EVar "only")) (EVar "disable")) (EVar "paths")))
-(DTypeSig true "indexForRoster" (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex"))))))))))
+(DTypeSig true "indexForRoster" (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "StdlibIndexError"))) (TyCon "StdlibIndex"))))))))))
 (DFunDef false "indexForRoster" ((PVar "roster") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexForRosterIn") (EApp (EVar "lintStdlibDir") (ELit LUnit))) (EApp (EVar "stdlibShardDir") (ELit LUnit))) (EVar "roster")) (EVar "root")) (EVar "keepAll")) (EVar "only")) (EVar "disable")) (EVar "paths")))
-(DTypeSig true "indexForRosterIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex"))))))))))))
+(DTypeSig true "indexForRosterIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "StdlibIndexError"))) (TyCon "StdlibIndex"))))))))))))
 (DFunDef false "indexForRosterIn" ((PVar "sdir") (PVar "shardDir") (PVar "roster") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexForRostersIn") (EVar "sdir")) (EVar "shardDir")) (EVar "roster")) (EVar "allProjectRules")) (EVar "root")) (EVar "keepAll")) (EVar "only")) (EVar "disable")) (EVar "paths")))
-(DTypeSig true "indexForRostersIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex")))))))))))))
-(DFunDef false "indexForRostersIn" ((PVar "sdir") (PVar "shardDir") (PVar "roster") (PVar "projects") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EMatch (EApp (EApp (EVar "packageFaultIn") (EVar "sdir")) (EVar "paths")) (arm (PCon "Some" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexForRostersChecked") (EVar "sdir")) (EVar "shardDir")) (EVar "roster")) (EVar "projects")) (EVar "root")) (EVar "keepAll")) (EVar "only")) (EVar "disable")) (EVar "paths")))))
-(DTypeSig false "indexForRostersChecked" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "StdlibIndexError")) (TyCon "StdlibIndex")))))))))))))
-(DFunDef false "indexForRostersChecked" ((PVar "sdir") (PVar "shardDir") (PVar "roster") (PVar "projects") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EBlock (DoLet false false (PVar "only2") (EIf (EVar "keepAll") (EListLit) (EVar "only"))) (DoLet false false (PVar "disable2") (EIf (EVar "keepAll") (EListLit) (EVar "disable"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsProjectIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsProjectIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EApp (EApp (EApp (EVar "buildProjectIndexResultRootsIn") (EVar "sdir")) (EVar "shardDir")) (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EApp (EApp (EVar "projectRootsOf") (EVar "sdir")) (EVar "paths")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsStdlibIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsStdlibIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EBinOp "&&" (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsWildIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsWildIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EApp (EVar "anyPathWild") (EVar "paths")))) (EApp (EApp (EVar "buildStdlibIndexResultIn") (EVar "sdir")) (EVar "shardDir")) (EApp (EVar "Ok") (EVar "emptyStdlibIndex")))))))
+(DTypeSig true "indexForRostersIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "StdlibIndexError"))) (TyCon "StdlibIndex")))))))))))))
+(DFunDef false "indexForRostersIn" ((PVar "sdir") (PVar "shardDir") (PVar "roster") (PVar "projects") (PVar "root") (PVar "keepAll") (PVar "only") (PVar "disable") (PVar "paths")) (EMatch (EApp (EApp (EVar "packageFaultsIn") (EVar "sdir")) (EVar "paths")) (arm (PList) () (EBlock (DoLet false false (PVar "only2") (EIf (EVar "keepAll") (EListLit) (EVar "only"))) (DoLet false false (PVar "disable2") (EIf (EVar "keepAll") (EListLit) (EVar "disable"))) (DoLet false false (PVar "built") (EIf (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsProjectIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsProjectIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EApp (EApp (EApp (EVar "buildProjectIndexResultRootsIn") (EVar "sdir")) (EVar "shardDir")) (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EApp (EApp (EVar "projectRootsOf") (EVar "sdir")) (EVar "paths")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsStdlibIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsStdlibIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EBinOp "&&" (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "anyActive") (EVar "needsWildIndex")) (EVar "roster")) (EVar "only2")) (EVar "disable2")) (EApp (EApp (EApp (EApp (EVar "anyProjectActive") (EVar "needsWildIndex")) (EVar "projects")) (EVar "only2")) (EVar "disable2"))) (EApp (EVar "anyPathWild") (EVar "paths")))) (EApp (EApp (EVar "buildStdlibIndexResultIn") (EVar "sdir")) (EVar "shardDir")) (EApp (EVar "Ok") (EVar "emptyStdlibIndex"))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EListLit (EVar "e")))) (EVar "built"))))) (arm (PVar "faults") () (EApp (EVar "Err") (EVar "faults")))))
 (DTypeSig false "anyProjectActive" (TyFun (TyFun (TyCon "RuleMeta") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))
 (DFunDef false "anyProjectActive" ((PVar "declares") (PVar "projects") (PVar "only") (PVar "disable")) (EApp (EApp (EVar "anyList") (EApp (EApp (EApp (EVar "projectActiveWith") (EVar "declares")) (EVar "only")) (EVar "disable"))) (EVar "projects")))
 (DTypeSig false "projectActiveWith" (TyFun (TyFun (TyCon "RuleMeta") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ProjectRule") (TyCon "Bool"))))))
@@ -2498,10 +2465,10 @@ appendIfPath file diag (path, src, diags) =
 (DFunDef false "projectRootsOf" ((PVar "sdir") (PVar "paths")) (EApp (EVar "nub") (EApp (EApp (EMethodRef "map") (EApp (EVar "projectRootOfPath") (EVar "sdir"))) (EVar "paths"))))
 (DTypeSig false "projectRootOfPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "projectRootOfPath" ((PVar "sdir") (PVar "path")) (EBinOp "|>" (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "sdir")) (EVar "path"))) (EVar "findProjectRootOrSelf")))
-(DTypeSig false "packageFaultIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "StdlibIndexError"))))))
-(DFunDef false "packageFaultIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "faults") (EApp (EApp (EVar "packageFaultsGo") (EVar "sdir")) (EVar "paths"))) (DoExpr (EMatch (EVar "faults") (arm (PList) () (EVar "None")) (arm (PCons (PTuple (PVar "path") (PVar "fault")) PWild) () (EBlock (DoLet false false (PVar "msg") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EApp (EVar "loadErrorMessage") (EApp (EVar "snd") (EVar "f"))))) (EVar "faults")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "code") PWild (PVar "file") PWild (PVar "loc"))) (ERecordCreate "StdlibIndexError" ((fa "path" (EVar "file")) (fa "source" (ELit (LString ""))) (fa "diagnostic" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "None")) (EVar "None"))))))) (EApp (EApp (EVar "loadErrorSite") (EVar "path")) (EVar "fault"))))))))))
-(DTypeSig false "packageFaultsGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "LoadError")))))))
-(DFunDef false "packageFaultsGo" ((PVar "sdir") (PVar "paths")) (ELetGroup ((lgb "seen" (clause () (EApp (EVar "HS.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "String")))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "path") (PVar "rest"))) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "path"))) (DoExpr (EIf (EApp (EApp (EVar "HS.has") (EVar "root")) (EVar "seen")) (EApp (EVar "go") (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EVar "HS.insertInPlace") (EVar "root")) (EVar "seen"))) (DoLet false false (PVar "here") (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "sdir")) (EVar "path"))) (arm (PCon "Some" (PVar "fault")) () (EListLit (ETuple (EVar "path") (EVar "fault")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "paths"))))
+(DTypeSig false "packageFaultsIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
+(DFunDef false "packageFaultsIn" ((PVar "sdir") (PVar "paths")) (EBlock (DoLet false false (PVar "byRoot") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "sdir")) (EVar "p")) (EVar "p")))) (EVar "paths"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "rp")) (EApp (EApp (EVar "packageFaultOf") (EVar "sdir")) (EApp (EVar "snd") (EVar "rp"))))) (EApp (EApp (EVar "nubBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "byRoot"))))))
+(DTypeSig false "packageFaultOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "StdlibIndexError"))))))
+(DFunDef false "packageFaultOf" ((PVar "sdir") (PVar "path")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "path")) (EApp (EApp (EVar "targetSearchRoots") (EVar "sdir")) (EVar "path"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "fault")) () (EMatch (EApp (EApp (EVar "loadErrorSite") (EVar "path")) (EVar "fault")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "code") PWild (PVar "file") PWild (PVar "loc"))) () (EListLit (ERecordCreate "StdlibIndexError" ((fa "path" (EVar "file")) (fa "source" (ELit (LString ""))) (fa "diagnostic" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevError")) (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "loadErrorMessage") (EVar "fault"))) (EVar "loc")) (EVar "None")) (EVar "None")))))))))))
 (DTypeSig false "anyPathWild" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "anyPathWild" ((PList)) (EVar "False"))
 (DFunDef false "anyPathWild" ((PCons (PVar "p") (PVar "rest"))) (EBinOp "||" (EApp (EVar "sourceHasWildImport") (EApp (EVar "readFileSafe") (EVar "p"))) (EApp (EVar "anyPathWild") (EVar "rest"))))

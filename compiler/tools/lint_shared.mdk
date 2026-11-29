@@ -221,6 +221,14 @@ export
 isStdlibPath : String -> Bool
 isStdlibPath path = contains "stdlib" (splitOnChar '/' path)
 
+-- The path a rule scopes the file by: its canonical path when the caller looked
+-- (`withCanonPath`), else the path as typed.  A link into the stdlib is the
+-- stdlib's file, so a rule that asks where the file lives asks of this path.
+export
+factFilePath : FileFacts -> String -> String
+factFilePath facts path =
+  if facts.ffCanonPath == "" then path else facts.ffCanonPath
+
 -- The import id a path under `stdlib/` names: the segments after the last
 -- `stdlib` segment, dot-joined, so `stdlib/crypto/hmac.mdk` is `crypto.hmac`.
 -- `None` for a path with no `stdlib` segment.  Not a loader module id: it names

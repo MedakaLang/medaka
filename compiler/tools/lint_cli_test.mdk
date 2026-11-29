@@ -6,7 +6,7 @@
 -- `[lint] internal = true`, `p5` has none.  Every case runs the binary from a
 -- chosen directory and reads the exit code and the merged output.
 import test.{Expectation, expectEach, expectEqual, expectTrue, fail}
-import test_process.{boundedVerb, medakaBin, withScratchDir}
+import test_process.{boundedVerb, medakaBin, medakaRoot, withScratchDir}
 import string.{concat, contains, split, unwords}
 import list.{replicate}
 import support.path.{canonicalOrSelf}
@@ -475,3 +475,89 @@ test "lint of a project whose manifest line is refused prints the refusal and ex
               1
               (contains "`key` opens a multi-line string")
               (lintIn "\{dir}/r1" ["main.mdk"]))
+
+-- Faults in several projects are one diagnostic per faulty project, each filed
+-- under its own manifest, as `medaka check` files them.
+stageTwoFaults : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageTwoFaults dir = do
+  _ <- stageFault dir
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/fault2"]
+  _ <- writeFile
+    "\{dir}/fault2/medaka.toml"
+    "[package]\nname = \"app2\"\n\n[dependencies]\ny = \"../nonexist2\"\n"
+  writeFile "\{dir}/fault2/main.mdk" "main = println \"hi\"\n"
+
+occurrences : String -> String -> Int
+occurrences needle out = length (split needle out) - 1
+
+test "lint --json files each faulty project's fault under its own manifest" = withScratchDir
+  (dir => match stageTwoFaults dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ => expectEach [
+      (
+        "two diagnostics, one per manifest, each with its own project's text",
+        graded
+          1
+          (out =>
+            occurrences "\"code\":\"R-PACKAGE-MANIFEST\"" out == 2
+              && contains "\"file\":\"fault/medaka.toml\"" out
+              && contains "\"file\":\"fault2/medaka.toml\"" out
+              && contains "dependency `x` \{missingDep}" out
+              && contains "dependency `y` \{missingDep}" out)
+          (lintIn dir ["--json", "fault/main.mdk", "fault2/main.mdk"]),
+      ),
+      (
+        "the text form prints both faults",
+        graded
+          1
+          (out =>
+            contains "fault/medaka.toml:5: dependency `x` \{missingDep}" out
+              && contains
+                "fault2/medaka.toml:5: dependency `y` \{missingDep}"
+                out)
+          (lintIn dir ["fault/main.mdk", "fault2/main.mdk"]),
+      ),
+    ])
+
+-- A link into the stdlib is the stdlib's file (`doors/e6/app/hm.mdk` links to
+-- `stdlib/hash_map.mdk`), so the rules that exempt the stdlib exempt it too;
+-- `own/shape.mdk` is the control that the rule fires on a file of a project.
+derivableSrc : String
+derivableSrc =
+  "data Shape = Circle | Square\n\nimpl Eq Shape where\n  eq Circle Circle = True\n  eq Square Square = True\n  eq _ _ = False\n"
+
+reportsDerivable : String -> Bool
+reportsDerivable out = contains "[rule-hand-rolled-derivable]" out
+
+test "lint scopes the stdlib-path rules by the real file of a link into the stdlib" = withScratchDir
+  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/own"]
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ => match writeFile "\{dir}/own/shape.mdk" derivableSrc
+      Err e => fail "could not stage the scratch tree: \{e}"
+      Ok _ =>
+        let door = "\{medakaRoot ()}/test/cross_project_fixtures/doors/e6/app"
+        expectEach [
+          (
+            "the link is silent",
+            graded
+              0
+              (out => not (reportsDerivable out))
+              (lintIn door ["hm.mdk"]),
+          ),
+          (
+            "the link is not denied",
+            graded
+              0
+              (out => not (reportsDerivable out))
+              (lintIn door ["--deny=rule-hand-rolled-derivable", "hm.mdk"]),
+          ),
+          (
+            "a file of a project is still reported",
+            graded
+              0
+              reportsDerivable
+              (lintIn "\{dir}/own" [
+                "--only=rule-hand-rolled-derivable", "shape.mdk"
+              ]),
+          ),
+        ])

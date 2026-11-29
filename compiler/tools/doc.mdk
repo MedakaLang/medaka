@@ -1882,10 +1882,6 @@ loadFailureText : String -> List String -> <IO> String
 loadFailureText filename roots =
   match loadProgramFilesLocatedE (_ => None) filename roots
     Err le =>
-      loadErrorText
-        (optionOr "" (last roots))
-        (resultOr "" (readSource filename))
-        filename
-        le
+      loadErrorText (last roots) (resultOr "" (readSource filename)) filename le
     Ok _ =>
       "medaka doc: '\{filename}' has an unresolved import graph (missing or cyclic import) — signatures unavailable"
