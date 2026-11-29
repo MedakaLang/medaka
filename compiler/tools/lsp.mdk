@@ -1864,28 +1864,31 @@ publishFor runtimeSrc coreSrc uri text docs =
 -- A manifest whose `[target]` cannot be read is published as a diagnostic on
 -- the manifest and the file is analyzed under no profile.
 selectProjectProfileFor : String -> Docs -> <IO> Docs
-selectProjectProfileFor file docs = match carryProjectProfile None file
-  Ok _ => clearFlaggedManifest file docs
-  Err msg => match manifestPathOf file
-    None => docs
-    Some path =>
-      publishEach docs omEmpty [
-        (
-          path,
-          [mkDiag SevError RModuleLoad msg (Some (Loc path 1 1 1 1))],
-        ),
-      ]
-      docsFlag path docs
+selectProjectProfileFor file docs =
+  let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
+  match carryProjectProfile None stdlibDir file
+    Ok _ => clearFlaggedManifest file docs
+    Err msg => match manifestPathOf stdlibDir file
+      None => docs
+      Some path =>
+        publishEach docs omEmpty [
+          (
+            path,
+            [mkDiag SevError RModuleLoad msg (Some (Loc path 1 1 1 1))],
+          ),
+        ]
+        docsFlag path docs
 
 clearFlaggedManifest : String -> Docs -> <IO> Docs
-clearFlaggedManifest file docs = match manifestPathOf file
-  None => docs
-  Some path =>
-    if docsFlagged path docs then
-      publishEach docs omEmpty [(path, [])]
-      docsUnflag path docs
-    else
-      docs
+clearFlaggedManifest file docs =
+  match manifestPathOf (lspMedakaRoot "." ++ "/stdlib") file
+    None => docs
+    Some path =>
+      if docsFlagged path docs then
+        publishEach docs omEmpty [(path, [])]
+        docsUnflag path docs
+      else
+        docs
 
 docsFlagged : String -> Docs -> Bool
 docsFlagged path (Docs _ flagged _ _ _ _ _) = contains path flagged

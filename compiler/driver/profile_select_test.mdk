@@ -42,7 +42,7 @@ analyzedIn rsrc csrc manifestText = do
   let written = andThen (writeFile (dir ++ "/medaka.toml") manifestText) (_ =>
     writeFile entry program)
   let stdlibDir = "stdlib"
-  let selected = carryProjectProfile None entry
+  let selected = carryProjectProfile None stdlibDir entry
   let results =
     analyzeProject
       (stdlibExportsReader stdlibDir)
@@ -88,7 +88,7 @@ selectionIn manifestText = do
   dir <- makeTempDir ()
   let entry = dir ++ "/medaka.toml"
   let written = writeFile entry manifestText
-  let selected = andThen written (_ => selectProjectProfile None entry)
+  let selected = andThen written (_ => selectProjectProfile None "stdlib" entry)
   let _ = cleanupTempDir dir
   map (p => optionOr "none" (map profileName p)) selected
 

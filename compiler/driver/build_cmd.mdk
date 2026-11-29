@@ -47,6 +47,7 @@ import driver.loader.{
   readForeignLibs,
   targetSearchRoots,
 }
+import driver.package_graph.{entryDirOf}
 import support.path.{
   dirOf, baseOf, cacheRootOf, chopExt, joinPath, canonicalOrSelf
 }
@@ -407,7 +408,8 @@ scratchCandidatesFrom tmpdir scratch =
 export
 scratchProjectManifest : String -> String -> <IO> String
 scratchProjectManifest projectName target =
-  let root = canonicalOrSelf (findProjectRootOrSelf (dirOf target))
+  let home = entryDirOf (installedStdlib ()) target
+  let root = canonicalOrSelf (findProjectRootOrSelf home)
   scratchManifestText projectName (readDeps root)
 
 -- A native probe needs the target's declared dependencies AND one private path
@@ -427,10 +429,10 @@ scratchProbeManifest : String ->
   String ->
   <IO> Result ScratchManifestError String
 scratchProbeManifest projectName target runtimeDepName =
-  let targetRoot = canonicalOrSelf (findProjectRootOrSelf (dirOf target))
+  let stdlib = installedStdlib ()
+  let home = entryDirOf stdlib target
+  let targetRoot = canonicalOrSelf (findProjectRootOrSelf home)
   let deps = readDeps targetRoot
-  let medakaRoot = canonicalOrSelf (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()))
-  let stdlib = joinPath medakaRoot "stdlib"
   if scratchDepExists runtimeDepName deps then
     Err
       (ScratchFailure
@@ -441,6 +443,13 @@ scratchProbeManifest projectName target runtimeDepName =
     Some fault => Err (TargetPackages (loadErrorMessage fault))
     None =>
       Ok (scratchManifestText projectName (deps ++ [(runtimeDepName, stdlib)]))
+
+-- The canonical stdlib directory of the medaka install.
+installedStdlib : Unit -> <IO> String
+installedStdlib () =
+  joinPath
+    (canonicalOrSelf (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
+    "stdlib"
 
 -- Why a native probe has no scratch manifest: the target project's packages
 -- are invalid (the fault as `check` words it), or the manifest cannot be made
@@ -1091,7 +1100,8 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
   -- see the loader.mdk doc comment. A single `findProjectRoot` root here would
   -- swallow the sibling-import case whenever a `medaka.toml` sits above the
   -- entry's own directory.
-  let inputRoots = entrySearchRoots (dirOf inputAbs) ++ options.boExtraRoots
+  let inputHome = entryDirOf stdlibDir inputAbs
+  let inputRoots = entrySearchRoots inputHome ++ options.boExtraRoots
   -- Stage the IR inside THIS invocation's private scratch dir (makeTempDir).  It
   -- must not be /tmp/medaka_build_<output basename>.ll, which is only
   -- basename-unique in a GLOBAL directory — concurrent builds writing the same
@@ -1180,9 +1190,9 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
             -- all.
             -- Foreign libraries declared by the PROJECT's medaka.toml (not `root`,
             -- which is the medaka install root that supplies runtime.mdk/core.mdk):
-            -- the project root is found by walking up from the entry, exactly as
-            -- readDeps' callers in loader.mdk do.
-            let ffiRoot = findProjectRootOrSelf (dirOf inputAbs)
+            -- the project root is found by walking up from the directory the
+            -- entry's package is found from, as the load's roots are.
+            let ffiRoot = findProjectRootOrSelf inputHome
             let res = match readForeignLibs ffiRoot
               Err why => buildErr "error: \{why}"
               Ok libs =>
@@ -1292,7 +1302,8 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
   let compilerDir = joinPath root "compiler"
   let stdlibDir = joinPath root "stdlib"
   -- P0-13: see the comment on runBuildNative's inputRoots — same fix.
-  let inputRoots = entrySearchRoots (dirOf inputAbs) ++ options.boExtraRoots
+  let inputRoots =
+    entrySearchRoots (entryDirOf stdlibDir inputAbs) ++ options.boExtraRoots
   -- Same scratch-path invariant as the native path: the WAT is staged in THIS
   -- invocation's private mktemp dir, not at a globally-shared
   -- /tmp/medaka_build_<output basename>.wat that a concurrent build can clobber.

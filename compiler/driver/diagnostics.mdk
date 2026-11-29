@@ -140,7 +140,7 @@ import driver.loader.{
   dropPathTriple,
   projectTrustedMods,
   stdlibOwnership,
-  entrySearchRoots,
+  targetSearchRoots,
   findImportLoc,
   unknownModuleIdOf,
   availableModulesText,
@@ -153,6 +153,7 @@ import driver.loader.{
   findProjectRootOrSelf,
 }
 import support.path.{dirOf, canonicalOrSelf}
+import driver.package_graph.{entryDirOf}
 import driver.main_autoprint.{valueMainCandidate}
 import support.util.{
   endsWith,
@@ -3398,7 +3399,7 @@ checkJsonFileParts : CheckSeed ->
   <IO> (CheckJson, Bool, Option CheckDrive)
 checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir =
   let src = readFileSafe target
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir target
   match loadProgramFilesLocatedNotesE (_ => None) target roots
     Err le => (cjLoadFailure target src stdlibDir le, True, None)
     Ok (modsWithPath, notes) =>
@@ -3494,7 +3495,8 @@ siblingPairFor : List String ->
   <IO> List SiblingPair
 siblingPairFor roots mods mid path =
   if endsWith "_test.mdk" (canonicalOrSelf path) then
-    let deps = readDeps (findProjectRootOrSelf (dirOf path))
+    let home = entryDirOf (optionOr "" (last roots)) path
+    let deps = readDeps (findProjectRootOrSelf home)
     match siblingSubjectId deps roots path
       Some subject =>
         if anyList ((m, _, _) => m == subject) mods then
