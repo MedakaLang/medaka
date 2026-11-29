@@ -55,9 +55,10 @@ import compiler_cli_test_support.{
   chompNewlines, emitterBin, fixtureIn, runMedaka
 }
 import list.{break, drop, dropWhile, lookup, takeWhile}
+import path.{basename, dirname}
 import string.{
-  contains, lines, replaceAll, startsWith, stripPrefix, stripSuffix, trim,
-  unlines, unwords, words
+  contains, lines, replaceAll, startsWith, stripPrefix, stripSuffix, toInt,
+  trim, unlines, unwords, words
 }
 import test.{
   Expectation(..), expectAll, expectEqual, expectEqualText, expectFalse,
@@ -2586,6 +2587,12 @@ test "reader: an integer foreign-library value is refused by build and not read 
 -- directory; the row spells both as the tree's own absolute path before it
 -- looks for the block in the output.  A word edited in the page, a block with no
 -- fixture, or a fixture that stops printing its block, turns the row red.
+--
+-- Under "The entry file and the other doors" the comment line is
+-- `<!-- fixture: doors/<file> <verb> <code> -->`: `medaka <verb>` of the file
+-- `<file>` of `test/cross_project_fixtures/doors`, run in its directory, exits
+-- with `<code>` and prints the block.  The page writes the paths as that run
+-- spells them, so the row replaces none.
 
 -- The text of the manifest of a `forms/` tree: [section] below a `[package]`.
 docForm : String -> String
@@ -2680,6 +2687,21 @@ docChecked env app entry text =
     ["check", entry]
     (out => expectTextContainsAll [expected] out)
 
+-- `medaka <verb> <file>` run in the directory of [file] (its path under
+-- `doors/`) exits with [code] and prints the block [text].
+docDoorRow : String -> String -> String -> String -> <Exec, IO> Expectation
+docDoorRow file verb code text = match toInt code
+  None => fail "the exit code `\{code}` of the fixture comment is not a number"
+  Some wanted =>
+    let full = fixtureIn corpus "doors/\{file}"
+    match runFrom (dirname full) [] [verb, basename full]
+      Err e => fail "could not run `medaka \{verb} \{file}`: \{e}"
+      Ok (got, out) =>
+        if got /= wanted then
+          exitFailure wanted "\{verb} \{file}" got out
+        else
+          labelFail verb (expectTextContainsAll [text] out)
+
 -- The block [text] checked against the tree [fixture] names.
 docBlockRow : String -> String -> <Exec, IO> Expectation
 docBlockRow fixture text = match stripPrefix "reader/" fixture
@@ -2693,9 +2715,15 @@ docBlockRow fixture text = match stripPrefix "reader/" fixture
         False) (entry =>
         docChecked (fetchEnv "\{dir}/cache") "\{dir}/app" entry text))
       None => fail "no manifest named `\{fixture}` in docForms"
-    None =>
-      fail
-        "the fixture comment `\{fixture}` is not `reader/<name>` or `forms/<name>`"
+    None => match stripPrefix "doors/" fixture
+      Some spec => match words spec
+        [file, verb, code] => docDoorRow file verb code text
+        _ =>
+          fail
+            "the fixture comment `\{fixture}` is not `doors/<file> <verb> <code>`"
+      None =>
+        fail
+          "the fixture comment `\{fixture}` is not `reader/<name>`, `forms/<name>` or `doors/<file> <verb> <code>`"
 
 -- Every bare block of [section] has a fixture and is printed by it, and the
 -- section holds at least one.
@@ -2723,6 +2751,10 @@ test "docs: the messages MANIFEST.md quotes are what their fixtures print" =
         labelFail
           "What the reader accepts"
           (docSectionRows (docSection "### What the reader accepts" ls)),
+        labelFail
+          "The entry file and the other doors"
+          (docSectionRows
+            (docSection "### The entry file and the other doors" ls)),
       ]
 
 -- Neither commit is in the cache: the two-roots fault is found without them,
