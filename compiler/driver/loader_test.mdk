@@ -220,7 +220,8 @@ test "allow-internal is granted by the boolean true and by nothing else" = expec
     allowRow "an integer" "allow-internal = 1" False,
     allowRow "false" "allow-internal = false" False,
     allowRow "a line the reader refuses" "allow-internal = True" False,
-    allowRow "a quoted key" "\"allow-internal\" = true" False,
+    allowRow "a quoted key is the key" "\"allow-internal\" = true" True,
+    allowRow "a literal-quoted key is the key" "'allow-internal' = true" True,
     allowRow
       "the first occurrence decides: false first"
       "allow-internal = false\nallow-internal = true"
@@ -324,6 +325,8 @@ test "lint internal is read in [lint] only, from the boolean true" = expectEach
       "a byte order mark before the header"
       "﻿[lint]\ninternal = true"
       True,
+    lintRow "a quoted key is the key" "[lint]\n\"internal\" = true" True,
+    lintRow "a quoted header is the section" "[\"lint\"]\ninternal = true" True,
     lintRow "another section" "[package]\ninternal = true" False,
     lintRow "no section" "internal = true" False,
     lintRow "a string" "[lint]\ninternal = \"true\"" False,
@@ -338,6 +341,10 @@ test "lint internal is read in [lint] only, from the boolean true" = expectEach
     lintRow
       "a key after a multi-line string is not read"
       "[lint]\nnotes = \"\"\"\ninternal = true\n\"\"\""
+      False,
+    lintRow
+      "the first occurrence decides: a refused quoted line first"
+      "[lint]\n\"internal\" = True\ninternal = true"
       False,
     lintRow
       "the first occurrence decides: a refused line first"

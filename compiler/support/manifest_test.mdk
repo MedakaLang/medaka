@@ -7,7 +7,8 @@
 
 import test.{expectEach, expectEqual}
 import support.manifest.{
-  ManifestLine(..), Opener(..), readManifestText, targetProfile
+  ManifestLine(..), Opener(..), firstKey, lineKey, readManifestText,
+  targetProfile
 }
 import toml.{Toml(..), TomlValue(..), parse}
 import list.{get, indexed, last, lookup, take}
@@ -66,6 +67,16 @@ pool = [
   "kw = [\"a\", \"\"\"",
   "kw = [\"a\",",
   "kw = ['''x''']",
+  "\"m\" = \"\"",
+  "'m' = \"\"",
+  "\"stdc++\" = \"\"",
+  "stdc++ = \"\"",
+  "\"internal\" = True",
+  "\"x\" = '''",
+  "'y' = \"\"\"",
+  "k # = \"\"\"",
+  "k = [\"\"\"x\"\"\"\"]",
+  "d = \"\"\"a\"\"\"\"\"",
   "n = 42",
   "[a]",
   "[ a ]",
@@ -79,6 +90,10 @@ pool = [
   "[[a]",
   "[a] b",
   "[\"a\"]",
+  "['a']",
+  "[ \"a\" . b ]",
+  "[a b]",
+  "[a.]",
   "[a.b]",
   "[[a]] # c",
   " [a] ",
@@ -158,7 +173,9 @@ openerForms = [
   ("description = \"\"\"", OpensString "description"),
   ("members = [", OpensArray "members"),
   ("notes = '''", OpensString "notes"),
-  ("\"a=b\" = \"\"\"", OpensString "\"a=b\""),
+  ("\"a=b\" = \"\"\"", OpensString "a=b"),
+  ("\"x\" = '''", OpensString "x"),
+  ("'y' = \"\"\"", OpensString "y"),
   ("kw = [\"\"\"", OpensArray "kw"),
   ("kw = [\"a\", \"\"\"", OpensArray "kw"),
   ("kw = [\"a\",", OpensArray "kw"),
@@ -262,9 +279,35 @@ test "a line that opens a multi-line value ends the reading" = expectEach [
   (
     "a quoted key may hold an equals sign",
     expectEqual
-      [(3, Some (OpensString "\"a=b\""))]
+      [(3, Some (OpensString "a=b"))]
       (openers
         "[package]\nname = \"app\"\n\"a=b\" = \"\"\"\nallow-internal = true\n\"\"\""),
+  ),
+  (
+    "a text before the equals sign that is no TOML key opens nothing",
+    expectEqual
+      [(2, None), (3, None)]
+      (openers "[package]\nk # = \"\"\"\nzz = vendor"),
+  ),
+  (
+    "a run of four quotes closes an array's string on its line",
+    expectEqual
+      [(1, None), (2, None)]
+      (openers "k = [\"\"\"x\"\"\"\"]\nzz = vendor"),
+  ),
+  (
+    "a run of five quotes closes a string on its line",
+    expectEqual
+      [(1, None), (2, None)]
+      (openers "d = \"\"\"a\"\"\"\"\"\nzz = vendor"),
+  ),
+  (
+    "a quoted key names the string it opens",
+    expectEqual [(1, Some (OpensString "x"))] (openers "\"x\" = '''\nm = 1"),
+  ),
+  (
+    "a literal-quoted key names the string it opens",
+    expectEqual [(1, Some (OpensString "y"))] (openers "'y' = \"\"\"\nm = 1"),
   ),
   (
     "in an array, three quotes are one string, closed on its line",
@@ -288,6 +331,61 @@ test "a line that opens a multi-line value ends the reading" = expectEach [
     expectEqual
       [(1, Some (OpensArray "kw"))]
       (openers "kw = [\"a\",\n\"\"\"x\"\"\"]"),
+  ),
+]
+
+test "a key and a header segment are read as TOML reads them" = expectEach [
+  (
+    "a quoted key is decoded",
+    expectEqual
+      [
+        HeaderLine 1 "foreign-libraries" False "[foreign-libraries]",
+        KeyLine 2 "foreign-libraries" "stdc++" (TString "") "\"stdc++\" = \"\"",
+        KeyLine 3 "foreign-libraries" "m" (TString "") "'m' = \"\"",
+      ]
+      (readManifestText "[foreign-libraries]\n\"stdc++\" = \"\"\n'm' = \"\""),
+  ),
+  (
+    "a quoted header segment is the segment",
+    expectEqual
+      [HeaderLine 1 "target" False "[\"target\"]"]
+      (readManifestText "[\"target\"]"),
+  ),
+  (
+    "a key that is no TOML key is refused at its line",
+    expectEqual
+      [2]
+      (refusedAt (readManifestText "[foreign-libraries]\nstdc++ = \"\"")),
+  ),
+  (
+    "a refused line's key is the decoded key",
+    expectEqual
+      [Some "internal", Some "m", Some "a=b", None, None]
+      (map lineKey [
+        "\"internal\" = True",
+        "'m' = vendor",
+        "\"a=b\" = vendor",
+        "stdc++ = vendor",
+        "k # = vendor",
+      ]),
+  ),
+  (
+    "the first occurrence decides, written quoted or not",
+    expectEqual
+      None
+      (firstKey
+        "lint"
+        "internal"
+        (readManifestText "[lint]\n\"internal\" = True\ninternal = true")),
+  ),
+  (
+    "a quoted key's line is the key's line",
+    expectEqual
+      (Some (TBool True))
+      (firstKey
+        "lint"
+        "internal"
+        (readManifestText "[lint]\n\"internal\" = true")),
   ),
 ]
 

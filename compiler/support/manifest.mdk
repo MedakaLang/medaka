@@ -45,8 +45,9 @@ public export data Opener =
 -- carries the section it opens, named as `toml.parse` qualifies the keys under
 -- it (`gate.1` under the second `[[gate]]`), and whether it opens an element
 -- of an array of tables.  A key carries its section (`""` before any header),
--- the key as `toml.parse` returns it, quotes kept, and its value.  A refused
--- line carries `toml.parse`'s reason and the value it opens, if it opens one.
+-- the key as `toml.parse` returns it (a quoted key decoded, so `"m"` is `m`),
+-- and its value.  A refused line carries `toml.parse`'s reason and the value
+-- it opens, if it opens one.
 -- A blank or comment line is no line of the list.
 public export data ManifestLine =
   | HeaderLine Int String Bool String
@@ -165,13 +166,17 @@ openerOf line = do
   else
     None
 
--- [line] cut at the `=` that ends its key, the key and the value each
--- trimmed, or `None` when it has none.  A TOML key may quote a segment, and a
--- quoted segment may hold a `=`, so the cut is at the first `=` outside quotes.
+-- [line] cut at the `=` that ends its key: the key as `toml.parse` reads it
+-- and the value trimmed, or `None` when the line has no `=` outside quotes or
+-- its text before that `=` is no TOML key.  A TOML key may be quoted, and a
+-- quoted key may hold a `=`, so the cut is at the first `=` outside quotes;
+-- the text before it is read by `toml.parse` as a key, never by a key reader
+-- of this module.
 keyAndValue : String -> Option (String, String)
 keyAndValue line = do
-  (key, value) <- cutAtKeyEnd [] (charsOf line)
-  Some (trimAscii (fromChars key), trimAscii (fromChars value))
+  (keyText, value) <- cutAtKeyEnd [] (charsOf line)
+  key <- probedKey "\{trimAscii (fromChars keyText)} = 0"
+  Some (key, trimAscii (fromChars value))
 
 -- [cs] cut at its first `=` outside quotes, with [seen] the characters before
 -- [cs], last first.
@@ -185,14 +190,21 @@ cutAtKeyEnd seen (c :: rest)
     cutAtKeyEnd (L.reverse quoted ++ (c :: seen)) after
   | otherwise = cutAtKeyEnd (c :: seen) rest
 
-{- | The key of a line as TOML splits the line: the text before its first `=`
-   outside quotes, trimmed, with its quotes.  `None` when it has no such `=`.
+{- | The key of a line as `toml.parse` reads the text before the line's first
+   `=` outside quotes: a quoted key decoded.  `None` when the line has no such
+   `=`, or that text is no TOML key.
 
    > lineKey "allow-internal = True"
    Some "allow-internal"
 
    > lineKey "\"a=b\" = \"\"\""
-   Some "\"a=b\""
+   Some "a=b"
+
+   > lineKey "'m' = vendor"
+   Some "m"
+
+   > lineKey "k # = \"\"\""
+   None
 
    > lineKey "[dependencies"
    None -}
@@ -235,7 +247,9 @@ afterQuote quote (c :: rest)
 -- The characters after the three quotes that close a multi-line string, its
 -- text [cs] after the three that open it, or `None` when it does not close on
 -- the line.  In a [basic] string (`"""`) a backslash escapes the character
--- after it; a literal one (`'''`) has no escapes.
+-- after it; a literal one (`'''`) has no escapes.  A run of three to five
+-- quotes closes the string at its last three, so the others are the string's
+-- text.
 afterTriple : Bool -> List Char -> Option (List Char)
 afterTriple basic cs = go cs
   where
@@ -243,7 +257,9 @@ afterTriple basic cs = go cs
     go [] = None
     go (c :: rest)
       | basic && c == '\\' = go (L.drop 1 rest)
-      | c == quote && L.take 2 rest == [quote, quote] = Some (L.drop 2 rest)
+      | c == quote =
+        let more = length (L.takeWhile (== quote) rest)
+        if more >= 2 then Some (L.drop more rest) else go (L.drop more rest)
       | otherwise = go rest
 
 {- | The code point of the first control character of [value] (U+0000 to
