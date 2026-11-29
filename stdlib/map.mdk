@@ -745,6 +745,31 @@ unionSplit (Bin _ k v l r) b =
 -- > size (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
 -- 2
 
+{- | The entries of every map in the list. On a key in more than one map, the
+   earliest map's value wins, so `unions [a, b]` is `union a b`.
+
+   > entries (unions [fromList [(1, "a")], fromList [(1, "b"), (2, "b")]])
+   [(1, "a"), (2, "b")] -}
+export
+unions : Ord k => List (Map k v) -> Map k v
+unions ms = unionsFrom Tip ms
+
+-- The list is walked in chunks of 1024 maps, so a list of `n` maps costs at
+-- most `n / 1024 + 1024` frames on an evaluator with no tail calls.
+unionsFrom : Ord k => Map k v -> List (Map k v) -> Map k v
+unionsFrom acc [] = acc
+unionsFrom acc ms = match unionsChunk 1024 acc ms
+  (acc2, rest) => unionsFrom acc2 rest
+
+unionsChunk : Ord k =>
+  Int ->
+  Map k v ->
+  List (Map k v) ->
+  (Map k v, List (Map k v))
+unionsChunk _ acc [] = (acc, [])
+unionsChunk 0 acc ms = (acc, ms)
+unionsChunk k acc (m :: rest) = unionsChunk (k - 1) (union acc m) rest
+
 {- | The entries of both maps. On a shared key, the value is `f left right`.
 
    > getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))

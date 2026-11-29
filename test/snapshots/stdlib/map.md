@@ -1,5 +1,5 @@
 # META
-source_lines=1464
+source_lines=1489
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -748,6 +748,31 @@ unionSplit (Bin _ k v l r) b =
 
 -- > size (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
 -- 2
+
+{- | The entries of every map in the list. On a key in more than one map, the
+   earliest map's value wins, so `unions [a, b]` is `union a b`.
+
+   > entries (unions [fromList [(1, "a")], fromList [(1, "b"), (2, "b")]])
+   [(1, "a"), (2, "b")] -}
+export
+unions : Ord k => List (Map k v) -> Map k v
+unions ms = unionsFrom Tip ms
+
+-- The list is walked in chunks of 1024 maps, so a list of `n` maps costs at
+-- most `n / 1024 + 1024` frames on an evaluator with no tail calls.
+unionsFrom : Ord k => Map k v -> List (Map k v) -> Map k v
+unionsFrom acc [] = acc
+unionsFrom acc ms = match unionsChunk 1024 acc ms
+  (acc2, rest) => unionsFrom acc2 rest
+
+unionsChunk : Ord k =>
+  Int ->
+  Map k v ->
+  List (Map k v) ->
+  (Map k v, List (Map k v))
+unionsChunk _ acc [] = (acc, [])
+unionsChunk 0 acc ms = (acc, ms)
+unionsChunk k acc (m :: rest) = unionsChunk (k - 1) (union acc m) rest
 
 {- | The entries of both maps. On a shared key, the value is `f left right`.
 
@@ -1646,6 +1671,15 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "unionSplit" ((PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "unionSplit" ((PVar "a") (PCon "Tip")) (EVar "a"))
 (DFunDef false "unionSplit" ((PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "br")) (EApp (EApp (EVar "splitAt") (EVar "k")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v")) (EApp (EApp (EVar "unionSplit") (EVar "l")) (EVar "bl"))) (EApp (EApp (EVar "unionSplit") (EVar "r")) (EVar "br"))))))
+(DTypeSig true "unions" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
+(DFunDef false "unions" ((PVar "ms")) (EApp (EApp (EVar "unionsFrom") (EVar "Tip")) (EVar "ms")))
+(DTypeSig false "unionsFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "unionsFrom" ((PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "unionsFrom" ((PVar "acc") (PVar "ms")) (EMatch (EApp (EApp (EApp (EVar "unionsChunk") (ELit (LInt 1024))) (EVar "acc")) (EVar "ms")) (arm (PTuple (PVar "acc2") (PVar "rest")) () (EApp (EApp (EVar "unionsFrom") (EVar "acc2")) (EVar "rest")))))
+(DTypeSig false "unionsChunk" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))) (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))))
+(DFunDef false "unionsChunk" (PWild (PVar "acc") (PList)) (ETuple (EVar "acc") (EListLit)))
+(DFunDef false "unionsChunk" ((PLit (LInt 0)) (PVar "acc") (PVar "ms")) (ETuple (EVar "acc") (EVar "ms")))
+(DFunDef false "unionsChunk" ((PVar "k") (PVar "acc") (PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EApp (EVar "unionsChunk") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EVar "union") (EVar "acc")) (EVar "m"))) (EVar "rest")))
 (DTypeSig true "unionWith" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "unionWith" ((PVar "_f") (PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "unionWith" ((PVar "_f") (PVar "a") (PCon "Tip")) (EVar "a"))
@@ -2001,6 +2035,15 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "unionSplit" ((PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "unionSplit" ((PVar "a") (PCon "Tip")) (EVar "a"))
 (DFunDef false "unionSplit" ((PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "br")) (EApp (EApp (EDictApp "splitAt") (EVar "k")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "link") (EVar "k")) (EVar "v")) (EApp (EApp (EDictApp "unionSplit") (EVar "l")) (EVar "bl"))) (EApp (EApp (EDictApp "unionSplit") (EVar "r")) (EVar "br"))))))
+(DTypeSig true "unions" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
+(DFunDef false "unions" ((PVar "ms")) (EApp (EApp (EDictApp "unionsFrom") (EVar "Tip")) (EVar "ms")))
+(DTypeSig false "unionsFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "unionsFrom" ((PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "unionsFrom" ((PVar "acc") (PVar "ms")) (EMatch (EApp (EApp (EApp (EDictApp "unionsChunk") (ELit (LInt 1024))) (EVar "acc")) (EVar "ms")) (arm (PTuple (PVar "acc2") (PVar "rest")) () (EApp (EApp (EDictApp "unionsFrom") (EVar "acc2")) (EVar "rest")))))
+(DTypeSig false "unionsChunk" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))) (TyTuple (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))))
+(DFunDef false "unionsChunk" (PWild (PVar "acc") (PList)) (ETuple (EVar "acc") (EListLit)))
+(DFunDef false "unionsChunk" ((PLit (LInt 0)) (PVar "acc") (PVar "ms")) (ETuple (EVar "acc") (EVar "ms")))
+(DFunDef false "unionsChunk" ((PVar "k") (PVar "acc") (PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EApp (EDictApp "unionsChunk") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EDictApp "union") (EVar "acc")) (EVar "m"))) (EVar "rest")))
 (DTypeSig true "unionWith" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "unionWith" ((PVar "_f") (PCon "Tip") (PVar "b")) (EVar "b"))
 (DFunDef false "unionWith" ((PVar "_f") (PVar "a") (PCon "Tip")) (EVar "a"))
