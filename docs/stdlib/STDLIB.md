@@ -1245,6 +1245,10 @@ which is what makes `impl Bimappable (,)` possible.
 - ✅ `singleton : a -> NonEmpty a` — a `NonEmpty` holding exactly one element
 - ✅ `fromList : List a -> Option (NonEmpty a)` — `None` on an empty list
 - ✅ `head : NonEmpty a -> a` — **total** (no `Option`, unlike `List.head`)
+- ✅ `last : NonEmpty a -> a` — **total** (no `Option`, unlike `List.last`)
+- ✅ `tail : NonEmpty a -> List a` — **total** (no `Option`, unlike `List.tail`)
+- ✅ `reduce : (a -> a -> <e> a) -> NonEmpty a -> <e> a` — **total**; a left fold
+  seeded with the first element (no `Option`, unlike `List.reduce`)
 - ✅ `maximum : Ord a => NonEmpty a -> a` — **total**
 - ✅ `minimum : Ord a => NonEmpty a -> a` — **total**
 - ✅ `impl Mappable NonEmpty`, `impl Foldable NonEmpty` (`toList` recovers the

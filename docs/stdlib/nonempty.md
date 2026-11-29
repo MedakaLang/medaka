@@ -70,6 +70,48 @@ The first element.
 7
 ```
 
+### `last`
+
+```
+last : NonEmpty a -> a
+last ne
+```
+
+The last element.
+
+```medaka
+> last (NonEmpty 7 [8, 9])
+9
+```
+
+### `tail`
+
+```
+tail : NonEmpty a -> List a
+```
+
+The elements after the first.
+
+```medaka
+> tail (NonEmpty 7 [8, 9])
+[8, 9]
+```
+
+### `reduce`
+
+```
+reduce : (a -> a -> <e> a) -> NonEmpty a -> <e> a
+reduce f _
+```
+
+Combines the elements from the left, starting from the first:
+`reduce f (NonEmpty x1 [x2, x3])` is `f (f x1 x2) x3`.
+
+```medaka
+> reduce (a b => a - b) (NonEmpty 10 [1, 2])
+7
+```
+
 ### `maximum`
 
 ```

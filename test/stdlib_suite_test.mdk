@@ -226,7 +226,8 @@ suites = [
   ("math_test", (19, EvalAndNative)),
   ("mut_bytes", (16, EvalAndNative)),
   ("net", (3, EvalAndNative)),
-  ("nonempty", (15, EvalAndNative)),
+  ("nonempty", (18, EvalAndNative)),
+  ("nonempty_test", (8, EvalAndNative)),
   ("path", (34, EvalAndNative)),
   ("percent", (8, EvalAndNative)),
   ("percent_test", (9, EvalAndNative)),
@@ -610,8 +611,11 @@ test "stdlib/mut_bytes.mdk executed >= 16 assertions" =
 
 test "stdlib/net.mdk executed >= 3 assertions" = floorExpectation "net"
 
-test "stdlib/nonempty.mdk executed >= 15 assertions" =
+test "stdlib/nonempty.mdk executed >= 18 assertions" =
   floorExpectation "nonempty"
+
+test "stdlib/nonempty_test.mdk executed >= 8 assertions" =
+  floorExpectation "nonempty_test"
 
 test "stdlib/path.mdk executed >= 34 assertions" = floorExpectation "path"
 

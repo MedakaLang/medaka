@@ -1,5 +1,5 @@
 # META
-source_lines=135
+source_lines=172
 stages=DESUGAR,MARK
 # SOURCE
 {- | A list with at least one element.
@@ -63,6 +63,43 @@ fromList (x :: rest) = Some (NonEmpty x rest)
 export
 head : NonEmpty a -> a
 head (NonEmpty x _) = x
+
+{- | The last element.
+
+   > last (NonEmpty 7 [8, 9])
+   9 -}
+export
+last : NonEmpty a -> a
+last ne = reduce (_ y => y) ne
+
+{- | The elements after the first.
+
+   > tail (NonEmpty 7 [8, 9])
+   [8, 9] -}
+export
+tail : NonEmpty a -> List a
+tail (NonEmpty _ xs) = xs
+
+{- | Combines the elements from the left, starting from the first:
+   `reduce f (NonEmpty x1 [x2, x3])` is `f (f x1 x2) x3`.
+
+   > reduce (a b => a - b) (NonEmpty 10 [1, 2])
+   7 -}
+export
+reduce : (a -> a -> <e> a) -> NonEmpty a -> <e> a
+reduce f (NonEmpty x xs) = reduceFrom f x xs
+
+-- The list is walked in chunks of 1024 elements: one frame per chunk and one
+-- per element of the current chunk.
+reduceFrom : (a -> a -> <e> a) -> a -> List a -> <e> a
+reduceFrom _ acc [] = acc
+reduceFrom f acc xs = match reduceChunk f 1024 acc xs
+  (acc2, rest) => reduceFrom f acc2 rest
+
+reduceChunk : (a -> a -> <e> a) -> Int -> a -> List a -> <e> (a, List a)
+reduceChunk _ _ acc [] = (acc, [])
+reduceChunk _ 0 acc xs = (acc, xs)
+reduceChunk f k acc (y :: rest) = reduceChunk f (k - 1) (f acc y) rest
 
 {- | The largest element.
 
@@ -148,6 +185,19 @@ prop "fromList . toList round-trips" (x : Int) (xs : List Int) =
 (DFunDef false "fromList" ((PCons (PVar "x") (PVar "rest"))) (EApp (EVar "Some") (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EVar "rest"))))
 (DTypeSig true "head" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a")))
 (DFunDef false "head" ((PCon "NonEmpty" (PVar "x") PWild)) (EVar "x"))
+(DTypeSig true "last" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a")))
+(DFunDef false "last" ((PVar "ne")) (EApp (EApp (EVar "reduce") (ELam (PWild (PVar "y")) (EVar "y"))) (EVar "ne")))
+(DTypeSig true "tail" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
+(DFunDef false "tail" ((PCon "NonEmpty" PWild (PVar "xs"))) (EVar "xs"))
+(DTypeSig true "reduce" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyEffect () (Some "e") (TyVar "a")))))
+(DFunDef false "reduce" ((PVar "f") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EVar "reduceFrom") (EVar "f")) (EVar "x")) (EVar "xs")))
+(DTypeSig false "reduceFrom" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyVar "a"))))))
+(DFunDef false "reduceFrom" (PWild (PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "reduceFrom" ((PVar "f") (PVar "acc") (PVar "xs")) (EMatch (EApp (EApp (EApp (EApp (EVar "reduceChunk") (EVar "f")) (ELit (LInt 1024))) (EVar "acc")) (EVar "xs")) (arm (PTuple (PVar "acc2") (PVar "rest")) () (EApp (EApp (EApp (EVar "reduceFrom") (EVar "f")) (EVar "acc2")) (EVar "rest")))))
+(DTypeSig false "reduceChunk" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyVar "a")))))))))
+(DFunDef false "reduceChunk" (PWild PWild (PVar "acc") (PList)) (ETuple (EVar "acc") (EListLit)))
+(DFunDef false "reduceChunk" (PWild (PLit (LInt 0)) (PVar "acc") (PVar "xs")) (ETuple (EVar "acc") (EVar "xs")))
+(DFunDef false "reduceChunk" ((PVar "f") (PVar "k") (PVar "acc") (PCons (PVar "y") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "reduceChunk") (EVar "f")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "y"))) (EVar "rest")))
 (DTypeSig true "maximum" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "maximum" ((PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "y")) (EApp (EApp (EVar "max") (EVar "y")) (EVar "acc")))) (EVar "x")) (EVar "xs")))
 (DTypeSig true "minimum" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a"))))
@@ -173,6 +223,19 @@ prop "fromList . toList round-trips" (x : Int) (xs : List Int) =
 (DFunDef false "fromList" ((PCons (PVar "x") (PVar "rest"))) (EApp (EVar "Some") (EApp (EApp (EVar "NonEmpty") (EVar "x")) (EVar "rest"))))
 (DTypeSig true "head" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a")))
 (DFunDef false "head" ((PCon "NonEmpty" (PVar "x") PWild)) (EVar "x"))
+(DTypeSig true "last" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a")))
+(DFunDef false "last" ((PVar "ne")) (EApp (EApp (EVar "reduce") (ELam (PWild (PVar "y")) (EVar "y"))) (EVar "ne")))
+(DTypeSig true "tail" (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
+(DFunDef false "tail" ((PCon "NonEmpty" PWild (PVar "xs"))) (EVar "xs"))
+(DTypeSig true "reduce" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyEffect () (Some "e") (TyVar "a")))))
+(DFunDef false "reduce" ((PVar "f") (PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EVar "reduceFrom") (EVar "f")) (EVar "x")) (EVar "xs")))
+(DTypeSig false "reduceFrom" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyVar "a"))))))
+(DFunDef false "reduceFrom" (PWild (PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "reduceFrom" ((PVar "f") (PVar "acc") (PVar "xs")) (EMatch (EApp (EApp (EApp (EApp (EVar "reduceChunk") (EVar "f")) (ELit (LInt 1024))) (EVar "acc")) (EVar "xs")) (arm (PTuple (PVar "acc2") (PVar "rest")) () (EApp (EApp (EApp (EVar "reduceFrom") (EVar "f")) (EVar "acc2")) (EVar "rest")))))
+(DTypeSig false "reduceChunk" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "a")))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyVar "a") (TyApp (TyCon "List") (TyVar "a")))))))))
+(DFunDef false "reduceChunk" (PWild PWild (PVar "acc") (PList)) (ETuple (EVar "acc") (EListLit)))
+(DFunDef false "reduceChunk" (PWild (PLit (LInt 0)) (PVar "acc") (PVar "xs")) (ETuple (EVar "acc") (EVar "xs")))
+(DFunDef false "reduceChunk" ((PVar "f") (PVar "k") (PVar "acc") (PCons (PVar "y") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "reduceChunk") (EVar "f")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "y"))) (EVar "rest")))
 (DTypeSig true "maximum" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "maximum" ((PCon "NonEmpty" (PVar "x") (PVar "xs"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "y")) (EApp (EApp (EMethodRef "max") (EVar "y")) (EVar "acc")))) (EVar "x")) (EVar "xs")))
 (DTypeSig true "minimum" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "NonEmpty") (TyVar "a")) (TyVar "a"))))
