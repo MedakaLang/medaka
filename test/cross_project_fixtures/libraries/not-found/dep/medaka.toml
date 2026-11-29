@@ -1,0 +1,5 @@
+[package]
+name = "dep"
+
+[foreign-libraries]
+twice = "vendor"
