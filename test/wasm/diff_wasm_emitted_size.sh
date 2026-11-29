@@ -152,8 +152,8 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # Stack-safe renderers and folds: `debug` and `display` of a list render through
 # one chunked renderer (1024 elements per direct loop), `foldRight` and `traverse`
 # for lists fold over a reversed list, and the `Debug` impls for `Option` and
-# `Result` parenthesize through the literal-aware `debugArgWrap`, beside the
-# quote-blind `derivedShowWrap` that `Display` and derived code keep.  DCE keeps
+# `Result` parenthesize through the literal-aware `derivedDebugWrap`, beside the
+# quote-blind `derivedShowWrap` that `Display` keeps.  DCE keeps
 # those impls whole, so every modules program carries the chunk helpers and both
 # scan modes.  The modules corpus measures 1587089 B / 7061 funcs; the plain and
 # typed corpora do not carry them.  The scan's literal mode stays an `Int`,

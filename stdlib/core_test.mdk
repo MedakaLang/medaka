@@ -876,13 +876,25 @@ test "strings of 255 to 513 characters with no space and no bracket scan to Fals
 
 -- # Parenthesizing a Debug payload that holds a literal
 
--- The prelude's `Debug` impls of `Option` and `Result` skip `"…"` and `'…'`
--- literals when they decide whether to parenthesize; derived `Debug` code and
--- every `Display` rendering keep the quote-blind scan.
+-- The prelude's `Debug` impls of `Option` and `Result`, and the code derived for
+-- `deriving (Debug)`, skip `"…"` and `'…'` literals when they decide whether to
+-- parenthesize; every `Display` rendering keeps the quote-blind scan.
 
 data Loud = Loud (List String) deriving (Debug)
 
 data Tagged = Tagged String Int deriving (Debug)
+
+data LoudPair = LoudPair (String, Int) deriving (Debug)
+
+data LoudChar = LoudChar Char deriving (Debug)
+
+data LoudStr = LoudStr String deriving (Debug)
+
+data LoudNest = LoudNest Loud deriving (Debug)
+
+data LoudRaw = LoudRaw Raw deriving (Debug)
+
+data LoudNamed = LoudNamed { items : List String } deriving (Debug)
 
 data Primed = A' Int | B { x' : Int } | C'd Int Int deriving (Debug)
 
@@ -982,11 +994,61 @@ test "debug of Some around hand-written text with a literal after an equals sign
     expectEqual "Some a,\"x y\"" (debug (Some (Raw "a,\"x y\""))),
   ]
 
-test "debug of a derived constructor keeps the quote-blind wrap around a bracket in a string" = expectAll
+-- The rendering `Some <field>` gives, with `ctor` in place of `Some`.
+asCtor : String -> String -> String
+asCtor ctor shown = ctor ++ stringSlice 4 (stringLength shown) shown
+
+test "debug of a derived constructor wraps a bracket in a string like Some does" = expectAll
   [
-    expectEqual "Loud ([\")\", \"b\"])" (debug (Loud [")", "b"])),
+    expectEqual "Loud [\")\", \"b\"]" (debug (Loud [")", "b"])),
     expectEqual "Loud [\"a\", \"b\"]" (debug (Loud ["a", "b"])),
+    expectEqual
+      (asCtor "Loud" (debug (Some [")", "b"])))
+      (debug (Loud [")", "b"])),
   ]
+
+test "debug of a derived constructor wraps a pair, a char and a string like Some does" = expectAll
+  [
+    expectEqual "LoudPair (\"a)\", 1)" (debug (LoudPair ("a)", 1))),
+    expectEqual
+      (asCtor "LoudPair" (debug (Some ("a)", 1))))
+      (debug (LoudPair ("a)", 1))),
+    expectEqual "LoudChar '('" (debug (LoudChar '(')),
+    expectEqual (asCtor "LoudChar" (debug (Some '('))) (debug (LoudChar '(')),
+    expectEqual "LoudStr \"a b\"" (debug (LoudStr "a b")),
+    expectEqual (asCtor "LoudStr" (debug (Some "a b"))) (debug (LoudStr "a b")),
+  ]
+
+test "debug of a derived constructor around a derived value wraps like Some does" = expectAll
+  [
+    expectEqual
+      "LoudNest (Loud [\")\", \"b\"])"
+      (debug (LoudNest (Loud [")", "b"]))),
+    expectEqual
+      (asCtor "LoudNest" (debug (Some (Loud [")", "b"]))))
+      (debug (LoudNest (Loud [")", "b"]))),
+  ]
+
+test "debug of a derived constructor around hand-written text wraps like Some does" = expectAll
+  [
+    expectEqual
+      (asCtor "LoudRaw" (debug (Some (Raw "11\" x 5\""))))
+      (debug (LoudRaw (Raw "11\" x 5\""))),
+    expectEqual
+      (asCtor "LoudRaw" (debug (Some (Raw "x\"y z"))))
+      (debug (LoudRaw (Raw "x\"y z"))),
+    expectEqual
+      (asCtor "LoudRaw" (debug (Some (Raw "x,\"a b"))))
+      (debug (LoudRaw (Raw "x,\"a b"))),
+    expectEqual "LoudRaw (11\" x 5\")" (debug (LoudRaw (Raw "11\" x 5\""))),
+    expectEqual "LoudRaw (x\"y z)" (debug (LoudRaw (Raw "x\"y z"))),
+    expectEqual "LoudRaw (x,\"a b)" (debug (LoudRaw (Raw "x,\"a b"))),
+  ]
+
+test "debug of a derived record with named fields is not wrapped" =
+  expectEqual
+    "LoudNamed { items = [\")\", \"b\"] }"
+    (debug LoudNamed { items = [")", "b"] })
 
 test "display keeps the quote-blind wrap around quotes and brackets" = expectAll
   [

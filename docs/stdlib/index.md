@@ -240,6 +240,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`Debug`](core.md#debug)
 - [`Display`](core.md#display)
 - [`derivedShowWrap`](core.md#derivedshowwrap)
+- [`derivedDebugWrap`](core.md#deriveddebugwrap)
 - [`Hashable`](core.md#hashable)
 - [`derivedHashStep`](core.md#derivedhashstep)
 - [`println`](core.md#println)
