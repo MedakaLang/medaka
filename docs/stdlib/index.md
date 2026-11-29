@@ -834,6 +834,7 @@ An immutable map from keys to values, ordered by key.
 - [`mapWithKey`](map.md#mapwithkey)
 - [`filterWithKey`](map.md#filterwithkey)
 - [`union`](map.md#union)
+- [`unions`](map.md#unions)
 - [`unionWith`](map.md#unionwith)
 - [`difference`](map.md#difference)
 - [`intersectionWith`](map.md#intersectionwith)

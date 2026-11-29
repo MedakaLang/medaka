@@ -3,7 +3,7 @@
 
 import list.{reverse}
 import map.{countBy, entries, groupByKey}
-import test.{Expectation, expectAll, expectEqual, expectNotEqual}
+import test.{Expectation, expectAll, expectEqual, expectNotEqual, expectTrue}
 import map as M
 import hash_map as HM
 
@@ -170,3 +170,69 @@ test "filter calls the predicate once per value in ascending key order" =
 
 test "filter walks two shapes of one map in ascending key order" =
   twoShapes filterWalker (map (k => (k, k)) [3..=13])
+
+-- # unions
+
+test "unions of no maps is empty" =
+  expectEqual [] (M.entries (M.unions ([] : List (M.Map Int Int))))
+
+test "unions of one map is that map" =
+  let a : M.Map Int Int = M.fromList [(3, 30), (1, 10), (2, 20)]
+  expectEqual (M.entries a) (M.entries (M.unions [a]))
+
+prop "unions of two maps is union" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  let a = M.fromList xs
+  let b = M.fromList ys
+  M.entries (M.unions [a, b]) == M.entries (M.union a b)
+
+prop "unions of three maps is union nested to the right" (xs : List (Int, Int)) (ys : List (Int, Int)) (zs : List (Int, Int)) =
+  let a = M.fromList xs
+  let b = M.fromList ys
+  let c = M.fromList zs
+  M.entries (M.unions [a, b, c]) == M.entries (M.union a (M.union b c))
+
+prop "unions of three maps is well formed" (xs : List (Int, Int)) (ys : List (Int, Int)) (zs : List (Int, Int)) =
+  M.wellFormed (M.unions [M.fromList xs, M.fromList ys, M.fromList zs])
+
+-- The list `[f 0, ..., f (n - 1)]`, built in chunks of 250 so no call goes
+-- deeper than one chunk and the chunk loop.
+tabulate : Int -> (Int -> a) -> List a
+tabulate n f = chunksFrom ((n - 1) / 250 * 250) []
+  where
+    chunksFrom lo acc
+      | lo < 0 = acc
+      | otherwise = chunksFrom (lo - 250) (fillDown lo (min n (lo + 250)) acc)
+    fillDown lo hi acc =
+      if hi <= lo then acc else fillDown lo (hi - 1) (f (hi - 1) :: acc)
+
+-- `n` overlapping singleton maps, `i` on key `i % 700`: the earliest map
+-- holding a key is the one whose index is that key.
+overlapAt : Int -> Expectation
+overlapAt n =
+  let ms = tabulate n (i => M.singleton (i % 700) i)
+  let u = M.unions ms
+  expectAll [
+    expectEqual (M.entries (fold M.union (M.fromList []) ms)) (M.entries u),
+    expectEqual (min n 700) (M.size u),
+    expectEqual (Some 0) (M.get 0 u),
+    expectEqual (Some (min n 700 - 1)) (M.get (min n 700 - 1) u),
+    expectTrue (M.wellFormed u),
+  ]
+
+test "unions keeps the earliest value across 1023 maps" = overlapAt 1023
+
+test "unions keeps the earliest value across 1024 maps" = overlapAt 1024
+
+test "unions keeps the earliest value across 1025 maps" = overlapAt 1025
+
+test "unions keeps the earliest value across 2048 maps" = overlapAt 2048
+
+-- # One hundred thousand maps
+
+test "unions of 100000 singletons" =
+  let u = M.unions (tabulate 100000 (i => M.singleton i i))
+  expectEqual (100000, Some 0, Some 99999) (M.size u, M.get 0 u, M.get 99999 u)
+
+test "unions of 100000 maps on 1000 keys keeps the earliest" =
+  let w = M.unions (tabulate 100000 (i => M.singleton (i % 1000) i))
+  expectEqual (1000, Some 7, Some 999) (M.size w, M.get 7 w, M.get 999 w)
