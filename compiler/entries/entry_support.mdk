@@ -113,6 +113,7 @@ import tools.check_policy.{EntryAnalysis(..), analyzeProgramReport}
 import tools.target_check.{targetRefusal, ppTargetDiag}
 import backend.core_validate.{checkedTarget, checkedTargetOf}
 import eval.eval.{evalOneOutputFacts, funNamesOf, dropShadowedExp}
+import driver.package_graph.{entryDirOf}
 import driver.loader.{
   dropPathTriple,
   loadErrorMessage,
@@ -1025,7 +1026,7 @@ stampSiteFiles : List (String, String, List Decl) ->
   List (String, List Decl) ->
   <IO> List (String, List Decl)
 stampSiteFiles mods modules1 =
-  let base = siteBaseOf (entryArgOf (args ()))
+  let base = siteBaseOf (stdlibArgOf (args ())) (entryArgOf (args ()))
   stampModulePaths (map (modulePath base) mods) modules1
 
 -- Stamp each module's path, given as (module, path), into its trap sites.
@@ -1039,6 +1040,11 @@ entryArgOf : List String -> String
 entryArgOf (_ :: _ :: entry :: _) = entry
 entryArgOf _ = ""
 
+-- The stdlib directory the emitter's argv names: its `core.mdk`'s.
+stdlibArgOf : List String -> String
+stdlibArgOf (_ :: core :: _) = dirOf core
+stdlibArgOf _ = ""
+
 -- The parser leaves a `Loc`'s file empty.  Each module's path goes into the
 -- spans its trap sites are read from (a located `ELoc`, a block `let`'s site,
 -- a function's or local binding's first-clause site) here, in the emitter only, so no diagnostic of the build sees a filled one.
@@ -1050,11 +1056,12 @@ modulePath : Option String ->
   <IO> (String, String)
 modulePath base (mid, path, _) = (mid, sitePath base path)
 
--- The canonical `site-root` directory of [entry]'s project, if it names one.  A
--- `site-root` that cannot be read ends the process with its reason.
-siteBaseOf : String -> <IO> Option String
-siteBaseOf entry = do
-  root <- findProjectRoot (dirOf entry)
+-- The canonical `site-root` directory of [entry]'s project, found from the
+-- directory its package is found from over [stdlibDir] (`entryDirOf`), if it
+-- names one.  A `site-root` that cannot be read ends the process with its reason.
+siteBaseOf : String -> String -> <IO> Option String
+siteBaseOf stdlibDir entry = do
+  root <- findProjectRoot (entryDirOf stdlibDir entry)
   siteBaseUnder root (manifestSiteRoot root)
 
 siteBaseUnder : String -> Result String (Option String) -> <IO> Option String

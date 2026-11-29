@@ -496,6 +496,7 @@ entryUnder r entry =
 -- from (`entryDirOf`), when that is another directory than the entry's own and
 -- a root holds that spelling; else [entry] as typed.  Roots derived from that
 -- directory (`targetSearchRoots`) always hold it.
+export
 entryFileOf : List String -> String -> <IO> String
 entryFileOf roots entry =
   let home = entryDirOf (optionOr "" (last roots)) entry

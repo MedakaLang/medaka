@@ -81,6 +81,38 @@ test "internal activation follows the target's project, not the working director
       ),
     ])
 
+-- A file that is a link into a nested package is linted by that package's
+-- manifest: `app/lnk.mdk` points at `app/sub/x.mdk`, and only `sub` opts in.
+test "internal activation follows a link into a nested package" = withScratchDir
+  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/app/sub"]
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      match writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"
+        Err e => fail "could not stage the scratch tree: \{e}"
+        Ok _ => match writeFile "\{dir}/app/sub/medaka.toml" manifestOn
+          Err e => fail "could not stage the scratch tree: \{e}"
+          Ok _ => match writeFile "\{dir}/app/sub/x.mdk" fixtureSrc
+            Err e => fail "could not stage the scratch tree: \{e}"
+            Ok _ =>
+              match boundedVerb "ln" ["-s", "sub/x.mdk", "\{dir}/app/lnk.mdk"]
+                Err e => fail "could not stage the symlink: \{e}"
+                Ok _ => expectEach [
+                  (
+                    "the file in the nested package",
+                    graded
+                      0
+                      reportsMatchOnParam
+                      (lintIn "\{dir}/app" ["sub/x.mdk"]),
+                  ),
+                  (
+                    "the link to it from the enclosing package",
+                    graded
+                      0
+                      reportsMatchOnParam
+                      (lintIn "\{dir}/app" ["lnk.mdk"]),
+                  ),
+                ])
+
 -- `--only`/`--deny` naming an internal rule where internal is off would match
 -- nothing and exit 0 like a clean file.
 test "naming an internal rule where internal is off is an error, not a clean run" = withScratchDir

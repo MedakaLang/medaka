@@ -43,7 +43,7 @@
 -- dropped, never counted as passing.  "This didn't run" must never look like
 -- "this passed"; that is the failure mode the whole suite exists to prevent.
 --
-import support.path.{hostText, joinPath, baseOf, dirOf}
+import support.path.{hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..)}
 import driver.build_cmd.{
   ppBuildReport,
@@ -56,6 +56,7 @@ import driver.build_cmd.{
   probeBuildOptions,
 }
 import driver.loader.{entrySearchRoots}
+import driver.package_graph.{entryDirOf}
 import support.util.{joinNl, splitNl}
 import tools.probe_backend.{
   ProbeBackend(..),
@@ -305,7 +306,8 @@ buildAndRun backend target entryPath outPath tmpDir examples synthResults nonce 
   -- `mktemp -d`), so the target's real roots are passed as extraRoots — the
   -- exact case Stage 0 added that parameter for.  The compiler and stdlib roots are
   -- appended by `runBuildNativeRoots` itself.
-  let extraRoots = entrySearchRoots (dirOf target)
+  let extraRoots =
+    entrySearchRoots (entryDirOf (joinPath paths.bpRoot "stdlib") target)
   -- boStrictEmit = True: same reason as the `test` probe's, same seam (#2679) —
   -- see runBuildNativeRoots.
   let options = { probeBuildOptions |
