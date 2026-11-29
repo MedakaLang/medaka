@@ -16,8 +16,8 @@
    `medaka build`. -}
 
 import async.{
-  Async, Wait, liftIO, sleep, awaitAny, deadlineAfter, expiredNow, waitFlag,
-  waitRead, waitWrite
+  Async, Wait, liftIO, awaitAny, deadlineAfter, expiredNow, waitFlag, waitRead,
+  waitWrite
 }
 import bytes.{Bytes}
 import bytes as B
@@ -356,19 +356,28 @@ killStage p deadline =
     (deferPure deadline)
     []
     Killed
-    (deferThen (settleThenPoll p) (polled => match polled
+    (deferThen (settleExit p) (settled => match settled
       Ok (Some status) => deferPure (Ok (Killed status))
-      Ok None | Err ProcessBusy => deferPure (Ok KillTimedOut)
+      Ok None => deferPure (Ok KillTimedOut)
       Err err => deferPure (Err err)))
 
--- SIGKILL takes effect asynchronously, so the final observation after a kill
--- waits this long for the exit to become visible.
+-- SIGKILL takes effect asynchronously, and a loaded machine can delay the
+-- exit by far more than a fixed short sleep. After the deadline has passed
+-- the child is waited for up to this long, and the wait ends at the first
+-- poll that sees it exit.
 killSettle : Duration
-killSettle = millis 20
+killSettle = millis 1000
 
-settleThenPoll : Process p ->
+settleExit : Process p ->
   Async <Clock, Exec p | e> (Result ProcessError (Option ExitStatus))
-settleThenPoll p = deferThen (sleep killSettle) (_ => liftIO (_ => pollExit p))
+settleExit p = deferThen (after killSettle) (settle => deferThen (waitBounded
+  p
+  settle
+  []
+  (newCancelToken ())) (waited => match waited
+  Ok (ChildExited status) => deferPure (Ok (Some status))
+  Ok _ => deferPure (Ok None)
+  Err err => deferPure (Err err)))
 
 stopStage : Process p ->
   ProcessSignal ->

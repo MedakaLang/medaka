@@ -1,5 +1,5 @@
 # META
-source_lines=398
+source_lines=408
 stages=DESUGAR,MARK
 # SOURCE
 import async.{Async, runAsync, sleep, expiredNow, spawn, liftIO, yield}
@@ -369,36 +369,46 @@ test "zero grace goes straight to Kill" = expectTrue (match stopSleeper 0
   Some (Killed _) => True
   _ => False)
 
+-- The child prints a line once its TERM trap is installed. Without that
+-- handshake the Terminate can land first and end the shell, which reads as
+-- `Stopped`, not as a child that ignores Terminate.
 stubborn : SpawnOptions
-stubborn =
-  { options | argv = ["-c", "trap '' TERM; exec sleep 30"], group = OwnGroup }
+stubborn = { options |
+  argv = ["-c", "trap '' TERM; echo ready; exec sleep 30"],
+  stdout = Piped,
+  group = OwnGroup,
+}
 
 deadlineIn : Int -> <Clock, Exec "/bin/sh"> Deadline <Clock, Exec "/bin/sh">
 deadlineIn ms = runAsync (after (millis ms))
 
-stopStubborn : (Int, Int) -> <Clock, Exec "/bin/sh"> Option StopResult
+-- The stop result and the milliseconds `terminateUntil` took, measured after
+-- the child has proved it ignores Terminate.
+stopStubborn : (Int, Int) -> <Clock, Exec "/bin/sh"> Option (StopResult, Int)
 stopStubborn (deadlineMs, graceMs) =
   let start = deadlineIn 5000
   match runAsync (startUntil "/bin/sh" stubborn start (newCancelToken ()))
     Ok (Started p) =>
+      let ready =
+        runAsync
+          (readUntil p ChildStdout 16 (deadlineIn 5000) (newCancelToken ()))
       let deadline = deadlineIn deadlineMs
+      let t0 = monotonic ()
       let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
-      match (stopped, dispose p)
-        (Ok result, Ok _) => Some result
+      let ms = floatToInt ((monotonic () - t0) * 1000.0)
+      match (ready, stopped, dispose p)
+        (Ok (Read _), Ok result, Ok _) => Some (result, ms)
         _ => None
     _ => None
 
-test "the Terminate grace wait ends at the caller deadline" =
-  let t0 = monotonic ()
-  let result = stopStubborn (1000, 3000)
-  let ms = floatToInt ((monotonic () - t0) * 1000.0)
-  expectTrue (match result
-    Some (Killed _) => ms < 2500
+test "the Terminate grace wait ends at the caller deadline" = expectTrue
+  (match stopStubborn (1000, 3000)
+    Some (Killed _, ms) => ms < 2500
     _ => False)
 
 test "an expired deadline still observes the child reaped by Kill" = expectTrue
   (match stopStubborn (-1, 0)
-    Some (Killed _) => True
+    Some (Killed _, _) => True
     _ => False)
 # DESUGAR
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "sleep" false) (mem "expiredNow" false) (mem "spawn" false) (mem "liftIO" false) (mem "yield" false))))
@@ -446,13 +456,13 @@ test "an expired deadline still observes the child reaped by Kill" = expectTrue
 (DTest false "a child that honours Terminate within grace is Stopped" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopSleeper") (ELit (LInt 2000))) (arm (PCon "Some" (PCon "Stopped" (PCon "Signalled" PWild PWild))) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTest false "zero grace goes straight to Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopSleeper") (ELit (LInt 0))) (arm (PCon "Some" (PCon "Killed" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTypeSig false "stubborn" (TyCon "SpawnOptions"))
-(DFunDef false "stubborn" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "trap '' TERM; exec sleep 30")))) (fa "group" (EVar "OwnGroup")))))
+(DFunDef false "stubborn" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "trap '' TERM; echo ready; exec sleep 30")))) (fa "stdout" (EVar "Piped")) (fa "group" (EVar "OwnGroup")))))
 (DTypeSig false "deadlineIn" (TyFun (TyCon "Int") (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" "/bin/sh")) None)))))
 (DFunDef false "deadlineIn" ((PVar "ms")) (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (EVar "ms")))))
-(DTypeSig false "stopStubborn" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Option") (TyCon "StopResult")))))
-(DFunDef false "stopStubborn" ((PTuple (PVar "deadlineMs") (PVar "graceMs"))) (EBlock (DoLet false false (PVar "start") (EApp (EVar "deadlineIn") (ELit (LInt 5000)))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stubborn")) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "deadlineIn") (EVar "deadlineMs"))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoExpr (EMatch (ETuple (EVar "stopped") (EApp (EVar "dispose") (EVar "p"))) (arm (PTuple (PCon "Ok" (PVar "result")) (PCon "Ok" PWild)) () (EApp (EVar "Some") (EVar "result"))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))))
-(DTest false "the Terminate grace wait ends at the caller deadline" (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonic") (ELit LUnit))) (DoLet false false (PVar "result") (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (ELit (LInt 3000))))) (DoLet false false (PVar "ms") (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EApp (EVar "monotonic") (ELit LUnit)) (EVar "t0")) (ELit (LFloat 1000.0))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Some" (PCon "Killed" PWild)) () (EBinOp "<" (EVar "ms") (ELit (LInt 2500)))) (arm PWild () (EVar "False")))))))
-(DTest false "an expired deadline still observes the child reaped by Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Some" (PCon "Killed" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
+(DTypeSig false "stopStubborn" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Option") (TyTuple (TyCon "StopResult") (TyCon "Int"))))))
+(DFunDef false "stopStubborn" ((PTuple (PVar "deadlineMs") (PVar "graceMs"))) (EBlock (DoLet false false (PVar "start") (EApp (EVar "deadlineIn") (ELit (LInt 5000)))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stubborn")) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "ready") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "p")) (EVar "ChildStdout")) (ELit (LInt 16))) (EApp (EVar "deadlineIn") (ELit (LInt 5000)))) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "deadline") (EApp (EVar "deadlineIn") (EVar "deadlineMs"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonic") (ELit LUnit))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoLet false false (PVar "ms") (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EApp (EVar "monotonic") (ELit LUnit)) (EVar "t0")) (ELit (LFloat 1000.0))))) (DoExpr (EMatch (ETuple (EVar "ready") (EVar "stopped") (EApp (EVar "dispose") (EVar "p"))) (arm (PTuple (PCon "Ok" (PCon "Read" PWild)) (PCon "Ok" (PVar "result")) (PCon "Ok" PWild)) () (EApp (EVar "Some") (ETuple (EVar "result") (EVar "ms")))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))))
+(DTest false "the Terminate grace wait ends at the caller deadline" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (ELit (LInt 3000)))) (arm (PCon "Some" (PTuple (PCon "Killed" PWild) (PVar "ms"))) () (EBinOp "<" (EVar "ms") (ELit (LInt 2500)))) (arm PWild () (EVar "False")))))
+(DTest false "an expired deadline still observes the child reaped by Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Some" (PTuple (PCon "Killed" PWild) PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
 # MARK
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "sleep" false) (mem "expiredNow" false) (mem "spawn" false) (mem "liftIO" false) (mem "yield" false))))
 (DUse false (UseGroup ("process") ((mem "SpawnOptions" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ExitStatus" true) (mem "OutputStream" true) (mem "ProcessError" true) (mem "closeStdin" false) (mem "dispose" false) (mem "submit" false) (mem "abortStart" false) (mem "LaunchProgress" true) (mem "StartError" true))))
@@ -499,10 +509,10 @@ test "an expired deadline still observes the child reaped by Kill" = expectTrue
 (DTest false "a child that honours Terminate within grace is Stopped" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopSleeper") (ELit (LInt 2000))) (arm (PCon "Some" (PCon "Stopped" (PCon "Signalled" PWild PWild))) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTest false "zero grace goes straight to Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopSleeper") (ELit (LInt 0))) (arm (PCon "Some" (PCon "Killed" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTypeSig false "stubborn" (TyCon "SpawnOptions"))
-(DFunDef false "stubborn" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "trap '' TERM; exec sleep 30")))) (fa "group" (EVar "OwnGroup")))))
+(DFunDef false "stubborn" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "trap '' TERM; echo ready; exec sleep 30")))) (fa "stdout" (EVar "Piped")) (fa "group" (EVar "OwnGroup")))))
 (DTypeSig false "deadlineIn" (TyFun (TyCon "Int") (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" "/bin/sh")) None)))))
 (DFunDef false "deadlineIn" ((PVar "ms")) (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (EVar "ms")))))
-(DTypeSig false "stopStubborn" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Option") (TyCon "StopResult")))))
-(DFunDef false "stopStubborn" ((PTuple (PVar "deadlineMs") (PVar "graceMs"))) (EBlock (DoLet false false (PVar "start") (EApp (EVar "deadlineIn") (ELit (LInt 5000)))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stubborn")) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "deadlineIn") (EVar "deadlineMs"))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoExpr (EMatch (ETuple (EVar "stopped") (EApp (EVar "dispose") (EVar "p"))) (arm (PTuple (PCon "Ok" (PVar "result")) (PCon "Ok" PWild)) () (EApp (EVar "Some") (EVar "result"))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))))
-(DTest false "the Terminate grace wait ends at the caller deadline" (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonic") (ELit LUnit))) (DoLet false false (PVar "result") (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (ELit (LInt 3000))))) (DoLet false false (PVar "ms") (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EApp (EVar "monotonic") (ELit LUnit)) (EVar "t0")) (ELit (LFloat 1000.0))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Some" (PCon "Killed" PWild)) () (EBinOp "<" (EVar "ms") (ELit (LInt 2500)))) (arm PWild () (EVar "False")))))))
-(DTest false "an expired deadline still observes the child reaped by Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Some" (PCon "Killed" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
+(DTypeSig false "stopStubborn" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Option") (TyTuple (TyCon "StopResult") (TyCon "Int"))))))
+(DFunDef false "stopStubborn" ((PTuple (PVar "deadlineMs") (PVar "graceMs"))) (EBlock (DoLet false false (PVar "start") (EApp (EVar "deadlineIn") (ELit (LInt 5000)))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stubborn")) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "ready") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "p")) (EVar "ChildStdout")) (ELit (LInt 16))) (EApp (EVar "deadlineIn") (ELit (LInt 5000)))) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "deadline") (EApp (EVar "deadlineIn") (EVar "deadlineMs"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonic") (ELit LUnit))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoLet false false (PVar "ms") (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EApp (EVar "monotonic") (ELit LUnit)) (EVar "t0")) (ELit (LFloat 1000.0))))) (DoExpr (EMatch (ETuple (EVar "ready") (EVar "stopped") (EApp (EVar "dispose") (EVar "p"))) (arm (PTuple (PCon "Ok" (PCon "Read" PWild)) (PCon "Ok" (PVar "result")) (PCon "Ok" PWild)) () (EApp (EVar "Some") (ETuple (EVar "result") (EVar "ms")))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))))
+(DTest false "the Terminate grace wait ends at the caller deadline" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (ELit (LInt 3000)))) (arm (PCon "Some" (PTuple (PCon "Killed" PWild) (PVar "ms"))) () (EBinOp "<" (EVar "ms") (ELit (LInt 2500)))) (arm PWild () (EVar "False")))))
+(DTest false "an expired deadline still observes the child reaped by Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Some" (PTuple (PCon "Killed" PWild) PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
