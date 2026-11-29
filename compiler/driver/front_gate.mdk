@@ -168,7 +168,7 @@ loadRefusal stdlibDir entry lerr = match readSource entry
   Err e => e
   Ok tsrc => match parseResult tsrc
     Err e => ppParseError tsrc entry e
-    Ok _ => loadErrorText stdlibDir tsrc entry lerr
+    Ok _ => loadErrorText (Some stdlibDir) tsrc entry lerr
 
 -- Resolve's verdict, by module count.  One module: the errors of the raw-tree
 -- surface passes (`surfaceErrors`), against the entry file.  A graph: each
