@@ -1,17 +1,17 @@
--- #1111 A-2.6: the SIBLING-DECL route, and the counter-example to the claim that a
--- member which looks like a type name "contributes nothing".
+-- #1111 A-2.6: the SIBLING-DECL route.  `pmod` declares no type `T` at all — only
+-- `data Wrap = T Int` — so the spelling `T` reaches this module only as a
+-- constructor of another decl, through `import pmod.*`.
 --
--- Rule (b) of `importedCtorTypeDecls` is a CONSTRUCTOR-name test.  `pmod` declares
--- no type `T` at all — only `data Wrap = T Int` — so `import pmod.{T, pf}` matches
--- by rule (b) and contributes `Wrap`, sibling constructors and all.  A member
--- spelled like a type therefore DOES contribute whenever the module has some other
--- decl with a constructor of that spelling.  `ctor_scope_type_only_no_hijack` is
--- green only because `hja`'s single variant is `Hit`, i.e. because of its shape —
--- not because type-shaped members are inert.
+-- The wildcard binds `Wrap`'s constructor `T` at the import rung, beside the
+-- constructor `T` this module declares.  A module's own top-level declaration is
+-- that module's name (SHADOW-SEMANTICS §1), so the own `T` answers and `Wrap`'s `T`
+-- cannot clobber it.  A wildcard that brings an own name is silent; only an
+-- explicit import of one is an error (NS1).
 --
--- What keeps that harmless is the LAYERING, not the rule: the overlay is registered
--- below this module's own `prog0`, so `Wrap`'s `T` cannot clobber the `T` declared
--- right here.
+-- The property pinned: an own constructor outranks a constructor of the same
+-- spelling that an import brings from an unrelated decl, whatever that decl's
+-- type is called, so the expected output below follows from the own `T` alone and
+-- not from anything `pmod` declares.
 --
 -- Expected output, derived by hand BEFORE any capture and independently of any
 -- engine: `T "hi"` is `Loc`'s `T` (this module's own declaration wins), `unloc`
@@ -21,10 +21,10 @@
 -- pushed, binary built from f6c2d391): REJECTED, `Type mismatch: Wrap vs Loc`, exit
 -- 1, FIVE diagnostics.  Pristine `main` (26585d3c) exits 0 and prints `hi`/`5`.
 --
--- ⚠️ Control, measured on BOTH binaries: change the import to `pmod.{pf}` and it is
--- green either way — so it is the member `T`, not the mere presence of `Wrap`, that
--- drives it.  Deleting `Wrap` is NOT a usable control: it also un-exports the name
--- `T`, so the import fails at RESOLVE with `Module 'pmod' has no exported name 'T'`.
+-- Control: with the import narrowed to `import pmod.{pf}`, `Wrap`'s `T` is not in
+-- scope at all and the output is the same `hi`/`5`, so the wildcard above is what
+-- brings the clashing `T`, and the own declaration answers over it.  Deleting
+-- `Wrap` is no control: it also un-exports `T`'s only declaration.
 import pmod.*
 
 data Loc = T String

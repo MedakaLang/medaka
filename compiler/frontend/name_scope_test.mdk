@@ -153,6 +153,10 @@ collisionRowsOf =
 locLine : Loc -> Int
 locLine (Loc _ line _ _ _) = line
 
+-- A span as (line, column, end line, end column).
+locSpan : Loc -> (Int, Int, Int, Int)
+locSpan (Loc _ line col endLine endCol) = (line, col, endLine, endCol)
+
 valueA : String
 valueA = """
 export
@@ -1112,6 +1116,80 @@ main = 0
     (
       "dotted",
       expectEqual [("T", (RungOwn, RungExplicit), 2)] (collisionRows dotted),
+    ),
+  ]
+
+-- A module whose type, interface and label each share a spelling with a
+-- constructor it exports, so a member or a dotted name of the type, interface
+-- or label meets an own constructor of that spelling.
+sameSpellingA : String
+sameSpellingA =
+  """
+public export data T = T Int
+public export data U = A | I | E
+export interface I x where
+  im : x -> Int
+export effect E
+"""
+
+test "NS1: a member or a dotted name names no constructor, so an own constructor of its spelling is no collision" =
+  let collisionsOf src = collisionRows (scopeOf [("a", sameSpellingA)] src)
+  expectEach [
+    (
+      "type member",
+      expectEqual
+        []
+        (collisionsOf "import a.{T}\ndata L = T String\nmain = 0\n"),
+    ),
+    (
+      "dotted type",
+      expectEqual [] (collisionsOf "import a.T\ndata L = T String\nmain = 0\n"),
+    ),
+    (
+      "interface member",
+      expectEqual [] (collisionsOf "import a.{I}\ndata L = I\nmain = 0\n"),
+    ),
+    (
+      "dotted interface",
+      expectEqual [] (collisionsOf "import a.I\ndata L = I\nmain = 0\n"),
+    ),
+    (
+      "label member",
+      expectEqual [] (collisionsOf "import a.{E}\ndata L = E\nmain = 0\n"),
+    ),
+    (
+      "dotted label",
+      expectEqual [] (collisionsOf "import a.E\ndata L = E\nmain = 0\n"),
+    ),
+    (
+      "a `T(..)` member brings its own constructors, not another type's",
+      expectEqual [] (collisionsOf "import a.{U(..)}\ndata L = U\nmain = 0\n"),
+    ),
+    (
+      "a `T(..)` member brings the constructor `T`",
+      expectEqual
+        [("T", (RungOwn, RungExplicit), 1)]
+        (collisionsOf "import a.{T(..)}\ndata L = T String\nmain = 0\n"),
+    ),
+  ]
+
+test "NS1: an own-name collision of a dotted import is located at its last component" =
+  let spanOf src =
+    map
+      (c => map locSpan c.ncLoc)
+      (scopeCollisions (scopeOf [("a", sameSpellingA ++ valueA)] src))
+  expectEach [
+    (
+      "type",
+      expectEqual
+        [Some (1, 9, 1, 10)]
+        (spanOf "import a.T\ndata T = Leaf\nmain = 0\n"),
+    ),
+    (
+      "value",
+      expectEqual
+        [Some (1, 9, 1, 12)]
+        (spanOf "import a.foo\nfoo : Int\nfoo = 2\nmain = 0\n"),
     ),
   ]
 

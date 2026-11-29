@@ -497,7 +497,7 @@ surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
         (m => bindAt (useMemberLocal m) (useMemberOrigin m) (useMemberLoc m))
         members
     UseName ns => match singleImportName ns
-      Some n => bindAt n n useLoc
+      Some n => bindAt n n (dottedNameLoc useLoc n)
       None => []
     UseWild _ => flatMap (v => bindAt v v useLoc) (dedup exp.expValues)
     UseAlias _ _ => []
@@ -728,6 +728,19 @@ binderNamesIn ns prog =
       (b => b.bdName)
       (filter (b => b.bdNs == ns) (flatMap declBinders prog)))
 
+-- The names `declaredNames` lists for the values and for the interface
+-- methods, as two sets, from one walk of the declarations.
+export
+declaredValueSets : List Decl -> (OrdMap Unit, OrdMap Unit)
+declaredValueSets prog =
+  let binders = flatMap declBinders prog
+  let namesIn ns =
+    fold
+      (m b => if b.bdNs == ns then omInsert b.bdName () m else m)
+      omEmpty
+      binders
+  (namesIn NsValue, namesIn NsMethod)
+
 -- What one import binds in [ns]: each spelling with the declarations it
 -- denotes in the imported module, and every label of that module, whatever the
 -- import names.  A name no origin row declares is declared by the module that
@@ -792,10 +805,12 @@ spaceClashes prog surfaces = match flatMap namedSpellings surfaces
   named =>
     let owns =
       map (ns => (ns, omFromNames (ownSpaceNames ns prog) omEmpty)) spaces
-    let clashes (n, _, exp) =
-      any ((ns, own) => omHasKey n own && exportsIn ns exp n) owns
+    let clashes (n, _, namedIn, exp) =
+      any
+        ((ns, own) => elem ns namedIn && omHasKey n own && exportsIn ns exp n)
+        owns
     map
-      ((n, l, _) => NameCollision {
+      ((n, l, _, _) => NameCollision {
         ncName = n,
         ncRungs = (RungOwn, RungExplicit),
         ncLoc = Some l,
@@ -803,25 +818,55 @@ spaceClashes prog surfaces = match flatMap namedSpellings surfaces
       (filter clashes named)
 
 -- Each spelling one import names, once, with the span of the member that
--- names it and the surface it is named from: a member list's locals, `T(..)`
--- expanded, and a dotted name's last component.  A wildcard, a module alias
--- and a bare module import name none, and neither does an attributed import,
--- which resolve's import fold does not read.
-namedSpellings : ImportedSurface -> List (String, Loc, ModuleExports)
+-- first names it, the namespaces the import names it in and the surface it is
+-- named from: a member list's locals, `T(..)` expanded, and a dotted name's
+-- last component.  Only the constructors a `T(..)` member brings are named as
+-- constructors; a plain member and a dotted name name a type, an interface or
+-- a label (SYNTAX.md, MedakaLang/medaka#3314).  A wildcard, a module alias and
+-- a bare module import name none, and neither does an attributed import, which
+-- resolve's import fold does not read.
+namedSpellings : ImportedSurface -> List (String, Loc, List Ns, ModuleExports)
 namedSpellings (ImportedSurface (DUse _ path useLoc) exp) =
   if useModId path == "core" then
     []
   else
-    map ((n, l) => (n, l, exp)) (dedupBy fst (memberSpellings path useLoc exp))
+    let named = memberSpellings path useLoc exp
+    let spellingsAs ctor =
+      omFromNames
+        (filterMap
+          ((n, _, isCtor) => if isCtor == ctor then Some n else None)
+          named)
+        omEmpty
+    let ctors = spellingsAs True
+    let others = spellingsAs False
+    let namedIn n ns =
+      if ns == NsCtor then omHasKey n ctors else omHasKey n others
+    map
+      ((n, l, _) => (n, l, filter (namedIn n) spaces, exp))
+      (dedupBy ((n, _, _) => n) named)
 namedSpellings _ = []
 
-memberSpellings : UsePath -> Loc -> ModuleExports -> List (String, Loc)
+-- Each spelling of [path] with its span and whether it is named as a
+-- constructor.  A member's first spelling is the one it writes, and `T(..)`
+-- appends its type's constructors after it (`expandMemberNames`).
+memberSpellings : UsePath -> Loc -> ModuleExports -> List (String, Loc, Bool)
 memberSpellings (UseGroup _ members) _ exp =
-  map ((_, local, l) => (local, l)) (flatMap (expandMemberNames exp) members)
+  flatMap
+    (m => match expandMemberNames exp m
+      [] => []
+      (_, local, l) :: ctors =>
+        (local, l, False) :: map ((c, _, cl) => (c, cl, True)) ctors)
+    members
 memberSpellings (UseName ns) useLoc _ = match singleImportName ns
-  Some n => [(n, useLoc)]
+  Some n => [(n, dottedNameLoc useLoc n, False)]
   None => []
 memberSpellings _ _ _ = []
+
+-- The span of the last component [n] of the dotted import spanning [useLoc]:
+-- the import ends with that one token.
+dottedNameLoc : Loc -> String -> Loc
+dottedNameLoc (Loc file _ _ endLine endCol) n =
+  Loc file endLine (max 0 (endCol - stringLength n)) endLine endCol
 
 -- Whether [exp] exports [n] in [ns].
 exportsIn : Ns -> ModuleExports -> String -> Bool

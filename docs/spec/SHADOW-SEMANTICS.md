@@ -38,8 +38,12 @@ rule, with two exceptions and one deferral:
   interface or label spelled like a prelude one answers over the prelude's, and a
   program's constructor cannot reuse a prelude constructor's name.
 
-A `newtype`'s constructor is bound by no import, whichever spelling names it:
-`import m.{N}` and `import m.*` bind the type `N` alone (MedakaLang/medaka#5443).
+A `newtype`'s constructor is bound by no direct import of its module, whichever
+spelling names it: `import m.{N}`, `import m.N` and `import m.*` bind the type `N` alone
+(MedakaLang/medaka#5443). Through a re-export hub (`export import m.{N}` or
+`export import m.*`) the constructor is still unusable, but an importer of the hub that
+also imports another constructor `N` gets an ambiguity error; MedakaLang/medaka#5443 stays
+open for these hub shapes.
 
 ## 1. The ladder (clauses L1-L10)
 

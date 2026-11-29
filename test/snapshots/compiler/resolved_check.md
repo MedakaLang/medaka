@@ -1,5 +1,5 @@
 # META
-source_lines=373
+source_lines=374
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
@@ -22,10 +22,11 @@ stages=DESUGAR,MARK
 --     the namespace `i` says (`globalFaults`).  The graph's declarations are
 --     the caller's predicate, so this module reads no scope.
 --
--- An `EVar` no local binder holds is legal: a constructor, a hint, and a name the
--- module's scope binds to none or to two declarations stay `EVar`, and a top-level
--- binder of the module, an imported, prelude, generated, qualified or own-method
--- value is `Global`.
+-- An `EVar` no local binder holds is legal: a hint, a name the module's scope
+-- binds to none or to two declarations, and in core's own tree every name but its
+-- top-level values (core has no scope) stay `EVar`.  A top-level binder of the
+-- module, a constructor, and an imported, prelude, generated, qualified or
+-- own-method value is `Global`.
 
 import frontend.ast.{
   Arm(..),

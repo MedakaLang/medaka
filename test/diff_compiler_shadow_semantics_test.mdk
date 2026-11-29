@@ -881,6 +881,14 @@ table = [
     "i114_importer_newtype_name_binds_no_ctor/explicit.mdk"
     "MedakaLang/medaka#5443: `import a.{N}` binds the type alone, so `N` is b's: N \"b\""
     "N \"b\"\n",
+  accepts
+    "i115_importer_type_import_beside_own_ctor/main.mdk"
+    "NS1: `import a.{T}` names a's type and binds no constructor, so an own constructor `T` is no collision and answers: x"
+    "x\n",
+  accepts
+    "i115_importer_type_import_beside_own_ctor/dotted.mdk"
+    "NS1: the dotted `import a.T` names a's type and binds no constructor, so an own constructor `T` is no collision and answers: x"
+    "x\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

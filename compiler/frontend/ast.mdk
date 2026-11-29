@@ -1860,12 +1860,14 @@ public export data Expr =
   -- Unconsumed today (no eval arm, no sexp/astdump clause), so every dump stays
   -- byte-identical: this node only ever lives in resolve's annotated output.
   | EVarAt String Addr
-  -- Resolve-only: a variable occurrence stamped by resolve's `stampExpr` walk with
-  -- the binder it names: `Local` the BinderId of a local binder, `Global` the
-  -- identity of the declaration the module's scope binds the spelling to (a
-  -- top-level binder of the module being checked, an import, a prelude name, a
-  -- qualified `A.n`, an own interface method).  A constructor, and a name the
-  -- scope binds to none or to two declarations, stay a plain `EVar`.
+  -- Resolve-only: a variable or constructor occurrence stamped by resolve's
+  -- `stampExpr` walk with the binder it names: `Local` the BinderId of a local
+  -- binder, `Global` the identity of the declaration the module's scope binds the
+  -- spelling to, in the namespace the spelling names (a top-level binder of the
+  -- module being checked, an import, a prelude name, a qualified `A.n`, an own
+  -- interface method, a constructor).  A name the scope binds to none or to two
+  -- declarations, a hint, and in core's own tree every name but its top-level
+  -- values (core has no scope) stay a plain `EVar`.
   -- Transparent: sexp/printer render as bare `n`, lower/mangle strip it to
   -- `EVar n`.  Only ever lives in the transient tree typecheck infers.
   | ERef String NameRef

@@ -115,6 +115,7 @@ import frontend.name_scope.{
   NameScope,
   bareBinding,
   declaredNames,
+  declaredValueSets,
   namespaceBinding,
   occurrenceBinding,
   spellingNs,
@@ -702,11 +703,13 @@ data UnitDecls = UnitDecls {
 }
 
 unitDeclsOf : List Decl -> UnitDecls
-unitDeclsOf prog = UnitDecls {
-  udValues = omFromNames (declaredNames NsValue prog) omEmpty,
-  udMethods = omFromNames (declaredNames NsMethod prog) omEmpty,
-  udCtors = omFromNames (declaredNames NsCtor prog) omEmpty,
-}
+unitDeclsOf prog =
+  let (values, methods) = declaredValueSets prog
+  UnitDecls {
+    udValues = values,
+    udMethods = methods,
+    udCtors = omFromNames (declaredNames NsCtor prog) omEmpty,
+  }
 
 -- Whether some unit declares [i] in the namespace it says.  The tables are
 -- built once, when the closure is.

@@ -2,16 +2,16 @@
 -- outrank this module's OWN declarations.
 --
 -- `import emod.*` brings emod's whole `Ext` decl into scope (an explicit
--- `Ext(..)` would be an error) — including the sibling `Tag`, which this
--- file never imports.  This file also DECLARES `Tag`, as a constructor of its own
+-- `Ext(..)` would be an error) — including the sibling `Tag`, which the
+-- wildcard binds.  This file also DECLARES `Tag`, as a constructor of its own
 -- `Loc`.  A module's own top-level declaration is that module's name
 -- (SHADOW-SEMANTICS §1, "A name written at top level in a module is that module's
 -- name"), so `Tag 7` here is `Loc`'s `Tag` and nothing about emod is reachable by
 -- that spelling.
 --
 -- Expected output, derived by hand BEFORE any capture and independently of any
--- engine: `unloc (Tag 7)` is `7` (local `Loc`), and `unExt oth` is `0` (`Other` IS
--- imported by name, still means `emod`'s, and `unExt Other = 0`).  So `7` then `0`.
+-- engine: `unloc (Tag 7)` is `7` (local `Loc`), and `unExt oth` is `0` (`Other`
+-- comes from the wildcard and still means `emod`'s; `unExt Other = 0`).  So `7`, `0`.
 --
 -- ⚠️ THE FAILURE THIS PINS, measured on the first cut of A-2.6 (PR #1282 as first
 -- pushed, binary built from f6c2d391): the overlay was registered AFTER this
