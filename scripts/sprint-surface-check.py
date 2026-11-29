@@ -6,21 +6,26 @@ usage: sprint-surface-check.py <base> <head> <SURFACE.md>
        sprint-surface-check.py --self-test
 
 <base> and <head> are git revisions (read as <rev>:docs/stdlib/inventory.json from the current
-directory's repository) or paths to an inventory.json file. SURFACE.md rows are backticked
-{"module", "name", "signature"} JSON objects. A row whose (module, name) already exists at the
-base is an expected CHANGE to that signature; any other row is an expected ADDITION.
+directory's repository) or paths to an inventory.json file.
+
+A SURFACE.md row is any backticked `{...}` span on one line that mentions "module": it is parsed
+as JSON, whatever its spacing or key order, and must be an object with "module", "name" and
+"signature". A span that mentions "module" but does not parse, a row missing one of the three
+keys, and two rows for one (module, name) are unreadable input (exit 2), as is an inventory with
+two entries for one (module, name). A row whose (module, name) already exists at the base is an
+expected CHANGE to that signature; any other row is an expected ADDITION.
 
 Exit codes:
   0  EXACT: every added and changed row is a SURFACE.md row with its exact signature, every
      SURFACE.md row is added or changed as stated, and nothing was removed.
   1  discrepancies: one line per discrepancy, then "verdict: N DISCREPANCIES".
   2  usage, or an input that cannot be read or parsed (a revision with no inventory.json, a
-     missing file, bad JSON, a SURFACE.md with no rows). Prints the usage line and a one-line
-     reason on stderr.
+     missing file, bad JSON, a SURFACE.md with no rows or a row rejected by the rule above, a
+     duplicated key). Prints the usage line and a one-line reason on stderr.
 
---self-test builds one in-memory base/head inventory pair and SURFACE rows per verdict, checks
-each case's verdict line and exit code, prints one line per case, and exits 0 only when every
-case passes.
+--self-test builds one in-memory base/head inventory pair and SURFACE text per case, checks each
+case's verdict line (or, for exit 2, the reason) and exit code, prints one line per case, and
+exits 0 only when every case passes.
 """
 import json
 import os
@@ -44,7 +49,13 @@ def index(text, where):
     try:
         data = json.loads(text)
         rows = data if isinstance(data, list) else data.get("entries", data)
-        return {(r.get("module"), r.get("name")): r.get("signature", r.get("sig", "")) for r in rows}
+        out = {}
+        for r in rows:
+            key = (r.get("module"), r.get("name"))
+            if key in out:
+                raise Unreadable(f"{where} has two entries for {key[0]}.{key[1]}")
+            out[key] = r.get("signature", r.get("sig", ""))
+        return out
     except (ValueError, AttributeError, TypeError) as e:
         raise Unreadable(f"{where} is not an inventory: {e}")
 
@@ -68,12 +79,23 @@ def inv(rev):
 
 def parse_surface(text, where):
     want = {}
-    for m in re.finditer(r"`(\{\"module\": .*?\})`", text):
+    for m in re.finditer(r"`(\{[^`\n]*\})`", text):
+        span = m.group(1)
+        if '"module"' not in span:
+            continue
         try:
-            r = json.loads(m.group(1))
-            want[(r["module"], r["name"])] = r["signature"]
-        except (ValueError, KeyError, TypeError) as e:
-            raise Unreadable(f"{where}: bad SURFACE row {m.group(1)}: {e}")
+            r = json.loads(span)
+        except ValueError as e:
+            raise Unreadable(f"{where}: unparseable SURFACE row {span}: {e}")
+        if not isinstance(r, dict):
+            raise Unreadable(f"{where}: SURFACE row is not an object: {span}")
+        for k in ("module", "name", "signature"):
+            if k not in r:
+                raise Unreadable(f"{where}: SURFACE row lacks \"{k}\": {span}")
+        key = (r["module"], r["name"])
+        if key in want:
+            raise Unreadable(f"{where}: two SURFACE rows for {key[0]}.{key[1]}")
+        want[key] = r["signature"]
     if not want:
         raise Unreadable(f"{where}: no SURFACE rows")
     return want
@@ -145,15 +167,40 @@ CASES = [
     ("CHANGED unapproved", [row("changed", "Int")], [PAD, row("changed", "Bool")], [PAD],
      1, "verdict: 1 DISCREPANCIES", "CHANGED"),
     ("REMOVED", [row("removed", "Int")], [PAD], [PAD], 1, "verdict: 1 DISCREPANCIES", "REMOVED"),
+    # SURFACE rows given as a string are the raw SURFACE.md text; for exit 2 the expected
+    # verdict is a substring of the reason.
+    ("compact row", [], [PAD, row("compact", "Int")],
+     '`{"module":"sample","name":"pad","signature":"Int"}`\n'
+     '`{"module":"sample","name":"compact","signature":"Int"}`', 0, "verdict: EXACT", None),
+    ("reordered keys", [], [PAD, row("reordered", "Int")],
+     '`{"name": "pad", "signature": "Int", "module": "sample"}`\n'
+     '`{"signature": "Int", "name": "reordered", "module": "sample"}`', 0, "verdict: EXACT", None),
+    ("mixed spellings", [], [PAD],
+     surface_text(PAD) + '\n`{"module":"sample","name":"m1","signature":"Int"}`'
+     '\n`{"name": "m2", "module": "sample", "signature": "Int"}`',
+     1, "verdict: 2 DISCREPANCIES", "MISSING"),
+    ("unparseable row", [], [PAD], surface_text(PAD) + '\n`{"module": "sample", "name": "x",}`',
+     2, "unparseable SURFACE row", None),
+    ("row lacks a key", [], [PAD], surface_text(PAD) + '\n`{"module": "sample", "name": "x"}`',
+     2, 'lacks "signature"', None),
+    ("duplicate row", [], [PAD], surface_text(PAD, PAD),
+     2, "two SURFACE rows for sample.pad", None),
+    ("duplicate inventory key", [], [PAD, PAD], [PAD],
+     2, "two entries for sample.pad", None),
 ]
 
 
 def run_case(case):
     label, base_rows, head_rows, surf_rows, exp_exit, exp_verdict, exp_tag = case
-    a = index(json.dumps(base_rows), f"{label} base")
-    b = index(json.dumps(head_rows), f"{label} head")
-    want = parse_surface(surface_text(*surf_rows), f"{label} SURFACE")
     lines = []
+    try:
+        a = index(json.dumps(base_rows), f"{label} base")
+        b = index(json.dumps(head_rows), f"{label} head")
+        text = surf_rows if isinstance(surf_rows, str) else surface_text(*surf_rows)
+        want = parse_surface(text, f"{label} SURFACE")
+    except Unreadable as e:
+        ok = exp_exit == 2 and exp_verdict in str(e)
+        return ok, f"{'ok  ' if ok else 'FAIL'} {label}: exit 2, {first_line(str(e))}"
     bad = compare(a, b, want, lambda *args: lines.append(" ".join(str(x) for x in args)))
     rc = 0 if bad == 0 else 1
     ok = rc == exp_exit and lines[-1] == exp_verdict

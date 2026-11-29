@@ -286,13 +286,20 @@ for r in $reports; do
         done
     continue
   fi
+  # A row the sample reader below cannot record is otherwise silently absent, read
+  # as a gate that never ran. Three counts must agree or the report is refused whole:
+  # every "name" key in the file (any spacing before the colon), the rows at the
+  # indent the producer writes, and the rows that carry a quoted name, an integer ms
+  # and a boolean ok on one line (a failing row is well-formed; it just records no sample).
+  nkeys="$(grep -o '"name"[[:space:]]*:' "$r" | wc -l | tr -d ' ')"
   ngates="$(grep -c '^    {"name": ' "$r" || true)"
-  # Two counts: a row the one-per-line reader cannot see (a re-serialised report
-  # puts rows on other lines, or all on one) is otherwise silently absent, read as
-  # zero gates. Every "name": key in the file must be a row the reader sees.
-  nkeys="$(grep -o '"name":' "$r" | wc -l | tr -d ' ')"
+  ngood="$(grep -Ec '^    [{]"name": "[^"]*".*"ms": [0-9]+,.*"ok": (true|false)' "$r" || true)"
   if [ "$nkeys" != "$ngates" ]; then
     echo "gate_cost_ingest: REFUSED — $r has $nkeys gate name(s) but $ngates one-per-line row(s) (the reader expects one {\"name\": ...} object per line); nothing written."
+    exit 1
+  fi
+  if [ "$ngates" != "$ngood" ]; then
+    echo "gate_cost_ingest: REFUSED — $r has $ngates gate row(s) but only $ngood well-formed (quoted name, integer ms, boolean ok on one line); nothing written."
     exit 1
   fi
   # jobs / parallel / rowElapsedMs (#2208): recorded per-run (this line IS one
