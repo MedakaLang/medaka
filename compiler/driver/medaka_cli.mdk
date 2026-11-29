@@ -3523,7 +3523,7 @@ writeLibraryFile : String -> String -> String -> <IO> Unit
 writeLibraryFile outDir name contents =
   match writeFile (joinPath outDir name) contents
     Ok _ => ()
-    Err msg => dieMsg (hostText msg)
+    Err msg => dieMsg (pathFailure "medaka doc:" (joinPath outDir name) msg)
 
 -- ── check-policy ───────────────────────────────────────────────────────────
 -- WS-1a of EFFECTS-CONFORMANCE-ROADMAP.md.  Mirrors bin/main.ml's `check-policy`

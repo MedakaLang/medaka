@@ -225,7 +225,7 @@ derivedShowWrap s
 ```
 
 Parenthesizes a rendered field unless it is a single token. Exported for
-the code the compiler generates for `deriving (Debug, Display)`.
+the code the compiler generates for `deriving (Display)`.
 
 ### `derivedDebugWrap`
 

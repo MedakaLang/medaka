@@ -256,7 +256,7 @@ docOutFixtures base = do
     Ok (0, _, _) => Ok ()
     Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
 
-test "medaka doc: --out refuses a regular file or a dangling link and reuses a directory" = withScratchDir
+test "medaka doc: --out refuses a regular file, a dangling link or a path under a file and reuses a directory" = withScratchDir
   (base => match docOutFixtures base
     Err e => fail "could not stage the --out fixtures: \{e}"
     Ok _ => expectAll [

@@ -697,7 +697,7 @@ export impl Display (a, b, c, d, e) requires Display a, Display b, Display c, Di
    position. -}
 
 {- | Parenthesizes a rendered field unless it is a single token. Exported for
-   the code the compiler generates for `deriving (Debug, Display)`. -}
+   the code the compiler generates for `deriving (Display)`. -}
 export
 derivedShowWrap : String -> String
 -- Callers: the `Display` impls for `Option` and `Result` above, and the

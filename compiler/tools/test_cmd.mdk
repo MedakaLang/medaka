@@ -2507,7 +2507,7 @@ reportDoctests : String -> RunResult -> <IO> (Bool, Tally)
 reportDoctests target result =
   printDoctestDetails target (runDetails result)
   let total = runPassed result + runFailed result + runErrors result
-  putStr ("\n" ++ summaryLineText target "" (runPassed result) total)
+  putStr ("\n" ++ summaryLineText target plainKind (runPassed result) total)
   putStr (doctestFailSuffix result)
   putStr "\n"
   (
@@ -2553,7 +2553,8 @@ totalLineText : String -> Tally -> String
 totalLineText target (Tally p f k) =
   summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix f k
 
--- The `<target>: P/T passed` line, with `totalKind` for the closing total.
+-- The `<target>: P/T passed` line: `plainKind` for one section's summary,
+-- `totalKind` for the closing total.
 -- `childDied` recognises a finished report by these same pieces.
 summaryLineText : String -> String -> Int -> Int -> String
 summaryLineText target kind passed total =
@@ -2561,6 +2562,9 @@ summaryLineText target kind passed total =
 
 summaryLead : String -> String -> String
 summaryLead target kind = "\{target}: \{kind}"
+
+plainKind : String
+plainKind = ""
 
 totalKind : String
 totalKind = "total "
@@ -2831,7 +2835,7 @@ printGradedTestGroup target rows =
   let (failedCount, errorCount) = gradedTestHumanFailureCounts rows
   let knownRed = knownRedCountTests rows
   let total = listLen rows
-  putStr ("\n" ++ summaryLineText target "" passedCount total)
+  putStr ("\n" ++ summaryLineText target plainKind passedCount total)
   putStr (gradedTestSummarySuffix failedCount errorCount knownRed)
   putStr "\n"
   passed
@@ -5769,6 +5773,9 @@ testFilesReport _ _ acc = acc
 
 -- A child that exits 1 after closing its report only found failing tests; any
 -- other status, or no closing line on its stdout, means it did not finish.
+-- A closing line is any section's summary, so a child whose engine dies after
+-- one section's summary (the eval engine on a panic in a later section) is read
+-- as finished and gets no notice.
 childDied : String -> Int -> String -> Bool
 childDied file code out =
   code /= 0
@@ -5778,7 +5785,9 @@ childDied file code out =
 -- no summary line, and its rows are the report).
 reportClosingLine : String -> String -> Bool
 reportClosingLine file line =
-  anyList (kind => summaryLineFor (summaryLead file kind) line) ["", totalKind]
+  anyList
+      (kind => summaryLineFor (summaryLead file kind) line)
+      [plainKind, totalKind]
     || startsWith propRowLead line && substringMatch propRowArrow line
 
 summaryLineFor : String -> String -> Bool
