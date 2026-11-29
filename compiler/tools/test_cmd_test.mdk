@@ -39,7 +39,7 @@ import test.{
 }
 import json.{Json(..)}
 import json as J
-import test_process.{medakaBin, underRoot, withScratchDir}
+import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
 
 noProps : List Decl
 noProps = parse "f : Int -> Int\nf x = x + 1\n\ntest \"t\" = f 1 == 2\n"
@@ -1782,3 +1782,195 @@ test "a parse error under --json is the located refusal, with the notice first, 
       expectTrue (contains staleNeedle err),
       parseRefusalRow dir "\{dir}/root",
     ]))
+
+-- A test file that is a link into a nested package imports as the package its
+-- real file lies in: `app/lnk_test.mdk` points at `app/sub/h_test.mdk`, and
+-- `import helper` reads `sub/helper.mdk`, not `app/helper.mdk`.
+test "a test file that links into a nested package imports in that package" = withScratchDir
+  (dir => match stageLinkedTest dir
+    Err e => fail e
+    Ok () => match runVerb (medakaBin ()) [
+      "test",
+      "\{dir}/app/lnk_test.mdk",
+      "--engines",
+      "native",
+    ]
+      Ok (code, out, _) => expectAll [
+        expectEqual 0 code,
+        expectTextContainsAll ["1/1 passed"] out,
+      ]
+      Err e => fail "could not spawn medaka test: \{e}")
+
+helperExporting : String -> String
+helperExporting tag = """export
+who : String
+who = "\{tag}"
+"""
+
+helperTestSrc : String
+helperTestSrc =
+  """import helper.{who}
+import test.{expectEqual}
+
+test "t" = expectEqual "SUB" who
+"""
+
+stageLinkedTest : String -> <Exec, FileWrite> Result String Unit
+stageLinkedTest dir = do
+  _ <- runVerb "mkdir" ["-p", "\{dir}/app/sub"]
+  _ <- writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"
+  _ <- writeFile "\{dir}/app/sub/medaka.toml" "[package]\nname = \"sub\"\n"
+  _ <- writeFile "\{dir}/app/helper.mdk" (helperExporting "APP")
+  _ <- writeFile "\{dir}/app/sub/helper.mdk" (helperExporting "SUB")
+  _ <- writeFile "\{dir}/app/sub/h_test.mdk" helperTestSrc
+  makeSymlink "sub/h_test.mdk" "\{dir}/app/lnk_test.mdk"
+
+stageProject : String ->
+  List String ->
+  List (String, String) ->
+  <Exec, FileWrite> Result String Unit
+stageProject dir dirs files = do
+  (code, _, err) <- runVerb "mkdir" (["-p"] ++ map (d => "\{dir}/\{d}") dirs)
+  if code == 0 then
+    writeFiles dir files
+  else
+    Err "mkdir exited \{intToString code}: \{err}"
+
+loadFaultRow : List String ->
+  List (String, String) ->
+  String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+loadFaultRow dirs files target needles dir = match stageProject dir dirs files
+  Err e => fail e
+  Ok () => withSpawn (seededTest None [
+    "\{dir}/\{target}",
+  ]) ((code, out, err) => expectAll [
+    expectEqual 1 code,
+    expectTextContainsAll needles err,
+    expectFalse (contains "[native]" (out ++ err)),
+    expectFalse (contains "medaka_build_" (out ++ err)),
+    expectFalse (contains "did you forget to pass every root" (out ++ err)),
+  ])
+
+testBodyImporting : String -> String
+testBodyImporting imp =
+  """import \{imp}
+import test.{expectEqual}
+
+test "t" = expectEqual 1 1
+"""
+
+exportsV : Int -> String
+exportsV n = """export
+v : Int
+v = \{intToString n}
+"""
+
+-- A module that does not parse: its last line opens a parenthesis.
+brokenSrc : String
+brokenSrc = """export
+bad : Int
+bad = (
+"""
+
+-- A target with a doctest, so it is not exempt, importing `imp`.
+doctestImporting : String -> String
+doctestImporting imp = """import \{imp}
+
+-- > 1
+-- 1
+x : Int
+x = 1
+"""
+
+-- An exempt target (it declares `test "…"` and no doctest) whose load fails is
+-- refused by the front phase with the text `medaka check` prints: exit 1, no
+-- engine runs, and the native probe's scratch project never names itself.
+test "an exempt target importing a dependency's dependency is refused with check's package fault" =
+  withScratchDir
+    (loadFaultRow
+      ["app", "a", "b"]
+      [
+        (
+          "app/medaka.toml",
+          "[package]\nname = \"app\"\n\n[dependencies]\na = \"../a\"\n",
+        ),
+        (
+          "a/medaka.toml",
+          "[package]\nname = \"a\"\n\n[dependencies]\nb = \"../b\"\n",
+        ),
+        ("a/x.mdk", exportsV 1),
+        ("b/x.mdk", exportsV 2),
+        ("app/und_test.mdk", testBodyImporting "b.x as B"),
+      ]
+      "app/und_test.mdk"
+      [
+        "import `b.x`",
+        "`b` is a dependency of `a`",
+        "`app` does not declare it",
+        "Add `b = \"",
+      ])
+
+test "an exempt target importing a nested package's file is refused with check's import fault" =
+  withScratchDir
+    (loadFaultRow
+      ["app/sub"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/sub/medaka.toml", "[package]\nname = \"sub\"\n"),
+        ("app/sub/y.mdk", exportsV 3),
+        ("app/cross_test.mdk", testBodyImporting "sub.y as Y"),
+      ]
+      "app/cross_test.mdk"
+      ["belongs to package `sub`", "not to `app`", "under `[dependencies]`"])
+
+test "an exempt target importing an unknown module is refused with check's unknown module" =
+  withScratchDir
+    (loadFaultRow
+      ["app"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/u_test.mdk", testBodyImporting "nosuch.mod as N"),
+      ]
+      "app/u_test.mdk"
+      ["unknown module: nosuch.mod; available modules:"])
+
+test "an exempt target importing a module that does not parse is refused with the located parse error" =
+  withScratchDir
+    (loadFaultRow
+      ["app"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/broken.mdk", brokenSrc),
+        ("app/p_test.mdk", testBodyImporting "broken.{bad}"),
+      ]
+      "app/p_test.mdk"
+      ["broken.mdk:4:0: expected a complete parenthesized expression"])
+
+-- The same import faults in a target that carries a doctest are not exempt:
+-- their refusal is the same load gate's, with the same text.
+test "a non-exempt target with an unknown module is refused with check's unknown module" =
+  withScratchDir
+    (loadFaultRow
+      ["app"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/d_test.mdk", doctestImporting "nosuch.mod as N"),
+      ]
+      "app/d_test.mdk"
+      ["unknown module: nosuch.mod; available modules:"])
+
+test "a non-exempt target importing a nested package's file is refused with check's import fault" =
+  withScratchDir
+    (loadFaultRow
+      ["app/sub"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/sub/medaka.toml", "[package]\nname = \"sub\"\n"),
+        ("app/sub/y.mdk", exportsV 3),
+        ("app/cross_d_test.mdk", doctestImporting "sub.y as Y"),
+      ]
+      "app/cross_d_test.mdk"
+      ["belongs to package `sub`", "not to `app`", "under `[dependencies]`"])

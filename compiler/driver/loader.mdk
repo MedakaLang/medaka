@@ -57,6 +57,8 @@ import driver.package_graph.{
   contextOf,
   declaredContext,
   declaredNamesOf,
+  entryDirOf,
+  entryDirOfRoots,
   faultSites,
   findManifestDir,
   inDependency,
@@ -218,10 +220,11 @@ export
 findProjectRootOrSelf : String -> <IO> String
 findProjectRootOrSelf startDir = optionOr startDir (findProjectRoot startDir)
 
--- The module-resolution roots for a single entry file: the entry's OWN
--- directory first, then the project root found by walking up from there
--- (`findProjectRoot`).  Two roots, not one, because they answer different
--- questions and neither subsumes the other:
+-- The module-resolution roots for a single entry file, from [entryDir], the
+-- directory its package is found from (`entryDirOf`): that directory first,
+-- then the project root found by walking up from there (`findProjectRoot`).
+-- Two roots, not one, because they answer different questions and neither
+-- subsumes the other:
 --   * the entry's dir resolves a BARE sibling import (`import helper`) next to
 --     the entry file, regardless of where (or whether) a `medaka.toml` lives;
 --   * the project root resolves a DOTTED cross-package import rooted at the
@@ -241,13 +244,21 @@ entrySearchRoots entryDir =
   let projRoot = findProjectRootOrSelf entryDir
   if projRoot == entryDir then [projRoot] else [entryDir, projRoot]
 
--- The roots a target file's imports resolve against: the entry search roots of
--- its directory (see `entrySearchRoots`), then the stdlib. Every verb that
--- loads a target by path resolves through this one definition.
+-- The roots a target file's imports resolve against short of the stdlib: the
+-- entry search roots of the directory its package is found from (see
+-- `entrySearchRoots`), over [stdlibDir].
+export
+targetEntryRoots : String -> String -> <IO> List String
+targetEntryRoots stdlibDir target =
+  entrySearchRoots (entryDirOf stdlibDir target)
+
+-- The roots a target file's imports resolve against: `targetEntryRoots`, then
+-- the stdlib. Every verb that loads a target by path resolves through this one
+-- definition.
 export
 targetSearchRoots : String -> String -> <IO> List String
 targetSearchRoots stdlibDir target =
-  entrySearchRoots (dirOf target) ++ [stdlibDir]
+  targetEntryRoots stdlibDir target ++ [stdlibDir]
 
 -- parent directory: strip the last `/`-component (mirrors the loader's dir logic).
 parentDir : String -> String
@@ -365,7 +376,7 @@ findImportLoc mid (_ :: rest) = findImportLoc mid rest
 
 -- ── F: available-module hint enumeration ────────────────────────────────────
 -- List the importable stdlib module ids, which build the "available
--- modules: ..." hint on an `unknown module` error (see front_gate.mdk moduleLoadErrText /
+-- modules: ..." hint on an `unknown module` error (see diagnostics.mdk loadErrorDiag /
 -- runCheckJsonCmd in medaka_cli.mdk).  Enumerates the STDLIB DIRECTORY ONLY
 -- (not the project/CWD root): the stdlib set is the stable, canonical "which
 -- module did you mean" list, whereas the project root can hold loose `.mdk`
@@ -487,6 +498,23 @@ entryUnderRoots (r :: rs) entry =
 entryUnder : String -> String -> Bool
 entryUnder r entry =
   startsWith "\{r}/" entry || r == "." && not (startsWith "/" entry)
+
+-- The file a load over [roots] (the stdlib root last) reads as the entry
+-- [entry]: the real file, spelled under the directory its package is found
+-- from (`entryDirOf`), when that is another directory than the entry's own and
+-- a root holds that spelling; else [entry] as typed.  Roots derived from that
+-- directory (`targetSearchRoots`) always hold it.
+export
+entryFileOf : List String -> String -> <IO> String
+entryFileOf roots entry =
+  let home = entryDirOfRoots roots entry
+  if home == dirOf entry then
+    entry
+  else
+    let file = "\{home}/\{baseOf (canonicalOrSelf entry)}"
+    match entryUnderRoots roots file
+      Some _ => file
+      None => entry
 
 -- ── the loader's error channel (issue #100) ─────────────────────────────────
 --
@@ -1667,14 +1695,14 @@ joinArrow (x :: xs) = stringConcat [x, " → ", joinArrow xs]
 -- The modIds among `mods` that are TRUSTED to reference internal-only externs
 -- (arrayGetUnsafe, …).  `stdlibRoot` (where core.mdk/runtime.mdk live) is ALWAYS
 -- trusted.  Additionally, when the entry belongs to a REAL PROJECT — i.e.
--- `findProjectRoot (parentDir entry)` returns `Some`, distinct from `None`
--- ("no medaka.toml found, gave up") — AND that project's manifest carries the
--- `allow-internal = true` opt-in, every module owned by one of the entry's OWN
--- search `roots` (the entry dir + that project root, per `entrySearchRoots`) is
--- trusted: it is part of an entry project that asked for the privilege.  A
--- DECLARED DEPENDENCY resolves to its own root, outside `roots`
--- (`driver/package_graph.mdk`), so it stays UNTRUSTED whatever its own manifest
--- says.
+-- `findProjectRoot` from the entry's file (`entryFileOf`) returns `Some`,
+-- distinct from `None` ("no medaka.toml found, gave up") — AND that project's
+-- manifest carries the `allow-internal = true` opt-in, every module owned by one
+-- of the entry's OWN search `roots` (the entry dir + that project root, per
+-- `entrySearchRoots`) is trusted: it is part of an entry project that asked for
+-- the privilege.  A DECLARED DEPENDENCY resolves to its own root, outside
+-- `roots` (`driver/package_graph.mdk`), so it stays UNTRUSTED whatever its own
+-- manifest says.
 --
 -- The boundary is therefore DECLARED, not inferred: the stdlib, plus a project
 -- that wrote down that it wants unsafe array kernels.  A third-party dep may
@@ -1713,7 +1741,7 @@ projectTrustedMods : String ->
   List (String, List Decl) ->
   <IO> List String
 projectTrustedMods entry roots stdlibRoot mods =
-  match findProjectRoot (parentDir entry)
+  match findProjectRoot (parentDir (entryFileOf roots entry))
     Some projectRoot =>
       let deps = readDeps projectRoot
       let trustedRoots =
@@ -1752,7 +1780,7 @@ stdlibOwnedMods : String ->
   List (String, List Decl) ->
   <IO> List String
 stdlibOwnedMods entry roots stdlibRoot mods =
-  match findProjectRoot (parentDir entry)
+  match findProjectRoot (parentDir (entryFileOf roots entry))
     Some projectRoot =>
       stdlibTrustedMods (readDeps projectRoot) roots stdlibRoot mods
     None => stdlibTrustedMods [] roots stdlibRoot mods
@@ -2387,38 +2415,37 @@ visitModsF parseFn read scope graph roots stack seen0 a0 importer xs0 = go seen0
 
 -- The walk from the entry file over [roots]: the load's package graph first,
 -- whose faults fail the load, then the entry's own edge.  The entry is the
--- file the user typed, so it is read from that path when it lies under a root,
--- even when its id reads as another file (`probe.perm.mdk` is not
--- `probe/perm.mdk`); otherwise its id is resolved like an import from the
--- entry's package.
+-- file `entryFileOf` names, the file the user typed or its real file, so it is
+-- read from that path when it lies under a root, even when its id reads as
+-- another file (`probe.perm.mdk` is not `probe/perm.mdk`); otherwise its id is
+-- resolved like an import from the entry's package.
 walkFromEntry : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
-walkFromEntry parseFn read entry roots = match packageGraphOf entry roots
-  Err errs => Err (LoadPackages errs (packageNotes entry errs))
-  Ok graph =>
-    let deps = readDeps (findProjectRootOrSelf (parentDir entry))
-    let scope = mintScopeOf deps roots
-    let spelled = moduleIdOfPath roots entry
-    let target = match entryUnderRoots roots entry
-      Some (path, root) => Found path root
-      None => match head roots
-        Some first => resolveImport (contextOf graph first) spelled
-        None => NotFound
-    let edge = match target
-      Found path root => EdgeTo {
-        written = spelled,
-        id = mintEntry scope roots entry path,
-        file = path,
-        contextRoot = root,
-        homeRoot = root,
-      }
-      _ => EdgeMissing spelled "" target
-    map
-      ((seen, acc) => (seen, acc, overrideNotesOf graph))
-      (visitModF parseFn read scope graph roots [] [] [] "" edge)
+walkFromEntry parseFn read typed roots = do
+  (entry, graph) <- packageGraphOfTyped roots typed
+  let deps = readDeps (findProjectRootOrSelf (parentDir entry))
+  let scope = mintScopeOf deps roots
+  let spelled = moduleIdOfPath roots entry
+  let target = match entryUnderRoots roots entry
+    Some (path, root) => Found path root
+    None => match head roots
+      Some first => resolveImport (contextOf graph first) spelled
+      None => NotFound
+  let edge = match target
+    Found path root => EdgeTo {
+      written = spelled,
+      id = mintEntry scope roots entry path,
+      file = path,
+      contextRoot = root,
+      homeRoot = root,
+    }
+    _ => EdgeMissing spelled "" target
+  map
+    ((seen, acc) => (seen, acc, overrideNotesOf graph))
+    (visitModF parseFn read scope graph roots [] [] [] "" edge)
 
 -- The faults of the packages of the load of [entry] over [roots], as that load
 -- reports them, or `None` when they are valid.  A load whose entry is a copy
@@ -2426,9 +2453,20 @@ walkFromEntry parseFn read entry roots = match packageGraphOf entry roots
 -- the manifests it names are the project's.
 export
 packageFaultsOf : String -> List String -> <IO> Option LoadError
-packageFaultsOf entry roots = match packageGraphOf entry roots
+packageFaultsOf typed roots = match packageGraphOfTyped roots typed
   Ok _ => None
-  Err errs => Some (LoadPackages errs (packageNotes entry errs))
+  Err e => Some e
+
+-- The entry file `entryFileOf` names for [typed] and the package graph of the
+-- load of that file over [roots], or the faults that fail the load.
+packageGraphOfTyped : List String ->
+  String ->
+  <IO> Result LoadError (String, PackageGraph)
+packageGraphOfTyped roots typed =
+  let entry = entryFileOf roots typed
+  match packageGraphOf entry roots
+    Err errs => Err (LoadPackages errs (packageNotes entry errs))
+    Ok graph => Ok (entry, graph)
 
 -- A walk's result as the loaders return it: the modules, with the source records
 -- narrowed to them, and the requirements the root manifest replaced.

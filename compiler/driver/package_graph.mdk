@@ -112,15 +112,20 @@ public export data FormFault =
   | NotACommit String
   deriving (Eq, Debug)
 
--- The nearest directory at or above [cur] holding a `medaka.toml`.  A relative
+-- The nearest directory at or above [cur] holding a `medaka.toml`, spelled as
+-- `nearestAbove` spells it.
+export
+findManifestDir : String -> <IO> Option String
+findManifestDir cur = nearestAbove (dir => fileExists (manifestPath dir)) cur
+
+-- The nearest directory at or above [cur] that [isRoot] holds for.  A relative
 -- [cur] is walked past the working directory (`.`, then `..`, then `../..`) and
 -- the answer keeps that spelling, so a path printed under it reads as it was
 -- named.  The walk ends at the filesystem root, where `..` is the directory
 -- itself.
-export
-findManifestDir : String -> <IO> Option String
-findManifestDir cur =
-  if fileExists (stringConcat [cur, "/medaka.toml"]) then
+nearestAbove : (String -> <IO> Bool) -> String -> <IO> Option String
+nearestAbove isRoot cur =
+  if isRoot cur then
     Some cur
   else
     let p = parentSpelling cur
@@ -129,7 +134,53 @@ findManifestDir cur =
     else if baseOf p == ".." && canonicalOrSelf p == canonicalOrSelf cur then
       None
     else
-      findManifestDir p
+      nearestAbove isRoot p
+
+-- The directory the package of the entry file [entry] is found from: the
+-- entry's own directory, unless the entry's real path lies in another package
+-- than that directory does; then the real path's directory, spelled relative
+-- to the working directory when [entry] is relative and absolute otherwise.
+-- A package root here is a directory that holds a `medaka.toml`, or
+-- [stdlibDir]: the graph is not decided before the entry is.  An entry with no
+-- real path, or whose real path lies under no package root, keeps its
+-- directory, and so does one whose two package roots are one directory.
+export
+entryDirOf : String -> String -> <IO> String
+entryDirOf stdlibDir entry =
+  let dir = dirOf entry
+  match canonicalizePath entry
+    Err _ => dir
+    Ok real =>
+      let cStdlib = canonicalOrSelf stdlibDir
+      let isRoot =
+        d => fileExists (manifestPath d) || canonicalOrSelf d == cStdlib
+      let realDir = dirOf real
+      match nearestAbove isRoot realDir
+        None => dir
+        Some realRoot =>
+          if map canonicalOrSelf (nearestAbove isRoot dir) == Some realRoot then
+            dir
+          else
+            spelledAs entry realDir
+
+-- `entryDirOf` over the stdlib directory of a load's [roots], the last one by
+-- the order `targetSearchRoots` builds them in.  No roots name no stdlib, and
+-- the entry keeps its own directory.
+export
+entryDirOfRoots : List String -> String -> <IO> String
+entryDirOfRoots roots entry = match last roots
+  Some stdlibDir => entryDirOf stdlibDir entry
+  None => dirOf entry
+
+-- The absolute directory [dir] spelled as [entry] is: as it is when [entry] is
+-- absolute, else relative to the working directory.
+spelledAs : String -> String -> <IO> String
+spelledAs entry dir =
+  if startsWith "/" entry then
+    dir
+  else
+    let rel = relativeBetween (canonicalOrSelf ".") dir
+    optionOr rel (Str.stripPrefix "./" rel)
 
 -- The spelling of the directory above [dir].  `dirOf` alone reads the parent
 -- of `.` or of a name ending in `..` as a child, so those two step upward by

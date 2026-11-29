@@ -80,9 +80,8 @@ import driver.loader.{
   loadProgramFilesLocatedCachedSourcesE,
   modIdToPath,
   loadErrorMessage,
-  loadErrorSite,
   LoadError(..),
-  entrySearchRoots,
+  targetSearchRoots,
   canonicalPathId,
   readDeps,
   findProjectRoot,
@@ -90,6 +89,7 @@ import driver.loader.{
   readSource,
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
+import driver.package_graph.{entryDirOfRoots}
 import driver.interface_files.{
   loadPreludeInterface,
   loadPreludeElab,
@@ -267,11 +267,14 @@ import driver.diagnostics.{
   desugaredModPairs,
   mkDiag,
   Severity(..),
+  DiagId(..),
+  loadErrorDiag,
+  ppDiagOrBare,
   ppDiagCliSrc,
   ppDiagCliLines,
   srcLinesArr,
   parseErrDiag,
-  Diag,
+  Diag(..),
   diagIsError,
   diagOfResError,
   hintResErrors,
@@ -345,19 +348,20 @@ runTest engines runtimeP coreP target roots cases filterOpt
     ePutStrLn
       "error: `core.mdk` must be the one beside `runtime.mdk`, got `\{coreP}`"
     False
-  | otherwise = match prepareTarget engines target
+  | otherwise = match prepareTarget engines (dirOf runtimeP) target
     Err line =>
       ePutStrLn line
       False
     Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
 
 -- What a target needs before anything is built, in the order it is checked:
--- every selected engine's tools, then the target's project profile.  The first
--- failure, as the error line to print.
-prepareTarget : List Engine -> String -> <IO> Result String Unit
-prepareTarget engines target = match enginesReady engines
+-- every selected engine's tools, then the target's project profile, read with
+-- the stdlib directory [stdlibDir].  The first failure, as the error line to
+-- print.
+prepareTarget : List Engine -> String -> String -> <IO> Result String Unit
+prepareTarget engines stdlibDir target = match enginesReady engines
   Err m => Err (engineNotReady target m)
-  Ok _ => match carryProjectProfile None target
+  Ok _ => match carryProjectProfile None stdlibDir target
     Err m => Err ("error: " ++ m)
     Ok _ => Ok ()
 
@@ -563,8 +567,9 @@ pinIndexForTarget target userDecls = do
 -- The exemption suppresses the typechecker's VERDICT, not the typecheck: the
 -- phases evaluate trees that come out of an elaboration, so an exempt module
 -- is still elaborated and its type diagnostics are simply not rendered.  It is
--- not exempt from resolve: a name error refuses the module (exit 1) before any
--- engine runs it (`exemptResolveGate`).
+-- not exempt from the load or from resolve: a load fault (`loadGate`) or a name
+-- error refuses the module (exit 1) before any engine runs it
+-- (`exemptResolveGate`).
 --
 -- #1445/#2513: the exemption is narrowed by PATH, not just by decl shape —
 -- `isNewVehiclePath` below excludes the `[P-TEST-SIBLING]` `*_test.mdk`
@@ -905,25 +910,15 @@ gatedDrive sibling rsrc csrc chainKey sources mods written drive =
 
 -- A load failure reaches the gate as the diagnostic `analyzeProject` attributes
 -- to it: a parse failure to the module that owns it, anything else (unknown
--- module, cycle, unreadable file) to the entry.
-loadGate : Bool -> String -> LoadError -> <IO> Option TestReportError
-loadGate True _ _ = None
-loadGate False target le =
-  let sources = match le
-    LoadParseFailed path src _ => omInsert path src omEmpty
-    _ => match loadErrorSite target le
-      Some (_, _, file, Some src, _) => omInsert file src omEmpty
-      _ => omEmpty
-  diagnosticGate sources (loadErrorDiags target le)
-
-loadErrorDiags : String -> LoadError -> List (String, List Diag)
-loadErrorDiags _ (LoadParseFailed mpath _ pe) =
-  [(mpath, [parseErrDiag mpath pe])]
-loadErrorDiags target (LoadMsg e) =
-  [(target, [mkDiag SevError RModuleLoad e None])]
-loadErrorDiags target le = match loadErrorSite target le
-  Some (code, e, file, _, loc) => [(file, [mkDiag SevError code e loc])]
-  None => []
+-- module, cycle, unreadable file, package fault) to the entry.  An exempt
+-- target is refused here too: the exemption suppresses the typechecker's
+-- verdict, and a load that failed gives the native probe's scratch project
+-- nothing true to report.
+loadGate : String -> String -> LoadError -> <IO> Option TestReportError
+loadGate stdlibDir target le =
+  let tsrc = resultOr "" (readSource target)
+  let (file, src, d) = loadErrorDiag (Some stdlibDir) tsrc target le
+  diagnosticGate (omInsert file src omEmpty) [(file, [d])]
 
 diagnosticGate : OrdMap String ->
   List (String, List Diag) ->
@@ -945,7 +940,9 @@ diagnosticGate sources results =
 renderFileErrors : (String, String, List Diag) -> List String
 renderFileErrors (path, src, diags) =
   -- #2044: split the source ONCE, not once per diagnostic.
-  map (ppDiagCliLines (srcLinesArr src) path) (filter diagIsError diags)
+  map
+    (ppDiagOrBare (ppDiagCliLines (srcLinesArr src) path))
+    (filter diagIsError diags)
 
 typecheckGateFail : String -> String -> String
 typecheckGateFail target errText =
@@ -1303,7 +1300,7 @@ prepareMultiParts request =
       roots)
   match loaded
     Err le => (
-      loadGate exempt target le,
+      loadGate stdlibDir target le,
       PreparedPair (TestPairErr (loadErrorMessage le)),
       request.mrSynthResults,
     )
@@ -2479,9 +2476,8 @@ renderOneExample env diags (Ok _) i ex =
 
 -- The loader-derived id for a single-file test target — shared by the
 -- prelude-only doctest arm and `prepareSingle`.  `deps` mirrors
--- `loadProgramFilesE`'s own `readDeps (findProjectRootOrSelf (parentDir entry))`
--- (`dirOf` here is that same "parent directory of the target" computation, just
--- imported from `support.path` rather than loader's private copy).
+-- the loader's own `readDeps` of the project found from the directory the
+-- target's package is found from (`entryDirOfRoots`).
 --
 -- Exported so a caller derives the id through this function: an id recomputed
 -- inline can drift from it silently.  The doctest module identity this id feeds
@@ -2489,7 +2485,8 @@ renderOneExample env diags (Ok _) i ex =
 export
 singleRootId : List String -> String -> <IO> String
 singleRootId roots target =
-  let deps = readDeps (findProjectRootOrSelf (dirOf target))
+  let home = entryDirOfRoots roots target
+  let deps = readDeps (findProjectRootOrSelf home)
   canonicalPathId deps roots target
 
 -- Note on the dict-set: the single-file arms take no externally-built
@@ -3098,7 +3095,7 @@ runTestReportPinned engines runtimeSrc coreSrc target tsrc userDecls stdlibDir c
   -- The prelude halves come from the content-keyed `desugaredPrelude` memo.
   let runtimeDecls = desugaredPrelude runtimeSrc
   let coreDecls = desugaredPrelude coreSrc
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir target
   let exempt = typecheckExempt target userDecls tsrc
   -- A panic during a graded run names the target, as `driveSingle`/`driveMulti`
   -- do for the printing arm.
@@ -3194,7 +3191,7 @@ runTestGradedReportParts : List Engine ->
   Bool ->
   <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
 runTestGradedReportParts engines runtimeSrc coreSrc target tsrc userDecls stdlibDir cases filterOpt includeTestDecls =
-  match prepareTarget engines target
+  match prepareTarget engines stdlibDir target
     Err line => (Some (TestSetupError line), [], [], [], False)
     Ok _ =>
       gradedReportUnderProfile
@@ -3881,7 +3878,7 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
   holdTestPrelude False prelude
   let runtimeDecls = desugaredPrelude runtimeSrc
   let coreDecls = desugaredPrelude coreSrc
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir target
   let exempt = typecheckExempt target userDecls tsrc
   currentEvalFile := target
   if hasUseDecls userDecls then
@@ -5336,7 +5333,7 @@ runTestOne engines cases filterOpt target =
   let rtPath = root ++ "/stdlib/runtime.mdk"
   let corePath = root ++ "/stdlib/core.mdk"
   let stdlibDir = root ++ "/stdlib"
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir target
   let ok = runTest engines rtPath corePath target roots cases filterOpt
   if ok then () else stageExit 1
 

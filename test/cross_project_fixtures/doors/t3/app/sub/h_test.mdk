@@ -1,0 +1,4 @@
+import helper.{who}
+import test.{expectEqual}
+
+test "t" = expectEqual "SUB" who
