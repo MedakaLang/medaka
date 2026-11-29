@@ -60,6 +60,7 @@ import tools.target_parse.{
   targetExamples,
 }
 import frontend.desugar_cache.{desugaredPrelude}
+import frontend.parser.{parseLocated}
 import frontend.resolve.{
   ResError,
   ResolvedProgram,
@@ -81,6 +82,9 @@ import driver.loader.{
   modIdToPath,
   loadErrorMessage,
   loadErrorSite,
+  unknownModuleIdOf,
+  findImportLoc,
+  availableModulesHint,
   LoadError(..),
   targetSearchRoots,
   canonicalPathId,
@@ -269,11 +273,12 @@ import driver.diagnostics.{
   desugaredModPairs,
   mkDiag,
   Severity(..),
+  DiagId(..),
   ppDiagCliSrc,
   ppDiagCliLines,
   srcLinesArr,
   parseErrDiag,
-  Diag,
+  Diag(..),
   diagIsError,
   diagOfResError,
   hintResErrors,
@@ -567,8 +572,9 @@ pinIndexForTarget target userDecls = do
 -- The exemption suppresses the typechecker's VERDICT, not the typecheck: the
 -- phases evaluate trees that come out of an elaboration, so an exempt module
 -- is still elaborated and its type diagnostics are simply not rendered.  It is
--- not exempt from resolve: a name error refuses the module (exit 1) before any
--- engine runs it (`exemptResolveGate`).
+-- not exempt from the load or from resolve: a load fault (`loadGate`) or a name
+-- error refuses the module (exit 1) before any engine runs it
+-- (`exemptResolveGate`).
 --
 -- #1445/#2513: the exemption is narrowed by PATH, not just by decl shape —
 -- `isNewVehiclePath` below excludes the `[P-TEST-SIBLING]` `*_test.mdk`
@@ -909,23 +915,46 @@ gatedDrive sibling rsrc csrc chainKey sources mods written drive =
 
 -- A load failure reaches the gate as the diagnostic `analyzeProject` attributes
 -- to it: a parse failure to the module that owns it, anything else (unknown
--- module, cycle, unreadable file) to the entry.
-loadGate : Bool -> String -> LoadError -> <IO> Option TestReportError
-loadGate True _ _ = None
-loadGate False target le =
+-- module, cycle, unreadable file, package fault) to the entry.  An exempt
+-- target is refused here too: the exemption suppresses the typechecker's
+-- verdict, and a load that failed gives the native probe's scratch project
+-- nothing true to report.
+loadGate : String -> String -> LoadError -> <IO> Option TestReportError
+loadGate stdlibDir target le =
+  let tsrc = resultOr "" (readSource target)
   let sources = match le
     LoadParseFailed path src _ => omInsert path src omEmpty
+    LoadMsg _ => omInsert target tsrc omEmpty
     _ => match loadErrorSite target le
       Some (_, _, file, Some src, _) => omInsert file src omEmpty
       _ => omEmpty
-  diagnosticGate sources (loadErrorDiags target le)
+  diagnosticGate sources (loadErrorDiags stdlibDir tsrc target le)
 
-loadErrorDiags : String -> LoadError -> List (String, List Diag)
-loadErrorDiags _ (LoadParseFailed mpath _ pe) =
+-- `medaka check`'s reading of a load message (`moduleLoadErrText`,
+-- `checkJsonLoadErr`): an unknown module carries the available-modules hint and
+-- the location of its import line; any other message stands as it is.
+loadErrorDiags : String ->
+  String ->
+  String ->
+  LoadError ->
+  <IO> List (String, List Diag)
+loadErrorDiags _ _ _ (LoadParseFailed mpath _ pe) =
   [(mpath, [parseErrDiag mpath pe])]
-loadErrorDiags target (LoadMsg e) =
-  [(target, [mkDiag SevError RModuleLoad e None])]
-loadErrorDiags target le = match loadErrorSite target le
+loadErrorDiags stdlibDir tsrc target (LoadMsg e) = match unknownModuleIdOf e
+  None => [(target, [mkDiag SevError RModuleLoad e None])]
+  Some mid => [
+    (
+      target,
+      [
+        mkDiag
+          SevError
+          RModuleLoad
+          (e ++ availableModulesHint stdlibDir)
+          (findImportLoc mid (parseLocated tsrc)),
+      ],
+    ),
+  ]
+loadErrorDiags _ _ target le = match loadErrorSite target le
   Some (code, e, file, _, loc) => [(file, [mkDiag SevError code e loc])]
   None => []
 
@@ -949,7 +978,18 @@ diagnosticGate sources results =
 renderFileErrors : (String, String, List Diag) -> List String
 renderFileErrors (path, src, diags) =
   -- #2044: split the source ONCE, not once per diagnostic.
-  map (ppDiagCliLines (srcLinesArr src) path) (filter diagIsError diags)
+  map
+    (renderFileError (ppDiagCliLines (srcLinesArr src) path))
+    (filter diagIsError diags)
+
+-- A load fault with no location prints as the bare message, as `medaka check`
+-- prints it (`moduleLoadErrText`); every other diagnostic takes the located
+-- envelope.
+renderFileError : (Diag -> String) -> Diag -> String
+renderFileError _ (Diag _ (Coded RModuleLoad) msg None _ _) = msg
+renderFileError _ (Diag _ (Coded RPackageManifest) msg None _ _) = msg
+renderFileError _ (Diag _ (Coded RTestModuleImport) msg None _ _) = msg
+renderFileError render d = render d
 
 typecheckGateFail : String -> String -> String
 typecheckGateFail target errText =
@@ -1307,7 +1347,7 @@ prepareMultiParts request =
       roots)
   match loaded
     Err le => (
-      loadGate exempt target le,
+      loadGate stdlibDir target le,
       PreparedPair (TestPairErr (loadErrorMessage le)),
       request.mrSynthResults,
     )
