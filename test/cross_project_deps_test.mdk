@@ -2104,6 +2104,12 @@ spellingFault : String -> String -> String
 spellingFault written name =
   "`\{written}` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `\{name} = \"../\{name}\"`, or `\{name} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
 
+-- The fault of a quoted header of the dependencies, whose lines are read as
+-- those of `[dependencies]`.
+quotedHeaderFault : String -> String
+quotedHeaderFault written =
+  "`\{written}` is not the plain `[dependencies]` header, and the lines under it are read as if it were. Write the header as `[dependencies]`."
+
 -- A key before any header is the root table's, so `dependencies.json5 = …`
 -- and `dependencies = { … }` are TOML's spellings of the section.
 test "forms: a top-level dependencies key is a fault at its line" = expectAll [
@@ -2126,7 +2132,7 @@ test "forms: an array of tables and a quoted header of the dependencies are faul
     formRejected
       "[\"dependencies\"]\njson5 = \"../json5\"\n"
       4
-      (spellingFault "[\"dependencies\"]" "name"),
+      (quotedHeaderFault "[\"dependencies\"]"),
   ]
 
 -- `[ dependencies ]` is the section: its line is read, and judged, as any.
@@ -2720,6 +2726,7 @@ docForms = [
     name = "app"
     """,
   ),
+  ("quoted-header", docForm "[\"dependencies\"]\njson5 = \"../json5\"\n"),
   (
     "array-opener",
     docForm """

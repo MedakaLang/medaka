@@ -97,7 +97,8 @@ public export data DepSource =
 -- its name is quoted (the key as written carried); it is a
 -- `[dependencies.<name>]` table header; it has no `=`; it is another TOML
 -- spelling of the dependencies, a top-level key `dependencies` or
--- `dependencies.<name>`, a `[[dependencies]]` or a `["dependencies"]` header;
+-- `dependencies.<name>`, or a `[[dependencies]]` header; it is the quoted
+-- header `["dependencies"]`, whose lines are read as those of `[dependencies]`;
 -- its git URL (carried) does not start with an allowed transport; or what
 -- stands where the commit goes (carried) is not a full commit id.
 public export data FormFault =
@@ -109,6 +110,7 @@ public export data FormFault =
   | TableHeader
   | NoEquals
   | OtherSpelling
+  | QuotedHeader
   | TransportNotAllowed String
   | NotACommit String
   deriving (Eq, Debug)
@@ -279,8 +281,10 @@ scanDeps cache dir ls = go "" ls
       HeaderLine n opened isArray text =>
         let headerFault =
           depsHeaderFault
-            isArray
-            (isQuoted (codeOf text))
+            HeaderWriting {
+              hwArray = isArray,
+              hwQuoted = isQuoted (codeOf text),
+            }
             (headerName isArray opened)
         let said = match headerFault
           Some (name, fault) => [depLine n name (codeOf text) (BadSource fault)]
@@ -303,6 +307,7 @@ scanDeps cache dir ls = go "" ls
         said ++ go section rest
       RefusedLine n text why opens =>
         let code = codeOf text
+        let key = lineKeyOf text code
         let said =
           if isDependenciesSection section
             && not (Str.contains "=" code)
@@ -317,9 +322,8 @@ scanDeps cache dir ls = go "" ls
                 (refusedValue (Str.trimAscii text))
                 (BadSource (refusedFault opens fault)),
             ]
-          else if section == ""
-            && isSome (depsKeyName (lineKeyOf text code)) then
-            topLevel n (lineKeyOf text code) text
+          else if section == "" && isSome (depsKeyName key) then
+            topLevel n key text
           else
             [
               SaysUnread Unread {
@@ -349,16 +353,20 @@ headerName True opened = match Str.lastIndexOf "." opened
   Some i => stringSlice 0 i opened
   None => opened
 
+-- How a header is written: as an element of an array of tables (`[[x]]`), and
+-- with quotes around its name.
+data HeaderWriting = HeaderWriting { hwArray : Bool, hwQuoted : Bool }
+
 -- A header that names the dependencies and does not open `[dependencies]`,
 -- whatever its quotes and spaces, with the dependency name it names: TOML's
 -- table of one dependency, `[dependencies.<name>]`, or another spelling of the
 -- dependencies, `[[dependencies]]` or `["dependencies"]` ([quoted]: the header
 -- is written with quotes), naming `dependencies`.
-depsHeaderFault : Bool -> Bool -> String -> Option (String, FormFault)
-depsHeaderFault isArray quoted name
-  | isArray = map (n => (n, OtherSpelling)) (depsKeyName name)
+depsHeaderFault : HeaderWriting -> String -> Option (String, FormFault)
+depsHeaderFault writing name
+  | writing.hwArray = map (n => (n, OtherSpelling)) (depsKeyName name)
   | isDependenciesSection name =
-    if quoted then Some ("dependencies", OtherSpelling) else None
+    if writing.hwQuoted then Some ("dependencies", QuotedHeader) else None
   | otherwise = do
     rest <- Str.stripPrefix "dependencies" (squeezed name)
     if rest == "" then
@@ -486,6 +494,7 @@ refusesEdit : String -> DepLine -> Bool
 refusesEdit key d = match d.dlSource
   BadSource TableHeader => True
   BadSource OtherSpelling => True
+  BadSource QuotedHeader => True
   BadSource (QuotedName _) => True
   BadSource NoEquals => True
   BadSource (NotAString (Some _)) => True
@@ -723,7 +732,8 @@ refusedName text code = match lineKey text
   Some k => (k, keyFault (leadingQuote text) k)
   None =>
     let raw = keyBeforeEq code
-    (bareKey raw, keyFault (quoteOf raw) (bareKey raw))
+    let key = bareKey raw
+    (key, keyFault (quoteOf raw) key)
 
 -- The fault of a refused `[dependencies]` line: an opener is worded as one,
 -- whatever its key, since its value runs onto the lines after it; any other

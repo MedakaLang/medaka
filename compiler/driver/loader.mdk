@@ -642,6 +642,8 @@ formFaultText l NoEquals =
 formFaultText l OtherSpelling =
   let example = if l.dlName == "dependencies" then "name" else l.dlName
   "`\{l.dlPath}` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `\{example} = \"../\{example}\"`, or `\{example} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
+formFaultText l QuotedHeader =
+  "`\{l.dlPath}` is not the plain `[dependencies]` header, and the lines under it are read as if it were. Write the header as `[dependencies]`."
 formFaultText l (TransportNotAllowed url) =
   "dependency `\{l.dlName}` (`\{l.dlPath}`) has a git URL that does not start with `https://`, `ssh://` or `file://`: `\{url}`. Only those transports are fetched; another can run a command."
 formFaultText l (NotACommit "") =
@@ -657,6 +659,7 @@ renamedValue : DepLine -> String
 renamedValue l = match l.dlSource
   BadSource TableHeader => "../\{l.dlName}"
   BadSource OtherSpelling => "../\{l.dlName}"
+  BadSource QuotedHeader => "../\{l.dlName}"
   BadSource (ControlChar _) => "../\{l.dlName}"
   _ => l.dlPath
 
@@ -2394,6 +2397,7 @@ packageFaultsOf typed roots = match packageGraphOfTyped roots typed
 
 -- The entry file `entryFileOf` names for [typed] and the package graph of the
 -- load of that file over [roots], or the faults that fail the load.
+export
 packageGraphOfTyped : List String ->
   String ->
   <IO> Result LoadError (String, PackageGraph)

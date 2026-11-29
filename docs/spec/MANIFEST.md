@@ -215,7 +215,8 @@ mean is a manifest fault at that line, on every verb, and never a guess:
   `dependencies.json5` before any header (`dependencies = { json5 = "../json5" }`),
   each also with quotes round a segment or spaces round the dots and brackets
   (`"dependencies".json5 = "../json5"`, `['dependencies' . 'json5']`).
-  A fault is at the header or the line, and the line under such a header is not read.
+  A fault is at the header or the line, and the line under such a header is not read,
+  except under `["dependencies"]`, whose lines are read as those of `[dependencies]`.
 - A key, in every section, and each segment of a header, is a TOML key: a bare key of
   letters, digits, `_` and `-`; a basic-quoted key, whose escapes are decoded; or a
   literal-quoted key. So `"m" = ""`, `'m' = ""` and `"m" = ""` are all the key `m`,
@@ -382,9 +383,17 @@ Another spelling of the section: `dependencies.json5 = "../json5"` on line 1, be
 ./medaka.toml:1: `dependencies.json5 = "../json5"` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `json5 = "../json5"`, or `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id.
 ```
 
-`dependencies = { json5 = "../json5" }`, `[[dependencies]]` and `["dependencies"]`, and
-their quoted spellings, read the same with their own text, and `name` in place of `json5` in the example, since the
+`dependencies = { json5 = "../json5" }` and `[[dependencies]]`, and their quoted
+spellings, read the same with their own text, and `name` in place of `json5` in the example, since the
 line names no dependency.
+
+The quoted header `["dependencies"]` (line 4) is the section `dependencies` with its name written in
+quotes, so its lines are read, and judged, as those of `[dependencies]`; the fault says so:
+
+<!-- fixture: forms/quoted-header -->
+```
+./medaka.toml:4: `["dependencies"]` is not the plain `[dependencies]` header, and the lines under it are read as if it were. Write the header as `[dependencies]`.
+```
 
 When the project also has a directory or module of the name `json5`, the key is a
 fault of its own as well (a dependency name owns its namespace, I3), and both faults

@@ -290,7 +290,7 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
       expectEqual
         [
           ("dependencies", BadSource OtherSpelling, 2),
-          ("dependencies", BadSource OtherSpelling, 4),
+          ("dependencies", BadSource QuotedHeader, 4),
         ]
         (formsOf
           "[package]\n[[dependencies]]\njson5 = \"../json5\"\n['dependencies']\n"),
@@ -344,13 +344,13 @@ test "a quoted spelling of the dependencies is a fault at its line" = expectEach
     (
       "quoted dependencies header",
       expectEqual
-        [("dependencies", BadSource OtherSpelling, 1)]
+        [("dependencies", BadSource QuotedHeader, 1)]
         (formsOf "[\"dependencies\"]\n"),
     ),
     (
       "literal quoted dependencies header with a comment",
       expectEqual
-        [("dependencies", BadSource OtherSpelling, 1)]
+        [("dependencies", BadSource QuotedHeader, 1)]
         (formsOf "['dependencies'] # c\n"),
     ),
     (
