@@ -2,7 +2,7 @@
 
 Status: design note, draft, 2026-11-25. Nothing is built. One question is ruled
 (section 8); the surface still needs its review. It is unit
-D1 of [`STDLIB-ROADMAP.md`](../stdlib/STDLIB-ROADMAP.md) and runs alongside phase A.
+D1 of [`STDLIB-ROADMAP.md`](STDLIB-ROADMAP.md) and runs alongside phase A.
 It ends in the questions of section 8, which need a ruling before any code.
 
 ## 1. The problem
@@ -55,7 +55,7 @@ essential code is inline below.
 
 ### Shape A: an interface, one instance per transport
 
-```medaka
+```medaka-nocheck: the interface shape this note rejects, with elided bodies; the compiler does not accept an effect-kinded interface parameter today
 interface ByteSource s (e : Effect) where
   readSome : s -> Int -> <e> Result String (Option Bytes)
 
@@ -72,7 +72,7 @@ shape B with an interface on top.
 
 ### Shape B: a stream is a value that carries its capability
 
-```medaka
+```medaka-nocheck: a sketch of the proposed stream values for a module that does not exist yet, with elided bodies
 data Source (e : Effect) = Source (Int -> <e> Result String (Option Bytes))
 data Sink (e : Effect) = Sink (Bytes -> <e> Result String Unit)
 
@@ -91,7 +91,7 @@ and `medaka manifest` would report the same grants as hand-written code. A sourc
 over an in-memory `Bytes` has type `Source e` for every `e`, so it needs no
 capability. The same shape with `Async e` results checks too:
 
-```medaka
+```medaka-nocheck: a sketch of the proposed async stream type and one signature over it, not a standalone program
 data AsyncSource (e : Effect) = AsyncSource (Int -> Async e (Result String (Option Bytes)))
 netSource : Connection h -> AsyncSource <Clock, Net h | e>
 fetchSize : (host : String) -> Async <Clock, Net host | e> (Result String Int)

@@ -133,6 +133,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`RUNTIME-TRAP-UNIFY-DESIGN.md`](design/RUNTIME-TRAP-UNIFY-DESIGN.md) | Runtime-trap-format unification — design | OPEN, but the `Array.set`/`Vector.set` OOB row is discharged: `setInPlace` |
 | [`SOURCE-POSITION-DESIGN.md`](design/SOURCE-POSITION-DESIGN.md) | SOURCE-POSITION-DESIGN.md — principled, unified line:column (source-span) tracking; #331 as increment 1 | DESIGN |
 | [`SQLITE3-BINDING.md`](design/SQLITE3-BINDING.md) | sqlite3: libsqlite3 through Medaka's FFI | as built by sprint `sqlite-ffi-core` |
+| [`STDLIB-ROADMAP.md`](design/STDLIB-ROADMAP.md) | Standard library roadmap: what is left to build | — |
 | [`STYLE-RUBRIC.md`](design/STYLE-RUBRIC.md) | Style rubric | — |
 | [`STYLE-RULINGS.md`](design/STYLE-RULINGS.md) | Style rulings | — |
 | [`TARGETS-DESIGN.md`](design/TARGETS-DESIGN.md) | Targets and host profiles | ratified 2026-10-01; the host-binding half |
@@ -179,7 +180,6 @@ What's in the standard library, what's planned, module-by-module status.
 | [`ENGINES.md`](stdlib/ENGINES.md) | Engines | — |
 | [`FP-STDLIB-DESIGN.md`](stdlib/FP-STDLIB-DESIGN.md) | FP Standard Library — Typeclasses, Combinators & Error Handling | IMPLEMENTED |
 | [`P1-STDLIB-DESIGN.md`](stdlib/P1-STDLIB-DESIGN.md) | P1 Standard Library — Design & Prioritization | PARTIAL |
-| [`STDLIB-ROADMAP.md`](stdlib/STDLIB-ROADMAP.md) | Standard library roadmap: what is left to build | — |
 | [`STDLIB.md`](stdlib/STDLIB.md) | Medaka Standard Library — Design Notes & Roadmap | — |
 | [`args.md`](stdlib/args.md) | args | — |
 | [`array.md`](stdlib/array.md) | array | — |

@@ -7,9 +7,9 @@ says what has been built, approved, declined and held since the first draft of
 tree has caught up with it.
 
 Checked against GitLab `main` at `e7dbdfc0f0`: 59 modules and 1,349 documented names in
-[`index.md`](index.md) (55 and 1,283 at the first draft). The older checklist in
-[`STDLIB.md`](STDLIB.md) and the tier tables in
-[`P1-STDLIB-DESIGN.md`](P1-STDLIB-DESIGN.md) are history; most of what they deferred has
+[`index.md`](../stdlib/index.md) (55 and 1,283 at the first draft). The older checklist in
+[`STDLIB.md`](../stdlib/STDLIB.md) and the tier tables in
+[`P1-STDLIB-DESIGN.md`](../stdlib/P1-STDLIB-DESIGN.md) are history; most of what they deferred has
 landed (regex, csv, bytes, lazy sequences, a real async scheduler).
 
 ## 0. State
@@ -163,7 +163,7 @@ The three lessons that drive this plan:
 
 Until 2026-11-24 the only alternative to the standard library was a sibling
 directory in this repository. Packages v0 (exact commit pins,
-[`PACKAGES-DESIGN.md`](../design/PACKAGES-DESIGN.md)) changes that. The rule below
+[`PACKAGES-DESIGN.md`](PACKAGES-DESIGN.md)) changes that. The rule below
 restates rulings already made; it is written down so a new proposal can be sorted
 without asking again.
 
@@ -336,7 +336,7 @@ many signatures. None should start as code.
 
 | # | Design | Why it cannot wait long | Reference |
 |---|---|---|---|
-| D1 | **Byte streams** (design note written: [`BYTE-STREAMS-DESIGN.md`](../design/BYTE-STREAMS-DESIGN.md)). One `Reader` and one `Writer` interface that `file`, `net`, `process` and standard input and output all implement, with buffering and line reading written once | Every protocol library (HTTP client, TLS, gzip, SQLite) currently picks one concrete transport or takes callbacks. The effect row each stream performs, and the blocking versus async split (`net` and `net_async`, `process` and `process_async`), are the open design questions | Go `io`, Rust `std::io`; Haskell's lack of one is its cautionary tale |
+| D1 | **Byte streams** (design note written: [`BYTE-STREAMS-DESIGN.md`](BYTE-STREAMS-DESIGN.md)). One `Reader` and one `Writer` interface that `file`, `net`, `process` and standard input and output all implement, with buffering and line reading written once | Every protocol library (HTTP client, TLS, gzip, SQLite) currently picks one concrete transport or takes callbacks. The effect row each stream performs, and the blocking versus async split (`net` and `net_async`, `process` and `process_async`), are the open design questions | Go `io`, Rust `std::io`; Haskell's lack of one is its cautionary tale |
 | D2 | **Iteration protocol.** Whether a `next`-style iterator sits beside `Foldable` | `seq`, the string cursor, lockstep walks and fused pipelines all wait on it | `MedakaLang/medaka#4513` (iteration protocol) |
 | D3 | **Async vocabulary.** A channel between tasks, `timeout`, and the `Deadline` and `CancelToken` types lifted from `process_async` into `async` so network code uses the same ones | Two async modules already carry their own deadline handling | Go channels and `context`, Elixir `Task` |
 | D4 | **Codec interfaces.** `ToJson` and `FromJson` with defaults through `Generic`, so a record gets a codec from `deriving` | Hand-written codecs are the top complaint about Elm and Gleam; `Generic` already exists | Rust `serde`, Haskell `aeson` |
@@ -364,7 +364,7 @@ semantic versions, zip and tar, locale and translation, OS threads.
 what they would be used for, and no reference library outside Haskell carries them.
 The monoid newtypes from the same list wait on a call site that wants `foldMap`.
 
-**Names that should leave the published surface.** The reference at `index.md` is
+**Names that should leave the published surface.** The reference at `docs/stdlib/index.md` is
 the answer to "does Medaka have X", and these are repo-private vocabulary in it:
 
 | Name | Where | Proposal |
@@ -443,5 +443,5 @@ Adopted under decision triage while building, and still overturnable: `medaka te
 `MedakaLang/medaka#2299`; the test runner keeps one build per arm, so a row a target
 cannot build moves to a sibling file (`MedakaLang/medaka#5402`,
 `MedakaLang/medaka#5446`); a test sibling's alias of its subject supplies the names the
-subject imports, as [`TEST-SIBLING-ACCESS-DESIGN.md`](../design/TEST-SIBLING-ACCESS-DESIGN.md)
+subject imports, as [`TEST-SIBLING-ACCESS-DESIGN.md`](TEST-SIBLING-ACCESS-DESIGN.md)
 rules (`MedakaLang/medaka#5471`).
