@@ -1,0 +1,6 @@
+exit=0
+--- stdout
+[perf] total
+error: cannot read `site-root` in <fixtures>/site_root_wasm/medaka.toml: `site-root` is not a string; write a directory, such as `site-root = ".."`
+build=1
+--- stderr

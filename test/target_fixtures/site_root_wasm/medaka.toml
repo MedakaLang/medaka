@@ -1,0 +1,7 @@
+site-root = 5
+
+[package]
+name = "site_root_wasm"
+
+[target]
+profile = "wasmgc/node"
