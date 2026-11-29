@@ -229,6 +229,23 @@ factFilePath : FileFacts -> String -> String
 factFilePath facts path =
   if facts.ffCanonPath == "" then path else facts.ffCanonPath
 
+-- Is the linted file part of the stdlib?  Its canonical path lies under the
+-- canonical stdlib directory (a link into the stdlib is the stdlib's file), or
+-- the path as typed has a `stdlib` segment.  A `stdlib` segment among the
+-- canonical path's own ancestors does not count: a project checked out under a
+-- directory named `stdlib` is not the stdlib.
+export
+isStdlibFile : FileFacts -> String -> Bool
+isStdlibFile facts path = isSome facts.ffStdlibRel || isStdlibPath path
+
+-- The stdlib module a linted file defines, by the same two tests as
+-- `isStdlibFile`; `None` for a file that is not the stdlib's.
+export
+stdlibModuleOfFile : FileFacts -> String -> Option String
+stdlibModuleOfFile facts path = match facts.ffStdlibRel
+  Some rel => stdlibModuleOf "stdlib/\{rel}"
+  None => stdlibModuleOf path
+
 -- The import id a path under `stdlib/` names: the segments after the last
 -- `stdlib` segment, dot-joined, so `stdlib/crypto/hmac.mdk` is `crypto.hmac`.
 -- `None` for a path with no `stdlib` segment.  Not a loader module id: it names
