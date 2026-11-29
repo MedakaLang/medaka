@@ -97,6 +97,12 @@ directory relative to the project root. `tally = "vendor"` links
 `vendor/libtally.a`. For a library the system linker already knows how to find,
 leave the value empty: `curl = ""`.
 
+A package your project depends on may declare libraries of its own. They are linked
+under the same names, whether or not you import that package, but only your project's
+`[foreign-libraries]` says where to look: a dependency's directory is never searched. If
+the linker cannot find such a library, the error names the dependency's manifest and
+the line to write in yours.
+
 The Medaka side declares each function and uses them like any other:
 
 ```medaka

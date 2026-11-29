@@ -2684,6 +2684,13 @@ test "reader: an integer foreign-library value is refused by build and not read 
 -- `<file>` of `test/cross_project_fixtures/doors`, run in its directory, exits
 -- with `<code>` and prints the block.  The page writes the paths as that run
 -- spells them, so the row replaces none.
+--
+-- Under "`[foreign-libraries]`" the comment line is
+-- `<!-- fixture: libraries/<tree> <code> -->`: `medaka build main.mdk -o app.bin`
+-- in the `app` of the tree `<tree>` of `test/cross_project_fixtures/libraries`,
+-- copied to a scratch directory, exits with `<code>` and prints the block; a
+-- build that succeeds leaves a program that prints `42`.  `libtwice.a` is made
+-- from `libraries/twice.c` where `docLibraryArchives` says.
 
 -- The text of the manifest of a `forms/` tree: [section] below a `[package]`.
 docForm : String -> String
@@ -2792,6 +2799,65 @@ docDoorRow file verb code text = match toInt code
       [verb, basename full]
       (out => labelFail verb (expectTextContainsAll [text] out))
 
+-- Where the page's `libraries/` trees keep `libtwice.a`: a directory of the tree,
+-- and whether the linker's search path (`LIBRARY_PATH`) names it.
+docLibraryArchives : List (String, (String, Bool))
+docLibraryArchives = [
+  ("not-found", ("dep/vendor", False)),
+  ("root-line", ("dep/vendor", False)),
+  ("unused-dir", ("libpath", True)),
+]
+
+-- `libtwice.a`, made from `libraries/twice.c`, in the directory [rel] of [dir]:
+-- the variables that put it on the linker's search path, when [onPath].
+docLibraryArchive : String ->
+  String ->
+  Bool ->
+  <Exec, IO> Result String (List String)
+docLibraryArchive dir rel onPath =
+  let at = "\{dir}/\{rel}"
+  let source = fixtureIn corpus "libraries/twice.c"
+  do
+    _ <- spawnOut "mkdir" ["-p", at]
+    _ <- spawnOut "clang" ["-O2", "-c", source, "-o", "\{dir}/twice.o"]
+    _ <- spawnOut "ar" ["rcs", "\{at}/libtwice.a", "\{dir}/twice.o"]
+    Ok (if onPath then ["LIBRARY_PATH=\{at}"] else [])
+
+-- The tree [tree] of `libraries/` copied to [dir], with its archive when the
+-- page says it has one: the variables to build under.
+docLibraryTree : String -> String -> <Exec, IO> Result String (List String)
+docLibraryTree tree dir =
+  let source = fixtureIn corpus "libraries/\{tree}"
+  do
+    _ <- spawnOut "cp" ["-R", "\{source}/.", dir]
+    match lookup tree docLibraryArchives
+      None => Ok []
+      Some (rel, onPath) => docLibraryArchive dir rel onPath
+
+-- The program at [bin] prints `42` when the build exited [wanted] = 0.
+docLibraryRuns : Int -> String -> <Exec, IO> Expectation
+docLibraryRuns 0 bin = match boundedVerb bin []
+  Err e => fail "could not run \{bin}: \{e}"
+  Ok (code, out, _) => expectEqual (0, "42") (code, trim out)
+docLibraryRuns _ _ = pass
+
+-- `medaka build` of the tree [tree] of `libraries/` exits with [code] and prints
+-- the block [text].
+docLibraryRow : String -> String -> String -> <Exec, IO> Expectation
+docLibraryRow tree code text = match toInt code
+  None => fail "the exit code `\{code}` of the fixture comment is not a number"
+  Some wanted => withScratchDir (dir => needs (docLibraryTree
+    tree
+    dir) (env => expectAll [
+    exitsWith
+      wanted
+      (runFrom "\{dir}/app" env)
+      "build \{tree}"
+      ["build", "main.mdk", "-o", "app.bin"]
+      (out => expectTextContainsAll [text] out),
+    docLibraryRuns wanted "\{dir}/app/app.bin",
+  ]))
+
 -- The block [text] checked against the tree [fixture] names.
 docBlockRow : String -> String -> <Exec, IO> Expectation
 docBlockRow fixture text = match stripPrefix "reader/" fixture
@@ -2811,9 +2877,15 @@ docBlockRow fixture text = match stripPrefix "reader/" fixture
         _ =>
           fail
             "the fixture comment `\{fixture}` is not `doors/<file> <verb> <code>`"
-      None =>
-        fail
-          "the fixture comment `\{fixture}` is not `reader/<name>`, `forms/<name>` or `doors/<file> <verb> <code>`"
+      None => match stripPrefix "libraries/" fixture
+        Some spec => match words spec
+          [tree, code] => docLibraryRow tree code text
+          _ =>
+            fail
+              "the fixture comment `\{fixture}` is not `libraries/<tree> <code>`"
+        None =>
+          fail
+            "the fixture comment `\{fixture}` is not `reader/<name>`, `forms/<name>`, `doors/<file> <verb> <code>` or `libraries/<tree> <code>`"
 
 -- Every bare block of [section] has a fixture and is printed by it, and the
 -- section holds at least one.
@@ -2845,6 +2917,13 @@ test "docs: the messages MANIFEST.md quotes are what their fixtures print" =
           "The entry file and the other doors"
           (docSectionRows
             (docSection "### The entry file and the other doors" ls)),
+        labelFail
+          "[foreign-libraries]: whose libraries, whose directories"
+          (docSectionRows
+            (docSection "### Whose libraries, whose directories" ls)),
+        labelFail
+          "[foreign-libraries]: a value that is not a string"
+          (docSectionRows (docSection "### A value that is not a string" ls)),
       ]
 
 -- Neither commit is in the cache: the two-roots fault is found without them,
