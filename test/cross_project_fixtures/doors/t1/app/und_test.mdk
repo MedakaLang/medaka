@@ -1,0 +1,4 @@
+import b.x as B
+import test.{expectEqual}
+
+test "t" = expectEqual 2 B.v

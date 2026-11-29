@@ -1,0 +1,4 @@
+import nosuch.mod as N
+import test.{expectEqual}
+
+test "t" = expectEqual 1 N.v
