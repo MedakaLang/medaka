@@ -225,8 +225,7 @@ at the path is answered as `mkdirAll` answers it.
 Known limit: a directory that already exists is taken to be durable.
 That is false for a directory whose creator stopped between creating it
 and flushing its parent. A later call finds it present and skips the
-flush, so a crash after that can still lose it. Closing the gap would
-mean flushing the parent on every call.
+flush, so a crash after that can still lose it.
 
 ```medaka
 > mkdirAllDurably "/dev/null"

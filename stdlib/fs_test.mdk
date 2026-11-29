@@ -124,8 +124,8 @@ test "mkdirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixt
   ])
 
 -- `mkdirAllDurably` answers a path that is not an existing directory as
--- `mkdirAll` does, and `isDir` does not follow a dangling link to a directory,
--- so the link reaches `mkdirAll` and its `EEXIST`.
+-- `mkdirAll` does, and `isDir` is not `Ok True` at a dangling link (it answers
+-- `ENOENT`), so the link reaches `mkdirAll` and its `EEXIST`.
 test "mkdirAllDurably of a dangling link is an EEXIST Err" = withMkdirFixtures
   (dir =>
     expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "dangling"))))
@@ -161,6 +161,9 @@ test "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdi
 
 test "mkdirAllDurably of an existing directory is Ok" = withMkdirFixtures
   (dir => expectEqual (Ok ()) (mkdirAllDurably (joinPath dir "adir")))
+
+test "mkdirAllDurably of a link to a directory is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAllDurably (joinPath dir "todir")))
 
 test "mkdirAllDurably of a new nested path is Ok and creates it" = withMkdirFixtures
   (dir =>
