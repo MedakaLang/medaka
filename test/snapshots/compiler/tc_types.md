@@ -1,5 +1,5 @@
 # META
-source_lines=3799
+source_lines=3800
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -3339,10 +3339,11 @@ public export data ModuleSeed = ModuleSeed {
 }
 
 -- Shared preamble of the ONE graph driver (`driveGraphK`), and of the schemes-only
--- `checkModules` beside it: reset the cross-module accumulators, derive the graph
--- identity indexes and the declaration envelope, register abstract record types,
--- compute the mark sets, and run the core pass.  `graphPreamble` below is the
--- function; `checkModules` reads three of its components.
+-- drivers (`checkModules`, `checkModulesPartialLast`) beside it: reset the
+-- cross-module accumulators, derive the graph identity indexes and the
+-- declaration envelope, register abstract record types, compute the mark sets,
+-- and run the core pass.  `graphPreamble` below is the function; the
+-- schemes-only drivers read a subset of its components.
 --
 -- The caller acquires type-constructor identity FIRST
 -- (`stampGraphTyOrigins`, the resolve→typecheck channel) and hands this preamble
