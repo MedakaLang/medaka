@@ -227,6 +227,23 @@ removeTree dir = match boundedVerb "rm" ["-rf", dir]
         "exit 0"
         "exit \{intToString code}"
 
+-- # Staging a tree
+
+{- | Makes `at` a symbolic link to `target`.
+
+   `target` is stored as written, so a relative `target` is read from the
+   directory `at` lies in. A failed `ln` is an `Err` carrying its exit code and
+   message.
+
+   > withScratchDir (dir => if makeSymlink "t" "\{dir}/l" == Ok () then Pass "linked" "linked" else Fail "no link" "linked" "none")
+   Pass "" "" -}
+export
+makeSymlink : String -> String -> <Exec> Result String Unit
+makeSymlink target at = match boundedVerb "ln" ["-s", target, at]
+  Ok (0, _, _) => Ok ()
+  Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
+  Err e => Err e
+
 -- # Grading a spawn
 
 {- | Passes when running `cmd` with `args` exits 0.

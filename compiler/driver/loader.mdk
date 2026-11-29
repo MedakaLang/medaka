@@ -1695,14 +1695,14 @@ joinArrow (x :: xs) = stringConcat [x, " → ", joinArrow xs]
 -- The modIds among `mods` that are TRUSTED to reference internal-only externs
 -- (arrayGetUnsafe, …).  `stdlibRoot` (where core.mdk/runtime.mdk live) is ALWAYS
 -- trusted.  Additionally, when the entry belongs to a REAL PROJECT — i.e.
--- `findProjectRoot` from the entry's file (`entryFileOf`) returns `Some`, distinct from `None`
--- ("no medaka.toml found, gave up") — AND that project's manifest carries the
--- `allow-internal = true` opt-in, every module owned by one of the entry's OWN
--- search `roots` (the entry dir + that project root, per `entrySearchRoots`) is
--- trusted: it is part of an entry project that asked for the privilege.  A
--- DECLARED DEPENDENCY resolves to its own root, outside `roots`
--- (`driver/package_graph.mdk`), so it stays UNTRUSTED whatever its own manifest
--- says.
+-- `findProjectRoot` from the entry's file (`entryFileOf`) returns `Some`,
+-- distinct from `None` ("no medaka.toml found, gave up") — AND that project's
+-- manifest carries the `allow-internal = true` opt-in, every module owned by one
+-- of the entry's OWN search `roots` (the entry dir + that project root, per
+-- `entrySearchRoots`) is trusted: it is part of an entry project that asked for
+-- the privilege.  A DECLARED DEPENDENCY resolves to its own root, outside
+-- `roots` (`driver/package_graph.mdk`), so it stays UNTRUSTED whatever its own
+-- manifest says.
 --
 -- The boundary is therefore DECLARED, not inferred: the stdlib, plus a project
 -- that wrote down that it wants unsafe array kernels.  A third-party dep may
@@ -2416,10 +2416,9 @@ visitModsF parseFn read scope graph roots stack seen0 a0 importer xs0 = go seen0
 -- The walk from the entry file over [roots]: the load's package graph first,
 -- whose faults fail the load, then the entry's own edge.  The entry is the
 -- file `entryFileOf` names, the file the user typed or its real file, so it is
--- read from that path when it lies under a root,
--- even when its id reads as another file (`probe.perm.mdk` is not
--- `probe/perm.mdk`); otherwise its id is resolved like an import from the
--- entry's package.
+-- read from that path when it lies under a root, even when its id reads as
+-- another file (`probe.perm.mdk` is not `probe/perm.mdk`); otherwise its id is
+-- resolved like an import from the entry's package.
 walkFromEntry : (String -> String -> Result ParseError (List Decl)) ->
   (String -> Option String) ->
   String ->

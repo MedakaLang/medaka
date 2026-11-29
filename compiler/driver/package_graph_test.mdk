@@ -48,7 +48,6 @@ import driver.package_graph.{
   shadowedBy,
 }
 import fs.{mkdirAll}
-import io.{runVerb}
 import list.{drop, take}
 import string as Str
 import support.manifest.{readManifestText}
@@ -56,7 +55,7 @@ import support.manifest_test.{pickFrom}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, reverseL, splitNl, sortUniqS}
-import test_process.{expectSpawnOkLine, medakaBin, withScratchDir}
+import test_process.{expectSpawnOkLine, makeSymlink, medakaBin, withScratchDir}
 
 -- ── the dependency lines ─────────────────────────────────────────────────────
 
@@ -498,10 +497,7 @@ test "a root of the entry's package that is no package root does not bound the s
 
 -- The link `ln` below [dir]/[at], to [target].
 linkAt : String -> String -> String -> <Exec> Result String Unit
-linkAt dir at target = match runVerb "ln" ["-s", target, "\{dir}/\{at}"]
-  Ok (0, _, _) => Ok ()
-  Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
-  Err e => Err e
+linkAt dir at target = makeSymlink target "\{dir}/\{at}"
 
 -- `app/lnk` links to `sub/inner`, and `app/sub` holds a manifest; `app/fy.mdk`
 -- links to a file there; `app/plain` links to `../ext`, under no manifest.

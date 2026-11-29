@@ -1427,6 +1427,7 @@ Assertions for a test that runs a program.
 - [`buildWithGc`](test_process.md#buildwithgc)
 - [`scratchDir`](test_process.md#scratchdir)
 - [`withScratchDir`](test_process.md#withscratchdir)
+- [`makeSymlink`](test_process.md#makesymlink)
 - [`expectSpawnOk`](test_process.md#expectspawnok)
 - [`expectSpawnFails`](test_process.md#expectspawnfails)
 - [`expectSpawnFailsAll`](test_process.md#expectspawnfailsall)

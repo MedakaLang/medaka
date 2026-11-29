@@ -16,9 +16,10 @@ import driver.package_graph.{entryDirOf}
 export
 manifestPathOf : String -> String -> <IO> Option String
 manifestPathOf stdlibDir entry =
-  map
-    (++ "/medaka.toml")
-    (findProjectRoot (canonicalOrSelf (entryDirOf stdlibDir entry)))
+  entryDirOf stdlibDir entry
+    |> canonicalOrSelf
+    |> findProjectRoot
+    |> map (++ "/medaka.toml")
 
 -- The manifest's `[target] profile` for the project holding `entry`; `Err`
 -- when a manifest exists but its `[target]` cannot be read.  A line the

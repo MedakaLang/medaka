@@ -8,9 +8,8 @@
 -- runs.
 
 import test.{Expectation(..), expectEach, expectEqual, expectTrue}
-import test_process.{withScratchDir}
+import test_process.{makeSymlink, withScratchDir}
 import fs.{mkdirAll}
-import io.{runVerb}
 import list.{get, last, nub, nubBy, sort, take}
 import string.{split, stripPrefix}
 import driver.loader.{
@@ -587,11 +586,7 @@ onTree files decls manifestDirs links check =
 
 -- The link `<from>/ln` below [dir], to the directory `<to>` there.
 linkUnder : String -> (String, String) -> <Exec> Result String Unit
-linkUnder dir (from, to) =
-  match runVerb "ln" ["-s", "\{dir}/\{to}", "\{dir}/\{from}/ln"]
-    Ok (0, _, _) => Ok ()
-    Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
-    Err e => Err e
+linkUnder dir (from, to) = makeSymlink "\{dir}/\{to}" "\{dir}/\{from}/ln"
 
 -- The id each root that holds `file` mints for it, as if an import had
 -- resolved there: one per import spelling that reaches the file.  `[]` for a
