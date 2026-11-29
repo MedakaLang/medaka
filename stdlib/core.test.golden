@@ -156,3 +156,5 @@ Testing "Array append agrees with List append and does not alias its inputs" [ev
 Testing "Array append with an empty left side copies the right input" [eval] ... OK (100 tests passed)
 Testing "Array slice agrees with List slice" [eval] ... OK (100 tests passed)
 Testing "Ord Array: equal prefixes order by length" [eval] ... OK (100 tests passed)
+
+stdlib/core.mdk: total 155/155 passed

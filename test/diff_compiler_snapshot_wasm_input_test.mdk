@@ -252,7 +252,7 @@ wasmCheckIn work = match prepare work
           (any (l => contains scoreFuncLine l) onlyWat),
       ]
 
-prepare : String -> <FileWrite, Exec> Result String String
+prepare : String -> <FileRead, FileWrite, Exec> Result String String
 prepare work = do
   _ <- mkdirAll "\{work}/wasm-only"
   _ <- mkdirAll "\{work}/combined"

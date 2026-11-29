@@ -5,7 +5,8 @@ import bytes as B
 import file as F
 import fs.{
   copyFile, copyTree, editFile, errCode, fixtureFilesIn, glob, isDir, isFile,
-  mkdirAll, namePath, stat, walkDir, walkFiles, walkFilesSkipping
+  mkdirAll, mkdirAllDurably, namePath, stat, walkDir, walkFiles,
+  walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, drop, endsWith}
@@ -42,7 +43,7 @@ readUnderCfg : String -> <FileRead "cfg/*"> Result String String
 readUnderCfg name = readFile ("cfg/" ++ name)
 
 -- `f.txt`, `bad.bin` (not UTF-8) and `full/inner`, a directory that is not empty.
-buildErrorFixtures : String -> <FileWrite> Result String Unit
+buildErrorFixtures : String -> <FileRead, FileWrite> Result String Unit
 buildErrorFixtures root = do
   () <- writeFile (joinPath root "f.txt") "x"
   () <- writeFileBytes (joinPath root "bad.bin") [|0x61, 0xc0, 0xae|]
@@ -66,9 +67,71 @@ test "file externs open an Err with the errno token of the failure" = withScratc
 test "mkdirAll of a directory that exists is Ok" =
   withScratchDir (dir => expectEqual (Ok ()) (mkdirAll dir))
 
+-- `file.txt`, a regular file; `adir`, a directory; and links `dangling`,
+-- `tofile` and `todir`.
+buildMkdirFixtures : String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+buildMkdirFixtures root = do
+  () <- writeFile (joinPath root "file.txt") "x"
+  () <- mkdirAll (joinPath root "adir")
+  _ <- runVerb "ln" ["-s", "nowhere", joinPath root "dangling"]
+  _ <- runVerb "ln" ["-s", joinPath root "file.txt", joinPath root "tofile"]
+  _ <- runVerb "ln" ["-s", joinPath root "adir", joinPath root "todir"]
+  Ok ()
+
+-- Runs `check` on a fresh scratch directory that `build` has filled.
+withBuilt : (String -> <Exec, IO, FileRead, FileWrite> Result String Unit) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withBuilt build check = withScratchDir (dir => match build dir
+  Err e => fail "could not build the fixtures: \{e}"
+  Ok _ => check dir)
+
+withMkdirFixtures : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withMkdirFixtures check = withBuilt buildMkdirFixtures check
+
+test "mkdirAll of a regular file is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (codeOf (mkdirAll (joinPath dir "file.txt"))))
+
+test "mkdirAll of a dangling link is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (codeOf (mkdirAll (joinPath dir "dangling"))))
+
+test "mkdirAll of a link to a file is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (codeOf (mkdirAll (joinPath dir "tofile"))))
+
+test "mkdirAll of a link to a directory is Ok" = withMkdirFixtures (dir =>
+  expectEqual (Ok ()) (mkdirAll (joinPath dir "todir")))
+
+test "mkdirAll of an existing directory named with a trailing slash is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAll (joinPath dir "adir/")))
+
+test "mkdirAll of a new nested path is Ok and creates it" = withMkdirFixtures
+  (dir =>
+    let nested = joinPath dir "n1/n2/n3"
+    expectEqual (Ok (), Ok True) (mkdirAll nested, isDir nested))
+
+test "mkdirAll of a path below a regular file is an ENOTDIR Err" = withMkdirFixtures
+  (dir =>
+    expectEqual
+      (Err "ENOTDIR: Not a directory")
+      (mkdirAll (joinPath dir "file.txt/sub")))
+
+test "mkdirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual "ENOENT" (codeOf (mkdirAll (joinPath dir "dangling/x"))),
+    expectEqual "ENOENT" (codeOf (mkdirAll (joinPath dir "dangling/x/y"))),
+  ])
+
+-- `mkdirAllDurably` skips a path `fileExists` finds, and `fileExists` follows
+-- links, so a dangling link reaches `mkdirAll` and its `EEXIST`.
+test "mkdirAllDurably of a dangling link is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "dangling"))))
+
 -- A nested tree: two directories under the root, one of them holding a
 -- directory of its own, several files in each.
-buildTree : String -> <FileWrite> Result String Unit
+buildTree : String -> <FileRead, FileWrite> Result String Unit
 buildTree root = do
   () <- mkdirAll (joinPath root "sub/deep")
   () <- mkdirAll (joinPath root "zed")
@@ -125,7 +188,7 @@ writeEmptyFiles dir n
     Ok _ => writeEmptyFiles dir (n - 1)
 
 -- `dirs` directories `d1`..`dn` of `files` empty files each under `root`.
-buildWide : String -> Int -> Int -> <FileWrite> Result String Unit
+buildWide : String -> Int -> Int -> <FileRead, FileWrite> Result String Unit
 buildWide root dirs0 files = go dirs0
   where
     go dirs
@@ -236,7 +299,7 @@ test "editFile on a missing file is an Err naming the path" = withScratchDir
 
 -- Files `a.txt`, `m.mdk`, `sub/b.txt`, `sub/x.mdk`, `sub/deep/d.mdk`,
 -- `zed/e.txt`, and an `empty/inner` directory holding no file.
-buildGlobTree : String -> <FileWrite> Result String Unit
+buildGlobTree : String -> <FileRead, FileWrite> Result String Unit
 buildGlobTree root = do
   () <- mkdirAll (joinPath root "sub/deep")
   () <- mkdirAll (joinPath root "zed")
@@ -252,9 +315,7 @@ buildGlobTree root = do
 -- Runs `check` on a fresh tree under a scratch directory.
 withGlobTree : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withGlobTree check = withScratchDir (dir => match buildGlobTree dir
-  Err e => fail "could not build the tree: \{e}"
-  Ok _ => check dir)
+withGlobTree check = withBuilt buildGlobTree check
 
 rooted : String -> List String -> List String
 rooted dir names = map (joinPath dir) names
@@ -325,9 +386,7 @@ buildDangling root = do
 
 withDangling : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withDangling check = withScratchDir (dir => match buildDangling dir
-  Err e => fail "could not build the tree: \{e}"
-  Ok _ => check dir)
+withDangling check = withBuilt buildDangling check
 
 -- The dangling link lies below the depth the pattern can reach, so a walk
 -- that examined it would be an `Err`.
@@ -383,7 +442,7 @@ test "walkFiles orders by whole path when a name sorts before the slash" = withS
         (Ok (rooted dir ["a b", "a-d", "a.c", "a/x"]))
         (walkFiles dir))
 
-buildTricky : String -> <FileWrite> Result String Unit
+buildTricky : String -> <FileRead, FileWrite> Result String Unit
 buildTricky dir = do
   () <- mkdirAll (joinPath dir "a")
   () <- writeFile (joinPath dir "a/x") ""
@@ -397,7 +456,7 @@ buildTricky dir = do
 -- Files `.env`, `a.mdk`, `.git/config`, `.git/objects/x`, `.git/.hidden/y`,
 -- `.venv/lib/z.mdk`, `sub/b.mdk`, `sub/inner/c.mdk`, `sub/inner/.hid`,
 -- `sub/.dot/d.mdk`, and the directory `empty/nested`, which holds no file.
-buildDotTree : String -> <FileWrite> Result String Unit
+buildDotTree : String -> <FileRead, FileWrite> Result String Unit
 buildDotTree root = do
   () <- mkdirAll (joinPath root ".git/objects")
   () <- mkdirAll (joinPath root ".git/.hidden")
@@ -419,9 +478,7 @@ buildDotTree root = do
 
 withDotTree : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withDotTree check = withScratchDir (dir => match buildDotTree dir
-  Err e => fail "could not build the tree: \{e}"
-  Ok _ => check dir)
+withDotTree check = withBuilt buildDotTree check
 
 -- Every file and every directory under `root` (a directory with a trailing
 -- slash, `root` itself included), as the unpruned walk of `walkDir`.
@@ -870,9 +927,7 @@ nulSetup dir = do
 
 nulFixture : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-nulFixture body = withScratchDir (dir => match nulSetup dir
-  Err e => fail "setup failed: \{e}"
-  Ok _ => body dir)
+nulFixture body = withBuilt nulSetup body
 
 -- Nothing the refused calls could have made exists, and `a` is as it was.
 nulUntouched : String -> <FileRead> Expectation

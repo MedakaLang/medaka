@@ -15,8 +15,8 @@ import compiler_cli_test_support.{fixtureStems}
 import string.{lines, startsWith, endsWith, replaceAll, split, join}
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import test.{
-  Expectation, expectAll, expectEach, expectGolden, expectAtLeast, expectFalse,
-  expectSatisfies, expectTextContainsAll, expectTrue, fail, pass
+  Expectation, expectAll, expectEach, expectEqual, expectGolden, expectAtLeast,
+  expectFalse, expectSatisfies, expectTextContainsAll, expectTrue, fail, pass
 }
 
 fixDir : Unit -> <IO> String
@@ -225,6 +225,40 @@ test "medaka doc: library mode refuses a duplicate module basename" = withScratc
       else match readFile "\{base}/out/samename.md"
         Ok _ => fail "duplicate basename wrote samename.md before refusing"
         Err _ => pass)
+
+-- `--out` names a path that already exists: a directory is reused, anything
+-- else (a regular file, a dangling link) is refused with the host's `EEXIST`
+-- text. Graded on the exit code and on whether that text was printed.
+docOutExpect : String -> Int -> Bool -> <Exec, IO, FileRead> Expectation
+docOutExpect out wantCode wantText =
+  let args = ["doc", "--out", out, "\{libFix ()}/alpha.mdk"]
+  match boundedVerb (medakaBin ()) args
+    Err e => fail "could not spawn medaka doc --out \{out}: \{e}"
+    Ok (code, stdout, stderr) =>
+      if code /= wantCode then
+        fail
+          "medaka doc --out \{out} exited \{intToString code}, wanted \{intToString wantCode}:\n\{stdout}\{stderr}"
+      else
+        expectEqual wantText (hasSubstr "File exists" (stdout ++ stderr))
+
+-- `afile`, a regular file; `dangling`, a link to nothing; `adir`, a directory.
+docOutFixtures : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+docOutFixtures base = do
+  () <- writeFile "\{base}/afile" "x"
+  () <- mkdirAll "\{base}/adir"
+  match boundedVerb "ln" ["-s", "nowhere", "\{base}/dangling"]
+    Err e => Err e
+    Ok (0, _, _) => Ok ()
+    Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
+
+test "medaka doc: --out refuses a regular file or a dangling link and reuses a directory" = withScratchDir
+  (base => match docOutFixtures base
+    Err e => fail "could not stage the --out fixtures: \{e}"
+    Ok _ => expectAll [
+      docOutExpect "\{base}/afile" 1 True,
+      docOutExpect "\{base}/dangling" 1 True,
+      docOutExpect "\{base}/adir" 0 False,
+    ])
 
 -- A `*_test.mdk` target holds a module's tests, not library surface: it gets no
 -- page, no index section and no inventory row, while its sibling does.
