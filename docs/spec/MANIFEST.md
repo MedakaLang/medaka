@@ -103,9 +103,9 @@ lines that reader produces. So the forms a manifest may use are exactly the form
   strings on one line, an integer or a boolean, with a `#` comment allowed after it.
 
 Every other line is refused. It is a manifest fault, `R-PACKAGE-MANIFEST`, at its line,
-on every verb that loads the project (`check`, `run` and `build` are pinned; `lint`
-and `doc` do not run the package graph and read the lines that remain), and the line
-is never skipped or read as something near it. Refused lines include a bare word, a single-quoted string, an inline table, a dotted
+on every verb that loads the project (`check`, `run` and `build` are pinned; `medaka test`,
+`lint` and `doc` print it as `check` does and exit 1, see "The entry file and the other
+doors"), and the line is never skipped or read as something near it. Refused lines include a bare word, a single-quoted string, an inline table, a dotted
 key, a float or a date, `True`, text after a value, a line with no `=`, and a value that
 runs over several lines. A refused line outside `[dependencies]` is worded as below,
 with the reason `toml.parse` gives for it (`m = vendor` under `[foreign-libraries]`,
@@ -931,10 +931,7 @@ Nothing is inherited along the import chain, and a file under another package's 
 is not the package's to import (I5). The rules below hold on `check`,
 `run`, `build` and `medaka test` alike: the verdict, the exit code and the diagnostic
 code are the same on every verb. Each message is the text `medaka check` prints for the
-case, taken from a run of the probe named beside it, with one exception: the native
-probe of `medaka test` runs the file in a scratch project, so a fault there that names
-the importer's package or its manifest names the scratch project's, which the probe
-deletes. Paths are printed as the loader spells them, so a dependency reached as
+case, taken from a run of the probe named beside it. Paths are printed as the loader spells them, so a dependency reached as
 `../alpha` and then `../gamma1` prints as `app/../alpha/../gamma1`.
 
 **I1. A package imports only what it declares.** `gamma` being a dependency of
@@ -1151,8 +1148,8 @@ A link into the stdlib's interior is the stdlib's (probe `plinkstd`, `app/cr` li
 the stdlib's `crypto`: the fault ends "belongs to the stdlib, not to `app`. Write
 `import crypto.sha256`."). A link to a directory that lies in no package of the load
 keeps its spelling: the file is read, and its imports resolve, as the spelling says. The
-entry file itself is not judged: an entry that is a link, or that lies behind one into
-another package, loads as its spelling says (untested).
+entry file is judged by its real path too, but it is read in the package its real path
+lies in and is not refused: see "The entry file and the other doors".
 
 An import reaches a file only inside the package whose root it was searched under. The
 search finds the first root under which the spelled file exists; when the file lies
@@ -1294,6 +1291,134 @@ and `medaka test` of a `y_test.mdk` there passes.
 Every manifest fault of a load is reported, not the first; a fault at an import is
 reported where the import is written.
 
+### The entry file and the other doors
+
+An entry file is the file a command line names. Every door into a load, whichever verb
+names it (`check`, `run`, `build`, `medaka test`, `lint`, `doc`, and the language server),
+derives the directory its package is found from with one function, `entryDirOf`
+(`compiler/driver/package_graph.mdk:148`), and the texts below hold on each of them.
+The texts are the output of the verb named in the comment line above each block, run in
+the directory of the entry on the fixture of that comment, a tree of
+`test/cross_project_fixtures/doors` (every link in it is a committed link).
+
+**E1. An entry is read in the package its real path lies in.** When that package is not
+the one its spelling lies in, the entry is read as the file at its real path: its search
+roots, its project root and every manifest fact (the dependencies, `[foreign-libraries]`,
+`allow-internal`, `site-root`, `[lint] internal`, `[target]`) are the real package's, so
+a privilege is never granted by the spelled package's manifest. In probe `e1`,
+`app/lnk.mdk` links to `app/sub/x.mdk`; `app/` and `app/sub/` each hold a manifest and a
+`helper.mdk`, and `x.mdk` imports `helper`. `lnk.mdk` is `sub`'s file, and `check`, `run`
+and `build` print `sub`'s `helper`, as they do for `sub/x.mdk`:
+
+<!-- fixture: doors/e1/app/lnk.mdk run 0 -->
+```
+SUB-helper
+```
+
+A link into a sibling project is read in that project (probe `e2`, `app/run.mdk` linked to
+`other/main.mdk`):
+
+<!-- fixture: doors/e2/app/run.mdk run 0 -->
+```
+OTHER-helper
+```
+
+A dependency of the real package is the entry's own dependency (probe `e8`: `app/d` is a
+link to the directory `other/src`, and `other` declares `g`, which `app` does not):
+
+<!-- fixture: doors/e8/app/d/main.mdk run 0 -->
+```
+G
+```
+
+**E2. A project reached through a link is one package.** When the real path and the
+spelling lie in one package, nothing changes, byte for byte. Probe `e4` reaches a whole
+project through the directory link `alias -> real/proj`, and prints what `real/proj` prints:
+
+<!-- fixture: doors/e4/alias/main.mdk run 0 -->
+```
+PROJ-helper
+```
+
+<!-- fixture: doors/e4/real/proj/main.mdk run 0 -->
+```
+PROJ-helper
+```
+
+**E3. A real path in no package keeps its spelling.** For the entry, a package root is a
+directory that holds a `medaka.toml`, or the stdlib directory: the graph is not decided
+before the entry is, so a dependency directory that has no manifest is not one. A real path
+that lies under no package root, one that cannot be resolved (a dangling link, a link
+loop) and one whose two package roots are one directory keep the spelling. Probe `e5`:
+`app/m.mdk` links to `loose/m.mdk`, outside any package, and is read in `app`:
+
+<!-- fixture: doors/e5/app/m.mdk run 0 -->
+```
+APP-helper
+```
+
+**E4. A link into the stdlib is the stdlib's file.** Its imports are the stdlib's, not the
+project's: probe `e6` links `app/hm.mdk` to `stdlib/hash_map.mdk`, and `app/list.mdk`
+beside it does not answer that file's `import list`. `check` accepts it, and `run` and
+`build` say what they say of any file with no `main`:
+
+<!-- fixture: doors/e6/app/hm.mdk run 1 -->
+```
+error: hm.mdk: no `main` in this file; add `main = ...`
+```
+
+**E5. Spelling.** The paths of a re-rooted entry's package are spelled relative to the
+working directory when the entry was spelled relative, and absolute otherwise, as every
+path is "as the loader spells them". The file the command names keeps the user's spelling
+in a diagnostic (`lnk.mdk:1:0:` for the entry above) and in what is named after the
+command: `medaka build lnk.mdk` writes `lnk`. With `other/medaka.toml` of probe `e8`
+naming a directory `../gx` that does not exist, `check d/main.mdk` run in `app/` prints
+`../other/medaka.toml:5: dependency `g` names a directory that does not exist: `../gx` (as written), `../other/../gx` (resolved).`,
+and `check` of the absolute path prints the same line with the absolute path of that
+manifest.
+
+**D1. `medaka test` words a load fault as `check` does.** An exempt test target is a file
+that declares `test` blocks and no doctests, and `medaka test` does not typecheck it
+(the native build does). It is not exempt from a load fault: a package fault, an import
+fault or an unknown module is printed as `check` prints it, after the line "name error in
+<file>; `medaka test` requires its names to resolve, as `medaka check` reports:" (a parse
+failure is printed as `check` prints it, with no such line), the exit code is 1, and no
+native probe runs, so no message names a scratch project. Probe `t1`: `app` declares `a`, whose `und_test.mdk` imports `b.x`, a dependency
+of `a` that `app` does not declare:
+
+<!-- fixture: doors/t1/app/und_test.mdk test 1 -->
+```
+error: und_test.mdk:1:0: import `b.x` in und_test.mdk: `b` is a dependency of `a` (declared at ./../a/medaka.toml:5); `app` does not declare it. Add `b = "../b"` under `[dependencies]` in ./medaka.toml.
+  |
+1 | import b.x as B
+  | ^
+```
+
+An unknown module in such a file (probe `m2`) is printed as `unknown module: nosuch.mod;
+available modules: ...`, with the list of the modules, and a file of another package
+(probe `t2`) as the `belongs to package` fault of I5. `medaka mcp`'s `medaka_test` returns
+the same diagnostic (`typeError`, with the code `R-MODULE-LOAD`) for such a target.
+
+**D2. `lint` and `doc` word a package fault as `check` does.** When the package graph of
+the project of a linted or documented file has a fault, each fault is printed as `check`
+prints it and the verb exits 1: a manifest line that is refused, a dependency directory
+that does not exist, a git source that is not fetched. Neither verb reads anything past
+the fault. Probe `g2` is a file that imports nothing, in a project whose `x` is a
+directory that does not exist:
+
+<!-- fixture: doors/g2/app/main.mdk lint 1 -->
+```
+./medaka.toml:5: dependency `x` names a directory that does not exist: `../nonexist` (as written), `./../nonexist` (resolved).
+```
+
+<!-- fixture: doors/g2/app/main.mdk doc 1 -->
+```
+./medaka.toml:5: dependency `x` names a directory that does not exist: `../nonexist` (as written), `./../nonexist` (resolved).
+```
+
+`medaka mcp`'s `medaka_lint` returns the same diagnostic, code `R-PACKAGE-MANIFEST`, with
+`isError:true`.
+
 ### Codes
 
 A manifest fault (two roots, a shadowing name, a missing directory, and each fault
@@ -1379,33 +1504,42 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 
 | Reader | Reads, from the reader's lines |
 |---|---|
-| `compiler/driver/package_graph.mdk:121` `findManifestDir` | the existence of the file: the project root |
-| `compiler/driver/package_graph.mdk:192` `readDepLines`, `:214` `scanDeps` | `[dependencies]`, and the faults of a refused line outside it |
-| `compiler/driver/package_graph.mdk:366` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`); it reads the result back |
-| `compiler/driver/package_graph.mdk:197` `readPackageName`, `:203` `packageNameOf` | `[package] name`: the first `name` key of `[package]` whose value is a string |
-| `compiler/driver/loader.mdk:323` `readForeignLibs`, `:301` `collectLibs` | `[foreign-libraries]` |
-| `compiler/driver/loader.mdk:1799` `manifestAllowsInternal`, `:1812` `scanAllowInternal` | `allow-internal` |
-| `compiler/driver/loader.mdk:1836` `manifestSiteRoot`, `:1842` `scanSiteRoot` | `site-root` |
-| `compiler/driver/loader.mdk:1857` `manifestLintInternal`, `:1860` `scanLintInternal` | `[lint] internal` |
-| `compiler/driver/profile_select.mdk:24` `manifestProfileOf`, `compiler/support/manifest.mdk:307` `targetProfile` | `[target] profile` |
-| `compiler/tools/test_cmd.mdk:626` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
+| `compiler/driver/package_graph.mdk:118` `findManifestDir` | the existence of the file: the project root |
+| `compiler/driver/package_graph.mdk:234` `readDepLines`, `:256` `scanDeps` | `[dependencies]`, and the faults of a refused line outside it |
+| `compiler/driver/package_graph.mdk:408` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`); it reads the result back |
+| `compiler/driver/package_graph.mdk:239` `readPackageName`, `:245` `packageNameOf` | `[package] name`: the first `name` key of `[package]` whose value is a string |
+| `compiler/driver/loader.mdk:326` `readForeignLibs`, `:304` `collectLibs` | `[foreign-libraries]` |
+| `compiler/driver/loader.mdk:1823` `manifestAllowsInternal`, `:1836` `scanAllowInternal` | `allow-internal` |
+| `compiler/driver/loader.mdk:1860` `manifestSiteRoot`, `:1866` `scanSiteRoot` | `site-root` |
+| `compiler/driver/loader.mdk:1881` `manifestLintInternal`, `:1884` `scanLintInternal` | `[lint] internal` |
+| `compiler/driver/profile_select.mdk:28` `manifestProfileOf`, `compiler/support/manifest.mdk:307` `targetProfile` | `[target] profile` |
+| `compiler/tools/test_cmd.mdk:684` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
 
-`readDeps` (`compiler/driver/loader.mdk:272`) is the loader's projection of the
+`entryDirOf` (`compiler/driver/package_graph.mdk:148`) is where every door's project root
+starts: the directory of the entry, or the directory of its real path when that lies in
+another package (see "The entry file and the other doors"). `findProjectRoot` and
+`findManifestDir` walk up from it, and the loader's walk starts from the file it reads as
+the entry (`entryFileOf`, `compiler/driver/loader.mdk:500`), which lies in that directory.
+
+`readDeps` (`compiler/driver/loader.mdk:275`) is the loader's projection of the
 `[dependencies]` lines as `(name, directory)` pairs; for a git line the directory is
 its cache entry. Its callers read the declared list and resolve nothing through the
-walk (`compiler/tools/lint_walk.mdk:922`, `compiler/tools/gate_cmd.mdk:2511` and
-`:3222`, `compiler/tools/test_cmd.mdk:2296`, `compiler/driver/diagnostics.mdk:3358`,
-`compiler/driver/build_cmd.mdk:819` and `:839`, and the loader's `projectTrustedMods` and `stdlibOwnedMods`).
+walk (`compiler/tools/lint_walk.mdk:990`, `compiler/tools/gate_cmd.mdk:2512` and
+`:3223`, `compiler/tools/test_cmd.mdk:2533`, `compiler/tools/native_props.mdk:292`,
+`compiler/driver/diagnostics.mdk:3499`, `compiler/driver/vm_probe.mdk:278`,
+`compiler/driver/build_cmd.mdk:413` and `:435`, and the loader's own walk and
+`projectTrustedMods` and `stdlibOwnedMods`, `compiler/driver/loader.mdk:1150`, `:1738`,
+`:1777` and `:2425`).
 
 Writers: `medaka add` edits one line of a manifest (`runAdd`,
 `compiler/tools/add_cmd.mdk:106`; the edit is `setDependencyLine`,
-`compiler/driver/package_graph.mdk:366`, which sits beside the interpreter so that the
+`compiler/driver/package_graph.mdk:408`, which sits beside the interpreter so that the
 section it writes into is the one the interpreter reads, and `readPackageName` reads the
 fetched package's name). The editor keeps a writer's rules for the token it writes and
 the tail of a line it replaces, and it refuses to write into a manifest the reader
 refuses a line of, except a line of the key it writes. The other writers produce a
 manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:68`) and the scratch manifests of the native test
-probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:833`, called by
-`compiler/tools/native_probe.mdk:213`, `native_doctest.mdk:251`,
-`native_props.mdk:498` and `native_test_decls.mdk:173`). A scratch manifest writes
+probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:431`, called by
+`compiler/tools/native_probe.mdk:227`, `native_doctest.mdk:266`,
+`native_props.mdk:546` and `native_test_decls.mdk:186`). A scratch manifest writes
 every dependency as a quoted path, a git line as the path of its cache entry.
