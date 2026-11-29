@@ -304,20 +304,30 @@ existingDir path e = match isDir path
    Err "ENOTDIR: Not a directory" -}
 export
 mkdirAllDurably : String -> <FileRead, FileWrite> Result String Unit
-mkdirAllDurably path =
+mkdirAllDurably path = match durableWalk path
+  Ok () => Ok ()
+  Err (Unmade e) => Err e
+  Err (Unflushed e) => Err e
+
+-- Both constructors are failures: which step failed decides whether the walk goes on.
+-- lint-disable-next-line rule-clone-type
+data DurableErr = Unmade String | Unflushed String
+
+-- A failed flush below means nothing further is created; a failed creation below means `path`'s own `mkdirAll` answer is the verdict.
+durableWalk : String -> <FileRead, FileWrite> Result DurableErr Unit
+durableWalk path =
   if path == "" || path == "." || path == "/" || isDir path == Ok True then
     Ok ()
-  else match mkdirAllDurably (dirname path)
-    Ok () => do
-      () <- mkdirAll path
-      fsync (dirname path)
-    -- A parent that is a directory now was created by the walk and failed its flush: `path` stays uncreated. Otherwise `mkdirAll path` gives the verdict it would give alone.
-    Err pe =>
-      if isDir (dirname path) == Ok True then
-        Err pe
-      else do
-        () <- mkdirAll path
-        Err pe
+  else match durableWalk (dirname path)
+    Ok () => match mkdirAll path
+      Err e => Err (Unmade e)
+      Ok () => match fsync (dirname path)
+        Err e => Err (Unflushed e)
+        Ok () => Ok ()
+    Err (Unflushed e) => Err (Unflushed e)
+    Err (Unmade pe) => match mkdirAll path
+      Err e => Err (Unmade e)
+      Ok () => Err (Unmade pe)
 
 {- | Every path under a directory, files and subdirectories both, depth
    first.
