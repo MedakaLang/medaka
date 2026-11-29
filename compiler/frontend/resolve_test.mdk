@@ -1362,20 +1362,18 @@ export effect E
   ),
 ]
 
--- Expected verdicts are the namespace ladder: `name_scope.importRung` states
--- the import rungs (an explicit and a wildcard import are one rung) and that a
--- bare import installs labels; that an own declaration answers silently, and
--- that a label is reported by its declaring module, are the scope's own.
+-- Expected verdicts are the namespace ladder (SHADOW-SEMANTICS NS1-NS5): an
+-- explicit import answers over a wildcard one but for constructors, which take
+-- one import rung; a bare import installs labels; an own declaration answers
+-- over a wildcard import silently and an explicit import of it is an error;
+-- a label is reported by its declaring module.
 test "a constructor, type, interface or label occurrence is decided by its namespace's ladder" =
   let main src = graphSexps (spaceModules ++ [("main", src)])
   expectEach [
     (
-      "constructor and its type, explicit beside wildcard",
+      "constructor and its type, explicit beside wildcard: the type answers",
       expectEqual
-        [
-          "(AmbiguousType \"T\" \"a\" \"b\")",
-          "(AmbiguousConstructor \"Node\" \"a\" \"b\")",
-        ]
+        ["(AmbiguousConstructor \"Node\" \"a\" \"b\")"]
         (main """import a.{T(..)}
 import b.*
 
@@ -1384,9 +1382,9 @@ f (Node n) = n
 """),
     ),
     (
-      "type, explicit beside wildcard",
+      "type, explicit over wildcard",
       expectEqual
-        ["(AmbiguousType \"T\" \"a\" \"b\")"]
+        []
         (main """import a.{T}
 import b.*
 
@@ -1395,9 +1393,9 @@ g _ = 0
 """),
     ),
     (
-      "interface, explicit beside wildcard",
+      "interface, explicit over wildcard",
       expectEqual
-        ["(AmbiguousInterface \"I\" \"a\" \"b\")"]
+        []
         (main """import a.{I}
 import b.*
 
@@ -1406,9 +1404,9 @@ h _ = 0
 """),
     ),
     (
-      "label, explicit beside wildcard",
+      "label, explicit over wildcard",
       expectEqual
-        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        []
         (main """import a.{E}
 import b.*
 
@@ -1428,11 +1426,11 @@ k x = x
 """),
     ),
     (
-      "own constructor and type over both imports",
+      "own constructor and type over two wildcard imports",
       expectEqual
         []
         (main
-          """import a.{T(..)}
+          """import a.*
 import b.*
 
 data T = Node Int
@@ -1442,17 +1440,36 @@ f (Node n) = n
 """),
     ),
     (
-      "own label over both imports",
+      "own label over two wildcard imports",
       expectEqual
         []
         (main
-          """import a.{E}
+          """import a.*
 import b.*
 
 effect E
 
 k : Int -> <E> Int
 k x = x
+"""),
+    ),
+    (
+      "an explicit import of an own constructor, type and label",
+      expectEqual
+        [
+          "(ImportOwnName \"T\")",
+          "(ImportOwnName \"Node\")",
+          "(ImportOwnName \"E\")",
+        ]
+        (main
+          """import a.{T(..), E}
+
+data T = Node Int
+
+effect E
+
+f : T -> Int
+f (Node n) = n
 """),
     ),
     (
