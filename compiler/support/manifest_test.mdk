@@ -7,8 +7,8 @@
 
 import test.{expectEach, expectEqual}
 import support.manifest.{
-  ManifestLine(..), Opener(..), firstKey, lineKey, readManifestText,
-  targetProfile
+  ManifestLine(..), Opener(..), firstKey, keyValueLine, lineKey,
+  readManifestText, targetProfile
 }
 import toml.{Toml(..), TomlValue(..), parse}
 import list.{get, indexed, last, lookup, take}
@@ -459,4 +459,43 @@ test "the target profile is read from the lines of [target]" = expectEach [
       (Ok None)
       (profileOf "[target]\nd = \"\"\"\nprofile = \"wasmgc/node\"\n\"\"\""),
   ),
+]
+
+-- A key written bare reads back as itself, and one that needs quotes is
+-- written quoted.
+test "the line that writes a key and a directory reads back as that key and directory" =
+  expectEach
+    (map
+      (kv =>
+        let line = keyValueLine (fst kv) (snd kv)
+        (
+          "\{line}",
+          expectEqual
+            [KeyLine 1 "" (fst kv) (TString (snd kv)) line]
+            (readManifestText line),
+        ))
+      [
+        ("twice", "../dep/vendor"),
+        ("tw+ice", "../dep/vendor"),
+        ("stdc++", "vendor/lib"),
+        ("é", "vendor/lib"),
+        ("a\"b", "vendor/lib"),
+        ("twice", "d\"ir\\sub"),
+        ("tw+ice", "a\"b\\c"),
+        ("twice", ""),
+      ])
+
+test "a bare key is written bare, and any other quoted" = expectEach [
+  ("a bare key", expectEqual "m_x-1 = \"\"" (keyValueLine "m_x-1" "")),
+  ("a plus", expectEqual "\"m+\" = \"\"" (keyValueLine "m+" "")),
+  ("an empty key", expectEqual "\"\" = \"\"" (keyValueLine "" "")),
+  ("a space", expectEqual "\"a b\" = \"\"" (keyValueLine "a b" "")),
+  ("an equals sign", expectEqual "\"a=b\" = \"\"" (keyValueLine "a=b" "")),
+  ("a hash", expectEqual "\"a#b\" = \"\"" (keyValueLine "a#b" "")),
+  (
+    "a quote at either end",
+    expectEqual "\"\\\"a\\\"\" = \"\"" (keyValueLine "\"a\"" ""),
+  ),
+  ("a header", expectEqual "\"[x]\" = \"\"" (keyValueLine "[x]" "")),
+  ("an escape", expectEqual "\"a\\nb\" = \"\"" (keyValueLine "a\nb" "")),
 ]

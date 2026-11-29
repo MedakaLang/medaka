@@ -309,6 +309,40 @@ controlCharText : String -> Int -> String
 controlCharText key code =
   "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
 
+{- | The fault of the library name [name] that holds the control character
+   [code] (`controlIn`).  The name is printed as TOML writes it, so the text
+   holds no raw control character.
+
+   > controlNameText "a\nb" 10
+   "`\"a\\nb\"` holds a control character (U+000A), which a library name cannot hold; write the name without the escape" -}
+export
+controlNameText : String -> Int -> String
+controlNameText name code =
+  "`\{display (TString name)}` holds a control character (\{codePointText code}), which a library name cannot hold; write the name without the escape"
+
+{- | The line that writes [value] under [key], as the reader reads it back: the
+   key bare when it is a bare key and a basic string otherwise, the value a
+   basic string.
+
+   > keyValueLine "twice" "../dep/vendor"
+   "twice = \"../dep/vendor\""
+
+   > keyValueLine "stdc++" "vendor/lib"
+   "\"stdc++\" = \"vendor/lib\""
+
+   > keyValueLine "a\"b" "d\\e"
+   "\"a\\\"b\" = \"d\\\\e\"" -}
+export
+keyValueLine : String -> String -> String
+keyValueLine key value = "\{keyText key} = \{display (TString value)}"
+
+-- [key] as a line writes it: bare when `toml.parse` reads the bare text as the
+-- key itself, a basic string otherwise.
+keyText : String -> String
+keyText key = match parse "\{key} = \"\""
+  Ok (Toml [(k, TString "")]) if k == key => key
+  _ => display (TString key)
+
 {- | A code point below U+0100 as `U+` and four uppercase hex digits.
 
    > codePointText 31

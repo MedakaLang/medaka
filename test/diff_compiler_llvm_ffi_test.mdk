@@ -1033,16 +1033,23 @@ graphObject w = do
     ])
   Ok "\{w}/graph_probe.o"
 
+-- `lib<name>.a` in [dir], holding the probe's object [obj].
+graphArchiveNamed : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+graphArchiveNamed name obj dir = do
+  _ <- mkdirAll dir
+  _ <- okOutput
+    "ar rcs lib\{name}.a"
+    (boundedVerb "ar" ["rcs", "\{dir}/lib\{name}.a", obj])
+  Ok ()
+
 -- `libtwice.a` in [dir], holding the probe's object [obj].
 graphArchive : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Result String Unit
-graphArchive obj dir = do
-  _ <- mkdirAll dir
-  _ <- okOutput
-    "ar rcs libtwice.a"
-    (boundedVerb "ar" ["rcs", "\{dir}/libtwice.a", obj])
-  Ok ()
+graphArchive = graphArchiveNamed "twice"
 
 -- Each (directory, files) pair is written in turn; a directory is made if need be.
 graphWrite : List (String, List (String, String)) ->
@@ -1432,6 +1439,181 @@ graphK3 w = graded (graphWrite [
     "3.0000000000000004"
     (graphBuild [] "\{w}/k3/app/main.mdk" "\{w}/k3.bin"))
 
+-- A library name that holds a control character is refused, whichever manifest of
+-- the graph holds it, before any emitter runs: the argument list of the linker
+-- stops at a NUL, and a newline would print as a line of its own.
+graphControlName : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+graphControlName w obj escaped =
+  let rootTree = "\{w}/control-root"
+  let depTree = "\{w}/control-dep"
+  let line = "\"\{escaped}\" = \"vendor\"\n"
+  graded (graphWrite [
+    (
+      "\{rootTree}/app",
+      [
+        (
+          "medaka.toml",
+          "[package]\nname = \"app\"\n\n[foreign-libraries]\n\{line}",
+        ),
+        ("main.mdk", graphRootMain),
+      ],
+    ),
+    (
+      "\{depTree}/dep",
+      [
+        (
+          "medaka.toml",
+          "[package]\nname = \"dep\"\n\n[foreign-libraries]\n\{line}",
+        ),
+      ],
+    ),
+    ("\{depTree}/dep/lib", [("t.mdk", graphDepLib)]),
+    ("\{depTree}/app", [("medaka.toml", graphApp), ("main.mdk", graphDepMain)]),
+  ]) (_ => graded (graphArchive obj "\{rootTree}/app/vendor") (_ => expectAll [
+    graphFailsNoEmitter
+      1
+      [
+        "control character",
+        "which a library name cannot hold",
+        "in \{rootTree}/app/medaka.toml",
+      ]
+      (graphBuild
+        ["MEDAKA_PERF=1"]
+        "\{rootTree}/app/main.mdk"
+        "\{rootTree}.bin"),
+    graphFailsNoEmitter
+      1
+      [
+        "control character",
+        "which a library name cannot hold",
+        "/dep/medaka.toml",
+      ]
+      (graphBuild ["MEDAKA_PERF=1"] "\{depTree}/app/main.mdk" "\{depTree}.bin"),
+  ]))
+
+-- A dependency declares `"tw+ice" = "vendor"`, a name that needs quotes. The build
+-- says which line to write in the root manifest, and that line, written, builds.
+graphQuotedRemedy : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+graphQuotedRemedy w obj =
+  let dir = "\{w}/quoted-remedy"
+  let remedy = "\"tw+ice\" = \"../dep/vendor\""
+  graded (graphWrite [
+    (
+      "\{dir}/dep",
+      [
+        (
+          "medaka.toml",
+          "[package]\nname = \"dep\"\n\n[foreign-libraries]\n\"tw+ice\" = \"vendor\"\n",
+        ),
+      ],
+    ),
+    ("\{dir}/dep/lib", [("t.mdk", graphDepLib)]),
+    ("\{dir}/app", [("medaka.toml", graphApp), ("main.mdk", graphDepMain)]),
+  ]) (_ => graded (graphArchiveNamed
+    "tw+ice"
+    obj
+    "\{dir}/dep/vendor") (_ => expectAll [
+    graphFails
+      1
+      ["write `\{remedy}` under [foreign-libraries]"]
+      (graphBuild [] "\{dir}/app/main.mdk" "\{dir}/before.bin"),
+    graded (graphWrite [
+      (
+        "\{dir}/app",
+        [("medaka.toml", graphApp ++ "\n[foreign-libraries]\n\{remedy}\n")],
+      ),
+    ]) (_ =>
+      graphRuns
+        []
+        "\{dir}/after.bin"
+        "42"
+        (graphBuild [] "\{dir}/app/main.mdk" "\{dir}/after.bin")),
+  ]))
+
+-- With no C compiler, a build that declares a library says the compiler is
+-- missing, not that the library is: the compiler check comes before the library
+-- probes, and after the manifest's own faults.
+graphNoCompiler : String -> <Exec, IO, FileRead, FileWrite> Expectation
+graphNoCompiler w =
+  let dir = "\{w}/no-compiler"
+  graded (graphWrite [
+    (
+      "\{dir}/declared",
+      [
+        (
+          "medaka.toml",
+          "[package]\nname = \"app\"\n\n[foreign-libraries]\ntwice = \"vendor\"\n",
+        ),
+        ("main.mdk", graphRootMain),
+      ],
+    ),
+    (
+      "\{dir}/faulty",
+      [
+        (
+          "medaka.toml",
+          "[package]\nname = \"app\"\n\n[foreign-libraries]\ntwice = 5\n",
+        ),
+        ("main.mdk", graphRootMain),
+      ],
+    ),
+  ]) (_ => expectAll [
+    graphFails
+      1
+      ["/nonexistent/cc not found"]
+      (graphBuild
+        ["CC=/nonexistent/cc"]
+        "\{dir}/declared/main.mdk"
+        "\{dir}/declared.bin"),
+    graphFails
+      1
+      ["`twice` is not a string"]
+      (graphBuild
+        ["CC=/nonexistent/cc"]
+        "\{dir}/faulty/main.mdk"
+        "\{dir}/faulty.bin"),
+  ])
+
+-- `build --json` of a program that does not typecheck, in a graph whose library
+-- line draws a note: the envelope carries the type error and the note.
+graphJsonNoteOnFailure : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+graphJsonNoteOnFailure w obj =
+  let dir = "\{w}/json-note"
+  graded (graphWrite [
+    ("\{dir}/dep", [("medaka.toml", graphDepVendor)]),
+    ("\{dir}/dep/lib", [("t.mdk", graphDepLib)]),
+    (
+      "\{dir}/app",
+      [
+        ("medaka.toml", graphApp),
+        (
+          "main.mdk",
+          "import dep.lib.t.{dbl}\n\nmain : <IO, FFI \"c\"> Unit\nmain = println (dbl \"x\")\n",
+        ),
+      ],
+    ),
+  ]) (_ => graded (graphArchive obj "\{dir}/libpath") (_ =>
+    graphJsonFails
+      (medakaEnv
+        ["LIBRARY_PATH=\{dir}/libpath"]
+        ["build", "--json", "\{dir}/app/main.mdk", "-o", "\{dir}/out.bin"])))
+
+-- The build exits 1 and its stdout, the envelope, says the type error and the note.
+graphJsonFails : Result String (Int, String, String) -> Expectation
+graphJsonFails (Err e) = fail "could not spawn the build: \{e}"
+graphJsonFails (Ok (code, out, _)) =
+  if code /= 1 then
+    fail "exited \{intToString code}, wanted 1:\n\{out}"
+  else
+    expectTextContainsAll ["T-TYPE-MISMATCH", "W-FFI-LIB-DIR-UNUSED"] out
+
 test "diff_compiler_llvm_ffi cells 19-31: foreign libraries reach the link line through the package graph, and faults stop before the emitter" = withScratchDir
   (w => graded (graphObject w) (obj => expectEach [
     ("graph f1 declared library, not searched", graphF1 w obj),
@@ -1447,4 +1629,21 @@ test "diff_compiler_llvm_ffi cells 19-31: foreign libraries reach the link line 
     ("order o4 missing library", graphO4 w),
     ("keys k1 quoted stdc++", graphK1 w),
     ("keys k3 quoted m", graphK3 w),
+    (
+      "a library name holding a NUL is refused",
+      graphControlName w obj "twice\\u0000junk",
+    ),
+    (
+      "a library name holding a newline is refused",
+      graphControlName w obj "a\\nb",
+    ),
+    (
+      "a quoted library name's remedy is a line the reader accepts",
+      graphQuotedRemedy w obj,
+    ),
+    ("no C compiler: the tool is blamed, not the library", graphNoCompiler w),
+    (
+      "build --json keeps the library note when the build fails",
+      graphJsonNoteOnFailure w obj,
+    ),
   ]))

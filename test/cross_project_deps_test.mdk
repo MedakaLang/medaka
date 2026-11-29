@@ -5482,8 +5482,9 @@ test "graph f5: a git dependency's library is not found in its cache entry, and 
             [
               "B-FFI-LIB-NOT-FOUND",
               "foreign library `twice` not found",
-              "\{cache}/pkg/json5/\{at}/medaka.toml:5",
+              "\{cache}/pkg/json5/\{at}/medaka.toml:5, a package in the package cache, whose directory is not yours to point into; point the key `twice` under [foreign-libraries] in \{dir}/app/medaka.toml at the directory holding it, such as `twice = \"vendor/lib\"`",
             ]
             out,
-          expectFalse (contains "\{cache}/pkg/json5/\{at}/vendor" out),
+          expectFalse (contains "write `" out),
+          expectFalse (contains "\{at}/vendor" out),
         ])))))
