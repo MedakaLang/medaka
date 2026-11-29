@@ -4,11 +4,13 @@
 
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
-import tools.doctest.{Engine(..), ExResult(..), RunResult(..), engineName}
+import tools.doctest.{
+  Engine(..), Example(..), ExResult(..), RunResult(..), engineName
+}
 import tools.test_cmd.{
   treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
   besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
-  armResultsFor, noSelectedResult, skipEngineClause
+  armResultsFor, noSelectedResult, skipEngineClause, cliGradedTestReportJson
 }
 import tools.native_probe.{NativeArmResults(..)}
 import tools.probe_backend.{ProbeBackend(..)}
@@ -102,6 +104,86 @@ test "an unknown or empty engine list names the three known engines" = expectAll
     expectEqual
       (enginesOf ["--engines", ",", "f.mdk"])
       (Err "--engines requires at least one of: eval, native, wasm"),
+  ]
+
+test "a repeated engine is dropped, the first occurrence keeping its place" = expectAll
+  [
+    expectEqual
+      (enginesOf ["--engines", "native,eval,native", "f.mdk"])
+      (Ok ["native", "eval"]),
+    expectEqual
+      (enginesOf ["--engines", "wasm, eval,wasm,native,eval", "f.mdk"])
+      (Ok ["wasm", "eval", "native"]),
+    expectEqual (enginesOf ["--engines", "eval,eval", "f.mdk"]) (Ok ["eval"]),
+  ]
+
+-- One engine's doctest run: one example that passed and one that errored.  The
+-- rows are `Errored` because `Pass` and `Fail` are also the constructors of
+-- `test`'s `Expectation`, which the test runner matches by name.
+oneEngineRun : RunResult
+oneEngineRun = RunResult 2 1 0 1 [
+  (Example "f 1" None 3, Errored "a"),
+  (Example "f 2" None 5, Errored "b"),
+]
+
+-- The graded envelope of a doctest-only file run under [engines], each engine
+-- having produced [oneEngineRun].
+twoEngineReport : List Engine -> Json
+twoEngineReport engines =
+  cliGradedTestReportJson
+    "f.mdk"
+    None
+    engines
+    (map (e => (e, oneEngineRun)) engines)
+    []
+    []
+    False
+
+intAt : List String -> Json -> Option Int
+intAt path doc = match J.atPath path doc
+  Ok j => J.asInt j
+  Err _ => None
+
+rowEngine : Json -> String
+rowEngine row = optionOr "" (flatMap J.asString (J.get "engine" row))
+
+exampleEngines : Json -> List String
+exampleEngines doc = match J.atPath ["doctests", "examples"] doc
+  Ok j => match J.asArray j
+    Some rows => map rowEngine (toList rows)
+    None => []
+  Err _ => []
+
+test "every engine's doctest examples carry their engine and are counted" = expectAll
+  [
+    expectEqual (exampleEngines (twoEngineReport [EngNative, EngWasm])) [
+      "native", "native", "wasm", "wasm"
+    ],
+    expectEqual (exampleEngines (twoEngineReport [EngWasm, EngNative])) [
+      "wasm", "wasm", "native", "native"
+    ],
+    expectEqual (map
+      (path => intAt path (twoEngineReport [EngWasm, EngNative]))
+      [
+        ["doctests", "total"],
+        ["doctests", "passed"],
+        ["doctests", "failed"],
+        ["summary", "passed"],
+        ["summary", "failed"],
+      ]) [
+      Some 4,
+      Some 2,
+      Some 0,
+      Some 2,
+      Some 2,
+    ],
+    expectEqual (map
+      (path => intAt path (twoEngineReport [EngNative]))
+      [["doctests", "total"], ["summary", "passed"], ["summary", "failed"]]) [
+      Some 2,
+      Some 1,
+      Some 1,
+    ],
   ]
 
 test "--native is still the native engine alone, and refuses --engines" = expectAll
@@ -689,6 +771,61 @@ test "--json carries the seed only when the run failed, and leaves stderr empty"
         expectEqual "" err,
       ]),
     ])
+
+-- A doctest, a prop and two `test` decls, one of which fails.
+threeSectionSrc : String
+threeSectionSrc =
+  "import test.{expectEqual}\n\n-- > f 1\n-- 2\nf : Int -> Int\nf x = x + 1\n\nprop \"succ\" (x : Int) = f x == x + 1\n\ntest \"good\" = expectEqual 2 (f 1)\n\ntest \"bad\" = expectEqual 3 (f 1)\n"
+
+test "a report of several sections ends with one total equal to the --json summary" =
+  withFixtures
+    [("three_test.mdk", threeSectionSrc)]
+    (dir =>
+      let target = "\{dir}/three_test.mdk"
+      withSpawn (seededTest (Some 7) [
+        "--engines", "eval", target
+      ]) ((textCode, text, _) => withSpawn (seededTest (Some 7) [
+        "--json",
+        "--engines",
+        "eval",
+        target,
+      ]) ((jsonCode, json, _) => expectAll [
+        expectEqual 1 textCode,
+        expectEqual 1 jsonCode,
+        expectEqual (Some (JInt 3)) (summaryField "passed" json),
+        expectEqual (Some (JInt 1)) (summaryField "failed" json),
+        expectEqual
+          ["\{target}: total 3/4 passed (1 failed)"]
+          (filter (contains ": total ") (lines text)),
+        expectEqual
+          "\{target}: total 3/4 passed (1 failed)"
+          (lastBeforeSeed text),
+      ])))
+
+test "a report of one section under one engine has no total line" =
+  withFixtures
+    [("one_test.mdk", passTestSrc)]
+    (dir =>
+      let target = "\{dir}/one_test.mdk"
+      withSpawn (seededTest None [
+        "--engines", "eval", target
+      ]) ((code, once, _) => withSpawn (seededTest None [
+        "--engines", "eval,eval", target
+      ]) ((_, twice, _) => expectAll [
+        expectEqual 0 code,
+        expectEqual [] (filter (contains ": total ") (lines once)),
+        expectEqual once twice,
+      ])))
+
+-- The member [key] of the `summary` object in the JSON document [out].
+summaryField : String -> String -> Option Json
+summaryField key out = flatMap (J.get key) (jsonMember "summary" out)
+
+-- The last line of [out] before its seed line, if it has one.
+lastBeforeSeed : String -> String
+lastBeforeSeed out =
+  lastNonEmpty
+    (join "\n" (filter (l => not (startsWith "seed: " l)) (lines out)))
 
 test "a --json type-error refusal carries no seed" =
   withFixtures

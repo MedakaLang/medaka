@@ -59,3 +59,5 @@ Testing "sortOn agrees with sortBy on the same key" [eval] ... OK (100 tests pas
 Testing "filter agrees with List filter" [eval] ... OK (100 tests passed)
 Testing "filterMap agrees with List filterMap" [eval] ... OK (100 tests passed)
 Testing "take, drop and sliceClamped agree with an index filter" [eval] ... OK (100 tests passed)
+
+stdlib/array.mdk: total 58/58 passed
