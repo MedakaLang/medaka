@@ -83,14 +83,15 @@ import driver.diagnostics.{
   internalFrontWalk,
 }
 import driver.loader.{
-  findProjectRootOrSelf, parseCachedLocated, retainParsed,
+  entryFileOf, findProjectRootOrSelf, parseCachedLocated, retainParsed,
   clearLoadedSourceRecords
 }
+import driver.package_graph.{entryDirOf}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
 import support.stage_count.{stageBump}
-import support.path.{dirOf, canonicalOrSelf}
+import support.path.{canonicalOrSelf}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
   offsetToUtf16Position
@@ -772,9 +773,11 @@ projectEntryEnv : String ->
   <IO> Option HoverEnv
 projectEntryEnv runtimeSrc coreSrc uri src docs =
   let rootFile = pathOfUri uri
-  let projectDir = findProjectRootOrSelf (dirOf rootFile)
   let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
-  let read = path => docsGet (uriOfPath path) docs
+  let projectDir = lspProjectDir stdlibDir rootFile
+  let entryFile = entryFileOf [projectDir, stdlibDir] rootFile
+  let read =
+    path => docsGet (uriOfPath (bufferPath rootFile entryFile path)) docs
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) pa)
     (projectEntryAnalysisOr (stdlibExportsReader stdlibDir) (keptGraph
@@ -1735,9 +1738,11 @@ publishProjectDiagnostics : String ->
   <IO> Option Kept
 publishProjectDiagnostics runtimeSrc coreSrc uri text docs =
   let rootFile = pathOfUri uri
-  let projectDir = findProjectRootOrSelf (dirOf rootFile)
   let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
-  let read = path => docsGet (uriOfPath path) docs
+  let projectDir = lspProjectDir stdlibDir rootFile
+  let entryFile = entryFileOf [projectDir, stdlibDir] rootFile
+  let read =
+    path => docsGet (uriOfPath (bufferPath rootFile entryFile path)) docs
   -- #1362: the single-doc path (`publishDiagnosticsFrom`) runs `fileFront` UNGUARDED
   -- (no internal-extern restriction, no `--allow-internal` concept in the
   -- LSP); kept unguarded here too (`openQuery`: allowInternal set, no trusted modules)
@@ -1754,7 +1759,13 @@ publishProjectDiagnostics runtimeSrc coreSrc uri text docs =
         plRuntimeSrc = runtimeSrc,
         plCoreSrc = coreSrc,
       })
-  publishEach docs sources (withEntryFault rootFile projectDir results)
+  publishEach
+    docs
+    sources
+    (withEntryFault
+      rootFile
+      projectDir
+      (map (b => if fst b == entryFile then (rootFile, snd b) else b) results))
   -- A resolve-blocked entry is not the last module the drive checked, so its
   -- report holds another module's locals and seed: nothing is kept.
   do
@@ -1801,6 +1812,25 @@ outsideProject projectDir file =
 -- Module root = nearest ancestor with medaka.toml (NOT the file's own dir), so
 -- a nested module's imports (rooted at the project dir) resolve.  Falls back to
 -- the file's dir when there's no medaka.toml.
+
+-- The directory of the project an open file is loaded in: the one its package is
+-- found from (`entryDirOf`), which for a file that is a link into another
+-- package is that package's.
+lspProjectDir : String -> String -> <IO> String
+lspProjectDir stdlibDir rootFile =
+  findProjectRootOrSelf (entryDirOf stdlibDir rootFile)
+
+-- The path the project load reads the open file [rootFile] at.
+lspEntryFile : String -> <IO> String
+lspEntryFile rootFile =
+  let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
+  entryFileOf [lspProjectDir stdlibDir rootFile, stdlibDir] rootFile
+
+-- [path] as the open documents are keyed: a file the load reads at the real
+-- path of the open file [rootFile] ([entryFile]) is that file's buffer.
+bufferPath : String -> String -> String -> String
+bufferPath rootFile entryFile path =
+  if path == entryFile then rootFile else path
 
 -- MEDAKA_ROOT (where stdlib/ lives), or `dflt` when unset/empty.
 lspMedakaRoot : String -> <IO> String
@@ -2062,7 +2092,9 @@ projectRefIndexPrepared : String ->
   Docs ->
   <IO> (RefIndex, Docs, Option PreparedSyntax)
 projectRefIndexPrepared runtimeSrc coreSrc rootFile docs =
-  let projectDir = findProjectRootOrSelf (dirOf rootFile)
+  let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
+  let projectDir = lspProjectDir stdlibDir rootFile
+  let entryFile = entryFileOf [projectDir, stdlibDir] rootFile
   let rootUri = uriOfPath rootFile
   let (initial, rootPrepared) = docsPrepareResult rootUri docs
   let current = Ref initial
@@ -2076,9 +2108,11 @@ projectRefIndexPrepared runtimeSrc coreSrc rootFile docs =
             None => 1
             Some _ => 0)))
   let root = Ref rootPrepared
-  let read = path => docsGet (uriOfPath path) !current
+  let read =
+    path => docsGet (uriOfPath (bufferPath rootFile entryFile path)) !current
   let parse =
-    path src =>
+    path0 src =>
+      let path = bufferPath rootFile entryFile path0
       let uri = uriOfPath path
       match docsGet uri !current
         Some text if text == src =>
@@ -2129,7 +2163,7 @@ projectDefinitionPrepared runtimeSrc coreSrc uri src params docs =
       let rootFile = pathOfUri uri
       let (idx, updated, root) =
         projectRefIndexPrepared runtimeSrc coreSrc rootFile docs
-      let result = match binderAt idx rootFile (line + 1) col
+      let result = match binderAt idx (lspEntryFile rootFile) (line + 1) col
         None => definitionResultParsed uri src params (match root
           None => parseWithPositionsOpt src
           Some prepared => match snapshotSyntaxSource prepared
@@ -2281,7 +2315,7 @@ referencesResultPrepared runtimeSrc coreSrc uri src params docs =
       let rootFile = pathOfUri uri
       let (idx, updated, _) =
         projectRefIndexPrepared runtimeSrc coreSrc rootFile docs
-      let result = match binderAt idx rootFile (line + 1) col
+      let result = match binderAt idx (lspEntryFile rootFile) (line + 1) col
         None => jArray []
         Some key =>
           jArray

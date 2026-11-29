@@ -26,7 +26,7 @@ import support.util.{
   joinWith,
   lookupAssoc,
 }
-import support.path.{dirOf, canonicalOrSelf, hostText}
+import support.path.{canonicalOrSelf, hostText}
 import support.pinned_paths.{pinnedRefusal}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import string as Str
@@ -101,6 +101,8 @@ import tools.lint.{
   mergeProjectIntoTriples,
   runProjectRules,
 }
+import tools.lint_walk.{lintStdlibDir}
+import driver.package_graph.{entryDirOf}
 import tools.lint_core.{
   recordingStdlibIndex,
   withStdlibLocalMods,
@@ -780,7 +782,7 @@ export
 internalActiveFor : Bool -> String -> <IO> Bool
 internalActiveFor True _ = True
 internalActiveFor False target =
-  internalActiveForDir (canonicalOrSelf (dirOf target))
+  internalActiveForDir (canonicalOrSelf (entryDirOf (lintStdlibDir ()) target))
 
 -- CLI-CONFORMANCE §5f: `--only`/`--deny` naming an internal rule where internal
 -- rules are not active matches nothing and would exit 0 like a clean file.

@@ -35,7 +35,8 @@ import driver.build_cmd.{
   probeBuildOptions,
 }
 import driver.loader.{entrySearchRoots}
-import support.path.{joinPath, baseOf, dirOf}
+import driver.package_graph.{entryDirOf}
+import support.path.{joinPath, baseOf}
 import support.util.{anyList, joinNl, splitNl, startsWith, listLen}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import tools.probe_backend.{ProbeBackend, buildProbe, runProbe}
@@ -237,7 +238,9 @@ buildMerged backend target tsrc nonce sections tmpDir outPath =
           -- (#2679).
           let paths = probeBuildPaths entryPath outPath
           let options = { probeBuildOptions |
-            boExtraRoots = entrySearchRoots (dirOf target),
+            boExtraRoots =
+              entrySearchRoots
+                (entryDirOf (joinPath paths.bpRoot "stdlib") target),
             boRealTarget = Some target,
           }
           match buildProbe backend paths tmpDir options

@@ -45,6 +45,7 @@ import driver.loader.{
   moduleFileOf,
   readDeps,
 }
+import driver.package_graph.{entryDirOf}
 import support.cli_targets.{collectMdkFiles}
 import tools.lint_cache.{ruleSetStamp}
 import tools.lint_index.{
@@ -197,7 +198,8 @@ export
 projectWildMods : String -> List Decl -> <IO> List String
 projectWildMods path prog = match wildModsOf prog
   [] => []
-  wild => localModsIn (entrySearchRoots (dirOf path)) wild
+  wild =>
+    localModsIn (entrySearchRoots (entryDirOf (lintStdlibDir ()) path)) wild
 
 -- The dotted names of the program's `import m.*` modules, once each.
 export
@@ -210,7 +212,7 @@ export
 localModStates : String -> List String -> <IO> List (String, Bool)
 localModStates _ [] = []
 localModStates path mods =
-  let roots = entrySearchRoots (dirOf path)
+  let roots = entrySearchRoots (entryDirOf (lintStdlibDir ()) path)
   map (m => (m, hasModuleFile roots m)) mods
 
 localModsIn : List String -> List String -> <IO> List String
@@ -771,7 +773,7 @@ indexForRostersIn sdir shardDir roster projects root keepAll only disable paths 
   if anyActive needsProjectIndex roster only2 disable2
     || anyProjectActive needsProjectIndex projects only2 disable2 then
     buildProjectIndexResultRootsIn sdir shardDir (if root == "" then
-      projectRootsOf paths
+      projectRootsOf sdir paths
     else
       [canonicalOrSelf root])
   else if anyActive needsStdlibIndex roster only2 disable2
@@ -805,12 +807,12 @@ projectActiveWith declares only disable r =
 -- `medaka.toml` above each file, or the file's own directory when none is
 -- above it, so a run never indexes the working directory it happens to start
 -- in.
-projectRootsOf : List String -> <IO> List String
-projectRootsOf paths = nub (map projectRootOfPath paths)
+projectRootsOf : String -> List String -> <IO> List String
+projectRootsOf sdir paths = nub (map (projectRootOfPath sdir) paths)
 
-projectRootOfPath : String -> <IO> String
-projectRootOfPath path =
-  path |> canonicalOrSelf |> dirOf |> findProjectRootOrSelf
+projectRootOfPath : String -> String -> <IO> String
+projectRootOfPath sdir path =
+  canonicalOrSelf (entryDirOf sdir path) |> findProjectRootOrSelf
 
 anyPathWild : List String -> <IO> Bool
 anyPathWild [] = False
@@ -994,6 +996,8 @@ projectFileRows dir stamp root path =
 -- `medaka` still finds its stdlib.  Restated locally rather than imported so the
 -- lint graph — and with it `entries/lint_main.mdk`, the gate oracle — does not
 -- pull in `driver/build_cmd.mdk`.  Same reason `tools/lsp.mdk` keeps its own.
+-- Exported for `lint_cmd`, which finds a linked file's package over it.
+export
 lintStdlibDir : Unit -> <IO> String
 lintStdlibDir () = match getEnv "MEDAKA_ROOT"
   Some v => if v == "" then exeStdlibDir () else "\{v}/stdlib"

@@ -139,6 +139,7 @@ import compiler_cli_test_support.{
   between, boundedInTree, chompNewlines, summarizeSweep, sweepUnits
 }
 import fs.{mkdirAll}
+import io.{runVerb}
 import json.{
   Json(..),
   get,
@@ -147,7 +148,7 @@ import json.{
   parse,
   stringify,
 }
-import list.{nub, reverse, somes, sort}
+import list.{nub, reverse, somes, sort, take}
 import path.{basename}
 import string.{contains, join, lines, startsWith, trim, unlines}
 import test.{
@@ -3158,5 +3159,67 @@ export value = match R 2
               expectEqual
                 (Some (jArray [coordLocation lib 0 7 12]))
                 (resultTo 15 objs),
+            ),
+          ])
+
+-- # An open file that is a link into a nested package
+
+linkedSrc : String
+linkedSrc = "import helper.{who}\n\nmain = println who\n"
+
+-- | `app/lnk.mdk` is a link to `app/sub/x.mdk`; `app` and `sub` are packages
+-- that each have a `helper.mdk`.
+linkedProject : String -> <FileWrite, Exec, IO> Result String Unit
+linkedProject dir = do
+  _ <- layOut "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("helper.mdk", "export\nwho = \"APP\"\n"),
+  ]
+  _ <- layOut "\{dir}/app/sub" [
+    ("medaka.toml", "[package]\nname = \"sub\"\n"),
+    ("helper.mdk", "export\nwho = \"SUB\"\n"),
+    ("x.mdk", linkedSrc),
+  ]
+  match runVerb "ln" ["-s", "sub/x.mdk", "\{dir}/app/lnk.mdk"]
+    Ok (0, _, _) => Ok ()
+    Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
+    Err e => Err e
+
+-- The entry's imports resolve in the package its real file lies in, and an
+-- edit in the open buffer is read at the link's path, not the file on disk.
+test "an open file that links into a nested package is loaded in that package" = withScratchDir
+  (dir => match linkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/lnk.mdk"
+      let (errors, out) = drive [
+        initCaps,
+        didOpenMsg uri linkedSrc,
+        rpc 2 "textDocument/definition" (posParams uri 2 15),
+        didChangeMsg
+          uri
+          "import helper.{who}\n\nmain = println (who ++ undefinedThing)\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let pubs = filter (p => uriOf p == uri) (publishes objs)
+          let defUris = map (strField "uri") (elems (resultTo 2 objs))
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the open file loads clean",
+              expectEqual 0 (length (flatMap diagsOf (take 1 pubs))),
+            ),
+            (
+              "the import resolves in sub",
+              expectEqual ["file://\{dir}/app/sub/helper.mdk"] defUris,
+            ),
+            (
+              "an edit in the open buffer is seen",
+              expectTextContainsAll
+                ["undefinedThing"]
+                (stringify (jArray (flatMap diagsOf (take 1 (reverse pubs))))),
             ),
           ])

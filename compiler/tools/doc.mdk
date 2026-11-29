@@ -1362,8 +1362,8 @@ uniqueDoc (x :: xs) = x :: uniqueDoc (filter (/= x) xs)
 --
 -- runtimeSrc / coreSrc are the prelude sources (runtime.mdk + core.mdk), read
 -- by the caller from MEDAKA_ROOT; src is the target file; filename gives the
--- module-name basename; roots are the import search roots (mirrors `check`'s
--- `entrySearchRoots (dirOf target) ++ [stdlibDir]`, front_gate.mdk) so an
+-- module-name basename; roots are the import search roots (`check`'s
+-- `targetSearchRoots stdlibDir target`, front_gate.mdk) so an
 -- import-bearing target resolves its siblings before inferring schemes.
 export
 runDoc : String -> String -> String -> String -> List String -> <IO> String

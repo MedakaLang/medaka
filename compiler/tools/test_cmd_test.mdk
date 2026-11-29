@@ -1575,3 +1575,38 @@ test "a parse error under --json is the located refusal, with the notice first, 
       expectTrue (contains staleNeedle err),
       parseRefusalRow dir "\{dir}/root",
     ]))
+
+-- A test file that is a link into a nested package imports as the package its
+-- real file lies in: `app/lnk_test.mdk` points at `app/sub/h_test.mdk`, and
+-- `import helper` reads `sub/helper.mdk`, not `app/helper.mdk`.
+test "a test file that links into a nested package imports in that package" = withScratchDir
+  (dir => match stageLinkedTest dir
+    Err e => fail e
+    Ok () => match runVerb (medakaBin ()) [
+      "test",
+      "\{dir}/app/lnk_test.mdk",
+      "--engines",
+      "native",
+    ]
+      Ok (code, out, _) => expectAll [
+        expectEqual 0 code,
+        expectTextContainsAll ["1/1 passed"] out,
+      ]
+      Err e => fail "could not spawn medaka test: \{e}")
+
+stageLinkedTest : String -> <Exec, FileWrite> Result String Unit
+stageLinkedTest dir = do
+  _ <- runVerb "mkdir" ["-p", "\{dir}/app/sub"]
+  _ <- writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"
+  _ <- writeFile "\{dir}/app/sub/medaka.toml" "[package]\nname = \"sub\"\n"
+  _ <- writeFile "\{dir}/app/helper.mdk" "export\nwho : String\nwho = \"APP\"\n"
+  _ <- writeFile
+    "\{dir}/app/sub/helper.mdk"
+    "export\nwho : String\nwho = \"SUB\"\n"
+  _ <- writeFile
+    "\{dir}/app/sub/h_test.mdk"
+    "import helper.{who}\nimport test.{expectEqual}\n\ntest \"t\" = expectEqual \"SUB\" who\n"
+  match runVerb "ln" ["-s", "sub/h_test.mdk", "\{dir}/app/lnk_test.mdk"]
+    Ok (0, _, _) => Ok ()
+    Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
+    Err e => Err e
