@@ -1,5 +1,5 @@
 # META
-source_lines=274
+source_lines=456
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the array-of-tables readers in `stdlib/toml.mdk`.
@@ -99,11 +99,11 @@ test "tableEntry of the last entry is present" =
     (Some "c")
     (tableEntry "gate" 2 (load multi) |> flatMap (getString "name"))
 
-test "a key followed by a no-break space keeps it in the key" =
-  expectEqual (Ok (Toml [("key ", TInt 1)])) (parse "key = 1\n")
+test "a key holding a no-break space is no bare key" =
+  expectErrContains "is not a bare key" (parse "key  = 1\n")
 
-test "a table header with a no-break space inside the brackets keeps it" =
-  expectEqual (Ok (Toml [("a .k", TString "v")])) (parse "[a ]\nk = \"v\"\n")
+test "a table header with a no-break space inside the brackets is refused" =
+  expectErrContains "is not a TOML table name" (parse "[a ]\nk = \"v\"\n")
 
 -- Each header spelling, including brackets inside brackets and empty names.
 test "the one header matcher reads every spelling" = expectEach [
@@ -119,14 +119,17 @@ test "the one header matcher reads every spelling" = expectEach [
     expectEqual (Ok (Toml [("a.0.k", TInt 1)])) (parse "[[ a ]]\nk = 1"),
   ),
   ("[]", expectEqual (Err "expected '=' in: []") (parse "[]\nk = 1")),
-  ("[[]]", expectEqual (Ok (Toml [("[].k", TInt 1)])) (parse "[[]]\nk = 1")),
-  ("[[]]]", expectEqual (Ok (Toml [("].0.k", TInt 1)])) (parse "[[]]]\nk = 1")),
-  ("[a]]", expectEqual (Ok (Toml [("a].k", TInt 1)])) (parse "[a]]\nk = 1")),
-  ("[[a]", expectEqual (Ok (Toml [("[a.k", TInt 1)])) (parse "[[a]\nk = 1")),
+  ("[[]]", expectErrContains "is not a TOML table name" (parse "[[]]\nk = 1")),
+  (
+    "[[]]]",
+    expectErrContains "is not a TOML table name" (parse "[[]]]\nk = 1"),
+  ),
+  ("[a]]", expectErrContains "is not a TOML table name" (parse "[a]]\nk = 1")),
+  ("[[a]", expectErrContains "is not a TOML table name" (parse "[[a]\nk = 1")),
   ("[a] b", expectEqual (Err "expected '=' in: [a] b") (parse "[a] b\nk = 1")),
   (
     "[\"a\"]",
-    expectEqual (Ok (Toml [("\"a\".k", TInt 1)])) (parse "[\"a\"]\nk = 1"),
+    expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse "[\"a\"]\nk = 1"),
   ),
   ("[a.b]", expectEqual (Ok (Toml [("a.b.k", TInt 1)])) (parse "[a.b]\nk = 1")),
   (
@@ -135,6 +138,185 @@ test "the one header matcher reads every spelling" = expectEach [
   ),
   (" [a] ", expectEqual (Ok (Toml [("a.k", TInt 1)])) (parse " [a] \nk = 1")),
   ("[ ]", expectEqual (Ok (Toml [("k", TInt 1)])) (parse "[ ]\nk = 1")),
+]
+
+-- ── Keys and table names ─────────────────────────────────────────────────────
+
+-- A key is read as TOML 1.0 reads it: bare, basic-quoted (escapes decoded) or
+-- literal-quoted.
+test "a key is a bare, a basic-quoted or a literal-quoted key" = expectEach [
+  ("bare", expectEqual (Ok (Toml [("a-B_1", TInt 1)])) (parse "a-B_1 = 1")),
+  (
+    "basic-quoted",
+    expectEqual (Ok (Toml [("stdc++", TInt 1)])) (parse "\"stdc++\" = 1"),
+  ),
+  ("literal-quoted", expectEqual (Ok (Toml [("m", TInt 1)])) (parse "'m' = 1")),
+  (
+    "a quoted bare key",
+    expectEqual (Ok (Toml [("m", TInt 1)])) (parse "\"m\" = 1"),
+  ),
+  (
+    "an escape decodes",
+    expectEqual (Ok (Toml [("a\"b\n", TInt 1)])) (parse "\"a\\\"b\\n\" = 1"),
+  ),
+  (
+    "a literal key has no escapes",
+    expectEqual (Ok (Toml [("a\\n", TInt 1)])) (parse "'a\\n' = 1"),
+  ),
+  (
+    "an `=` inside quotes",
+    expectEqual (Ok (Toml [("a=b", TInt 1)])) (parse "\"a=b\" = 1"),
+  ),
+  (
+    "a `#` inside quotes",
+    expectEqual (Ok (Toml [("a#b", TInt 1)])) (parse "\"a#b\" = 1 # c"),
+  ),
+  (
+    "a `#` inside a literal key",
+    expectEqual (Ok (Toml [("a#b", TInt 1)])) (parse "'a#b' = 1 # c"),
+  ),
+  (
+    "a quote of the other kind inside",
+    expectEqual (Ok (Toml [("a'b", TInt 1)])) (parse "\"a'b\" = 1"),
+  ),
+  (
+    "spaces around the key",
+    expectEqual (Ok (Toml [("m", TInt 1)])) (parse "  \"m\"  =  1"),
+  ),
+  (
+    "under a header",
+    expectEqual
+      (Ok (Toml [("foreign-libraries.stdc++", TString "")]))
+      (parse "[foreign-libraries]\n\"stdc++\" = \"\""),
+  ),
+]
+
+test "a key that is no TOML key is refused and says to quote it" = expectEach [
+  (
+    "a plus sign",
+    expectErrContains "key 'stdc++' is not a bare key" (parse "stdc++ = \"\""),
+  ),
+  (
+    "a space",
+    expectErrContains "key 'a b' is not a bare key" (parse "a b = 1"),
+  ),
+  (
+    "a no-break space",
+    expectErrContains "write it in quotes" (parse "a b = 1"),
+  ),
+  (
+    "a quote in a bare key",
+    expectErrContains "key 'json5'' is not a bare key" (parse "json5' = 1"),
+  ),
+  (
+    "text after a quoted key",
+    expectErrContains "is not a bare key" (parse "\"a\" b = 1"),
+  ),
+  ("no key", expectErrContains "empty key" (parse "= 1")),
+  ("no `=` at all", expectErrContains "expected '=' in: a b" (parse "a b")),
+  (
+    "no `=` after a quoted key",
+    expectErrContains "expected '=' in: \"a\"" (parse "\"a\""),
+  ),
+]
+
+test "a quoted key that is empty or holds a dot is refused" = expectEach [
+  ("empty", expectErrContains "empty key" (parse "\"\" = 1")),
+  ("a dot", expectErrContains "key 'a.b' holds a '.'" (parse "\"a.b\" = 1")),
+  (
+    "a literal dot",
+    expectErrContains "key 'a.b' holds a '.'" (parse "'a.b' = 1"),
+  ),
+  ("a dotted bare key", expectErrContains "dotted key 'a.b'" (parse "a.b = 1")),
+  (
+    "a quoted segment, dotted",
+    expectErrContains "dotted key '\"a\".b'" (parse "\"a\".b = 1"),
+  ),
+  (
+    "a spaced dotted key",
+    expectErrContains "dotted key 'a . b'" (parse "a . b = 1"),
+  ),
+]
+
+test "a quoted key that does not decode is refused" = expectEach [
+  (
+    "unknown escape",
+    expectErrContains "unknown escape '\\q'" (parse "\"a\\qb\" = 1"),
+  ),
+  ("unterminated", expectErrContains "unterminated string" (parse "\"a = 1")),
+  (
+    "unterminated literal",
+    expectErrContains "unterminated string" (parse "'a = 1"),
+  ),
+  (
+    "raw control",
+    expectErrContains
+      "raw control character U+0001"
+      (parse ("\"a" ++ codeStr 1 ++ "\" = 1")),
+  ),
+]
+
+-- The segments of a header are keys; a name is their segments joined by `.`.
+test "a table name is bare or quoted segments joined by a dot" = expectEach [
+  (
+    "quoted",
+    expectEqual
+      (Ok (Toml [("target.profile", TInt 1)]))
+      (parse "[\"target\"]\nprofile = 1"),
+  ),
+  (
+    "literal",
+    expectEqual
+      (Ok (Toml [("target.profile", TInt 1)]))
+      (parse "['target']\nprofile = 1"),
+  ),
+  (
+    "dotted",
+    expectEqual (Ok (Toml [("a.b.k", TInt 1)])) (parse "[a.b]\nk = 1"),
+  ),
+  (
+    "quoted and bare",
+    expectEqual (Ok (Toml [("a.b.k", TInt 1)])) (parse "[ \"a\" . b ]\nk = 1"),
+  ),
+  (
+    "escape",
+    expectEqual (Ok (Toml [("a b.k", TInt 1)])) (parse "[\"a\\u0020b\"]\nk = 1"),
+  ),
+  (
+    "an array of tables",
+    expectEqual (Ok (Toml [("a.b.0.k", TInt 1)])) (parse "[[\"a\".b]]\nk = 1"),
+  ),
+  (
+    "a `#` inside quotes",
+    expectEqual (Ok (Toml [("a#b.k", TInt 1)])) (parse "[\"a#b\"] # c\nk = 1"),
+  ),
+  (
+    "a `]` inside quotes",
+    expectEqual (Ok (Toml [("a]b.k", TInt 1)])) (parse "[\"a]b\"]\nk = 1"),
+  ),
+]
+
+test "a table name that is no TOML name is refused" = expectEach [
+  (
+    "a space in a bare segment",
+    expectErrContains "table name 'a b'" (parse "[a b]"),
+  ),
+  ("an empty segment", expectErrContains "table name 'a..b'" (parse "[a..b]")),
+  ("a leading dot", expectErrContains "table name '.a'" (parse "[.a]")),
+  ("a trailing dot", expectErrContains "table name 'a.'" (parse "[a.]")),
+  (
+    "an empty quoted segment",
+    expectErrContains "table name '\"\"'" (parse "[\"\"]"),
+  ),
+  (
+    "a quoted segment holding a dot",
+    expectErrContains "table name '\"a.b\"'" (parse "[\"a.b\"]"),
+  ),
+  ("a plus sign", expectErrContains "is not a TOML table name" (parse "[a+b]")),
+  (
+    "an unterminated quote",
+    expectErrContains "unterminated string" (parse "[\"a]"),
+  ),
 ]
 
 -- ── Basic-string escapes ─────────────────────────────────────────────────────
@@ -300,9 +482,15 @@ prop "parse reads back what display writes for an array of strings" (ns : List I
 (DTest false "tableEntry of a negative index is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "load") (EVar "multi")))))
 (DTest false "tableEntry one past the last entry is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 3))) (EApp (EVar "load") (EVar "multi")))))
 (DTest false "tableEntry of the last entry is present" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "c")))) (EBinOp "|>" (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 2))) (EApp (EVar "load") (EVar "multi"))) (EApp (EVar "flatMap") (EApp (EVar "getString") (ELit (LString "name")))))))
-(DTest false "a key followed by a no-break space keeps it in the key" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "key ")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "key = 1\n")))))
-(DTest false "a table header with a no-break space inside the brackets keeps it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a .k")) (EApp (EVar "TString") (ELit (LString "v")))))))) (EApp (EVar "parse") (ELit (LString "[a ]\nk = \"v\"\n")))))
-(DTest false "the one header matcher reads every spelling" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "[a]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a]\nk = 1"))))) (ETuple (ELit (LString "[ a ]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ a ]\nk = 1"))))) (ETuple (ELit (LString "[a] # c")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a] # c\nk = 1"))))) (ETuple (ELit (LString "[[a]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]]\nk = 1"))))) (ETuple (ELit (LString "[[ a ]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[ a ]]\nk = 1"))))) (ETuple (ELit (LString "[]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected '=' in: []")))) (EApp (EVar "parse") (ELit (LString "[]\nk = 1"))))) (ETuple (ELit (LString "[[]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "[].k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[]]\nk = 1"))))) (ETuple (ELit (LString "[[]]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "].0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[]]]\nk = 1"))))) (ETuple (ELit (LString "[a]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a].k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a]]\nk = 1"))))) (ETuple (ELit (LString "[[a]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "[a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]\nk = 1"))))) (ETuple (ELit (LString "[a] b")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected '=' in: [a] b")))) (EApp (EVar "parse") (ELit (LString "[a] b\nk = 1"))))) (ETuple (ELit (LString "[\"a\"]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "\"a\".k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a\"]\nk = 1"))))) (ETuple (ELit (LString "[a.b]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nk = 1"))))) (ETuple (ELit (LString "[[a]] # c")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]] # c\nk = 1"))))) (ETuple (ELit (LString " [a] ")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString " [a] \nk = 1"))))) (ETuple (ELit (LString "[ ]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ ]\nk = 1"))))))))
+(DTest false "a key holding a no-break space is no bare key" (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a bare key"))) (EApp (EVar "parse") (ELit (LString "key  = 1\n")))))
+(DTest false "a table header with a no-break space inside the brackets is refused" (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[a ]\nk = \"v\"\n")))))
+(DTest false "the one header matcher reads every spelling" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "[a]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a]\nk = 1"))))) (ETuple (ELit (LString "[ a ]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ a ]\nk = 1"))))) (ETuple (ELit (LString "[a] # c")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a] # c\nk = 1"))))) (ETuple (ELit (LString "[[a]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]]\nk = 1"))))) (ETuple (ELit (LString "[[ a ]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[ a ]]\nk = 1"))))) (ETuple (ELit (LString "[]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected '=' in: []")))) (EApp (EVar "parse") (ELit (LString "[]\nk = 1"))))) (ETuple (ELit (LString "[[]]")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[[]]\nk = 1"))))) (ETuple (ELit (LString "[[]]]")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[[]]]\nk = 1"))))) (ETuple (ELit (LString "[a]]")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[a]]\nk = 1"))))) (ETuple (ELit (LString "[[a]")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[[a]\nk = 1"))))) (ETuple (ELit (LString "[a] b")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected '=' in: [a] b")))) (EApp (EVar "parse") (ELit (LString "[a] b\nk = 1"))))) (ETuple (ELit (LString "[\"a\"]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a\"]\nk = 1"))))) (ETuple (ELit (LString "[a.b]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nk = 1"))))) (ETuple (ELit (LString "[[a]] # c")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]] # c\nk = 1"))))) (ETuple (ELit (LString " [a] ")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString " [a] \nk = 1"))))) (ETuple (ELit (LString "[ ]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ ]\nk = 1"))))))))
+(DTest false "a key is a bare, a basic-quoted or a literal-quoted key" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "bare")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a-B_1")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a-B_1 = 1"))))) (ETuple (ELit (LString "basic-quoted")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "stdc++")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"stdc++\" = 1"))))) (ETuple (ELit (LString "literal-quoted")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "'m' = 1"))))) (ETuple (ELit (LString "a quoted bare key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"m\" = 1"))))) (ETuple (ELit (LString "an escape decodes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a\"b\n")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"a\\\"b\\n\" = 1"))))) (ETuple (ELit (LString "a literal key has no escapes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a\\n")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "'a\\n' = 1"))))) (ETuple (ELit (LString "an `=` inside quotes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a=b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"a=b\" = 1"))))) (ETuple (ELit (LString "a `#` inside quotes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a#b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"a#b\" = 1 # c"))))) (ETuple (ELit (LString "a `#` inside a literal key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a#b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "'a#b' = 1 # c"))))) (ETuple (ELit (LString "a quote of the other kind inside")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a'b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"a'b\" = 1"))))) (ETuple (ELit (LString "spaces around the key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "  \"m\"  =  1"))))) (ETuple (ELit (LString "under a header")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "foreign-libraries.stdc++")) (EApp (EVar "TString") (ELit (LString "")))))))) (EApp (EVar "parse") (ELit (LString "[foreign-libraries]\n\"stdc++\" = \"\""))))))))
+(DTest false "a key that is no TOML key is refused and says to quote it" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a plus sign")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'stdc++' is not a bare key"))) (EApp (EVar "parse") (ELit (LString "stdc++ = \"\""))))) (ETuple (ELit (LString "a space")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a b' is not a bare key"))) (EApp (EVar "parse") (ELit (LString "a b = 1"))))) (ETuple (ELit (LString "a no-break space")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "write it in quotes"))) (EApp (EVar "parse") (ELit (LString "a b = 1"))))) (ETuple (ELit (LString "a quote in a bare key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'json5'' is not a bare key"))) (EApp (EVar "parse") (ELit (LString "json5' = 1"))))) (ETuple (ELit (LString "text after a quoted key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a bare key"))) (EApp (EVar "parse") (ELit (LString "\"a\" b = 1"))))) (ETuple (ELit (LString "no key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "empty key"))) (EApp (EVar "parse") (ELit (LString "= 1"))))) (ETuple (ELit (LString "no `=` at all")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "expected '=' in: a b"))) (EApp (EVar "parse") (ELit (LString "a b"))))) (ETuple (ELit (LString "no `=` after a quoted key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "expected '=' in: \"a\""))) (EApp (EVar "parse") (ELit (LString "\"a\""))))))))
+(DTest false "a quoted key that is empty or holds a dot is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "empty key"))) (EApp (EVar "parse") (ELit (LString "\"\" = 1"))))) (ETuple (ELit (LString "a dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a.b' holds a '.'"))) (EApp (EVar "parse") (ELit (LString "\"a.b\" = 1"))))) (ETuple (ELit (LString "a literal dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a.b' holds a '.'"))) (EApp (EVar "parse") (ELit (LString "'a.b' = 1"))))) (ETuple (ELit (LString "a dotted bare key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "dotted key 'a.b'"))) (EApp (EVar "parse") (ELit (LString "a.b = 1"))))) (ETuple (ELit (LString "a quoted segment, dotted")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "dotted key '\"a\".b'"))) (EApp (EVar "parse") (ELit (LString "\"a\".b = 1"))))) (ETuple (ELit (LString "a spaced dotted key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "dotted key 'a . b'"))) (EApp (EVar "parse") (ELit (LString "a . b = 1"))))))))
+(DTest false "a quoted key that does not decode is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "unknown escape")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unknown escape '\\q'"))) (EApp (EVar "parse") (ELit (LString "\"a\\qb\" = 1"))))) (ETuple (ELit (LString "unterminated")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "\"a = 1"))))) (ETuple (ELit (LString "unterminated literal")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "'a = 1"))))) (ETuple (ELit (LString "raw control")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "raw control character U+0001"))) (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (ELit (LString "\"a")) (EApp (EVar "codeStr") (ELit (LInt 1)))) (ELit (LString "\" = 1")))))))))
+(DTest false "a table name is bare or quoted segments joined by a dot" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "quoted")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "target.profile")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"target\"]\nprofile = 1"))))) (ETuple (ELit (LString "literal")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "target.profile")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "['target']\nprofile = 1"))))) (ETuple (ELit (LString "dotted")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nk = 1"))))) (ETuple (ELit (LString "quoted and bare")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ \"a\" . b ]\nk = 1"))))) (ETuple (ELit (LString "escape")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a\\u0020b\"]\nk = 1"))))) (ETuple (ELit (LString "an array of tables")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[\"a\".b]]\nk = 1"))))) (ETuple (ELit (LString "a `#` inside quotes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a#b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a#b\"] # c\nk = 1"))))) (ETuple (ELit (LString "a `]` inside quotes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a]b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a]b\"]\nk = 1"))))))))
+(DTest false "a table name that is no TOML name is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a space in a bare segment")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name 'a b'"))) (EApp (EVar "parse") (ELit (LString "[a b]"))))) (ETuple (ELit (LString "an empty segment")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name 'a..b'"))) (EApp (EVar "parse") (ELit (LString "[a..b]"))))) (ETuple (ELit (LString "a leading dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name '.a'"))) (EApp (EVar "parse") (ELit (LString "[.a]"))))) (ETuple (ELit (LString "a trailing dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name 'a.'"))) (EApp (EVar "parse") (ELit (LString "[a.]"))))) (ETuple (ELit (LString "an empty quoted segment")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name '\"\"'"))) (EApp (EVar "parse") (ELit (LString "[\"\"]"))))) (ETuple (ELit (LString "a quoted segment holding a dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name '\"a.b\"'"))) (EApp (EVar "parse") (ELit (LString "[\"a.b\"]"))))) (ETuple (ELit (LString "a plus sign")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[a+b]"))))) (ETuple (ELit (LString "an unterminated quote")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "[\"a]"))))))))
 (DTypeSig false "codeStr" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "codeStr" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "charToStr") (EVar "c"))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "str" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Toml"))))
@@ -340,9 +528,15 @@ prop "parse reads back what display writes for an array of strings" (ns : List I
 (DTest false "tableEntry of a negative index is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "load") (EVar "multi")))))
 (DTest false "tableEntry one past the last entry is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 3))) (EApp (EVar "load") (EVar "multi")))))
 (DTest false "tableEntry of the last entry is present" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "c")))) (EBinOp "|>" (EApp (EApp (EApp (EVar "tableEntry") (ELit (LString "gate"))) (ELit (LInt 2))) (EApp (EVar "load") (EVar "multi"))) (EApp (EDictApp "flatMap") (EApp (EVar "getString") (ELit (LString "name")))))))
-(DTest false "a key followed by a no-break space keeps it in the key" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "key ")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "key = 1\n")))))
-(DTest false "a table header with a no-break space inside the brackets keeps it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a .k")) (EApp (EVar "TString") (ELit (LString "v")))))))) (EApp (EVar "parse") (ELit (LString "[a ]\nk = \"v\"\n")))))
-(DTest false "the one header matcher reads every spelling" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "[a]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a]\nk = 1"))))) (ETuple (ELit (LString "[ a ]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ a ]\nk = 1"))))) (ETuple (ELit (LString "[a] # c")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a] # c\nk = 1"))))) (ETuple (ELit (LString "[[a]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]]\nk = 1"))))) (ETuple (ELit (LString "[[ a ]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[ a ]]\nk = 1"))))) (ETuple (ELit (LString "[]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected '=' in: []")))) (EApp (EVar "parse") (ELit (LString "[]\nk = 1"))))) (ETuple (ELit (LString "[[]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "[].k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[]]\nk = 1"))))) (ETuple (ELit (LString "[[]]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "].0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[]]]\nk = 1"))))) (ETuple (ELit (LString "[a]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a].k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a]]\nk = 1"))))) (ETuple (ELit (LString "[[a]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "[a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]\nk = 1"))))) (ETuple (ELit (LString "[a] b")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected '=' in: [a] b")))) (EApp (EVar "parse") (ELit (LString "[a] b\nk = 1"))))) (ETuple (ELit (LString "[\"a\"]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "\"a\".k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a\"]\nk = 1"))))) (ETuple (ELit (LString "[a.b]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nk = 1"))))) (ETuple (ELit (LString "[[a]] # c")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]] # c\nk = 1"))))) (ETuple (ELit (LString " [a] ")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString " [a] \nk = 1"))))) (ETuple (ELit (LString "[ ]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ ]\nk = 1"))))))))
+(DTest false "a key holding a no-break space is no bare key" (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a bare key"))) (EApp (EVar "parse") (ELit (LString "key  = 1\n")))))
+(DTest false "a table header with a no-break space inside the brackets is refused" (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[a ]\nk = \"v\"\n")))))
+(DTest false "the one header matcher reads every spelling" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "[a]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a]\nk = 1"))))) (ETuple (ELit (LString "[ a ]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ a ]\nk = 1"))))) (ETuple (ELit (LString "[a] # c")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a] # c\nk = 1"))))) (ETuple (ELit (LString "[[a]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]]\nk = 1"))))) (ETuple (ELit (LString "[[ a ]]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[ a ]]\nk = 1"))))) (ETuple (ELit (LString "[]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected '=' in: []")))) (EApp (EVar "parse") (ELit (LString "[]\nk = 1"))))) (ETuple (ELit (LString "[[]]")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[[]]\nk = 1"))))) (ETuple (ELit (LString "[[]]]")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[[]]]\nk = 1"))))) (ETuple (ELit (LString "[a]]")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[a]]\nk = 1"))))) (ETuple (ELit (LString "[[a]")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[[a]\nk = 1"))))) (ETuple (ELit (LString "[a] b")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected '=' in: [a] b")))) (EApp (EVar "parse") (ELit (LString "[a] b\nk = 1"))))) (ETuple (ELit (LString "[\"a\"]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a\"]\nk = 1"))))) (ETuple (ELit (LString "[a.b]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nk = 1"))))) (ETuple (ELit (LString "[[a]] # c")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[a]] # c\nk = 1"))))) (ETuple (ELit (LString " [a] ")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString " [a] \nk = 1"))))) (ETuple (ELit (LString "[ ]")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ ]\nk = 1"))))))))
+(DTest false "a key is a bare, a basic-quoted or a literal-quoted key" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "bare")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a-B_1")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "a-B_1 = 1"))))) (ETuple (ELit (LString "basic-quoted")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "stdc++")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"stdc++\" = 1"))))) (ETuple (ELit (LString "literal-quoted")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "'m' = 1"))))) (ETuple (ELit (LString "a quoted bare key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"m\" = 1"))))) (ETuple (ELit (LString "an escape decodes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a\"b\n")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"a\\\"b\\n\" = 1"))))) (ETuple (ELit (LString "a literal key has no escapes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a\\n")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "'a\\n' = 1"))))) (ETuple (ELit (LString "an `=` inside quotes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a=b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"a=b\" = 1"))))) (ETuple (ELit (LString "a `#` inside quotes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a#b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"a#b\" = 1 # c"))))) (ETuple (ELit (LString "a `#` inside a literal key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a#b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "'a#b' = 1 # c"))))) (ETuple (ELit (LString "a quote of the other kind inside")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a'b")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "\"a'b\" = 1"))))) (ETuple (ELit (LString "spaces around the key")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "  \"m\"  =  1"))))) (ETuple (ELit (LString "under a header")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "foreign-libraries.stdc++")) (EApp (EVar "TString") (ELit (LString "")))))))) (EApp (EVar "parse") (ELit (LString "[foreign-libraries]\n\"stdc++\" = \"\""))))))))
+(DTest false "a key that is no TOML key is refused and says to quote it" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a plus sign")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'stdc++' is not a bare key"))) (EApp (EVar "parse") (ELit (LString "stdc++ = \"\""))))) (ETuple (ELit (LString "a space")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a b' is not a bare key"))) (EApp (EVar "parse") (ELit (LString "a b = 1"))))) (ETuple (ELit (LString "a no-break space")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "write it in quotes"))) (EApp (EVar "parse") (ELit (LString "a b = 1"))))) (ETuple (ELit (LString "a quote in a bare key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'json5'' is not a bare key"))) (EApp (EVar "parse") (ELit (LString "json5' = 1"))))) (ETuple (ELit (LString "text after a quoted key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a bare key"))) (EApp (EVar "parse") (ELit (LString "\"a\" b = 1"))))) (ETuple (ELit (LString "no key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "empty key"))) (EApp (EVar "parse") (ELit (LString "= 1"))))) (ETuple (ELit (LString "no `=` at all")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "expected '=' in: a b"))) (EApp (EVar "parse") (ELit (LString "a b"))))) (ETuple (ELit (LString "no `=` after a quoted key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "expected '=' in: \"a\""))) (EApp (EVar "parse") (ELit (LString "\"a\""))))))))
+(DTest false "a quoted key that is empty or holds a dot is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "empty key"))) (EApp (EVar "parse") (ELit (LString "\"\" = 1"))))) (ETuple (ELit (LString "a dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a.b' holds a '.'"))) (EApp (EVar "parse") (ELit (LString "\"a.b\" = 1"))))) (ETuple (ELit (LString "a literal dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "key 'a.b' holds a '.'"))) (EApp (EVar "parse") (ELit (LString "'a.b' = 1"))))) (ETuple (ELit (LString "a dotted bare key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "dotted key 'a.b'"))) (EApp (EVar "parse") (ELit (LString "a.b = 1"))))) (ETuple (ELit (LString "a quoted segment, dotted")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "dotted key '\"a\".b'"))) (EApp (EVar "parse") (ELit (LString "\"a\".b = 1"))))) (ETuple (ELit (LString "a spaced dotted key")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "dotted key 'a . b'"))) (EApp (EVar "parse") (ELit (LString "a . b = 1"))))))))
+(DTest false "a quoted key that does not decode is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "unknown escape")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unknown escape '\\q'"))) (EApp (EVar "parse") (ELit (LString "\"a\\qb\" = 1"))))) (ETuple (ELit (LString "unterminated")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "\"a = 1"))))) (ETuple (ELit (LString "unterminated literal")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "'a = 1"))))) (ETuple (ELit (LString "raw control")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "raw control character U+0001"))) (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (ELit (LString "\"a")) (EApp (EVar "codeStr") (ELit (LInt 1)))) (ELit (LString "\" = 1")))))))))
+(DTest false "a table name is bare or quoted segments joined by a dot" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "quoted")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "target.profile")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"target\"]\nprofile = 1"))))) (ETuple (ELit (LString "literal")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "target.profile")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "['target']\nprofile = 1"))))) (ETuple (ELit (LString "dotted")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[a.b]\nk = 1"))))) (ETuple (ELit (LString "quoted and bare")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[ \"a\" . b ]\nk = 1"))))) (ETuple (ELit (LString "escape")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a\\u0020b\"]\nk = 1"))))) (ETuple (ELit (LString "an array of tables")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a.b.0.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[[\"a\".b]]\nk = 1"))))) (ETuple (ELit (LString "a `#` inside quotes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a#b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a#b\"] # c\nk = 1"))))) (ETuple (ELit (LString "a `]` inside quotes")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Toml") (EListLit (ETuple (ELit (LString "a]b.k")) (EApp (EVar "TInt") (ELit (LInt 1)))))))) (EApp (EVar "parse") (ELit (LString "[\"a]b\"]\nk = 1"))))))))
+(DTest false "a table name that is no TOML name is refused" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "a space in a bare segment")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name 'a b'"))) (EApp (EVar "parse") (ELit (LString "[a b]"))))) (ETuple (ELit (LString "an empty segment")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name 'a..b'"))) (EApp (EVar "parse") (ELit (LString "[a..b]"))))) (ETuple (ELit (LString "a leading dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name '.a'"))) (EApp (EVar "parse") (ELit (LString "[.a]"))))) (ETuple (ELit (LString "a trailing dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name 'a.'"))) (EApp (EVar "parse") (ELit (LString "[a.]"))))) (ETuple (ELit (LString "an empty quoted segment")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name '\"\"'"))) (EApp (EVar "parse") (ELit (LString "[\"\"]"))))) (ETuple (ELit (LString "a quoted segment holding a dot")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "table name '\"a.b\"'"))) (EApp (EVar "parse") (ELit (LString "[\"a.b\"]"))))) (ETuple (ELit (LString "a plus sign")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "is not a TOML table name"))) (EApp (EVar "parse") (ELit (LString "[a+b]"))))) (ETuple (ELit (LString "an unterminated quote")) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "[\"a]"))))))))
 (DTypeSig false "codeStr" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "codeStr" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "charToStr") (EVar "c"))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "str" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Toml"))))

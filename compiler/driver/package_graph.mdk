@@ -56,6 +56,7 @@ import support.manifest.{
   ManifestLine(..),
   Opener,
   controlIn,
+  lineKey,
   readManifestAt,
   readManifestText,
   withoutBom,
@@ -276,7 +277,12 @@ scanDeps cache dir ls = go "" ls
     go _ [] = []
     go section (l :: rest) = match l
       HeaderLine n opened isArray text =>
-        let said = match depsHeaderFault isArray (headerName isArray opened)
+        let headerFault =
+          depsHeaderFault
+            isArray
+            (isQuoted (codeOf text))
+            (headerName isArray opened)
+        let said = match headerFault
           Some (name, fault) => [depLine n name (codeOf text) (BadSource fault)]
           None => []
         said ++ go opened rest
@@ -286,9 +292,9 @@ scanDeps cache dir ls = go "" ls
             [
               depLine
                 n
-                (bareKey key)
+                key
                 (writtenOf value text)
-                (sourceOf key value),
+                (sourceOf (leadingQuote text) key value),
             ]
           else if s == "" then
             topLevel n key text
@@ -298,19 +304,22 @@ scanDeps cache dir ls = go "" ls
       RefusedLine n text why opens =>
         let code = codeOf text
         let said =
-          if isDependenciesSection section && not (Str.contains "=" code) then
+          if isDependenciesSection section
+            && not (Str.contains "=" code)
+            && isNone (lineKey text) then
             [depLine n code code (BadSource NoEquals)]
           else if isDependenciesSection section then
-            let k = keyBeforeEq code
+            let (name, fault) = refusedName text code
             [
               depLine
                 n
-                (bareKey k)
+                name
                 (refusedValue (Str.trimAscii text))
-                (BadSource (optionOr (NotAString opens) (keyFault k))),
+                (BadSource (refusedFault opens fault)),
             ]
-          else if section == "" && isSome (depsKeyName (keyBeforeEq code)) then
-            topLevel n (keyBeforeEq code) text
+          else if section == ""
+            && isSome (depsKeyName (lineKeyOf text code)) then
+            topLevel n (lineKeyOf text code) text
           else
             [
               SaysUnread Unread {
@@ -343,12 +352,13 @@ headerName True opened = match Str.lastIndexOf "." opened
 -- A header that names the dependencies and does not open `[dependencies]`,
 -- whatever its quotes and spaces, with the dependency name it names: TOML's
 -- table of one dependency, `[dependencies.<name>]`, or another spelling of the
--- dependencies, `[[dependencies]]` or `["dependencies"]`, naming
--- `dependencies`.
-depsHeaderFault : Bool -> String -> Option (String, FormFault)
-depsHeaderFault isArray name
+-- dependencies, `[[dependencies]]` or `["dependencies"]` ([quoted]: the header
+-- is written with quotes), naming `dependencies`.
+depsHeaderFault : Bool -> Bool -> String -> Option (String, FormFault)
+depsHeaderFault isArray quoted name
   | isArray = map (n => (n, OtherSpelling)) (depsKeyName name)
-  | isDependenciesSection name = None
+  | isDependenciesSection name =
+    if quoted then Some ("dependencies", OtherSpelling) else None
   | otherwise = do
     rest <- Str.stripPrefix "dependencies" (squeezed name)
     if rest == "" then
@@ -694,6 +704,38 @@ squeezed s =
     |> filter (c => c /= '"' && c /= '\'' && c /= ' ' && c /= '\t')
     |> Str.fromChars
 
+-- Whether [code] holds a quote character: a header or key written quoted.
+isQuoted : String -> Bool
+isQuoted code = Str.contains "\"" code || Str.contains "'" code
+
+-- The quote character a line starts with, when it opens with a quoted key.
+leadingQuote : String -> Option String
+leadingQuote text =
+  let first = stringSlice 0 1 (Str.trimAscii text)
+  if first == "\"" || first == "'" then Some first else None
+
+-- The name of a refused `[dependencies]` line and why it is no dependency name,
+-- if it is not.  The key is the one the reader reads from the line; for a line
+-- whose key it cannot read, the text before the first `=`, without the quotes
+-- that wrap it.
+refusedName : String -> String -> (String, Option FormFault)
+refusedName text code = match lineKey text
+  Some k => (k, keyFault (leadingQuote text) k)
+  None =>
+    let raw = keyBeforeEq code
+    (bareKey raw, keyFault (quoteOf raw) (bareKey raw))
+
+-- The fault of a refused `[dependencies]` line: an opener is worded as one,
+-- whatever its key, since its value runs onto the lines after it; any other
+-- line by its key's fault when it has one, else by its value.
+refusedFault : Option Opener -> Option FormFault -> FormFault
+refusedFault (Some opens) _ = NotAString (Some opens)
+refusedFault None fault = optionOr (NotAString None) fault
+
+-- The key of a refused line: the reader's, else the text before its first `=`.
+lineKeyOf : String -> String -> String
+lineKeyOf text code = optionOrElse (_ => keyBeforeEq code) (lineKey text)
+
 -- A key without the quotes of a TOML quoted key: the name a quoted key means.
 bareKey : String -> String
 bareKey k = match quoteOf k
@@ -712,12 +754,13 @@ quoteOf k =
   else
     None
 
--- What the dependency line of [key] holding [value] names.  A value holding a
--- control character names nothing: the system reads a path up to its first
--- NUL, and a newline would print as a line of its own.  That fault comes
--- before the key's, since the key's wording (`QuotedName`) prints the value.
-sourceOf : String -> TomlValue -> DepSource
-sourceOf key value = match (value, keyFault key)
+-- What the dependency line of [key] holding [value] names, [quote] the quote
+-- character the line wrote its key in, if any.  A value holding a control
+-- character names nothing: the system reads a path up to its first NUL, and
+-- a newline would print as a line of its own.  That fault comes before the
+-- key's, since the key's wording (`QuotedName`) prints the value.
+sourceOf : Option String -> String -> TomlValue -> DepSource
+sourceOf quote key value = match (value, keyFault quote key)
   (TString s, fault) => match (controlIn s, fault, Str.stripPrefix "git+" s)
     (Some code, _, _) => BadSource (ControlChar code)
     (None, Some f, _) => BadSource f
@@ -727,13 +770,14 @@ sourceOf key value = match (value, keyFault key)
   (_, None) => BadSource (NotAString None)
 
 -- Why [key], as the reader returns it, is no dependency name, if it is not:
--- it is quoted, has a dot, or is otherwise not a name (`isName`).
-keyFault : String -> Option FormFault
-keyFault key
-  | isSome (quoteOf key) = Some (QuotedName key)
+-- it has a dot, is otherwise not a name (`isName`), or is a name written in
+-- [quote].  A dependency name has one spelling, the bare one; a quoted key
+-- that is no name is faulted for that, as an unquoted one is.
+keyFault : Option String -> String -> Option FormFault
+keyFault quote key
   | Str.contains "." key = Some DottedName
   | not (isName key) = Some NotAName
-  | otherwise = None
+  | otherwise = map (q => QuotedName "\{q}\{key}\{q}") quote
 
 -- Whether [key] can be a dependency name: a TOML bare key that is the first
 -- segment of an import, so a letter or `_` and then letters, digits and `_`,

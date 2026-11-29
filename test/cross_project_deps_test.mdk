@@ -2540,6 +2540,80 @@ test "reader: a key with a prime is refused as a dependency name at its line" =
     4
     "dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
 
+-- The manifest line [line] of the probe [probe], as `check` prefixes a fault.
+readerAt : String -> Int -> <IO> String
+readerAt probe line =
+  "\{readerDir ()}/\{probe}/app/medaka.toml:\{intToString line}:"
+
+-- `medaka check` of [probe] exits 1 and its output holds each of [needles] and
+-- none of [absent].
+readerSays : String -> List String -> List String -> <Exec, IO> Expectation
+readerSays probe needles absent =
+  let entry = readerEntry probe
+  exitsOne
+    []
+    "check \{entry}"
+    ["check", entry]
+    (out => expectAll [
+      labelFail "says" (expectTextContainsAll needles out),
+      expectAll
+        (map (a => labelFail a (expectEqual False (contains a out))) absent),
+    ])
+
+test "reader: a quoted header is the table it spells" =
+  rejectedAt (readerEntry "quoted-target") ["unknown target `nope`"]
+
+test "reader: a key outside TOML's grammar is refused at its line, saying to quote it" =
+  readerRefused
+    "key-plus"
+    5
+    "the line `stdc++ = \"\"` is not read (key 'stdc++' is not a bare key (letters, digits, `_` and `-`): write it in quotes). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+
+test "reader: a quoted allow-internal key is the key" =
+  acceptedAt (readerEntry "quoted-allow") "1"
+
+test "reader: a quoted dependency key holding an equals sign is one key" =
+  let said5 =
+    "\{readerAt "eq-key" 5} dependency name `a=b` is not one import segment"
+  let said6 =
+    "\{readerAt "eq-key" 6} the value of dependency `zz` is not a double-quoted string"
+  expectAll [
+    rejectedAt (readerEntry "eq-key") [said5, said6],
+    readerSays "eq-key" [] ["`\"a`"],
+  ]
+
+test "reader: a text before an equals sign that is no key opens nothing" =
+  let said3 =
+    "\{readerAt "hash-key" 3} the line `k # = \"\"\"` is not read (expected '=' in: k)"
+  let said4 = "\{readerAt "hash-key" 4} the line `zz = vendor` is not read"
+  expectAll [
+    rejectedAt (readerEntry "hash-key") [said3, said4],
+    readerSays "hash-key" [] [
+      "The lines after it are not read", "opens a multi-line"
+    ],
+  ]
+
+test "reader: a run of four quotes closes a string in an array on its line" =
+  let said3 =
+    "\{readerAt "four-quotes" 3} the line `k = [\"\"\"x\"\"\"\"]` is not read"
+  let said4 = "\{readerAt "four-quotes" 4} the line `zz = vendor` is not read"
+  expectAll [
+    rejectedAt (readerEntry "four-quotes") [said3, said4],
+    readerSays "four-quotes" [] [
+      "The lines after it are not read", "opens a multi-line"
+    ],
+  ]
+
+test "reader: a quoted dependency key that opens a multi-line string is worded as an opener" =
+  let said =
+    "\{readerAt "quoted-opener" 5} the value of dependency `json5` is not a double-quoted string: `'''`."
+  expectAll [
+    rejectedAt (readerEntry "quoted-opener") [
+      said, "The lines after it are not read."
+    ],
+    readerSays "quoted-opener" [] [readerAt "quoted-opener" 6, "is quoted"],
+  ]
+
 test "reader: text after a quoted dependency value is a fault of its value" =
   readerRefused "tail-junk" 4 (json5NotAString "\"../json5\" then more")
 
