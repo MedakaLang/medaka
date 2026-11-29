@@ -13,13 +13,15 @@ import tools.native_props.{
   plannedRunnable, propProbePrefixes, propSection, requestIndex, NativePropPlan
 }
 import tools.prop_plan.{PlanModule(..), buildPlanEnvModules, planErrorText}
+import tools.probe_backend.{ProbeBackend(..)}
 import tools.probe_transcript.{
   freshProbeNonce, probeNameNonce, Chunk(..), Section(..)
 }
 import tools.prop_runner.{
   PropRequest(..), propResultName, propResultSeed, propResultCases,
-  propResultDetail, propResultPassed, propResultStatus, propResultFailureKind,
-  PropResult, PropStatus(..), PropFailureKind(..), filterProps
+  propResultDetail, propResultEngine, propResultPassed, propResultStatus,
+  propResultFailureKind, PropResult, PropStatus(..), PropFailureKind(..),
+  filterProps
 }
 
 test "probe namespaces avoid occupied bindings and aliases without rewriting source" = expectAll
@@ -68,7 +70,8 @@ rows : String -> <Exec, IO> List (String, Int, Int, Bool, String)
 rows target =
   map
     rowOf
-    (runNativePlannedPropRequests target source (nativeModules source) [
+    (runNativePlannedPropRequests NativeProbe target source (nativeModules
+      source) [
       PropRequest "first" 1 3,
       PropRequest "second" 2 7,
       PropRequest "observer" 99 1,
@@ -95,7 +98,8 @@ test "native requests isolate per-law seeds and budgets in one probe" = withTarg
 
 nonPositiveBudget : String -> <Exec, IO> Expectation
 nonPositiveBudget target =
-  match (runNativePlannedPropRequests target source (nativeModules source) [
+  match (runNativePlannedPropRequests NativeProbe target source (nativeModules
+    source) [
     PropRequest "first" 5 0,
   ])
     [r] =>
@@ -179,6 +183,23 @@ test "completed malformed transcript fields are protocol errors before truncatio
       (map replayMetadata (protocolRows ++ [malformedDetail, incomplete])),
   ]
 
+test "a row names the backend that built the probe" =
+  let request = PropRequest "shape" 1 1
+  let badSeed = [Chunk "0.seed" ["unterminated"] True]
+  let rowOn = backend => classifyOn backend goodTranscript "unused" request 0
+  let badOn = backend => classifyOn backend badSeed "unused" request 0
+  expectAll [
+    expectEqual
+      ["native", "wasm"]
+      (map (b => propResultEngine (rowOn b)) [NativeProbe, WasmProbe]),
+    expectEqual
+      "native property runner: malformed replay seed in native transcript"
+      (propResultDetail (badOn NativeProbe)),
+    expectEqual
+      "wasm property runner: malformed replay seed in wasm transcript"
+      (propResultDetail (badOn WasmProbe)),
+  ]
+
 test "native transcripts distinguish successful laws and false laws at wide seeds" =
   let seed = 1152921504606846975
   let request = PropRequest "wide law" seed 31
@@ -212,9 +233,12 @@ test "native compiler failures retain their build classification and replay meta
     match writeFile target text
       Err message => fail message
       Ok _ =>
-        match (runNativePlannedPropRequests target text (nativeModules text) [
-          PropRequest "unresolved body" (-91) 23,
-        ])
+        match (runNativePlannedPropRequests
+          NativeProbe
+          target
+          text
+          (nativeModules text)
+          [PropRequest "unresolved body" (-91) 23])
           [row] => expectAll [
             expectEqual "build" (failureCategory row),
             expectEqual ("unresolved body", -91, 23) (replayMetadata row),
@@ -227,9 +251,12 @@ test "native runtime failures retain the requested replay seed and budget" = wit
     match writeFile target text
       Err message => fail message
       Ok _ =>
-        match (runNativePlannedPropRequests target text (nativeModules text) [
-          PropRequest "trapped" (0 - 20261005) 7,
-        ])
+        match (runNativePlannedPropRequests
+          NativeProbe
+          target
+          text
+          (nativeModules text)
+          [PropRequest "trapped" (0 - 20261005) 7])
           [result] => expectAll [
             expectEqual
               ("trapped", 0 - 20261005, 7)
@@ -265,10 +292,12 @@ test "a target declaring the prelude's shape runs its laws natively" = withTarge
         [("id", 3, 20, True, "")]
         (map
           rowOf
-          (runNativePlannedPropRequests target coreShapedSource (nativeModules
-            coreShapedSource) [
-            PropRequest "id" 3 20,
-          ])))
+          (runNativePlannedPropRequests
+            NativeProbe
+            target
+            coreShapedSource
+            (nativeModules coreShapedSource)
+            [PropRequest "id" 3 20])))
 
 rendered : String -> Result String String
 rendered text = renderedFor ["shape"] text
@@ -367,7 +396,12 @@ pathKeyedPlan : Result String String -> NativePropPlan
 pathKeyedPlan spelling =
   let spellings = omInsert pathKeyed spelling omEmpty
   let requests = [PropRequest "shape" 1 1]
-  plannedRequests spellings pathKeyedSource pathKeyedModules requests
+  plannedRequests
+    NativeProbe
+    spellings
+    pathKeyedSource
+    pathKeyedModules
+    requests
 
 test "a module keyed by its path is imported by the spelling that reaches it" =
   let plan = pathKeyedPlan (Ok "list")
@@ -566,7 +600,16 @@ classifyNativeTranscript : List Chunk ->
   Int ->
   PropResult
 classifyNativeTranscript chunks note request i =
-  classifyNativeFields (indexNativeChunks chunks omEmpty) note request i
+  classifyOn NativeProbe chunks note request i
+
+classifyOn : ProbeBackend ->
+  List Chunk ->
+  String ->
+  PropRequest ->
+  Int ->
+  PropResult
+classifyOn backend chunks note request i =
+  classifyNativeFields backend (indexNativeChunks chunks omEmpty) note request i
 
 -- Expose the rendered probe without compiling it so the registry shape can be
 -- checked directly.  The execution path above and this renderer share the

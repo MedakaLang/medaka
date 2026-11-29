@@ -235,7 +235,9 @@ measured, per-corpus decisions, not defaults.
   `test "…"` declarations and properties compile to a real binary.
   `--engines eval` selects the interpreter and
   `--engines eval,native` runs both with the exit code the AND. A bare
-  `medaka test` report says nothing about eval or wasm (wasm stays deferred).
+  `medaka test` report says nothing about eval or wasm. `--engines wasm`
+  (opt-in; needs MEDAKA_WASM_EMITTER, wasm-tools and node) runs the same
+  probes on WasmGC.
   If a claim is about agreement between engines, ask for it:
   `--engines eval,native`.
 - **Keep known-red assertions intact.** Use the issue-linked project ledger

@@ -1,0 +1,101 @@
+-- Unit tests for probe_backend.mdk: which backend each engine builds with, the
+-- command a built probe runs under, and the sentence each missing wasm piece
+-- earns.  Nothing here builds or runs a probe, so no emitter, wasm-tools or
+-- node is needed.
+
+import test.{expectAll, expectEqual}
+import tools.doctest.{Engine(..), engineName}
+import tools.probe_backend.{
+  ProbeBackend(..),
+  WasmPieces(..),
+  probeBackendOf,
+  probeBuiltHow,
+  probeLabel,
+  probeRunArgv,
+  wasmReadiness,
+}
+
+test "each compiled engine has its backend and the interpreter has none" = expectAll
+  [
+    expectEqual (probeBackendOf EngNative) (Some NativeProbe),
+    expectEqual (probeBackendOf EngWasm) (Some WasmProbe),
+    expectEqual (probeBackendOf EngInterp) None,
+  ]
+
+test "a backend's label is its engine's name" = expectAll [
+  expectEqual (probeLabel NativeProbe) "native",
+  expectEqual (probeLabel WasmProbe) "wasm",
+  expectEqual
+    (map probeLabel (probeBackendOf EngNative))
+    (Some (engineName EngNative)),
+  expectEqual
+    (map probeLabel (probeBackendOf EngWasm))
+    (Some (engineName EngWasm)),
+]
+
+test "the native backend runs the built probe itself" = expectEqual
+  (probeRunArgv
+    NativeProbe
+    "/root"
+    ["MEDAKA_ROOT=/root", "SEL=section_0"]
+    "/t/np_probe")
+  ["MEDAKA_ROOT=/root", "SEL=section_0", "/t/np_probe"]
+
+test "the wasm backend runs the probe under node and the host script" = expectEqual
+  (probeRunArgv
+    WasmProbe
+    "/root"
+    ["MEDAKA_ROOT=/root", "SEL=section_0"]
+    "/t/np_probe")
+  [
+    "MEDAKA_ROOT=/root",
+    "SEL=section_0",
+    "node",
+    "/root/test/wasm/run.js",
+    "/t/np_probe",
+  ]
+
+test "a build failure names the backend that failed" = expectAll [
+  expectEqual (probeBuiltHow NativeProbe) "natively",
+  expectEqual (probeBuiltHow WasmProbe) "for wasmgc/node",
+]
+
+everyPiece : WasmPieces
+everyPiece = WasmPieces {
+  wpEmitter = Some "/bin/wasm_emit",
+  wpEmitterFound = True,
+  wpWasmTools = True,
+  wpNode = True,
+  wpScript = "/root/test/wasm/run.js",
+  wpScriptFound = True,
+}
+
+test "a machine with every wasm piece is ready" =
+  expectEqual (wasmReadiness everyPiece) (Ok ())
+
+test "an unset emitter is named with the variable and the build command" =
+  expectEqual
+    (wasmReadiness { everyPiece | wpEmitter = None, wpEmitterFound = False })
+    (Err
+      "--engines wasm needs a wasm emitter; build one with `sh test/wasm/build_wasm_oracle.sh` and set MEDAKA_WASM_EMITTER to its path")
+
+test "an emitter path with no binary behind it is named" =
+  expectEqual
+    (wasmReadiness { everyPiece | wpEmitterFound = False })
+    (Err
+      "MEDAKA_WASM_EMITTER points to a missing binary: /bin/wasm_emit; build it with `sh test/wasm/build_wasm_oracle.sh`")
+
+test "a missing wasm-tools, node or host script is named" = expectAll [
+  expectEqual
+    (wasmReadiness { everyPiece | wpWasmTools = False })
+    (Err
+      "--engines wasm needs wasm-tools on PATH; install it with `cargo install wasm-tools`"),
+  expectEqual
+    (wasmReadiness { everyPiece | wpNode = False })
+    (Err
+      "--engines wasm runs each probe under node, which is not on PATH; install Node 24 or later"),
+  expectEqual
+    (wasmReadiness { everyPiece | wpScriptFound = False })
+    (Err
+      "--engines wasm needs the wasm host script /root/test/wasm/run.js; set MEDAKA_ROOT to a medaka checkout"),
+]

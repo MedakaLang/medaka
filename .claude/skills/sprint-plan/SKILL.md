@@ -142,6 +142,11 @@ deeper than this measured ~75% rework.
    tree (generators, inline test strings, probe renames, every `*_test.mdk`),
    and a packet's refusal list is that run's output, never a count recalled
    from a grep.
+   A packet that adds a refusal (a panic, an error arm) to a shared function
+   lists the function's callers by class (entry, emitter child, oracle probe,
+   test driver, debug entry), each with its expected verdict, from an `rg` of the
+   function name run at dispatch; a class the `rg` shows and the packet omits is
+   a packet defect.
 5. **Model** — name the selected harness role, model/reasoning and a one-line
    tier justification. **Claude:** three tiers. `haiku` for a mechanical slice
    whose transform, sites and expected values are all written down (a rename
@@ -184,6 +189,13 @@ labeled by workstream; verify by readback. Then one pass over the contract
 asking: which slice would an implementer refuse, and why? Which §4 fact is
 relayed rather than derived? Which two slices secretly share a decision?
 Fixes are 10× cheaper here than as mid-run refusals.
+
+A contract table cell that says "unchanged" or "unaffected", and a rule's own
+worked example, are each run under the new rule before the cut. A rule that
+adds or deletes a refusal also runs the gates that write manifests or fixtures
+at run time, by name (`packages-one-manifest-reader`: T3 contradicted its
+"unchanged here" cells and `internal_extern` case 18, and a later rule
+contradicted its own example).
 
 The contract is provisional: contact revises it (the orchestrator edits it and
 logs one line in NOTES.md). A contract that survives unchanged is suspicious.

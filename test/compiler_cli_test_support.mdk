@@ -37,6 +37,7 @@ import test_process.{
   medakaRoot,
   spawnTimeoutSeconds,
   testJobs,
+  underRoot,
 }
 import test.{
   Expectation,
@@ -114,6 +115,22 @@ runMedaka : List String -> <Exec, IO> Result String (Int, String)
 runMedaka args =
   map ((code, out, err) => (code, out ++ err)) (runVerb (medakaBin ()) args)
 
+-- # Listing the stdlib
+
+-- Every `stdlib/` entry, with a subdirectory replaced by its own entries
+-- spelled `dir/name`, so `crypto/hmac.mdk` names the unit `crypto/hmac`.
+export
+stdlibEntries : Unit -> <FileRead, IO> Result String (List String)
+stdlibEntries () = match listDir (underRoot "stdlib")
+  Err e => Err "could not list stdlib: \{e}"
+  Ok names => Ok (flatMap subdirEntriesOrSelf names)
+
+export
+subdirEntriesOrSelf : String -> <FileRead, IO> List String
+subdirEntriesOrSelf name = match listDir (underRoot "stdlib/\{name}")
+  Ok inner => map (n => "\{name}/\{n}") inner
+  Err _ => [name]
+
 -- # Spawning inside the tree under test
 
 {- | The raw native emitter to spawn, from `MEDAKA_EMITTER`, defaulting to the
@@ -135,22 +152,21 @@ wasmEmitter () =
     "MEDAKA_WASM_EMITTER"
     "\{medakaRoot ()}/test/bin/wasm_emit_modules_main"
 
+{- | The leading `env` arguments of a spawn that runs the wasm toolchain:
+   `MEDAKA_STRICT=1`, so a stale compiler fails loudly rather than answers,
+   and `MEDAKA_WASM_EMITTER` naming the wasm emitter explicitly. -}
+export
+wasmEnvPrefix : Unit -> <IO> List String
+wasmEnvPrefix () = ["MEDAKA_STRICT=1", "MEDAKA_WASM_EMITTER=\{wasmEmitter ()}"]
+
 {- | The `env` argv of `medaka build --target wasm src -o out`, with the wasm
    emitter named explicitly and `MEDAKA_STRICT=1` so a stale compiler fails
    the build loudly. -}
 export
 wasmBuildArgv : String -> String -> <IO> List String
-wasmBuildArgv src out = [
-  "MEDAKA_STRICT=1",
-  "MEDAKA_WASM_EMITTER=\{wasmEmitter ()}",
-  medakaBin (),
-  "build",
-  "--target",
-  "wasm",
-  src,
-  "-o",
-  out,
-]
+wasmBuildArgv src out =
+  wasmEnvPrefix ()
+    ++ [medakaBin (), "build", "--target", "wasm", src, "-o", out]
 
 {- | Runs `cmd` with `MEDAKA_ROOT` and `MEDAKA_EMITTER` named explicitly in its
    environment, killed after `secs` seconds.

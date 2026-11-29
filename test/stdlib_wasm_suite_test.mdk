@@ -1,0 +1,617 @@
+{- | Gate for the in-language (`medaka test`) `stdlib/` suites on the Wasm
+   engine. It needs the Wasm emitter and node.
+
+   Every `stdlib/` unit (each `stdlib/**/*.mdk`, the `*_test.mdk` siblings
+   and `crypto/` included) is spawned as its own `medaka test --engines wasm
+   --json --seed 42` run from the tree root, and its report is graded
+   against one roster row. A stdlib change that breaks a suite on Wasm only,
+   such as a recursion that overflows node's stack, goes red here although
+   the interpreter and native arms stay green.
+
+   This is not a column of `test/stdlib_suite_test.mdk`. That roster runs in
+   the `inlang` job, which has no Wasm emitter and no node; this gate is
+   enrolled on a shard with both (`wasm_emit_modules_main` is its oracle). It
+   runs the Wasm arm only: the native arm's all-pass is that roster's job,
+   so every row that is not in a ledger must simply pass here. A module
+   cannot import a `*_test` module, so the unit list is its own.
+
+   A row is one of five kinds.
+
+   - `Runs floor`: the unit builds for `wasmgc/node`. Every row passes and
+     `summary.passed` is at least `floor`.
+   - `Ledgered floor ledger`: `Runs`, except that the ledger's rows fail on
+     Wasm and every ledger row still fails. A ledger row that passes is
+     stale and fails the gate, so a fix cannot leave its excuse behind.
+   - `Refused floor needles`: the Wasm target refuses some arm of the unit.
+     At least one row did not pass, and every row that did not pass reports
+     a refusal text containing each of the needles, so the row drains
+     loudly the day the unit becomes buildable. The arms that do build keep
+     their count in `floor`.
+   - `DoctestsSkipped floor skip`: the runner skips the unit's doctests on
+     every compiled engine, and reports each as an error carrying `skip`.
+     The props and tests are graded, and `floor` counts them. The row
+     drains loudly the day the runner stops skipping.
+   - `NoAssertions`: nothing to run; the unit runs exactly 0 assertions, as
+     the `zeroAssertionModules` pins of `test/stdlib_suite_test.mdk` do.
+
+   A closure check fails on a stdlib unit with no row and on a row naming a
+   unit that is not on disk. -}
+
+import compiler_cli_test_support.{emitterBin, stdlibEntries, wasmEnvPrefix}
+import json.{Json(..), get, asInt, asString, parse}
+import list.{filterMap, group, lookup, sort, zipWith}
+import string.{contains, join, lines}
+import test.{Expectation(..), expectAtLeast, fail, pass}
+import test_process.{
+  expectFloor,
+  mdkModuleStem,
+  medakaBin,
+  medakaRoot,
+  missingUnits,
+  testJobs,
+  unrosteredUnits,
+}
+
+-- # The roster
+
+-- Which list of a `--json` report a row came from.
+data Section = Doctest | Prop | Test deriving (Eq)
+
+sectionName : Section -> String
+sectionName Doctest = "doctest"
+sectionName Prop = "prop"
+sectionName Test = "test"
+
+{- | A row that is expected to fail on Wasm and why, keyed by what is stable
+   across edits: a doctest's input expression text or a test's name, never
+   its position. -}
+data LedgerRow = LedgerRow Section String String
+
+data Expect =
+  | Runs Int
+  | Ledgered Int (List LedgerRow)
+  | Refused Int (List String)
+  | DoctestsSkipped Int String
+  | NoAssertions
+
+-- The text the Wasm target reports for a runtime extern it does not lower.
+externNeedle : String -> String
+externNeedle name = "extern '\{name}' is not available on the wasm backend"
+
+externs : List String -> List String
+externs names = map externNeedle names
+
+{- | Why the `fs` and `test` doctests that print an I/O error fail on Wasm
+   only: the error text after the code token is Node's by rule. -}
+nodeErrorText : String
+nodeErrorText =
+  "the error text after the code token is Node's, not the C library's (docs/spec/WASM-SEMANTICS.md:291-293: \"The error texts are Node's, as on `run.js` ... Native prints the C library's text\")"
+
+ledger : String -> LedgerRow
+ledger input = LedgerRow Doctest input nodeErrorText
+
+{- | Every `stdlib/` unit and what its Wasm run must show.
+
+   A floor is the `summary.passed` committed when the row was written: adding
+   tests only raises the real count, while a discovery regression or a
+   removed test drops below it. Raise one when you add tests to that unit;
+   never regenerate every floor from a fresh run.
+
+   `core`'s doctests are skipped by the runner on every compiled engine
+   (MedakaLang/medaka#1334), so on Wasm each reports that skip as an error;
+   its props are what the floor counts. -}
+roster : List (String, Expect)
+roster = [
+  ("args", Runs 44),
+  ("array", Runs 58),
+  ("async", Runs 10),
+  ("async_test", Runs 2),
+  ("base32", Runs 28),
+  ("base64", Runs 27),
+  ("base64_test", Runs 12),
+  ("bytebuilder", Runs 82),
+  ("byteparser", Runs 51),
+  ("byteparser_test", Runs 19),
+  ("bytes", Runs 93),
+  ("bytes_test", Runs 11),
+  ("core", DoctestsSkipped 36 "(issue #1334)"),
+  ("core_stack_test", Runs 8),
+  ("core_test", Runs 134),
+  ("crypto/hmac", Runs 15),
+  ("crypto/sha1", NoAssertions),
+  ("crypto/sha1_test", Runs 3),
+  ("crypto/sha256", NoAssertions),
+  ("crypto/sha256_fast", NoAssertions),
+  ("crypto/sha256_fast_test", Runs 7),
+  ("csv", Runs 7),
+  ("csv_test", Runs 18),
+  ("deque", Runs 18),
+  ("deque_test", Runs 28),
+  ("diff", Runs 7),
+  ("diff_test", Runs 18),
+  ("file", NoAssertions),
+  (
+    "file_test",
+    Refused 0 (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "runCommand"]),
+  ),
+  (
+    "fs",
+    Ledgered 10 [
+      ledger
+        "copyTree \"stdlib/no-such-copytree-doctest-dir\" \"/no-such-copytree-doctest-dst\"",
+      ledger
+        "replaceDurably \"stdlib/no-such-doctest-dir/r.tmp\" \"stdlib/no-such-doctest-dir/r\" \"v1\"",
+      ledger "mkdirAllDurably \"/dev/null/sub\"",
+      ledger "walkFiles \"stdlib/no-such-walk-doctest-dir\"",
+      ledger
+        "walkFilesSkipping (_ => True) \"stdlib/no-such-walk-doctest-dir\"",
+      ledger "glob \"stdlib/no-such-glob-doctest-dir/*.mdk\"",
+      ledger "fixtureFiles \"stdlib/no-such-fixture-doctest-dir\"",
+      ledger "fixtureFilesIn \"stdlib/no-such-fixture-doctest-dir\"",
+      ledger "fixtureDirs \"stdlib/no-such-fixture-doctest-dir\"",
+    ],
+  ),
+  (
+    "fs_test",
+    Refused 1 (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "runCommand"]),
+  ),
+  ("grapheme", Runs 5),
+  ("grapheme_data", NoAssertions),
+  ("grapheme_test", Runs 8),
+  ("hash_map", Runs 32),
+  ("hash_map_test", Refused 10 (externs ["allocBytes"])),
+  ("hash_set", Runs 19),
+  ("hash_set_test", Refused 6 (externs ["allocBytes"])),
+  ("heap", Runs 14),
+  ("heap_test", Runs 36),
+  ("hex", Runs 17),
+  ("http", Runs 7),
+  ("i32", Runs 32),
+  ("i64", Runs 31),
+  ("io", Refused 0 (externs ["runCommand"])),
+  ("json", Runs 69),
+  ("json_decode", Runs 1),
+  ("json_decode_test", Runs 12),
+  ("json_test", Runs 105),
+  ("list", Runs 171),
+  ("list_test", Runs 7),
+  ("map", Runs 100),
+  ("map_test", Refused 1 (externs ["allocBytes"])),
+  ("math", Runs 88),
+  ("math_test", Runs 19),
+  ("mut_bytes", Runs 18),
+  ("net", Runs 3),
+  ("net_async", NoAssertions),
+  ("nonempty", Runs 15),
+  ("path", Runs 66),
+  ("percent", Runs 8),
+  ("percent_test", Runs 9),
+  ("process", Runs 2),
+  ("process_async", NoAssertions),
+  (
+    "process_async_test",
+    Refused
+      0
+      (externs ["processSubmitRaw", "processPollExitRaw", "processDisposeRaw"]),
+  ),
+  (
+    "process_test",
+    Refused 0 (externs ["processStartRaw", "processPollExitRaw"]),
+  ),
+  ("random", Runs 16),
+  ("random_secure_test", Runs 7),
+  ("random_state_test", Runs 3),
+  ("random_test", Runs 36),
+  ("regex", Runs 102),
+  ("regex_test", Runs 10),
+  ("runtime", Refused 0 (externs ["runCommandBatch"])),
+  ("seq", Runs 11),
+  ("seq_test", Runs 13),
+  ("set", Runs 68),
+  ("set_test", Refused 1 (externs ["allocBytes"])),
+  ("stdio_async", NoAssertions),
+  ("string", Runs 133),
+  ("string_test", Runs 246),
+  ("temp", Runs 7),
+  ("temp_test", Refused 0 (externs ["runCommand"])),
+  (
+    "test",
+    Ledgered 73 [
+      ledger
+        "expectGolden \"stdlib/no-such-golden-doctest-fixture.golden\" \"hello\"",
+    ],
+  ),
+  (
+    "test_process",
+    Refused 0 (externs ["runCommand", "runCommandBatch"]),
+  ),
+  ("time", Runs 45),
+  ("time_test", Runs 20),
+  ("toml", Runs 59),
+  ("toml_stack_test", Runs 1),
+  ("toml_test", Runs 24),
+  ("u16", Runs 36),
+  ("u32", Runs 38),
+  ("u64", Runs 33),
+  ("u8", Runs 30),
+  ("validation", Runs 20),
+  ("vector", Runs 32),
+  ("vector_test", Refused 2 (externs ["allocBytes"])),
+]
+
+rosterNames : List String
+rosterNames = map fst roster
+
+-- # Running a unit
+
+-- The `--seed` every unit runs under, so a failing prop reproduces.
+fixedSeed : String
+fixedSeed = "42"
+
+-- One row of a unit's report.
+data Row = Row {
+  section : Section,
+  key : String,
+  status : String,
+  detail : String,
+}
+
+-- A unit's report: `medaka test`'s exit code, `summary.passed` and its rows.
+data Report = Report { code : Int, passed : Int, rows : List Row }
+
+-- The target of the unit `name`, relative to the tree root the run starts in.
+unitPath : String -> String
+unitPath name = "stdlib/\{name}.mdk"
+
+{- | The `sh -c` script that runs its arguments as an `env` command and prints
+   what it printed with the `expected` and `actual` text of every row emptied
+   and every `detail` clipped to 12000 characters, under the command's own exit
+   status.
+
+   Grading reads a row's key, status and detail, and keeps the first
+   `detailBound` characters of a detail. A passing million-element row carries
+   megabytes of `expected` and `actual`, and a failing one can quote them in its
+   `detail`; `json.parse` holds far more than the text it reads, so the parent
+   would peak at gigabytes parsing one report. The `perl` patterns match a JSON
+   string literal exactly (a quote inside a string is always escaped, so
+   `"expected":"` cannot occur within one). The detail clip counts whole units
+   (a `\uXXXX` escape, a backslash pair, a UTF-8 sequence), so the cut keeps the
+   string valid; a unit decodes to at least one character and 12000 is above
+   `detailBound`. The command runs in the background under `wait`, because a
+   shell holds a trapped signal until its foreground command ends; the signal
+   traps stop the command and the `EXIT` trap removes the temp file. -}
+thinnedRun : String
+thinnedRun =
+  "out=$(mktemp) || exit 70; pid=; trap 'rm -f \"$out\"' EXIT; trap 'kill $pid 2>/dev/null; exit 143' INT TERM HUP; env \"$@\" > \"$out\" & pid=$!; wait $pid; code=$?; "
+    ++ "perl -pe 'BEGIN { $u = qr/\\\\u[0-9a-fA-F]{4}|\\\\.|[^\"\\\\\\x80-\\xBF][\\x80-\\xBF]*/ } "
+    ++ "s/\"(expected|actual)\":\"(?:[^\"\\\\]++|\\\\.)*+\"/\"$1\":\"\"/g; "
+    ++ "s/\"detail\":\"((?:$u){0,12000}+)(?:$u)*+\"/\"detail\":\"$1\"/g' \"$out\"; exit $code"
+
+-- The `sh` argv of the Wasm `medaka test` run of `name`.
+unitArgv : String -> <IO> List String
+unitArgv name =
+  ["-c", thinnedRun, "sh"]
+    ++ wasmEnvPrefix ()
+    ++ [
+      "MEDAKA_ROOT=\{medakaRoot ()}",
+      "MEDAKA_EMITTER=\{emitterBin ()}",
+      medakaBin (),
+      "test",
+      "--engines",
+      "wasm",
+      "--json",
+      "--seed",
+      fixedSeed,
+      unitPath name,
+    ]
+
+textField : String -> Json -> String
+textField field item = get field item |> flatMap asString |> optionOr ""
+
+arrayItems : Option Json -> List Json
+arrayItems (Some (JArray items)) = toList items
+arrayItems _ = []
+
+sectionNode : Section -> Json -> Option Json
+sectionNode Doctest j = do
+  doctests <- get "doctests" j
+  get "examples" doctests
+sectionNode Prop j = get "properties" j
+sectionNode Test j = get "tests" j
+
+-- The field that names a row within its section.
+keyField : Section -> String
+keyField Doctest = "input"
+keyField Prop = "name"
+keyField Test = "name"
+
+-- What grading keeps of a row: the key and the status, and for a row that did
+-- not pass the first `detailBound` characters of its detail.
+detailBound : Int
+detailBound = 2000
+
+rowOf : Section -> Json -> Row
+rowOf section item =
+  let status = textField "status" item
+  Row {
+    section = section,
+    key = textField (keyField section) item,
+    status = status,
+    detail =
+      if status == "pass" then
+        ""
+      else
+        clip detailBound (textField "detail" item),
+  }
+
+sectionRows : Json -> Section -> List Row
+sectionRows j section = map (rowOf section) (arrayItems (sectionNode section j))
+
+-- The report in `out`, or what is wrong with it. A setup error (a missing
+-- emitter, wasm-tools or node) arrives as `typeError` and is no report.
+reportOf : Int -> String -> Result String Report
+reportOf code out = match parse out
+  Err e => Err "--json output did not parse: \{e}"
+  Ok j => match get "typeError" j |> flatMap asString
+    Some setup => Err "medaka test could not start the Wasm engine: \{setup}"
+    None => match get "summary" j |> flatMap (get "passed") |> flatMap asInt
+      None => Err "no \"summary.passed\" in the --json output"
+      Some passed => Ok Report {
+        code = code,
+        passed = passed,
+        rows = flatMap (sectionRows j) [Doctest, Prop, Test],
+      }
+
+gradeRun : Result String (Int, String, String) -> Result String Report
+gradeRun (Err e) = Err "could not run: \{e}"
+gradeRun (Ok (code, out, err)) = match reportOf code out
+  Ok report => Ok report
+  Err e => Err "\{e} (exit \{intToString code}): \{clip 400 err}"
+
+-- The first `limit` characters of `text`.
+clip : Int -> String -> String
+clip limit text = stringSlice 0 (min limit (stringLength text)) text
+
+{- | Every unit run once, side by side, memoised so each `test` below reads
+   the same batch: a spawn read from two `test` declarations executes once. -}
+reportsCell : Ref (Option (List (String, Result String Report)))
+reportsCell = Ref None
+
+reports : Unit -> <Exec, IO> List (String, Result String Report)
+reports () = match !reportsCell
+  Some v => v
+  None =>
+    let spawned = runCommandBatch "sh" (testJobs ()) (map unitArgv rosterNames)
+    let v = zipWith (name run => (name, gradeRun run)) rosterNames spawned
+    reportsCell := Some v
+    v
+
+-- # Grading
+
+describeRow : String -> Row -> String
+describeRow name row =
+  "stdlib/\{name}.mdk: \{sectionName row.section} \"\{row.key}\" is \{row.status} on Wasm\{detailTail row.detail}"
+
+detailTail : String -> String
+detailTail "" = ""
+detailTail detail = match lines detail
+  [] => ""
+  first :: _ => ": \{clip 300 first}"
+
+notPassing : Report -> List Row
+notPassing report = filter (row => row.status /= "pass") report.rows
+
+onLedger : Row -> LedgerRow -> Bool
+onLedger row (LedgerRow section key _) =
+  section == row.section && key == row.key
+
+ledgerRows : Expect -> List LedgerRow
+ledgerRows (Ledgered _ rows) = rows
+ledgerRows _ = []
+
+-- Whether every row of the unit must pass except its ledger's.
+ledgerGraded : Expect -> Bool
+ledgerGraded (Runs _) = True
+ledgerGraded (Ledgered _ _) = True
+ledgerGraded _ = False
+
+-- A row that does not pass and is no ledger row.
+unexpectedRows : Expect -> Report -> List Row
+unexpectedRows expect report =
+  filter
+    (row => not (any (onLedger row) (ledgerRows expect)))
+    (notPassing report)
+
+-- A ledger row that no longer fails: it passes, or the unit lost it.
+staleLedger : Expect -> Report -> List LedgerRow
+staleLedger expect report =
+  filter
+    (entry => not (any (row => onLedger row entry) (notPassing report)))
+    (ledgerRows expect)
+
+-- Every unit that produced a report, with its roster row.
+reported : Unit -> <Exec, IO> List (String, (Expect, Report))
+reported () =
+  flatMap
+    ((name, run) => match (lookup name roster, run)
+      (Some expect, Ok report) => [(name, (expect, report))]
+      _ => [])
+    (reports ())
+
+expectNoProblems : String -> List String -> Expectation
+expectNoProblems _ [] = pass
+expectNoProblems what problems = fail "\{what}:\n  \{join "\n  " problems}"
+
+test "every unit's Wasm run produced a report" =
+  expectNoProblems
+    "units whose `medaka test --engines wasm --json` run gave no report"
+    (flatMap
+      ((name, run) => match run
+        Err e => ["stdlib/\{name}.mdk: \{e}"]
+        Ok _ => [])
+      (reports ()))
+
+test "no unit has a failing row outside its ledger" =
+  expectNoProblems
+    "rows that fail on Wasm and are on no ledger"
+    (flatMap
+      ((name, (expect, report)) =>
+        if ledgerGraded expect then
+          map (describeRow name) (unexpectedRows expect report)
+        else
+          [])
+      (reported ()))
+
+test "every ledger row still fails on Wasm" =
+  expectNoProblems
+    "ledger rows that now pass (stale: delete the row)"
+    (flatMap
+      ((name, (expect, report)) =>
+        map
+          ((LedgerRow section key why) =>
+            "stdlib/\{name}.mdk: \{sectionName section} \"\{key}\" no longer fails on Wasm; its ledger reason was: \{why}")
+          (staleLedger expect report))
+      (reported ()))
+
+-- A refused unit's rows that do not name every needle.
+unreportedRefusals : List String -> Report -> List Row
+unreportedRefusals needles report =
+  filter
+    (row => not (all (needle => contains needle row.detail) needles))
+    (notPassing report)
+
+refusalProblems : String -> List String -> Report -> List String
+refusalProblems name needles report = match notPassing report
+  [] => [
+    "stdlib/\{name}.mdk: no row fails on Wasm any more, so the unit builds now; move its row to `Runs` with floor \{intToString report.passed}",
+  ]
+  _ =>
+    map
+      (row => "\{describeRow name row} without naming \{join ", " needles}")
+      (unreportedRefusals needles report)
+
+test "every refused unit still reports its refusal on every row that did not pass" =
+  expectNoProblems
+    "refusals that drained or changed"
+    (flatMap
+      ((name, (expect, report)) => match expect
+        Refused _ needles => refusalProblems name needles report
+        _ => [])
+      (reported ()))
+
+-- Why a unit whose doctests the runner skips no longer shows the skip: no row
+-- fails, or a failing row does not name it.
+skipProblems : String -> String -> Report -> List String
+skipProblems name skip report = match notPassing report
+  [] => [
+    "stdlib/\{name}.mdk: no row reports the runner's doctest skip any more, so its doctests run on Wasm now; move its row to `Runs` with floor \{intToString report.passed}",
+  ]
+  _ =>
+    map
+      (row =>
+        "\{describeRow name row} without naming the runner's doctest skip \{skip}")
+      (unreportedRefusals [skip] report)
+
+test "every unit whose doctests the runner skips still reports the skip on each row that did not pass" =
+  expectNoProblems
+    "doctest skips that drained or changed"
+    (flatMap
+      ((name, (expect, report)) => match expect
+        DoctestsSkipped _ skip => skipProblems name skip report
+        _ => [])
+      (reported ()))
+
+test "a unit's exit status agrees with its rows" =
+  expectNoProblems
+    "units whose exit status contradicts their rows"
+    (flatMap
+      ((name, (_, report)) =>
+        let want = if isEmpty (notPassing report) then 0 else 1
+        if report.code == want then
+          []
+        else
+          [
+            "stdlib/\{name}.mdk: exit \{intToString report.code}, expected \{intToString want} for \{intToString (length (notPassing report))} non-passing row(s)",
+          ])
+      (reported ()))
+
+floorOf : Expect -> Option Int
+floorOf (Runs floor) = Some floor
+floorOf (Ledgered floor _) = Some floor
+floorOf (Refused floor _) = Some floor
+floorOf (DoctestsSkipped floor _) = Some floor
+floorOf NoAssertions = None
+
+failMessages : List Expectation -> List String
+failMessages es =
+  filterMap
+    (e => match e
+      Fail message _ _ => Some message
+      Pass _ _ => None)
+    es
+
+test "every unit meets its floor of passed assertions" =
+  expectNoProblems
+    "units below their floor on Wasm"
+    (failMessages
+      (flatMap
+        ((name, (expect, report)) => match floorOf expect
+          Some floor =>
+            [expectFloor "stdlib/\{name}.mdk (wasm)" floor (Ok report.passed)]
+          None => [])
+        (reported ())))
+
+test "a unit with no assertions runs exactly 0 on Wasm" =
+  expectNoProblems
+    "zero-assertion units that now run assertions"
+    (flatMap
+      ((name, (expect, report)) => match expect
+        NoAssertions =>
+          if report.passed == 0 && isEmpty report.rows then
+            []
+          else
+            [
+              "stdlib/\{name}.mdk now runs \{intToString report.passed} assertion(s) on Wasm, so no floor protects them; give it a `Runs` row with that floor",
+            ]
+        _ => [])
+      (reported ()))
+
+-- How many units had at least one assertion pass on Wasm: the units that
+-- cross the boundary this gate exists for.
+unitsPassing : Unit -> <Exec, IO> Int
+unitsPassing () = count ((_, (_, report)) => report.passed > 0) (reported ())
+
+test "the roster crosses the Wasm boundary" = expectAtLeast 81 (unitsPassing ())
+
+-- # Roster closure
+
+test "every stdlib unit has a roster row" = match stdlibEntries ()
+  Err e => fail e
+  Ok entries =>
+    expectNoProblems
+      "stdlib units with no roster row (add one to `roster`)"
+      (map unitPath (unrosteredUnits mdkModuleStem rosterNames entries))
+
+test "every roster row names a stdlib unit on disk" = match stdlibEntries ()
+  Err e => fail e
+  Ok entries =>
+    expectNoProblems
+      "roster rows naming a stdlib unit that is not on disk"
+      (map unitPath (missingUnits mdkModuleStem rosterNames entries))
+
+test "no unit has two roster rows" =
+  expectNoProblems
+    "units with two roster rows"
+    (map unitPath (filterMap twice (group (sort rosterNames))))
+
+twice : List String -> Option String
+twice (name :: _ :: _) = Some name
+twice _ = None
+
+-- The runs spell their targets relative to the tree root.
+test "the gate starts in the tree root" =
+  if fileExists (unitPath "args") then
+    pass
+  else
+    fail
+      "\{unitPath "args"} is not readable from the working directory; run the gate from the tree root"

@@ -12,7 +12,9 @@
 -- engine's decoder under its own sentinel prefix.
 --
 -- The selector is an environment variable, not an argument, so the program
--- under test still sees the empty `args ()` it sees in a per-arm probe.
+-- under test still sees the empty `args ()` it sees in a per-arm probe.  The
+-- merged program and every fallback probe are built for one backend
+-- (`tools/probe_backend.mdk`).
 --
 -- Two fallbacks give back exactly what the per-arm probes report:
 --   * the merged program does not build: every arm runs its own probe, so each
@@ -28,18 +30,16 @@ import driver.build_cmd.{
   makeTempDir,
   scratchProbeManifest,
   cleanupTempDir,
-  runBuildNativeRoots,
   probeBuildPaths,
   BuildOptions(..),
   probeBuildOptions,
-  defaultMedakaRoot,
 }
 import driver.loader.{entrySearchRoots}
 import support.path.{joinPath, baseOf, dirOf}
-import support.util.{envOr, anyList, joinNl, splitNl, startsWith, listLen}
+import support.util.{anyList, joinNl, splitNl, startsWith, listLen}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
+import tools.probe_backend.{ProbeBackend, buildProbe, runProbe}
 import tools.probe_transcript.{
-  runUnderSeed,
   Section(..),
   freshProbeNonce,
   mintNonce,
@@ -74,11 +74,11 @@ import tools.native_props.{
 import tools.prop_plan.{PlanModule}
 import tools.prop_runner.{PropResult, PropRequest}
 
--- The doctest phase's result, the property rows, the ordinary `test "…"`
--- results, and one result list per test pinned as an expected native error,
--- in the order those tests were given.
+-- The backend that built the probe, the doctest phase's result, the property
+-- rows, the ordinary `test "…"` results, and one result list per test pinned as
+-- an expected error, in the order those tests were given.
 public export data NativeArmResults =
-  NativeArmResults RunResult (List PropResult) (List ExResult) (List (List ExResult))
+  NativeArmResults ProbeBackend RunResult (List PropResult) (List ExResult) (List (List ExResult))
 
 -- The native property runner a caller's property phase reaches with its final
 -- requests: the target and its source, the plan modules, the requests.  The
@@ -105,28 +105,30 @@ data ArmOut =
 -- so the build happens when the leaf is reached with work to run, and after the
 -- phase when it is not.
 export
-runMergedNativeArms : String ->
+runMergedNativeArms : ProbeBackend ->
+  String ->
   String ->
   List Decl ->
   Option (List Example, List (Result String (List Decl))) ->
   Option (List (String, Int, Expr), List (String, Int, Expr)) ->
   (NativePropLeaf -> <IO> List PropResult) ->
   <IO> NativeArmResults
-runMergedNativeArms target tsrc userDecls docArm testArm props =
+runMergedNativeArms backend target tsrc userDecls docArm testArm props =
   let fixed = docArms docArm ++ testArms testArm
   let held = Ref None
-  let propRows = props (mergedPropLeaf held target tsrc userDecls fixed)
+  let propRows = props (mergedPropLeaf backend held target tsrc userDecls fixed)
   let outs = match !held
     Some ran => ran
-    None => runArms target tsrc userDecls fixed
+    None => runArms backend target tsrc userDecls fixed
   let (ordinary, pinned) = match testOuts outs
     [] => ([], [])
     batch :: each => (batch, each)
-  NativeArmResults (doctestOut outs) propRows ordinary pinned
+  NativeArmResults backend (doctestOut outs) propRows ordinary pinned
 
 -- The property leaf the caller's phase reaches with its final requests.  The
 -- phase reaches it at most once per file; a second call runs on its own probe.
-mergedPropLeaf : Ref (Option (List ArmOut)) ->
+mergedPropLeaf : ProbeBackend ->
+  Ref (Option (List ArmOut)) ->
   String ->
   String ->
   List Decl ->
@@ -136,16 +138,21 @@ mergedPropLeaf : Ref (Option (List ArmOut)) ->
   List PlanModule ->
   List PropRequest ->
   <IO> List PropResult
-mergedPropLeaf held target tsrc userDecls fixed _ _ modules requests =
+mergedPropLeaf backend held target tsrc userDecls fixed _ _ modules requests =
   match !held
-    Some _ => runNativePlannedPropRequests target tsrc modules requests
+    Some _ => runNativePlannedPropRequests backend target tsrc modules requests
     None =>
-      let plan = planNativePropRequests target tsrc modules requests
+      let plan = planNativePropRequests backend target tsrc modules requests
       match nativePropsSettled plan
         Some rows => rows
         None =>
           let outs =
-            runArms target tsrc userDecls (fixed ++ [PropArm plan modules])
+            runArms
+              backend
+              target
+              tsrc
+              userDecls
+              (fixed ++ [PropArm plan modules])
           held := Some outs
           propOut outs
 
@@ -164,16 +171,21 @@ pinnedArms _ [] = []
 pinnedArms i (t :: rest) = TestArm i [t] :: pinnedArms (i + 1) rest
 
 -- A single arm gains nothing from merging, so it runs on its own probe.
-runArms : String -> String -> List Decl -> List Arm -> <IO> List ArmOut
-runArms target tsrc userDecls arms
-  | listLen arms < 2 = map (armAlone target tsrc userDecls) arms
+runArms : ProbeBackend ->
+  String ->
+  String ->
+  List Decl ->
+  List Arm ->
+  <IO> List ArmOut
+runArms backend target tsrc userDecls arms
+  | listLen arms < 2 = map (armAlone backend target tsrc userDecls) arms
   | otherwise = match makeTempDir ()
-    Err _ => map (armAlone target tsrc userDecls) arms
+    Err _ => map (armAlone backend target tsrc userDecls) arms
     Ok tmpDir =>
       let nonce = freshProbeNonce (mintNonce ()) mergedPrefixes tsrc
       -- Bound before the teardown so the binary exists while every section
       -- runs.
-      let outs = runMerged target tsrc userDecls arms tmpDir nonce
+      let outs = runMerged backend target tsrc userDecls arms tmpDir nonce
       cleanupTempDir tmpDir
       outs
 
@@ -184,29 +196,31 @@ mergedPrefixes =
     ++ propProbePrefixes
     ++ ["__nps_", "NpIo_"]
 
-runMerged : String ->
+runMerged : ProbeBackend ->
+  String ->
   String ->
   List Decl ->
   List Arm ->
   String ->
   String ->
   <IO> List ArmOut
-runMerged target tsrc userDecls arms tmpDir nonce =
+runMerged backend target tsrc userDecls arms tmpDir nonce =
   let sections = map (armSection nonce) arms
   let outPath = joinPath tmpDir "np_probe"
-  if buildMerged target tsrc nonce sections tmpDir outPath then
-    runSections target tsrc userDecls nonce outPath 0 arms sections
+  if buildMerged backend target tsrc nonce sections tmpDir outPath then
+    runSections backend target tsrc userDecls nonce outPath 0 arms sections
   else
-    map (armAlone target tsrc userDecls) arms
+    map (armAlone backend target tsrc userDecls) arms
 
-buildMerged : String ->
+buildMerged : ProbeBackend ->
+  String ->
   String ->
   String ->
   List Section ->
   String ->
   String ->
   <IO> Bool
-buildMerged target tsrc nonce sections tmpDir outPath =
+buildMerged backend target tsrc nonce sections tmpDir outPath =
   -- `np_<basename>`, so the copy cannot claim the original's module id.
   let entryPath = joinPath tmpDir ("np_" ++ baseOf target)
   match (scratchProbeManifest
@@ -226,7 +240,7 @@ buildMerged target tsrc nonce sections tmpDir outPath =
             boExtraRoots = entrySearchRoots (dirOf target),
             boRealTarget = Some target,
           }
-          match runBuildNativeRoots paths tmpDir options
+          match buildProbe backend paths tmpDir options
             Err _ => False
             Ok _ => True
 
@@ -293,7 +307,8 @@ sectionKey k = "section_\{intToString k}"
 selectorVar : String -> String
 selectorVar nonce = "MEDAKA_NATIVE_PROBE_SECTION_\{probeNameNonce nonce}"
 
-runSections : String ->
+runSections : ProbeBackend ->
+  String ->
   String ->
   List Decl ->
   String ->
@@ -304,15 +319,35 @@ runSections : String ->
   <IO> List ArmOut
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-runSections target tsrc userDecls nonce outPath k (arm :: arms) (section :: sections) =
+runSections backend target tsrc userDecls nonce outPath k (arm :: arms) (section :: sections) =
   let out =
-    runSection target tsrc userDecls nonce outPath k arm section.secPrefix
-  out :: runSections target tsrc userDecls nonce outPath (k + 1) arms sections
-runSections _ _ _ _ _ _ _ _ = []
+    runSection
+      backend
+      target
+      tsrc
+      userDecls
+      nonce
+      outPath
+      k
+      arm
+      section.secPrefix
+  out
+    :: runSections
+      backend
+      target
+      tsrc
+      userDecls
+      nonce
+      outPath
+      (k + 1)
+      arms
+      sections
+runSections _ _ _ _ _ _ _ _ _ = []
 
--- The probe's own spawns read MEDAKA and MEDAKA_ROOT from its environment, so
--- it gets the environment prefix every per-arm probe gets, plus the selector.
-runSection : String ->
+-- The probe gets the environment every per-arm probe gets, plus the selector.
+-- Only the root, `medaka` and the probe's path are read from the build paths.
+runSection : ProbeBackend ->
+  String ->
   String ->
   List Decl ->
   String ->
@@ -321,22 +356,15 @@ runSection : String ->
   Arm ->
   String ->
   <IO> ArmOut
-runSection target tsrc userDecls nonce outPath k arm prefix =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-  match runUnderSeed [
-    "MEDAKA_ROOT=" ++ root,
-    "MEDAKA=" ++ envOr "MEDAKA" (joinPath root "medaka"),
-    "MEDAKA_EMITTER="
-      ++ envOr "MEDAKA_EMITTER" (joinPath root "medaka_emitter"),
-    "\{selectorVar nonce}=\{sectionKey k}",
-    outPath,
-  ]
+runSection backend target tsrc userDecls nonce outPath k arm prefix =
+  let paths = probeBuildPaths target outPath
+  match runProbe backend paths ["\{selectorVar nonce}=\{sectionKey k}"]
     Ok (code, out, errOut) =>
       if anyList (startsWith prefix) (splitNl out) then
-        armDecode nonce arm code out errOut
+        armDecode backend nonce arm code out errOut
       else
-        armAlone target tsrc userDecls arm
-    Err _ => armAlone target tsrc userDecls arm
+        armAlone backend target tsrc userDecls arm
+    Err _ => armAlone backend target tsrc userDecls arm
 
 armSection : String -> Arm -> Section
 armSection nonce (DocArm examples synthResults) =
@@ -344,26 +372,26 @@ armSection nonce (DocArm examples synthResults) =
 armSection nonce (TestArm first tests) = testSection nonce first tests
 armSection nonce (PropArm plan modules) = propSection nonce modules plan
 
-armDecode : String -> Arm -> Int -> String -> String -> ArmOut
-armDecode nonce (DocArm examples synthResults) code out errOut =
+armDecode : ProbeBackend -> String -> Arm -> Int -> String -> String -> ArmOut
+armDecode backend nonce (DocArm examples synthResults) code out errOut =
   DocOut
     (buildDetailsFrom
-      (doctestRendered nonce examples synthResults code out errOut)
+      (doctestRendered backend nonce examples synthResults code out errOut)
       synthResults
       examples)
-armDecode nonce (TestArm first tests) code out errOut =
-  TestOut (testResultsFromRun nonce first tests code out errOut)
-armDecode nonce (PropArm plan _) code out errOut =
-  PropOut (propResultsFromRun nonce plan code out errOut)
+armDecode backend nonce (TestArm first tests) code out errOut =
+  TestOut (testResultsFromRun backend nonce first tests code out errOut)
+armDecode backend nonce (PropArm plan _) code out errOut =
+  PropOut (propResultsFromRun backend nonce plan code out errOut)
 
 -- The arm on its own probe, exactly as its engine runs it outside a merge.
-armAlone : String -> String -> List Decl -> Arm -> <IO> ArmOut
-armAlone target tsrc userDecls (DocArm examples synthResults) =
-  DocOut (runNativeDoctests target tsrc userDecls examples synthResults)
-armAlone target tsrc _ (TestArm _ tests) =
-  TestOut (runNativeTests target tsrc tests)
-armAlone target tsrc _ (PropArm plan modules) =
-  PropOut (runNativePropPlan target tsrc modules plan)
+armAlone : ProbeBackend -> String -> String -> List Decl -> Arm -> <IO> ArmOut
+armAlone backend target tsrc userDecls (DocArm examples synthResults) =
+  DocOut (runNativeDoctests backend target tsrc userDecls examples synthResults)
+armAlone backend target tsrc _ (TestArm _ tests) =
+  TestOut (runNativeTests backend target tsrc tests)
+armAlone backend target tsrc _ (PropArm plan modules) =
+  PropOut (runNativePropPlan backend target tsrc modules plan)
 
 -- Every arm output `pick` accepts, in arm order.
 armOuts : (ArmOut -> Option a) -> List ArmOut -> List a

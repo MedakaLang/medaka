@@ -147,10 +147,20 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # funcs (up from 6717); the plain corpus 510856 B; the typed corpus 146 funcs.
 # Each slot also holds a closure of the impl's own value count, for a site whose
 # argument count is not the declared one: one `$codety` function per
-# (instance, method) slot.  Modules 1483573 B / 7036 funcs, plain 511288 B / 3689
-# funcs, typed 23089 B / 150 funcs.
-MODULES_BYTES_CEIL=3190000   # measured 3183683 B locally; rounded up to the next 10000
-MODULES_FUNCS_CEIL=7036   # measured, exact
+# (instance, method) slot.
+#
+# Stack-safe renderers and folds: `debug` and `display` of a list render through
+# one chunked renderer (1024 elements per direct loop), `foldRight` and `traverse`
+# for lists fold over a reversed list, and the `Debug` impls for `Option` and
+# `Result` parenthesize through the literal-aware `debugArgWrap`, beside the
+# quote-blind `derivedShowWrap` that `Display` and derived code keep.  DCE keeps
+# those impls whole, so every modules program carries the chunk helpers and both
+# scan modes.  The modules corpus measures 1587089 B / 7061 funcs; the plain and
+# typed corpora do not carry them.  The scan's literal mode stays an `Int`,
+# because a six-constructor `data` for it measured 1632812 B / 7124 funcs.  The
+# funcs ceiling is exact.
+MODULES_BYTES_CEIL=1600000   # measured 1587089 B; the bytes include absolute trap paths, so the ceiling keeps room
+MODULES_FUNCS_CEIL=7061   # measured, exact
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -196,7 +206,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4636  # 7036 * 1000 / 1518 = 4635.04, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4652  # 7061 * 1000 / 1518 = 4651.5, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node
