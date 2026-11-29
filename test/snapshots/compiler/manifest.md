@@ -1,5 +1,5 @@
 # META
-source_lines=409
+source_lines=443
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -313,6 +313,40 @@ controlCharText : String -> Int -> String
 controlCharText key code =
   "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
 
+{- | The fault of the library name [name] that holds the control character
+   [code] (`controlIn`).  The name is printed as TOML writes it, so the text
+   holds no raw control character.
+
+   > controlNameText "a\nb" 10
+   "`\"a\\nb\"` holds a control character (U+000A), which a library name cannot hold; write the name without the escape" -}
+export
+controlNameText : String -> Int -> String
+controlNameText name code =
+  "`\{display (TString name)}` holds a control character (\{codePointText code}), which a library name cannot hold; write the name without the escape"
+
+{- | The line that writes [value] under [key], as the reader reads it back: the
+   key bare when it is a bare key and a basic string otherwise, the value a
+   basic string.
+
+   > keyValueLine "twice" "../dep/vendor"
+   "twice = \"../dep/vendor\""
+
+   > keyValueLine "stdc++" "vendor/lib"
+   "\"stdc++\" = \"vendor/lib\""
+
+   > keyValueLine "a\"b" "d\\e"
+   "\"a\\\"b\" = \"d\\\\e\"" -}
+export
+keyValueLine : String -> String -> String
+keyValueLine key value = "\{keyText key} = \{display (TString value)}"
+
+-- [key] as a line writes it: bare when `toml.parse` reads the bare text as the
+-- key itself, a basic string otherwise.
+keyText : String -> String
+keyText key = match parse "\{key} = \"\""
+  Ok (Toml [(k, TString "")]) if k == key => key
+  _ => display (TString key)
+
 {- | A code point below U+0100 as `U+` and four uppercase hex digits.
 
    > codePointText 31
@@ -468,6 +502,12 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "notAString" ((PVar "key") (PVar "remedy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a string; write "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))
 (DTypeSig true "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "controlCharText" ((PVar "key") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold; write the path without the escape"))))
+(DTypeSig true "controlNameText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "controlNameText" ((PVar "name") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "display") (EApp (EVar "TString") (EVar "name"))))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a library name cannot hold; write the name without the escape"))))
+(DTypeSig true "keyValueLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "keyValueLine" ((PVar "key") (PVar "value")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "keyText") (EVar "key")))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "display") (EApp (EVar "TString") (EVar "value"))))) (ELit (LString ""))))
+(DTypeSig false "keyText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "keyText" ((PVar "key")) (EMatch (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " = \"\"")))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PVar "k") (PCon "TString" (PLit (LString ""))))))) ((GBool (EBinOp "==" (EVar "k") (EVar "key")))) (EVar "key")) (arm PWild () (EApp (EVar "display") (EApp (EVar "TString") (EVar "key"))))))
 (DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig true "targetProfile" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -541,6 +581,12 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "notAString" ((PVar "key") (PVar "remedy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a string; write "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))
 (DTypeSig true "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "controlCharText" ((PVar "key") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold; write the path without the escape"))))
+(DTypeSig true "controlNameText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "controlNameText" ((PVar "name") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EApp (EVar "TString") (EVar "name"))))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a library name cannot hold; write the name without the escape"))))
+(DTypeSig true "keyValueLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "keyValueLine" ((PVar "key") (PVar "value")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "keyText") (EVar "key")))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EApp (EVar "TString") (EVar "value"))))) (ELit (LString ""))))
+(DTypeSig false "keyText" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "keyText" ((PVar "key")) (EMatch (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " = \"\"")))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PVar "k") (PCon "TString" (PLit (LString ""))))))) ((GBool (EBinOp "==" (EVar "k") (EVar "key")))) (EVar "key")) (arm PWild () (EApp (EMethodRef "display") (EApp (EVar "TString") (EVar "key"))))))
 (DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig true "targetProfile" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
