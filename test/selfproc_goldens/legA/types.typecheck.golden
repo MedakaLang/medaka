@@ -38,7 +38,6 @@ checkModulesEntryLines : DriveInputs -> ResolvedProgram -> String
 checkModulesEntryReportOut : DriveInputs -> ResolvedProgram -> (String, DriveOutputs)
 checkModulesPartialK : DriveInputs -> ResolvedProgram -> PartialAnalysis
 checkModulesPartialLast : DriveInputs -> ResolvedProgram -> (PartialAnalysis, ModuleCtx)
-checkModulesPreambleK : DriveInputs -> Option (Int, Int) -> List Decl -> List Decl -> List (String, List Decl) -> (List (String, Scheme), ModuleBindings, ModuleCtx)
 checkOneDiags : DriveInputs -> ResolvedProgram -> (List TcDiag, List TcDiag)
 checkOneErrorsWithRuntime : DriveInputs -> ResolvedProgram -> Bool
 checkOneMatchToLines : DriveInputs -> ResolvedProgram -> String
@@ -138,6 +137,7 @@ renameAliasedMethodsIn : List (String, List String) -> (String, List Decl) -> (S
 renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 resolveAliasMethodSpellings : GraphCtx -> (String, List Decl) -> (String, List Decl)
 schemeLines : List (String, PubScheme) -> List String
+schemesPreamble : DriveInputs -> ResolvedProgram -> (List (String, List Decl), GraphPreamble)
 seedAbstractRecordTypes : GraphCtx -> List Decl -> List (String, List Decl) -> Unit
 seedContext : ModuleCtx -> Map String (List VecObl) -> String -> List VecObl
 serveOps : ServeOps

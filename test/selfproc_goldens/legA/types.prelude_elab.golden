@@ -11,6 +11,7 @@ countersProblem : PreludeElab -> Option (String, String)
 coveredText : PreludeElab -> String
 decodeBody : InterfaceKey -> Counters -> String -> Result InterfaceFault (InterfaceKey, PreludeElab)
 decodeCovered : InterfaceKey -> String -> Result InterfaceFault (InterfaceKey, PreludeElab)
+eachBinderSite : (BinderId -> Unit) -> List Decl -> Unit
 elabKeyOf : InterfaceKey -> InterfaceKey
 encodeElabFile : InterfaceKey -> PreludeElab -> String
 evidenceHighWater : List EvEntry -> Int
@@ -35,23 +36,23 @@ readElabKey : String -> Result InterfaceFault InterfaceKey
 readElabKeyGated : (InterfaceKey -> Option String) -> String -> Result InterfaceFault InterfaceKey
 readRuntimeType : SexpCursor -> RuntimeType
 referencedRows : List Decl -> List EvEntry -> List EvEntry
-relocArm : (BinderId -> BinderId) -> Arm -> Arm
-relocAssign : (BinderId -> BinderId) -> FieldAssign -> FieldAssign
-relocBind : (BinderId -> BinderId) -> LetBind -> LetBind
-relocClause : (BinderId -> BinderId) -> FunClause -> FunClause
-relocDecl : (BinderId -> BinderId) -> Decl -> Decl
+relocArm : BinderHooks -> Arm -> Arm
+relocAssign : BinderHooks -> FieldAssign -> FieldAssign
+relocBind : BinderHooks -> LetBind -> LetBind
+relocClause : BinderHooks -> FunClause -> FunClause
+relocDecl : BinderHooks -> Decl -> Decl
 relocDecls : Int -> List Decl -> List Decl
-relocExpr : (BinderId -> BinderId) -> Expr -> Expr
-relocField : (BinderId -> BinderId) -> RecPatField -> RecPatField
-relocGuard : (BinderId -> BinderId) -> Guard -> Guard
-relocGuardArm : (BinderId -> BinderId) -> GuardArm -> GuardArm
+relocExpr : BinderHooks -> Expr -> Expr
+relocField : BinderHooks -> RecPatField -> RecPatField
+relocGuard : BinderHooks -> Guard -> Guard
+relocGuardArm : BinderHooks -> GuardArm -> GuardArm
 relocId : Int -> BinderId -> BinderId
-relocIfaceMethod : (BinderId -> BinderId) -> IfaceMethod -> IfaceMethod
-relocImplMethod : (BinderId -> BinderId) -> ImplMethod -> ImplMethod
-relocInterp : (BinderId -> BinderId) -> InterpPart -> InterpPart
-relocPat : (BinderId -> BinderId) -> Pat -> Pat
-relocPropParam : (BinderId -> BinderId) -> PropParam -> PropParam
-relocStmt : (BinderId -> BinderId) -> DoStmt -> DoStmt
+relocIfaceMethod : BinderHooks -> IfaceMethod -> IfaceMethod
+relocImplMethod : BinderHooks -> ImplMethod -> ImplMethod
+relocInterp : BinderHooks -> InterpPart -> InterpPart
+relocPat : BinderHooks -> Pat -> Pat
+relocPropParam : BinderHooks -> PropParam -> PropParam
+relocStmt : BinderHooks -> DoStmt -> DoStmt
 relocated : Int -> PreludeElab -> PreludeElab
 renderElabFault : InterfaceFault -> String
 rowsProblem : Array Bool -> Int -> List EvEntry -> Option String
