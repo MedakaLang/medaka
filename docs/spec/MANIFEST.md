@@ -1636,11 +1636,12 @@ for each, asking the linker) before it runs the emitter, so a fault of any of th
 alone and no `[perf] emit-ir` row follows it (PK54). Two limits hold:
 
 - On `build --json` the graph and `site-root` are left to the emitter child, so that
-  the diagnostic keeps its code. A fault of either there can come after `error: emitter
+  the diagnostic keeps its code. A `site-root` fault there comes after `error: emitter
   failed compiling main.mdk`, and, for a project whose profile is a wasm one when no wasm
-  emitter is built, after `error: --target wasm needs a wasm emitter`. The libraries are
-  read in-process on both routes of a native build. The plain route judges the graph and
-  `site-root` first on every target.
+  emitter is built, a graph fault or a `site-root` fault comes after `error: --target
+  wasm needs a wasm emitter`; a graph fault of a native build is the child's
+  `R-PACKAGE-MANIFEST` diagnostic. The libraries are read in-process on both routes of a
+  native build. The plain route judges the graph and `site-root` first on every target.
 - A native `medaka test` of a project that declares a library does not link it. The
   test engines build each test in a scratch project whose manifest holds
   `[dependencies]` and no libraries, so a test that calls an extern of such a library
