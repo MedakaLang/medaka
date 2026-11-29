@@ -58,6 +58,7 @@ import driver.package_graph.{
   declaredContext,
   declaredNamesOf,
   entryDirOf,
+  entryDirOfRoots,
   faultSites,
   findManifestDir,
   inDependency,
@@ -243,14 +244,21 @@ entrySearchRoots entryDir =
   let projRoot = findProjectRootOrSelf entryDir
   if projRoot == entryDir then [projRoot] else [entryDir, projRoot]
 
--- The roots a target file's imports resolve against: the entry search roots of
--- the directory its package is found from (see `entrySearchRoots`), then the
--- stdlib. Every verb that loads a target by path resolves through this one
+-- The roots a target file's imports resolve against short of the stdlib: the
+-- entry search roots of the directory its package is found from (see
+-- `entrySearchRoots`), over [stdlibDir].
+export
+targetEntryRoots : String -> String -> <IO> List String
+targetEntryRoots stdlibDir target =
+  entrySearchRoots (entryDirOf stdlibDir target)
+
+-- The roots a target file's imports resolve against: `targetEntryRoots`, then
+-- the stdlib. Every verb that loads a target by path resolves through this one
 -- definition.
 export
 targetSearchRoots : String -> String -> <IO> List String
 targetSearchRoots stdlibDir target =
-  entrySearchRoots (entryDirOf stdlibDir target) ++ [stdlibDir]
+  targetEntryRoots stdlibDir target ++ [stdlibDir]
 
 -- parent directory: strip the last `/`-component (mirrors the loader's dir logic).
 parentDir : String -> String
@@ -499,7 +507,7 @@ entryUnder r entry =
 export
 entryFileOf : List String -> String -> <IO> String
 entryFileOf roots entry =
-  let home = entryDirOf (optionOr "" (last roots)) entry
+  let home = entryDirOfRoots roots entry
   if home == dirOf entry then
     entry
   else
@@ -2417,31 +2425,28 @@ walkFromEntry : (String -> String -> Result ParseError (List Decl)) ->
   String ->
   List String ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
-walkFromEntry parseFn read typed roots =
-  let entry = entryFileOf roots typed
-  match packageGraphOf entry roots
-    Err errs => Err (LoadPackages errs (packageNotes entry errs))
-    Ok graph =>
-      let deps = readDeps (findProjectRootOrSelf (parentDir entry))
-      let scope = mintScopeOf deps roots
-      let spelled = moduleIdOfPath roots entry
-      let target = match entryUnderRoots roots entry
-        Some (path, root) => Found path root
-        None => match head roots
-          Some first => resolveImport (contextOf graph first) spelled
-          None => NotFound
-      let edge = match target
-        Found path root => EdgeTo {
-          written = spelled,
-          id = mintEntry scope roots entry path,
-          file = path,
-          contextRoot = root,
-          homeRoot = root,
-        }
-        _ => EdgeMissing spelled "" target
-      map
-        ((seen, acc) => (seen, acc, overrideNotesOf graph))
-        (visitModF parseFn read scope graph roots [] [] [] "" edge)
+walkFromEntry parseFn read typed roots = do
+  (entry, graph) <- packageGraphOfTyped roots typed
+  let deps = readDeps (findProjectRootOrSelf (parentDir entry))
+  let scope = mintScopeOf deps roots
+  let spelled = moduleIdOfPath roots entry
+  let target = match entryUnderRoots roots entry
+    Some (path, root) => Found path root
+    None => match head roots
+      Some first => resolveImport (contextOf graph first) spelled
+      None => NotFound
+  let edge = match target
+    Found path root => EdgeTo {
+      written = spelled,
+      id = mintEntry scope roots entry path,
+      file = path,
+      contextRoot = root,
+      homeRoot = root,
+    }
+    _ => EdgeMissing spelled "" target
+  map
+    ((seen, acc) => (seen, acc, overrideNotesOf graph))
+    (visitModF parseFn read scope graph roots [] [] [] "" edge)
 
 -- The faults of the packages of the load of [entry] over [roots], as that load
 -- reports them, or `None` when they are valid.  A load whose entry is a copy
@@ -2449,11 +2454,20 @@ walkFromEntry parseFn read typed roots =
 -- the manifests it names are the project's.
 export
 packageFaultsOf : String -> List String -> <IO> Option LoadError
-packageFaultsOf typed roots =
+packageFaultsOf typed roots = match packageGraphOfTyped roots typed
+  Ok _ => None
+  Err e => Some e
+
+-- The entry file `entryFileOf` names for [typed] and the package graph of the
+-- load of that file over [roots], or the faults that fail the load.
+packageGraphOfTyped : List String ->
+  String ->
+  <IO> Result LoadError (String, PackageGraph)
+packageGraphOfTyped roots typed =
   let entry = entryFileOf roots typed
   match packageGraphOf entry roots
-    Ok _ => None
-    Err errs => Some (LoadPackages errs (packageNotes entry errs))
+    Err errs => Err (LoadPackages errs (packageNotes entry errs))
+    Ok graph => Ok (entry, graph)
 
 -- A walk's result as the loaders return it: the modules, with the source records
 -- narrowed to them, and the requirements the root manifest replaced.

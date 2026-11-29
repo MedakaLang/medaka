@@ -89,7 +89,7 @@ import driver.loader.{
   readSource,
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
-import driver.package_graph.{entryDirOf}
+import driver.package_graph.{entryDirOfRoots}
 import driver.interface_files.{
   loadPreludeInterface,
   loadPreludeElab,
@@ -308,7 +308,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split}
-import list.{take, drop, last, nub}
+import list.{take, drop, nub}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -2477,7 +2477,7 @@ renderOneExample env diags (Ok _) i ex =
 -- The loader-derived id for a single-file test target — shared by the
 -- prelude-only doctest arm and `prepareSingle`.  `deps` mirrors
 -- the loader's own `readDeps` of the project found from the directory the
--- target's package is found from (`entryDirOf`, the stdlib being [roots]'s last).
+-- target's package is found from (`entryDirOfRoots`).
 --
 -- Exported so a caller derives the id through this function: an id recomputed
 -- inline can drift from it silently.  The doctest module identity this id feeds
@@ -2485,7 +2485,7 @@ renderOneExample env diags (Ok _) i ex =
 export
 singleRootId : List String -> String -> <IO> String
 singleRootId roots target =
-  let home = entryDirOf (optionOr "" (last roots)) target
+  let home = entryDirOfRoots roots target
   let deps = readDeps (findProjectRootOrSelf home)
   canonicalPathId deps roots target
 

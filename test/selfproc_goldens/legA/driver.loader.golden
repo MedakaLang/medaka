@@ -118,6 +118,7 @@ ownText : ImportNotes -> String
 packageDirOf : String -> <IO> String
 packageErrorText : PackageNotes -> PackageError -> String
 packageFaultsOf : String -> List String -> <IO> Option LoadError
+packageGraphOfTyped : List String -> String -> <IO> Result LoadError (String, PackageGraph)
 packageImportFault : Option String -> PackageGraph -> String -> String -> String -> ImportTarget -> <IO> LoadError
 packageNameIn : String -> <IO> String
 packageNotes : String -> List PackageError -> <IO> PackageNotes
@@ -172,6 +173,7 @@ stdlibOwnedMods : String -> List String -> String -> List (String, List Decl) ->
 stdlibOwnership : String -> List String -> String -> List (String, List Decl) -> <IO> (Bool, List String)
 stdlibTrustedMods : List (String, String) -> List String -> String -> List (String, List Decl) -> <IO> List String
 takeTo : String -> List String -> List String
+targetEntryRoots : String -> String -> <IO> List String
 targetSearchRoots : String -> String -> <IO> List String
 testImportViolation : String -> ImportEdge -> <IO> Option LoadError
 trustedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List String

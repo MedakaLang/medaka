@@ -18,7 +18,7 @@ import driver.build_cmd.{
   defaultMedakaRoot
 }
 import driver.loader.{
-  entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
+  findProjectRootOrSelf, importSpellingOf, readDeps, targetEntryRoots,
   targetSearchRoots
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
@@ -581,8 +581,7 @@ buildAndRunPlanned : ProbeBackend ->
 buildAndRunPlanned backend target entry out tmp jobs nonce =
   let paths = probeBuildPaths entry out
   let options = { probeBuildOptions |
-    boExtraRoots =
-      entrySearchRoots (entryDirOf (joinPath paths.bpRoot "stdlib") target),
+    boExtraRoots = targetEntryRoots (joinPath paths.bpRoot "stdlib") target,
     boRealTarget = Some target,
   }
   match buildProbe backend paths tmp options

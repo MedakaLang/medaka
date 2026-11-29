@@ -39,12 +39,12 @@ import driver.interface_files.{
 }
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
-  entrySearchRoots,
   findProjectRootOrSelf,
   loadErrorMessage,
   packageFaultsOf,
   readDeps,
   readForeignLibs,
+  targetEntryRoots,
   targetSearchRoots,
 }
 import driver.package_graph.{entryDirOf}
@@ -444,12 +444,17 @@ scratchProbeManifest projectName target runtimeDepName =
     None =>
       Ok (scratchManifestText projectName (deps ++ [(runtimeDepName, stdlib)]))
 
--- The canonical stdlib directory of the medaka install.
+-- The medaka install's root: `MEDAKA_ROOT`, or when that is unset or empty the
+-- running binary's own directory.
+installedRoot : Unit -> <IO> String
+installedRoot () = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+
+-- The canonical stdlib directory of the medaka install.  Canonical because the
+-- scratch manifest of a probe records it as a dependency path, which
+-- `lintStdlibDir` and `lspMedakaRoot` do not need to: both spell it as given,
+-- and the lint and LSP import graphs may not reach `build_cmd` for this.
 installedStdlib : Unit -> <IO> String
-installedStdlib () =
-  joinPath
-    (canonicalOrSelf (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
-    "stdlib"
+installedStdlib () = joinPath (canonicalOrSelf (installedRoot ())) "stdlib"
 
 -- Why a native probe has no scratch manifest: the target project's packages
 -- are invalid (the fault as `check` words it), or the manifest cannot be made
@@ -930,7 +935,7 @@ defaultBuildOptions = BuildOptions {
 export
 probeBuildPaths : String -> String -> <IO> BuildPaths
 probeBuildPaths input out =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   BuildPaths {
     bpRoot = root,
     bpMedaka = envOr "MEDAKA" (joinPath root "medaka"),
@@ -1101,7 +1106,7 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
   -- swallow the sibling-import case whenever a `medaka.toml` sits above the
   -- entry's own directory.
   let inputHome = entryDirOf stdlibDir inputAbs
-  let inputRoots = entrySearchRoots inputHome ++ options.boExtraRoots
+  let inputRoots = targetEntryRoots stdlibDir inputAbs ++ options.boExtraRoots
   -- Stage the IR inside THIS invocation's private scratch dir (makeTempDir).  It
   -- must not be /tmp/medaka_build_<output basename>.ll, which is only
   -- basename-unique in a GLOBAL directory — concurrent builds writing the same
@@ -1302,8 +1307,7 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
   let compilerDir = joinPath root "compiler"
   let stdlibDir = joinPath root "stdlib"
   -- P0-13: see the comment on runBuildNative's inputRoots — same fix.
-  let inputRoots =
-    entrySearchRoots (entryDirOf stdlibDir inputAbs) ++ options.boExtraRoots
+  let inputRoots = targetEntryRoots stdlibDir inputAbs ++ options.boExtraRoots
   -- Same scratch-path invariant as the native path: the WAT is staged in THIS
   -- invocation's private mktemp dir, not at a globally-shared
   -- /tmp/medaka_build_<output basename>.wat that a concurrent build can clobber.

@@ -1,5 +1,5 @@
 # META
-source_lines=1769
+source_lines=1778
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -166,6 +166,15 @@ entryDirOf stdlibDir entry =
             dir
           else
             spelledAs entry realDir
+
+-- `entryDirOf` over the stdlib directory of a load's [roots], the last one by
+-- the order `targetSearchRoots` builds them in.  No roots name no stdlib, and
+-- the entry keeps its own directory.
+export
+entryDirOfRoots : List String -> String -> <IO> String
+entryDirOfRoots roots entry = match last roots
+  Some stdlibDir => entryDirOf stdlibDir entry
+  None => dirOf entry
 
 -- The absolute directory [dir] spelled as [entry] is: as it is when [entry] is
 -- absolute, else relative to the working directory.
@@ -1796,6 +1805,8 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "nearestAbove" ((PVar "isRoot") (PVar "cur")) (EIf (EApp (EVar "isRoot") (EVar "cur")) (EApp (EVar "Some") (EVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "parentSpelling") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (EVar "cur")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 0)))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "p")) (ELit (LString ".."))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "p")) (EApp (EVar "canonicalOrSelf") (EVar "cur")))) (EVar "None") (EApp (EApp (EVar "nearestAbove") (EVar "isRoot")) (EVar "p"))))))))
 (DTypeSig true "entryDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "entryDirOf" ((PVar "stdlibDir") (PVar "entry")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "entry"))) (DoExpr (EMatch (EApp (EVar "canonicalizePath") (EVar "entry")) (arm (PCon "Err" PWild) () (EVar "dir")) (arm (PCon "Ok" (PVar "real")) () (EBlock (DoLet false false (PVar "cStdlib") (EApp (EVar "canonicalOrSelf") (EVar "stdlibDir"))) (DoLet false false (PVar "isRoot") (ELam ((PVar "d")) (EBinOp "||" (EApp (EVar "fileExists") (EApp (EVar "manifestPath") (EVar "d"))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "d")) (EVar "cStdlib"))))) (DoLet false false (PVar "realDir") (EApp (EVar "dirOf") (EVar "real"))) (DoExpr (EMatch (EApp (EApp (EVar "nearestAbove") (EVar "isRoot")) (EVar "realDir")) (arm (PCon "None") () (EVar "dir")) (arm (PCon "Some" (PVar "realRoot")) () (EIf (EBinOp "==" (EApp (EApp (EVar "map") (EVar "canonicalOrSelf")) (EApp (EApp (EVar "nearestAbove") (EVar "isRoot")) (EVar "dir"))) (EApp (EVar "Some") (EVar "realRoot"))) (EVar "dir") (EApp (EApp (EVar "spelledAs") (EVar "entry")) (EVar "realDir"))))))))))))
+(DTypeSig true "entryDirOfRoots" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "entryDirOfRoots" ((PVar "roots") (PVar "entry")) (EMatch (EApp (EVar "last") (EVar "roots")) (arm (PCon "Some" (PVar "stdlibDir")) () (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry"))) (arm (PCon "None") () (EApp (EVar "dirOf") (EVar "entry")))))
 (DTypeSig false "spelledAs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "spelledAs" ((PVar "entry") (PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry")) (EVar "dir") (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "relativeBetween") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (EVar "dir"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "rel")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "./"))) (EVar "rel")))))))
 (DTypeSig false "parentSpelling" (TyFun (TyCon "String") (TyCon "String")))
@@ -2157,6 +2168,8 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "nearestAbove" ((PVar "isRoot") (PVar "cur")) (EIf (EApp (EVar "isRoot") (EVar "cur")) (EApp (EVar "Some") (EVar "cur")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "parentSpelling") (EVar "cur"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (EVar "cur")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "p")) (ELit (LInt 0)))) (EVar "None") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "p")) (ELit (LString ".."))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "p")) (EApp (EVar "canonicalOrSelf") (EVar "cur")))) (EVar "None") (EApp (EApp (EVar "nearestAbove") (EVar "isRoot")) (EVar "p"))))))))
 (DTypeSig true "entryDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "entryDirOf" ((PVar "stdlibDir") (PVar "entry")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "entry"))) (DoExpr (EMatch (EApp (EVar "canonicalizePath") (EVar "entry")) (arm (PCon "Err" PWild) () (EVar "dir")) (arm (PCon "Ok" (PVar "real")) () (EBlock (DoLet false false (PVar "cStdlib") (EApp (EVar "canonicalOrSelf") (EVar "stdlibDir"))) (DoLet false false (PVar "isRoot") (ELam ((PVar "d")) (EBinOp "||" (EApp (EVar "fileExists") (EApp (EVar "manifestPath") (EVar "d"))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "d")) (EVar "cStdlib"))))) (DoLet false false (PVar "realDir") (EApp (EVar "dirOf") (EVar "real"))) (DoExpr (EMatch (EApp (EApp (EVar "nearestAbove") (EVar "isRoot")) (EVar "realDir")) (arm (PCon "None") () (EVar "dir")) (arm (PCon "Some" (PVar "realRoot")) () (EIf (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "canonicalOrSelf")) (EApp (EApp (EVar "nearestAbove") (EVar "isRoot")) (EVar "dir"))) (EApp (EVar "Some") (EVar "realRoot"))) (EVar "dir") (EApp (EApp (EVar "spelledAs") (EVar "entry")) (EVar "realDir"))))))))))))
+(DTypeSig true "entryDirOfRoots" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "entryDirOfRoots" ((PVar "roots") (PVar "entry")) (EMatch (EApp (EVar "last") (EVar "roots")) (arm (PCon "Some" (PVar "stdlibDir")) () (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry"))) (arm (PCon "None") () (EApp (EVar "dirOf") (EVar "entry")))))
 (DTypeSig false "spelledAs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "spelledAs" ((PVar "entry") (PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry")) (EVar "dir") (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "relativeBetween") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (EVar "dir"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "rel")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "./"))) (EVar "rel")))))))
 (DTypeSig false "parentSpelling" (TyFun (TyCon "String") (TyCon "String")))

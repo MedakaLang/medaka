@@ -54,8 +54,7 @@ import driver.build_cmd.{
   BuildOptions(..),
   probeBuildOptions,
 }
-import driver.loader.{entrySearchRoots}
-import driver.package_graph.{entryDirOf}
+import driver.loader.{targetEntryRoots}
 import support.util.{joinNl, splitNl}
 import tools.doctest.{ExResult(..)}
 import tools.probe_backend.{
@@ -213,8 +212,7 @@ buildAndRun backend target entryPath outPath tmpDir tests nonce =
   let paths = probeBuildPaths entryPath outPath
   -- The scratch entry sits in a `mktemp -d`, so its own search roots resolve
   -- nothing; the target's real roots are passed as extraRoots.
-  let extraRoots =
-    entrySearchRoots (entryDirOf (joinPath paths.bpRoot "stdlib") target)
+  let extraRoots = targetEntryRoots (joinPath paths.bpRoot "stdlib") target
   -- boStrictEmit = True (#2679): the probe is written, built and RUN in one
   -- breath, so the emitter's warn-first #2089 note reaches no reader — without
   -- the gate armed, a target the emitter records type errors for still links and

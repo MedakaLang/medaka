@@ -18,7 +18,7 @@
 --
 -- `--keys <entry.mdk> [root ...]` prints `<key>\t<path>` per module instead,
 -- with the roots the verbs derive: the entry search roots of the directory the
--- entry's package is found from (`entryDirOf`, the last given root taken as the
+-- entry's package is found from (`entryDirOfRoots`, the last given root taken as the
 -- stdlib) first, then the given roots (the stdlib for `run`'s regime, the
 -- compiler and the stdlib for `build`'s). It exits 1 with the loader's message
 -- on a load error.
@@ -27,15 +27,14 @@
 
 import frontend.ast.{Decl}
 import driver.loader.{entrySearchRoots, loadProgramFilesE, loadErrorMessage}
-import driver.package_graph.{entryDirOf}
+import driver.package_graph.{entryDirOfRoots}
 import support.path.{dirOf}
-import list.{head, last}
 import string.{unlines}
 
 main = match args ()
   "--keys" :: entry :: roots => runKeys entry roots
   "--roots" :: entry :: rest =>
-    let home = entryDirOf (optionOr "" (head rest)) entry
+    let home = entryDirOfRoots rest entry
     putStr (unlines (entrySearchRoots home))
   entry :: roots => run entry (rootsOrDefault entry roots)
   _ =>
@@ -59,7 +58,7 @@ keyLine (key, path, _) = "\{key}\t\{path}"
 
 runKeys : String -> List String -> <IO> Unit
 runKeys entry extra =
-  let home = entryDirOf (optionOr "" (last extra)) entry
+  let home = entryDirOfRoots extra entry
   let roots = entrySearchRoots home ++ extra
   match loadProgramFilesE (_ => None) entry roots
     Err e =>
