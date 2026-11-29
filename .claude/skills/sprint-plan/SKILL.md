@@ -117,11 +117,8 @@ deeper than this measured ~75% rework.
    current largest-files table if the slice might grow one of them.
    The placement must also satisfy the laws in `compiler/ARCHITECTURE.md`
    (layers, output as a value, state lifetime, one fact one producer); a
-   contract that conflicts with a law says why in the row. A slice that
-   touches `compiler/types/typecheck.mdk` leaves it no larger than it found
-   it or carries the `Arch-Growth-Override:` reason (D1, #4200), and that
-   reason names the sibling module the lines will leave to (playbook §10).
-   A module newly over 3,000 code lines needs an `Arch-Pin-Raise:` for
+   contract that conflicts with a law says why in the row. A module newly
+   over 3,000 code lines needs an `Arch-Pin-Raise:` for
    `oversize.golden` and a header reason (law A8). Record
    `make arch-census` at cut; wrap-up diffs against it
    (`compiler/ARCHITECTURE-PLAYBOOK.md` §10).
@@ -148,6 +145,10 @@ deeper than this measured ~75% rework.
    test driver, debug entry), each with its expected verdict, from an `rg` of the
    function name run at dispatch; a class the `rg` shows and the packet omits is
    a packet defect.
+   A rule about what a verb prints or accepts (a summary line, a refusal, a
+   count) is stated after a census that drives one file per class the verb
+   handles (doctest-bearing, prop-only, test-only, no tests, build error) and
+   prints driven/total per class; a class at 0 driven is listed as uncovered.
 5. **Model** — name the selected harness role, model/reasoning and a one-line
    tier justification. **Claude:** three tiers. `haiku` for a mechanical slice
    whose transform, sites and expected values are all written down (a rename

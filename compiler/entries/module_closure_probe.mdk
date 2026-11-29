@@ -17,19 +17,26 @@
 -- is made of.
 --
 -- `--keys <entry.mdk> [root ...]` prints `<key>\t<path>` per module instead,
--- with the roots the verbs derive: `entrySearchRoots (dirOf entry)` first, then
--- the given roots (the stdlib for `run`'s regime, the compiler and the stdlib
--- for `build`'s). It exits 1 with the loader's message on a load error.
--- `--roots <entry.mdk>` prints `entrySearchRoots (dirOf entry)`, one per line.
+-- with the roots the verbs derive: the entry search roots of the directory the
+-- entry's package is found from (`entryDirOfRoots`, the last given root taken as the
+-- stdlib) first, then the given roots (the stdlib for `run`'s regime, the
+-- compiler and the stdlib for `build`'s). It exits 1 with the loader's message
+-- on a load error.
+-- `--roots <entry.mdk> [stdlib dir]` prints those entry search roots, one per
+-- line.  With no root given the entry's own directory is the home, so the default
+-- roots do not follow an entry that is a link into another package.
 
 import frontend.ast.{Decl}
 import driver.loader.{entrySearchRoots, loadProgramFilesE, loadErrorMessage}
+import driver.package_graph.{entryDirOfRoots}
 import support.path.{dirOf}
 import string.{unlines}
 
 main = match args ()
   "--keys" :: entry :: roots => runKeys entry roots
-  "--roots" :: entry :: _ => putStr (unlines (entrySearchRoots (dirOf entry)))
+  "--roots" :: entry :: rest =>
+    let home = entryDirOfRoots rest entry
+    putStr (unlines (entrySearchRoots home))
   entry :: roots => run entry (rootsOrDefault entry roots)
   _ =>
     ePutStrLn
@@ -52,7 +59,8 @@ keyLine (key, path, _) = "\{key}\t\{path}"
 
 runKeys : String -> List String -> <IO> Unit
 runKeys entry extra =
-  let roots = entrySearchRoots (dirOf entry) ++ extra
+  let home = entryDirOfRoots extra entry
+  let roots = entrySearchRoots home ++ extra
   match loadProgramFilesE (_ => None) entry roots
     Err e =>
       ePutStrLn (loadErrorMessage e)

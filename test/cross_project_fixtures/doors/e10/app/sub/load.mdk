@@ -1,0 +1,2 @@
+import nosuch
+main = println 1

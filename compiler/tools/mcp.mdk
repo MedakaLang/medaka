@@ -570,7 +570,7 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
       "medaka_check: missing argument — provide exactly one of 'file' or 'source'"
   (Some path, None) => match readFile path
     Err e => cannotReadFile "medaka_check" path e
-    Ok _ => match carryProjectProfile None path
+    Ok _ => match carryProjectProfile None stdlibDir path
       Err m => toolArgError ("medaka_check: error: " ++ m)
       Ok _ =>
         let (json, hasErr) =
@@ -1580,8 +1580,14 @@ runLintTool _runtimeSrc _coreSrc _stdlibDir args = match pathsArg args
     -- `indexForRun`).
     let indexResult = indexForRun False only disable paths
     match indexResult
-      Err (StdlibIndexError { path, source, diagnostic }) =>
-        toolTextResult (cjAllToJson [(path, source, [diagnostic])]) True
+      Err faults =>
+        toolTextResult
+          (cjAllToJson
+            (map
+              ((StdlibIndexError { path, source, diagnostic }) =>
+                (path, source, [diagnostic]))
+              faults))
+          True
       Ok idx =>
         let quads = lintPathsToDiagQuads idx disable only deny paths
         let triples = map dropQuadParse quads
@@ -1955,7 +1961,7 @@ handleToolsCall trace requestId state runtimeSrc coreSrc stdlibDir idJson params
       let token = beginCall trace requestId safeName
       let args = fieldOr "arguments" params
       logMcpCall "tools/call" name (stringify args)
-      selectToolProfile args
+      selectToolProfile stdlibDir args
       match callTool state runtimeSrc coreSrc stdlibDir name args
         None =>
           let response =
@@ -1999,12 +2005,12 @@ checkHasDiagnostics result = match get "content" result
 -- The profile of the project holding the call's `file`, chosen afresh per call
 -- (this server analyzes many projects).  An unreadable `[target]` leaves no
 -- profile selected; `medaka_check` reports it.
-selectToolProfile : Json -> <IO> Unit
-selectToolProfile args = match fieldStr "file" args
+selectToolProfile : String -> Json -> <IO> Unit
+selectToolProfile stdlibDir args = match fieldStr "file" args
   Some path =>
     bestEffort
       "an unreadable [target] leaves no profile selected, and medaka_check reports it"
-      (carryProjectProfile None path)
+      (carryProjectProfile None stdlibDir path)
   None => selectedProfile := None
 
 -- ── request dispatch ─────────────────────────────────────────────────────────

@@ -1,0 +1,2 @@
+import g.core as G
+main = println G.v

@@ -1,5 +1,5 @@
 # META
-source_lines=527
+source_lines=537
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_cache.mdk — the on-disk cache behind `medaka lint --cache` (#395).
@@ -34,7 +34,8 @@ stages=DESUGAR,MARK
 -- keeps the cache sound with no further work here.
 --
 -- ── two finding groups ────────────────────────────────────────────────────────
--- The index-free rules' findings are valid for as long as the binary is.  The
+-- The index-free rules' findings are valid for as long as the binary is and the
+-- file's stdlib-ness is (`shardKeyOf`).  The
 -- index-reading rules' findings were made against one declaration index.  They
 -- are stored with `indexKey`, the fingerprint of every row of that index
 -- (`lint_walk.indexKeyFor`), and with `indexAnswers`, each question the file's
@@ -148,9 +149,18 @@ cacheFormatVersion = 3
 -- (`hashStringHex`).  `hashString` masks its result to 30 bits, too thin to bet
 -- correctness on: a collision between two versions of one file is a STALE HIT,
 -- the silent wrongness this cache must not manufacture.
-export
 contentHashOf : String -> String
 contentHashOf src = hashStringHex src
+
+-- What a shard's findings depend on besides the file's bytes and its typed
+-- path: whether the file is the stdlib's (`lint_walk.underStdlibDir`).  The
+-- stdlib-scoped rules read it, and it moves with `MEDAKA_ROOT` and with the
+-- target of a link while the bytes and the typed path stay put, so the shard
+-- is keyed by it too.
+export
+shardKeyOf : Bool -> String -> String
+shardKeyOf inStdlib src =
+  if inStdlib then "\{contentHashOf src}+stdlib" else contentHashOf src
 
 -- ── the rule-set stamp ───────────────────────────────────────────────────────
 -- Editing a rule's LOGIC (its name unchanged) must invalidate every entry, so
@@ -550,8 +560,10 @@ ensureCacheDir cacheDir =
 (DFunDef false "mergeRanked" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<" (EApp (EVar "fst") (EVar "y")) (EApp (EVar "fst") (EVar "x"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeRanked") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeRanked") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig false "cacheFormatVersion" (TyCon "Int"))
 (DFunDef false "cacheFormatVersion" () (ELit (LInt 3)))
-(DTypeSig true "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
+(DTypeSig true "shardKeyOf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "shardKeyOf" ((PVar "inStdlib") (PVar "src")) (EIf (EVar "inStdlib") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "contentHashOf") (EVar "src")))) (ELit (LString "+stdlib"))) (EApp (EVar "contentHashOf") (EVar "src"))))
 (DTypeSig true "ruleSetStamp" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "ruleSetStamp" (PWild) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "hashFile") (EApp (EVar "executablePath") (ELit LUnit)))))
 (DTypeSig true "cacheDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -644,8 +656,10 @@ ensureCacheDir cacheDir =
 (DFunDef false "mergeRanked" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<" (EApp (EVar "fst") (EVar "y")) (EApp (EVar "fst") (EVar "x"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeRanked") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeRanked") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig false "cacheFormatVersion" (TyCon "Int"))
 (DFunDef false "cacheFormatVersion" () (ELit (LInt 3)))
-(DTypeSig true "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
+(DTypeSig true "shardKeyOf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "shardKeyOf" ((PVar "inStdlib") (PVar "src")) (EIf (EVar "inStdlib") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "contentHashOf") (EVar "src")))) (ELit (LString "+stdlib"))) (EApp (EVar "contentHashOf") (EVar "src"))))
 (DTypeSig true "ruleSetStamp" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "ruleSetStamp" (PWild) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "hashFile") (EApp (EVar "executablePath") (ELit LUnit)))))
 (DTypeSig true "cacheDirOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

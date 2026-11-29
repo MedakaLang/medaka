@@ -3,7 +3,7 @@
 -- prints a pass/fail label of its own.  It builds the probe for either backend
 -- (`tools/probe_backend.mdk`).
 
-import support.path.{hostText, joinPath, baseOf, dirOf, canonicalOrSelf}
+import support.path.{hostText, joinPath, baseOf, canonicalOrSelf}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
   Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
@@ -11,13 +11,14 @@ import frontend.ast.{
 }
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetRaw}
+import driver.package_graph.{entryDirOf}
 import driver.build_cmd.{
   ppBuildReport, makeTempDir, ScratchManifestError(..), scratchProbeManifest,
   cleanupTempDir, probeBuildPaths, BuildOptions(..), probeBuildOptions,
   defaultMedakaRoot
 }
 import driver.loader.{
-  entrySearchRoots, findProjectRootOrSelf, importSpellingOf, readDeps,
+  findProjectRootOrSelf, importSpellingOf, readDeps, targetEntryRoots,
   targetSearchRoots
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
@@ -287,7 +288,8 @@ probeImportSpellings : String -> List PlanModule -> <IO> ImportSpellings
 probeImportSpellings target modules =
   let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
   let roots = targetSearchRoots stdlibDir target
-  let deps = readDeps (canonicalOrSelf (findProjectRootOrSelf (dirOf target)))
+  let home = entryDirOf stdlibDir target
+  let deps = readDeps (canonicalOrSelf (findProjectRootOrSelf home))
   fold
     (spellings (PlanModule name _ _) =>
       if isPathKey name then
@@ -579,7 +581,7 @@ buildAndRunPlanned : ProbeBackend ->
 buildAndRunPlanned backend target entry out tmp jobs nonce =
   let paths = probeBuildPaths entry out
   let options = { probeBuildOptions |
-    boExtraRoots = entrySearchRoots (dirOf target),
+    boExtraRoots = targetEntryRoots (joinPath paths.bpRoot "stdlib") target,
     boRealTarget = Some target,
   }
   match buildProbe backend paths tmp options
