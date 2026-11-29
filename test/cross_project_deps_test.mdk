@@ -60,7 +60,7 @@ import string.{
   unlines, unwords, words
 }
 import test.{
-  Expectation(..), expectAll, expectEqual, expectEqualText,
+  Expectation(..), expectAll, expectEqual, expectEqualText, expectFalse,
   expectTextContainsAll, fail, labelFail, pass
 }
 import test_process.{
@@ -5059,3 +5059,141 @@ test "add: a held lock is refused before any git call, naming rmdir" = withScrat
       "no git call"
       (expectEqual [] (callsIn log))) (_ =>
       labelFail "lock kept" (expectEqual True (fileExists (appLock dir))))))))))
+
+-- # doors: the entry's package, whichever door reads it
+--
+-- Each tree under `doors/` is a committed copy in which every link stays a
+-- link; the one into the stdlib is relative, so it resolves in place.  Each row
+-- reads its tree in place, as the `graph/` rows do.  Where `check` prints a
+-- module's type rather than the entry's output, the row pins the verdict
+-- (exit 0) instead of that text.
+
+doorEntry : String -> <IO> String
+doorEntry rel = fixtureIn corpus "doors/\{rel}"
+
+-- `medaka test [entry]` exits 1 and names each of [needles], as `check` does,
+-- and runs no native probe: no `[native]` line, no scratch build directory.
+testDoorRejects : String -> List String -> <Exec, IO> Expectation
+testDoorRejects entry needles =
+  exitsOne
+    []
+    "test \{entry}"
+    ["test", entry]
+    (out =>
+      labelFail
+        "test"
+        (expectAll [
+          expectTextContainsAll needles out,
+          labelFail "native" (expectFalse (contains "[native]" out)),
+          labelFail "native" (expectFalse (contains "medaka_build_" out)),
+        ]))
+
+-- `medaka test [entry]` exits 0 and its output contains [said].
+testPasses : String -> String -> <Exec, IO> Expectation
+testPasses entry said = match runMedakaWith [] ["test", entry]
+  Err e => fail "could not run `medaka test \{entry}`: \{e}"
+  Ok (code, out) =>
+    if code /= 0 then
+      exitFailure 0 "test \{entry}" code out
+    else
+      labelFail "test" (expectTextContainsAll [said] out)
+
+-- e1: a file link into a nested package is read in that package (DR1).
+test "doors: an entry linked into a nested package is read in that package" =
+  acceptedAt (doorEntry "e1/app/lnk.mdk") "SUB-helper"
+
+-- e2: a file link into a sibling project is read in that project (DR1).
+test "doors: an entry linked into a sibling project is read in that project" =
+  acceptedAt (doorEntry "e2/app/run.mdk") "OTHER-helper"
+
+-- e3: a directory link into another package; the entry's directory root reads
+-- the link's helper.
+test "doors: an entry behind a directory link into another package is read in that package" =
+  acceptedAt (doorEntry "e3/app/d/main.mdk") "OTHER-helper"
+
+-- e4: a whole project reached through a directory link is one package (DR2).
+test "doors: a whole project reached through a directory link is one package" =
+  acceptedAt (doorEntry "e4/alias/main.mdk") "PROJ-helper"
+
+-- e5: a link to a file in no package keeps the package its spelling lies in (DR3).
+test "doors: a link to a file in no package keeps the package its spelling lies in" =
+  acceptedAt (doorEntry "e5/app/m.mdk") "APP-helper"
+
+-- e6: a link into the stdlib is the stdlib's file (DR4): check accepts it, and
+-- run and build say it has no `main`.
+test "doors: a link into the stdlib is read as the stdlib's file" =
+  let entry = doorEntry "e6/app/hm.mdk"
+  expectAll [
+    labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
+    rejectsOn [] ["no `main` in this file"] entry "run",
+    rejectsOn [] ["no `main` in this file"] entry "build",
+  ]
+
+-- e7: an unknown target in the real package's manifest, refused on every verb.
+test "doors: a target the entry's real package does not know is refused on every verb" =
+  rejectedAt (doorEntry "e7/app/d/main.mdk") ["unknown target `nope`"]
+
+-- e8: a dependency of the real package reaches an entry linked into it (DR1).
+test "doors: a dependency of the real package reaches an entry linked into it" =
+  acceptedAt (doorEntry "e8/app/d/main.mdk") "G"
+
+-- t1, t2, m2: an exempt `medaka test` target's load fault is judged as `check`
+-- judges it (DR7).
+test "doors: medaka test refuses an exempt target's load fault as check does" = expectAll
+  [
+    testDoorRejects (doorEntry "t1/app/und_test.mdk") [
+      "`b` is a dependency of `a`",
+      "`app` does not declare it",
+      "Add `b = \"../b\"` under `[dependencies]`",
+    ],
+    testDoorRejects (doorEntry "t2/app/cross_test.mdk") [
+      "belongs to package `sub`",
+      "not to `app`",
+      "Add `sub = \"./sub\"` under `[dependencies]`",
+    ],
+    testDoorRejects (doorEntry "m2/app/u_test.mdk") [
+      "unknown module: nosuch.mod; available modules:",
+    ],
+  ]
+
+-- t3: a test file that is a link into a nested package is run in that package;
+-- its nested twin passes too.
+test "doors: medaka test runs a test file linked into a nested package in that package" = expectAll
+  [
+    testPasses (doorEntry "t3/app/lnk_test.mdk") "1/1 passed",
+    testPasses (doorEntry "t3/app/sub/h_test.mdk") "1/1 passed",
+  ]
+
+notFetchedNeedles : List String
+notFetchedNeedles = [
+  "dependency `json5`",
+  "is not fetched",
+  "Run `medaka fetch`",
+  "to fetch it.",
+]
+
+pathNeedles : List String
+pathNeedles = [
+  "dependency `x` names a directory that does not exist",
+  "`../nonexist` (as written)",
+]
+
+-- g1: `lint` and `doc` name a git dependency that is not fetched, as `check`
+-- does.  The cache is a fresh empty directory, so the entry is not there.
+test "doors: lint and doc name a git dependency that is not fetched, as check does" = withScratchDir
+  (cache =>
+    let entry = doorEntry "g1/app/main.mdk"
+    let env = ["MEDAKA_CACHE_DIR=\{cache}"]
+    expectAll [
+      rejectsOn env notFetchedNeedles entry "lint",
+      rejectsOn env notFetchedNeedles entry "doc",
+    ])
+
+-- g2: `lint` and `doc` name a path dependency that does not exist, as `check`
+-- does, though the file imports nothing.
+test "doors: lint and doc name a path dependency that does not exist, as check does" =
+  let entry = doorEntry "g2/app/main.mdk"
+  expectAll [
+    rejectsOn [] pathNeedles entry "lint",
+    rejectsOn [] pathNeedles entry "doc",
+  ]
