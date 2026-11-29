@@ -471,12 +471,22 @@ awk '/^    [{]"name": /{ row = substr($0, 5); sub(/,$/, "", row); buf = buf (buf
      buf != "" && /^  \]$/ { print "    " buf; buf = "" }
      { print }' "$TMP/rs-rows.json" >"$TMP/rs-oneline.json"
 tr '\n' ' ' <"$TMP/rs-rows.json" >"$TMP/rs-compact.json"
-for _lay in indent oneline compact; do
+# brokenrow: the first row cut in two lines, so it is still counted as a row but is
+# no longer a row the sample reader records. spacebeforecolon / twospaceafter: the
+# "name" key spelled with other whitespace, which the row grep does not see at all.
+awk '/^    [{]"name": / && !cut { print substr($0, 1, 30); print substr($0, 31); cut = 1; next } { print }' \
+  "$TMP/rs-rows.json" >"$TMP/rs-brokenrow.json"
+sed 's/^    {"name": /    {"name" : /' "$TMP/rs-rows.json" >"$TMP/rs-spacebeforecolon.json"
+sed 's/^    {"name": "/    {"name":  "/' "$TMP/rs-rows.json" >"$TMP/rs-twospaceafter.json"
+for _lay in indent oneline compact brokenrow spacebeforecolon twospaceafter; do
   sh "$INGEST" --baseline "$TMP/rs-base.json" "$TMP/rs-$_lay.json" >"$TMP/rs-$_lay.out" 2>&1
   _rc=$?
   case "$_lay" in
     indent)  _want='gate name(s) but 0 one-per-line row(s)' ;;
     oneline) _want='gate name(s) but 1 one-per-line row(s)' ;;
+    brokenrow) _want='has 2 gate row(s) but only 1 well-formed' ;;
+    spacebeforecolon) _want='gate name(s) but 0 one-per-line row(s)' ;;
+    twospaceafter) _want='has 2 gate row(s) but only 0 well-formed' ;;
     *)       _want='is not a .gate-cost/1. or .oracle-cost/1. report' ;;
   esac
   if [ "$_rc" = 1 ] && grep -q 'REFUSED' "$TMP/rs-$_lay.out" \
