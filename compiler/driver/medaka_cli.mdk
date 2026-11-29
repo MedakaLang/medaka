@@ -4004,7 +4004,7 @@ runLintTargets a =
       if jsonMode then
         putStr (cjAllToJson [(path, source, [diagnostic])])
       else
-        ePutStrLn (ppDiagCliSrc source path diagnostic)
+        ePutStrLn (lintIndexErrorText source path diagnostic)
       stageExit 1
     Ok stdlibIdx =>
       runLintWithIndex
@@ -4019,6 +4019,12 @@ runLintTargets a =
         writeBaselineArg
         exemptArg
         files
+
+-- A package fault found for the linted paths prints as the bare message, as
+-- `medaka check` prints it; any other index error takes the located envelope.
+lintIndexErrorText : String -> String -> Diag -> String
+lintIndexErrorText _ _ (Diag _ (Coded RPackageManifest) msg None _ _) = msg
+lintIndexErrorText source path d = ppDiagCliSrc source path d
 
 runLintWithIndex : StdlibIndex ->
   Args ->
