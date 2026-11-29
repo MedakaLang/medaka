@@ -290,8 +290,8 @@ existingDir path e = match isDir path
    makes each directory it creates durable by flushing that directory's
    parent right after creating it.
 
-   A path that already exists is left alone and nothing is flushed, so a
-   call on an existing directory costs one existence check.
+   An existing directory is left alone and nothing is flushed. Anything else
+   at the path is answered as `mkdirAll` answers it.
 
    Known limit: a directory that already exists is taken to be durable.
    That is false for a directory whose creator stopped between creating it
@@ -300,18 +300,21 @@ existingDir path e = match isDir path
    mean flushing the parent on every call.
 
    > mkdirAllDurably "/dev/null"
-   Ok ()
+   Err "EEXIST: File exists"
    > mkdirAllDurably "/dev/null/sub"
    Err "ENOTDIR: Not a directory" -}
 export
 mkdirAllDurably : String -> <FileRead, FileWrite> Result String Unit
 mkdirAllDurably path =
-  if path == "" || path == "." || path == "/" || fileExists path then
+  if path == "" || path == "." || path == "/" || isDir path == Ok True then
     Ok ()
-  else do
-    () <- mkdirAllDurably (dirname path)
-    () <- mkdirAll path
-    fsync (dirname path)
+  else match mkdirAllDurably (dirname path)
+    Ok () => do
+      () <- mkdirAll path
+      fsync (dirname path)
+    Err pe => do
+      () <- mkdirAll path
+      Err pe
 
 {- | Every path under a directory, files and subdirectories both, depth
    first.

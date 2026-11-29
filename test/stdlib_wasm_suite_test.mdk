@@ -137,11 +137,12 @@ roster = [
   ),
   (
     "fs",
-    Ledgered 10 [
+    Ledgered 9 [
       ledger
         "copyTree \"stdlib/no-such-copytree-doctest-dir\" \"/no-such-copytree-doctest-dst\"",
       ledger
         "replaceDurably \"stdlib/no-such-doctest-dir/r.tmp\" \"stdlib/no-such-doctest-dir/r\" \"v1\"",
+      ledger "mkdirAllDurably \"/dev/null\"",
       ledger "mkdirAllDurably \"/dev/null/sub\"",
       ledger "walkFiles \"stdlib/no-such-walk-doctest-dir\"",
       ledger
