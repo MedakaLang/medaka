@@ -246,7 +246,7 @@ expectOkThen _ (Err e) =
   Fail
     "expected Ok but got Err \{derivedShowWrap (display e)}"
     "Ok _"
-    "Err \{derivedShowWrap (debug e)}"
+    "Err \{derivedDebugWrap (debug e)}"
 
 {- | Passes when the option is `Some`.
 

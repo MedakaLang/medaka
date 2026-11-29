@@ -117,7 +117,7 @@ roster = [
   ("container_alloc_test", Refused 0 (externs ["allocBytes"])),
   ("core", DoctestsSkipped 36 "(issue #1334)"),
   ("core_stack_test", Runs 8),
-  ("core_test", Runs 134),
+  ("core_test", Runs 141),
   ("crypto/hmac", Runs 15),
   ("crypto/sha1", NoAssertions),
   ("crypto/sha1_test", Runs 3),
