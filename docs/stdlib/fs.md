@@ -219,8 +219,8 @@ Creates a directory and every missing parent, like `mkdirAll`, and
 makes each directory it creates durable by flushing that directory's
 parent right after creating it.
 
-A path that already exists is left alone and nothing is flushed, so a
-call on an existing directory costs one existence check.
+An existing directory is left alone and nothing is flushed. Anything else
+at the path is answered as `mkdirAll` answers it.
 
 Known limit: a directory that already exists is taken to be durable.
 That is false for a directory whose creator stopped between creating it
@@ -230,7 +230,7 @@ mean flushing the parent on every call.
 
 ```medaka
 > mkdirAllDurably "/dev/null"
-Ok ()
+Err "EEXIST: File exists"
 > mkdirAllDurably "/dev/null/sub"
 Err "ENOTDIR: Not a directory"
 ```
