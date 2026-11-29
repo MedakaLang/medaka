@@ -179,8 +179,9 @@ make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
   `make -C <abs-worktree> medaka`. A fresh worktree is usually cache-served (~1s). A forced or
   cold rebuild costs ~1.5 min. Timings: dossier. [B-BORROW-EMITTER]: `sprint-orchestrator` skill.
 - 🚨 **[B-ISOLATION-COMPOUND]** (#1148) In an isolated worktree the classifier refuses compound
-  shells (`cd X && …`, `;`-chains, heredocs, `for`, pipes into `git`, redirect + `-C`). **One
-  plain command per Bash call**; multi-step work goes into a script file. If `make medaka` is
+  shells (`cd X && …`, `;`-chains, heredocs, `for`, pipes into `git`, redirect + `-C`) and any
+  command with the word `eval` in an argument (`--engines eval`, a grep pattern). **One plain
+  command per Bash call**; multi-step work goes into a script file. If `make medaka` is
   denied, try `sh test/build_native_medaka.sh`. If every form is denied, stop and report. Don't
   degrade to source-only work.
 - 🚨 **[B-RELPATH-DENY]** (#1823) `medaka fmt --write`/`lint` on a relative path can be denied.
