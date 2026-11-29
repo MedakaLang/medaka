@@ -115,6 +115,7 @@ deeper than this measured ~75% rework.
    (`[T-SNAPSHOT-SELF]`) and usually a LEG A golden re-capture
    (`[T-LEGA-GOLDEN]`) on top of the move.** `make arch-census` gives the
    current largest-files table if the slice might grow one of them.
+   A contract that adds or changes a stdlib module's exports writes its approved rows into `SURFACE.md`, and its exit check is `python3 -I scripts/sprint-surface-check.py <base> <head> <SURFACE.md>`, which must print `verdict: EXACT`.
    The placement must also satisfy the laws in `compiler/ARCHITECTURE.md`
    (layers, output as a value, state lifetime, one fact one producer); a
    contract that conflicts with a law says why in the row. A slice that
