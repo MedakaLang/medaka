@@ -64,8 +64,8 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 | `[package]` | `entry` | string | none | Not consulted by any verb |
 | `[workspace]` | `members` | array of strings | none | Not consulted |
 | `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:266` | Declares a dependency; see the next section |
-| `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/link_libraries.mdk:116` | Libraries `medaka build` links: the names of every package of the build, the directories of the root manifest alone; see below |
-| `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:342` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
+| `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/link_libraries.mdk:127` | Libraries `medaka build` links: the names of every package of the build, the directories of the root manifest alone; see below |
+| `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:376` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
 | `[lint]` | `internal` | the boolean `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1827` | Turns on the linter's internal-scope rules for every file of the project |
 | any section but `[dependencies]` | `allow-internal` | the boolean `true` | `scanAllowInternal`, `compiler/driver/loader.mdk:1779` | Lets the entry project's own modules use internal-only externs |
 | any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `scanSiteRoot`, `compiler/driver/loader.mdk:1809` | The directory a native build names trap sites relative to |
@@ -1506,7 +1506,7 @@ of its first line, on the document whose load it failed.
   and stays one package (`test/cross_project_fixtures/twonames`, where `app` and
   `mid` declare one directory as `sh` and `core2`). The native test probes depend on this: they declare the
   stdlib under a generated name (`scratchProbeManifest`,
-  `compiler/driver/build_cmd.mdk:432`). `medaka add` writes the package's own name,
+  `compiler/driver/build_cmd.mdk:444`). `medaka add` writes the package's own name,
   so the lines it writes satisfy the rule either way it is decided; a line written
   by hand with another key is still accepted.
 - **A dependency directory need not hold a `medaka.toml`** (design P1). A
@@ -1533,7 +1533,7 @@ mylib = "vendor/lib"
 The key is the linker's library name, the `<name>` of `-l<name>`; the value is an
 optional search directory (`-L`), relative to the directory of the root manifest unless
 absolute, and `""` means wherever the linker already looks (`collectLibs`,
-`compiler/driver/link_libraries.mdk:116`; `readForeignLibs`, `:107`). The keys are the lines of
+`compiler/driver/link_libraries.mdk:127`; `readForeignLibs`, `:117`). The keys are the lines of
 the section `foreign-libraries`, read from the reader's lines, so a blank line and a
 `#` line are no key; the section ends at the next header. A name that is not a TOML bare
 key is written in quotes: `"stdc++" = ""` declares the library `stdc++` (see "What the
@@ -1544,7 +1544,7 @@ reader accepts"). A name that holds a `.` cannot be declared.
 The libraries of a native `medaka build` are the libraries declared by every package of
 the build's graph: the root, and each package its `[dependencies]` reach, directly or
 through another dependency, whether or not a module of that package is imported
-(`linkPlanOf`, `compiler/driver/link_libraries.mdk:75`; design PK45). A dependency that
+(`linkPlanOf`, `compiler/driver/link_libraries.mdk:85`; design PK45). A dependency that
 is declared and never imported still contributes its libraries, and a package with no
 manifest contributes none. The link line carries one `-l<name>` per name, at its first
 place: the root's lines in order, then each dependency's in the order the graph reaches
@@ -1619,9 +1619,11 @@ error: cannot read `[foreign-libraries]` in ./medaka.toml: `m` is not a string; 
 ```
 
 Every package's section is read the same way, so a dependency's value that is not a
-string, or that holds a control character once its escapes are decoded (`twice =
-"a\u000Ab"`), is an error of `build` naming that dependency's manifest, and the verbs
-that link nothing (`check`, `run`) do not read it (design PK49). Here `dep` holds
+string, or a name or a value that holds a control character once its escapes are
+decoded (`"a\u000Ab" = ""`, `twice = "a\u000Ab"`), is an error of `build` naming that
+dependency's manifest, and the verbs that link nothing (`check`, `run`) do not read it
+(design PK49). A name is printed escaped, as TOML writes it, so the fault holds no
+control character itself. Here `dep` holds
 `m = 5`:
 
 <!-- fixture: libraries/dep-not-a-string 1 -->
@@ -1665,20 +1667,20 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/package_graph.mdk:244` `readDepLines`, `:266` `scanDeps` | `[dependencies]`, and the faults of a refused line outside it |
 | `compiler/driver/package_graph.mdk:427` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`); it reads the result back |
 | `compiler/driver/package_graph.mdk:249` `readPackageName`, `:255` `packageNameOf` | `[package] name`: the first `name` key of `[package]` whose value is a string |
-| `compiler/driver/link_libraries.mdk:75` `linkPlanOf`, `:107` `readForeignLibs`, `:116` `collectLibs` | `[foreign-libraries]` of every package of the build's graph (`graphPackages`, `compiler/driver/package_graph.mdk:1584`: the root, then the packages in reach order); only the root's values are directories |
+| `compiler/driver/link_libraries.mdk:85` `linkPlanOf`, `:117` `readForeignLibs`, `:127` `collectLibs` | `[foreign-libraries]` of every package of the build's graph (`graphPackages`, `compiler/driver/package_graph.mdk:1584`: the root, then the packages in reach order); only the root's values are directories |
 | `compiler/driver/loader.mdk:1766` `manifestAllowsInternal`, `:1779` `scanAllowInternal` | `allow-internal` |
 | `compiler/driver/loader.mdk:1803` `manifestSiteRoot`, `:1809` `scanSiteRoot` | `site-root` |
 | `compiler/driver/loader.mdk:1824` `manifestLintInternal`, `:1827` `scanLintInternal` | `[lint] internal` |
-| `compiler/driver/profile_select.mdk:31` `manifestProfileOf`, `compiler/support/manifest.mdk:342` `targetProfile` | `[target] profile` |
+| `compiler/driver/profile_select.mdk:31` `manifestProfileOf`, `compiler/support/manifest.mdk:376` `targetProfile` | `[target] profile` |
 | `compiler/tools/test_cmd.mdk:679` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
 
 The sentence for a value that holds a control character is one function for every reader
 of a path or a name, `controlCharText` (`compiler/support/manifest.mdk:308`, with
-`codePointText`, `:317`); `link_libraries.mdk` and `scanSiteRoot` use it, and the
+`codePointText`, `:351`); `link_libraries.mdk` and `scanSiteRoot` use it, and the
 dependency and `[target]` readers use `codePointText`. `build` asks `linkPlanOf` and the
-graph before it runs an emitter (`judgedFirst`, `compiler/driver/build_cmd.mdk:1247`;
-`linkInputsOf`, `:1281`), and probes each library with the C compiler (`foreignLibErr`,
-`:1713`; `missingLibMsg`, `:1748`).
+graph before it runs an emitter (`judgedFirst`, `compiler/driver/build_cmd.mdk:1264`;
+`linkInputsOf`, `:1298`), and probes each library with the C compiler (`foreignLibErr`,
+`:1732`; `missingLibMsg`, `:1772`).
 
 `entryDirOf` (`compiler/driver/package_graph.mdk:149`) is where every door's project root
 starts: the directory of the entry, or the directory of its real path when that lies in
@@ -1692,7 +1694,7 @@ its cache entry. Its callers read the declared list and resolve nothing through 
 walk (`compiler/tools/lint_walk.mdk:984`, `compiler/tools/gate_cmd.mdk:2512` and
 `:3223`, `compiler/tools/test_cmd.mdk:2489`, `compiler/tools/native_props.mdk:292`,
 `compiler/driver/diagnostics.mdk:3548`, `compiler/driver/vm_probe.mdk:278`,
-`compiler/driver/build_cmd.mdk:418` and `:440`, and the loader's own walk and
+`compiler/driver/build_cmd.mdk:430` and `:452`, and the loader's own walk and
 `projectTrustedMods` and `stdlibOwnedMods`, `compiler/driver/loader.mdk:1093`, `:1681`,
 `:1720` and `:2364`).
 
@@ -1704,7 +1706,7 @@ fetched package's name). The editor keeps a writer's rules for the token it writ
 the tail of a line it replaces, and it refuses to write into a manifest the reader
 refuses a line of, except a line of the key it writes. The other writers produce a
 manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:68`) and the scratch manifests of the native test
-probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:432`, called by
+probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:444`, called by
 `compiler/tools/native_probe.mdk:226`, `native_doctest.mdk:265`,
 `native_props.mdk:546` and `native_test_decls.mdk:185`). A scratch manifest writes
 every dependency as a quoted path, a git line as the path of its cache entry.
