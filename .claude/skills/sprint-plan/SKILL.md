@@ -194,9 +194,8 @@ Fixes are 10× cheaper here than as mid-run refusals.
 A contract table cell that says "unchanged" or "unaffected", and a rule's own
 worked example, are each run under the new rule before the cut. A rule that
 adds or deletes a refusal also runs the gates that write manifests or fixtures
-at run time, by name (`packages-one-manifest-reader`: T3 contradicted its
-"unchanged here" cells and `internal_extern` case 18, and a later rule
-contradicted its own example).
+at run time, by name (`packages-one-manifest-reader`; story in
+`.claude/dossier/sprint.md`).
 
 The contract is provisional: contact revises it (the orchestrator edits it and
 logs one line in NOTES.md). A contract that survives unchanged is suspicious.
