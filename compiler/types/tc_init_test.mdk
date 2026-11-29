@@ -43,6 +43,7 @@ import types.tc_init.{
   orderOver,
 }
 import types.tc_mark.{markSetsOf}
+import types.tc_mark_test.{answersOf}
 import types.tc_module.{checkModuleFullDiags}
 import types.tc_occurrence.{binopDispatchMethod, unopMethod}
 import types.tc_state.{plainModuleSeed}
@@ -74,7 +75,9 @@ inputsOfParsed parser mods imported =
       emptyDeclEnvAcc
       (declEnvModule g 0 "core" [])
       (declEnvModulesFrom g 1 stamped)
-  let _ = markSetsOf g noPreludeFacts [] stamped (flatMap snd stamped)
+  let answers = answersOf [] stamped
+  let _ =
+    markSetsOf g noPreludeFacts [] stamped (flatMap snd stamped) (Some answers)
   subjectInputs g [] imported stamped
 
 -- One module, importing nothing.

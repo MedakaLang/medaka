@@ -89,7 +89,7 @@ firstVarSpan name bodies =
   !found
 
 visitVar : String -> Ref (Option Loc) -> Option Loc -> Expr -> Unit
-visitVar name found at (EVar x) = match !found
+visitVar name found at (EVar x | ERef x _) = match !found
   None => if x == name then found := at
   Some _ => ()
 visitVar _ _ _ _ = ()
@@ -171,7 +171,7 @@ before (l1, c1) (l2, c2) = l1 < l2 || l1 == l2 && c1 <= c2
 (DTypeSig false "firstVarSpan" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "firstVarSpan" ((PVar "name") (PVar "bodies")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false PWild (EApp (EApp (EVar "map") (EApp (EApp (EVar "walkLocated") (EApp (EApp (EVar "visitVar") (EVar "name")) (EVar "found"))) (EVar "None"))) (EVar "bodies"))) (DoExpr (EUnOp "!" (EVar "found")))))
 (DTypeSig false "visitVar" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit"))))))
-(DFunDef false "visitVar" ((PVar "name") (PVar "found") (PVar "at") (PCon "EVar" (PVar "x"))) (EMatch (EUnOp "!" (EVar "found")) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EApp (EVar "setRef") (EVar "found")) (EVar "at")) (ELit LUnit))) (arm (PCon "Some" PWild) () (ELit LUnit))))
+(DFunDef false "visitVar" ((PVar "name") (PVar "found") (PVar "at") (POr (PCon "EVar" (PVar "x")) (PCon "ERef" (PVar "x") PWild))) (EMatch (EUnOp "!" (EVar "found")) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EApp (EVar "setRef") (EVar "found")) (EVar "at")) (ELit LUnit))) (arm (PCon "Some" PWild) () (ELit LUnit))))
 (DFunDef false "visitVar" (PWild PWild PWild PWild) (ELit LUnit))
 (DTypeSig false "walkLocated" (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "walkLocated" ((PVar "visit") (PVar "at") (PVar "e")) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "at")))) (DoExpr (EApp (EApp (EVar "visit") (EVar "here")) (EVar "e"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (ELam ((PVar "c")) (EApp (EApp (EVar "keep") (EVar "c")) (EApp (EApp (EApp (EVar "walkLocated") (EVar "visit")) (EVar "here")) (EVar "c"))))) (EVar "e"))) (DoExpr (ELit LUnit))))
@@ -225,7 +225,7 @@ before (l1, c1) (l2, c2) = l1 < l2 || l1 == l2 && c1 <= c2
 (DTypeSig false "firstVarSpan" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "firstVarSpan" ((PVar "name") (PVar "bodies")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false PWild (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "walkLocated") (EApp (EApp (EVar "visitVar") (EVar "name")) (EVar "found"))) (EVar "None"))) (EVar "bodies"))) (DoExpr (EUnOp "!" (EVar "found")))))
 (DTypeSig false "visitVar" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit"))))))
-(DFunDef false "visitVar" ((PVar "name") (PVar "found") (PVar "at") (PCon "EVar" (PVar "x"))) (EMatch (EUnOp "!" (EVar "found")) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EApp (EVar "setRef") (EVar "found")) (EVar "at")) (ELit LUnit))) (arm (PCon "Some" PWild) () (ELit LUnit))))
+(DFunDef false "visitVar" ((PVar "name") (PVar "found") (PVar "at") (POr (PCon "EVar" (PVar "x")) (PCon "ERef" (PVar "x") PWild))) (EMatch (EUnOp "!" (EVar "found")) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EApp (EVar "setRef") (EVar "found")) (EVar "at")) (ELit LUnit))) (arm (PCon "Some" PWild) () (ELit LUnit))))
 (DFunDef false "visitVar" (PWild PWild PWild PWild) (ELit LUnit))
 (DTypeSig false "walkLocated" (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "walkLocated" ((PVar "visit") (PVar "at") (PVar "e")) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "at")))) (DoExpr (EApp (EApp (EVar "visit") (EVar "here")) (EVar "e"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (ELam ((PVar "c")) (EApp (EApp (EVar "keep") (EVar "c")) (EApp (EApp (EApp (EVar "walkLocated") (EVar "visit")) (EVar "here")) (EVar "c"))))) (EVar "e"))) (DoExpr (ELit LUnit))))
