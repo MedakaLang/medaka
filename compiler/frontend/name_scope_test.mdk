@@ -10,12 +10,15 @@ import test.{expectEach, expectEqual}
 import list.{take}
 import frontend.ast.{
   Decl(..),
+  Expr(..),
   Ident,
   Loc(..),
+  NameRef(..),
   Ns(..),
   TyConOrigin(..),
   mkIdent,
 }
+import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.name_scope.{
   ImportedSurface(..),
@@ -62,8 +65,39 @@ valueId = declId NsValue
 methodId : String -> String -> Ident
 methodId = declId NsMethod
 
+-- The helpers the other scope tests share are exported here, the lowest of them:
+-- `declId` and `declRef` (the identity of a declaration and the reference that holds it),
+-- and `exprsOf`, `declExprs` and `refsOf` (the walk of a stamped tree).
+export
 declId : Ns -> String -> String -> Ident
 declId ns m n = optionOrPanic "empty module key" (mkIdent ns (OriginModule m) n)
+
+export
+declRef : Ns -> String -> String -> NameRef
+declRef ns m n = Global (declId ns m n)
+
+-- [e] and every expression below it, [e] first.
+export
+exprsOf : Expr -> List Expr
+exprsOf e = e :: flatMap exprsOf (childExprs e)
+
+-- The expressions of a function or property body, through attributes.
+export
+declExprs : Decl -> List Expr
+declExprs (DFunDef _ _ _ body _ _) = exprsOf body
+declExprs (DProp _ _ _ body) = exprsOf body
+declExprs (DAttrib _ d) = declExprs d
+declExprs _ = []
+
+-- The references to [n] in the bodies of [decls], in source order.
+export
+refsOf : String -> List Decl -> List NameRef
+refsOf n decls =
+  flatMap
+    (e => match e
+      ERef m r => if m == n then [r] else []
+      _ => [])
+    (flatMap declExprs decls)
 
 preludeSrc : String
 preludeSrc =
@@ -99,10 +133,14 @@ surfacesOf known prog = flatMap (importedSurfaces surfaceOfModule) prog
       | mid == "core" = Some prelude
       | otherwise = findExports mid known
 
-scopeOf : List (String, String) -> String -> NameScope
-scopeOf mods src =
+-- The scope of [src] against [pre], beside the modules [mods].
+scopeOfWith : ModuleExports -> List (String, String) -> String -> NameScope
+scopeOfWith pre mods src =
   let prog = declsOf src
-  nameScopeOf mainKey prog (surfacesOf (knownOf mods) prog) prelude
+  nameScopeOf mainKey prog (surfacesOf (knownOf mods) prog) pre
+
+scopeOf : List (String, String) -> String -> NameScope
+scopeOf = scopeOfWith prelude
 
 -- A collision as (name, rungs, line of its span).
 collisionRows : NameScope -> List (String, (NameRung, NameRung), Int)
@@ -889,13 +927,13 @@ spaceAnswers scope = [
   namespaceBinding scope NsEffect "E",
 ]
 
--- Every one of the four spellings bound as [binding] makes of its namespace's
--- identities in [mods].
-eachSpace : (List Ident -> NameBinding) ->
-  List String ->
-  List (Option NameBinding)
-eachSpace binding mods =
-  map ((ns, n) => Some (binding (map (m => declId ns m n) mods))) spaceSpellings
+-- Every one of the four spellings bound at the rung [rungOf] gives its namespace,
+-- to its identities in [mods].
+eachSpace : (Ns -> NameRung) -> List String -> List (Option NameBinding)
+eachSpace rungOf mods =
+  map
+    ((ns, n) => Some (boundIn (rungOf ns) (map (m => declId ns m n) mods)))
+    spaceSpellings
 
 -- The spelling `spacesA` and `spacesB` declare in each of the four
 -- namespaces, in namespace order.
@@ -907,14 +945,8 @@ boundIn : NameRung -> List Ident -> NameBinding
 boundIn rung [i] = Bound rung i
 boundIn rung ids = Ambiguous rung ids
 
--- Every one of the four spellings bound by wildcard imports of [mods]: a
--- constructor at the one import rung, the other three at the wildcard rung.
-wildSpaces : List String -> List (Option NameBinding)
-wildSpaces mods =
-  map
-    ((ns, n) => Some (boundIn (wildRung ns) (map (m => declId ns m n) mods)))
-    spaceSpellings
-
+-- The rung a wildcard import binds a spelling at: a constructor at the one import
+-- rung, the other three namespaces at the wildcard rung.
 wildRung : Ns -> NameRung
 wildRung NsCtor = RungImport
 wildRung _ = RungWild
@@ -971,7 +1003,7 @@ import a.*
 import hub.*
 main = 0
 """
-  expectEqual (wildSpaces ["a"]) (spaceAnswers scope)
+  expectEqual (eachSpace wildRung ["a"]) (spaceAnswers scope)
 
 test "L4: an own declaration answers over a wildcard import, with no collision" =
   let scope =
@@ -989,7 +1021,7 @@ main = 0
   expectEach [
     (
       "own in each namespace",
-      expectEqual (eachSpace (boundIn RungOwn) [mainKey]) (spaceAnswers scope),
+      expectEqual (eachSpace (_ => RungOwn) [mainKey]) (spaceAnswers scope),
     ),
     ("no collision", expectEqual [] (collisionRows scope)),
     (
@@ -1014,7 +1046,7 @@ main = 0
   expectEach [
     (
       "own still answers",
-      expectEqual (eachSpace (boundIn RungOwn) [mainKey]) (spaceAnswers scope),
+      expectEqual (eachSpace (_ => RungOwn) [mainKey]) (spaceAnswers scope),
     ),
     (
       "one collision per member spelling, at its member",
@@ -1172,9 +1204,7 @@ export interface Foldable t where
 
 -- The scope of [src] against `ctorPrelude`, beside the modules [mods].
 ctorPreludeScope : List (String, String) -> String -> NameScope
-ctorPreludeScope mods src =
-  let prog = declsOf src
-  nameScopeOf mainKey prog (surfacesOf (knownOf mods) prog) ctorPrelude
+ctorPreludeScope = scopeOfWith ctorPrelude
 
 test "the prelude is a rung of the constructor namespace only, below every own declaration and import" =
   let foldable = """
@@ -1202,7 +1232,10 @@ export interface Foldable t where
       expectEqual
         (Some (Bound RungOwn (declId NsCtor mainKey "Has")))
         (namespaceBinding
-          (ctorPreludeScope [] "data Mine = Has Int\nmain = 0\n")
+          (ctorPreludeScope [] """
+data Mine = Has Int
+main = 0
+""")
           NsCtor
           "Has"),
     ),
@@ -1213,7 +1246,10 @@ export interface Foldable t where
         (namespaceBinding
           (ctorPreludeScope
             [("m", "public export data Theirs = Has Int\n")]
-            "import m.*\nmain = 0\n")
+            """
+import m.*
+main = 0
+""")
           NsCtor
           "Has"),
     ),
@@ -1239,7 +1275,10 @@ main = 0
   ]
 
 test "an alias binds a constructor under its dotted spelling and binds no bare one" =
-  let scope = scopeOf [("a", spacesA)] "import a as L\nmain = 0\n"
+  let scope = scopeOf [("a", spacesA)] """
+import a as L
+main = 0
+"""
   expectEach [
     (
       "the written spelling",
@@ -1376,7 +1415,7 @@ import a.*
 import b.*
 main = 0
 """
-  expectEqual (wildSpaces ["a"]) (spaceAnswers scope)
+  expectEqual (eachSpace wildRung ["a"]) (spaceAnswers scope)
 
 -- ── declared names ────────────────────────────────────────────────────────
 

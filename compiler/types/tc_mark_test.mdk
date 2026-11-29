@@ -10,13 +10,12 @@
 -- the shadow fixtures live in `tc_shadow_test`.
 
 import test.{
+  Expectation,
   expectAll,
   expectEach,
   expectNone,
   expectEqual,
-  expectFalse,
   expectTextContainsAll,
-  expectTrue,
   fail,
   labelFail,
 }
@@ -34,6 +33,7 @@ import frontend.ast.{
 import frontend.ast_walk.{
   childExprs,
 }
+import frontend.name_scope_test.{declId, declRef}
 import frontend.desugar.{
   desugar,
 }
@@ -84,6 +84,7 @@ import types.tc_state.{
 }
 import types.tc_test_support.{
   noPreludeFacts,
+  placeholderMarkSets,
   scoped,
 }
 import types.tc_types.{
@@ -494,17 +495,10 @@ prop "the shadows of a program do not depend on the order its standalones are de
 -- Mark sets over the return-position method names [rp], the constrained names [shared] and the
 -- argument names [args].
 marksOf : List String -> List String -> List String -> MarkSets
-marksOf rp shared args = MarkSets {
+marksOf rp shared args = { placeholderMarkSets |
   msMarkRpNames = rp,
   msMarkSharedNames = shared,
-  msGraphShadowNames = [],
   msArgNames = args,
-  msBareDictNames = [],
-  msUnits = [],
-  msScopeClass = _ _ => ScopeOther,
-  msAliasKey = _ _ => AliasKeyUnknown,
-  msReference = _ _ => None,
-  msDeclared = _ => True,
 }
 
 -- A graph whose interface index lists the interface `Sizeable` and its method `size` under core.
@@ -711,7 +705,14 @@ interface Loc a where
 -- resolved like any module but answers nothing, since a drive marks core without a scope.
 referenceUnits : List (String, List Decl)
 referenceUnits = [
-  ("lib", parse "export\nlibV : Int\nlibV = 1\n"),
+  (
+    "lib",
+    parse """
+export
+libV : Int
+libV = 1
+""",
+  ),
   (
     "bit_test",
     parse """
@@ -721,26 +722,34 @@ interface Shape a where
   area : a -> Int
 """,
   ),
-  ("core", parse "export\ncoreV : Int\ncoreV = 2\n"),
+  (
+    "core",
+    parse """
+export
+coreV : Int
+coreV = 2
+""",
+  ),
 ]
 
 test "a spelling names the declaration the scope of the module id asked binds it to, and a module the scopes do not hold names nothing" =
   let reference = (answersOf [] referenceUnits).saReference
-  let identOf ns m n = map Global (mkIdent ns (OriginModule m) n)
   expectEach [
     (
       "an import, under the importing module's id",
-      expectEqual (identOf NsValue "lib" "libV") (reference "bit_test" "libV"),
+      expectEqual
+        (Some (declRef NsValue "lib" "libV"))
+        (reference "bit_test" "libV"),
     ),
     (
       "an own interface method",
       expectEqual
-        (identOf NsMethod "bit_test" "area")
+        (Some (declRef NsMethod "bit_test" "area"))
         (reference "bit_test" "area"),
     ),
     (
       "the import's name under the declaring module's id is the own declaration",
-      expectEqual (identOf NsValue "lib" "libV") (reference "lib" "libV"),
+      expectEqual (Some (declRef NsValue "lib" "libV")) (reference "lib" "libV"),
     ),
     (
       "a name the scope does not bind",
@@ -764,7 +773,13 @@ node = 1
 public export data Tree = Node Int
 """,
   ),
-  ("user", parse "import lib.*\nimport lib as L\n"),
+  (
+    "user",
+    parse """
+import lib.*
+import lib as L
+""",
+  ),
 ]
 
 test "a spelling names a declaration of the namespace its case says, bare, alias-qualified or from the prelude" =
@@ -772,27 +787,34 @@ test "a spelling names a declaration of the namespace its case says, bare, alias
     (answersOf
       (parse "public export data Option a = Some a | None\n")
       spellingUnits).saReference
-  let identOf ns m n = map Global (mkIdent ns (OriginModule m) n)
   expectEach [
     (
       "a value",
-      expectEqual (identOf NsValue "lib" "node") (reference "user" "node"),
+      expectEqual
+        (Some (declRef NsValue "lib" "node"))
+        (reference "user" "node"),
     ),
     (
       "a constructor",
-      expectEqual (identOf NsCtor "lib" "Node") (reference "user" "Node"),
+      expectEqual (Some (declRef NsCtor "lib" "Node")) (reference "user" "Node"),
     ),
     (
       "an alias-qualified value",
-      expectEqual (identOf NsValue "lib" "node") (reference "user" "L.node"),
+      expectEqual
+        (Some (declRef NsValue "lib" "node"))
+        (reference "user" "L.node"),
     ),
     (
       "an alias-qualified constructor",
-      expectEqual (identOf NsCtor "lib" "Node") (reference "user" "L.Node"),
+      expectEqual
+        (Some (declRef NsCtor "lib" "Node"))
+        (reference "user" "L.Node"),
     ),
     (
       "a prelude constructor",
-      expectEqual (identOf NsCtor "core" "None") (reference "user" "None"),
+      expectEqual
+        (Some (declRef NsCtor "core" "None"))
+        (reference "user" "None"),
     ),
   ]
 
@@ -862,6 +884,13 @@ public export data Tree = Node Int
   ("user", parse "import lib.*\n"),
 ]
 
+-- [expected] against whether [ms] declares the identity of [n] in module [m] and namespace
+-- [ns]; a failure prints the identity.
+expectDeclared : MarkSets -> Bool -> Ns -> String -> String -> Expectation
+expectDeclared ms expected ns m n =
+  let i = declId ns m n
+  expectEqual (i, expected) (i, ms.msDeclared i)
+
 test "the graph's declarations answer each identity for its module and namespace, private declarations included" =
   let ms =
     markSetsOf
@@ -871,31 +900,29 @@ test "the graph's declarations answer each identity for its module and namespace
       declaredUnits
       (flatMap snd declaredUnits)
       (Some (answersOf [] declaredUnits))
-  let declared ns m n = match mkIdent ns (OriginModule m) n
-    Some i => ms.msDeclared i
-    None => False
+  let declares = expectDeclared ms
   expectEach [
-    ("a private value", expectTrue (declared NsValue "lib" "hidden")),
-    ("a method", expectTrue (declared NsMethod "lib" "area")),
-    ("a constructor", expectTrue (declared NsCtor "lib" "Node")),
+    ("a private value", declares True NsValue "lib" "hidden"),
+    ("a method", declares True NsMethod "lib" "area"),
+    ("a constructor", declares True NsCtor "lib" "Node"),
     (
       "a value the module does not write",
-      expectFalse (declared NsValue "lib" "absent"),
+      declares False NsValue "lib" "absent",
     ),
     (
       "a value asked as a method",
-      expectFalse (declared NsMethod "lib" "hidden"),
+      declares False NsMethod "lib" "hidden",
     ),
     (
       "a method asked as a value",
-      expectFalse (declared NsValue "lib" "area"),
+      declares False NsValue "lib" "area",
     ),
     (
       "a constructor of another module",
-      expectFalse (declared NsCtor "user" "Node"),
+      declares False NsCtor "user" "Node",
     ),
     (
       "a module the graph does not hold",
-      expectFalse (declared NsValue "nowhere" "hidden"),
+      declares False NsValue "nowhere" "hidden",
     ),
   ]

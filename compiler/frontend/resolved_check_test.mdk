@@ -16,10 +16,9 @@ import frontend.ast.{
   Ns(..),
   Pat(..),
   identOriginBuiltin,
-  TyConOrigin(..),
-  mkIdent,
   noDeclLoc,
 }
+import frontend.name_scope_test.{declId}
 import frontend.resolved_check.{
   clauseGlobalFaults,
   clauseRefFaults,
@@ -168,11 +167,6 @@ test "a Global stamp on a name no local binder holds is no fault" =
   expectEqual [] (messages (fn [px b1] (ERef "g" (Global topIdent))))
 
 -- ── clause 3: a Global names a declaration of the graph ───────────────────
-
--- The identity of the declaration [n] of the module keyed [m] in [ns].
-declId : Ns -> String -> String -> Ident
-declId ns m n =
-  mkIdent ns (OriginModule m) n |> optionOrPanic "empty module key"
 
 -- A graph that declares the value `lib.v`, the method `lib.mth` and the
 -- constructor `lib.C`, and nothing else.

@@ -84,12 +84,10 @@ import frontend.ast.{
   DataVis(..),
   Expr(..),
   Lit(..),
-  NameRef(..),
   Ns(..),
   TyConOrigin(..),
-  mkIdent,
 }
-import frontend.ast_walk.{childExprs}
+import frontend.name_scope_test.{declRef, refsOf}
 import types.tc_types.{DeclEnvSeedAcc(..), GraphCtx, Kind(..)}
 import frontend.ast.{
   Field(..), Ident(..), TabKey(..), Variant(..), noBinderId, noDeclLoc,
@@ -510,22 +508,15 @@ impl Sz A where
 aliasCtorGraph : List (String, List Decl)
 aliasCtorGraph = [
   ("lib", declsOf "lib" "public export data Tree = Leaf | Node Int\n"),
-  ("main", declsOf "main" "import lib as L\n\nuseAlias = L.Node 5\n"),
-]
+  (
+    "main",
+    declsOf "main" """
+import lib as L
 
--- The references to [n] in the bodies of [decls].
-refsNamed : String -> List Decl -> List NameRef
-refsNamed n decls =
-  let walk e =
-    let here = match e
-      ERef m r => if m == n then [r] else []
-      _ => []
-    here ++ flatMap walk (childExprs e)
-  flatMap
-    (d => match d
-      DFunDef _ _ _ body _ _ => walk body
-      _ => [])
-    decls
+useAlias = L.Node 5
+""",
+  ),
+]
 
 test "an alias-qualified constructor is stamped with what the drive's scope answers for its written spelling" =
   let inputs = { defaultDriveInputs |
@@ -534,15 +525,11 @@ test "an alias-qualified constructor is stamped with what the drive's scope answ
   let mainOf mods = optionOr [] (lookupAssoc "main" mods)
   expectAll [
     expectEqual
-      (match mkIdent NsCtor (OriginModule "lib") "Node"
-        Some i => [Global i]
-        None => [])
-      (refsNamed
-        "Node"
-        (mainOf (snd (stampGraphDecls inputs [] aliasCtorGraph)))),
+      [declRef NsCtor "lib" "Node"]
+      (refsOf "Node" (mainOf (snd (stampGraphDecls inputs [] aliasCtorGraph)))),
     expectEqual
       []
-      (refsNamed
+      (refsOf
         "Node"
         (mainOf (snd (stampGraphDecls defaultDriveInputs [] aliasCtorGraph)))),
   ]
