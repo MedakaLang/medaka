@@ -24,7 +24,7 @@ every stage that needs to know what the string means keeps a scope of its own.
 | resolve, the stamps | a second scope walk, `stampExpr`, called from the typechecker per binding group; a local gets the sentinel `0` | `resolve.mdk:4790`, `checkBodyImpl` in `types/tc_module.mdk` |
 | `name_scope` | the ladder for values and methods, rungs 2 to 5, and each other namespace's rule (constructors, types, interfaces, effect labels: `namespaceBinding`); told its module's key, so its answers are `Ident`s | `frontend/name_scope.mdk` |
 | the typechecker | re-reads the import declarations: about fifty functions in `tc_scope`, `tc_env`, `tc_module`, `tc_decls`, `tc_init`, `tc_unify` and `typecheck` take a `DUse` list | `importFormRows` (`tc_scope.mdk:240`), `importDefinersOf` (`tc_module.mdk`) |
-| the mark pass | its own `bound` map; renames local `let` binders; asks `name_scope` through the mangler's surfaces, not resolve's | `rewriteArgScoped`, `unitScopesOf` and `scopeClassFrom` (`tc_mark.mdk`) |
+| the mark pass | its own `bound` map; renames local `let` binders; asks the drive's scope answers, which are built from resolve's `NameScope` of each module, not a scope of its own | `rewriteArgScoped`, `scopeClassFrom` and `scopeAnswersOf` (`tc_mark.mdk`) |
 | the dependency graph | its own `bound` set | `freeEVars` (`tc_groups.mdk:1054`) |
 | inference | `teVars` keyed by name, with a separate `teIsLocal` flag | `tc_env.mdk:1796` |
 | the mangler | a `bound` set of local names; rewrites every other `EVar` to `m<hex>__name`; appends `$pm` to a local that spells a mangled target | `renameScoped` (`types/private_mangle.mdk:1713`) |
@@ -371,7 +371,7 @@ b5 needs `name_scope` to answer an `Ident` for the module's own declarations and
 
 Each is sized for one review; each slice leaves the compiler's IR identical (same source, one `stdlib/`) and runs the census of §5.4.
 
-**First: one scope, stamped first.** Question: does the typechecker stamp a module once, before it marks it, and read the one scope resolve built? Depends on: the names-nm8 sprint merged (it changes `name_scope`'s answers to `Ident`s).
+**First: one scope, stamped first.** Question: does the typechecker stamp a module once, before it marks it, and read the one scope resolve built? Depends on: the names-nm8 sprint merged (it changes `name_scope`'s answers to `Ident`s). It landed as names-nm9-one-scope-stamped-first: b1, then b2, b3 and b4 as ONE slice (the single file's scope reports nothing and cost +2.16% of `check` alone, so only the mark pass's own scope going pays for it; the sum measured below base on every small workload), and the scope reaches the mark pass as answer functions on a `DriveInputs` field (`diScopeAnswers`), because `types/tc_types` cannot import `frontend.resolve`.
 
 | slice | surface | acceptance | depends on |
 |---|---|---|---|
@@ -384,6 +384,7 @@ Each is sized for one review; each slice leaves the compiler's IR identical (sam
 
 | slice | surface | acceptance | depends on |
 |---|---|---|---|
+| the namespace rules (N13) with MedakaLang/medaka#5443 | `name_scope.importRung`, `frontend/visibility.mdk` (the newtype's type name is not a constructor binding of an import), `docs/spec/SHADOW-SEMANTICS.md` lines 9-14 (where the ladder lives) | a fixture per row of the names-nm8 census rule table (every effect-label row and the explicit-beside-wildcard rows for constructors and types are unpinned today); a per-engine census class, because the change turns a rejection into an acceptance; `diff_compiler_shadow_semantics`, `diff_compiler_import_order` | the first sprint |
 | b5 the stamp reads the scope | `frontend/resolve.mdk` (`StampEnv`, `stampTopScope`), `frontend/name_scope.mdk` if a query is missing, `types/tc_module.mdk` (the scope handed to the stamp) | IR identity; the census; validator clause 3 on the compiler's graph and the census; the probe programs of §5.4 unchanged on `check`, `run`, `run --engine vm`, `build` | first sprint |
 | b6 the marked nodes keep their reference | `frontend/ast.mdk` and every match over the two nodes | IR identity; clause 3 over the marked nodes | b5 |
 | b7 the origin field | `frontend/ast.mdk`, `frontend/parser.mdk`, `frontend/resolve.mdk` (`stampGraphTyOrigins` fills it), the match sites (`git grep -w` over `compiler/` for each of the four constructors) | IR identity; validator clause 1 on every verb over the census | b5 |
@@ -560,13 +561,13 @@ Adopted under decision-triage, 2026-11-27, for step b (§5.4 holds the evidence)
   when one reader remains, which is the mangler reading the identity under `Names: NM4`
   (§6 deletes `unitSurfaces`), with #2640's answer applied to it: a loud rejection if
   private core values are not bindable, an acceptance on every engine if they are.
-- **N13. Whether constructors, types, interfaces and effect labels follow the value
-  ladder is brought to Val.** It survives triage: Q1 is blocked by SHADOW-SEMANTICS
-  (`docs/spec/SHADOW-SEMANTICS.md:11-12` scopes these namespaces out of the ladder) and
-  by programs the effect-label half would reject (`pds/lib/credential.mdk:29` imports
-  `lib.pbkdf2.{int32Be, pbkdf2HmacSha256}` and writes `<Kdf>` at `:107`), while Q2 (Rust,
-  Haskell and OCaml each have one rule for every namespace) and Q3 point to one rule.
-  Until she answers, `name_scope` reproduces each namespace's rule as it stands.
+- **N13. Constructors, types, interfaces and effect labels take Rust's rule, option B
+  (Val, 2026-11-28).** An explicit import beats a wildcard import of one spelling, and an
+  explicit import of a name the module declares is an error, in these four namespaces as
+  in values (SHADOW-SEMANTICS L3 and L4). The prelude row and the bare-`import m` effect-label
+  row keep their rules (`pds/lib/credential.mdk` imports `lib.pbkdf2.{int32Be,
+  pbkdf2HmacSha256}` and writes `<Kdf>`). It is one slice, in the second sprint of §5.5; until
+  it lands `name_scope` reproduces each namespace's rule as it stands.
 
 ## 10. What this changes in the epic
 
@@ -582,7 +583,7 @@ Adopted under decision-triage, 2026-11-27, for step b (§5.4 holds the evidence)
   mechanism, two readers of core's surface, and closes with the mangler's table under
   `Names: NM4` once #2640 has answered whether a private core value is bindable.
 - A namespace's rule (constructors, types, interfaces and effect labels against the value
-  ladder) is a question for Val (N13); until she answers, every namespace keeps its rule.
+  ladder) is decided (N13: Rust's rule, option B, Val 2026-11-28); its slice is in §5.5's second sprint.
 - #5263: every front door resolves (§5.3) and every drive takes a `ResolvedProgram` (§3.8).
   Open: the stamp move, the prelude target's double resolve (MedakaLang/medaka#5430) and the playground's single-module double resolve (MedakaLang/medaka#5432).
 - #5270: the grammar is §7.3; the "before the format freezes" constraint is restated in
