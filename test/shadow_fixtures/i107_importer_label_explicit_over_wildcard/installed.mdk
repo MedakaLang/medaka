@@ -1,0 +1,9 @@
+-- NS4: `import b.{bact}` installs b's label without naming it, at the
+-- wildcard rung, so the label `import a.{E, act}` names answers: 7
+import b.{bact}
+import a.{E, act}
+
+run1 : Unit -> <E> Int
+run1 () = act ()
+
+main = println (intToString (run1 ()))

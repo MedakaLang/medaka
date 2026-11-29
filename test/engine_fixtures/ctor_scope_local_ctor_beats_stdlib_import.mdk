@@ -1,8 +1,8 @@
 -- #1111 A-2.6 REGRESSION GUARD, the STDLIB reach of the same defect the module
 -- corpus pins as `llvm_fixtures_modules/ctor_scope_local_decl_wins/`.
 --
--- `import json.{Json, JNull}` names a constructor (`JNull`), so the import-scoped
--- constructor overlay contributes stdlib `json`'s whole `Json` decl — including the
+-- `import json.*` brings every constructor of stdlib `json`'s `Json` decl into
+-- scope at the import rung (an explicit `Json(..)` would be an error) — including the
 -- sibling `JString`, which this file never imports and which is a perfectly
 -- ordinary identifier a user may declare.  This file declares it, on its own `Tok`.
 -- A module's own top-level declaration is that module's name (SHADOW-SEMANTICS §1),
@@ -24,7 +24,7 @@
 -- renamed, re-point the import — do not delete the fixture; the property is that a
 -- LOCAL constructor outranks an imported sibling, and the stdlib is only the
 -- sharpest available witness that the defect was not confined to test modules.
-import json.{Json(..)}
+import json.*
 
 data Tok = JString String
 

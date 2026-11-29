@@ -326,8 +326,8 @@ public export data ModuleExports = ModuleExports {
   nameSet : OrdMap Unit,
   ctorTypes : OrdMap String,
   -- The member sets of the three namespaces an import's bound names are narrowed
-  -- against (`expCtors`, `expTypes`, `expInterfaces`), so that narrowing builds no
-  -- set per import path.  Filled by `indexExports` only.
+  -- against (`expCtors` but a `newtype`'s, `expTypes`, `expInterfaces`), so that
+  -- narrowing builds no set per import path.  Filled by `indexExports` only.
   ctorSet : OrdMap Unit,
   typeSet : OrdMap Unit,
   ifaceSet : OrdMap Unit,
@@ -389,7 +389,7 @@ indexExports exp = { exp |
       (reverseL
         (flatMap ((ty, ctors) => map (c => (c, ty)) ctors) exp.expTypeCtors))
       omEmpty,
-  ctorSet = omFromNames exp.expCtors omEmpty,
+  ctorSet = omFromNames (importableCtors exp) omEmpty,
   typeSet = omFromNames exp.expTypes omEmpty,
   ifaceSet = omFromNames exp.expInterfaces omEmpty,
 }
@@ -546,12 +546,16 @@ pathBoundNames (UseAlias _ a) exp = map (qualifiedLocal a) (wildBoundNames exp)
 -- abstract type's constructors are by never being exported.
 wildBoundNames : ModuleExports -> List String
 wildBoundNames exp =
-  exp.expValues
-    ++ exp.expTypes
-    ++ exp.expInterfaces
-    ++ filterList
-      (c => not (contains c (map fst exp.expNewtypeCtors)))
-      exp.expCtors
+  exp.expValues ++ exp.expTypes ++ exp.expInterfaces ++ importableCtors exp
+
+-- The constructors [exp] exports that an import can bind: every one but a
+-- `newtype`'s.  An import's spellings are one list over every namespace, so a
+-- `newtype`'s type name, which its constructor shares, would otherwise bind the
+-- constructor wherever the spelling came from (MedakaLang/medaka#5443).
+importableCtors : ModuleExports -> List String
+importableCtors exp =
+  let newtypeCtors = map fst exp.expNewtypeCtors
+  filterList (c => not (contains c newtypeCtors)) exp.expCtors
 
 -- The spelling the aliased module knows a name by: `A.Leaf` is `Leaf` under
 -- `import m as A`, and every other form binds a name under its own spelling.

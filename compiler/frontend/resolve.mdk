@@ -3804,6 +3804,10 @@ isAliasPath : UsePath -> Bool
 isAliasPath (UseAlias _ _) = True
 isAliasPath _ = False
 
+isWildPath : UsePath -> Bool
+isWildPath (UseWild _) = True
+isWildPath _ = False
+
 ctorDeclsBoundBy : OrdMap (List Decl) ->
   OrdMap ModuleExports ->
   List UsePath ->
@@ -4377,8 +4381,8 @@ surfaceOfModule ps known mid
   | mid == "core" = Some ps.psCoreExports
   | otherwise = findExports mid known
 
--- An explicit import of a name the module declares (`frontend/name_scope.mdk`,
--- rung 3 against rung 2), at the import member.
+-- An explicit import of a name the module declares in the same namespace
+-- (`frontend/name_scope.mdk`, rung 3 against rung 2), at the import member.
 importOwnNameErrors : NameScope -> List ResError
 importOwnNameErrors scope =
   flatMap
@@ -5252,13 +5256,14 @@ stampDeclWith top d = stampDecl (StampEnv top omEmpty) d
 --   *build the layers as ONE list, LOWEST precedence first, and fold it with
 --    `omFromPairs`, which inserts left to right so a LATER entry wins.*
 --
---     builtins < prelude < imports/re-exports < this module's own declarations
+--     builtins < prelude < wildcard imports and installed labels
+--              < named imports < this module's own declarations
 --
--- `tyOriginScope` (the consumer-side scope) spells all four layers;
+-- `tyOriginScope` (the consumer-side scope) spells all five layers;
 -- `typeOriginExports` (the producer-side export list) spells the last two — it
 -- emits a LIST rather than a map, but its consumers fold it with the same
 -- last-wins `omFromPairs` (`keepTypeOrigins`) or splice it in order into
--- `tyOriginScope`'s imports layer (`UseWild`), so the same convention decides it.
+-- `tyOriginScope`'s wildcard layer (`UseWild`), so the same convention decides it.
 --
 -- ⚠️ Until #1245 the two disagreed: `tyOriginScope` nested its `omFromPairs`
 -- calls OUTERMOST-first (own written first in the source but inserted last, so
@@ -5284,6 +5289,10 @@ stampDeclWith top d = stampDecl (StampEnv top omEmpty) d
 --     against a top-level one.  Resolve's use-time ambiguity machinery
 --     (`ambiguousBinding`) only ever fires on ≥2 IMPORTED spellings for this reason:
 --     a local declaration is not a participant in the ambiguity, it settles it.
+--   * an import that names a type, interface or label beats a wildcard import
+--     and a label an import installs without naming it, the rung rule of the
+--     module's scope (`frontend/name_scope.mdk`), so the two cannot answer a
+--     head differently.
 --   * imports beat the prelude, because the prelude is implicit and an explicit
 --     `import m.{Result}` is a deliberate statement about which `Result` is meant.
 --   * the prelude beats builtins only vacuously (they are disjoint today); the
@@ -5311,16 +5320,27 @@ tyOriginScope coreTypes known mid prog =
   -- a single line and hides the very thing this function's comment argues about.
   let builtinLayer = builtinTyOrigins ++ builtinEffOrigins
   let preludeLayer = map importedTyOrigin coreTypes
-  let importLayer =
-    map importedTyOrigin (flatMap (importedTypeOrigins known) (usePathsOf prog))
+  let paths = usePathsOf prog
+  let wildPaths = filterList isWildPath paths
+  let namedPaths = filterList (p => not (isWildPath p)) paths
+  -- Every label any import installs, and every head a wildcard binds, under
+  -- the heads and labels an import names: the scope's rung rule (name_scope's
+  -- `importRung`, `labelRung`).
+  let wildLayer =
+    map importedTyOrigin (flatMap (importedTypeOrigins known) wildPaths)
+      ++ map importedTyOrigin (flatMap (importedEffectOrigins known) paths)
+  let namedLayer =
+    map importedTyOrigin (flatMap (importedTypeOrigins known) namedPaths)
       ++ map
         importedTyOrigin
-        (flatMap (importedEffectOrigins known) (usePathsOf prog))
+        (flatMap (reexportedEffectOrigins known) namedPaths)
   let ownLayer =
     map (ownTyOrigin mid) (dataRecordNames prog)
       ++ map (ownIfaceOrigin mid) (interfaceNamesOf prog)
       ++ map (ownEffOrigin mid) (effectNames prog)
-  omFromPairs (builtinLayer ++ preludeLayer ++ importLayer ++ ownLayer) omEmpty
+  omFromPairs
+    (builtinLayer ++ preludeLayer ++ wildLayer ++ namedLayer ++ ownLayer)
+    omEmpty
 
 -- The language's own labels have one program-global identity, like its
 -- builtin type heads.

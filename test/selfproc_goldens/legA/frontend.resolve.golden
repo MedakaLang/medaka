@@ -223,6 +223,7 @@ isModId : String -> (String, List String) -> Bool
 isTaggedOriginKey : String -> Bool
 isTransparentDecl : Decl -> Bool
 isTupleCtorTyName : String -> Bool
+isWildPath : UsePath -> Bool
 keepAmbiguous : List String -> List (String, List String) -> List (String, List String)
 keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keepBoundMethods : Env -> List String -> List String

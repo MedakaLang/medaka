@@ -5,13 +5,16 @@
 -- (docs/spec/SHADOW-SEMANTICS.md, clauses L2 to L4); an alias-qualified spelling
 -- `A.n` by the export surfaces of every import aliased `A` (L10).  Constructors,
 -- types, interfaces and effect labels have their own ladder (the same document's
--- scope note): the module's own declaration answers over every import without a
--- diagnostic, every unaliased import is one rung, the prelude is no rung, and
--- every import of a module, a bare `import m` included, installs its effect
--- labels; `importRung` states the rung each import form binds at, per
--- namespace.  No type, impl, constraint or syntactic position takes part, so the
--- answer needs nothing above the frontend.  Local binders (rung 1) belong to the
--- consumer's own walk and are not represented here.
+-- scope note): the module's own declaration answers over every import, an
+-- explicit import over a wildcard one, and the prelude is no rung; every import
+-- of a module, a bare `import m` included, installs its effect labels, at the
+-- explicit rung only when it names the label; and every unaliased import binds
+-- a constructor at one rung.  `importRung` states the rung each import form
+-- binds at, per namespace.  An explicit import of a name the module declares is
+-- a collision in every namespace.  No type, impl, constraint or syntactic
+-- position takes part, so the answer needs nothing above the frontend.  Local
+-- binders (rung 1) belong to the consumer's own walk and are not represented
+-- here.
 --
 -- A declaration is identified by its namespace, its declaring module and the
 -- name it is declared under there, so one declaration reached through two import
@@ -40,6 +43,7 @@ import frontend.visibility.{
   ModuleExports,
   ValueDecl(..),
   directUnder,
+  expandMemberNames,
   filterNsInSetFor,
   nsCtors,
   nsEffects,
@@ -52,8 +56,25 @@ import frontend.visibility.{
   useModId,
   valueDeclsByName,
 }
-import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
-import support.util.{dedup, orElseOpt, reverseL, splitOnChar}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omFromPairs,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+  restrictedPairs,
+}
+import support.util.{
+  contains,
+  dedup,
+  dedupBy,
+  orElseOpt,
+  reverseL,
+  splitOnChar,
+}
 
 -- The rungs a module-level binding can come from, innermost first, and the
 -- source of an alias-qualified binding.
@@ -61,8 +82,8 @@ public export data NameRung =
   | RungOwn
   | RungExplicit
   | RungWild
-  -- The explicit and the wildcard rung as one, the rung every import binds a
-  -- constructor, type, interface or effect label at (`importRung`).
+  -- The explicit and the wildcard rung as one, the rung every unaliased import
+  -- binds a constructor at (`importRung`).
   | RungImport
   | RungPrelude
   -- Not a ladder rung: a dotted spelling `A.n` is never bare, nothing shadows
@@ -103,9 +124,9 @@ importPathOf (DAttrib _ d) = importPathOf d
 importPathOf _ = None
 
 -- A name bound twice where the ladder allows only one: an explicit import of a
--- name the module declares (rungs own and explicit, at the import member), or
--- an interface method and a top-level binding of one module (rungs own and own,
--- at the later declaration).
+-- name the module declares in the same namespace (rungs own and explicit, at the
+-- import member), or an interface method and a top-level binding of one module
+-- (rungs own and own, at the later declaration).
 public export data NameCollision = NameCollision {
   ncName : String,
   ncRungs : (NameRung, NameRung),
@@ -201,7 +222,10 @@ nameScopeWith key prelude prog surfaces =
   NameScope {
     scBound = bound,
     scImporters = importers,
-    scCollisions = ownCollisionsOf walk ++ importClashes bound binds,
+    scCollisions =
+      ownCollisionsOf walk
+        ++ importClashes bound binds
+        ++ spaceClashes prog surfaces,
     scPrelude = prelude.pnBindings,
     scAliases = fold insertAlias omEmpty surfaces,
     scSpaces = Ref None,
@@ -250,8 +274,9 @@ namespaceBinding scope NsMethod spelling = occurrenceBinding scope spelling
 namespaceBinding scope ns spelling =
   map (row => rungBinding row.srRung row.srBrought) (spaceRow scope ns spelling)
 
--- Every collision in the module, the duplicate declarations first and then the
--- explicit imports of an own name, each in source order.
+-- Every collision in the module, each kind in source order: the duplicate
+-- declarations, the explicit imports of an own value or method, then those of
+-- an own constructor, type, interface or label.
 export
 scopeCollisions : NameScope -> List NameCollision
 scopeCollisions scope = scope.scCollisions
@@ -527,22 +552,32 @@ ownClash b = NameCollision {
 
 -- ── constructors, types, interfaces and effect labels ──────────────────────
 
--- The rung an import of the form [path] binds a name of [ns] at.  A value or a
--- method is bound at the explicit rung by a member list or a dotted name and at
--- the wildcard rung by a wildcard, so the explicit import answers (L3).  A
--- constructor, type or interface is bound at one rung by every unaliased form,
--- so two declarations an explicit and a wildcard import bring are ambiguous.
--- An effect label is installed by every import of its module, a bare import
--- and an alias included, at that same rung.  A module alias binds the other
--- namespaces' dotted spellings only.
+-- The rung an import of the form [path] binds a name of [ns] at, an effect
+-- label aside (`labelRung`).  A value, method, type or interface is bound at
+-- the explicit rung by a member list or a dotted name and at the wildcard rung
+-- by a wildcard, so the explicit import answers (L3).  A constructor is bound at
+-- one rung by every unaliased form, so two declarations an explicit and a
+-- wildcard import bring are ambiguous: the engines pick a constructor by its
+-- spelling, so an explicit one cannot answer until they read a constructor's
+-- identity (MedakaLang/medaka#1319).  A module alias binds dotted spellings
+-- only.
 importRung : Ns -> UsePath -> NameRung
-importRung NsEffect _ = RungImport
 importRung _ (UseAlias _ _) = RungQualified
-importRung NsValue (UseWild _) = RungWild
-importRung NsMethod (UseWild _) = RungWild
-importRung NsValue _ = RungExplicit
-importRung NsMethod _ = RungExplicit
-importRung _ _ = RungImport
+importRung NsCtor _ = RungImport
+importRung _ (UseWild _) = RungWild
+importRung _ _ = RungExplicit
+
+-- The rung [imp] installs [label] at: the explicit rung when a member list or
+-- a dotted name names it, else the wildcard rung, whatever the form, a module
+-- alias and a bare import included.
+labelRung : SpaceImport -> String -> NameRung
+labelRung imp label = match imp.siPath
+  UseGroup _ _ => namedRung (contains label imp.siSpellings)
+  UseName _ => namedRung (contains label imp.siSpellings)
+  _ => RungWild
+
+namedRung : Bool -> NameRung
+namedRung named = if named then RungExplicit else RungWild
 
 -- The namespaces a scope answers beside the value ladder.
 spaces : List Ns
@@ -601,17 +636,25 @@ spaceImport _ = None
 
 -- A declaration an import brings alone is credited to the importing module,
 -- before any declaration an import's module re-exports beside another one of
--- the same name, which is credited to its declaring module.  An own
--- declaration answers over both.
+-- the same name, which is credited to its declaring module.  An explicit row
+-- answers over a wildcard row of its spelling, and an own declaration over
+-- both.
 spaceTable : String -> Ns -> List Decl -> List SpaceImport -> OrdMap SpaceRow
 spaceTable key ns prog imports =
   let binds = flatMap (spaceBinds ns) imports
-  let imported = fold addMerged (fold addSingle omEmpty binds) binds
+  let explicit = importRows (filter (b => b.ibRung == RungExplicit) binds)
+  let imported =
+    omFromPairs
+      (restrictedPairs (omKeys explicit) explicit)
+      (importRows (filter (b => b.ibRung /= RungExplicit) binds))
   let ownRow n = SpaceRow {
     srRung = RungOwn,
     srBrought = [Brought { brTarget = ownIdent key ns n, brModule = key }],
   }
   fold (m n => omInsert n (ownRow n) m) imported (ownSpaceNames ns prog)
+
+importRows : List ImportBind -> OrdMap SpaceRow
+importRows binds = fold addMerged (fold addSingle omEmpty binds) binds
 
 addSingle : OrdMap SpaceRow -> ImportBind -> OrdMap SpaceRow
 addSingle m b = match b.ibTargets
@@ -664,7 +707,7 @@ labelBind : SpaceImport -> String -> Option Ident -> List ImportBind
 labelBind imp label (Some t) = [
   ImportBind {
     ibName = label,
-    ibRung = importRung NsEffect imp.siPath,
+    ibRung = labelRung imp label,
     ibTargets = [t],
     ibLoc = imp.siLoc,
     ibModule = identModule t,
@@ -693,6 +736,56 @@ declBinds ns members origins imp =
       ibModule = useModId imp.siPath,
     }
   map bindOf (filterNsInSetFor imp.siPath members imp.siSpellings)
+
+-- An explicit import of a constructor, type, interface or label the module
+-- declares in that namespace, at the import member.  That the import names it
+-- decides, not the rung it binds at: a constructor a `T(..)` member brings
+-- collides though every import form binds constructors at one rung.  `core`
+-- binds none of these names (`spaceTables`).
+spaceClashes : List Decl -> List ImportedSurface -> List NameCollision
+spaceClashes prog surfaces = match flatMap namedSpellings surfaces
+  [] => []
+  named =>
+    let owns =
+      map (ns => (ns, omFromNames (ownSpaceNames ns prog) omEmpty)) spaces
+    let clashes (n, _, exp) =
+      any ((ns, own) => omHasKey n own && exportsIn ns exp n) owns
+    map
+      ((n, l, _) => NameCollision {
+        ncName = n,
+        ncRungs = (RungOwn, RungExplicit),
+        ncLoc = Some l,
+      })
+      (filter clashes named)
+
+-- Each spelling one import names, once, with the span of the member that
+-- names it and the surface it is named from: a member list's locals, `T(..)`
+-- expanded, and a dotted name's last component.  A wildcard, a module alias
+-- and a bare module import name none, and neither does an attributed import,
+-- which resolve's import fold does not read.
+namedSpellings : ImportedSurface -> List (String, Loc, ModuleExports)
+namedSpellings (ImportedSurface (DUse _ path useLoc) exp) =
+  if useModId path == "core" then
+    []
+  else
+    map ((n, l) => (n, l, exp)) (dedupBy fst (memberSpellings path useLoc exp))
+namedSpellings _ = []
+
+memberSpellings : UsePath -> Loc -> ModuleExports -> List (String, Loc)
+memberSpellings (UseGroup _ members) _ exp =
+  map ((_, local, l) => (local, l)) (flatMap (expandMemberNames exp) members)
+memberSpellings (UseName ns) useLoc _ = match singleImportName ns
+  Some n => [(n, useLoc)]
+  None => []
+memberSpellings _ _ _ = []
+
+-- Whether [exp] exports [n] in [ns].
+exportsIn : Ns -> ModuleExports -> String -> Bool
+exportsIn NsCtor exp n = omHasKey n exp.ctorSet
+exportsIn NsType exp n = omHasKey n exp.typeSet
+exportsIn NsIface exp n = omHasKey n exp.ifaceSet
+exportsIn NsEffect exp n = contains n exp.expEffects
+exportsIn _ _ _ = False
 
 -- ── alias-qualified spellings ──────────────────────────────────────────────
 

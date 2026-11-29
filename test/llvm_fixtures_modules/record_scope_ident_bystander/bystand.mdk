@@ -2,7 +2,7 @@
 -- declares its OWN named-field variant `Dup`, at its OWN type, and the binding
 -- asserted about (`bys`) has type `Int` — it mentions neither `RA` nor `RB`.
 --
--- It nonetheless imports rcolla's constructors WITH `(..)`, which is what makes this
+-- It nonetheless imports rcolla's constructors by a wildcard, which is what makes this
 -- able to fail rather than green by construction: rcolla's `Dup` is therefore in
 -- scope AND witnessed by an import of this module, so a record scope decision that
 -- omitted the own-declaration rung would find exactly ONE witnessed candidate and
@@ -25,7 +25,7 @@
 -- The rest of the rcolla import must keep working at the same time: `ACount` is not
 -- collided anywhere and is used here, so "the local record wins" cannot be bought by
 -- dropping the import.
-import rcolla.{RA(..), unRA}
+import rcolla.*
 
 public export data Plain =
   | Dup { px : Int }
