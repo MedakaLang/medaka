@@ -321,8 +321,8 @@ public export data StopResult =
    time the result is `Stopped`. Otherwise it is sent `process.Kill` and
    waited for until `deadline`, giving `Killed`. A `grace` of zero or less
    goes straight to the kill. Even when `deadline` has already passed, the
-   child is waited for up to a further 250 milliseconds after the kill and
-   checked once more, so a child the kill ended is still `Killed`.
+   child is waited for up to a further second after the kill, so a child
+   the kill ended is still `Killed`.
 
    `KillTimedOut` leaves the process running and undisposed, since a kill
    is not always immediate. There is no `CancelToken`: a stop is cleanup,
@@ -356,31 +356,28 @@ killStage p deadline =
     (deferPure deadline)
     []
     Killed
-    (deferThen (settleThenPoll p) (polled => match polled
+    (deferThen (settleExit p) (settled => match settled
       Ok (Some status) => deferPure (Ok (Killed status))
-      Ok None | Err ProcessBusy => deferPure (Ok KillTimedOut)
+      Ok None => deferPure (Ok KillTimedOut)
       Err err => deferPure (Err err)))
 
--- SIGKILL takes effect asynchronously, so the final observation after a kill
--- waits up to this long for the exit to become visible, and returns as soon
--- as it is seen.
+-- SIGKILL takes effect asynchronously, and a loaded machine can delay the
+-- exit by far more than a fixed short sleep. After the deadline has passed
+-- the child is waited for up to this long, and the wait ends at the first
+-- poll that sees it exit.
 killSettle : Duration
-killSettle = millis 250
+killSettle = millis 1000
 
-settleThenPoll : Process p ->
+settleExit : Process p ->
   Async <Clock, Exec p | e> (Result ProcessError (Option ExitStatus))
-settleThenPoll p = deferThen (after killSettle) (settle => waitSettled p settle)
-
-waitSettled : Process p ->
-  Deadline <Clock, Exec p | e> ->
-  Async <Clock, Exec p | e> (Result ProcessError (Option ExitStatus))
-waitSettled p settle = deferThen (waitBounded
+settleExit p = deferThen (after killSettle) (settle => deferThen (waitBounded
   p
   settle
   []
   (newCancelToken ())) (waited => match waited
   Ok (ChildExited status) => deferPure (Ok (Some status))
-  _ => liftIO (_ => pollExit p))
+  Ok _ => deferPure (Ok None)
+  Err err => deferPure (Err err)))
 
 stopStage : Process p ->
   ProcessSignal ->
