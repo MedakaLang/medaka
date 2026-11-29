@@ -181,11 +181,24 @@ makeSymlink target at
 Makes `at` a symbolic link to `target`.
 
 `target` is stored as written, so a relative `target` is read from the
-directory `at` lies in. A failed `ln` is an `Err` carrying its exit code and
-message.
+directory `at` lies in. A `target` or `at` that begins with `-` is a path,
+not an option. `at` must not exist. A path that exists, whether a file, a
+directory or a link to either, is an `Err`: a link made to a directory
+would be placed inside it and the call would still succeed. A failed link
+is an `Err` carrying its exit code and message.
 
 ```medaka
 > withScratchDir (dir => if makeSymlink "t" "\{dir}/l" == Ok () then Pass "linked" "linked" else Fail "no link" "linked" "none")
+Pass "" ""
+> withScratchDir (dir => if makeSymlink "-x" "\{dir}/l" == Ok () then expectSpawnOkLine "readlink" ["\{dir}/l"] "-x" else Fail "no link" "linked" "none")
+Pass "" ""
+> withScratchDir (dir => expectTrue (isErr (makeSymlink "t" dir)))
+Pass "" ""
+> withScratchDir (dir => expectTrue (makeSymlink dir "\{dir}/l" == Ok () && isErr (makeSymlink "t" "\{dir}/l")))
+Pass "" ""
+> withScratchDir (dir => expectTrue (isOk (writeFile "\{dir}/f" "") && isErr (makeSymlink "t" "\{dir}/f")))
+Pass "" ""
+> withScratchDir (dir => expectTrue (isErr (makeSymlink "t" "\{dir}/no/such/l")))
 Pass "" ""
 ```
 

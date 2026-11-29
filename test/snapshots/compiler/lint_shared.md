@@ -1,5 +1,5 @@
 # META
-source_lines=1236
+source_lines=1238
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -237,7 +237,9 @@ factFilePath facts path =
 -- canonical stdlib directory (a link into the stdlib is the stdlib's file), or
 -- the path as typed has a `stdlib` segment.  A `stdlib` segment among the
 -- canonical path's own ancestors does not count: a project checked out under a
--- directory named `stdlib` is not the stdlib.
+-- directory named `stdlib` is not the stdlib.  The typed-segment half is kept so
+-- the verdict of a path typed under `stdlib/` does not move, which makes one
+-- project's verdict depend on how its files are typed.
 export
 isStdlibFile : FileFacts -> String -> Bool
 isStdlibFile facts path = isSome facts.ffStdlibRel || isStdlibPath path

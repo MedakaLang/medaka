@@ -101,7 +101,7 @@ import tools.lint.{
   mergeProjectIntoTriples,
   runProjectRules,
 }
-import tools.lint_walk.{lintStdlibDir}
+import tools.lint_walk.{lintStdlibDir, underStdlibDir}
 import driver.package_graph.{entryDirOf}
 import tools.lint_core.{
   recordingStdlibIndex,
@@ -115,10 +115,10 @@ import tools.lint_cache.{
   LintEntry(..),
   ShardLoad(..),
   cacheDirOf,
-  contentHashOf,
   entryFindings,
   loadEntry,
   ruleSetStamp,
+  shardKeyOf,
   staleShard,
 }
 import tools.lint_baseline.{
@@ -1084,7 +1084,7 @@ cachedEntryWith : (StdlibIndex -> StdlibIndex) ->
   String ->
   <IO> Result ParseError LintEntry
 cachedEntryWith view roster keyOf idx cacheDir stamp target src =
-  let hash = contentHashOf src
+  let hash = shardKeyOf (underStdlibDir target) src
   let key = keyOf roster idx
   let loaded =
     localAnswersChecked
