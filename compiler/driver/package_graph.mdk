@@ -1025,7 +1025,8 @@ data LineFact = LineFact {
 -- `fPackages` holds the dependency lines, in manifest order, of every package
 -- any line names, keyed by its identity, the entry's package under
 -- `fRootCanon`; `fUnread` the lines of each of their manifests that the reader
--- refuses outside `[dependencies]`, keyed alike.
+-- refuses outside `[dependencies]`, keyed alike; `fDirs` the directory each
+-- was read from, spelled as its manifest's faults spell it.
 data Facts = Facts {
   fRoots : List String,
   fStdlib : Option String,
@@ -1034,6 +1035,7 @@ data Facts = Facts {
   fCachePkg : Option String,
   fPackages : OrdMap (List LineFact),
   fUnread : OrdMap (List Unread),
+  fDirs : OrdMap String,
 }
 
 readFacts : String -> List String -> <IO> Facts
@@ -1043,8 +1045,8 @@ readFacts entry roots =
   let rootDir = optionOr entryDir (findManifestDir entryDir)
   let rootCanon = canonicalOrSelf rootDir
   let cachePkg = map canonicalOrSelf (packageCacheRoot ())
-  let (packages, unread) =
-    readPackages cachePkg rootDir stdlib [(rootCanon, rootDir)] omEmpty omEmpty
+  let (packages, unread, dirs) =
+    readPackages cachePkg rootDir stdlib [(rootCanon, rootDir)]
   Facts {
     fRoots = roots,
     fStdlib = stdlib,
@@ -1053,6 +1055,7 @@ readFacts entry roots =
     fCachePkg = cachePkg,
     fPackages = packages,
     fUnread = unread,
+    fDirs = dirs,
   }
 
 -- The stdlib is the last root of a load; every caller orders its roots so.  A
@@ -1064,22 +1067,21 @@ lastRoot roots = match reverseL roots
 
 -- The lines of every package reachable through any line from the given
 -- (identity, directory) pairs, each package read once, and the lines of each
--- one's manifest that the reader refuses outside `[dependencies]`.
+-- one's manifest that the reader refuses outside `[dependencies]`, and the
+-- directory each was read from: the spelling it was first reached by.
 -- [cachePkg] is the canonical package cache and [rootDir] the root package's
 -- directory.
 readPackages : Option String ->
   String ->
   Option String ->
   List (String, String) ->
-  OrdMap (List LineFact) ->
-  OrdMap (List Unread) ->
-  <IO> (OrdMap (List LineFact), OrdMap (List Unread))
-readPackages cachePkg rootDir stdlib pending0 seen0 unread0 = go pending0 seen0 unread0
+  <IO> (OrdMap (List LineFact), OrdMap (List Unread), OrdMap String)
+readPackages cachePkg rootDir stdlib pending0 = go pending0 omEmpty omEmpty omEmpty
   where
-    go [] seen unread = (seen, unread)
-    go ((c, dir) :: rest) seen unread =
+    go [] seen unread dirs = (seen, unread, dirs)
+    go ((c, dir) :: rest) seen unread dirs =
       if omHasKey c seen then
-        go rest seen unread
+        go rest seen unread dirs
       else
         let said = readSaid dir
         let (deps, unreads) = partitionSaid said
@@ -1089,6 +1091,7 @@ readPackages cachePkg rootDir stdlib pending0 seen0 unread0 = go pending0 seen0 
           (lineTargets lines ++ rest)
           (omInsert c lines seen)
           (omInsert c unreads unread)
+          (omInsert c dir dirs)
 
 -- The canonical spellings of [dirs], as a set.
 canonicalSet : List String -> <IO> OrdMap Unit
@@ -1246,7 +1249,8 @@ packageRootAt roots dir c = omHasKey c roots || fileExists (manifestPath dir)
 -- its declared names; `pgCanon` the canonical spelling of every root the graph
 -- hands out; `pgPackageRoots` the canonical roots of every package of the load
 -- but the entry's: each dependency's and the stdlib's; `pgRootCanon` the
--- canonical directory of the root package.
+-- canonical directory of the root package; `pgDirs` the directory of each
+-- package, in reach order, as its manifest's faults spell it.
 export data PackageGraph = PackageGraph {
   pgRoots : List String,
   pgRootCanon : String,
@@ -1260,6 +1264,7 @@ export data PackageGraph = PackageGraph {
   pgRootNames : OrdMap String,
   pgDeclarers : OrdMap DepLine,
   pgOverrides : List (DepLine, DepLine),
+  pgDirs : List String,
 }
 
 -- The packages of the load of [entry] over [roots] (the stdlib root last), or
@@ -1518,6 +1523,7 @@ graphOf facts choice order =
         |> map (lf => (lf.lfLine.dlName, lf.lfLine))
         |> omFromFirst,
     pgOverrides = overrides facts choice others,
+    pgDirs = map (c => optionOr c (omLookup c facts.fDirs)) order,
   }
 
 -- The roots of the entry's package: every root but the stdlib, or the one root.
@@ -1571,6 +1577,12 @@ rootName g root = omLookup (canonOf g root) g.pgRootNames
 export
 rootPackageDir : PackageGraph -> String
 rootPackageDir g = g.pgRootCanon
+
+-- The directory of each package of [g]: the root package's, then every other
+-- in reach order, each spelled as the faults of its manifest spell it.
+export
+graphPackages : PackageGraph -> List String
+graphPackages g = g.pgDirs
 
 -- The requirements the entry manifest replaced: each package's line, then the
 -- entry manifest's line that holds instead.

@@ -24,10 +24,11 @@ import toml.{Toml(..), TomlValue(..), parse}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
-  toChars
+  toChars, toUpper
 }
 import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.util.{escOneHex2}
 
 -- ── the lines of a manifest ─────────────────────────────────────────────────
 
@@ -297,6 +298,24 @@ readManifestAt dir =
 export
 notAString : String -> String -> String
 notAString key remedy = "`\{key}` is not a string; write \{remedy}"
+
+{- | The fault of the key [key] whose path value holds the control character
+   [code] (`controlIn`).
+
+   > controlCharText "m" 10
+   "`m` holds a control character (U+000A), which a path cannot hold; write the path without the escape" -}
+export
+controlCharText : String -> Int -> String
+controlCharText key code =
+  "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
+
+{- | A code point below U+0100 as `U+` and four uppercase hex digits.
+
+   > codePointText 31
+   "U+001F" -}
+export
+codePointText : Int -> String
+codePointText code = "U+00\{toUpper (escOneHex2 code)}"
 
 {- | `profile` from the `[target]` section of a manifest's lines, `Ok None`
    when the manifest states no `[target]` key at all, and `Err` with the reason

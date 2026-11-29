@@ -1,5 +1,5 @@
 # META
-source_lines=390
+source_lines=409
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -28,10 +28,11 @@ import toml.{Toml(..), TomlValue(..), parse}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
-  toChars
+  toChars, toUpper
 }
 import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.util.{escOneHex2}
 
 -- ── the lines of a manifest ─────────────────────────────────────────────────
 
@@ -302,6 +303,24 @@ export
 notAString : String -> String -> String
 notAString key remedy = "`\{key}` is not a string; write \{remedy}"
 
+{- | The fault of the key [key] whose path value holds the control character
+   [code] (`controlIn`).
+
+   > controlCharText "m" 10
+   "`m` holds a control character (U+000A), which a path cannot hold; write the path without the escape" -}
+export
+controlCharText : String -> Int -> String
+controlCharText key code =
+  "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
+
+{- | A code point below U+0100 as `U+` and four uppercase hex digits.
+
+   > codePointText 31
+   "U+001F" -}
+export
+codePointText : Int -> String
+codePointText code = "U+00\{toUpper (escOneHex2 code)}"
+
 {- | `profile` from the `[target]` section of a manifest's lines, `Ok None`
    when the manifest states no `[target]` key at all, and `Err` with the reason
    when it states one but no profile can be read from it.  A target that cannot
@@ -396,9 +415,10 @@ linesOfKey inSection key ls = go "" ls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false))))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false) (mem "toUpper" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "escOneHex2" false))))
 (DData Public "Opener" () ((variant "OpensString" (ConPos (TyCon "String"))) (variant "OpensArray" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Opener")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OpensString" (PVar "$der$a0")) (PCon "OpensString" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OpensArray" (PVar "$der$a0")) (PCon "OpensArray" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Opener")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "OpensString" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OpensString ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "OpensArray" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OpensArray ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -446,6 +466,10 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "readManifestAt" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Some") (EApp (EVar "readManifestText") (EVar "src"))))) (EVar "None")))))
 (DTypeSig true "notAString" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "notAString" ((PVar "key") (PVar "remedy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a string; write "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))
+(DTypeSig true "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "controlCharText" ((PVar "key") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold; write the path without the escape"))))
+(DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig true "targetProfile" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "targetProfile" ((PVar "ls")) (EMatch (EApp (EApp (EVar "filter") (EVar "inTargetKey")) (EVar "ls")) (arm (PList) () (EApp (EVar "Ok") (EVar "None"))) (arm (PVar "stated") () (EMatch (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "target"))) (ELit (LString "profile"))) (EVar "stated")) (arm (PCon "Some" (PCon "TString" (PVar "p"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "p")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "profile"))) (ELit (LString "a profile name, such as `profile = \"wasmgc/node\"`"))))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"))))))))
 (DTypeSig false "inTargetKey" (TyFun (TyCon "ManifestLine") (TyCon "Bool")))
@@ -464,9 +488,10 @@ linesOfKey inSection key ls = go "" ls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false))))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false) (mem "toUpper" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "escOneHex2" false))))
 (DData Public "Opener" () ((variant "OpensString" (ConPos (TyCon "String"))) (variant "OpensArray" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Opener")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OpensString" (PVar "$der$a0")) (PCon "OpensString" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OpensArray" (PVar "$der$a0")) (PCon "OpensArray" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Opener")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "OpensString" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OpensString ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "OpensArray" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OpensArray ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -514,6 +539,10 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "readManifestAt" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Some") (EApp (EVar "readManifestText") (EVar "src"))))) (EVar "None")))))
 (DTypeSig true "notAString" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "notAString" ((PVar "key") (PVar "remedy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a string; write "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))
+(DTypeSig true "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "controlCharText" ((PVar "key") (PVar "code")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` holds a control character ("))) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a path cannot hold; write the path without the escape"))))
+(DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig true "targetProfile" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "targetProfile" ((PVar "ls")) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "inTargetKey")) (EVar "ls")) (arm (PList) () (EApp (EVar "Ok") (EVar "None"))) (arm (PVar "stated") () (EMatch (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "target"))) (ELit (LString "profile"))) (EVar "stated")) (arm (PCon "Some" (PCon "TString" (PVar "p"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "p")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "profile"))) (ELit (LString "a profile name, such as `profile = \"wasmgc/node\"`"))))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"))))))))
 (DTypeSig false "inTargetKey" (TyFun (TyCon "ManifestLine") (TyCon "Bool")))

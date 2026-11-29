@@ -9,10 +9,7 @@ canonicalPathId : List (String, String) -> List String -> String -> <IO> String
 chooseKeyText : String -> ImportNotes -> String
 citedManifests : PackageError -> List String
 clearLoadedSourceRecords : Unit -> Unit
-codePointText : Int -> String
-collectLibs : String -> List ManifestLine -> Result String (List (String, String))
 contextRootOf : PackageGraph -> List String -> String -> String -> String -> <IO> String
-controlCharText : String -> Int -> String
 cycleChain : String -> List String -> List String
 declaresText : String -> List String -> String
 depSpelling : String -> (String, String) -> <IO> List (List String)
@@ -130,7 +127,6 @@ parsedModule : (String -> String -> Result ParseError (List Decl)) -> String -> 
 pathFromManifest : String -> DepLine -> <IO> String
 projectTrustedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 readDeps : String -> <IO> List (String, String)
-readForeignLibs : String -> <IO> Result String (List (String, String))
 readModuleAt : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> String -> <IO> Result LoadError (List Decl)
 readSource : String -> <FileRead> Result String String
 readSourceE : String -> <FileRead> Result (Option String) String

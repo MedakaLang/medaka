@@ -8,6 +8,8 @@
    `compiler/tools/gate_cost.mdk` and `compiler/support/util.mdk`.
    `compiler/support/manifest.mdk` is in the loader's closure, so the entry
    walks it, but nothing counts its doctests; it takes a floor row here.
+   `compiler/driver/link_libraries_test.mdk` is a test sibling, outside every
+   entry's import closure, so its row is the one thing that runs it.
 
    Six are `gzip/lib/*.mdk`. Those are RUN — `Makefile`'s `test:` target
    carries a `medaka test gzip` directory target over the whole project —
@@ -50,8 +52,11 @@ test "compiler/tools/gate_cost.mdk executed >= 20 assertions" =
 test "compiler/support/util.mdk executed >= 7 assertions" =
   floorExpectation "compiler/support/util.mdk" 7
 
-test "compiler/support/manifest.mdk executed >= 19 assertions" =
-  floorExpectation "compiler/support/manifest.mdk" 19
+test "compiler/support/manifest.mdk executed >= 23 assertions" =
+  floorExpectation "compiler/support/manifest.mdk" 23
+
+test "compiler/driver/link_libraries_test.mdk executed >= 7 assertions" =
+  floorExpectation "compiler/driver/link_libraries_test.mdk" 7
 
 test "test/probe_runner.mdk executed >= 4 assertions" =
   floorExpectation "test/probe_runner.mdk" 4
