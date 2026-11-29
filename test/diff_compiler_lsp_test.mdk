@@ -3224,6 +3224,49 @@ test "an open file that links into a nested package is loaded in that package" =
             ),
           ])
 
+-- The `references` replies at `who` for the open file [uri], before and after
+-- the buffer becomes `main = println (who ++ who)`.
+referencesAcrossEdit : String ->
+  <Exec, IO> (List String, (Option Json, Option Json))
+referencesAcrossEdit uri =
+  let params line col = jObject [
+    ("textDocument", jObject [("uri", JString uri)]),
+    ("position", coordPos line col),
+    ("context", jObject [("includeDeclaration", JBool False)]),
+  ]
+  let (errors, out) = drive [
+    initCaps,
+    didOpenMsg uri linkedSrc,
+    rpc 2 "textDocument/references" (params 2 15),
+    didChangeMsg uri "import helper.{who}\n\nmain = println (who ++ who)\n",
+    rpc 3 "textDocument/references" (params 2 17),
+    bye,
+  ]
+  match decodeFrames out
+    Err e => (errors ++ [e], (None, None))
+    Ok objs => (errors, (resultTo 2 objs, resultTo 3 objs))
+
+-- The index names the file at its real path, so its locations are measured
+-- against the open buffer of the link, not the file on disk.
+test "references on an open link into a nested package are those of its real file" = withScratchDir
+  (dir => match linkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let real = "file://\{dir}/app/sub/x.mdk"
+      let (linkErrors, (linkBefore, linkAfter)) =
+        referencesAcrossEdit "file://\{dir}/app/lnk.mdk"
+      let (realErrors, (realBefore, realAfter)) = referencesAcrossEdit real
+      let before = Some (jArray [coordLocation real 2 15 18])
+      let after =
+        Some (jArray [coordLocation real 2 16 19, coordLocation real 2 23 26])
+      expectEach [
+        ("process", expectEqual [] (linkErrors ++ realErrors)),
+        ("real file before the edit", expectEqual before realBefore),
+        ("real file after the edit", expectEqual after realAfter),
+        ("link before the edit", expectEqual before linkBefore),
+        ("link after the edit", expectEqual after linkAfter),
+      ])
+
 -- # An open file whose import names no module
 
 unknownImportSrc : String
