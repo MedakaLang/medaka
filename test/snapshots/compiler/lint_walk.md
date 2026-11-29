@@ -1,5 +1,5 @@
 # META
-source_lines=1897
+source_lines=1907
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_walk.mdk — the lint runner: `lintProgram*` and the one
@@ -251,9 +251,19 @@ withCanonPath path ff = { ff | ffCanonPath = path }
 -- stdlib is its target's file and a project under some other `stdlib` directory
 -- is not.
 withStdlibRel : String -> FileFacts -> <IO> FileFacts
-withStdlibRel path ff =
-  let sdir = "\{canonicalOrSelf (lintStdlibDir ())}/"
-  { ff | ffStdlibRel = stripPrefix sdir (canonicalOrSelf path) }
+withStdlibRel path ff = { ff | ffStdlibRel = stdlibRelOf path }
+
+stdlibRelOf : String -> <IO> Option String
+stdlibRelOf path =
+  stripPrefix "\{canonicalOrSelf (lintStdlibDir ())}/" (canonicalOrSelf path)
+
+-- Whether the file at `path` lies under the canonical stdlib directory: the
+-- Bool `ffStdlibRel` carries.  It follows `MEDAKA_ROOT`, the executable's
+-- directory and the link a path is, none of which the file's bytes show, so a
+-- cached finding is keyed by it (`lint_cache.shardKeyOf`).
+export
+underStdlibDir : String -> <IO> Bool
+underStdlibDir path = isSome (stdlibRelOf path)
 
 -- `facts` knowing the canonical path of the file at `path` and its place in the
 -- stdlib.
@@ -1950,7 +1960,11 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig true "withCanonPath" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
 (DFunDef false "withCanonPath" ((PVar "path") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffCanonPath" (EVar "path")))))
 (DTypeSig false "withStdlibRel" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyEffect ("IO") None (TyCon "FileFacts")))))
-(DFunDef false "withStdlibRel" ((PVar "path") (PVar "ff")) (EBlock (DoLet false false (PVar "sdir") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EApp (EVar "lintStdlibDir") (ELit LUnit))))) (ELit (LString "/")))) (DoExpr (ERecordUpdate (EVar "ff") ((fa "ffStdlibRel" (EApp (EApp (EVar "stripPrefix") (EVar "sdir")) (EApp (EVar "canonicalOrSelf") (EVar "path")))))))))
+(DFunDef false "withStdlibRel" ((PVar "path") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffStdlibRel" (EApp (EVar "stdlibRelOf") (EVar "path"))))))
+(DTypeSig false "stdlibRelOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stdlibRelOf" ((PVar "path")) (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EApp (EVar "lintStdlibDir") (ELit LUnit))))) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "path"))))
+(DTypeSig true "underStdlibDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "underStdlibDir" ((PVar "path")) (EApp (EVar "isSome") (EApp (EVar "stdlibRelOf") (EVar "path"))))
 (DTypeSig false "withFilePlace" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyEffect ("IO") None (TyCon "FileFacts")))))
 (DFunDef false "withFilePlace" ((PVar "path") (PVar "ff")) (EApp (EApp (EVar "withStdlibRel") (EVar "path")) (EApp (EApp (EVar "withCanonPath") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EVar "ff"))))
 (DTypeSig true "mkFileFactsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyEffect ("IO") None (TyCon "FileFacts")))))))
@@ -2362,7 +2376,11 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig true "withCanonPath" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
 (DFunDef false "withCanonPath" ((PVar "path") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffCanonPath" (EVar "path")))))
 (DTypeSig false "withStdlibRel" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyEffect ("IO") None (TyCon "FileFacts")))))
-(DFunDef false "withStdlibRel" ((PVar "path") (PVar "ff")) (EBlock (DoLet false false (PVar "sdir") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EApp (EVar "lintStdlibDir") (ELit LUnit))))) (ELit (LString "/")))) (DoExpr (ERecordUpdate (EVar "ff") ((fa "ffStdlibRel" (EApp (EApp (EVar "stripPrefix") (EVar "sdir")) (EApp (EVar "canonicalOrSelf") (EVar "path")))))))))
+(DFunDef false "withStdlibRel" ((PVar "path") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffStdlibRel" (EApp (EVar "stdlibRelOf") (EVar "path"))))))
+(DTypeSig false "stdlibRelOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stdlibRelOf" ((PVar "path")) (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (EApp (EVar "lintStdlibDir") (ELit LUnit))))) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "path"))))
+(DTypeSig true "underStdlibDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "underStdlibDir" ((PVar "path")) (EApp (EVar "isSome") (EApp (EVar "stdlibRelOf") (EVar "path"))))
 (DTypeSig false "withFilePlace" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyEffect ("IO") None (TyCon "FileFacts")))))
 (DFunDef false "withFilePlace" ((PVar "path") (PVar "ff")) (EApp (EApp (EVar "withStdlibRel") (EVar "path")) (EApp (EApp (EVar "withCanonPath") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EVar "ff"))))
 (DTypeSig true "mkFileFactsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyEffect ("IO") None (TyCon "FileFacts")))))))

@@ -247,9 +247,19 @@ withCanonPath path ff = { ff | ffCanonPath = path }
 -- stdlib is its target's file and a project under some other `stdlib` directory
 -- is not.
 withStdlibRel : String -> FileFacts -> <IO> FileFacts
-withStdlibRel path ff =
-  let sdir = "\{canonicalOrSelf (lintStdlibDir ())}/"
-  { ff | ffStdlibRel = stripPrefix sdir (canonicalOrSelf path) }
+withStdlibRel path ff = { ff | ffStdlibRel = stdlibRelOf path }
+
+stdlibRelOf : String -> <IO> Option String
+stdlibRelOf path =
+  stripPrefix "\{canonicalOrSelf (lintStdlibDir ())}/" (canonicalOrSelf path)
+
+-- Whether the file at `path` lies under the canonical stdlib directory: the
+-- Bool `ffStdlibRel` carries.  It follows `MEDAKA_ROOT`, the executable's
+-- directory and the link a path is, none of which the file's bytes show, so a
+-- cached finding is keyed by it (`lint_cache.shardKeyOf`).
+export
+underStdlibDir : String -> <IO> Bool
+underStdlibDir path = isSome (stdlibRelOf path)
 
 -- `facts` knowing the canonical path of the file at `path` and its place in the
 -- stdlib.

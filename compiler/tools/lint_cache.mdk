@@ -30,7 +30,8 @@
 -- keeps the cache sound with no further work here.
 --
 -- ── two finding groups ────────────────────────────────────────────────────────
--- The index-free rules' findings are valid for as long as the binary is.  The
+-- The index-free rules' findings are valid for as long as the binary is and the
+-- file's stdlib-ness is (`shardKeyOf`).  The
 -- index-reading rules' findings were made against one declaration index.  They
 -- are stored with `indexKey`, the fingerprint of every row of that index
 -- (`lint_walk.indexKeyFor`), and with `indexAnswers`, each question the file's
@@ -144,9 +145,18 @@ cacheFormatVersion = 3
 -- (`hashStringHex`).  `hashString` masks its result to 30 bits, too thin to bet
 -- correctness on: a collision between two versions of one file is a STALE HIT,
 -- the silent wrongness this cache must not manufacture.
-export
 contentHashOf : String -> String
 contentHashOf src = hashStringHex src
+
+-- What a shard's findings depend on besides the file's bytes and its typed
+-- path: whether the file is the stdlib's (`lint_walk.underStdlibDir`).  The
+-- stdlib-scoped rules read it, and it moves with `MEDAKA_ROOT` and with the
+-- target of a link while the bytes and the typed path stay put, so the shard
+-- is keyed by it too.
+export
+shardKeyOf : Bool -> String -> String
+shardKeyOf inStdlib src =
+  if inStdlib then "\{contentHashOf src}+stdlib" else contentHashOf src
 
 -- ── the rule-set stamp ───────────────────────────────────────────────────────
 -- Editing a rule's LOGIC (its name unchanged) must invalidate every entry, so
