@@ -309,8 +309,10 @@ ledger_test.mdk: 3/3 passed
 ledger_test.mdk: total 4/4 passed
 ```
 
-A report with more than one section, or with more than one engine, ends with that
-`total` line. Its numbers are the `passed` and `failed` of the `--json` summary.
+A report with more than one section, or with more than one engine, closes with that
+`total` line, before any seed line. Its numbers are the `passed`, `failed` and
+`knownRed` of the `--json` summary: the line reads `P/T passed`, where T is
+`passed` + `failed` + `knownRed`.
 
 Three rules keep the privilege from leaking:
 

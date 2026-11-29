@@ -1671,17 +1671,18 @@ medakaTestSchema = jObject [
 ]
 
 exampleJson : (Example, ExResult) -> Json
--- Structurally identical to medaka_cli.mdk's `cliExampleJson` now that both
--- render an `ExResult` through the shared `exResultJsonFields`; the part worth
--- sharing already lives in tools/doctest.mdk, and each module owns its own
--- `--json` envelope (mcp.mdk is a CLI-independent server surface).
--- lint-disable-next-line rule-duplicate-body
+-- The CLI's `cliExampleJson` (test_cmd.mdk) renders the same fields through
+-- the shared `exResultJsonFields`; it keeps the unadjusted `line` and adds an
+-- `engine` per row, which this one-engine call omits.
 exampleJson (ex, res) =
   jObject
     ([("line", JInt (exampleLine ex - 1)), ("input", JString (exampleInput ex))]
       ++ exResultJsonFields res)
 
 doctestsJson : RunResult -> Json
+-- test_cmd.mdk's `cliDoctestsJson` builds the same four counts from the merged
+-- per-engine runs; sharing them would add an export to tools/doctest.mdk for
+-- two four-line bodies.
 doctestsJson run = jObject [
   ("total", JInt (runPassed run + runFailed run + runErrors run)),
   ("passed", JInt (runPassed run)),
@@ -1691,10 +1692,9 @@ doctestsJson run = jObject [
 ]
 
 propJson : GradedProp -> Json
--- Structurally identical to medaka_cli.mdk's `cliTestReportJson`-side
--- `cliPropJson` (#2295's `medaka test --json`, slice 4) — both render the
--- same `PropResult` shape for their own independent JSON envelope; neither
--- module imports the other, so not worth a shared module for one 5-line fn.
+-- Same fields as test_cmd.mdk's private `cliGradedPropJson`; each module owns
+-- its own `--json` envelope, and exporting the CLI's row builder for one
+-- ten-line function is not worth the widened surface.
 -- lint-disable-next-line rule-duplicate-body
 propJson row =
   let p = gradedPropRaw row

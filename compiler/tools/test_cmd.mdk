@@ -209,7 +209,6 @@ import tools.eval_props.{
   emitEvalPropEnd,
   decodeEvalPropRows,
   decodeEvalPropPrefix,
-  propResultJson,
   propFailureKindJson,
   startEvalPropWorker,
   takeEvalPropBootstrap,
@@ -312,9 +311,8 @@ import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
 
 -- `medaka test --filter <substring>`: does `needle` occur anywhere in
--- `haystack`? Same tiny definition as `prop_runner.mdk`'s copy — not shared
--- via support/util.mdk to keep this slice's snapshot bless scoped to the
--- files it names.
+-- `haystack`? Same tiny definition as `prop_runner.mdk`'s copy, kept local to
+-- each module rather than added to support/util.mdk.
 substringMatch : String -> String -> Bool
 substringMatch needle haystack = isSome (stringIndexOf needle haystack)
 
@@ -2515,19 +2513,27 @@ reportDoctests target result =
   putStr "\n"
   (
     runFailed result == 0 && runErrors result == 0,
-    Tally (runPassed result) (runFailed result + runErrors result) 0,
+    Tally {
+      tallyPassed = runPassed result,
+      tallyFailed = runFailed result + runErrors result,
+      tallyKnownRed = 0,
+    },
   )
 
 -- One phase's rows as the report's total line counts them: passed, failed
 -- (failures and errors), known-red.  They are the numbers `--json` `summary`
 -- carries, so the two cannot disagree.
-data Tally = Tally Int Int Int
+data Tally = Tally { tallyPassed : Int, tallyFailed : Int, tallyKnownRed : Int }
 
 noTally : Tally
-noTally = Tally 0 0 0
+noTally = Tally { tallyPassed = 0, tallyFailed = 0, tallyKnownRed = 0 }
 
 tallyAdd : Tally -> Tally -> Tally
-tallyAdd (Tally p f k) (Tally p2 f2 k2) = Tally (p + p2) (f + f2) (k + k2)
+tallyAdd (Tally p f k) (Tally p2 f2 k2) = Tally {
+  tallyPassed = p + p2,
+  tallyFailed = f + f2,
+  tallyKnownRed = k + k2,
+}
 
 tallyRows : Tally -> Int
 tallyRows (Tally p f k) = p + f + k
@@ -2539,7 +2545,7 @@ tallyRows (Tally p f k) = p + f + k
 -- summaries have.
 printTotalLine : List Engine -> String -> List Tally -> <IO> Unit
 printTotalLine engines target tallies =
-  let shown = listLen (filterList (t => tallyRows t > 0) tallies)
+  let shown = count (t => tallyRows t > 0) tallies
   let several = shown >= 2 || shown >= 1 && listLen engines >= 2
   if several then
     putStrLn ("\n" ++ totalLineText target (fold tallyAdd noTally tallies))
@@ -2561,8 +2567,8 @@ totalLineSuffix f k = " (\{intToString f} failed, \{intToString k} known-red)"
 -- rationale as `testLineTests` below (the elaborated body loses its ELoc, so
 -- recover each prop's line from the located raw parse). Matched by
 -- name (not position, unlike (b)'s `test "…"` fix): props are scoped to a name
--- match, not to (b)'s duplicate-name repair — a duplicate prop name is not
--- this slice's problem.
+-- match, not to (b)'s duplicate-name repair — a duplicate prop name is left
+-- as is.
 propLineTests : String -> List (String, Int)
 propLineTests tsrc = collectPropLines (targetDesugared tsrc)
 
@@ -2658,10 +2664,11 @@ runPropsPinned engines pair native stdlibDir target tsrc userDecls cases filterO
       let ok = printGradedPropRows rows
       (
         ok,
-        Tally
-          (cliCountPassedGradedProps rows)
-          (cliCountFailedGradedProps rows)
-          (knownRedCountProps rows),
+        Tally {
+          tallyPassed = cliCountPassedGradedProps rows,
+          tallyFailed = cliCountFailedGradedProps rows,
+          tallyKnownRed = knownRedCountProps rows,
+        },
       )
 
 printGradedPropRows : List GradedProp -> <IO> Bool
@@ -2751,10 +2758,11 @@ runTestDeclsPinned engines pair native runtimeDecls target tsrc userDecls filter
     let ok = printGradedTestRows engines target rows
     (
       ok,
-      Tally
-        (cliCountPassedGradedTests rows)
-        (cliCountFailedGradedTests rows)
-        (knownRedCountTests rows),
+      Tally {
+        tallyPassed = cliCountPassedGradedTests rows,
+        tallyFailed = cliCountFailedGradedTests rows,
+        tallyKnownRed = knownRedCountTests rows,
+      },
     )
 
 printGradedTestRows : List Engine -> String -> List GradedTest -> <IO> Bool
@@ -3000,8 +3008,7 @@ printTestVerdict target line name result =
 -- unqualified pass.
 --
 -- #2295 (d): the return tuple carries a 4th element, the `test "…"` phase's
--- structured results (`testDeclsReportPinned`, above) — §4 of this slice's packet
--- licenses extending this shape (not reverting it) — plus a 5th, whether the
+-- structured results (`testDeclsReportPinned`, above), plus a 5th, whether the
 -- module was exempted from typechecking (`typecheckExempt`, F7: #1680/#1443's
 -- skip marker would otherwise be human-arm-stderr-only, invisible to `--json`/MCP).
 --
@@ -5096,13 +5103,11 @@ testHelpText = stringConcat [
   "target. Outside any project, pass a file.mdk or dir target.\n"
 ]
 
--- #2316: any `--`-prefixed token must be one of the known `medaka test`
--- flags. The pre-#2316 `testTargets` fallthrough (`startsWith "--" x =
--- testTargets rest`) dropped ANY unrecognized `--`-shaped token
--- unconditionally — so `--engines=native` (the `=`-form, which nothing then
--- parsed as `--engines`) silently vanished, `parseTestEngines` saw no
--- `--engines`/`--native` at all, and the run fell back to the default engine and
--- exited 0 with no diagnostic.  The spec below is what rejects it now.
+-- Any `--`-prefixed token must be one of the known `medaka test` flags.
+-- Dropping an unrecognized `--`-shaped token would let `--engines=native` (the
+-- `=`-form, which nothing parses as `--engines`) vanish, so the run would fall
+-- back to the default engine and exit 0 with no diagnostic.  The spec below
+-- rejects it instead.
 -- Declaration order is the roster order, reproducing the old
 -- `testBoolFlags ++ testValueFlags` rendering.
 --
@@ -5184,7 +5189,7 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
 -- order: a repeated engine would run, and be counted, twice.
 parseEngineList : String -> Result String (List Engine)
 parseEngineList spec =
-  let names = nub (filterList (/= "") (map trimAscii (split "," spec)))
+  let names = split "," spec |> map trimAscii |> filterList (/= "") |> nub
   match names
     [] => Err "--engines requires at least one of: eval, native, wasm"
     _ => parseEngineNames names
@@ -5303,68 +5308,23 @@ runTestOne engines cases filterOpt target =
   let ok = runTest engines rtPath corePath target roots cases filterOpt
   if ok then () else stageExit 1
 
-export
-cliTestReportOk : Option String ->
-  List (Engine, RunResult) ->
-  List PropResult ->
-  List (Engine, String, Int, ExResult) ->
-  Bool
-cliTestReportOk typeError runs props tests =
-  isNone typeError
-    && cliAllDoctestRunsOk runs
-    && cliAllPropsPass props
-    && cliAllTestsPass tests
-
 cliAllDoctestRunsOk : List (Engine, RunResult) -> Bool
 cliAllDoctestRunsOk [] = True
 cliAllDoctestRunsOk ((_, run) :: rest) =
   runFailed run == 0 && runErrors run == 0 && cliAllDoctestRunsOk rest
 
-cliAllPropsPass : List PropResult -> Bool
-cliAllPropsPass [] = True
-cliAllPropsPass (p :: rest) = propResultPassed p && cliAllPropsPass rest
-
-cliAllTestsPass : List (Engine, String, Int, ExResult) -> Bool
-cliAllTestsPass [] = True
-cliAllTestsPass ((_, _, _, Pass _ _) :: rest) = cliAllTestsPass rest
-cliAllTestsPass (_ :: _) = False
-
 -- Every engine's doctest run as one: the counts add, the examples follow in
 -- engine order.  The `doctests` block and the `summary` count a row once per
 -- engine that ran it.
 cliMergedDoctestRun : List (Engine, RunResult) -> RunResult
-cliMergedDoctestRun [] = RunResult 0 0 0 0 []
-cliMergedDoctestRun ((_, RunResult t p f e d) :: rest) =
-  match cliMergedDoctestRun rest
-    RunResult t2 p2 f2 e2 d2 =>
+cliMergedDoctestRun runs = fold addRun (RunResult 0 0 0 0 []) runs
+  where
+    addRun (RunResult t p f e d) (_, RunResult t2 p2 f2 e2 d2) =
       RunResult (t + t2) (p + p2) (f + f2) (e + e2) (d ++ d2)
 
-cliCountPassProps : List PropResult -> Int
-cliCountPassProps [] = 0
-cliCountPassProps (p :: rest) =
-  (if propResultPassed p then 1 else 0) + cliCountPassProps rest
-
-cliCountFailProps : List PropResult -> Int
-cliCountFailProps [] = 0
-cliCountFailProps (p :: rest) =
-  (if propResultPassed p then 0 else 1) + cliCountFailProps rest
-
-cliCountPassTests : List (Engine, String, Int, ExResult) -> Int
-cliCountPassTests [] = 0
-cliCountPassTests ((_, _, _, Pass _ _) :: rest) = 1 + cliCountPassTests rest
-cliCountPassTests (_ :: rest) = cliCountPassTests rest
-
-cliCountFailTests : List (Engine, String, Int, ExResult) -> Int
-cliCountFailTests [] = 0
-cliCountFailTests ((_, _, _, Pass _ _) :: rest) = cliCountFailTests rest
-cliCountFailTests (_ :: rest) = 1 + cliCountFailTests rest
-
+-- The same rows as mcp.mdk's `exampleJson` plus the row's `engine`, which the
+-- MCP envelope leaves out because an `mcp` call runs one engine.
 cliExampleJson : Engine -> (Example, ExResult) -> Json
--- Structurally identical to mcp.mdk's `exampleJson` now that both render an
--- `ExResult` through the shared `exResultJsonFields`; the part worth sharing
--- already lives in tools/doctest.mdk, and each module owns its own `--json`
--- envelope.
--- lint-disable-next-line rule-duplicate-body
 cliExampleJson engine (ex, res) =
   jObject
     ([
@@ -5375,6 +5335,9 @@ cliExampleJson engine (ex, res) =
       ++ exResultJsonFields res)
 
 cliDoctestsJson : List (Engine, RunResult) -> Json
+-- mcp.mdk's `doctestsJson` builds the same four counts from its one run;
+-- sharing them would add an export to tools/doctest.mdk for two four-line
+-- bodies.
 cliDoctestsJson runs =
   let run = cliMergedDoctestRun runs
   jObject [
@@ -5388,23 +5351,6 @@ cliDoctestsJson runs =
 cliEngineExamplesJson : (Engine, RunResult) -> List Json
 cliEngineExamplesJson (engine, run) =
   map (cliExampleJson engine) (runDetails run)
-
-cliPropJson : PropResult -> Json
-cliPropJson = propResultJson
-
--- #2588: every `test "…"` result names the engine that produced it. Under
--- `--engines eval,native` the same test appears twice, once per engine, and the
--- field is what tells the two apart; under the default single engine it still
--- says which one ran, so a reader never has to infer it from the flags.
-cliTestJson : (Engine, String, Int, ExResult) -> Json
-cliTestJson (engine, name, line, result) =
-  jObject
-    ([
-        ("name", JString name),
-        ("line", JInt line),
-        ("engine", JString (engineName engine)),
-      ]
-      ++ exResultJsonFields result)
 
 cliTypeErrorField : Option String -> List (String, Json)
 cliTypeErrorField None = []
@@ -5432,62 +5378,6 @@ cliDoctestRunEngineNames ((e, _) :: rest) = e :: cliDoctestRunEngineNames rest
 cliPrimaryEngineName : List Engine -> String
 cliPrimaryEngineName [] = "unknown"
 cliPrimaryEngineName (e :: _) = engineName e
-
--- The full envelope: doctests + properties (same shape medaka_test's
--- `testReportJson` uses) PLUS a `tests` array for `test "…"` decls, and a
--- `summary` folding all three phases together — this is the field
--- `testReportJson` cannot provide (it never runs this phase, by its own
--- documented scope), and the one this slice's acceptance check depends on.
---
--- A row is counted once per engine that ran it: the `doctests` block and the
--- `summary` add every engine's examples, and each example, property and test
--- row names its own `engine` (#2588).  The top-level `engine` is the
--- first-requested engine, the field medaka_test's envelope carries (#2341).
-export
-cliTestReportJson : String ->
-  Option String ->
-  List Engine ->
-  List (Engine, RunResult) ->
-  List PropResult ->
-  List (Engine, String, Int, ExResult) ->
-  Bool ->
-  Json
-cliTestReportJson path typeError engines runs props tests typecheckSkipped =
-  let runEngines =
-    if isNone typeError then cliDoctestRunEngineNames runs else engines
-  jObject
-    ([
-        ("file", JString path),
-        ("engine", JString (cliPrimaryEngineName runEngines)),
-      ]
-      ++ cliTypeErrorField typeError
-      ++ cliTypecheckSkippedField typecheckSkipped
-      ++ [
-        ("doctests", cliDoctestsJson runs),
-        ("properties", jArray (map cliPropJson props)),
-        ("tests", jArray (map cliTestJson tests)),
-        (
-          "summary",
-          jObject [
-            (
-              "passed",
-              JInt
-                (runPassed (cliMergedDoctestRun runs)
-                  + cliCountPassProps props
-                  + cliCountPassTests tests),
-            ),
-            (
-              "failed",
-              JInt
-                (runFailed (cliMergedDoctestRun runs)
-                  + runErrors (cliMergedDoctestRun runs)
-                  + cliCountFailProps props
-                  + cliCountFailTests tests),
-            ),
-            ("ok", JBool (cliTestReportOk typeError runs props tests)),
-          ],
-        ),
-      ])
 
 -- Ledger-aware JSON keeps raw operands/detail and only changes the reported
 -- status for a held pin. Drained and changed pins remain failures with their
@@ -5594,6 +5484,16 @@ cliCountFailedGradedTests [] = 0
 cliCountFailedGradedTests (row :: rest) =
   (if gradedTestPassed row then 0 else 1) + cliCountFailedGradedTests rest
 
+-- The full envelope: doctests + properties (same shape medaka_test's
+-- `testReportJson` uses) PLUS a `tests` array for `test "…"` decls, and a
+-- `summary` folding all three phases together — the field `testReportJson`
+-- cannot provide, because it never runs the `test "…"` phase.
+--
+-- A row is counted once per engine that ran it: the `doctests` block and the
+-- `summary` add every engine's examples, and each example, property and test
+-- row names its own `engine`, so the same row under two engines can be told
+-- apart.  The top-level `engine` is the first-requested engine, the field
+-- medaka_test's envelope carries.
 export
 cliGradedTestReportJson : String ->
   Option String ->
@@ -5607,6 +5507,7 @@ cliGradedTestReportJson path reportError engines runs props tests typecheckSkipp
   let runEngines =
     if isNone reportError then cliDoctestRunEngineNames runs else engines
   let known = knownRedCountProps props + knownRedCountTests tests
+  let merged = cliMergedDoctestRun runs
   jObject
     ([
         ("file", JString path),
@@ -5624,15 +5525,15 @@ cliGradedTestReportJson path reportError engines runs props tests typecheckSkipp
             (
               "passed",
               JInt
-                (runPassed (cliMergedDoctestRun runs)
+                (runPassed merged
                   + cliCountPassedGradedProps props
                   + cliCountPassedGradedTests tests),
             ),
             (
               "failed",
               JInt
-                (runFailed (cliMergedDoctestRun runs)
-                  + runErrors (cliMergedDoctestRun runs)
+                (runFailed merged
+                  + runErrors merged
                   + cliCountFailedGradedProps props
                   + cliCountFailedGradedTests tests),
             ),

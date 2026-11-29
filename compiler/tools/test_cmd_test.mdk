@@ -775,7 +775,20 @@ test "--json carries the seed only when the run failed, and leaves stderr empty"
 -- A doctest, a prop and two `test` decls, one of which fails.
 threeSectionSrc : String
 threeSectionSrc =
-  "import test.{expectEqual}\n\n-- > f 1\n-- 2\nf : Int -> Int\nf x = x + 1\n\nprop \"succ\" (x : Int) = f x == x + 1\n\ntest \"good\" = expectEqual 2 (f 1)\n\ntest \"bad\" = expectEqual 3 (f 1)\n"
+  """
+import test.{expectEqual}
+
+-- > f 1
+-- 2
+f : Int -> Int
+f x = x + 1
+
+prop "succ" (x : Int) = f x == x + 1
+
+test "good" = expectEqual 2 (f 1)
+
+test "bad" = expectEqual 3 (f 1)
+"""
 
 test "a report of several sections ends with one total equal to the --json summary" =
   withFixtures
@@ -824,8 +837,10 @@ summaryField key out = flatMap (J.get key) (jsonMember "summary" out)
 -- The last line of [out] before its seed line, if it has one.
 lastBeforeSeed : String -> String
 lastBeforeSeed out =
-  lastNonEmpty
-    (join "\n" (filter (l => not (startsWith "seed: " l)) (lines out)))
+  lines out
+    |> filter (l => not (startsWith "seed: " l))
+    |> join "\n"
+    |> lastNonEmpty
 
 test "a --json type-error refusal carries no seed" =
   withFixtures

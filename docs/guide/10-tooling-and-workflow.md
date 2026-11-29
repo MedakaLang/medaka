@@ -114,8 +114,8 @@ total.mdk: total 4/4 passed
 ```
 
 Both doctests matched, the property held for its 100 generated pairs, and the named
-test passed. The last line counts all four. The `main` at the bottom is there only so the file also runs with
-`medaka run`.
+test passed. The last line counts all four. The `main` at the bottom is there
+only so the file also runs with `medaka run`.
 
 `test` compiles the file with the native backend, the same one `medaka build`
 uses, and runs the doctests, properties and named tests through that binary,
