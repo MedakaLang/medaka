@@ -418,8 +418,9 @@ stopStubborn (deadlineMs, graceMs) =
         Ok (Read _) => match stopAndDispose p graceMs (deadlineIn deadlineMs)
           (Ok KillTimedOut, ms, _) => Ok (KillTimedOut, ms)
           (Ok result, ms, Ok _) => Ok (result, ms)
-          (Ok result, _, Err _) =>
-            Err "\{showResult result}, then dispose failed"
+          (Ok result, ms, Err _) =>
+            Err
+              "\{showResult result} after \{intToString ms} ms, then dispose failed"
           (Err _, _, _) => Err "the stop answered an error"
         _ =>
           match stopAndDispose p 0 (deadlineIn boundMs)
@@ -448,7 +449,12 @@ test "the Terminate grace wait ends at the caller deadline" =
           _ => False))
     Err why => fail why
 
-test "an expired deadline still observes the child reaped by Kill" = expectTrue
-  (match stopStubborn (-1, 0)
-    Ok (Killed _, _) => True
-    _ => False)
+test "an expired deadline still observes the child reaped by Kill" =
+  match stopStubborn (-1, 0)
+    Ok (result, ms) =>
+      labelFail
+        "\{showResult result} after \{intToString ms} ms"
+        (expectTrue (match result
+          Killed _ => True
+          _ => False))
+    Err why => fail why
