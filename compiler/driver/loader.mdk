@@ -2394,6 +2394,7 @@ packageFaultsOf typed roots = match packageGraphOfTyped roots typed
 
 -- The entry file `entryFileOf` names for [typed] and the package graph of the
 -- load of that file over [roots], or the faults that fail the load.
+export
 packageGraphOfTyped : List String ->
   String ->
   <IO> Result LoadError (String, PackageGraph)

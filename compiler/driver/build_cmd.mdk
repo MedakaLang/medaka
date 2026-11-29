@@ -44,16 +44,14 @@ import driver.loader.{
   loadErrorMessage,
   manifestSiteRoot,
   packageFaultsOf,
-  entryFileOf,
+  packageGraphOfTyped,
   readDeps,
   targetEntryRoots,
   targetSearchRoots,
 }
-import driver.package_graph.{
-  PackageGraph, entryDirOf, graphPackages, packageGraphOf
-}
+import driver.package_graph.{PackageGraph, entryDirOf, graphPackages}
 import driver.link_libraries.{
-  ForeignLib(..), LinkPlan(..), Remedy(..), linkPlanOf
+  ForeignLib(..), LinkPlan(..), Remedy(..), emptyLinkPlan, linkPlanOf
 }
 import support.manifest.{keyValueLine}
 import support.path.{
@@ -1159,7 +1157,12 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
       (emitProg2, emitArgs2)
   -- The build's packages and the libraries they declare are judged before the
   -- emitter runs, so a fault in them prints alone.
-  match linkInputsOf frontGate cc tmpDir stdlibDir inputAbs inputHome
+  let place = EntryPlace {
+    epStdlibDir = stdlibDir,
+    epInput = inputAbs,
+    epHome = inputHome,
+  }
+  match linkInputsOf frontGate paths tmpDir place
     Err status => buildErr status
     Ok (projRoot, plan) =>
       -- A note goes to stderr before the emitter's own lines on the plain
@@ -1252,6 +1255,14 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
                     envelope
                     (withBuildNotes keptIr "" keepNotes res))
 
+-- Where a build's entry lies: the stdlib directory, the entry's absolute path,
+-- and the directory its package is found from.
+data EntryPlace = EntryPlace {
+  epStdlibDir : String,
+  epInput : String,
+  epHome : String,
+}
+
 -- What `build` judges before any target-specific step, on either target: the
 -- graph of the packages and the project's `site-root`, for a `build` whose
 -- emitter child runs the front gate ([frontGate] `Some`).  A fault of the
@@ -1260,26 +1271,19 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
 -- the child, whose envelope carries the packages' fault (`R-PACKAGE-MANIFEST`):
 -- printing it here would turn it into `R-BUILD-FAILED`.  `Ok None` = no graph
 -- to plan from.
--- [inputHome] is the directory the entry's package is found from.
 judgedFirst : Option GateAsk ->
-  String ->
-  String ->
-  String ->
+  EntryPlace ->
   <IO> Result String (Option PackageGraph)
-judgedFirst None _ _ _ = Ok None
-judgedFirst (Some ask) stdlibDir inputAbs inputHome =
-  let roots = targetSearchRoots stdlibDir inputAbs
-  match packageGraphOf (entryFileOf roots inputAbs) roots
-    Err _ =>
-      if ask.askDiagJson then
-        Ok None
-      else
-        Err
-          (optionOr "" (map loadErrorMessage (packageFaultsOf inputAbs roots)))
-    Ok g =>
+judgedFirst None _ = Ok None
+judgedFirst (Some ask) place =
+  let roots = targetSearchRoots place.epStdlibDir place.epInput
+  match packageGraphOfTyped roots place.epInput
+    Err fault =>
+      if ask.askDiagJson then Ok None else Err (loadErrorMessage fault)
+    Ok (_, g) =>
       if ask.askDiagJson then
         Ok (Some g)
-      else match siteRootFault inputHome
+      else match siteRootFault place.epHome
         Some why => Err "error: \{why}"
         None => Ok (Some g)
 
@@ -1296,22 +1300,22 @@ siteRootFault inputHome = do
 -- and the plan of the link.  A value that cannot name a directory, or a library
 -- the linker does not find, is its own error.
 linkInputsOf : Option GateAsk ->
+  BuildPaths ->
   String ->
-  String ->
-  String ->
-  String ->
-  String ->
+  EntryPlace ->
   <IO> Result String (String, LinkPlan)
--- The native test engines build in a scratch project, whose manifest names no
--- libraries: their link carries none.
-linkInputsOf frontGate cc tmpDir stdlibDir inputAbs inputHome =
-  match judgedFirst frontGate stdlibDir inputAbs inputHome
+linkInputsOf frontGate paths tmpDir place =
+  let cc = paths.bpCc
+  match judgedFirst frontGate place
     Err status => Err status
-    Ok None => Ok (inputHome, noLinkPlan)
+    -- No graph to plan from: a build with no front gate reads no plan,
+    -- whatever its manifest says, and the `--json` route leaves a fault of the
+    -- packages to its child.
+    Ok None => Ok (place.epHome, emptyLinkPlan)
     Ok (Some g) =>
       let root = match graphPackages g
         r :: _ => r
-        [] => inputHome
+        [] => place.epHome
       match linkPlanOf g
         Err why => Err "error: \{why}"
         Ok plan =>
@@ -1320,9 +1324,6 @@ linkInputsOf frontGate cc tmpDir stdlibDir inputAbs inputHome =
           else match foreignLibErr cc tmpDir "\{root}/medaka.toml" plan.lpLibs
             Some why => Err why
             None => Ok (root, plan)
-
-noLinkPlan : LinkPlan
-noLinkPlan = LinkPlan { lpLibs = [], lpNotes = [] }
 
 -- ---- wasm (WasmGC + wasm-tools) target ----
 -- Structurally identical to runBuildNative: run the emitter (here the WasmGC
@@ -1423,63 +1424,68 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
   -- here; without this, runCommand fails with a bare "No such file or directory"
   -- that names neither the variable nor the fix.
   let edgeOutErr = edgeOutPathError outPath
-  let judged =
-    judgedFirst frontGate stdlibDir inputAbs (entryDirOf stdlibDir inputAbs)
-  let judgedErr = match judged
+  let place = EntryPlace {
+    epStdlibDir = stdlibDir,
+    epInput = inputAbs,
+    epHome = entryDirOf stdlibDir inputAbs,
+  }
+  let early = match judgedFirst frontGate place
     Err status => Some status
-    Ok _ => None
-  if isSome judgedErr then
-    buildErr (optionOr "" judgedErr)
-  else if isSome edgeOutErr then
-    buildErr (optionOr "" edgeOutErr)
-  else if wasmEmitter == "" then
-    buildErr ("error: " ++ wasmEmitterUnset "--target wasm")
-  else if not (fileExists wasmEmitter) then
-    buildErr ("error: " ++ wasmEmitterMissing wasmEmitter)
-  else match probeWasmTools ()
-    None => buildErr "error: wasm-tools not found on PATH; \{wasmToolsRemedy}"
-    Some _ =>
-      let (emitProg, emitArgs) =
-        if options.boStrictEmit then
-          withStrictEmit wasmEmitter emitArgsBase
-        else
-          (wasmEmitter, emitArgsBase)
-      match runEmitterFor frontGate options diagPath emitProg emitArgs
-        Err e =>
-          buildErr
-            "error: could not run the wasm emitter `\{wasmEmitter}`: \{e}"
-        Ok (code, watRaw, emitRaw) =>
-          let emitErr = forwardStageLines emitRaw
-          let envelope = askedEnvelope frontGate diagPath
-          if code == emitDiagExitCode then
-            refusedWith envelope (dropTrailingNewline emitErr)
-          else if code /= 0 then
-            buildErr
-              "error: wasm emitter failed compiling \{inputAbs}\n\{emitErr}"
-          else
-            forwardEmitterStderr options.boQuietEmit emitErr
-            let wat = stripTrailingUnit watRaw
-            if stringLength wat == 0 then
+    Ok _ => edgeOutErr
+  match early
+    Some status => buildErr status
+    None =>
+      if wasmEmitter == "" then
+        buildErr ("error: " ++ wasmEmitterUnset "--target wasm")
+      else if not (fileExists wasmEmitter) then
+        buildErr ("error: " ++ wasmEmitterMissing wasmEmitter)
+      else match probeWasmTools ()
+        None =>
+          buildErr "error: wasm-tools not found on PATH; \{wasmToolsRemedy}"
+        Some _ =>
+          let (emitProg, emitArgs) =
+            if options.boStrictEmit then
+              withStrictEmit wasmEmitter emitArgsBase
+            else
+              (wasmEmitter, emitArgsBase)
+          match runEmitterFor frontGate options diagPath emitProg emitArgs
+            Err e =>
               buildErr
-                "error: wasm emitter produced empty WAT for \{inputAbs}\n\{emitErr}"
-            else match writeFile watPath wat
-              Err e => buildErr (couldNotWrite "WAT" e)
-              Ok _ =>
-                -- Same --keep-ir handling as the native path (.wat instead of
-                -- .ll), including the AFTER-assemble ordering — see the comment
-                -- on the native path's runBuildNativeIn for why.
-                let res =
-                  flatMap
-                    (r => match writeEdgeLoader root outPath
-                      Some e => buildErr e
-                      None => Ok r)
-                    (wasmAssemble watPath outPath inputAbs)
-                let (keptIr, keepNotes) =
-                  if effectiveKeepIr options.boKeepIr then
-                    keepIrOutcome (outPath ++ ".wat") wat
-                  else
-                    (None, [])
-                withEnvelopeOk envelope (withBuildNotes keptIr "" keepNotes res)
+                "error: could not run the wasm emitter `\{wasmEmitter}`: \{e}"
+            Ok (code, watRaw, emitRaw) =>
+              let emitErr = forwardStageLines emitRaw
+              let envelope = askedEnvelope frontGate diagPath
+              if code == emitDiagExitCode then
+                refusedWith envelope (dropTrailingNewline emitErr)
+              else if code /= 0 then
+                buildErr
+                  "error: wasm emitter failed compiling \{inputAbs}\n\{emitErr}"
+              else
+                forwardEmitterStderr options.boQuietEmit emitErr
+                let wat = stripTrailingUnit watRaw
+                if stringLength wat == 0 then
+                  buildErr
+                    "error: wasm emitter produced empty WAT for \{inputAbs}\n\{emitErr}"
+                else match writeFile watPath wat
+                  Err e => buildErr (couldNotWrite "WAT" e)
+                  Ok _ =>
+                    -- Same --keep-ir handling as the native path (.wat instead of
+                    -- .ll), including the AFTER-assemble ordering — see the comment
+                    -- on the native path's runBuildNativeIn for why.
+                    let res =
+                      flatMap
+                        (r => match writeEdgeLoader root outPath
+                          Some e => buildErr e
+                          None => Ok r)
+                        (wasmAssemble watPath outPath inputAbs)
+                    let (keptIr, keepNotes) =
+                      if effectiveKeepIr options.boKeepIr then
+                        keepIrOutcome (outPath ++ ".wat") wat
+                      else
+                        (None, [])
+                    withEnvelopeOk
+                      envelope
+                      (withBuildNotes keptIr "" keepNotes res)
 
 -- The emitter child writes the build's diagnostics to its own stderr.  On a
 -- clean emit that stream carries the WARNINGS `medaka build` prints, so it must

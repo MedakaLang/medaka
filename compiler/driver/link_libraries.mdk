@@ -70,6 +70,11 @@ public export data LinkPlan = LinkPlan {
   lpNotes : List String,
 } deriving (Eq, Debug)
 
+-- The plan of a link that carries no library and prints no note.
+export
+emptyLinkPlan : LinkPlan
+emptyLinkPlan = LinkPlan { lpLibs = [], lpNotes = [] }
+
 -- One `[foreign-libraries]` line: the library, its value and its number.
 data Declared = Declared {
   dcName : String,
@@ -84,7 +89,7 @@ data Declared = Declared {
 export
 linkPlanOf : PackageGraph -> <IO> Result String LinkPlan
 linkPlanOf g = match graphPackages g
-  [] => Ok LinkPlan { lpLibs = [], lpNotes = [] }
+  [] => Ok emptyLinkPlan
   root :: deps => do
     own <- readForeignLibs root
     theirs <- declaredIn deps

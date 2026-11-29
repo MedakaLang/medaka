@@ -279,8 +279,10 @@ scanDeps cache dir ls = go "" ls
       HeaderLine n opened isArray text =>
         let headerFault =
           depsHeaderFault
-            isArray
-            (isQuoted (codeOf text))
+            HeaderWriting {
+              hwArray = isArray,
+              hwQuoted = isQuoted (codeOf text),
+            }
             (headerName isArray opened)
         let said = match headerFault
           Some (name, fault) => [depLine n name (codeOf text) (BadSource fault)]
@@ -303,6 +305,7 @@ scanDeps cache dir ls = go "" ls
         said ++ go section rest
       RefusedLine n text why opens =>
         let code = codeOf text
+        let key = lineKeyOf text code
         let said =
           if isDependenciesSection section
             && not (Str.contains "=" code)
@@ -317,9 +320,8 @@ scanDeps cache dir ls = go "" ls
                 (refusedValue (Str.trimAscii text))
                 (BadSource (refusedFault opens fault)),
             ]
-          else if section == ""
-            && isSome (depsKeyName (lineKeyOf text code)) then
-            topLevel n (lineKeyOf text code) text
+          else if section == "" && isSome (depsKeyName key) then
+            topLevel n key text
           else
             [
               SaysUnread Unread {
@@ -349,16 +351,20 @@ headerName True opened = match Str.lastIndexOf "." opened
   Some i => stringSlice 0 i opened
   None => opened
 
+-- How a header is written: as an element of an array of tables (`[[x]]`), and
+-- with quotes around its name.
+data HeaderWriting = HeaderWriting { hwArray : Bool, hwQuoted : Bool }
+
 -- A header that names the dependencies and does not open `[dependencies]`,
 -- whatever its quotes and spaces, with the dependency name it names: TOML's
 -- table of one dependency, `[dependencies.<name>]`, or another spelling of the
 -- dependencies, `[[dependencies]]` or `["dependencies"]` ([quoted]: the header
 -- is written with quotes), naming `dependencies`.
-depsHeaderFault : Bool -> Bool -> String -> Option (String, FormFault)
-depsHeaderFault isArray quoted name
-  | isArray = map (n => (n, OtherSpelling)) (depsKeyName name)
+depsHeaderFault : HeaderWriting -> String -> Option (String, FormFault)
+depsHeaderFault writing name
+  | writing.hwArray = map (n => (n, OtherSpelling)) (depsKeyName name)
   | isDependenciesSection name =
-    if quoted then Some ("dependencies", OtherSpelling) else None
+    if writing.hwQuoted then Some ("dependencies", OtherSpelling) else None
   | otherwise = do
     rest <- Str.stripPrefix "dependencies" (squeezed name)
     if rest == "" then
@@ -723,7 +729,8 @@ refusedName text code = match lineKey text
   Some k => (k, keyFault (leadingQuote text) k)
   None =>
     let raw = keyBeforeEq code
-    (bareKey raw, keyFault (quoteOf raw) (bareKey raw))
+    let key = bareKey raw
+    (key, keyFault (quoteOf raw) key)
 
 -- The fault of a refused `[dependencies]` line: an opener is worded as one,
 -- whatever its key, since its value runs onto the lines after it; any other
