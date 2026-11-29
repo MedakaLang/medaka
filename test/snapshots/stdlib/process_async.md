@@ -1,5 +1,5 @@
 # META
-source_lines=390
+source_lines=402
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes under the async scheduler: reads, writes, waits and
@@ -20,8 +20,8 @@ stages=DESUGAR,MARK
    `medaka build`. -}
 
 import async.{
-  Async, Wait, liftIO, sleep, awaitAny, deadlineAfter, expiredNow, waitFlag,
-  waitRead, waitWrite
+  Async, Wait, liftIO, awaitAny, deadlineAfter, expiredNow, waitFlag, waitRead,
+  waitWrite
 }
 import bytes.{Bytes}
 import bytes as B
@@ -325,8 +325,8 @@ public export data StopResult =
    time the result is `Stopped`. Otherwise it is sent `process.Kill` and
    waited for until `deadline`, giving `Killed`. A `grace` of zero or less
    goes straight to the kill. Even when `deadline` has already passed, the
-   child is checked once more after the kill, so a child the kill ended is
-   still `Killed`.
+   child is waited for up to a further 250 milliseconds after the kill and
+   checked once more, so a child the kill ended is still `Killed`.
 
    `KillTimedOut` leaves the process running and undisposed, since a kill
    is not always immediate. There is no `CancelToken`: a stop is cleanup,
@@ -366,13 +366,25 @@ killStage p deadline =
       Err err => deferPure (Err err)))
 
 -- SIGKILL takes effect asynchronously, so the final observation after a kill
--- waits this long for the exit to become visible.
+-- waits up to this long for the exit to become visible, and returns as soon
+-- as it is seen.
 killSettle : Duration
-killSettle = millis 20
+killSettle = millis 250
 
 settleThenPoll : Process p ->
   Async <Clock, Exec p | e> (Result ProcessError (Option ExitStatus))
-settleThenPoll p = deferThen (sleep killSettle) (_ => liftIO (_ => pollExit p))
+settleThenPoll p = deferThen (after killSettle) (settle => waitSettled p settle)
+
+waitSettled : Process p ->
+  Deadline <Clock, Exec p | e> ->
+  Async <Clock, Exec p | e> (Result ProcessError (Option ExitStatus))
+waitSettled p settle = deferThen (waitBounded
+  p
+  settle
+  []
+  (newCancelToken ())) (waited => match waited
+  Ok (ChildExited status) => deferPure (Ok (Some status))
+  _ => liftIO (_ => pollExit p))
 
 stopStage : Process p ->
   ProcessSignal ->
@@ -393,7 +405,7 @@ stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
     Ok _ => unfinished
     Err err => deferPure (Err err))))
 # DESUGAR
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "sleep" false) (mem "awaitAny" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "waitFlag" false) (mem "waitRead" false) (mem "waitWrite" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "awaitAny" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "waitFlag" false) (mem "waitRead" false) (mem "waitWrite" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("process") ((mem "ProcessError" true) (mem "OutputStream" false) (mem "outputStreamCode" false) (mem "ExitStatus" false) (mem "tryRead" false) (mem "tryWrite" false) (mem "streamFd" false) (mem "pollExit" false) (mem "SpawnOptions" false) (mem "StartError" true) (mem "LaunchProgress" true) (mem "submit" false) (mem "checkStart" false) (mem "abortStart" false) (mem "ProcessSignal" true) (mem "signal" false))))
@@ -447,13 +459,15 @@ stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
 (DTypeSig false "killStage" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))))))
 (DFunDef false "killStage" ((PVar "p") (PVar "deadline")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stopStage") (EVar "p")) (EVar "Kill")) (EApp (EVar "deferPure") (EVar "deadline"))) (EListLit)) (EVar "Killed")) (EApp (EApp (EVar "deferThen") (EApp (EVar "settleThenPoll") (EVar "p"))) (ELam ((PVar "polled")) (EMatch (EVar "polled") (arm (PCon "Ok" (PCon "Some" (PVar "status"))) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EApp (EVar "Killed") (EVar "status"))))) (arm (POr (PCon "Ok" (PCon "None")) (PCon "Err" (PCon "ProcessBusy"))) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EVar "KillTimedOut")))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "err")))))))))
 (DTypeSig false "killSettle" (TyCon "Duration"))
-(DFunDef false "killSettle" () (EApp (EVar "millis") (ELit (LInt 20))))
+(DFunDef false "killSettle" () (EApp (EVar "millis") (ELit (LInt 250))))
 (DTypeSig false "settleThenPoll" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "Option") (TyCon "ExitStatus"))))))
-(DFunDef false "settleThenPoll" ((PVar "p")) (EApp (EApp (EVar "deferThen") (EApp (EVar "sleep") (EVar "killSettle"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "pollExit") (EVar "p")))))))
+(DFunDef false "settleThenPoll" ((PVar "p")) (EApp (EApp (EVar "deferThen") (EApp (EVar "after") (EVar "killSettle"))) (ELam ((PVar "settle")) (EApp (EApp (EVar "waitSettled") (EVar "p")) (EVar "settle")))))
+(DTypeSig false "waitSettled" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "Option") (TyCon "ExitStatus")))))))
+(DFunDef false "waitSettled" ((PVar "p") (PVar "settle")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EApp (EVar "waitBounded") (EVar "p")) (EVar "settle")) (EListLit)) (EApp (EVar "newCancelToken") (ELit LUnit)))) (ELam ((PVar "waited")) (EMatch (EVar "waited") (arm (PCon "Ok" (PCon "ChildExited" (PVar "status"))) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "status"))))) (arm PWild () (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "pollExit") (EVar "p")))))))))
 (DTypeSig false "stopStage" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "ProcessSignal") (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e")))) (TyFun (TyFun (TyCon "ExitStatus") (TyCon "StopResult")) (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))))))))))
 (DFunDef false "stopStage" ((PVar "p") (PVar "sig") (PVar "mkDeadline") (PVar "limits") (PVar "done") (PVar "unfinished")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "sig"))))) (ELam ((PVar "sent")) (EMatch (EVar "sent") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "err")))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "deferThen") (EVar "mkDeadline")) (ELam ((PVar "waitOn")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EApp (EVar "waitBounded") (EVar "p")) (EVar "waitOn")) (EVar "limits")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (ELam ((PVar "waited")) (EMatch (EVar "waited") (arm (PCon "Ok" (PCon "ChildExited" (PVar "status"))) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EApp (EVar "done") (EVar "status"))))) (arm (PCon "Ok" PWild) () (EVar "unfinished")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "err"))))))))))))))
 # MARK
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "sleep" false) (mem "awaitAny" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "waitFlag" false) (mem "waitRead" false) (mem "waitWrite" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "awaitAny" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "waitFlag" false) (mem "waitRead" false) (mem "waitWrite" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("process") ((mem "ProcessError" true) (mem "OutputStream" false) (mem "outputStreamCode" false) (mem "ExitStatus" false) (mem "tryRead" false) (mem "tryWrite" false) (mem "streamFd" false) (mem "pollExit" false) (mem "SpawnOptions" false) (mem "StartError" true) (mem "LaunchProgress" true) (mem "submit" false) (mem "checkStart" false) (mem "abortStart" false) (mem "ProcessSignal" true) (mem "signal" false))))
@@ -507,8 +521,10 @@ stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
 (DTypeSig false "killStage" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))))))
 (DFunDef false "killStage" ((PVar "p") (PVar "deadline")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stopStage") (EVar "p")) (EVar "Kill")) (EApp (EMethodRef "deferPure") (EVar "deadline"))) (EListLit)) (EVar "Killed")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "settleThenPoll") (EVar "p"))) (ELam ((PVar "polled")) (EMatch (EVar "polled") (arm (PCon "Ok" (PCon "Some" (PVar "status"))) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EApp (EVar "Killed") (EVar "status"))))) (arm (POr (PCon "Ok" (PCon "None")) (PCon "Err" (PCon "ProcessBusy"))) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EVar "KillTimedOut")))) (arm (PCon "Err" (PVar "err")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "err")))))))))
 (DTypeSig false "killSettle" (TyCon "Duration"))
-(DFunDef false "killSettle" () (EApp (EVar "millis") (ELit (LInt 20))))
+(DFunDef false "killSettle" () (EApp (EVar "millis") (ELit (LInt 250))))
 (DTypeSig false "settleThenPoll" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "Option") (TyCon "ExitStatus"))))))
-(DFunDef false "settleThenPoll" ((PVar "p")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "sleep") (EVar "killSettle"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "pollExit") (EVar "p")))))))
+(DFunDef false "settleThenPoll" ((PVar "p")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "after") (EVar "killSettle"))) (ELam ((PVar "settle")) (EApp (EApp (EVar "waitSettled") (EVar "p")) (EVar "settle")))))
+(DTypeSig false "waitSettled" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyApp (TyCon "Option") (TyCon "ExitStatus")))))))
+(DFunDef false "waitSettled" ((PVar "p") (PVar "settle")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EApp (EVar "waitBounded") (EVar "p")) (EVar "settle")) (EListLit)) (EApp (EVar "newCancelToken") (ELit LUnit)))) (ELam ((PVar "waited")) (EMatch (EVar "waited") (arm (PCon "Ok" (PCon "ChildExited" (PVar "status"))) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "status"))))) (arm PWild () (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "pollExit") (EVar "p")))))))))
 (DTypeSig false "stopStage" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "ProcessSignal") (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e")))) (TyFun (TyFun (TyCon "ExitStatus") (TyCon "StopResult")) (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult"))))))))))
 (DFunDef false "stopStage" ((PVar "p") (PVar "sig") (PVar "mkDeadline") (PVar "limits") (PVar "done") (PVar "unfinished")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "sig"))))) (ELam ((PVar "sent")) (EMatch (EVar "sent") (arm (PCon "Err" (PVar "err")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "err")))) (arm (PCon "Ok" PWild) () (EApp (EApp (EMethodRef "deferThen") (EVar "mkDeadline")) (ELam ((PVar "waitOn")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EApp (EVar "waitBounded") (EVar "p")) (EVar "waitOn")) (EVar "limits")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (ELam ((PVar "waited")) (EMatch (EVar "waited") (arm (PCon "Ok" (PCon "ChildExited" (PVar "status"))) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EApp (EVar "done") (EVar "status"))))) (arm (PCon "Ok" PWild) () (EVar "unfinished")) (arm (PCon "Err" (PVar "err")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "err"))))))))))))))
