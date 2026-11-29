@@ -1821,10 +1821,10 @@ SLASH
 INT 8
 NEWLINE
 IF
-IDENT "asciiFold"
+IDENT "asciiLowerCode"
 IDENT "ca"
 EQ_EQ
-IDENT "asciiFold"
+IDENT "asciiLowerCode"
 LPAREN
 IDENT "stringCodepointAtByte"
 IDENT "b"
@@ -1860,13 +1860,15 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "asciiFold"
+EXPORT
+NEWLINE
+IDENT "asciiLowerCode"
 COLON
 UPPER "Int"
 ARROW
 UPPER "Int"
 NEWLINE
-IDENT "asciiFold"
+IDENT "asciiLowerCode"
 IDENT "c"
 EQUAL
 IDENT "c"

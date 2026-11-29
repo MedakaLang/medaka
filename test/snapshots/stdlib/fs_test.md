@@ -1,5 +1,5 @@
 # META
-source_lines=1058
+source_lines=1109
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -127,11 +127,62 @@ test "mkdirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixt
     expectEqual "ENOENT" (codeOf (mkdirAll (joinPath dir "dangling/x/y"))),
   ])
 
--- `mkdirAllDurably` skips a path `fileExists` finds, and `fileExists` follows
--- links, so a dangling link reaches `mkdirAll` and its `EEXIST`.
+-- `mkdirAllDurably` answers a path that is not an existing directory as
+-- `mkdirAll` does, and `isDir` is not `Ok True` at a dangling link (it answers
+-- `ENOENT`), so the link reaches `mkdirAll` and its `EEXIST`.
 test "mkdirAllDurably of a dangling link is an EEXIST Err" = withMkdirFixtures
   (dir =>
     expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "dangling"))))
+
+test "mkdirAllDurably of a regular file is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "file.txt"))))
+
+test "mkdirAllDurably of a link to a file is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "tofile"))))
+
+test "mkdirAllDurably of /dev/null is an EEXIST Err" =
+  expectEqual "EEXIST" (codeOf (mkdirAllDurably "/dev/null"))
+
+test "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual "ENOENT" (codeOf (mkdirAllDurably (joinPath dir "dangling/x"))),
+    expectEqual
+      (Err "ENOENT: No such file or directory")
+      (mkdirAllDurably (joinPath dir "dangling/x")),
+  ])
+
+test "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual
+      "ENOENT"
+      (codeOf (mkdirAllDurably (joinPath dir "dangling/x/y"))),
+    expectEqual
+      (Err "ENOENT: No such file or directory")
+      (mkdirAllDurably (joinPath dir "dangling/x/y")),
+  ])
+
+test "mkdirAllDurably of an existing directory is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAllDurably (joinPath dir "adir")))
+
+test "mkdirAllDurably of a link to a directory is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAllDurably (joinPath dir "todir")))
+
+test "mkdirAllDurably of a new nested path is Ok and creates it" = withMkdirFixtures
+  (dir =>
+    let nested = joinPath dir "n1/n2/n3"
+    expectEqual (Ok (), Ok True) (mkdirAllDurably nested, isDir nested))
+
+test "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual
+      (Err "ENOTDIR: Not a directory")
+      (mkdirAllDurably (joinPath dir "file.txt/sub")),
+    expectEqual
+      (Err "ENOTDIR: Not a directory")
+      (mkdirAllDurably (joinPath dir "tofile/x/y")),
+  ])
 
 -- A nested tree: two directories under the root, one of them holding a
 -- directory of its own, several files in each.
@@ -1097,6 +1148,15 @@ test "copyFile refuses a path holding a NUL, as source or as destination" = nulF
 (DTest false "mkdirAll of a path below a regular file is an ENOTDIR Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt/sub"))))))))
 (DTest false "mkdirAll of a path below a dangling link is an ENOENT Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y")))))))))))
 (DTest false "mkdirAllDurably of a dangling link is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling")))))))))
+(DTest false "mkdirAllDurably of a regular file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt")))))))))
+(DTest false "mkdirAllDurably of a link to a file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile")))))))))
+(DTest false "mkdirAllDurably of /dev/null is an EEXIST Err" (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (ELit (LString "/dev/null"))))))
+(DTest false "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x"))))))))))
+(DTest false "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y"))))))))))
+(DTest false "mkdirAllDurably of an existing directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "adir"))))))))
+(DTest false "mkdirAllDurably of a link to a directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "todir"))))))))
+(DTest false "mkdirAllDurably of a new nested path is Ok and creates it" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "n1/n2/n3")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Ok") (EVar "True")))) (ETuple (EApp (EVar "mkdirAllDurably") (EVar "nested")) (EApp (EVar "isDir") (EVar "nested")))))))))
+(DTest false "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt/sub"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile/x/y"))))))))))
 (DTypeSig false "buildTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.txt")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/b.txt")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/c.txt")))) (ELit (LString "c")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep/d.txt")))) (ELit (LString "d")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/e.txt")))) (ELit (LString "e")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/f.txt")))) (ELit (LString "f")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "g.txt")))) (ELit (LString "g")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))))))))))))))))))
 (DTypeSig false "expectedWalk" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1291,6 +1351,15 @@ test "copyFile refuses a path holding a NUL, as source or as destination" = nulF
 (DTest false "mkdirAll of a path below a regular file is an ENOTDIR Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt/sub"))))))))
 (DTest false "mkdirAll of a path below a dangling link is an ENOENT Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y")))))))))))
 (DTest false "mkdirAllDurably of a dangling link is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling")))))))))
+(DTest false "mkdirAllDurably of a regular file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt")))))))))
+(DTest false "mkdirAllDurably of a link to a file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile")))))))))
+(DTest false "mkdirAllDurably of /dev/null is an EEXIST Err" (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (ELit (LString "/dev/null"))))))
+(DTest false "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x"))))))))))
+(DTest false "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y"))))))))))
+(DTest false "mkdirAllDurably of an existing directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "adir"))))))))
+(DTest false "mkdirAllDurably of a link to a directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "todir"))))))))
+(DTest false "mkdirAllDurably of a new nested path is Ok and creates it" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "n1/n2/n3")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Ok") (EVar "True")))) (ETuple (EApp (EVar "mkdirAllDurably") (EVar "nested")) (EApp (EVar "isDir") (EVar "nested")))))))))
+(DTest false "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt/sub"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile/x/y"))))))))))
 (DTypeSig false "buildTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.txt")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/b.txt")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/c.txt")))) (ELit (LString "c")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep/d.txt")))) (ELit (LString "d")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/e.txt")))) (ELit (LString "e")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/f.txt")))) (ELit (LString "f")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "g.txt")))) (ELit (LString "g")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))))))))))))))))))
 (DTypeSig false "expectedWalk" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))

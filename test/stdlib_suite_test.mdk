@@ -185,7 +185,7 @@ suites = [
   ("container_alloc_test", (5, EvalAndNative)),
   ("core", (155, Eval)),
   ("core_stack_test", (8, NativeSpeed)),
-  ("core_test", (137, EvalAndNative)),
+  ("core_test", (141, EvalAndNative)),
   ("crypto/hmac", (12, EvalAndNative)),
   ("crypto/sha1_test", (3, EvalAndNative)),
   ("crypto/sha256_fast_test", (7, EvalAndNative)),
@@ -197,7 +197,7 @@ suites = [
   ("diff_test", (18, EvalAndNative)),
   ("file_test", (16, NativeCapability)),
   ("fs", (8, NativeCapability)),
-  ("fs_test", (94, NativeCapability)),
+  ("fs_test", (103, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
   ("grapheme_test", (8, EvalAndNative)),
   ("hash_map", (32, EvalAndNative)),
@@ -209,7 +209,7 @@ suites = [
   ("hex", (17, EvalAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
-  ("http", (6, EvalAndNative)),
+  ("http", (8, EvalAndNative)),
   -- The signed fixed-width types: two's complement wrapping, truncating
   -- division, arithmetic shifts, each lowered by its own engine.
   ("i32", (32, EvalAndNative)),
@@ -514,7 +514,7 @@ test "stdlib/core.mdk executed >= 155 assertions" = floorExpectation "core"
 test "stdlib/core_stack_test.mdk executed >= 8 assertions" =
   floorExpectation "core_stack_test"
 
-test "stdlib/core_test.mdk executed >= 137 assertions" =
+test "stdlib/core_test.mdk executed >= 141 assertions" =
   floorExpectation "core_test"
 
 test "stdlib/crypto/hmac.mdk executed >= 12 assertions" =
@@ -546,7 +546,7 @@ test "stdlib/file_test.mdk executed >= 16 assertions" =
 
 test "stdlib/fs.mdk executed >= 8 assertions" = floorExpectation "fs"
 
-test "stdlib/fs_test.mdk executed >= 94 assertions" = floorExpectation "fs_test"
+test "stdlib/fs_test.mdk executed >= 103 assertions" = floorExpectation "fs_test"
 
 test "stdlib/grapheme.mdk executed >= 5 assertions" =
   floorExpectation "grapheme"
@@ -573,7 +573,7 @@ test "stdlib/heap_test.mdk executed >= 36 assertions" =
 
 test "stdlib/hex.mdk executed >= 17 assertions" = floorExpectation "hex"
 
-test "stdlib/http.mdk executed >= 6 assertions" = floorExpectation "http"
+test "stdlib/http.mdk executed >= 8 assertions" = floorExpectation "http"
 
 test "stdlib/i32.mdk executed >= 32 assertions" = floorExpectation "i32"
 

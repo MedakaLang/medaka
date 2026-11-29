@@ -2967,7 +2967,7 @@ RPAREN
 EQUAL
 STRING "Some "
 PLUSPLUS
-IDENT "debugArgWrap"
+IDENT "derivedDebugWrap"
 LPAREN
 IDENT "debug"
 IDENT "x"
@@ -2999,7 +2999,7 @@ RPAREN
 EQUAL
 STRING "Ok "
 PLUSPLUS
-IDENT "debugArgWrap"
+IDENT "derivedDebugWrap"
 LPAREN
 IDENT "debug"
 IDENT "x"
@@ -3013,7 +3013,7 @@ RPAREN
 EQUAL
 STRING "Err "
 PLUSPLUS
-IDENT "debugArgWrap"
+IDENT "derivedDebugWrap"
 LPAREN
 IDENT "debug"
 IDENT "e"
@@ -3789,13 +3789,15 @@ STRING ")"
 ELSE
 IDENT "s"
 NEWLINE
-IDENT "debugArgWrap"
+EXPORT
+NEWLINE
+IDENT "derivedDebugWrap"
 COLON
 UPPER "String"
 ARROW
 UPPER "String"
 NEWLINE
-IDENT "debugArgWrap"
+IDENT "derivedDebugWrap"
 IDENT "s"
 EQUAL
 IF

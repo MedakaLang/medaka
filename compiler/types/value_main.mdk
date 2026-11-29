@@ -85,7 +85,7 @@ firstVarSpan name bodies =
   !found
 
 visitVar : String -> Ref (Option Loc) -> Option Loc -> Expr -> Unit
-visitVar name found at (EVar x) = match !found
+visitVar name found at (EVar x | ERef x _) = match !found
   None => if x == name then found := at
   Some _ => ()
 visitVar _ _ _ _ = ()

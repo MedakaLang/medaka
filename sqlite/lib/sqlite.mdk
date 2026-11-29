@@ -36,6 +36,7 @@ import lib.btree.{
 }
 import lib.recordfmt.{Cell(..), cellTextBytes, cellToString}
 import list.{reverse}
+import string.{asciiLowerCode}
 
 -- | An open database: the parsed header plus the whole-file bytes.
 public export data Db = Db DbHeader Bytes
@@ -343,7 +344,7 @@ lowerCharsGo arr i0 n acc0 = go i0 acc0
         reverse acc
       else
         let c = arr[i]
-        let lc = optionOr c (charFromCode (lowerCode (charCode c)))
+        let lc = optionOr c (charFromCode (asciiLowerCode (charCode c)))
         go (i + 1) (lc :: acc)
 
 ciScan : Array Char -> Array Char -> Option Int
@@ -408,7 +409,7 @@ identMatchGo arr i needle j0 = go j0
     go j
       | j >= arrayLength needle = identBoundaryAt arr (i + j)
       | i + j >= arrayLength arr = False
-      | lowerCode (charCode arr[i + j]) == charCode needle[j] = go (j + 1)
+      | asciiLowerCode (charCode arr[i + j]) == charCode needle[j] = go (j + 1)
       | otherwise = False
 
 -- The char after the identifier must NOT be an identifier char (so "id" does
@@ -424,9 +425,6 @@ identBoundaryAt arr k =
         || c >= 65 && c <= 90
         || c >= 97 && c <= 122
         || c == 95)
-
-lowerCode : Int -> Int
-lowerCode c = if c >= 65 && c <= 90 then c + 32 else c
 
 -- | All column names of a table, in declaration order.
 export

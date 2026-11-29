@@ -6,6 +6,7 @@
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import regex.{Regex, isFullMatchBytes, mustCompile}
+import string.{asciiLowerCode}
 import u8 as U8
 
 public export data NsidError =
@@ -125,7 +126,7 @@ validateNsid nsid =
 -- otherwise.
 export
 lowerAsciiByte : U8 -> U8
-lowerAsciiByte byte = if byte >= 65 && byte <= 90 then byte + 32 else byte
+lowerAsciiByte byte = U8.truncate (asciiLowerCode (U8.toInt byte))
 
 sameIdentityBytes : Bytes -> Bytes -> Int -> Int -> Bool
 sameIdentityBytes left right authorityEnd i0 = go i0

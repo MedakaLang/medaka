@@ -577,7 +577,12 @@ test "a monomorphic scheme instantiates to its own type" =
 -- The clauses of [src], grouped the way a group's map keeps them.
 export
 groupedOf : String -> OrdMap (List (List Pat, Expr))
-groupedOf src =
+groupedOf src = groupedOfDecls (parse src)
+
+-- The clauses of [decls], grouped the way a group's map keeps them.
+export
+groupedOfDecls : List Decl -> OrdMap (List (List Pat, Expr))
+groupedOfDecls decls =
   fold
     (m (name, clause) =>
       omInsert name (clause :: optionOr [] (omLookup name m)) m)
@@ -586,7 +591,7 @@ groupedOf src =
       (d => match d
         DFunDef _ name pats body _ _ => [(name, (pats, body))]
         _ => [])
-      (parse src))
+      decls)
 
 -- ── the ordinary-return probes ────────────────────────────────────────────
 

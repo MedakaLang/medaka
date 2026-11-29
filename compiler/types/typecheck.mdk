@@ -211,6 +211,7 @@ import frontend.resolve.{
   resolvedCore,
   resolvedModules,
   resolvedRejectedModules,
+  resolvedScopes,
 }
 -- The type-aware non-exhaustive-`match` check (`checkMatchExhaustive` in compiler/frontend/exhaust.mdk)
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only
@@ -422,6 +423,7 @@ import types.tc_mark.{
   constrainedSigNames,
   markDictNames,
   markSetsOf,
+  scopeAnswersOf,
 }
 import types.tc_occurrence.{
   argDispatchIndices, argDispatchIndicesById, methodConstraintNames
@@ -531,6 +533,7 @@ defaultDriveInputs = DriveInputs {
   diPreludeKey = None,
   diSibling = [],
   diRejected = [],
+  diScopeAnswers = None,
 }
 
 -- The drive inputs a driver builds from the profile it selected and the loader's
@@ -1816,7 +1819,13 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- return-position/non-nameable axis it scopes is expressed by
   -- `test/shadow_fixtures/d24_definer_return_pos_not_nameable/`.
   let ms =
-    markSetsOf gctx prelude.ppMarkFacts coreDecls modules declEnvs.deAllDecls
+    markSetsOf
+      gctx
+      prelude.ppMarkFacts
+      coreDecls
+      modules
+      declEnvs.deAllDecls
+      inputs.diScopeAnswers
   -- Both arms PROMOTE: an unsignatured user fn whose body dispatches a method gets
   -- an inferred constraint and joins the dict-name set, so its occurrences route
   -- through its own dictionary parameter on every verb.  The completeness judgment
@@ -1898,27 +1907,6 @@ treeArmHit inputs coreDecls gctx = do
   pe <- treeArmElab inputs coreDecls
   Some (pe, pi)
 
--- `graphPreamble`'s `(runtimeSeed, coreSchemes, record)` projection, for the
--- schemes-only driver (`checkModules`), which neither marks trees nor reads the mark
--- sets back.
-checkModulesPreambleK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  (List (String, Scheme), ModuleBindings, ModuleCtx)
-checkModulesPreambleK inputs preludeKey runtimeDecls coreDecls modules =
-  let pre =
-    graphPreamble
-      inputs
-      omEmpty
-      GOutDiags
-      preludeKey
-      runtimeDecls
-      coreDecls
-      modules
-  (pre.gpRuntimeSeed, pre.gpCoreSchemes, pre.gpCoreCtx)
-
 -- worker: plain per-module typecheck (no diagnostics harvest, no accAll).  Surfaces
 -- `schemes` twice — once as the pubV source foldModules needs, once as the payload
 -- checkModules collects.
@@ -1988,18 +1976,10 @@ checkModules : DriveInputs ->
   ResolvedProgram ->
   List (String, List (String, PubScheme))
 checkModules inputs resolved =
-  -- #1110: acquire type-constructor identity over the whole graph before anything
-  -- typechecks; the rebind shadows the raw params so no line below can read the
-  -- unstamped tree.  See `checkModulesPreambleK` for why it is here and not there.
-  let (coreDecls, modules) = stampedGraph inputs resolved
-  let (runtimeSeed, coreSchemes, coreCtx) =
-    checkModulesPreambleK
-      (withRejected inputs resolved)
-      (resolvedPreludeKey resolved)
-      (resolvedRuntime resolved)
-      coreDecls
-      modules
-  fst (cmFold runtimeSeed coreSchemes coreCtx modules)
+  -- This schemes-only driver neither marks trees nor reads the mark sets back, so
+  -- it reads three of the preamble's components.
+  let (modules, pre) = schemesPreamble inputs resolved
+  fst (cmFold pre.gpRuntimeSeed pre.gpCoreSchemes pre.gpCoreCtx modules)
 
 -- `checkModules` also handing back what its drive left for the last module it
 -- checked (its locals and import seed), taken at the drive's end.  It returns no
@@ -2016,16 +1996,9 @@ checkModulesPartialLast : DriveInputs ->
   ResolvedProgram ->
   (PartialAnalysis, ModuleCtx)
 checkModulesPartialLast inputs resolved =
-  let (coreDecls, modules) = stampedGraph inputs resolved
+  let (modules, pre) = schemesPreamble inputs resolved
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreCtx = coreCtx, ... } =
-    graphPreamble
-      (withRejected inputs resolved)
-      omEmpty
-      GOutDiags
-      (resolvedPreludeKey resolved)
-      (resolvedRuntime resolved)
-      coreDecls
-      modules
+    pre
   let (rows, lastCtx) = cmFold runtimeSeed coreSchemes coreCtx modules
   (
     partialAnalysis
@@ -2350,10 +2323,15 @@ driveArgs inputs valueMain executes preludeKey keyed resolved =
     (resolvedCore resolved)
     (resolvedModules resolved)
 
--- [inputs] with the modules the program [rp] has rejected: a drive that holds the
--- program fills it, since an empty list answers a method miss with a panic.
+-- [inputs] with two fields filled from the program [rp]: `diRejected`, the
+-- modules [rp] has rejected, and `diScopeAnswers`, what its module scopes answer.
+-- A drive that holds the program fills both, since an empty list answers a method
+-- miss with a panic and the mark sets refuse no answers.
 withRejected : DriveInputs -> ResolvedProgram -> DriveInputs
-withRejected inputs rp = { inputs | diRejected = resolvedRejectedModules rp }
+withRejected inputs rp = { inputs |
+  diRejected = resolvedRejectedModules rp,
+  diScopeAnswers = Some (scopeAnswersOf (resolvedScopes rp)),
+}
 
 -- The program's runtime-stamped core and modules, with type-constructor identity
 -- acquired over the whole graph (`stampGraphDecls`).
@@ -2365,6 +2343,26 @@ stampedGraph inputs resolved =
     inputs.diSibling
     (resolvedCore resolved)
     (resolvedModules resolved)
+
+-- The program's stamped modules beside the preamble a schemes-only drive of them
+-- starts from (`checkModules`, `checkModulesPartialLast`).  Type-constructor
+-- identity is acquired over the whole graph before anything typechecks, and only
+-- the stamped modules come back, so no caller can read the unstamped tree.
+schemesPreamble : DriveInputs ->
+  ResolvedProgram ->
+  (List (String, List Decl), GraphPreamble)
+schemesPreamble inputs resolved =
+  let (coreDecls, modules) = stampedGraph inputs resolved
+  let pre =
+    graphPreamble
+      (withRejected inputs resolved)
+      omEmpty
+      GOutDiags
+      (resolvedPreludeKey resolved)
+      (resolvedRuntime resolved)
+      coreDecls
+      modules
+  (modules, pre)
 
 -- The chain key of a drive under the prelude key [preludeKey]: one source key per
 -- module in [stepKeys]; none when the prelude is unkeyed.
@@ -2997,7 +2995,7 @@ checkModulesEntryFullK inputs preludeKey resolved =
   (schemes, errs, warns)
 
 -- S-full-env-scheme-entry (#1116): the SAME driver, but ALSO returning the
--- prelude's own schemes — the `coreSchemes` `checkModulesPreambleK` already
+-- prelude's own schemes — the `coreSchemes` `graphPreamble` already
 -- computes and this function has always had in scope but dropped on the floor.
 -- Nothing else changes: `checkModulesEntryFull` above is this minus the first
 -- component, so every existing caller is byte-identical.

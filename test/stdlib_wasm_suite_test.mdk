@@ -117,7 +117,7 @@ roster = [
   ("container_alloc_test", Refused 0 (externs ["allocBytes"])),
   ("core", DoctestsSkipped 36 "(issue #1334)"),
   ("core_stack_test", Runs 8),
-  ("core_test", Runs 134),
+  ("core_test", Runs 141),
   ("crypto/hmac", Runs 15),
   ("crypto/sha1", NoAssertions),
   ("crypto/sha1_test", Runs 3),
@@ -137,11 +137,12 @@ roster = [
   ),
   (
     "fs",
-    Ledgered 10 [
+    Ledgered 9 [
       ledger
         "copyTree \"stdlib/no-such-copytree-doctest-dir\" \"/no-such-copytree-doctest-dst\"",
       ledger
         "replaceDurably \"stdlib/no-such-doctest-dir/r.tmp\" \"stdlib/no-such-doctest-dir/r\" \"v1\"",
+      ledger "mkdirAllDurably \"/dev/null\"",
       ledger "mkdirAllDurably \"/dev/null/sub\"",
       ledger "walkFiles \"stdlib/no-such-walk-doctest-dir\"",
       ledger
@@ -166,7 +167,7 @@ roster = [
   ("heap", Runs 14),
   ("heap_test", Runs 36),
   ("hex", Runs 17),
-  ("http", Runs 7),
+  ("http", Runs 8),
   ("i32", Runs 32),
   ("i64", Runs 31),
   ("io", Refused 0 (externs ["runCommand"])),
@@ -211,7 +212,7 @@ roster = [
   ("set", Runs 68),
   ("set_test", Runs 6),
   ("stdio_async", NoAssertions),
-  ("string", Runs 133),
+  ("string", Runs 135),
   ("string_test", Runs 246),
   ("temp", Runs 7),
   ("temp_test", Refused 0 (externs ["runCommand"])),

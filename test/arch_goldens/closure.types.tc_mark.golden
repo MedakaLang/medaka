@@ -4,7 +4,6 @@ frontend.desugar
 frontend.exhaust
 frontend.name_scope
 frontend.resolve
-frontend.runtime_constructors
 frontend.visibility
 support.char
 support.diag_codes
@@ -13,7 +12,6 @@ support.ordmap
 support.path
 support.scc
 support.stage_count
-support.symbol_encoding
 support.util
 types.capability_manifest
 types.chain_key
@@ -31,17 +29,14 @@ types.evidence
 types.evidence_complete
 types.evidence_coverage
 types.expr_loc
-types.extern_source
 types.ffi_bindings
 types.impl_orphan
 types.invocation_basis
 types.manifest_publish
-types.private_mangle
 types.publish
 types.registry
 types.repr
 types.route_key
-types.runtime_abi
 types.runtime_abi_data
 types.runtime_abi_types
 types.runtime_grants
@@ -50,7 +45,6 @@ types.runtime_types
 types.scopes
 types.solver_contract
 types.superclass
-types.symbol_origins
 types.target_profile
 types.tc_decls
 types.tc_decls_types

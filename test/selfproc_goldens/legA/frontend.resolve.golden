@@ -36,8 +36,8 @@ bestOfPool : SugQuery -> List SugCand -> Option String
 bindOneOrigin : Map String String -> String -> String -> List (String, String)
 bindTypeOrigin : Map String String -> (String, String) -> List (String, String)
 bitsAtMost : Int -> Int -> Bool
-buildEnv : List Decl -> List Decl -> List Decl -> List String -> Env
-buildEnvMM : String -> PreludeScope -> Map String ModuleExports -> List Decl -> List String -> (Env, List ResError)
+buildEnv : NameScope -> List Decl -> List Decl -> List Decl -> List String -> Env
+buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> List String -> (Env, List ResError)
 buildErrors : List Decl -> ModuleExports -> List Decl -> List ResError
 buildExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> Env -> ModuleExports
 buildFieldOwnerIndex : List (String, String) -> Map String (List String)
@@ -325,7 +325,7 @@ resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
 resolveGraphFrom : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResolvedModule
 resolveLastAgain : ResolveWalk -> ResolvedProgram -> List Decl -> ResolvedProgram
 resolveModule : List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError)
-resolveModuleG : List String -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError)
+resolveModuleG : List String -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
 resolveModuleIn : ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
 resolveModulesErrors : List Decl -> List Decl -> Map String ModuleExports -> List (String, List Decl) -> List ResError
 resolveModulesErrorsG : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResError
@@ -346,6 +346,8 @@ resolvedModules : ResolvedProgram -> List (String, List Decl)
 resolvedPreludeKey : ResolvedProgram -> Option (Int, Int)
 resolvedRejectedModules : ResolvedProgram -> List String
 resolvedRuntime : ResolvedProgram -> List Decl
+resolvedScope : ResolvedModule -> NameScope
+resolvedScopes : ResolvedProgram -> Map String NameScope
 restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
 rewriteNonRec : List String -> ResError -> ResError
 runtimeExternTyOriginScope : List Decl -> Map String TyConOrigin
@@ -365,7 +367,6 @@ splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 stampArm : StampEnv -> Arm -> Arm
 stampBinders : Map String TyConOrigin -> List (String, KindAnn) -> List (String, KindAnn)
 stampClause : StampEnv -> FunClause -> FunClause
-stampClauseWith : Map String NameRef -> (List Pat, Expr) -> (List Pat, Expr)
 stampDecl : StampEnv -> Decl -> Decl
 stampDeclKinds : Map String TyConOrigin -> Decl -> Decl
 stampDeclOrigin : String -> Decl -> Decl

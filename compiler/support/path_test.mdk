@@ -1,4 +1,4 @@
-import support.path.{hostText}
+import support.path.{hostText, pathFailure}
 import test.{expectAll, expectEqual}
 
 test "hostText drops a leading error token" = expectAll [
@@ -16,4 +16,13 @@ test "hostText leaves a string without a token as it was" = expectAll [
   expectEqual "E: x" (hostText "E: x"),
   expectEqual "" (hostText ""),
   expectEqual "path: ENOENT: x" (hostText "path: ENOENT: x"),
+]
+
+test "pathFailure prefixes the host text with its label and path" = expectAll [
+  expectEqual
+    "medaka doc: --out x: File exists"
+    (pathFailure "medaka doc: --out" "x" "EEXIST: File exists"),
+  expectEqual
+    "medaka doc: --out x: No such file or directory"
+    (pathFailure "medaka doc: --out" "x" "No such file or directory"),
 ]
