@@ -3322,3 +3322,39 @@ test "an open file importing an unknown module is published at its import line w
                 (map (dig ["range", "start", "line"]) diags),
             ),
           ])
+
+-- An entry that is a link is located on its import line as the real file is:
+-- the entry's source is the one the load read at the real path.
+test "an open link importing an unknown module is published at its import line" = withScratchDir
+  (dir => match linkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/lnk.mdk"
+      let (errors, out) = drive [
+        initCaps,
+        didOpenMsg uri linkedSrc,
+        didChangeMsg
+          uri
+          "-- c\nimport nosuch.mod as N\nimport helper.{who}\n\nmain = println who\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let pubs = filter (p => uriOf p == uri) (publishes objs)
+          let diags = flatMap diagsOf (take 1 (reverse pubs))
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the message names the available modules",
+              expectTextContainsAll
+                ["unknown module: nosuch.mod; available modules:"]
+                (stringify (jArray diags)),
+            ),
+            (
+              "the range starts on the import line",
+              expectEqual
+                [Some (JInt 1)]
+                (map (dig ["range", "start", "line"]) diags),
+            ),
+          ])

@@ -563,3 +563,58 @@ test "lint scopes the stdlib-path rules by the real file of a link into the stdl
             ]),
         ),
       ])
+
+-- A directory named `stdlib` among a project's own ancestors does not make the
+-- project the stdlib: the rules still read its files.  The typed path decides
+-- too, so a file typed under `stdlib/` stays exempt.
+reimplSrc : String
+reimplSrc =
+  "reverse : List a -> List a\nreverse xs = foldl (acc x => x :: acc) [] xs\n"
+
+reportsReimpl : String -> Bool
+reportsReimpl out = contains "[rule-stdlib-reimpl]" out
+
+stageUnderStdlibDir : String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+stageUnderStdlibDir dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/stdlib/proj"]
+  _ <- writeFile "\{dir}/stdlib/proj/shape.mdk" derivableSrc
+  writeFile "\{dir}/stdlib/proj/list.mdk" reimplSrc
+
+test "lint scopes the stdlib-path rules by the stdlib directory, not by any ancestor named stdlib" = withScratchDir
+  (dir => match stageUnderStdlibDir dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let proj = "\{dir}/stdlib/proj"
+      expectEach [
+        (
+          "a project under a directory named stdlib is reported",
+          graded
+            0
+            reportsDerivable
+            (lintIn proj ["--only=rule-hand-rolled-derivable", "shape.mdk"]),
+        ),
+        (
+          "and is denied",
+          graded
+            1
+            reportsDerivable
+            (lintIn proj ["--deny=rule-hand-rolled-derivable", "shape.mdk"]),
+        ),
+        (
+          "its list.mdk does not own list.reverse",
+          graded
+            0
+            reportsReimpl
+            (lintIn proj ["--only=rule-stdlib-reimpl", "list.mdk"]),
+        ),
+        (
+          "a file typed under stdlib/ stays the stdlib's",
+          graded
+            0
+            (out => not (reportsDerivable out))
+            (lintIn dir [
+              "--only=rule-hand-rolled-derivable", "stdlib/proj/shape.mdk"
+            ]),
+        ),
+      ])

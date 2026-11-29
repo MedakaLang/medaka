@@ -152,6 +152,8 @@ public export data ProseComments = ProseComments {
 -- `ffCanonPath` is the file's canonical path, filled the same way (`withCanonPath`)
 -- and empty when the caller did not look: the declaration index keys files by
 -- canonical path, which a path typed with `..` or through a symlink is not.
+-- `ffStdlibRel` is the path below the canonical stdlib directory when the file's
+-- canonical path lies under it (`withStdlibRel`), else `None`.
 -- The comment-reading rules share one pass over the comments against the source
 -- split on `\n`: `ffCodeLines` is each line's code portion (`codePortions`),
 -- `ffCommentBlocks` the comments grouped into blocks (`commentBlocks`), and
@@ -169,6 +171,7 @@ public export data FileFacts = FileFacts {
   ffLines : Memo (Array String),
   ffLocalMods : List String,
   ffCanonPath : String,
+  ffStdlibRel : Option String,
 }
 
 export

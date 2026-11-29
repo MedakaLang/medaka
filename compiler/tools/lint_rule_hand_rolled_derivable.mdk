@@ -21,8 +21,7 @@ import tools.lint_core.{
   factDeclLocs,
 }
 import tools.lint_shared.{
-  factFilePath,
-  isStdlibPath,
+  isStdlibFile,
   ruleNameDerivable,
   tyHeadName,
 }
@@ -67,7 +66,7 @@ ruleDerivable : StdlibIndex ->
   List Decl ->
   List Finding
 ruleDerivable _ path facts _ _
-  | isStdlibPath (factFilePath facts path) = []
+  | isStdlibFile facts path = []
   | otherwise =
     let orc = factOracle facts
     flatMap (derivableDeclL orc) (factDeclLocs facts)

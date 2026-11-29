@@ -89,7 +89,7 @@ import support.util.{
 import hash_map.{HashMap, new, get, setInPlace, has}
 import hash_set as HS
 import list.{take, drop, indexed, nub, nubBy}
-import string.{indexOf, lines, split as splitString}
+import string.{indexOf, lines, split as splitString, stripPrefix}
 import array.{fromList}
 import tools.printer.{declToString}
 import support.path.{dirOf, canonicalOrSelf}
@@ -192,6 +192,7 @@ mkFileFacts src prog pos =
     ffLines = memoNew (_ => fromList (lines src)),
     ffLocalMods = [],
     ffCanonPath = "",
+    ffStdlibRel = None,
   }
 
 -- The dotted names of the program's `import m.*` modules that resolve to a file
@@ -241,13 +242,28 @@ export
 withCanonPath : String -> FileFacts -> FileFacts
 withCanonPath path ff = { ff | ffCanonPath = path }
 
+-- `facts` knowing where its file sits in the stdlib: the path from the canonical
+-- stdlib directory when the canonical `path` lies under it, so a link into the
+-- stdlib is its target's file and a project under some other `stdlib` directory
+-- is not.
+withStdlibRel : String -> FileFacts -> <IO> FileFacts
+withStdlibRel path ff =
+  let sdir = "\{canonicalOrSelf (lintStdlibDir ())}/"
+  { ff | ffStdlibRel = stripPrefix sdir (canonicalOrSelf path) }
+
+-- `facts` knowing the canonical path of the file at `path` and its place in the
+-- stdlib.
+withFilePlace : String -> FileFacts -> <IO> FileFacts
+withFilePlace path ff =
+  withStdlibRel path (withCanonPath (canonicalOrSelf path) ff)
+
 -- `mkFileFacts` for a file on disk, reading which wildcard imports are the
 -- project's own modules.
 export
 mkFileFactsAt : String -> String -> List Decl -> Positions -> <IO> FileFacts
 mkFileFactsAt path src prog pos =
-  withCanonPath
-    (canonicalOrSelf path)
+  withFilePlace
+    path
     (withLocalMods (projectWildMods path prog) (mkFileFacts src prog pos))
 
 -- `mkFileFactsAt` for a file whose rules are handed `idx`: the filesystem says
@@ -267,9 +283,7 @@ mkFileFactsIn idx path src prog pos =
   let local = filterList (stdlibLocalModAsked idxHere) wild
   (
     idxHere,
-    withCanonPath
-      (canonicalOrSelf path)
-      (withLocalMods local (mkFileFacts src prog pos)),
+    withFilePlace path (withLocalMods local (mkFileFacts src prog pos)),
   )
 
 -- The file's inline-suppression directives, off the shared comment channel.
