@@ -937,6 +937,9 @@ A list with at least one element.
 - [`singleton`](nonempty.md#singleton)
 - [`fromList`](nonempty.md#fromlist)
 - [`head`](nonempty.md#head)
+- [`last`](nonempty.md#last)
+- [`tail`](nonempty.md#tail)
+- [`reduce`](nonempty.md#reduce)
 - [`maximum`](nonempty.md#maximum)
 - [`minimum`](nonempty.md#minimum)
 
