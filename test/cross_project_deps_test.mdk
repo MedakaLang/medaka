@@ -5062,11 +5062,11 @@ test "add: a held lock is refused before any git call, naming rmdir" = withScrat
 
 -- # doors: the entry's package, whichever door reads it
 --
--- The trees under `doors/` are committed as the dispatch probes built them
--- (`cp -a`, so each link stays a link; the one into the stdlib is relative).
--- Each row reads its tree in place, as the `graph/` rows do.  Expected texts
--- are the slice reports' tables: where a table prints a module's type rather
--- than the entry's output, the row pins the verdict (exit 0) instead.
+-- Each tree under `doors/` is a committed copy in which every link stays a
+-- link; the one into the stdlib is relative, so it resolves in place.  Each row
+-- reads its tree in place, as the `graph/` rows do.  Where `check` prints a
+-- module's type rather than the entry's output, the row pins the verdict
+-- (exit 0) instead of that text.
 
 doorEntry : String -> <IO> String
 doorEntry rel = fixtureIn corpus "doors/\{rel}"
@@ -5106,7 +5106,8 @@ test "doors: an entry linked into a nested package is read in that package" =
 test "doors: an entry linked into a sibling project is read in that project" =
   acceptedAt (doorEntry "e2/app/run.mdk") "OTHER-helper"
 
--- e3: a directory link into another package; the same answer on the base.
+-- e3: a directory link into another package; the entry's directory root reads
+-- the link's helper.
 test "doors: an entry behind a directory link into another package is read in that package" =
   acceptedAt (doorEntry "e3/app/d/main.mdk") "OTHER-helper"
 
