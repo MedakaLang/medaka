@@ -775,9 +775,8 @@ projectEntryEnv runtimeSrc coreSrc uri src docs =
   let rootFile = pathOfUri uri
   let stdlibDir = lspStdlibDir ()
   let projectDir = lspProjectDir stdlibDir rootFile
-  let entryFile = entryFileOf [projectDir, stdlibDir] rootFile
-  let read =
-    path => docsGet (uriOfPath (bufferPath rootFile entryFile path)) docs
+  let (_, readIn) = lspEntryRead rootFile
+  let read = readIn docs
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) pa)
     (projectEntryAnalysisOr (stdlibExportsReader stdlibDir) (keptGraph
@@ -1740,9 +1739,8 @@ publishProjectDiagnostics runtimeSrc coreSrc uri text docs =
   let rootFile = pathOfUri uri
   let stdlibDir = lspStdlibDir ()
   let projectDir = lspProjectDir stdlibDir rootFile
-  let entryFile = entryFileOf [projectDir, stdlibDir] rootFile
-  let read =
-    path => docsGet (uriOfPath (bufferPath rootFile entryFile path)) docs
+  let (entryFile, readIn) = lspEntryRead rootFile
+  let read = readIn docs
   -- #1362: the single-doc path (`publishDiagnosticsFrom`) runs `fileFront` UNGUARDED
   -- (no internal-extern restriction, no `--allow-internal` concept in the
   -- LSP); kept unguarded here too (`openQuery`: allowInternal set, no trusted modules)
@@ -1820,11 +1818,19 @@ lspProjectDir : String -> String -> <IO> String
 lspProjectDir stdlibDir rootFile =
   findProjectRootOrSelf (entryDirOf stdlibDir rootFile)
 
--- The path the project load reads the open file [rootFile] at.
-lspEntryFile : String -> <IO> String
-lspEntryFile rootFile =
+-- The path the project load reads the open file [rootFile] at, and the reader
+-- that answers a path the load names from the open documents of a `Docs`.  An
+-- index or a diagnostic names the file at that path, and its text is the open
+-- buffer of [rootFile].
+lspEntryRead : String -> <IO> (String, Docs -> String -> Option String)
+lspEntryRead rootFile =
   let stdlibDir = lspStdlibDir ()
-  entryFileOf [lspProjectDir stdlibDir rootFile, stdlibDir] rootFile
+  let entryFile =
+    entryFileOf [lspProjectDir stdlibDir rootFile, stdlibDir] rootFile
+  (
+    entryFile,
+    docs path => docsGet (uriOfPath (bufferPath rootFile entryFile path)) docs,
+  )
 
 -- [path] as the open documents are keyed: a file the load reads at the real
 -- path of the open file [rootFile] ([entryFile]) is that file's buffer.
@@ -1859,7 +1865,7 @@ publishEach docs sources xs0 = go xs0
         Some text => Some text
         None => match omLookup file sources
           Some text => Some text
-          None => sourceForPath docs file
+          None => sourceForPath (p => docsGet (uriOfPath p) docs) file
       let params = jObject [
         ("uri", JString uri),
         (
@@ -2098,7 +2104,7 @@ projectRefIndexPrepared : String ->
 projectRefIndexPrepared runtimeSrc coreSrc rootFile docs =
   let stdlibDir = lspStdlibDir ()
   let projectDir = lspProjectDir stdlibDir rootFile
-  let entryFile = entryFileOf [projectDir, stdlibDir] rootFile
+  let (entryFile, readIn) = lspEntryRead rootFile
   let rootUri = uriOfPath rootFile
   let (initial, rootPrepared) = docsPrepareResult rootUri docs
   let current = Ref initial
@@ -2112,8 +2118,7 @@ projectRefIndexPrepared runtimeSrc coreSrc rootFile docs =
             None => 1
             Some _ => 0)))
   let root = Ref rootPrepared
-  let read =
-    path => docsGet (uriOfPath (bufferPath rootFile entryFile path)) !current
+  let read = path => readIn !current path
   let parse =
     path0 src =>
       let path = bufferPath rootFile entryFile path0
@@ -2167,14 +2172,18 @@ projectDefinitionPrepared runtimeSrc coreSrc uri src params docs =
       let rootFile = pathOfUri uri
       let (idx, updated, root) =
         projectRefIndexPrepared runtimeSrc coreSrc rootFile docs
-      let result = match binderAt idx (lspEntryFile rootFile) (line + 1) col
+      let (entryFile, readIn) = lspEntryRead rootFile
+      let result = match binderAt idx entryFile (line + 1) col
         None => definitionResultParsed uri src params (match root
           None => parseWithPositionsOpt src
           Some prepared => match snapshotSyntaxSource prepared
             None => parseWithPositionsOpt src
             Some _ => structuralParsed prepared)
         Some key =>
-          jArray (locationsJson updated (sortBy compareUseLoc (defsOf idx key)))
+          jArray
+            (locationsJson
+              (readIn updated)
+              (sortBy compareUseLoc (defsOf idx key)))
       (result, updated)
 
 -- Exported for medaka_definition (#255) — intra-file only: the lookup
@@ -2319,11 +2328,16 @@ referencesResultPrepared runtimeSrc coreSrc uri src params docs =
       let rootFile = pathOfUri uri
       let (idx, updated, _) =
         projectRefIndexPrepared runtimeSrc coreSrc rootFile docs
-      let result = match binderAt idx (lspEntryFile rootFile) (line + 1) col
+      let (entryFile, readIn) = lspEntryRead rootFile
+      let result = match binderAt idx entryFile (line + 1) col
         None => jArray []
         Some key =>
           jArray
-            (referenceLocations updated idx key (includeDeclarationOf params))
+            (referenceLocations
+              (readIn updated)
+              idx
+              key
+              (includeDeclarationOf params))
       (result, updated)
 
 -- Every recorded use of `key`, plus its def site(s) when `includeDecl`. `defsOf`
@@ -2356,11 +2370,15 @@ referencesResultPrepared runtimeSrc coreSrc uri src params docs =
 -- index was built). #912 bounced the merge queue on exactly this — one
 -- runner's golden didn't match another's. The def site is sorted IN with the
 -- uses, not pinned to the front — nothing in the spec/F6 requires it first.
-referenceLocations : Docs -> RefIndex -> String -> Bool -> <IO> List Json
-referenceLocations docs idx key includeDecl =
+referenceLocations : (String -> Option String) ->
+  RefIndex ->
+  String ->
+  Bool ->
+  <IO> List Json
+referenceLocations read idx key includeDecl =
   let uses = usesOf idx key
   let all = if includeDecl then defsOf idx key ++ uses else uses
-  locationsJson docs (sortBy compareUseLoc all)
+  locationsJson read (sortBy compareUseLoc all)
 
 -- (path, then start line, then start char) — see `referenceLocations`.
 compareUseLoc : (String, Loc) -> (String, Loc) -> Ordering
@@ -2373,30 +2391,36 @@ compareUseLoc (p1, Loc _ sl1 sc1 _ _) (p2, Loc _ sl2 sc2 _ _) =
       Gt => Gt
       Eq => compare sc1 sc2
 
-sourceForPath : Docs -> String -> <IO> Option String
-sourceForPath docs path = match docsGet (uriOfPath path) docs
+-- The text of [path]: what [read] holds for it, else the file on disk.
+sourceForPath : (String -> Option String) -> String -> <IO> Option String
+sourceForPath read path = match read path
   Some src => Some src
   None => match readFile path
     Ok src => Some src
     Err _ => None
 
-locationsJson : Docs -> List (String, Loc) -> <IO> List Json
+-- Each location's range is measured against the text the index was built from,
+-- so [read] must answer a path the load names with the open buffer, not with
+-- the file on disk.
+locationsJson : (String -> Option String) ->
+  List (String, Loc) ->
+  <IO> List Json
 locationsJson _ [] = []
-locationsJson docs ((path, loc) :: rest) =
-  let index = map indexSource (sourceForPath docs path)
-  locationsForPath docs path index ((path, loc) :: rest)
+locationsJson read ((path, loc) :: rest) =
+  let index = map indexSource (sourceForPath read path)
+  locationsForPath read path index ((path, loc) :: rest)
 
-locationsForPath : Docs ->
+locationsForPath : (String -> Option String) ->
   String ->
   Option SourceIndex ->
   List (String, Loc) ->
   <IO> List Json
-locationsForPath docs path index rows = go rows
+locationsForPath read path index rows = go rows
   where
     go [] = []
     go ((next, loc) :: rest) =
       if next /= path then
-        locationsJson docs ((next, loc) :: rest)
+        locationsJson read ((next, loc) :: rest)
       else
         let tail = go rest
         match index
