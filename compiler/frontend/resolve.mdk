@@ -4890,8 +4890,12 @@ resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 -- Stamps every surviving plain `EVar x` occurrence with the binder it names
 -- (`ERef x ref`): `Local` the BinderId of a lambda/function parameter, `let`,
 -- `where`, pattern, guard-bind or do-bind binder, `Global` the identity of one of
--- the module's own top-level value binders.  A name the walk does not hold
--- (imported, prelude, constructor, a hint) stays a plain `EVar`.
+-- the module's own top-level value binders; a name neither holds is answered by
+-- the module's scope (`stampDeclWith`'s `reference`: an imported, prelude,
+-- `$core.n`, qualified `A.n` or own-method name is `Global` its declaration, the
+-- spelling unchanged).  A name no binder holds and the scope binds to none or to
+-- two declarations (a reported resolve error), a constructor and a hint stay a
+-- plain `EVar`.
 --
 -- Typecheck reads the top-level case as the integer id its `schemeObligationsRef`
 -- keys by (name, id): a `Global` occurrence takes the id `schemeDefIdsRef` holds for
@@ -4912,20 +4916,27 @@ resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 -- The scope: the module's top-level table, and the locals shadow-inserted over it.
 -- Keeping them apart keeps every local insert O(log locals) instead of
 -- O(log module size) allocation; a lookup tries the locals first, so a local still
--- hides a top-level name.
-data StampEnv = StampEnv (OrdMap NameRef) (OrdMap NameRef)
+-- hides a top-level name, and the module's scope answers last, as a function: a
+-- table per module would copy every import's surface.
+data StampEnv =
+  StampEnv (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
 
 stampLookup : String -> StampEnv -> Option NameRef
-stampLookup n (StampEnv top locals) = match omLookup n locals
+-- Not an `orElse` staircase: this runs once per `EVar` of every module, and the lazy
+-- forms allocate a closure per probe where the nested match allocates none.
+-- lint-disable-next-line rule-orelse-staircase
+stampLookup n (StampEnv reference top locals) = match omLookup n locals
   Some r => Some r
-  None => omLookup n top
+  None => match omLookup n top
+    Some r => Some r
+    None => reference n
 
 -- shadow-insert every binder of [binders] as a `Local`.  Binders insert
 -- left-to-right so a later name in the same list wins a same-name collision.
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertBinders [] env = env
-insertBinders ((n, b) :: rest) (StampEnv top locals) =
-  insertBinders rest (StampEnv top (omInsert n (Local b) locals))
+insertBinders ((n, b) :: rest) (StampEnv reference top locals) =
+  insertBinders rest (StampEnv reference top (omInsert n (Local b) locals))
 
 insertPat : Pat -> StampEnv -> StampEnv
 insertPat p env = insertBinders (patBinders p) env
@@ -5156,9 +5167,12 @@ mintTop origin i (n :: rest) ids scope = match omLookup n scope
         (omInsert n (Global ident) scope)
     None => mintTop origin i rest ids scope
 
+-- Stamps one declaration: [reference] answers a spelling the module's scope binds
+-- (`ScopeAnswers.saReference` at the module's id), [top] the module's own top-level
+-- binders (`stampTopScope`).
 export
-stampDeclWith : OrdMap NameRef -> Decl -> Decl
-stampDeclWith top d = stampDecl (StampEnv top omEmpty) d
+stampDeclWith : (String -> Option NameRef) -> OrdMap NameRef -> Decl -> Decl
+stampDeclWith reference top d = stampDecl (StampEnv reference top omEmpty) d
 
 -- ── #1110: type-constructor ORIGIN acquisition ──────────────────────────────
 -- `ast.mdk`'s `TyCon.tyConOrigin` (the A-1 carrier, PR #1211) says WHERE a

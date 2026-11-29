@@ -1,5 +1,5 @@
 # META
-source_lines=3124
+source_lines=3126
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1866,8 +1866,10 @@ public export data Expr =
   | EVarAt String Addr
   -- Resolve-only: a variable occurrence stamped by resolve's `stampExpr` walk with
   -- the binder it names: `Local` the BinderId of a local binder, `Global` the
-  -- identity of a top-level binder of the module being checked.  A name the walk
-  -- does not hold (imported, prelude, constructor) stays a plain `EVar`.
+  -- identity of the declaration the module's scope binds the spelling to (a
+  -- top-level binder of the module being checked, an import, a prelude name, a
+  -- qualified `A.n`, an own interface method).  A constructor, and a name the
+  -- scope binds to none or to two declarations, stay a plain `EVar`.
   -- Transparent: sexp/printer render as bare `n`, lower/mangle strip it to
   -- `EVar n`.  Only ever lives in the transient tree typecheck infers.
   | ERef String NameRef

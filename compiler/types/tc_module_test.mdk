@@ -16,9 +16,10 @@ import support.diag_codes.{DiagCode(..), codeText}
 import frontend.exhaust.{oracleAccEmpty}
 import test.{expectAll, expectEach, expectEqual, expectNotEqual}
 import frontend.ast.{
-  Decl(..), EvEntry(..), EvVal(..), Loc(..), Route(..), Ty(..), TyConOrigin(..),
-  tyConBuiltin, variantName
+  Decl(..), EvEntry(..), EvVal(..), Expr(..), Loc(..), NameRef(..), Ns(..),
+  Route(..), Ty(..), TyConOrigin(..), mkIdent, tyConBuiltin, variantName
 }
+import frontend.ast_walk.{childExprs}
 import types.tc_state.{
   freshGraphRun, carryModuleCtx, probeGraphCtx, initialModuleCtx
 }
@@ -26,8 +27,7 @@ import types.tc_solve.{
   methodReturnProbeScope, methodReturnProbeSpelling, methodReturnArgs,
   methodReturnProbeRouteKey, methodReturnProbeIface, methodReturnProbeImpl
 }
-import types.tc_mark.{markSetsOf}
-import types.tc_mark_test.{answersOf}
+import types.tc_mark_test.{installMarkSets}
 import types.tc_occurrence.{
   methodReturnProbeRequest, firstMethodRow, methodReturnProbeCodes
 }
@@ -48,9 +48,7 @@ import types.tc_scope.{aliasConstraintEntries}
 import types.tc_env.{declEnvModule, declEnvRowVisible, emptyDeclEnvAcc}
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{checkRunResidue, plainModuleSeed}
-import types.tc_test_support.{
-  codesOf, declsOf, fresh, noPreludeFacts, routeTag, sizeable
-}
+import types.tc_test_support.{codesOf, declsOf, fresh, routeTag, sizeable}
 import types.tc_types.{DeclEnvs(..), DrainFinding(..), GraphCtx, ModuleCtx}
 import types.tc_module.{
   checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
@@ -58,7 +56,7 @@ import types.tc_module.{
   settleClosedBody
 }
 import types.tc_stamp.{drainStampQueue}
-import support.util.{joinWith, orElseOpt}
+import support.util.{joinWith, lookupAssoc, orElseOpt}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -84,9 +82,7 @@ prepared mods =
       emptyDeclEnvAcc
       (declEnvModule g 0 "core" [])
       (declEnvModulesFrom g 1 decls)
-  let answers = answersOf [] decls
-  let _ =
-    markSetsOf g noPreludeFacts [] decls (flatMap snd decls) (Some answers)
+  installMarkSets g decls
   (m, decls)
 
 -- The schemes [bs] as (name, rendered type).
@@ -423,6 +419,83 @@ test "a body check under a module id the envelope never indexed says so, once" =
     expectEqual ["T-INTERNAL-ORDINAL"] (codesBodyCheckedAs "ghost"),
     expectEqual ["T-INTERNAL-ORDINAL"] (fullCheckedAs "ghost"),
   ]
+
+-- ── what a module is stamped with ──────────────────────────────────────────
+
+-- The tree `checkBodyImpl` returns for module [mid] of [mods] (id, source), checked in a
+-- graph that holds all of [mods].
+stampedTree : String -> List (String, String) -> List Decl
+stampedTree mid mods =
+  let (m, decls) = prepared mods
+  let (_, tree, _) =
+    checkBodyImpl
+      m.mcGraph
+      (checkRunResidue m)
+      (plainModuleSeed [])
+      mid
+      []
+      (optionOr [] (lookupAssoc mid decls))
+  tree
+
+declExprs : Decl -> List Expr
+declExprs (DFunDef _ _ _ body _ _) = exprsOf body
+declExprs (DAttrib _ d) = declExprs d
+declExprs _ = []
+
+exprsOf : Expr -> List Expr
+exprsOf e = e :: flatMap exprsOf (childExprs e)
+
+-- The references to [n] the tree holds, in source order.
+refsTo : String -> List Decl -> List NameRef
+refsTo n tree =
+  flatMap
+    (e => match e
+      ERef m r => if m == n then [r] else []
+      _ => [])
+    (flatMap declExprs tree)
+
+-- The identity the scope of the module [m] binds the value [n] to.
+declaredAs : String -> String -> List NameRef
+declaredAs m n = match mkIdent NsValue (OriginModule m) n
+  Some i => [Global i]
+  None => []
+
+-- `ext` and the subject module export one value each; the module that reads them is
+-- stamped as the module id the drive names it by, and the id of the scope resolve built
+-- for it is the id the stamp must ask under: a sibling's, a dotted one, and not "".
+stampMods : List (String, String)
+stampMods = [
+  ("ext", "export\nextV : Int\nextV = 2\n"),
+  ("bit", "export\nshown : Int\nshown = 1\n"),
+  ("bit_test", "import bit.{shown}\nimport ext.{extV}\n\nuse = shown + extV\n"),
+  ("data.list", "export\nlistV : Int\nlistV = 3\n"),
+  ("data.user", "import data.list.{listV}\n\nuse = listV\n"),
+]
+
+test "a module stamped under the id its scope is keyed by holds the identities that scope binds, on a test sibling and on a dotted id" = expectEach
+  [
+    (
+      "test sibling: its subject's export",
+      expectEqual
+        (declaredAs "bit" "shown")
+        (refsTo "shown" (stampedTree "bit_test" stampMods)),
+    ),
+    (
+      "test sibling: another module's export",
+      expectEqual
+        (declaredAs "ext" "extV")
+        (refsTo "extV" (stampedTree "bit_test" stampMods)),
+    ),
+    (
+      "dotted id",
+      expectEqual
+        (declaredAs "data.list" "listV")
+        (refsTo "listV" (stampedTree "data.user" stampMods)),
+    ),
+  ]
+
+test "a module checked under an id with no scope gets no answer: its imported names stay EVar and nothing panics" =
+  expectEqual [] (refsTo "shown" (stampedTree "" stampMods))
 
 -- ── what a graph is stamped with ──────────────────────────────────────────
 

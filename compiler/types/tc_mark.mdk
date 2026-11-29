@@ -131,8 +131,7 @@ import types.tc_occurrence.{
   pushRecDictAppGoal,
 }
 
--- #2705: mint the cells for one `EMethodAt` node and return the id the node
--- carries.
+-- Mint the cells for one `EMethodAt` node and return the id the node carries.
 mintMethodCell : ModuleCtx -> EvId
 mintMethodCell mctx = mintMethodCellRaw mctx "" None RNone []
 
@@ -272,7 +271,7 @@ prePassImplMethodScoped : ModuleCtx -> ArgRw -> ImplMethod -> ImplMethod
 prePassImplMethodScoped mctx rw (ImplMethod n ps e) =
   ImplMethod n ps (rewriteArgScoped mctx rw (boundOfList (patVarsListTc ps)) e)
 
--- #1031: `bound` is an OrdMap-backed SET (name -> ()), not a `List String`
+-- `bound` is an OrdMap-backed SET (name -> ()), not a `List String`
 -- scanned by `contains` — a deep local nesting (N sequential lets, a reference
 -- to an outer binding) made `contains n bound` an O(depth) scan per EVar,
 -- O(depth²) over the body (the scope-refs shape).  `boundInsert`/`boundOfList`
@@ -367,7 +366,7 @@ boundOfList ns = boundInsert ns omEmpty
 -- binders) extend `bound`; every other node recurses into its children with the
 -- same `bound`.
 rewriteArgScoped : ModuleCtx -> ArgRw -> OrdMap String -> Expr -> Expr
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: hot compiler path: the where-go form allocates one closure per call unless the core pass lifts it; convert once a measurement shows it lifted.
 -- lint-disable-next-line rule-threaded-invariant
 rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (e@(EVar n | ERef n _))
   | omHasKey n bound = match omLookup n bound
@@ -583,7 +582,7 @@ rewriteArgStmts : ModuleCtx ->
   OrdMap String ->
   List DoStmt ->
   List DoStmt
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop unless the core pass lifts it; convert once a measurement shows it lifted.
 -- lint-disable-next-line rule-threaded-invariant
 rewriteArgStmts _mctx _ _ [] = []
 rewriteArgStmts mctx rw bound ((DoExpr e) :: rest) =
@@ -685,6 +684,7 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msUnits = units,
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
+    msReference = scopes.saReference,
   }
   gctx.markSetsRef := Some ms
   ms
@@ -699,6 +699,7 @@ scopeAnswersOf scopes =
   ScopeAnswers {
     saScopeClass = scopeClassFrom userScopes,
     saAliasKey = aliasKeyFrom userScopes,
+    saReference = referenceFrom userScopes,
   }
 
 -- The drive's scope answers, or the gap that left a drive without them.  It is
@@ -723,6 +724,17 @@ aliasKeyFrom : OrdMap NameScope -> String -> String -> AliasKeyBinding
 aliasKeyFrom scopes mid k = match omLookup mid scopes
   Some scope => aliasKeyOf (occurrenceBinding scope k)
   None => AliasKeyUnknown
+
+-- The declaration module [mid]'s scope binds [n], bare or dotted, to: none when
+-- the scope binds nothing there or two declarations (a reported resolve error).
+referenceFrom : OrdMap NameScope -> String -> String -> Option NameRef
+referenceFrom scopes mid n = do
+  scope <- omLookup mid scopes
+  referenceOf (occurrenceBinding scope n)
+
+referenceOf : Option NameBinding -> Option NameRef
+referenceOf (Some (Bound _ i)) = Some (Global i)
+referenceOf _ = None
 
 -- A method answers as its own identity, the module's own methods included; a
 -- value answers as a value.
@@ -987,12 +999,13 @@ methodMarkCtx gctx ms "" coreProg
     }
 methodMarkCtx gctx ms mid prog
   -- fail OPEN when the graph index is absent: an unscoped mark set is today's behaviour,
-  -- an empty one is the S4/#410 class.
+  -- an empty one filters out every imported shadow name, and `build` ships a binary
+  -- that segfaults on a NULL element-dict route.
   -- Guard the index this arm actually reads: the body reads `meIfaceExports`, so the
   -- guard tests that and not its sibling `meExports` — testing one while reading the
   -- other is an implicit conjunction of exactly the kind the registry keying ratchet
   -- exists to forbid.  Run with an empty iface index, the other arm would filter out
-  -- every imported and prelude shadow name, failing closed into the S4/#410 class.
+  -- every imported and prelude shadow name, failing closed into that empty-set failure.
   | omSize (ifaceExportsIndex gctx ()) == 0 =
     let aliasRows = aliasMethodSpellings gctx mid prog
     MarkCtx {
@@ -1055,13 +1068,13 @@ methodMarkCtx gctx ms mid prog
     }
 
 -- `moduleMarkCtx ms mid prog`: core (`mid == ""`) is marked with the unsplit set and
--- the core-scoped shadow map (#2153).  A user module gets the split set, scoped by the
+-- the core-scoped shadow map.  A user module gets the split set, scoped by the
 -- filter below.
 --
 -- CORE'S rp/arg SETS ARE S1-FILTERED TOO, and the argument that they need not be is
 -- retired.  It read: "core's references to its own standalones are all mangled
--- `core__<n>` by the time this runs, so neither set can match one."  #2809 moved
--- mangling AFTER elaboration, so core's references now carry the names its author
+-- `core__<n>` by the time this runs, so neither set can match one."  Mangling now
+-- runs AFTER elaboration, so core's references carry the names its author
 -- wrote and a USER interface method spelled like a core standalone matches them.
 -- MEASURED on `test/prelude_shadow_census.ledger`'s own probe shape — `interface Ifc c
 -- where identity : c -> Int` beside `impl Ifc Int`, in a module that defines no

@@ -373,7 +373,7 @@ stampDeclKinds : Map String TyConOrigin -> Decl -> Decl
 stampDeclOrigin : String -> Decl -> Decl
 stampDeclOrigins : String -> List Decl -> List Decl
 stampDeclTyOrigins : List String -> Map String TyConOrigin -> Decl -> Decl
-stampDeclWith : Map String NameRef -> Decl -> Decl
+stampDeclWith : (String -> Option NameRef) -> Map String NameRef -> Decl -> Decl
 stampEffAtoms : Map String TyConOrigin -> List EffAtomTy -> (List EffAtomTy, Bool)
 stampExpr : StampEnv -> Expr -> Expr
 stampFieldAssign : StampEnv -> FieldAssign -> FieldAssign

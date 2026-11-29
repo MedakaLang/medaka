@@ -48,6 +48,8 @@ rebuildGroupDecls : Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 rebuildGroupDeclsGo : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> List Decl -> (List Decl, Map String (List (List Pat, Expr)))
 rebuildLetBinds : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> List LetBind -> (List LetBind, Map String (List (List Pat, Expr)))
 recMarkMembers : ModuleCtx -> Map String Unit -> List (String, Mono) -> List ScopedMember -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
+referenceFrom : Map String NameScope -> String -> String -> Option NameRef
+referenceOf : Option NameBinding -> Option NameRef
 rewriteArgArm : ModuleCtx -> ArgRw -> Map String String -> Arm -> Arm
 rewriteArgField : ModuleCtx -> ArgRw -> Map String String -> FieldAssign -> FieldAssign
 rewriteArgFunClause : ModuleCtx -> ArgRw -> Map String String -> FunClause -> FunClause

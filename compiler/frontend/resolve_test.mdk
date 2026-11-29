@@ -27,6 +27,8 @@ import test.{
 }
 import list.{last, replicate, sort}
 import frontend.ast_walk.{childExprs}
+import types.tc_mark.{scopeAnswersOf}
+import types.tc_types.{ScopeAnswers(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import frontend.name_scope.{
@@ -106,7 +108,7 @@ import frontend.visibility.{
 }
 import ir.sexp.{exprSexp, programToSexp}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omLookup}
-import support.util.{contains, filterList}
+import support.util.{contains, filterList, lookupAssoc}
 import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
 import path.{basename, dirname, stem}
 import fs.{fixtureDirs, fixtureFilesIn}
@@ -806,7 +808,7 @@ stampedWith : String -> String -> List Decl
 stampedWith mid src =
   let decls = desugar (parseLocated src)
   let (top, _) = stampTopScope mid decls
-  map (stampDeclWith top) decls
+  map (stampDeclWith (_ => None) top) decls
 
 exprsOf : Expr -> List Expr
 exprsOf e = e :: flatMap exprsOf (childExprs e)
@@ -1017,6 +1019,197 @@ test "an imported or prelude name stays a bare EVar" =
     expectEqual [] (refsOf "id" decls),
     expectEqual 1 (bareVarsOf "id" decls),
   ]
+
+-- ── stamped references: what the module's scope answers ──────────────────
+
+-- The prelude of the scope cells: a value `optionOr`, and the `display` that a string
+-- interpolation is spelled `$core.display` for.
+scopeCore : List Decl
+scopeCore =
+  desugar
+    (parse
+      """
+optionOr : a -> Option a -> a
+optionOr d _ = d
+
+display : a -> String
+display _ = ""
+""")
+
+-- `lib` and `other` each export `shared`.  `main` imports `lib`'s `explicitV` by
+-- name, all of `lib` and all of `other` by wildcard, and `lib` under the alias `L`.
+scopeGraph : List (String, List Decl)
+scopeGraph = [
+  (
+    "lib",
+    desugar
+      (parse
+        """
+export
+explicitV : Int
+explicitV = 1
+
+export
+wildV : Int
+wildV = 2
+
+export
+shared : Int
+shared = 3
+"""),
+  ),
+  (
+    "other",
+    desugar (parse """
+export
+shared : Int
+shared = 4
+"""),
+  ),
+  (
+    "main",
+    desugar
+      (parse
+        ("""
+import lib.{explicitV}
+import lib.*
+import other.*
+import lib as L
+
+useExplicit = explicitV
+useWild = wildV
+usePrelude = optionOr 0 None
+useQualified = L.wildV
+useAmbiguous = shared
+useShadowed = explicitV => explicitV
+useUnbound = nowhere
+useOwn = useExplicit
+
+interface Shape a where
+  area : a -> Int
+
+useMethod = area
+"""
+          ++ "useCore = \"\\{1}\"\n")),
+  ),
+]
+
+-- Module [mid] of [scopeGraph] stamped as typecheck's module driver stamps it, with
+-- the scope answers the drive hands it.
+stampedOver : String -> List Decl
+stampedOver mid =
+  let answers =
+    scopeAnswersOf
+      (resolvedScopes (resolveGraph (openWalk [] scopeCore) scopeGraph))
+  let decls = optionOr [] (lookupAssoc mid scopeGraph)
+  let (top, _) = stampTopScope mid decls
+  map (stampDeclWith (answers.saReference mid) top) decls
+
+-- The identity of value [n] declared in module [m], as the scope binds it.
+scopeIdent : String -> String -> Option NameRef
+scopeIdent m n = map Global (mkIdent NsValue (OriginModule m) n)
+
+test "an imported, wildcard-imported, prelude, generated and qualified occurrence holds the identity the module's scope binds, its spelling unchanged" =
+  let decls = stampedOver "main"
+  expectEach [
+    (
+      "explicit",
+      expectEqual
+        [scopeIdent "lib" "explicitV"]
+        (map
+          Some
+          (refsOf
+            "explicitV"
+            (filterList (d => declNamed "useExplicit" d) decls))),
+    ),
+    (
+      "wildcard",
+      expectEqual
+        [scopeIdent "lib" "wildV"]
+        (map
+          Some
+          (refsOf "wildV" (filterList (d => declNamed "useWild" d) decls))),
+    ),
+    (
+      "prelude",
+      expectEqual
+        [scopeIdent "core" "optionOr"]
+        (map Some (refsOf "optionOr" decls)),
+    ),
+    (
+      "generated $core.n",
+      expectEqual
+        [scopeIdent "core" "display"]
+        (map Some (refsOf "$core.display" decls)),
+    ),
+    (
+      "qualified A.n",
+      expectEqual [scopeIdent "lib" "wildV"] (map Some (refsOf "L.wildV" decls)),
+    ),
+    (
+      "own interface method",
+      expectEqual
+        [map Global (mkIdent NsMethod (OriginModule "main") "area")]
+        (map Some (refsOf "area" decls)),
+    ),
+  ]
+
+test "an own top-level value keeps the identity the stamp mints, which the scope's own rung answers alike" =
+  let answers =
+    scopeAnswersOf
+      (resolvedScopes (resolveGraph (openWalk [] scopeCore) scopeGraph))
+  let (top, _) =
+    stampTopScope "main" (optionOr [] (lookupAssoc "main" scopeGraph))
+  expectEach [
+    (
+      "useExplicit",
+      expectEqual
+        (omLookup "useExplicit" top)
+        (answers.saReference "main" "useExplicit"),
+    ),
+    (
+      "useOwn",
+      expectEqual (omLookup "useOwn" top) (answers.saReference "main" "useOwn"),
+    ),
+    (
+      "a minted identity",
+      expectEqual (scopeIdent "main" "useOwn") (omLookup "useOwn" top),
+    ),
+  ]
+
+test "a local binder shadowing an imported name stays Local, and an ambiguous or unbound spelling stays EVar" =
+  let decls = stampedOver "main"
+  let shadowed = filterList (d => declNamed "useShadowed" d) decls
+  expectEach [
+    (
+      "local",
+      expectEqual
+        [True]
+        (map
+          (r => match r
+            Local _ => True
+            Global _ => False)
+          (refsOf "explicitV" shadowed)),
+    ),
+    ("ambiguous: no reference", expectEqual [] (refsOf "shared" decls)),
+    ("ambiguous: still EVar", expectEqual 1 (bareVarsOf "shared" decls)),
+    ("unbound: no reference", expectEqual [] (refsOf "nowhere" decls)),
+    ("unbound: still EVar", expectEqual 1 (bareVarsOf "nowhere" decls)),
+    ("a constructor: no reference", expectEqual [] (refsOf "None" decls)),
+    ("a constructor: still EVar", expectEqual 1 (bareVarsOf "None" decls)),
+  ]
+
+test "a test driver whose module has no scope gets no answer and every imported name stays EVar" =
+  let decls = stampedWith "m" "f = optionOr 0 None\n"
+  expectEach [
+    ("no reference", expectEqual [] (refsOf "optionOr" decls)),
+    ("still EVar", expectEqual 1 (bareVarsOf "optionOr" decls)),
+  ]
+
+declNamed : String -> Decl -> Bool
+declNamed n (DFunDef _ m _ _ _ _) = n == m
+declNamed n (DAttrib _ d) = declNamed n d
+declNamed _ _ = False
 
 -- ── located errors: a qualified occurrence, a duplicate interface method ──
 

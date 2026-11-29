@@ -419,6 +419,7 @@ withAliasKeys keys m =
       mid k => match mid
         "user" => optionOr AliasKeyUnknown (lookupAssoc k keys)
         _ => AliasKeyUnknown,
+    msReference = _ _ => None,
   }
   m
 

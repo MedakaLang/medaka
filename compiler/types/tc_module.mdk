@@ -622,14 +622,18 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- handlers consult them during inference).  See `seedBuiltinClasses`.
   seedBuiltinClasses gctx mid prog
   -- The module is stamped once, here, before it is marked: every surviving
-  -- `EVar` that names a local binder or one of the module's own top-level values
-  -- becomes `ERef`, and the one stamped tree is marked, inferred and returned.  The
+  -- `EVar` that names a local binder, one of the module's own top-level values or
+  -- a declaration its scope binds (`msReference`) becomes `ERef`, and the one
+  -- stamped tree is marked, inferred and returned.  The
   -- mark pass reads an `ERef n _` as it reads `EVar n`.  `schemeDefIdsRef` feeds
   -- registerSchemeObligations the top-level members' ids.
   let stampRes =
     let (top, ids) = stampTopScope mid prog
+    let reference = match gctx.markSetsRef.value
+      Some ms => ms.msReference mid
+      None => _ => None
     beginModuleMarking mctx mid prog top moduleSeed
-    (map (stampDeclWith top) prog, ids)
+    (map (stampDeclWith reference top) prog, ids)
   let progS = fst stampRes
   -- #907: index name→id as an OrdMap (was a List scanned linearly per rendered
   -- scheme in ownContext / per SCC member in registerSchemeObligations → O(decls²)).

@@ -1,11 +1,13 @@
 # META
-source_lines=305
+source_lines=309
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
 --
 -- Resolve's stamp walk (`stampExpr`, compiler/frontend/resolve.mdk) turns an
--- `EVar` that a local binder holds into `ERef n (Local b)`.  This module reads a
+-- `EVar` that a local binder holds into `ERef n (Local b)`, and one that no local
+-- binder holds but a top-level binder or the module's scope does into
+-- `ERef n (Global i)`.  This module reads a
 -- stamped body back against the same scoping rules and reports where the tree
 -- breaks them:
 --
@@ -17,8 +19,10 @@ stages=DESUGAR,MARK
 --     or-pattern share ids by construction, so a scope contributes the binders
 --     of each pattern's first alternative only (`patBinders`).
 --
--- An `EVar` no local binder holds is legal: imported, prelude, constructor and
--- hint names stay `EVar`, and a top-level binder of the module is `Global`.
+-- An `EVar` no local binder holds is legal: a constructor, a hint, and a name the
+-- module's scope binds to none or to two declarations stay `EVar`, and a top-level
+-- binder of the module, an imported, prelude, generated, qualified or own-method
+-- value is `Global`.
 
 import frontend.ast.{
   Arm(..),

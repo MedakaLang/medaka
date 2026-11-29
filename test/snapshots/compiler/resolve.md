@@ -1,5 +1,5 @@
 # META
-source_lines=6635
+source_lines=6649
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -4894,8 +4894,12 @@ resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 -- Stamps every surviving plain `EVar x` occurrence with the binder it names
 -- (`ERef x ref`): `Local` the BinderId of a lambda/function parameter, `let`,
 -- `where`, pattern, guard-bind or do-bind binder, `Global` the identity of one of
--- the module's own top-level value binders.  A name the walk does not hold
--- (imported, prelude, constructor, a hint) stays a plain `EVar`.
+-- the module's own top-level value binders; a name neither holds is answered by
+-- the module's scope (`stampDeclWith`'s `reference`: an imported, prelude,
+-- `$core.n`, qualified `A.n` or own-method name is `Global` its declaration, the
+-- spelling unchanged).  A name no binder holds and the scope binds to none or to
+-- two declarations (a reported resolve error), a constructor and a hint stay a
+-- plain `EVar`.
 --
 -- Typecheck reads the top-level case as the integer id its `schemeObligationsRef`
 -- keys by (name, id): a `Global` occurrence takes the id `schemeDefIdsRef` holds for
@@ -4916,20 +4920,27 @@ resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 -- The scope: the module's top-level table, and the locals shadow-inserted over it.
 -- Keeping them apart keeps every local insert O(log locals) instead of
 -- O(log module size) allocation; a lookup tries the locals first, so a local still
--- hides a top-level name.
-data StampEnv = StampEnv (OrdMap NameRef) (OrdMap NameRef)
+-- hides a top-level name, and the module's scope answers last, as a function: a
+-- table per module would copy every import's surface.
+data StampEnv =
+  StampEnv (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
 
 stampLookup : String -> StampEnv -> Option NameRef
-stampLookup n (StampEnv top locals) = match omLookup n locals
+-- Not an `orElse` staircase: this runs once per `EVar` of every module, and the lazy
+-- forms allocate a closure per probe where the nested match allocates none.
+-- lint-disable-next-line rule-orelse-staircase
+stampLookup n (StampEnv reference top locals) = match omLookup n locals
   Some r => Some r
-  None => omLookup n top
+  None => match omLookup n top
+    Some r => Some r
+    None => reference n
 
 -- shadow-insert every binder of [binders] as a `Local`.  Binders insert
 -- left-to-right so a later name in the same list wins a same-name collision.
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertBinders [] env = env
-insertBinders ((n, b) :: rest) (StampEnv top locals) =
-  insertBinders rest (StampEnv top (omInsert n (Local b) locals))
+insertBinders ((n, b) :: rest) (StampEnv reference top locals) =
+  insertBinders rest (StampEnv reference top (omInsert n (Local b) locals))
 
 insertPat : Pat -> StampEnv -> StampEnv
 insertPat p env = insertBinders (patBinders p) env
@@ -5160,9 +5171,12 @@ mintTop origin i (n :: rest) ids scope = match omLookup n scope
         (omInsert n (Global ident) scope)
     None => mintTop origin i rest ids scope
 
+-- Stamps one declaration: [reference] answers a spelling the module's scope binds
+-- (`ScopeAnswers.saReference` at the module's id), [top] the module's own top-level
+-- binders (`stampTopScope`).
 export
-stampDeclWith : OrdMap NameRef -> Decl -> Decl
-stampDeclWith top d = stampDecl (StampEnv top omEmpty) d
+stampDeclWith : (String -> Option NameRef) -> OrdMap NameRef -> Decl -> Decl
+stampDeclWith reference top d = stampDecl (StampEnv reference top omEmpty) d
 
 -- ── #1110: type-constructor ORIGIN acquisition ──────────────────────────────
 -- `ast.mdk`'s `TyCon.tyConOrigin` (the A-1 carrier, PR #1211) says WHERE a
@@ -7773,12 +7787,12 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resolvedScopes" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedScope") (EVar "m"))))) (EVar "mods"))) (EVar "omEmpty")))
 (DTypeSig false "resolvedScope" (TyFun (TyCon "ResolvedModule") (TyCon "NameScope")))
 (DFunDef false "resolvedScope" ((PCon "ResolvedModule" PWild PWild PWild PWild (PVar "scope"))) (EVar "scope"))
-(DData Private "StampEnv" () ((variant "StampEnv" (ConPos (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyApp (TyCon "OrdMap") (TyCon "NameRef"))))) ())
+(DData Private "StampEnv" () ((variant "StampEnv" (ConPos (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyApp (TyCon "OrdMap") (TyCon "NameRef"))))) ())
 (DTypeSig false "stampLookup" (TyFun (TyCon "String") (TyFun (TyCon "StampEnv") (TyApp (TyCon "Option") (TyCon "NameRef")))))
-(DFunDef false "stampLookup" ((PVar "n") (PCon "StampEnv" (PVar "top") (PVar "locals"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "locals")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "top")))))
+(DFunDef false "stampLookup" ((PVar "n") (PCon "StampEnv" (PVar "reference") (PVar "top") (PVar "locals"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "locals")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "top")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EVar "reference") (EVar "n")))))))
 (DTypeSig false "insertBinders" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "StampEnv") (TyCon "StampEnv"))))
 (DFunDef false "insertBinders" ((PList) (PVar "env")) (EVar "env"))
-(DFunDef false "insertBinders" ((PCons (PTuple (PVar "n") (PVar "b")) (PVar "rest")) (PCon "StampEnv" (PVar "top") (PVar "locals"))) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EApp (EApp (EVar "StampEnv") (EVar "top")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "Local") (EVar "b"))) (EVar "locals")))))
+(DFunDef false "insertBinders" ((PCons (PTuple (PVar "n") (PVar "b")) (PVar "rest")) (PCon "StampEnv" (PVar "reference") (PVar "top") (PVar "locals"))) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EApp (EApp (EApp (EVar "StampEnv") (EVar "reference")) (EVar "top")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "Local") (EVar "b"))) (EVar "locals")))))
 (DTypeSig false "insertPat" (TyFun (TyCon "Pat") (TyFun (TyCon "StampEnv") (TyCon "StampEnv"))))
 (DFunDef false "insertPat" ((PVar "p") (PVar "env")) (EApp (EApp (EVar "insertBinders") (EApp (EVar "patBinders") (EVar "p"))) (EVar "env")))
 (DTypeSig false "insertParams" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "StampEnv") (TyCon "StampEnv"))))
@@ -7889,8 +7903,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "mintTop" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "OrdMap") (TyCon "NameRef")))))))))
 (DFunDef false "mintTop" (PWild PWild (PList) (PVar "ids") (PVar "scope")) (ETuple (EVar "ids") (EVar "scope")))
 (DFunDef false "mintTop" ((PVar "origin") (PVar "i") (PCons (PVar "n") (PVar "rest")) (PVar "ids") (PVar "scope")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "scope")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EVar "i")) (EVar "rest")) (EVar "ids")) (EVar "scope"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EVar "origin")) (EVar "n")) (arm (PCon "Some" (PVar "ident")) () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (ETuple (EVar "n") (EVar "i")) (EVar "ids"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "Global") (EVar "ident"))) (EVar "scope")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EVar "i")) (EVar "rest")) (EVar "ids")) (EVar "scope")))))))
-(DTypeSig true "stampDeclWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
-(DFunDef false "stampDeclWith" ((PVar "top") (PVar "d")) (EApp (EApp (EVar "stampDecl") (EApp (EApp (EVar "StampEnv") (EVar "top")) (EVar "omEmpty"))) (EVar "d")))
+(DTypeSig true "stampDeclWith" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyFun (TyCon "Decl") (TyCon "Decl")))))
+(DFunDef false "stampDeclWith" ((PVar "reference") (PVar "top") (PVar "d")) (EApp (EApp (EVar "stampDecl") (EApp (EApp (EApp (EVar "StampEnv") (EVar "reference")) (EVar "top")) (EVar "omEmpty"))) (EVar "d")))
 (DTypeSig false "tyOriginScope" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")))))))
 (DFunDef false "tyOriginScope" ((PVar "coreTypes") (PVar "known") (PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "builtinLayer") (EBinOp "++" (EVar "builtinTyOrigins") (EVar "builtinEffOrigins"))) (DoLet false false (PVar "preludeLayer") (EApp (EApp (EVar "map") (EVar "importedTyOrigin")) (EVar "coreTypes"))) (DoLet false false (PVar "paths") (EApp (EVar "usePathsOf") (EVar "prog"))) (DoLet false false (PVar "wildPaths") (EApp (EApp (EVar "filterList") (EVar "isWildPath")) (EVar "paths"))) (DoLet false false (PVar "namedPaths") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isWildPath") (EVar "p"))))) (EVar "paths"))) (DoLet false false (PVar "wildLayer") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "importedTyOrigin")) (EApp (EApp (EVar "flatMap") (EApp (EVar "importedTypeOrigins") (EVar "known"))) (EVar "wildPaths"))) (EApp (EApp (EVar "map") (EVar "importedTyOrigin")) (EApp (EApp (EVar "flatMap") (EApp (EVar "importedEffectOrigins") (EVar "known"))) (EVar "paths"))))) (DoLet false false (PVar "namedLayer") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "importedTyOrigin")) (EApp (EApp (EVar "flatMap") (EApp (EVar "importedTypeOrigins") (EVar "known"))) (EVar "namedPaths"))) (EApp (EApp (EVar "map") (EVar "importedTyOrigin")) (EApp (EApp (EVar "flatMap") (EApp (EVar "reexportedEffectOrigins") (EVar "known"))) (EVar "namedPaths"))))) (DoLet false false (PVar "ownLayer") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "ownTyOrigin") (EVar "mid"))) (EApp (EVar "dataRecordNames") (EVar "prog"))) (EApp (EApp (EVar "map") (EApp (EVar "ownIfaceOrigin") (EVar "mid"))) (EApp (EVar "interfaceNamesOf") (EVar "prog")))) (EApp (EApp (EVar "map") (EApp (EVar "ownEffOrigin") (EVar "mid"))) (EApp (EVar "effectNames") (EVar "prog"))))) (DoExpr (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "builtinLayer") (EVar "preludeLayer")) (EVar "wildLayer")) (EVar "namedLayer")) (EVar "ownLayer"))) (EVar "omEmpty")))))
 (DTypeSig false "builtinEffOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TyConOrigin"))))
@@ -9340,12 +9354,12 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "resolvedScopes" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedScope") (EVar "m"))))) (EVar "mods"))) (EVar "omEmpty")))
 (DTypeSig false "resolvedScope" (TyFun (TyCon "ResolvedModule") (TyCon "NameScope")))
 (DFunDef false "resolvedScope" ((PCon "ResolvedModule" PWild PWild PWild PWild (PVar "scope"))) (EVar "scope"))
-(DData Private "StampEnv" () ((variant "StampEnv" (ConPos (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyApp (TyCon "OrdMap") (TyCon "NameRef"))))) ())
+(DData Private "StampEnv" () ((variant "StampEnv" (ConPos (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyApp (TyCon "OrdMap") (TyCon "NameRef"))))) ())
 (DTypeSig false "stampLookup" (TyFun (TyCon "String") (TyFun (TyCon "StampEnv") (TyApp (TyCon "Option") (TyCon "NameRef")))))
-(DFunDef false "stampLookup" ((PVar "n") (PCon "StampEnv" (PVar "top") (PVar "locals"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "locals")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "top")))))
+(DFunDef false "stampLookup" ((PVar "n") (PCon "StampEnv" (PVar "reference") (PVar "top") (PVar "locals"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "locals")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "top")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EVar "reference") (EVar "n")))))))
 (DTypeSig false "insertBinders" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "StampEnv") (TyCon "StampEnv"))))
 (DFunDef false "insertBinders" ((PList) (PVar "env")) (EVar "env"))
-(DFunDef false "insertBinders" ((PCons (PTuple (PVar "n") (PVar "b")) (PVar "rest")) (PCon "StampEnv" (PVar "top") (PVar "locals"))) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EApp (EApp (EVar "StampEnv") (EVar "top")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "Local") (EVar "b"))) (EVar "locals")))))
+(DFunDef false "insertBinders" ((PCons (PTuple (PVar "n") (PVar "b")) (PVar "rest")) (PCon "StampEnv" (PVar "reference") (PVar "top") (PVar "locals"))) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EApp (EApp (EApp (EVar "StampEnv") (EVar "reference")) (EVar "top")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "Local") (EVar "b"))) (EVar "locals")))))
 (DTypeSig false "insertPat" (TyFun (TyCon "Pat") (TyFun (TyCon "StampEnv") (TyCon "StampEnv"))))
 (DFunDef false "insertPat" ((PVar "p") (PVar "env")) (EApp (EApp (EVar "insertBinders") (EApp (EVar "patBinders") (EVar "p"))) (EVar "env")))
 (DTypeSig false "insertParams" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "StampEnv") (TyCon "StampEnv"))))
@@ -9456,8 +9470,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "mintTop" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "OrdMap") (TyCon "NameRef")))))))))
 (DFunDef false "mintTop" (PWild PWild (PList) (PVar "ids") (PVar "scope")) (ETuple (EVar "ids") (EVar "scope")))
 (DFunDef false "mintTop" ((PVar "origin") (PVar "i") (PCons (PVar "n") (PVar "rest")) (PVar "ids") (PVar "scope")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "scope")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EVar "i")) (EVar "rest")) (EVar "ids")) (EVar "scope"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EVar "origin")) (EVar "n")) (arm (PCon "Some" (PVar "ident")) () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (ETuple (EVar "n") (EVar "i")) (EVar "ids"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "Global") (EVar "ident"))) (EVar "scope")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EVar "i")) (EVar "rest")) (EVar "ids")) (EVar "scope")))))))
-(DTypeSig true "stampDeclWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
-(DFunDef false "stampDeclWith" ((PVar "top") (PVar "d")) (EApp (EApp (EVar "stampDecl") (EApp (EApp (EVar "StampEnv") (EVar "top")) (EVar "omEmpty"))) (EVar "d")))
+(DTypeSig true "stampDeclWith" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyFun (TyCon "Decl") (TyCon "Decl")))))
+(DFunDef false "stampDeclWith" ((PVar "reference") (PVar "top") (PVar "d")) (EApp (EApp (EVar "stampDecl") (EApp (EApp (EApp (EVar "StampEnv") (EVar "reference")) (EVar "top")) (EVar "omEmpty"))) (EVar "d")))
 (DTypeSig false "tyOriginScope" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")))))))
 (DFunDef false "tyOriginScope" ((PVar "coreTypes") (PVar "known") (PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "builtinLayer") (EBinOp "++" (EVar "builtinTyOrigins") (EVar "builtinEffOrigins"))) (DoLet false false (PVar "preludeLayer") (EApp (EApp (EMethodRef "map") (EVar "importedTyOrigin")) (EVar "coreTypes"))) (DoLet false false (PVar "paths") (EApp (EVar "usePathsOf") (EVar "prog"))) (DoLet false false (PVar "wildPaths") (EApp (EApp (EVar "filterList") (EVar "isWildPath")) (EVar "paths"))) (DoLet false false (PVar "namedPaths") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isWildPath") (EVar "p"))))) (EVar "paths"))) (DoLet false false (PVar "wildLayer") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "importedTyOrigin")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "importedTypeOrigins") (EVar "known"))) (EVar "wildPaths"))) (EApp (EApp (EMethodRef "map") (EVar "importedTyOrigin")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "importedEffectOrigins") (EVar "known"))) (EVar "paths"))))) (DoLet false false (PVar "namedLayer") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "importedTyOrigin")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "importedTypeOrigins") (EVar "known"))) (EVar "namedPaths"))) (EApp (EApp (EMethodRef "map") (EVar "importedTyOrigin")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reexportedEffectOrigins") (EVar "known"))) (EVar "namedPaths"))))) (DoLet false false (PVar "ownLayer") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "ownTyOrigin") (EVar "mid"))) (EApp (EVar "dataRecordNames") (EVar "prog"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ownIfaceOrigin") (EVar "mid"))) (EApp (EVar "interfaceNamesOf") (EVar "prog")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ownEffOrigin") (EVar "mid"))) (EApp (EVar "effectNames") (EVar "prog"))))) (DoExpr (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "builtinLayer") (EVar "preludeLayer")) (EVar "wildLayer")) (EVar "namedLayer")) (EVar "ownLayer"))) (EVar "omEmpty")))))
 (DTypeSig false "builtinEffOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TyConOrigin"))))
