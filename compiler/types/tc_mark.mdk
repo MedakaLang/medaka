@@ -114,6 +114,7 @@ import frontend.name_scope.{
   NameBinding(..),
   NameScope,
   bareBinding,
+  declaredNames,
   namespaceBinding,
   occurrenceBinding,
   spellingNs,
@@ -687,9 +688,39 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
     msReference = scopes.saReference,
+    msDeclared = declaredIn units,
   }
   gctx.markSetsRef := Some ms
   ms
+
+-- The declarations of each unit by module, private ones included, in the three
+-- namespaces a stamped `Global` names.
+data UnitDecls = UnitDecls {
+  udValues : OrdMap Unit,
+  udMethods : OrdMap Unit,
+  udCtors : OrdMap Unit,
+}
+
+unitDeclsOf : List Decl -> UnitDecls
+unitDeclsOf prog = UnitDecls {
+  udValues = omFromNames (declaredNames NsValue prog) omEmpty,
+  udMethods = omFromNames (declaredNames NsMethod prog) omEmpty,
+  udCtors = omFromNames (declaredNames NsCtor prog) omEmpty,
+}
+
+-- Whether some unit declares [i] in the namespace it says.  The tables are
+-- built once, when the closure is.
+declaredIn : List (String, List Decl) -> Ident -> Bool
+declaredIn units =
+  let tables =
+    fold (m (k, prog) => omInsert k (unitDeclsOf prog) m) omEmpty units
+  (i@(Ident ns _ n)) => match omLookup (identModule i) tables
+    None => False
+    Some d => match ns
+      NsValue => omHasKey n d.udValues
+      NsMethod => omHasKey n d.udMethods
+      NsCtor => omHasKey n d.udCtors
+      _ => False
 
 -- What the program's module scopes answer, from the scope resolve built for each
 -- module (`frontend.resolve.resolvedScopes`).  Core has no scope here: it marks

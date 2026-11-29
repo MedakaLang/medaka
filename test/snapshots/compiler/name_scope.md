@@ -1,5 +1,5 @@
 # META
-source_lines=880
+source_lines=896
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value, interface method, constructor, type, interface
@@ -716,6 +716,22 @@ ownSpaceNames NsIface prog = directUnder FullView nsInterfaces prog
 ownSpaceNames NsEffect prog = directUnder FullView nsEffects prog
 ownSpaceNames _ _ = []
 
+-- The distinct names of [ns] [prog] declares, private ones included: a value or an
+-- interface method as `declBinders` names it, any other namespace as
+-- `ownSpaceNames` does.
+export
+declaredNames : Ns -> List Decl -> List String
+declaredNames NsValue prog = binderNamesIn NsValue prog
+declaredNames NsMethod prog = binderNamesIn NsMethod prog
+declaredNames ns prog = ownSpaceNames ns prog
+
+binderNamesIn : Ns -> List Decl -> List String
+binderNamesIn ns prog =
+  dedup
+    (map
+      (b => b.bdName)
+      (filter (b => b.bdNs == ns) (flatMap declBinders prog)))
+
 -- What one import binds in [ns]: each spelling with the declarations it
 -- denotes in the imported module, and every label of that module, whatever the
 -- import names.  A name no origin row declares is declared by the module that
@@ -1037,6 +1053,12 @@ preludeBindings prelude =
 (DFunDef false "ownSpaceNames" ((PCon "NsIface") (PVar "prog")) (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsInterfaces")) (EVar "prog")))
 (DFunDef false "ownSpaceNames" ((PCon "NsEffect") (PVar "prog")) (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsEffects")) (EVar "prog")))
 (DFunDef false "ownSpaceNames" (PWild PWild) (EListLit))
+(DTypeSig true "declaredNames" (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "declaredNames" ((PCon "NsValue") (PVar "prog")) (EApp (EApp (EVar "binderNamesIn") (EVar "NsValue")) (EVar "prog")))
+(DFunDef false "declaredNames" ((PCon "NsMethod") (PVar "prog")) (EApp (EApp (EVar "binderNamesIn") (EVar "NsMethod")) (EVar "prog")))
+(DFunDef false "declaredNames" ((PVar "ns") (PVar "prog")) (EApp (EApp (EVar "ownSpaceNames") (EVar "ns")) (EVar "prog")))
+(DTypeSig false "binderNamesIn" (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "binderNamesIn" ((PVar "ns") (PVar "prog")) (EApp (EVar "dedup") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "bdName"))) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "bdNs") (EVar "ns")))) (EApp (EApp (EVar "flatMap") (EVar "declBinders")) (EVar "prog"))))))
 (DTypeSig false "spaceBinds" (TyFun (TyCon "Ns") (TyFun (TyCon "SpaceImport") (TyApp (TyCon "List") (TyCon "ImportBind")))))
 (DFunDef false "spaceBinds" ((PCon "NsEffect") (PVar "imp")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "label") (PVar "definer"))) (EApp (EApp (EApp (EVar "labelBind") (EVar "imp")) (EVar "label")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsEffect")) (EApp (EVar "OriginModule") (EVar "definer"))) (EVar "label"))))) (EFieldAccess (EFieldAccess (EVar "imp") "siExports") "expEffectOrigins")))
 (DFunDef false "spaceBinds" ((PCon "NsCtor") (PVar "imp")) (EApp (EApp (EApp (EApp (EVar "declBinds") (EVar "NsCtor")) (EFieldAccess (EFieldAccess (EVar "imp") "siExports") "ctorSet")) (EFieldAccess (EFieldAccess (EVar "imp") "siExports") "expCtorOrigins")) (EVar "imp")))
@@ -1228,6 +1250,12 @@ preludeBindings prelude =
 (DFunDef false "ownSpaceNames" ((PCon "NsIface") (PVar "prog")) (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsInterfaces")) (EVar "prog")))
 (DFunDef false "ownSpaceNames" ((PCon "NsEffect") (PVar "prog")) (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsEffects")) (EVar "prog")))
 (DFunDef false "ownSpaceNames" (PWild PWild) (EListLit))
+(DTypeSig true "declaredNames" (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "declaredNames" ((PCon "NsValue") (PVar "prog")) (EApp (EApp (EVar "binderNamesIn") (EVar "NsValue")) (EVar "prog")))
+(DFunDef false "declaredNames" ((PCon "NsMethod") (PVar "prog")) (EApp (EApp (EVar "binderNamesIn") (EVar "NsMethod")) (EVar "prog")))
+(DFunDef false "declaredNames" ((PVar "ns") (PVar "prog")) (EApp (EApp (EVar "ownSpaceNames") (EVar "ns")) (EVar "prog")))
+(DTypeSig false "binderNamesIn" (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "binderNamesIn" ((PVar "ns") (PVar "prog")) (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "bdName"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "bdNs") (EVar "ns")))) (EApp (EApp (EDictApp "flatMap") (EVar "declBinders")) (EVar "prog"))))))
 (DTypeSig false "spaceBinds" (TyFun (TyCon "Ns") (TyFun (TyCon "SpaceImport") (TyApp (TyCon "List") (TyCon "ImportBind")))))
 (DFunDef false "spaceBinds" ((PCon "NsEffect") (PVar "imp")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "label") (PVar "definer"))) (EApp (EApp (EApp (EVar "labelBind") (EVar "imp")) (EVar "label")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsEffect")) (EApp (EVar "OriginModule") (EVar "definer"))) (EVar "label"))))) (EFieldAccess (EFieldAccess (EVar "imp") "siExports") "expEffectOrigins")))
 (DFunDef false "spaceBinds" ((PCon "NsCtor") (PVar "imp")) (EApp (EApp (EApp (EApp (EVar "declBinds") (EVar "NsCtor")) (EFieldAccess (EFieldAccess (EVar "imp") "siExports") "ctorSet")) (EFieldAccess (EFieldAccess (EVar "imp") "siExports") "expCtorOrigins")) (EVar "imp")))

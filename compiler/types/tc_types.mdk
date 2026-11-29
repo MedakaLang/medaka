@@ -3657,6 +3657,9 @@ public export data MarkSets = MarkSets {
   -- module id and spelling: the stamp's answer for an occurrence no local or own
   -- top-level binder holds.  Nothing when the scope binds none or two.
   msReference : String -> String -> Option NameRef,
+  -- Whether the module graph declares the identity: a value, interface method
+  -- or constructor of the module it names, private declarations included.
+  msDeclared : Ident -> Bool,
 }
 
 -- An alias key's binding in a module's scope: a value, one interface method by

@@ -2,7 +2,7 @@
 -- stamped tree is broken by a hand-built tree and held by its matching right
 -- tree.
 
-import test.{expectEqual}
+import test.{expectEach, expectEqual}
 import frontend.ast.{
   Arm(..),
   BinderId(..),
@@ -16,10 +16,14 @@ import frontend.ast.{
   Ns(..),
   Pat(..),
   identOriginBuiltin,
+  TyConOrigin(..),
+  mkIdent,
   noDeclLoc,
 }
 import frontend.resolved_check.{
+  clauseGlobalFaults,
   clauseRefFaults,
+  localGlobalFaults,
   localRefFaults,
   refFaultLoc,
   refFaultMessage,
@@ -162,3 +166,69 @@ test "a Global stamp on a name a local binder holds is a fault" =
 
 test "a Global stamp on a name no local binder holds is no fault" =
   expectEqual [] (messages (fn [px b1] (ERef "g" (Global topIdent))))
+
+-- ── clause 3: a Global names a declaration of the graph ───────────────────
+
+-- The identity of the declaration [n] of the module keyed [m] in [ns].
+declId : Ns -> String -> String -> Ident
+declId ns m n =
+  mkIdent ns (OriginModule m) n |> optionOrPanic "empty module key"
+
+-- A graph that declares the value `lib.v`, the method `lib.mth` and the
+-- constructor `lib.C`, and nothing else.
+graphDeclares : Ident -> Bool
+graphDeclares i = any (== i) [
+  declId NsValue "lib" "v",
+  declId NsMethod "lib" "mth",
+  declId NsCtor "lib" "C",
+]
+
+globalMessages : Ns -> String -> String -> List String
+globalMessages ns m n =
+  map
+    refFaultMessage
+    (localGlobalFaults graphDeclares (fn [] (ERef n (Global (declId ns m n)))))
+
+test "a Global naming a declaration of the graph in its namespace is no fault" = expectEach
+  [
+    ("a value", expectEqual [] (globalMessages NsValue "lib" "v")),
+    ("a method", expectEqual [] (globalMessages NsMethod "lib" "mth")),
+    ("a constructor", expectEqual [] (globalMessages NsCtor "lib" "C")),
+  ]
+
+test "a Global naming an undeclared value is a fault" =
+  expectEqual
+    [
+      "internal error: the stamped reference `w` names the value `w` of module `lib`, which no declaration of the module graph provides",
+    ]
+    (globalMessages NsValue "lib" "w")
+
+test "a Global naming a value in the method namespace is a fault" =
+  expectEqual
+    [
+      "internal error: the stamped reference `v` names the interface method `v` of module `lib`, which no declaration of the module graph provides",
+    ]
+    (globalMessages NsMethod "lib" "v")
+
+test "a Global naming a constructor another module does not declare is a fault" =
+  expectEqual
+    [
+      "internal error: the stamped reference `C` names the constructor `C` of module `other`, which no declaration of the module graph provides",
+    ]
+    (globalMessages NsCtor "other" "C")
+
+test "a Global is checked wherever it stands, under its enclosing span" =
+  let at = Loc "t.mdk" 3 4 3 5
+  expectEqual
+    [True]
+    (map
+      (f => refFaultLoc f == Some at)
+      (clauseGlobalFaults
+        graphDeclares
+        (EApp
+          (ELit (LInt 0))
+          (ELoc
+            at
+            (EMatch (ELit (LInt 0)) [
+              Arm (px b1) [] (ERef "w" (Global (declId NsValue "lib" "w"))),
+            ])))))

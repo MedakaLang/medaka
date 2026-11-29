@@ -335,6 +335,7 @@ grantingGraph _ =
     msScopeClass = _ _ => ScopeOther,
     msAliasKey = _ _ => AliasKeyUnknown,
     msReference = _ _ => None,
+    msDeclared = _ => True,
   }
   gctx
 

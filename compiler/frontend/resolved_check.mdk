@@ -13,7 +13,10 @@
 --     should have stamped it);
 --   * two binders of one scope that share a `BinderId`.  The alternatives of an
 --     or-pattern share ids by construction, so a scope contributes the binders
---     of each pattern's first alternative only (`patBinders`).
+--     of each pattern's first alternative only (`patBinders`);
+--   * a `Global i` whose `i` no declaration of the module graph provides, in
+--     the namespace `i` says (`globalFaults`).  The graph's declarations are
+--     the caller's predicate, so this module reads no scope.
 --
 -- An `EVar` no local binder holds is legal: a constructor, a hint, and a name the
 -- module's scope binds to none or to two declarations stay `EVar`, and a top-level
@@ -29,11 +32,14 @@ import frontend.ast.{
   FunClause(..),
   Guard(..),
   GuardArm(..),
+  Ident(..),
   LetBind(..),
   Loc,
   NameRef(..),
+  Ns(..),
   Pat(..),
   PropParam(..),
+  identModule,
   isHint,
   patBinders,
 }
@@ -47,6 +53,7 @@ public export data RefFault =
   | UnstampedLocal String (Option Loc)
   | ShadowedGlobal String (Option Loc)
   | SharedBinder String BinderId (Option Loc)
+  | UndeclaredGlobal String Ident (Option Loc)
 
 -- The text a diagnostic carries for [f].
 export
@@ -59,6 +66,14 @@ refFaultMessage (ShadowedGlobal n _) =
   "internal error: the reference `\{n}` was stamped as a top-level name but a local binder in scope holds it"
 refFaultMessage (SharedBinder n (BinderId _ i) _) =
   "internal error: two binders of one scope (`\{n}` among them) share binder #\{intToString i}"
+refFaultMessage (UndeclaredGlobal n (i@(Ident ns _ m)) _) =
+  "internal error: the stamped reference `\{n}` names the \{nsLabel ns} `\{m}` of module `\{identModule i}`, which no declaration of the module graph provides"
+
+nsLabel : Ns -> String
+nsLabel NsValue = "value"
+nsLabel NsMethod = "interface method"
+nsLabel NsCtor = "constructor"
+nsLabel _ = "name"
 
 -- The span [f] is reported at, when the tree had one.
 export
@@ -67,6 +82,7 @@ refFaultLoc (DanglingLocal _ _ l) = l
 refFaultLoc (UnstampedLocal _ l) = l
 refFaultLoc (ShadowedGlobal _ l) = l
 refFaultLoc (SharedBinder _ _ l) = l
+refFaultLoc (UndeclaredGlobal _ _ l) = l
 
 -- The faults of every expression body a declaration holds.
 export
@@ -77,6 +93,54 @@ localRefFaults d = reverseL (bodiesFaults (declBodies d) [])
 export
 clauseRefFaults : List Pat -> Expr -> List RefFault
 clauseRefFaults ps body = reverseL (paramsFaults ps [] None body [])
+
+-- The clause-3 faults of every expression body a declaration holds: each
+-- `Global i` for which [declared] answers `False`.
+export
+localGlobalFaults : (Ident -> Bool) -> Decl -> List RefFault
+localGlobalFaults declared d =
+  reverseL (bodiesGlobalFaults declared (declBodies d) [])
+
+-- The clause-3 faults of one clause body.
+export
+clauseGlobalFaults : (Ident -> Bool) -> Expr -> List RefFault
+clauseGlobalFaults declared body = reverseL (globalFaults declared None body [])
+
+bodiesGlobalFaults : (Ident -> Bool) ->
+  List DeclBody ->
+  List RefFault ->
+  List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+bodiesGlobalFaults _ [] acc = acc
+bodiesGlobalFaults declared ((DeclBody _ body) :: rest) acc =
+  bodiesGlobalFaults declared rest (globalFaults declared None body acc)
+
+-- Faults are consed onto [acc], so a caller reverses once at the end.  The
+-- walk reads no scope: a `Global` is checked wherever it stands.
+globalFaults : (Ident -> Bool) ->
+  Option Loc ->
+  Expr ->
+  List RefFault ->
+  List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+globalFaults declared loc (ERef n (Global i)) acc =
+  if declared i then acc else UndeclaredGlobal n i loc :: acc
+globalFaults declared _ (ELoc l e) acc = globalFaults declared (Some l) e acc
+globalFaults declared loc e acc =
+  globalFaultsAll declared loc (childExprs e) acc
+
+globalFaultsAll : (Ident -> Bool) ->
+  Option Loc ->
+  List Expr ->
+  List RefFault ->
+  List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+globalFaultsAll _ _ [] acc = acc
+globalFaultsAll declared loc (x :: rest) acc =
+  globalFaultsAll declared loc rest (globalFaults declared loc x acc)
 
 -- Every binder in scope, innermost first.  A body's scope holds a handful of
 -- binders, so a cons per binder and a scan per reference allocate less than a

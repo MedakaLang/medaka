@@ -25,6 +25,7 @@ import frontend.name_scope.{
   NameScope,
   bareBinding,
   bindingImporters,
+  declaredNames,
   importedSurfaces,
   nameScopeOf,
   namespaceBinding,
@@ -1376,3 +1377,41 @@ import b.*
 main = 0
 """
   expectEqual (wildSpaces ["a"]) (spaceAnswers scope)
+
+-- ── declared names ────────────────────────────────────────────────────────
+
+test "the declared names of a module are every value, method and constructor it writes, private ones included" =
+  let prog =
+    declsOf
+      """
+hidden : Int
+hidden = 1
+
+sigOnly : Int
+
+interface Shape a where
+  area : a -> Int
+
+data Priv = PA Int | PB
+
+newtype Wrap = MkWrap Int
+
+public export data Open = OA
+
+extern ext : Int -> Int
+
+let rec down n = if n == 0 then 0 else down (n - 1)
+"""
+  expectEach [
+    (
+      "values",
+      expectEqual
+        ["hidden", "sigOnly", "ext", "down"]
+        (declaredNames NsValue prog),
+    ),
+    ("methods", expectEqual ["area"] (declaredNames NsMethod prog)),
+    (
+      "constructors",
+      expectEqual ["PA", "PB", "MkWrap", "OA"] (declaredNames NsCtor prog),
+    ),
+  ]

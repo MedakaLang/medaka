@@ -712,6 +712,22 @@ ownSpaceNames NsIface prog = directUnder FullView nsInterfaces prog
 ownSpaceNames NsEffect prog = directUnder FullView nsEffects prog
 ownSpaceNames _ _ = []
 
+-- The distinct names of [ns] [prog] declares, private ones included: a value or an
+-- interface method as `declBinders` names it, any other namespace as
+-- `ownSpaceNames` does.
+export
+declaredNames : Ns -> List Decl -> List String
+declaredNames NsValue prog = binderNamesIn NsValue prog
+declaredNames NsMethod prog = binderNamesIn NsMethod prog
+declaredNames ns prog = ownSpaceNames ns prog
+
+binderNamesIn : Ns -> List Decl -> List String
+binderNamesIn ns prog =
+  dedup
+    (map
+      (b => b.bdName)
+      (filter (b => b.bdNs == ns) (flatMap declBinders prog)))
+
 -- What one import binds in [ns]: each spelling with the declarations it
 -- denotes in the imported module, and every label of that module, whatever the
 -- import names.  A name no origin row declares is declared by the module that

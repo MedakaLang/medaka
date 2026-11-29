@@ -420,6 +420,7 @@ withAliasKeys keys m =
         "user" => optionOr AliasKeyUnknown (lookupAssoc k keys)
         _ => AliasKeyUnknown,
     msReference = _ _ => None,
+    msDeclared = _ => True,
   }
   m
 

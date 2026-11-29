@@ -14,7 +14,9 @@ import test.{
   expectEach,
   expectNone,
   expectEqual,
+  expectFalse,
   expectTextContainsAll,
+  expectTrue,
   fail,
   labelFail,
 }
@@ -502,6 +504,7 @@ marksOf rp shared args = MarkSets {
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
   msReference = _ _ => None,
+  msDeclared = _ => True,
 }
 
 -- A graph whose interface index lists the interface `Sizeable` and its method `size` under core.
@@ -836,3 +839,63 @@ test "the mark sets name the gap when a drive's inputs carry no scope answers" =
   match scopeAnswersIn None
     Ok _ => fail "a drive with no scope answers was answered"
     Err gap => expectTextContainsAll ["no scope answers", "withRejected"] gap
+
+-- ── what the graph declares ───────────────────────────────────────────────
+
+-- `lib` writes a private value, a public constructor and an interface method; the
+-- clause-3 predicate answers each only for its declaring module and namespace.
+declaredUnits : List (String, List Decl)
+declaredUnits = [
+  (
+    "lib",
+    parse
+      """
+hidden : Int
+hidden = 1
+
+interface Shape a where
+  area : a -> Int
+
+public export data Tree = Node Int
+""",
+  ),
+  ("user", parse "import lib.*\n"),
+]
+
+test "the graph's declarations answer each identity for its module and namespace, private declarations included" =
+  let ms =
+    markSetsOf
+      (probeGraphCtx ())
+      noPreludeFacts
+      []
+      declaredUnits
+      (flatMap snd declaredUnits)
+      (Some (answersOf [] declaredUnits))
+  let declared ns m n = match mkIdent ns (OriginModule m) n
+    Some i => ms.msDeclared i
+    None => False
+  expectEach [
+    ("a private value", expectTrue (declared NsValue "lib" "hidden")),
+    ("a method", expectTrue (declared NsMethod "lib" "area")),
+    ("a constructor", expectTrue (declared NsCtor "lib" "Node")),
+    (
+      "a value the module does not write",
+      expectFalse (declared NsValue "lib" "absent"),
+    ),
+    (
+      "a value asked as a method",
+      expectFalse (declared NsMethod "lib" "hidden"),
+    ),
+    (
+      "a method asked as a value",
+      expectFalse (declared NsValue "lib" "area"),
+    ),
+    (
+      "a constructor of another module",
+      expectFalse (declared NsCtor "user" "Node"),
+    ),
+    (
+      "a module the graph does not hold",
+      expectFalse (declared NsValue "nowhere" "hidden"),
+    ),
+  ]
