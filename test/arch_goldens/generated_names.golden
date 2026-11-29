@@ -99,6 +99,8 @@ frontend.desugar bindMethodName "deferThen" spellable	1
 frontend.desugar callBin "RCon" unspellable	1
 frontend.desugar callBin "RRecord" unspellable	1
 frontend.desugar callBin "setRef" spellable	1
+frontend.desugar fieldWrapName "derivedDebugWrap" spellable	1
+frontend.desugar fieldWrapName "derivedShowWrap" spellable	1
 frontend.desugar genName "$\{family}$\{stem}" unspellable	1
 frontend.desugar pureMethodName "deferPure" spellable	1
 frontend.desugar pureMethodName "pure" spellable	1
@@ -228,6 +230,7 @@ tools.repl replWrapPrefix "__repl__ () = " unspellable	1
 tools.snapshot tmpPrefix "/medaka_build_" unspellable	1
 tools.target_check withheldName "any host label for `IO` to join" unspellable	1
 tools.test_cmd cliPrimaryEngineName "unknown" spellable	1
+tools.test_cmd propRowPrefix "\{propRowLead}\{name}\" [\{engine}\{propRowArrow}" unspellable	1
 tools.test_pins pinKindName "property" spellable	1
 tools.test_pins pinKindName "test" spellable	1
 tools.test_pins rowPrefix "\{pinOrigin}: [[pin]] #\{intToString i}" unspellable	1

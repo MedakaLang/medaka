@@ -304,7 +304,7 @@ import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
 }
 import json.{Json(..), jObject, jArray, stringify}
-import string.{toInt, replaceAll, trimAscii, split}
+import string.{toInt, replaceAll, trimAscii, split, words}
 import list.{take, drop, nub}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
@@ -2507,8 +2507,7 @@ reportDoctests : String -> RunResult -> <IO> (Bool, Tally)
 reportDoctests target result =
   printDoctestDetails target (runDetails result)
   let total = runPassed result + runFailed result + runErrors result
-  putStr
-    "\n\{target}: \{intToString (runPassed result)}/\{intToString total} passed"
+  putStr ("\n" ++ summaryLineText target plainKind (runPassed result) total)
   putStr (doctestFailSuffix result)
   putStr "\n"
   (
@@ -2552,7 +2551,40 @@ printTotalLine engines target tallies =
 
 totalLineText : String -> Tally -> String
 totalLineText target (Tally p f k) =
-  "\{target}: total \{intToString p}/\{intToString (p + f + k)} passed\{totalLineSuffix f k}"
+  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix f k
+
+-- The `<target>: P/T passed` line: `plainKind` for one section's summary,
+-- `totalKind` for the closing total.
+-- `childDied` recognises a finished report by these same pieces.
+summaryLineText : String -> String -> Int -> Int -> String
+summaryLineText target kind passed total =
+  summaryLead target kind ++ summaryCounts passed total
+
+summaryLead : String -> String -> String
+summaryLead target kind = "\{target}: \{kind}"
+
+plainKind : String
+plainKind = ""
+
+totalKind : String
+totalKind = "total "
+
+summaryCounts : Int -> Int -> String
+summaryCounts passed total =
+  "\{intToString passed}\{countsSep}\{intToString total} passed"
+
+countsSep : String
+countsSep = "/"
+
+-- A property result row opens with this prefix and carries no file name.
+propRowPrefix : String -> String -> String
+propRowPrefix name engine = "\{propRowLead}\{name}\" [\{engine}\{propRowArrow}"
+
+propRowLead : String
+propRowLead = "Testing \""
+
+propRowArrow : String
+propRowArrow = "] ... "
 
 totalLineSuffix : Int -> Int -> String
 totalLineSuffix 0 0 = ""
@@ -2684,7 +2716,7 @@ printGradedPropRows (row :: rest) =
     else
       rawDetail
   putStrLn
-    "Testing \"\{propResultName raw}\" [\{propResultEngine raw}] ... \{gradedPropHumanStatus row} (\{detail})"
+    "\{propRowPrefix (propResultName raw) (propResultEngine raw)}\{gradedPropHumanStatus row} (\{detail})"
   let _ =
     if gradedPropStatus row == "pass" then
       ()
@@ -2803,7 +2835,7 @@ printGradedTestGroup target rows =
   let (failedCount, errorCount) = gradedTestHumanFailureCounts rows
   let knownRed = knownRedCountTests rows
   let total = listLen rows
-  putStr "\n\{target}: \{intToString passedCount}/\{intToString total} passed"
+  putStr ("\n" ++ summaryLineText target plainKind passedCount total)
   putStr (gradedTestSummarySuffix failedCount errorCount knownRed)
   putStr "\n"
   passed
@@ -5732,8 +5764,40 @@ testFilesReport (f :: rest) (r :: results) (failedSoFar, seenSoFar) =
       else
         let (shownErr, seenNote) = dropSeedLine err
         ePutStr shownErr
-        ePutStrLn
-          "medaka test: \{f}: test runner died (child exited \{intToString code})"
+        if childDied f code out then
+          ePutStrLn
+            "medaka test: \{f}: test runner died (child exited \{intToString code})"
         (False, seenLine || seenNote)
   testFilesReport rest results (failedSoFar || not ok, seenSoFar || seen)
 testFilesReport _ _ acc = acc
+
+-- A child that exits 1 after closing its report only found failing tests; any
+-- other status, or no closing line on its stdout, means it did not finish.
+-- A closing line is any section's summary, so a child whose engine dies after
+-- one section's summary (the eval engine on a panic in a later section) is read
+-- as finished and gets no notice.
+childDied : String -> Int -> String -> Bool
+childDied file code out =
+  code /= 0
+    && (code /= 1 || not (anyList (reportClosingLine file) (splitNl out)))
+
+-- A summary line for `file`, or a property result row (the prop phase prints
+-- no summary line, and its rows are the report).
+reportClosingLine : String -> String -> Bool
+reportClosingLine file line =
+  anyList
+      (kind => summaryLineFor (summaryLead file kind) line)
+      [plainKind, totalKind]
+    || startsWith propRowLead line && substringMatch propRowArrow line
+
+summaryLineFor : String -> String -> Bool
+summaryLineFor lead line
+  | not (startsWith lead line) = False
+  | otherwise =
+    let rest = stringSlice (stringLength lead) (stringLength line) line
+    match words rest
+      [] => False
+      count :: _ => match map toInt (split countsSep count)
+        [Some passed, Some total] =>
+          startsWith (summaryCounts passed total) rest
+        _ => False

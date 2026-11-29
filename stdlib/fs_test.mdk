@@ -123,11 +123,62 @@ test "mkdirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixt
     expectEqual "ENOENT" (codeOf (mkdirAll (joinPath dir "dangling/x/y"))),
   ])
 
--- `mkdirAllDurably` skips a path `fileExists` finds, and `fileExists` follows
--- links, so a dangling link reaches `mkdirAll` and its `EEXIST`.
+-- `mkdirAllDurably` answers a path that is not an existing directory as
+-- `mkdirAll` does, and `isDir` is not `Ok True` at a dangling link (it answers
+-- `ENOENT`), so the link reaches `mkdirAll` and its `EEXIST`.
 test "mkdirAllDurably of a dangling link is an EEXIST Err" = withMkdirFixtures
   (dir =>
     expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "dangling"))))
+
+test "mkdirAllDurably of a regular file is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "file.txt"))))
+
+test "mkdirAllDurably of a link to a file is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "tofile"))))
+
+test "mkdirAllDurably of /dev/null is an EEXIST Err" =
+  expectEqual "EEXIST" (codeOf (mkdirAllDurably "/dev/null"))
+
+test "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual "ENOENT" (codeOf (mkdirAllDurably (joinPath dir "dangling/x"))),
+    expectEqual
+      (Err "ENOENT: No such file or directory")
+      (mkdirAllDurably (joinPath dir "dangling/x")),
+  ])
+
+test "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual
+      "ENOENT"
+      (codeOf (mkdirAllDurably (joinPath dir "dangling/x/y"))),
+    expectEqual
+      (Err "ENOENT: No such file or directory")
+      (mkdirAllDurably (joinPath dir "dangling/x/y")),
+  ])
+
+test "mkdirAllDurably of an existing directory is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAllDurably (joinPath dir "adir")))
+
+test "mkdirAllDurably of a link to a directory is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAllDurably (joinPath dir "todir")))
+
+test "mkdirAllDurably of a new nested path is Ok and creates it" = withMkdirFixtures
+  (dir =>
+    let nested = joinPath dir "n1/n2/n3"
+    expectEqual (Ok (), Ok True) (mkdirAllDurably nested, isDir nested))
+
+test "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual
+      (Err "ENOTDIR: Not a directory")
+      (mkdirAllDurably (joinPath dir "file.txt/sub")),
+    expectEqual
+      (Err "ENOTDIR: Not a directory")
+      (mkdirAllDurably (joinPath dir "tofile/x/y")),
+  ])
 
 -- A nested tree: two directories under the root, one of them holding a
 -- directory of its own, several files in each.

@@ -1,5 +1,5 @@
 # META
-source_lines=5713
+source_lines=5714
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -288,9 +288,10 @@ ppRecord name fields =
 ppField : (String, Value e) -> String
 ppField (k, v) = "\{k} = \{ppValue v}"
 
--- Parenthesize a nested constructor argument the way the stdlib's `Debug`/
--- `Display` do (`derivedShowWrap`): constructor applications, records, and
--- negative numbers get parens; bracketed renderings (tuples, lists) do not.
+-- Parenthesize a nested constructor argument the way the stdlib's `Display`
+-- (`derivedShowWrap`) and `Debug` (`derivedDebugWrap`) do: constructor
+-- applications, records, and negative numbers get parens; bracketed renderings
+-- (tuples, lists) do not.
 ppValueAtom : Value e -> String
 ppValueAtom (VCon name (x :: xs)) = "(" ++ ppValue (VCon name (x :: xs)) ++ ")"
 ppValueAtom (VRecord name fields) = "(" ++ ppValue (VRecord name fields) ++ ")"

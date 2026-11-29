@@ -325,8 +325,8 @@ public export data StopResult =
    time the result is `Stopped`. Otherwise it is sent `process.Kill` and
    waited for until `deadline`, giving `Killed`. A `grace` of zero or less
    goes straight to the kill. Even when `deadline` has already passed, the
-   child is checked once more after the kill, so a child the kill ended is
-   still `Killed`.
+   child is waited for up to a further second after the kill, so a child
+   the kill ended is still `Killed`.
 
    `KillTimedOut` leaves the process running and undisposed, since a kill
    is not always immediate. There is no `CancelToken`: a stop is cleanup,

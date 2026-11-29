@@ -727,6 +727,24 @@ True
 False
 ```
 
+### `asciiLowerCode`
+
+```
+asciiLowerCode : Int -> Int
+asciiLowerCode c
+```
+
+Returns the code of the lower-case ASCII letter for an upper-case one
+(`A` to `Z`, codes 65 to 90). Every other code, non-ASCII codes included,
+is returned unchanged.
+
+```medaka
+> asciiLowerCode 65
+97
+> asciiLowerCode 201
+201
+```
+
 ### `capitalize`
 
 ```

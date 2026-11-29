@@ -30,6 +30,7 @@ import list.{reverse}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
 import percent as Percent
+import string.{asciiLowerCode}
 import test.{expectEqual, expectTrue}
 import u8 as U8
 
@@ -325,9 +326,6 @@ export
 requestKeepAlive : Request -> Bool
 requestKeepAlive (Request _ _ _ _ _ keepAlive) = keepAlive
 
-lowerByte : Int -> Int
-lowerByte byte = if byte >= 65 && byte <= 90 then byte + 32 else byte
-
 -- The byte at `i` of `input`, widened to an `Int` so the grammar predicates
 -- compare it against code points.
 byteAt : Bytes -> Int -> Int
@@ -343,7 +341,9 @@ verbatimString b = byteBlockToString (lendByteBlockUnsafe b)
 lowerAscii : Bytes -> Int -> Int -> String
 lowerAscii input start end =
   verbatimString
-    (B.map (b => U8.truncate (lowerByte (U8.toInt b))) (slice input start end))
+    (B.map
+      (b => U8.truncate (asciiLowerCode (U8.toInt b)))
+      (slice input start end))
 
 -- | Whether `byte` is one of the ASCII bytes HTTP allows in a token, such as
 -- a method or a field name.
@@ -687,7 +687,8 @@ asciiEqualCiGo value expected i0 = go i0
       else
         i < B.length expected
           && byteAt value i <= 127
-          && lowerByte (byteAt value i) == lowerByte (byteAt expected i)
+          && asciiLowerCode (byteAt value i)
+            == asciiLowerCode (byteAt expected i)
           && go (i + 1)
 
 asciiEqualCi : Bytes -> String -> Bool
@@ -1934,6 +1935,13 @@ test "response resource diagnostics use the public http vocabulary" =
     Err (HttpResourceExcess message) =>
       expectEqual "http: chunk size exceeds resource limit" message
     _ => expectTrue False
+
+test "lowerAscii folds A to Z and nothing else, over all 256 byte values" =
+  let input = B.fromArrayAssumeByteDomain (arrayFromList [0..=255])
+  let reference = [0..=64] ++ [97..=122] ++ [91..=255]
+  expectEqual
+    (verbatimString (B.fromArrayAssumeByteDomain (arrayFromList reference)))
+    (lowerAscii input 0 256)
 
 responseScanChunkedEnd : Bytes -> Int -> Int -> Int -> Result FrameError Int
 responseScanChunkedEnd input avail pos0 count0 = go pos0 count0
