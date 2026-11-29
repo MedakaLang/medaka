@@ -209,7 +209,7 @@ suites = [
   ("hex", (17, EvalAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
-  ("http", (6, EvalAndNative)),
+  ("http", (8, EvalAndNative)),
   -- The signed fixed-width types: two's complement wrapping, truncating
   -- division, arithmetic shifts, each lowered by its own engine.
   ("i32", (32, EvalAndNative)),
@@ -573,7 +573,7 @@ test "stdlib/heap_test.mdk executed >= 36 assertions" =
 
 test "stdlib/hex.mdk executed >= 17 assertions" = floorExpectation "hex"
 
-test "stdlib/http.mdk executed >= 6 assertions" = floorExpectation "http"
+test "stdlib/http.mdk executed >= 8 assertions" = floorExpectation "http"
 
 test "stdlib/i32.mdk executed >= 32 assertions" = floorExpectation "i32"
 
