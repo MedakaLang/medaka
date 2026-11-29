@@ -296,8 +296,7 @@ existingDir path e = match isDir path
    Known limit: a directory that already exists is taken to be durable.
    That is false for a directory whose creator stopped between creating it
    and flushing its parent. A later call finds it present and skips the
-   flush, so a crash after that can still lose it. Closing the gap would
-   mean flushing the parent on every call.
+   flush, so a crash after that can still lose it.
 
    > mkdirAllDurably "/dev/null"
    Err "EEXIST: File exists"
@@ -312,9 +311,13 @@ mkdirAllDurably path =
     Ok () => do
       () <- mkdirAll path
       fsync (dirname path)
-    Err pe => do
-      () <- mkdirAll path
-      Err pe
+    -- A parent that is a directory now was created by the walk and failed its flush: `path` stays uncreated. Otherwise `mkdirAll path` gives the verdict it would give alone.
+    Err pe =>
+      if isDir (dirname path) == Ok True then
+        Err pe
+      else do
+        () <- mkdirAll path
+        Err pe
 
 {- | Every path under a directory, files and subdirectories both, depth
    first.
