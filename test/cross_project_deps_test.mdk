@@ -5184,9 +5184,10 @@ test "doors: a target the entry's real package does not know is refused on every
 test "doors: a dependency of the real package reaches an entry linked into it" =
   acceptedAt (doorEntry "e8/app/d/main.mdk") "G"
 
--- e9: a trap site of an entry linked into a package that names a `site-root` is
--- written relative to that `site-root`, as the real file's is, though the
--- package the link lies in names none.
+-- e9: a trap site in the built binary of an entry linked into a package that
+-- names a `site-root` is written relative to that `site-root`, as the real
+-- file's is, though the package the link lies in names none. Only `build` has
+-- a site base: `run` prints the path as spelled, link or not.
 test "doors: a trap site of an entry linked into a package with a site-root is the real file's" =
   let real = doorEntry "e9/real/deep/main.mdk"
   let linked = doorEntry "e9/app/lnk.mdk"
