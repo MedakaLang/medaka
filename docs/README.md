@@ -104,6 +104,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`ATPROTO-PDS-DESIGN.md`](design/ATPROTO-PDS-DESIGN.md) | A self-hosted atproto PDS in Medaka | ACTIVE |
 | [`ATPROTO-PDS-SIGNING-CONTRACT.md`](design/ATPROTO-PDS-SIGNING-CONTRACT.md) | atproto PDS native signing and public-key contract | accepted implementation contract for #1700, prerequisite #1877 |
 | [`ATPROTO-PDS-VIDEO-DESIGN.md`](design/ATPROTO-PDS-VIDEO-DESIGN.md) | atproto PDS: accepting video uploads | implemented for slices 1, 2 and 4 of sprint `pds-video-upload` |
+| [`BYTE-STREAMS-DESIGN.md`](design/BYTE-STREAMS-DESIGN.md) | Byte streams: one reader and one writer | — |
 | [`BYTES-DESIGN.md`](design/BYTES-DESIGN.md) | Bytes — a packed byte string for Medaka | B1, B2 and B3 have all shipped |
 | [`CAPABILITY-EFFECTS.md`](design/CAPABILITY-EFFECTS.md) | Capability-safe effects — Medaka's headline direction | PARTIAL |
 | [`CAPABILITY-PLATFORM.md`](design/CAPABILITY-PLATFORM.md) | The capability platform — runtime/product architecture | OPEN |
@@ -178,6 +179,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`ENGINES.md`](stdlib/ENGINES.md) | Engines | — |
 | [`FP-STDLIB-DESIGN.md`](stdlib/FP-STDLIB-DESIGN.md) | FP Standard Library — Typeclasses, Combinators & Error Handling | IMPLEMENTED |
 | [`P1-STDLIB-DESIGN.md`](stdlib/P1-STDLIB-DESIGN.md) | P1 Standard Library — Design & Prioritization | PARTIAL |
+| [`STDLIB-ROADMAP.md`](stdlib/STDLIB-ROADMAP.md) | Standard library roadmap: what is left to build | — |
 | [`STDLIB.md`](stdlib/STDLIB.md) | Medaka Standard Library — Design Notes & Roadmap | — |
 | [`args.md`](stdlib/args.md) | args | — |
 | [`array.md`](stdlib/array.md) | array | — |
