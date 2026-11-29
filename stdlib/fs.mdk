@@ -257,18 +257,33 @@ replaceDurably staged target content = do
 
 {- | Creates a directory and every missing parent, like `mkdir -p`.
 
-   A directory that already exists is not an error. -}
+   A directory that already exists, or a link to one, is not an error. A
+   path that holds anything else (a regular file, a dangling link, a link to
+   a file) is an `Err` carrying the host's `EEXIST` text, as `mkdir -p`
+   reports it. A path below a regular file is an `ENOTDIR` `Err`. A path
+   below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`. -}
 export
-mkdirAll : String -> <FileWrite> Result String Unit
+mkdirAll : String -> <FileRead, FileWrite> Result String Unit
 mkdirAll path =
   if path == "" || path == "." || path == "/" then
     Ok ()
-  else do
-    _ <- mkdirAll (dirname path)
-    match makeDir path
-      Ok _ => Ok ()
-      -- EEXIST is success; other errors propagate.
-      Err e2 => if errCode e2 == "EEXIST" then Ok () else Err e2
+  else match makeDir path
+    Ok _ => Ok ()
+    Err e => match errCode e
+      "EEXIST" => existingDir path e
+      "ENOENT" => match mkdirAll (dirname path)
+        Ok _ => match makeDir path
+          Ok _ => Ok ()
+          Err e2 =>
+            if errCode e2 == "EEXIST" then existingDir path e2 else Err e2
+        Err pe => if errCode pe == "EEXIST" then Err e else Err pe
+      _ => Err e
+
+-- `e` is the `EEXIST` error `makeDir` returned for `path`: it stands unless `path` is a directory, links followed.
+existingDir : String -> String -> <FileRead> Result String Unit
+existingDir path e = match isDir path
+  Ok True => Ok ()
+  _ => Err e
 
 -- The examples use absolute paths: a relative one resolves against the directory the doctests run from, and would create directories there.
 {- | Creates a directory and every missing parent, like `mkdirAll`, and

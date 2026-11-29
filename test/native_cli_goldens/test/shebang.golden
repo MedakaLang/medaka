@@ -6,3 +6,5 @@ test/native_cli_fixtures/test/shebang.mdk: 1/1 passed
   ok   test/native_cli_fixtures/test/shebang.mdk:9: double is twice [native]
 
 test/native_cli_fixtures/test/shebang.mdk: 1/1 passed
+
+test/native_cli_fixtures/test/shebang.mdk: total 2/2 passed

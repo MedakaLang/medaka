@@ -83,3 +83,5 @@ Testing "emitU64LE/leU64 round-trip" [eval] ... OK (100 tests passed)
 Testing "emitU64BE/beU64 round-trip" [eval] ... OK (100 tests passed)
 Testing "emitLeSint 2/leSint 2 round-trip" [eval] ... OK (100 tests passed)
 Testing "emitU16BE reversed bytes, leU16 agrees with beU16" [eval] ... OK (100 tests passed)
+
+stdlib/bytebuilder.mdk: total 82/82 passed

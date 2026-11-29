@@ -60,3 +60,5 @@ Testing "array-of-tables entries stay separate" [eval] ... OK (100 tests passed)
 Testing "Display TomlValue separates the four variants" [eval] ... OK (100 tests passed)
 Testing "Display Toml agrees with Eq Toml" [eval] ... OK (100 tests passed)
 Testing "Display Toml renders every entry" [eval] ... OK (100 tests passed)
+
+stdlib/toml.mdk: total 59/59 passed
