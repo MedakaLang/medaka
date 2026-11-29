@@ -7,3 +7,5 @@ running doctests in test/compiler_test_fixtures/mixed.mdk
 
 test/compiler_test_fixtures/mixed.mdk: 2/3 passed (1 failed, 0 errors)
 Testing "double is add-to-self" [eval] ... OK (100 tests passed)
+
+test/compiler_test_fixtures/mixed.mdk: total 3/4 passed (1 failed)

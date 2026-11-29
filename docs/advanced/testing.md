@@ -305,7 +305,12 @@ Testing "total of one expense is its amount" [native] ... OK (100 tests passed)
   ok   ledger_test.mdk:9: valid accepts an ordinary expense [native]
 
 ledger_test.mdk: 3/3 passed
+
+ledger_test.mdk: total 4/4 passed
 ```
+
+A report with more than one section, or with more than one engine, ends with that
+`total` line. Its numbers are the `passed` and `failed` of the `--json` summary.
 
 Three rules keep the privilege from leaking:
 

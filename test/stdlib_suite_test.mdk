@@ -347,8 +347,8 @@ modulePath name = underRoot "stdlib/\{name}.mdk"
    compile error instead.
 
    Two spawns rather than one `--engines eval,native` spawn because that
-   form emits only the first engine's object under `--json`, which is the
-   only output `testAssertionCount` can grade. -}
+   form's `summary.passed` adds both engines' rows into one count, and
+   `agreeingArms` must see each engine's count apart. -}
 engineArms : Engine -> List (List String)
 engineArms EvalAndNative = [["--engines", "eval"], ["--native"]]
 engineArms Eval = [engineArgs Eval]

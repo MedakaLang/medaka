@@ -69,3 +69,5 @@ Testing "a subset of a union is recognized" [eval] ... OK (100 tests passed)
 Testing "splitAt partitions around the element and both halves stay well-formed" [eval] ... OK (100 tests passed)
 Testing "link rebuilds a well-formed set from a split" [eval] ... OK (100 tests passed)
 Testing "link2 rejoins a split without its element" [eval] ... OK (100 tests passed)
+
+stdlib/set.mdk: total 68/68 passed

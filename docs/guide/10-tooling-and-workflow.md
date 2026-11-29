@@ -109,10 +109,12 @@ Testing "total splits over ++" [native] ... OK (100 tests passed)
   ok   total.mdk:12: total of an empty list is 0 [native]
 
 total.mdk: 1/1 passed
+
+total.mdk: total 4/4 passed
 ```
 
 Both doctests matched, the property held for its 100 generated pairs, and the named
-test passed. The `main` at the bottom is there only so the file also runs with
+test passed. The last line counts all four. The `main` at the bottom is there only so the file also runs with
 `medaka run`.
 
 `test` compiles the file with the native backend, the same one `medaka build`
