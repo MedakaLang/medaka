@@ -6,7 +6,13 @@
 -- `[lint] internal = true`, `p5` has none.  Every case runs the binary from a
 -- chosen directory and reads the exit code and the merged output.
 import test.{Expectation, expectEach, expectEqual, expectTrue, fail}
-import test_process.{boundedVerb, medakaBin, medakaRoot, withScratchDir}
+import test_process.{
+  boundedVerb,
+  makeSymlink,
+  medakaBin,
+  medakaRoot,
+  withScratchDir,
+}
 import string.{concat, contains, split, unwords}
 import list.{replicate}
 import support.path.{canonicalOrSelf}
@@ -81,37 +87,29 @@ test "internal activation follows the target's project, not the working director
       ),
     ])
 
+stageNestedLink : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageNestedLink dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/app/sub"]
+  _ <- writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"
+  _ <- writeFile "\{dir}/app/sub/medaka.toml" manifestOn
+  _ <- writeFile "\{dir}/app/sub/x.mdk" fixtureSrc
+  makeSymlink "sub/x.mdk" "\{dir}/app/lnk.mdk"
+
 -- A file that is a link into a nested package is linted by that package's
 -- manifest: `app/lnk.mdk` points at `app/sub/x.mdk`, and only `sub` opts in.
 test "internal activation follows a link into a nested package" = withScratchDir
-  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/app/sub"]
+  (dir => match stageNestedLink dir
     Err e => fail "could not stage the scratch tree: \{e}"
-    Ok _ =>
-      match writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"
-        Err e => fail "could not stage the scratch tree: \{e}"
-        Ok _ => match writeFile "\{dir}/app/sub/medaka.toml" manifestOn
-          Err e => fail "could not stage the scratch tree: \{e}"
-          Ok _ => match writeFile "\{dir}/app/sub/x.mdk" fixtureSrc
-            Err e => fail "could not stage the scratch tree: \{e}"
-            Ok _ =>
-              match boundedVerb "ln" ["-s", "sub/x.mdk", "\{dir}/app/lnk.mdk"]
-                Err e => fail "could not stage the symlink: \{e}"
-                Ok _ => expectEach [
-                  (
-                    "the file in the nested package",
-                    graded
-                      0
-                      reportsMatchOnParam
-                      (lintIn "\{dir}/app" ["sub/x.mdk"]),
-                  ),
-                  (
-                    "the link to it from the enclosing package",
-                    graded
-                      0
-                      reportsMatchOnParam
-                      (lintIn "\{dir}/app" ["lnk.mdk"]),
-                  ),
-                ])
+    Ok _ => expectEach [
+      (
+        "the file in the nested package",
+        graded 0 reportsMatchOnParam (lintIn "\{dir}/app" ["sub/x.mdk"]),
+      ),
+      (
+        "the link to it from the enclosing package",
+        graded 0 reportsMatchOnParam (lintIn "\{dir}/app" ["lnk.mdk"]),
+      ),
+    ])
 
 -- `--only`/`--deny` naming an internal rule where internal is off would match
 -- nothing and exit 0 like a clean file.
@@ -366,27 +364,29 @@ unitDiscardSrc =
 reportsUnitDiscard : String -> Bool
 reportsUnitDiscard out = contains "[rule-let-underscore-unit]" out
 
+stageDirLink : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageDirLink dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/q2"]
+  _ <- writeFile "\{dir}/q2/main.mdk" unitDiscardSrc
+  makeSymlink "\{dir}/q2" "\{dir}/q2link"
+
 test "a dot-dot or symlinked path to the file gets the same discard verdict as the plain path" = withScratchDir
-  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/q2"]
+  (dir => match stageDirLink dir
     Err e => fail "could not stage the scratch tree: \{e}"
-    Ok _ => match writeFile "\{dir}/q2/main.mdk" unitDiscardSrc
-      Err e => fail "could not stage the scratch tree: \{e}"
-      Ok _ => match boundedVerb "ln" ["-s", "\{dir}/q2", "\{dir}/q2link"]
-        Err e => fail "could not stage the symlink: \{e}"
-        Ok _ =>
-          let run =
-            path => lintIn "\{dir}/q2" ["--only=rule-let-underscore-unit", path]
-          expectEach [
-            ("the plain path", graded 0 reportsUnitDiscard (run "main.mdk")),
-            (
-              "a dot-dot path",
-              graded 0 reportsUnitDiscard (run "../q2/main.mdk"),
-            ),
-            (
-              "a symlinked path",
-              graded 0 reportsUnitDiscard (run "../q2link/main.mdk"),
-            ),
-          ])
+    Ok _ =>
+      let run =
+        path => lintIn "\{dir}/q2" ["--only=rule-let-underscore-unit", path]
+      expectEach [
+        ("the plain path", graded 0 reportsUnitDiscard (run "main.mdk")),
+        (
+          "a dot-dot path",
+          graded 0 reportsUnitDiscard (run "../q2/main.mdk"),
+        ),
+        (
+          "a symlinked path",
+          graded 0 reportsUnitDiscard (run "../q2link/main.mdk"),
+        ),
+      ])
 
 -- A project whose package graph is rejected is not linted: each fault prints as
 -- `medaka check` prints it and the run exits 1, whatever the roster needs.
@@ -440,41 +440,43 @@ test "lint of a project whose dependency directory is missing prints the fault a
       ),
     ])
 
+stageUnfetched : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageUnfetched dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/g1"]
+  _ <- writeFile
+    "\{dir}/g1/medaka.toml"
+    "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567\"\n"
+  writeFile "\{dir}/g1/main.mdk" "main = println \"hi\"\n"
+
 test "lint of a project with a git dependency that is not fetched says to fetch it" = withScratchDir
-  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/g1"]
+  (dir => match stageUnfetched dir
     Err e => fail "could not stage the scratch tree: \{e}"
     Ok _ =>
-      match (writeFile
-        "\{dir}/g1/medaka.toml"
-        "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567\"\n")
-        Err e => fail "could not stage the scratch tree: \{e}"
-        Ok _ => match writeFile "\{dir}/g1/main.mdk" "main = println \"hi\"\n"
-          Err e => fail "could not stage the scratch tree: \{e}"
-          Ok _ =>
-            graded
-              1
-              (out =>
-                contains "dependency `json5`" out
-                  && contains "is not fetched" out
-                  && contains "Run `medaka fetch` here to fetch it." out
-                  && not (contains "cannot list directory" out))
-              (lintIn "\{dir}/g1" ["main.mdk"]))
+      graded
+        1
+        (out =>
+          contains "dependency `json5`" out
+            && contains "is not fetched" out
+            && contains "Run `medaka fetch` here to fetch it." out
+            && not (contains "cannot list directory" out))
+        (lintIn "\{dir}/g1" ["main.mdk"]))
+
+stageRefusedLine : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageRefusedLine dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/r1"]
+  _ <- writeFile
+    "\{dir}/r1/medaka.toml"
+    "[package]\nname = \"app\"\nkey = \"\"\"\nabc\n\"\"\"\n"
+  writeFile "\{dir}/r1/main.mdk" "main = println \"hi\"\n"
 
 test "lint of a project whose manifest line is refused prints the refusal and exits 1" = withScratchDir
-  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/r1"]
+  (dir => match stageRefusedLine dir
     Err e => fail "could not stage the scratch tree: \{e}"
     Ok _ =>
-      match (writeFile
-        "\{dir}/r1/medaka.toml"
-        "[package]\nname = \"app\"\nkey = \"\"\"\nabc\n\"\"\"\n")
-        Err e => fail "could not stage the scratch tree: \{e}"
-        Ok _ => match writeFile "\{dir}/r1/main.mdk" "main = println \"hi\"\n"
-          Err e => fail "could not stage the scratch tree: \{e}"
-          Ok _ =>
-            graded
-              1
-              (contains "`key` opens a multi-line string")
-              (lintIn "\{dir}/r1" ["main.mdk"]))
+      graded
+        1
+        (contains "`key` opens a multi-line string")
+        (lintIn "\{dir}/r1" ["main.mdk"]))
 
 -- Faults in several projects are one diagnostic per faulty project, each filed
 -- under its own manifest, as `medaka check` files them.
@@ -529,35 +531,35 @@ derivableSrc =
 reportsDerivable : String -> Bool
 reportsDerivable out = contains "[rule-hand-rolled-derivable]" out
 
+stageOwnShape : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageOwnShape dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/own"]
+  writeFile "\{dir}/own/shape.mdk" derivableSrc
+
 test "lint scopes the stdlib-path rules by the real file of a link into the stdlib" = withScratchDir
-  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/own"]
+  (dir => match stageOwnShape dir
     Err e => fail "could not stage the scratch tree: \{e}"
-    Ok _ => match writeFile "\{dir}/own/shape.mdk" derivableSrc
-      Err e => fail "could not stage the scratch tree: \{e}"
-      Ok _ =>
-        let door = "\{medakaRoot ()}/test/cross_project_fixtures/doors/e6/app"
-        expectEach [
-          (
-            "the link is silent",
-            graded
-              0
-              (out => not (reportsDerivable out))
-              (lintIn door ["hm.mdk"]),
-          ),
-          (
-            "the link is not denied",
-            graded
-              0
-              (out => not (reportsDerivable out))
-              (lintIn door ["--deny=rule-hand-rolled-derivable", "hm.mdk"]),
-          ),
-          (
-            "a file of a project is still reported",
-            graded
-              0
-              reportsDerivable
-              (lintIn "\{dir}/own" [
-                "--only=rule-hand-rolled-derivable", "shape.mdk"
-              ]),
-          ),
-        ])
+    Ok _ =>
+      let door = "\{medakaRoot ()}/test/cross_project_fixtures/doors/e6/app"
+      expectEach [
+        (
+          "the link is silent",
+          graded 0 (out => not (reportsDerivable out)) (lintIn door ["hm.mdk"]),
+        ),
+        (
+          "the link is not denied",
+          graded
+            0
+            (out => not (reportsDerivable out))
+            (lintIn door ["--deny=rule-hand-rolled-derivable", "hm.mdk"]),
+        ),
+        (
+          "a file of a project is still reported",
+          graded
+            0
+            reportsDerivable
+            (lintIn "\{dir}/own" [
+              "--only=rule-hand-rolled-derivable", "shape.mdk"
+            ]),
+        ),
+      ])

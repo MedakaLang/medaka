@@ -1853,9 +1853,9 @@ sentenceEndAt prose (m :: rest) =
 -- correct here — `doc` is a single CLI invocation, no cross-call reuse.
 -- `projectEntrySchemes` returns `None` only on a LOAD error (missing/cyclic
 -- import, or a fault in the package graph, which a file with no import hits
--- too), never on a type error. Unlike lsp.mdk's completion consumer, this call site only ever looks
--- up schemes BY NAME for names the caller already knows it declared
--- (extractEntries/renderSig, never a full-environment enumeration).
+-- too), never on a type error. Unlike lsp.mdk's completion consumer, this call
+-- site only ever looks up schemes BY NAME for names the caller already knows it
+-- declared (extractEntries/renderSig, never a full-environment enumeration).
 -- #2422: falling back to `[]` here makes a module with a broken
 -- import graph and an un-annotated export render a silent, signature-less
 -- page at exit 0 — indistinguishable from a module that simply has no

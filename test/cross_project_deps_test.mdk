@@ -301,6 +301,22 @@ exitsOne env shown args grade = match runMedakaWith env args
   Ok (code, out) =>
     if code /= 1 then exitFailure 1 shown code out else grade out
 
+-- `exitsOne` for any exit code and any way of running `medaka`: [grade] of the
+-- output of [run] over [args] (shown as `medaka [shown]`) when it exits
+-- [wanted]; another exit code, or a spawn that fails, fails the row.  The
+-- gate registry reads a spawn's grading one call away, so `exitsOne` holds its
+-- own comparison.
+exitsWith : Int ->
+  (List String -> <Exec, IO> Result String (Int, String)) ->
+  String ->
+  List String ->
+  (String -> Expectation) ->
+  <Exec, IO> Expectation
+exitsWith wanted run shown args grade = match run args
+  Err e => fail "could not run `medaka \{shown}`: \{e}"
+  Ok (code, out) =>
+    if code /= wanted then exitFailure wanted shown code out else grade out
+
 -- The failure of `medaka [shown]` exiting [code], not [wanted], with [output].
 -- Each caller compares the code itself: the gate registry's grading check
 -- looks for the comparison in the function that holds the spawn's result.
@@ -345,13 +361,13 @@ acceptedEverywhere rel expected = acceptedAt (graphEntry rel) expected
 -- `medaka run [entry]` exits 0 and prints [expected]; the exit code is graded
 -- here, and a wrong one shows the output.
 runPrints : List String -> String -> String -> <Exec, IO> Expectation
-runPrints env entry expected = match runMedakaWith env ["run", entry]
-  Err e => fail "could not run `medaka run \{entry}`: \{e}"
-  Ok (code, out) =>
-    if code /= 0 then
-      exitFailure 0 "run \{entry}" code out
-    else
-      expectEqualText expected (chompNewlines out)
+runPrints env entry expected =
+  exitsWith
+    0
+    (runMedakaWith env)
+    "run \{entry}"
+    ["run", entry]
+    (out => expectEqualText expected (chompNewlines out))
 
 -- The binary built from [entry] exits 0 and prints [expected]; the exit code
 -- is graded here, and a wrong one shows the output.
@@ -2694,13 +2710,12 @@ docDoorRow file verb code text = match toInt code
   None => fail "the exit code `\{code}` of the fixture comment is not a number"
   Some wanted =>
     let full = fixtureIn corpus "doors/\{file}"
-    match runFrom (dirname full) [] [verb, basename full]
-      Err e => fail "could not run `medaka \{verb} \{file}`: \{e}"
-      Ok (got, out) =>
-        if got /= wanted then
-          exitFailure wanted "\{verb} \{file}" got out
-        else
-          labelFail verb (expectTextContainsAll [text] out)
+    exitsWith
+      wanted
+      (runFrom (dirname full) [])
+      "\{verb} \{file}"
+      [verb, basename full]
+      (out => labelFail verb (expectTextContainsAll [text] out))
 
 -- The block [text] checked against the tree [fixture] names.
 docBlockRow : String -> String -> <Exec, IO> Expectation
@@ -5122,19 +5137,19 @@ testDoorRejects entry needles =
 
 -- `medaka test [entry]` exits 0 and its output contains [said].
 testPasses : String -> String -> <Exec, IO> Expectation
-testPasses entry said = match runMedakaWith [] ["test", entry]
-  Err e => fail "could not run `medaka test \{entry}`: \{e}"
-  Ok (code, out) =>
-    if code /= 0 then
-      exitFailure 0 "test \{entry}" code out
-    else
-      labelFail "test" (expectTextContainsAll [said] out)
+testPasses entry said =
+  exitsWith
+    0
+    (runMedakaWith [])
+    "test \{entry}"
+    ["test", entry]
+    (out => labelFail "test" (expectTextContainsAll [said] out))
 
--- e1: a file link into a nested package is read in that package (DR1).
+-- e1: a file link into a nested package is read in that package (PK37).
 test "doors: an entry linked into a nested package is read in that package" =
   acceptedAt (doorEntry "e1/app/lnk.mdk") "SUB-helper"
 
--- e2: a file link into a sibling project is read in that project (DR1).
+-- e2: a file link into a sibling project is read in that project (PK37).
 test "doors: an entry linked into a sibling project is read in that project" =
   acceptedAt (doorEntry "e2/app/run.mdk") "OTHER-helper"
 
@@ -5143,15 +5158,15 @@ test "doors: an entry linked into a sibling project is read in that project" =
 test "doors: an entry behind a directory link into another package is read in that package" =
   acceptedAt (doorEntry "e3/app/d/main.mdk") "OTHER-helper"
 
--- e4: a whole project reached through a directory link is one package (DR2).
+-- e4: a whole project reached through a directory link is one package (PK38).
 test "doors: a whole project reached through a directory link is one package" =
   acceptedAt (doorEntry "e4/alias/main.mdk") "PROJ-helper"
 
--- e5: a link to a file in no package keeps the package its spelling lies in (DR3).
+-- e5: a link to a file in no package keeps the package its spelling lies in (PK39).
 test "doors: a link to a file in no package keeps the package its spelling lies in" =
   acceptedAt (doorEntry "e5/app/m.mdk") "APP-helper"
 
--- e6: a link into the stdlib is the stdlib's file (DR4): check accepts it, and
+-- e6: a link into the stdlib is the stdlib's file (PK40): check accepts it, and
 -- run and build say it has no `main`.
 test "doors: a link into the stdlib is read as the stdlib's file" =
   let entry = doorEntry "e6/app/hm.mdk"
@@ -5165,7 +5180,7 @@ test "doors: a link into the stdlib is read as the stdlib's file" =
 test "doors: a target the entry's real package does not know is refused on every verb" =
   rejectedAt (doorEntry "e7/app/d/main.mdk") ["unknown target `nope`"]
 
--- e8: a dependency of the real package reaches an entry linked into it (DR1).
+-- e8: a dependency of the real package reaches an entry linked into it (PK37).
 test "doors: a dependency of the real package reaches an entry linked into it" =
   acceptedAt (doorEntry "e8/app/d/main.mdk") "G"
 
@@ -5191,7 +5206,7 @@ test "doors: a trap site of an entry linked into a package with a site-root is t
       ]
 
 -- t1, t2, m2: an exempt `medaka test` target's load fault is judged as `check`
--- judges it (DR7).
+-- judges it (PK43).
 test "doors: medaka test refuses an exempt target's load fault as check does" = expectAll
   [
     testDoorRejects (doorEntry "t1/app/und_test.mdk") [
@@ -5207,6 +5222,19 @@ test "doors: medaka test refuses an exempt target's load fault as check does" = 
     testDoorRejects (doorEntry "m2/app/u_test.mdk") [
       "unknown module: nosuch.mod; available modules:",
     ],
+  ]
+
+-- m1: an exempt `medaka test` target whose manifest has a fault is refused as
+-- `check` refuses it, and no native probe runs.
+test "doors: medaka test refuses an exempt target's manifest fault as check does" =
+  testDoorRejects (doorEntry "m1/app/a_test.mdk") pathNeedles
+
+-- c1: a clean project; `check`, `run` and the built binary print its output,
+-- and its exempt test file passes under `medaka test`.
+test "doors: a clean project is accepted on every verb and its test file passes" = expectAll
+  [
+    acceptedAt (doorEntry "c1/app/main.mdk") "CLEAN-helper",
+    testPasses (doorEntry "c1/app/ok_test.mdk") "1/1 passed",
   ]
 
 -- t3: a test file that is a link into a nested package is run in that package;

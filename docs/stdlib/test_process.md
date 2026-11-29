@@ -169,6 +169,26 @@ Pass "" ""
 Pass "" ""
 ```
 
+## Staging a tree
+
+### `makeSymlink`
+
+```
+makeSymlink : String -> String -> <Exec> Result String Unit
+makeSymlink target at
+```
+
+Makes `at` a symbolic link to `target`.
+
+`target` is stored as written, so a relative `target` is read from the
+directory `at` lies in. A failed `ln` is an `Err` carrying its exit code and
+message.
+
+```medaka
+> withScratchDir (dir => if makeSymlink "t" "\{dir}/l" == Ok () then Pass "linked" "linked" else Fail "no link" "linked" "none")
+Pass "" ""
+```
+
 ## Grading a spawn
 
 ### `expectSpawnOk`

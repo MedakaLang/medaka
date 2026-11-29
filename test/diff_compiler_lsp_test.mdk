@@ -139,7 +139,6 @@ import compiler_cli_test_support.{
   between, boundedInTree, chompNewlines, summarizeSweep, sweepUnits
 }
 import fs.{mkdirAll}
-import io.{runVerb}
 import json.{
   Json(..),
   get,
@@ -159,7 +158,7 @@ import test.{
   expectEqual,
   expectTextContainsAll,
 }
-import test_process.{medakaBin, medakaRoot, withScratchDir}
+import test_process.{makeSymlink, medakaBin, medakaRoot, withScratchDir}
 
 -- # Framing
 
@@ -3165,7 +3164,22 @@ export value = match R 2
 -- # An open file that is a link into a nested package
 
 linkedSrc : String
-linkedSrc = "import helper.{who}\n\nmain = println who\n"
+linkedSrc = """import helper.{who}
+
+main = println who
+"""
+
+-- `linkedSrc` with an undefined name in the open buffer.
+linkedEdited : String
+linkedEdited = """import helper.{who}
+
+main = println (who ++ undefinedThing)
+"""
+
+helperOf : String -> String
+helperOf tag = """export
+who = "\{tag}"
+"""
 
 -- | `app/lnk.mdk` is a link to `app/sub/x.mdk`; `app` and `sub` are packages
 -- that each have a `helper.mdk`.
@@ -3173,17 +3187,14 @@ linkedProject : String -> <FileWrite, Exec, IO> Result String Unit
 linkedProject dir = do
   _ <- layOut "\{dir}/app" [
     ("medaka.toml", "[package]\nname = \"app\"\n"),
-    ("helper.mdk", "export\nwho = \"APP\"\n"),
+    ("helper.mdk", helperOf "APP"),
   ]
   _ <- layOut "\{dir}/app/sub" [
     ("medaka.toml", "[package]\nname = \"sub\"\n"),
-    ("helper.mdk", "export\nwho = \"SUB\"\n"),
+    ("helper.mdk", helperOf "SUB"),
     ("x.mdk", linkedSrc),
   ]
-  match runVerb "ln" ["-s", "sub/x.mdk", "\{dir}/app/lnk.mdk"]
-    Ok (0, _, _) => Ok ()
-    Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
-    Err e => Err e
+  makeSymlink "sub/x.mdk" "\{dir}/app/lnk.mdk"
 
 -- The entry's imports resolve in the package its real file lies in, and an
 -- edit in the open buffer is read at the link's path, not the file on disk.
@@ -3196,9 +3207,7 @@ test "an open file that links into a nested package is loaded in that package" =
         initCaps,
         didOpenMsg uri linkedSrc,
         rpc 2 "textDocument/definition" (posParams uri 2 15),
-        didChangeMsg
-          uri
-          "import helper.{who}\n\nmain = println (who ++ undefinedThing)\n",
+        didChangeMsg uri linkedEdited,
         bye,
       ]
       match decodeFrames out
@@ -3210,7 +3219,7 @@ test "an open file that links into a nested package is loaded in that package" =
             ("process", expectEqual [] errors),
             (
               "the open file loads clean",
-              expectEqual 0 (length (flatMap diagsOf (take 1 pubs))),
+              expectEqual [] (flatMap diagsOf (take 1 pubs)),
             ),
             (
               "the import resolves in sub",
@@ -3220,7 +3229,12 @@ test "an open file that links into a nested package is loaded in that package" =
               "an edit in the open buffer is seen",
               expectTextContainsAll
                 ["undefinedThing"]
-                (stringify (jArray (flatMap diagsOf (take 1 (reverse pubs))))),
+                (pubs
+                  |> reverse
+                  |> take 1
+                  |> flatMap diagsOf
+                  |> jArray
+                  |> stringify),
             ),
           ])
 
