@@ -163,6 +163,15 @@ entryDirOf stdlibDir entry =
           else
             spelledAs entry realDir
 
+-- `entryDirOf` over the stdlib directory of a load's [roots], the last one by
+-- the order `targetSearchRoots` builds them in.  No roots name no stdlib, and
+-- the entry keeps its own directory.
+export
+entryDirOfRoots : List String -> String -> <IO> String
+entryDirOfRoots roots entry = match last roots
+  Some stdlibDir => entryDirOf stdlibDir entry
+  None => dirOf entry
+
 -- The absolute directory [dir] spelled as [entry] is: as it is when [entry] is
 -- absolute, else relative to the working directory.
 spelledAs : String -> String -> <IO> String

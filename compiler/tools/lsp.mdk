@@ -773,7 +773,7 @@ projectEntryEnv : String ->
   <IO> Option HoverEnv
 projectEntryEnv runtimeSrc coreSrc uri src docs =
   let rootFile = pathOfUri uri
-  let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
+  let stdlibDir = lspStdlibDir ()
   let projectDir = lspProjectDir stdlibDir rootFile
   let entryFile = entryFileOf [projectDir, stdlibDir] rootFile
   let read =
@@ -1627,7 +1627,7 @@ publishDiagnosticsFrom : String ->
 publishDiagnosticsFrom runtimeSrc coreSrc uri src decls =
   let front =
     fileFront
-      (stdlibExportsReader (lspMedakaRoot "." ++ "/stdlib"))
+      (stdlibExportsReader (lspStdlibDir ()))
       ""
       True
       runtimeSrc
@@ -1738,7 +1738,7 @@ publishProjectDiagnostics : String ->
   <IO> Option Kept
 publishProjectDiagnostics runtimeSrc coreSrc uri text docs =
   let rootFile = pathOfUri uri
-  let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
+  let stdlibDir = lspStdlibDir ()
   let projectDir = lspProjectDir stdlibDir rootFile
   let entryFile = entryFileOf [projectDir, stdlibDir] rootFile
   let read =
@@ -1823,7 +1823,7 @@ lspProjectDir stdlibDir rootFile =
 -- The path the project load reads the open file [rootFile] at.
 lspEntryFile : String -> <IO> String
 lspEntryFile rootFile =
-  let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
+  let stdlibDir = lspStdlibDir ()
   entryFileOf [lspProjectDir stdlibDir rootFile, stdlibDir] rootFile
 
 -- [path] as the open documents are keyed: a file the load reads at the real
@@ -1835,6 +1835,11 @@ bufferPath rootFile entryFile path =
 -- MEDAKA_ROOT (where stdlib/ lives), or `dflt` when unset/empty.
 lspMedakaRoot : String -> <IO> String
 lspMedakaRoot dflt = envOr "MEDAKA_ROOT" dflt
+
+-- The stdlib directory every LSP request loads against: under `MEDAKA_ROOT`,
+-- or `./stdlib` when that is unset or empty.
+lspStdlibDir : Unit -> <IO> String
+lspStdlibDir () = lspMedakaRoot "." ++ "/stdlib"
 
 -- Publish a publishDiagnostics notification for each (file, diags) bucket,
 -- mapping the loader file path back to a file:// uri (mirror DocumentUri.of_path).
@@ -1895,7 +1900,7 @@ publishFor runtimeSrc coreSrc uri text docs =
 -- the manifest and the file is analyzed under no profile.
 selectProjectProfileFor : String -> Docs -> <IO> Docs
 selectProjectProfileFor file docs =
-  let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
+  let stdlibDir = lspStdlibDir ()
   match carryProjectProfile None stdlibDir file
     Ok _ => clearFlaggedManifest file docs
     Err msg => match manifestPathOf stdlibDir file
@@ -1910,15 +1915,14 @@ selectProjectProfileFor file docs =
         docsFlag path docs
 
 clearFlaggedManifest : String -> Docs -> <IO> Docs
-clearFlaggedManifest file docs =
-  match manifestPathOf (lspMedakaRoot "." ++ "/stdlib") file
-    None => docs
-    Some path =>
-      if docsFlagged path docs then
-        publishEach docs omEmpty [(path, [])]
-        docsUnflag path docs
-      else
-        docs
+clearFlaggedManifest file docs = match manifestPathOf (lspStdlibDir ()) file
+  None => docs
+  Some path =>
+    if docsFlagged path docs then
+      publishEach docs omEmpty [(path, [])]
+      docsUnflag path docs
+    else
+      docs
 
 docsFlagged : String -> Docs -> Bool
 docsFlagged path (Docs _ flagged _ _ _ _ _) = contains path flagged
@@ -2092,7 +2096,7 @@ projectRefIndexPrepared : String ->
   Docs ->
   <IO> (RefIndex, Docs, Option PreparedSyntax)
 projectRefIndexPrepared runtimeSrc coreSrc rootFile docs =
-  let stdlibDir = lspMedakaRoot "." ++ "/stdlib"
+  let stdlibDir = lspStdlibDir ()
   let projectDir = lspProjectDir stdlibDir rootFile
   let entryFile = entryFileOf [projectDir, stdlibDir] rootFile
   let rootUri = uriOfPath rootFile

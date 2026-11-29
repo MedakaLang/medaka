@@ -39,7 +39,7 @@ import frontend.parser.{
   ParseError,
 }
 import driver.loader.{
-  entrySearchRoots,
+  targetEntryRoots,
   canonicalPathId,
   LoadError,
   findProjectRootOrSelf,
@@ -203,8 +203,7 @@ export
 projectWildMods : String -> List Decl -> <IO> List String
 projectWildMods path prog = match wildModsOf prog
   [] => []
-  wild =>
-    localModsIn (entrySearchRoots (entryDirOf (lintStdlibDir ()) path)) wild
+  wild => localModsIn (targetEntryRoots (lintStdlibDir ()) path) wild
 
 -- The dotted names of the program's `import m.*` modules, once each.
 export
@@ -217,7 +216,7 @@ export
 localModStates : String -> List String -> <IO> List (String, Bool)
 localModStates _ [] = []
 localModStates path mods =
-  let roots = entrySearchRoots (entryDirOf (lintStdlibDir ()) path)
+  let roots = targetEntryRoots (lintStdlibDir ()) path
   map (m => (m, hasModuleFile roots m)) mods
 
 localModsIn : List String -> List String -> <IO> List String

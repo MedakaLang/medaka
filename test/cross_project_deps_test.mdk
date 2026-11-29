@@ -5169,6 +5169,27 @@ test "doors: a target the entry's real package does not know is refused on every
 test "doors: a dependency of the real package reaches an entry linked into it" =
   acceptedAt (doorEntry "e8/app/d/main.mdk") "G"
 
+-- e9: a trap site of an entry linked into a package that names a `site-root` is
+-- written relative to that `site-root`, as the real file's is, though the
+-- package the link lies in names none.
+test "doors: a trap site of an entry linked into a package with a site-root is the real file's" =
+  let real = doorEntry "e9/real/deep/main.mdk"
+  let linked = doorEntry "e9/app/lnk.mdk"
+  match builtRun [] "e9-real.bin" real
+    Err msg => fail msg
+    Ok (_, _, want) => match builtRun [] "e9-link.bin" linked
+      Err msg => fail msg
+      Ok (_, _, got) => expectAll [
+        labelFail
+          "real file"
+          (expectEqualText
+            "deep/main.mdk:2:11: runtime error [E-DIV-ZERO]: division by zero"
+            (chompNewlines want)),
+        labelFail
+          "link"
+          (expectEqualText (chompNewlines want) (chompNewlines got)),
+      ]
+
 -- t1, t2, m2: an exempt `medaka test` target's load fault is judged as `check`
 -- judges it (DR7).
 test "doors: medaka test refuses an exempt target's load fault as check does" = expectAll
