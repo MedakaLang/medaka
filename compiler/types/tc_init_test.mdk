@@ -17,7 +17,9 @@ import frontend.ast.{Decl, Loc(..)}
 import frontend.desugar.{desugar}
 import frontend.exhaust.{oracleAccEmpty}
 import frontend.parser.{parse, parseWithPositionsLocated}
-import frontend.resolve.{stampGraphTyOrigins}
+import frontend.resolve.{
+  openWalk, resolveGraph, resolvedScopes, stampGraphTyOrigins
+}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
 import support.util.{isEmptyL, joinWith, sortUniqS}
 import test.{expectAll, expectEqual, expectTrue}
@@ -42,7 +44,7 @@ import types.tc_init.{
   mayReach,
   orderOver,
 }
-import types.tc_mark.{markSetsOf}
+import types.tc_mark.{markSetsOf, scopeAnswersOf}
 import types.tc_module.{checkModuleFullDiags}
 import types.tc_occurrence.{binopDispatchMethod, unopMethod}
 import types.tc_state.{plainModuleSeed}
@@ -74,7 +76,10 @@ inputsOfParsed parser mods imported =
       emptyDeclEnvAcc
       (declEnvModule g 0 "core" [])
       (declEnvModulesFrom g 1 stamped)
-  let _ = markSetsOf g noPreludeFacts [] stamped (flatMap snd stamped)
+  let answers =
+    scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] []) stamped))
+  let _ =
+    markSetsOf g noPreludeFacts [] stamped (flatMap snd stamped) (Some answers)
   subjectInputs g [] imported stamped
 
 -- One module, importing nothing.

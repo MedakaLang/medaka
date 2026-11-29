@@ -668,7 +668,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let superDecls = prog ++ implDecls
   mctx.mcCells.superDeclsRef := superDecls
   -- (BREAK #3) effect domains: FLAT populates inline; MODULE relies on the driver
-  -- preamble (checkModulesPreambleK / elaborateModules) populating ONCE over the whole
+  -- preamble (graphPreamble / elaborateModules) populating ONCE over the whole
   -- import graph — a per-module populate would wipe another module's domains.
   checkEffectParams mctx prog
   -- D2: reject non-function members of a top-level `let rec` group (the LetRecNonFunction

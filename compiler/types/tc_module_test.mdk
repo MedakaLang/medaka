@@ -26,7 +26,8 @@ import types.tc_solve.{
   methodReturnProbeScope, methodReturnProbeSpelling, methodReturnArgs,
   methodReturnProbeRouteKey, methodReturnProbeIface, methodReturnProbeImpl
 }
-import types.tc_mark.{markSetsOf}
+import types.tc_mark.{markSetsOf, scopeAnswersOf}
+import frontend.resolve.{openWalk, resolveGraph, resolvedScopes}
 import types.tc_occurrence.{
   methodReturnProbeRequest, firstMethodRow, methodReturnProbeCodes
 }
@@ -83,7 +84,10 @@ prepared mods =
       emptyDeclEnvAcc
       (declEnvModule g 0 "core" [])
       (declEnvModulesFrom g 1 decls)
-  let _ = markSetsOf g noPreludeFacts [] decls (flatMap snd decls)
+  let answers =
+    scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] []) decls))
+  let _ =
+    markSetsOf g noPreludeFacts [] decls (flatMap snd decls) (Some answers)
   (m, decls)
 
 -- The schemes [bs] as (name, rendered type).

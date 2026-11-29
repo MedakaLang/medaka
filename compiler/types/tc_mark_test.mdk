@@ -3,14 +3,17 @@
 -- marks with (`constrainedSigNames`, `markDictNames`), the write-back of marked clauses
 -- (`rebuildGroupDecls`), the graph-wide standalone names behind the mark sets
 -- (`buildStandaloneShadowsGraph`), and the mark sets a module may name (`methodMarkCtx`) and
--- those it marks with (`moduleMarkCtx`), and what a module's scope binds an alias key to
--- (`aliasKeyFrom`). The fixtures that build a module marking and read the
+-- those it marks with (`moduleMarkCtx`), what a module's resolve scope binds an alias key and
+-- a bare name to (`scopeAnswersOf`), and the gap the mark sets name for a drive with no scope
+-- answers (`scopeAnswersIn`). The fixtures that build a module marking and read the
 -- marked clauses live in `tc_occurrence_test`, whose own tests read the cells the pass mints;
 -- the shadow fixtures live in `tc_shadow_test`.
 
 import test.{
   expectAll,
   expectEqual,
+  expectTextContainsAll,
+  fail,
   labelFail,
 }
 import frontend.ast.{
@@ -33,6 +36,9 @@ import frontend.parser.{
   parseLocated,
 }
 import frontend.resolve.{
+  openWalk,
+  resolveGraph,
+  resolvedScopes,
   stampDeclWith,
   stampTopScope,
 }
@@ -56,8 +62,8 @@ import types.tc_mark.{
   buildStandaloneShadowsGraph,
   methodMarkCtx,
   moduleMarkCtx,
-  aliasKeyFrom,
-  unitScopesOf,
+  scopeAnswersIn,
+  scopeAnswersOf,
 }
 import types.tc_occurrence.{
   siteHeadCell,
@@ -80,6 +86,7 @@ import types.tc_types.{
   MarkSets(..),
   ModuleMarking(..),
   ScopeClass(..),
+  ScopeAnswers(..),
   AliasKeyBinding(..),
 }
 import types.tc_grants.{clausesOf}
@@ -635,8 +642,13 @@ import ma.{mth as m2}
   ),
 ]
 
+-- What the scopes resolve builds for the graph [units], against [prelude], answer.
+answersOf : List Decl -> List (String, List Decl) -> ScopeAnswers
+answersOf prelude units =
+  scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] prelude) units))
+
 test "L10: an alias key is bound to the declaration its surfaces bind, a method by its identity" =
-  let key = aliasKeyFrom (unitScopesOf [] aliasUnits) "user"
+  let key = (answersOf [] aliasUnits).saAliasKey "user"
   let method = match mkIdent NsMethod (OriginModule "ma") "mth"
     Some i => AliasKeyMethod i
     None => AliasKeyUnknown
@@ -656,7 +668,7 @@ import h as A
     None => []
   expectEqual
     (AliasKeyAmbiguous methods ["h"])
-    (aliasKeyFrom (unitScopesOf [] units) "user" "A.mth")
+    ((answersOf [] units).saAliasKey "user" "A.mth")
 
 test "L2: an alias key the module declares as an interface method is that method's identity" =
   let units = [("own", parse """
@@ -669,4 +681,40 @@ interface Loc a where
       (mkIdent NsMethod (OriginModule "own") "loc")
   expectEqual
     (AliasKeyMethod method)
-    (aliasKeyFrom (unitScopesOf [] units) "own" "loc")
+    ((answersOf [] units).saAliasKey "own" "loc")
+
+-- ── bare names ────────────────────────────────────────────────────────────
+
+-- The prelude declares the method `display`; `lib` exports a value of that spelling, and a
+-- module resolved under the id `core` declares one.
+displayPrelude : List Decl
+displayPrelude =
+  parse """
+export interface Display a where
+  display : a -> String
+"""
+
+test "L2: a value an importer binds over a prelude method's spelling is a value, the prelude's method elsewhere, and core answers nothing" =
+  let units = [
+    ("core", parse "display : Int -> String\ndisplay _ = \"core\"\n"),
+    ("lib", parse """
+export
+display : Int -> String
+display _ = "lib"
+"""),
+    ("user", parse "import lib.{display}\nshown = display 1\n"),
+    ("other", parse "shown = display 1\n"),
+  ]
+  let scopeClass = (answersOf displayPrelude units).saScopeClass
+  expectEqual
+    [ScopeValue, ScopeMethod, ScopeOther]
+    [
+      scopeClass "user" "display",
+      scopeClass "other" "display",
+      scopeClass "core" "display",
+    ]
+
+test "the mark sets name the gap when a drive's inputs carry no scope answers" =
+  match scopeAnswersIn None
+    Ok _ => fail "a drive with no scope answers was answered"
+    Err gap => expectTextContainsAll ["no scope answers", "withRejected"] gap

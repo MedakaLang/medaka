@@ -499,7 +499,7 @@ public export data Env = Env {
   effects : List String,  -- to do per field mention — the wide-record resolve quadratic (#984).  The
   imported : OrdMap Unit,  -- plain `fieldOwners` list is kept only for the rare `ownsAnyField` error path.
   importedModuleValues : List (String, List String),
-  bareScope : Option NameScope,  -- multi-module path only; the bare-name ladder
+  bareScope : Option NameScope,  -- the module's bare-name ladder
   exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
   strippedCtorAmbiguous : List (String, List String),
   ctorAliasShadow : List (String, String),
@@ -1624,7 +1624,13 @@ storeSugPool cell pool =
 -- Directly observes the #2800 claim: a freshly built `Env` carries no pool
 -- yet, and one fuzzy lookup materializes it.
 test "the value pool memo is empty until the first fuzzy lookup, then holds one" =
-  let env = buildEnv [] [] [] []
+  let env =
+    buildEnv
+      (nameScopeWith userModuleId (preludeNamesOf (coreExports [])) [] [])
+      []
+      []
+      []
+      []
   let beforeLookup = isNone !env.sugValuesMemo
   let suggestion = suggestNameFuzzy env (Scope [] omEmpty) "widgetish"
   expectAll [
@@ -1633,7 +1639,13 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
   ]
 
 test "the type pool memo is empty until the first fuzzy lookup, then holds one" =
-  let env = buildEnv [] [] [] []
+  let env =
+    buildEnv
+      (nameScopeWith userModuleId (preludeNamesOf (coreExports [])) [] [])
+      []
+      []
+      []
+      []
   let beforeLookup = isNone !env.sugTypesMemo
   let suggestion = suggestTypeFuzzy env "widgetish"
   expectAll [
@@ -2319,8 +2331,13 @@ lastOf [x] = x
 lastOf (_ :: rest) = lastOf rest
 
 -- ── build_env ─────────────────────────────────────────────────────────────
-buildEnv : List Decl -> List Decl -> List Decl -> List String -> Env
-buildEnv runtimeDecls preludeDecls prog internalGuard =
+buildEnv : NameScope ->
+  List Decl ->
+  List Decl ->
+  List Decl ->
+  List String ->
+  Env
+buildEnv scope runtimeDecls preludeDecls prog internalGuard =
   let seed = not (programIsCore prog)
   let pTypes = whenL seed (dataRecordNames preludeDecls)
   let pCtors = whenL seed (ctorNames preludeDecls)
@@ -2356,7 +2373,7 @@ buildEnv runtimeDecls preludeDecls prog internalGuard =
     effects = effectNames prog,
     imported = importedM,
     importedModuleValues = [],
-    bareScope = None,
+    bareScope = Some scope,
     exportsOf = _ => None,
     strippedCtorAmbiguous = [],
     ctorAliasShadow = [],
@@ -3160,10 +3177,11 @@ resolveProgramG2 : List String ->
   List ResError
 resolveProgramG2 internalGuard runtimeDecls preludeDecls prog =
   resolvedModuleErrors
-    (fileModule internalGuard runtimeDecls preludeDecls "" prog)
+    (fileModule internalGuard runtimeDecls preludeDecls userModuleId prog)
 
--- The single-file resolve of [prog] as the module [name].  A single file builds
--- no exports: nothing after it reads them.
+-- The single-file resolve of [prog] as the module [name], which is not `""`: the
+-- module's scope is keyed by it.  A single file builds no exports (nothing after it
+-- reads them), and its imports bring no surface.
 fileModule : List String ->
   List Decl ->
   List Decl ->
@@ -3172,12 +3190,13 @@ fileModule : List String ->
   ResolvedModule
 fileModule internalGuard runtimeDecls preludeDecls name prog =
   stageBump "resolve"
-  let env = buildEnv runtimeDecls preludeDecls prog internalGuard
+  let coreExp = coreExports preludeDecls
+  let scope = nameScopeWith name (preludeNamesOf coreExp) prog []
+  let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard
   let errs =
     dedupResErrors
-      (buildErrors preludeDecls (coreExports preludeDecls) prog
-        ++ flatMap (checkDecl env) prog)
-  ResolvedModule name prog errs None
+      (buildErrors preludeDecls coreExp prog ++ flatMap (checkDecl env) prog)
+  ResolvedModule name prog errs None scope
 
 -- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
 -- "`import a.{n}`, `import b.{n}` or `import c.{n}`".
@@ -4291,13 +4310,13 @@ preludeScopeStore k runtimeDecls preludeDecls =
 
 -- ── buildEnv (multi-module): like buildEnv but validating imports ──────────
 -- `preludeKey` keys the `PreludeScope` above; `None` derives it inline.
-buildEnvMM : String ->
+buildEnvMM : NameScope ->
   PreludeScope ->
   OrdMap ModuleExports ->
   List Decl ->
   List String ->
   (Env, List ResError)
-buildEnvMM mid ps known prog internalGuard =
+buildEnvMM scope ps known prog internalGuard =
   -- `ps` is the caller's (`resolveModuleG` derives or looks it up once per
   -- module), so an unkeyed caller pays one derivation per module, as it did
   -- before the scope was hoisted.
@@ -4330,12 +4349,6 @@ buildEnvMM mid ps known prog internalGuard =
   -- prelude scope instead, which is the only place this path holds core's surface.
   let coreAliased = whenL seed (coreAliasImports ps.psCoreAliasValues prog)
   let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
-  let scope =
-    nameScopeWith
-      mid
-      ps.psNames
-      prog
-      (flatMap (importedSurfaces (surfaceOfModule ps known)) prog)
   let env = Env {
     values = valuesM,
     types = typesM,
@@ -4428,14 +4441,17 @@ resolveModule : List Decl ->
   List Decl ->
   (ModuleExports, List ResError)
 resolveModule runtimeDecls preludeDecls known modId prog =
-  resolveModuleG [] None None runtimeDecls preludeDecls known modId prog
+  let (exp, errs, _) =
+    resolveModuleG [] None None runtimeDecls preludeDecls known modId prog
+  (exp, errs)
 
 -- Like resolveModule but with an explicit internal-extern guard list for this
 -- module (empty ⇒ trusted: a stdlib module, or `--allow-internal`) and the
 -- module's test subject, its id and decls, when the module is that subject's
 -- sibling (`importerSubject`).  The sibling's imports are judged against the
 -- subject's full view; its own exports are built from the exported views, so
--- they never carry a name the subject withholds.
+-- they never carry a name the subject withholds.  Beside the exports and the
+-- errors it returns the module's scope, which its imports are judged by.
 export
 resolveModuleG : List String ->
   Option (String, List Decl) ->
@@ -4445,12 +4461,18 @@ resolveModuleG : List String ->
   OrdMap ModuleExports ->
   String ->
   List Decl ->
-  (ModuleExports, List ResError)
+  (ModuleExports, List ResError, NameScope)
 resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
   stageBump "resolve"
   let ps = preludeScopeFor preludeKey runtimeDecls preludeDecls
   let seen = withSubjectView ps.psCoreExports known subject
-  let (env, importErrs) = buildEnvMM modId ps seen prog internalGuard
+  let scope =
+    nameScopeWith
+      modId
+      ps.psNames
+      prog
+      (flatMap (importedSurfaces (surfaceOfModule ps seen)) prog)
+  let (env, importErrs) = buildEnvMM scope ps seen prog internalGuard
   let errs =
     dedupResErrors
       (map
@@ -4460,7 +4482,7 @@ resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known 
           ++ privilegedReexportErrors known seen subject prog
           ++ flatMap (checkDecl env) prog))
   let exp = buildExports ps.psCoreExports known modId prog env
-  (exp, errs)
+  (exp, errs, scope)
 
 -- The test subject of importer [mid] among [siblings]: the subject's id and its
 -- decls among [mods].
@@ -4613,11 +4635,13 @@ fileOfModuleErrors modPaths (mid, errs) =
 -- Resolve's output as a value only this module constructs (design §3.8, N7):
 -- what a typecheck drive is handed, so a door that never resolved has nothing
 -- to hand it.  A module carries its id, the desugared decls resolve read, its
--- errors, and the exports it built for the modules after it (`None` for a
--- single file).  A program carries its modules in dependency order, the entry
--- last, and the prelude they were resolved against with that prelude's memo key.
+-- errors, the exports it built for the modules after it (`None` for a single
+-- file), and the scope its names were resolved in (law A4: the one producer of
+-- the module's scope).  A program carries its modules in dependency order, the
+-- entry last, and the prelude they were resolved against with that prelude's
+-- memo key.
 export data ResolvedModule =
-  ResolvedModule String (List Decl) (List ResError) (Option ModuleExports)
+  ResolvedModule String (List Decl) (List ResError) (Option ModuleExports) NameScope
 
 export data ResolvedProgram =
   ResolvedProgram (Option (Int, Int)) (List Decl) (List Decl) (List ResolvedModule)
@@ -4701,7 +4725,7 @@ resolveModuleIn : ResolveWalk ->
   ResolvedModule
 resolveModuleIn walk subject known mid prog =
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
-  let (exp, errs) =
+  let (exp, errs, scope) =
     resolveModuleG
       (internalGuardFor trusted)
       subject
@@ -4711,7 +4735,7 @@ resolveModuleIn walk subject known mid prog =
       known
       mid
       prog
-  ResolvedModule mid prog errs (Some exp)
+  ResolvedModule mid prog errs (Some exp) scope
 
 -- [prog], resolved under [walk], with its last module resolved again from
 -- [decls]: what `resolveGraph walk` gives for the same modules with the last
@@ -4840,18 +4864,28 @@ moduleErrorPair : ResolvedModule -> (String, List ResError)
 moduleErrorPair m = (resolvedModuleId m, resolvedModuleErrors m)
 
 resolvedModuleId : ResolvedModule -> String
-resolvedModuleId (ResolvedModule mid _ _ _) = mid
+resolvedModuleId (ResolvedModule mid _ _ _ _) = mid
 
 resolvedDecls : ResolvedModule -> List Decl
-resolvedDecls (ResolvedModule _ prog _ _) = prog
+resolvedDecls (ResolvedModule _ prog _ _ _) = prog
 
 export
 resolvedModuleErrors : ResolvedModule -> List ResError
-resolvedModuleErrors (ResolvedModule _ _ errs _) = errs
+resolvedModuleErrors (ResolvedModule _ _ errs _ _) = errs
 
 export
 resolvedExports : ResolvedModule -> Option ModuleExports
-resolvedExports (ResolvedModule _ _ _ exp) = exp
+resolvedExports (ResolvedModule _ _ _ exp _) = exp
+
+-- Each module's scope by module id: the scope resolve judged the module's names
+-- in, which a drive of the program reads instead of building its own.
+export
+resolvedScopes : ResolvedProgram -> OrdMap NameScope
+resolvedScopes (ResolvedProgram _ _ _ mods) =
+  omFromPairs (map (m => (resolvedModuleId m, resolvedScope m)) mods) omEmpty
+
+resolvedScope : ResolvedModule -> NameScope
+resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 
 -- ── binding-reference stamping (stampTopScope, stampExpr) ───────────────────
 -- Stamps every surviving plain `EVar x` occurrence with the binder it names

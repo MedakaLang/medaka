@@ -38,7 +38,6 @@ checkModulesEntryLines : DriveInputs -> ResolvedProgram -> String
 checkModulesEntryReportOut : DriveInputs -> ResolvedProgram -> (String, DriveOutputs)
 checkModulesPartialK : DriveInputs -> ResolvedProgram -> PartialAnalysis
 checkModulesPartialLast : DriveInputs -> ResolvedProgram -> (PartialAnalysis, ModuleCtx)
-checkModulesPreambleK : DriveInputs -> Option (Int, Int) -> List Decl -> List Decl -> List (String, List Decl) -> (List (String, Scheme), ModuleBindings, ModuleCtx)
 checkOneDiags : DriveInputs -> ResolvedProgram -> (List TcDiag, List TcDiag)
 checkOneErrorsWithRuntime : DriveInputs -> ResolvedProgram -> Bool
 checkOneMatchToLines : DriveInputs -> ResolvedProgram -> String

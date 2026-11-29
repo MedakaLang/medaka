@@ -4044,7 +4044,7 @@ builtinIfaceRef gctx c =
 --
 -- `buildImplEnv` above needs an ENVELOPE (`List DeclEnvModule`), which only the
 -- graph driver builds (`buildDeclEnvs` ← `graphPreamble`, reached from `driveGraphK`
--- and from `checkModulesPreambleK`'s projection of it).
+-- and from `checkModules`'s read of it).
 -- The retired single-program path reached this helper through `checkBodyImpl`;
 -- by `medaka check <no-import file>`, `lsp`, `repl`, `doc`, and `lint`'s policy pass
 -- — never calls it, so `declEnvsRef.deImpls` is `emptyImplEnv` there.  The

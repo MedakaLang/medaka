@@ -27,6 +27,7 @@ import types.tc_types.{
   TcEnv(..),
   ModuleSeed(..),
   ScopeClass(..),
+  ScopeAnswers(..),
   AliasKeyBinding(..),
 }
 import types.tc_mono.{
@@ -75,7 +76,6 @@ import frontend.ast.{
   MethodDefault(..),
   Pat(..),
   Route(..),
-  SiblingPair,
   isUnminted,
   UsePath(..),
   Ns(..),
@@ -86,9 +86,9 @@ import types.repr.{
   Scheme(..),
 }
 import support.ordmap.{
+  omDelete,
   omEmpty,
   omFromNames,
-  omFromPairs,
   omHasKey,
   omInsert,
   omLookup,
@@ -110,26 +110,11 @@ import list.{
   reverse,
 }
 import map as IdMap
-import types.private_mangle.{
-  unitSurfaces,
-}
-import frontend.visibility.{
-  ModuleExports(..),
-  coreExports,
-  subjectOf,
-  withSubjectView,
-  writtenImportsOf,
-}
 import frontend.name_scope.{
-  ImportedSurface(..),
   NameBinding(..),
   NameScope,
-  PreludeNames,
   bareBinding,
-  importedSurfaces,
-  nameScopeWith,
   occurrenceBinding,
-  preludeNamesOf,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -668,15 +653,20 @@ markClauseWith mctx rw (ps, e) =
 -- `argDispatchIndices`, `argDispatchIndicesById`), so `f (xs ++ ys)` is
 -- `f xs ++ f ys` for each.  That is what makes the prelude half separable WITHOUT
 -- changing the order any of them produces, and the order is observable: `dedup`
--- keeps the first occurrence.
+-- keeps the first occurrence.  [answers] is what the program's module scopes
+-- answer (`DriveInputs.diScopeAnswers`); a drive that never filled it is refused.
 export
 markSetsOf : GraphCtx ->
   PreludeMarkFacts ->
   List Decl ->
   List (String, List Decl) ->
   List Decl ->
+  Option ScopeAnswers ->
   MarkSets
-markSetsOf gctx pmf coreDecls modules allDecls =
+markSetsOf gctx pmf coreDecls modules allDecls answers =
+  let scopes = match scopeAnswersIn answers
+    Ok found => found
+    Err gap => panic gap
   let units = ("core", coreDecls) :: modules
   let userDecls = flatMap snd modules
   gctx.argDispatchIdxByIdRef :=
@@ -686,7 +676,6 @@ markSetsOf gctx pmf coreDecls modules allDecls =
     dedup
       (rpNames ++ pmf.pmfMethodConstraints ++ methodConstraintNames userDecls)
   let graphShadowNames = buildStandaloneShadowsGraph allDecls userDecls
-  let scopes = unitScopesOf gctx.config.value.tcSibling units
   let ms = MarkSets {
     msMarkRpNames = dedup (markSharedNames ++ graphShadowNames),
     msMarkSharedNames = markSharedNames,
@@ -694,32 +683,30 @@ markSetsOf gctx pmf coreDecls modules allDecls =
     msArgNames = map fst (pmf.pmfArgDispatch ++ argDispatchIndices userDecls),
     msBareDictNames = dedup (moduleDictNames pmf.pmfConstrainedNames modules),
     msUnits = units,
-    msScopeClass = scopeClassFrom scopes,
-    msAliasKey = aliasKeyFrom scopes,
+    msScopeClass = scopes.saScopeClass,
+    msAliasKey = scopes.saAliasKey,
   }
   gctx.markSetsRef := Some ms
   ms
 
--- Each user module's scope, by module id, from the units' export surfaces
--- (`unitSurfaces`, one `coreExports` per drive) and the imports each module's
--- source wrote (`writtenImportsOf`).  A test sibling reads its subject through
--- the subject's full view (TEST-SIBLING-ACCESS-DESIGN.md §3.1), so its import of
--- a private name binds that name at rung 3.  The prelude is rung 5 with its
--- values and its methods, so a name only the prelude binds has the class of the
--- prelude declaration (docs/spec/SHADOW-SEMANTICS.md L2).  Core itself has no
--- scope here: it marks its own names without a scope class.
-unitScopesOf : List SiblingPair -> List (String, List Decl) -> OrdMap NameScope
-unitScopesOf siblings units =
-  let surfaces = unitSurfaces units
-  let byMid = omFromPairs surfaces omEmpty
-  let prelude = optionOrElse (_ => coreExports []) (lookupAssoc "core" surfaces)
-  let subjectUnit mid = do
-    subj <- subjectOf siblings mid
-    map (decls => (subj, decls)) (lookupAssoc subj units)
-  let viewsOf mid = withSubjectView prelude byMid (subjectUnit mid)
-  let outerNames = preludeNamesOf prelude
-  let scopeOf unit = scopeOfUnit (viewsOf (fst unit)) outerNames unit
-  omFromPairs (map scopeOf (filterList (not << isCoreUnit) units)) omEmpty
+-- What the program's module scopes answer, from the scope resolve built for each
+-- module (`frontend.resolve.resolvedScopes`).  Core has no scope here: it marks
+-- its own names without a scope class, whichever module resolve scoped as `core`.
+export
+scopeAnswersOf : OrdMap NameScope -> ScopeAnswers
+scopeAnswersOf scopes =
+  let userScopes = omDelete "core" scopes
+  ScopeAnswers {
+    saScopeClass = scopeClassFrom userScopes,
+    saAliasKey = aliasKeyFrom userScopes,
+  }
+
+-- The drive's scope answers, or the gap that left a drive without them.
+scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
+scopeAnswersIn (Some found) = Ok found
+scopeAnswersIn None =
+  Err
+    "markSetsOf: drive entered with no scope answers (no `withRejected` filled its inputs)"
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5.
 scopeClassFrom : OrdMap NameScope -> String -> String -> ScopeClass
@@ -756,28 +743,6 @@ methodIdentOf _ = None
 valueModuleOf : Ident -> Option String
 valueModuleOf (Ident NsMethod _ _) = None
 valueModuleOf i = Some (identModule i)
-
-isCoreUnit : (String, List Decl) -> Bool
-isCoreUnit (mid, _) = mid == "core"
-
-scopeOfUnit : OrdMap ModuleExports ->
-  PreludeNames ->
-  (String, List Decl) ->
-  (String, NameScope)
-scopeOfUnit byMid outer (mid, decls) = (mid, unitScope mid byMid outer decls)
-
-unitScope : String ->
-  OrdMap ModuleExports ->
-  PreludeNames ->
-  List Decl ->
-  NameScope
-unitScope mid byMid prelude decls =
-  let written = writtenImportsOf decls
-  nameScopeWith
-    mid
-    prelude
-    written
-    (flatMap (importedSurfaces (mid => omLookup mid byMid)) written)
 
 scopeClassOf : Option NameBinding -> ScopeClass
 scopeClassOf (Some (Bound _ (Ident NsMethod _ _))) = ScopeMethod
