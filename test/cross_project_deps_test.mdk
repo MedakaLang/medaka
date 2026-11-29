@@ -5354,3 +5354,57 @@ test "doors: lint and doc name a path dependency that does not exist, as check d
     rejectsOn [] pathNeedles entry "lint",
     rejectsOn [] pathNeedles entry "doc",
   ]
+
+-- The repository `json5` at [dir]/json5: it declares `twice = "vendor"`, commits
+-- `vendor/libtwice.a` (a placeholder: the link never reads it, the library is not
+-- searched), and its `dbl` doubles through the extern `ffiAddInts`; its commit.
+libJson5At : String -> <Exec, IO> Result String String
+libJson5At dir = do
+  _ <- spawnOut "mkdir" ["-p", "\{dir}/json5/vendor"]
+  commitFiles "\{dir}/json5" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"json5\"\n\n[foreign-libraries]\ntwice = \"vendor\"\n",
+    ),
+    (
+      "core.mdk",
+      "extern ffiAddInts : Int -> Int -> <FFI \"c\"> Int\n\nexport\ndbl : Int -> <FFI \"c\"> Int\ndbl x = ffiAddInts x x\n",
+    ),
+    ("vendor/libtwice.a", "placeholder: the link never reads it\n"),
+  ]
+
+-- f5: a git dependency whose library is not found in its cache entry. The fault
+-- names the entry's manifest, and its remedy names no directory in the cache.
+test "graph f5: a git dependency's library is not found in its cache entry, and the remedy names no directory in the cache" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (libJson5At dir) (at => needs (putFiles "\{dir}/app" [
+      (
+        "medaka.toml",
+        "[package]\nname = \"app\"\n"
+          ++ depsSection [gitLine "json5" "\{dir}/json5" at],
+      ),
+      (
+        "main.mdk",
+        "import json5.core.{dbl}\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (dbl 21)\n",
+      ),
+    ]) (_ => thenAll (fetchGrades
+      env
+      ["\{dir}/app"]
+      0
+      ["fetched 1 into \{cache}/pkg"]) (_ =>
+      exitsOne
+        env
+        "build \{dir}/app/main.mdk"
+        ["build", "\{dir}/app/main.mdk", "-o", "\{dir}/f5.bin"]
+        (out => expectAll [
+          expectTextContainsAll
+            [
+              "B-FFI-LIB-NOT-FOUND",
+              "foreign library `twice` not found",
+              "\{cache}/pkg/json5/\{at}/medaka.toml:5",
+            ]
+            out,
+          expectFalse (contains "\{cache}/pkg/json5/\{at}/vendor" out),
+        ])))))
