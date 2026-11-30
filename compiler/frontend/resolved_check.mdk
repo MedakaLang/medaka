@@ -3,9 +3,8 @@
 -- Resolve's stamp walk (`stampExpr`, compiler/frontend/resolve.mdk) turns an
 -- `EVar` that a local binder holds into `ERef n (Local b)`, and one that no local
 -- binder holds but a top-level binder or the module's scope does into
--- `ERef n (Global i)`.  This module reads a
--- stamped body back against the same scoping rules and reports where the tree
--- breaks them:
+-- `ERef n (Global i)`.  This module reads a stamped body back against the same
+-- scoping rules and reports where the tree breaks them:
 --
 --   * a `Local b` whose `b` is not the innermost binder of its spelling in scope;
 --   * a `Global` stamp on a name a local binder in scope holds;
@@ -111,8 +110,6 @@ bodiesGlobalFaults : (Ident -> Bool) ->
   List DeclBody ->
   List RefFault ->
   List RefFault
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
 bodiesGlobalFaults _ [] acc = acc
 bodiesGlobalFaults declared ((DeclBody _ body) :: rest) acc =
   bodiesGlobalFaults declared rest (globalFaults declared None body acc)
@@ -124,24 +121,14 @@ globalFaults : (Ident -> Bool) ->
   Expr ->
   List RefFault ->
   List RefFault
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-globalFaults declared loc (ERef n (Global i)) acc =
-  if declared i then acc else UndeclaredGlobal n i loc :: acc
-globalFaults declared _ (ELoc l e) acc = globalFaults declared (Some l) e acc
-globalFaults declared loc e acc =
-  globalFaultsAll declared loc (childExprs e) acc
-
-globalFaultsAll : (Ident -> Bool) ->
-  Option Loc ->
-  List Expr ->
-  List RefFault ->
-  List RefFault
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-globalFaultsAll _ _ [] acc = acc
-globalFaultsAll declared loc (x :: rest) acc =
-  globalFaultsAll declared loc rest (globalFaults declared loc x acc)
+globalFaults declared loc0 e0 acc0 = go loc0 e0 acc0
+  where
+    go loc (ERef n (Global i)) acc =
+      if declared i then acc else UndeclaredGlobal n i loc :: acc
+    go _ (ELoc l e) acc = go (Some l) e acc
+    go loc e acc = goAll loc (childExprs e) acc
+    goAll _ [] acc = acc
+    goAll loc (x :: rest) acc = goAll loc rest (go loc x acc)
 
 -- Every binder in scope, innermost first.  A body's scope holds a handful of
 -- binders, so a cons per binder and a scan per reference allocate less than a
@@ -251,50 +238,47 @@ walk sc loc (EDo _ stmts) acc = stmtsFaults sc loc stmts acc
 walk sc loc e acc = walkAll sc loc (childExprs e) acc
 
 walkAll : Scope -> Option Loc -> List Expr -> List RefFault -> List RefFault
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-walkAll _ _ [] acc = acc
-walkAll sc loc (x :: rest) acc = walkAll sc loc rest (walk sc loc x acc)
+walkAll sc loc xs0 acc0 = go xs0 acc0
+  where
+    go [] acc = acc
+    go (x :: rest) acc = go rest (walk sc loc x acc)
 
 letBindsFaults : Scope ->
   Option Loc ->
   List LetBind ->
   List RefFault ->
   List RefFault
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-letBindsFaults _ _ [] acc = acc
-letBindsFaults sc loc (lb :: rest) acc =
-  letBindsFaults sc loc rest (letBindFaults sc loc lb acc)
+letBindsFaults sc loc lbs0 acc0 = go lbs0 acc0
+  where
+    go [] acc = acc
+    go (lb :: rest) acc = go rest (letBindFaults sc loc lb acc)
 
 armsFaults : Scope -> Option Loc -> List Arm -> List RefFault -> List RefFault
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-armsFaults _ _ [] acc = acc
-armsFaults sc loc (arm :: rest) acc =
-  armsFaults sc loc rest (armFaults sc loc arm acc)
+armsFaults sc loc arms0 acc0 = go arms0 acc0
+  where
+    go [] acc = acc
+    go (arm :: rest) acc = go rest (armFaults sc loc arm acc)
 
 guardArmsFaults : Scope ->
   Option Loc ->
   List GuardArm ->
   List RefFault ->
   List RefFault
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-guardArmsFaults _ _ [] acc = acc
-guardArmsFaults sc loc (arm :: rest) acc =
-  guardArmsFaults sc loc rest (guardArmFaults sc loc arm acc)
+guardArmsFaults sc loc arms0 acc0 = go arms0 acc0
+  where
+    go [] acc = acc
+    go (arm :: rest) acc = go rest (guardArmFaults sc loc arm acc)
 
 clausesFaults : Scope ->
   Option Loc ->
   List FunClause ->
   List RefFault ->
   List RefFault
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-clausesFaults _ _ [] acc = acc
-clausesFaults sc loc ((FunClause ps body) :: rest) acc =
-  clausesFaults sc loc rest (paramsFaults ps sc loc body acc)
+clausesFaults sc loc clauses0 acc0 = go clauses0 acc0
+  where
+    go [] acc = acc
+    go ((FunClause ps body) :: rest) acc =
+      go rest (paramsFaults ps sc loc body acc)
 
 isPVar : Pat -> Bool
 isPVar (PVar _ _ _) = True

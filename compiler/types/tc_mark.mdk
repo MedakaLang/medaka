@@ -275,11 +275,11 @@ prePassImplMethodScoped : ModuleCtx -> ArgRw -> ImplMethod -> ImplMethod
 prePassImplMethodScoped mctx rw (ImplMethod n ps e) =
   ImplMethod n ps (rewriteArgScoped mctx rw (boundOfList (patVarsListTc ps)) e)
 
--- `bound` is an OrdMap-backed SET (name -> ()), not a `List String`
+-- `bound` is an OrdMap keyed by name; membership is `omHasKey`, not a `List String`
 -- scanned by `contains` — a deep local nesting (N sequential lets, a reference
 -- to an outer binding) made `contains n bound` an O(depth) scan per EVar,
 -- O(depth²) over the body (the scope-refs shape).  `boundInsert`/`boundOfList`
--- extend it; membership is `omHasKey`.  A name maps to "" for an ordinary binder
+-- extend it.  A name maps to "" for an ordinary binder
 -- and to the renamed binder for a candidate let binder (`letPatRename`).
 boundInsert : List String -> OrdMap String -> OrdMap String
 boundInsert [] b = b
@@ -370,7 +370,9 @@ boundOfList ns = boundInsert ns omEmpty
 -- binders) extend `bound`; every other node recurses into its children with the
 -- same `bound`.
 rewriteArgScoped : ModuleCtx -> ArgRw -> OrdMap String -> Expr -> Expr
--- Bound: hot compiler path: the where-go form allocates one closure per call unless the core pass lifts it; convert once a measurement shows it lifted.
+-- Bound: hot compiler path: the core pass lifts a where-go only when every call is a full
+-- application, and this function visits children through `map (rewriteArgScoped mctx rw bound)`,
+-- so the where-go form allocates a closure over `mctx` and `rw` on every entry.
 -- lint-disable-next-line rule-threaded-invariant
 rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (e@(EVar n | ERef n _))
   | omHasKey n bound = match omLookup n bound
@@ -586,26 +588,22 @@ rewriteArgStmts : ModuleCtx ->
   OrdMap String ->
   List DoStmt ->
   List DoStmt
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop unless the core pass lifts it; convert once a measurement shows it lifted.
--- lint-disable-next-line rule-threaded-invariant
-rewriteArgStmts _mctx _ _ [] = []
-rewriteArgStmts mctx rw bound ((DoExpr e) :: rest) =
-  DoExpr (rewriteArgScoped mctx rw bound e)
-    :: rewriteArgStmts mctx rw bound rest
-rewriteArgStmts mctx rw bound ((DoBind p e) :: rest) =
-  DoBind p (rewriteArgScoped mctx rw bound e)
-    :: rewriteArgStmts mctx rw (boundInsert (patVarsTc p) bound) rest
-rewriteArgStmts mctx rw bound ((DoLet m r p e site) :: rest) =
-  let (p2, after) = letPatRename mctx.mcGraph p e bound
-  let b1 = if r then after else bound
-  DoLet m r p2 (rewriteArgScoped mctx rw b1 e) site
-    :: rewriteArgStmts mctx rw after rest
-rewriteArgStmts mctx rw bound ((DoAssign x e) :: rest) =
-  DoAssign x (rewriteArgScoped mctx rw bound e)
-    :: rewriteArgStmts mctx rw bound rest
-rewriteArgStmts mctx rw bound ((DoFieldAssign x fs e) :: rest) =
-  DoFieldAssign x fs (rewriteArgScoped mctx rw bound e)
-    :: rewriteArgStmts mctx rw bound rest
+rewriteArgStmts mctx rw bound0 stmts0 = go bound0 stmts0
+  where
+    go _ [] = []
+    go bound ((DoExpr e) :: rest) =
+      DoExpr (rewriteArgScoped mctx rw bound e) :: go bound rest
+    go bound ((DoBind p e) :: rest) =
+      DoBind p (rewriteArgScoped mctx rw bound e)
+        :: go (boundInsert (patVarsTc p) bound) rest
+    go bound ((DoLet m r p e site) :: rest) =
+      let (p2, after) = letPatRename mctx.mcGraph p e bound
+      let b1 = if r then after else bound
+      DoLet m r p2 (rewriteArgScoped mctx rw b1 e) site :: go after rest
+    go bound ((DoAssign x e) :: rest) =
+      DoAssign x (rewriteArgScoped mctx rw bound e) :: go bound rest
+    go bound ((DoFieldAssign x fs e) :: rest) =
+      DoFieldAssign x fs (rewriteArgScoped mctx rw bound e) :: go bound rest
 
 -- The `=>`-constrained-function dict-name set `elaborateModules` hands to prePass and
 -- dictPass, which must see the same set: the prelude's constrained names, then the

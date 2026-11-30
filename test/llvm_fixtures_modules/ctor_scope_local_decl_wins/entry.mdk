@@ -13,19 +13,19 @@
 -- engine: `unloc (Tag 7)` is `7` (local `Loc`), and `unExt oth` is `0` (`Other`
 -- comes from the wildcard and still means `emod`'s; `unExt Other = 0`).  So `7`, `0`.
 --
--- ⚠️ THE FAILURE THIS PINS, measured on the first cut of A-2.6 (PR #1282 as first
--- pushed, binary built from f6c2d391): the overlay was registered AFTER this
--- module's `prog0`, so emod's `Tag` won the bare-name tie-break over the local one
--- and the file was REJECTED — `Type mismatch: Ext vs Loc`, exit 1, three
--- diagnostics.  On pristine `main` (26585d3c) the same file exits 0 and prints
--- `7`/`0`, so that was a REGRESSION, not a pre-existing gap.
+-- What this pins: the file is accepted and prints `7`, `0`.  The wildcard binds
+-- `emod`'s `Tag` at the import rung and this module's own `Tag` sits above it, so
+-- the own constructor answers the bare spelling in every engine, whatever order
+-- the import and the declaration are read in.  Were `emod`'s `Tag` to answer it,
+-- `Tag 7` would be an `Ext`, and the file would fail as
+-- `Type mismatch: Ext vs Loc`.
 --
--- ⚠️ It is NOT a narrow spelling.  Any selective import that names a constructor
--- drags that decl's other constructors in, and the same shape reaches the stdlib:
--- `import json.{Json, JNull}` + a local `data Tok = JString String` was rejected
--- `Type mismatch: Json vs Tok`.  That leg is pinned separately, WITH the prelude,
--- as `test/engine_fixtures/ctor_scope_local_ctor_beats_stdlib_import.mdk` — this
--- corpus is prelude-free and cannot import `json`.
+-- The shape is not confined to this corpus: a local constructor beats the
+-- sibling constructors of any imported type, the stdlib's among them.
+-- That leg is pinned, WITH the prelude, as
+-- `test/engine_fixtures/ctor_scope_local_ctor_beats_stdlib_import.mdk`.
+-- This corpus is prelude-free and cannot import `json`, so it cannot pin
+-- that leg itself.
 import emod.*
 
 data Loc = Tag Int

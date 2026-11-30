@@ -136,8 +136,9 @@ public export data NameCollision = NameCollision {
 }
 
 -- `scBound` holds rungs 2 to 4; `scPrelude` holds the prelude bindings prepared
--- for this scope and `scPreludeCtors` the prelude's constructors. `scImporters` holds, for a name an import answers, the importing
--- module of each declaration that rung binds it to, in import order.
+-- for this scope and `scPreludeCtors` the prelude's constructors.  `scImporters`
+-- holds, for a name an import answers, the importing module of each declaration
+-- that rung binds it to, in import order.
 -- `scAliases` holds, for each module alias, the surface of every import under
 -- it, in import order; a dotted spelling is answered from it when asked, so a
 -- scope whose consumer asks for none pays only for the table.  `scSpaces` holds,
@@ -572,10 +573,13 @@ importClashes bound binds =
     binds
 
 ownClash : ImportBind -> NameCollision
-ownClash b = NameCollision {
-  ncName = b.ibName,
+ownClash b = ownClashAt b.ibName b.ibLoc
+
+ownClashAt : String -> Loc -> NameCollision
+ownClashAt name loc = NameCollision {
+  ncName = name,
   ncRungs = (RungOwn, RungExplicit),
-  ncLoc = Some b.ibLoc,
+  ncLoc = Some loc,
 }
 
 -- ── constructors, types, interfaces and effect labels ──────────────────────
@@ -809,13 +813,7 @@ spaceClashes prog surfaces = match flatMap namedSpellings surfaces
       any
         ((ns, own) => elem ns namedIn && omHasKey n own && exportsIn ns exp n)
         owns
-    map
-      ((n, l, _, _) => NameCollision {
-        ncName = n,
-        ncRungs = (RungOwn, RungExplicit),
-        ncLoc = Some l,
-      })
-      (filter clashes named)
+    map ((n, l, _, _) => ownClashAt n l) (filter clashes named)
 
 -- Each spelling one import names, once, with the span of the member that
 -- first names it, the namespaces the import names it in and the surface it is
@@ -916,26 +914,28 @@ qualifiedBrought scope q = match splitOnChar '.' q
 -- accepted program this rung never meets an own or imported constructor.
 preludeCtorBindings : ModuleExports -> OrdMap NameBinding
 preludeCtorBindings prelude =
-  fold
-    (m (n, definer) =>
-      if omHasKey n m then
-        m
-      else match mkIdent NsCtor (OriginModule definer) n
-        Some i => omInsert n (Bound RungPrelude i) m
-        None => m)
-    omEmpty
+  firstOriginBindings
+    (n definer => mkIdent NsCtor (OriginModule definer) n)
     prelude.expCtorOrigins
 
 -- The first origin of a prelude name answers; import ambiguity is handled by
 -- the separate explicit and wildcard rungs.
 preludeBindings : ModuleExports -> OrdMap NameBinding
 preludeBindings prelude =
+  firstOriginBindings (_ d => classify d) prelude.expValueOrigins
+
+-- Each name at the prelude rung, by the first origin of it that [mint] names an
+-- identity for.
+firstOriginBindings : (String -> a -> Option Ident) ->
+  List (String, a) ->
+  OrdMap NameBinding
+firstOriginBindings mint origins =
   fold
-    (m (n, d) =>
+    (m (n, origin) =>
       if omHasKey n m then
         m
-      else match classify d
+      else match mint n origin
         Some i => omInsert n (Bound RungPrelude i) m
         None => m)
     omEmpty
-    prelude.expValueOrigins
+    origins

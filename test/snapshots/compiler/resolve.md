@@ -4927,8 +4927,8 @@ data StampEnv =
   StampEnv (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
 
 stampLookup : String -> StampEnv -> Option NameRef
--- Not an `orElse` staircase: this runs once per `EVar` of every module, and the lazy
--- forms allocate a closure per probe where the nested match allocates none.
+-- `orElse` is strict in its second argument, so the `top` and scope probes would run on
+-- every `EVar` even when a local answers it; the scope probe walks the whole ladder.
 -- lint-disable-next-line rule-orelse-staircase
 stampLookup n (StampEnv reference top locals) = match omLookup n locals
   Some r => Some r
