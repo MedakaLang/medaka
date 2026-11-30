@@ -124,11 +124,15 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
 
 - `[target]` is the one section whose reader states what it must hold. A `[target]`
   section that states keys but no `profile`, a `profile` that is not a string, or
-  a profile the compiler does not know is an error on every verb that typechecks
-  (`manifestProfileOf`, `compiler/driver/profile_select.mdk:31`, over the reader's
-  lines). A line of the manifest that the reader refuses is the package graph's fault
-  at that line, and the target reader reads no profile from it and adds no message
-  of its own.
+  a profile the compiler does not know is a manifest fault, in the package graph's
+  words and located as its faults are: `<manifest>:<line>: <reason>`, at the `profile`
+  line (the `[target]` header when there is no `profile` line), code `R-PACKAGE-MANIFEST`
+  (see "Codes"), on every verb that reads a profile (`manifestProfileOf`,
+  `compiler/driver/profile_select.mdk:45`, over the reader's lines). A `--target`
+  value the table does not know is a usage error instead, and prints
+  ``error: unknown target `<name>` (known: …)`` without a location. A line of the
+  manifest that the reader refuses is the package graph's fault at that line, and the
+  target reader reads no profile from it and adds no message of its own.
 
   <!-- fixture: forms/target-no-profile -->
   ```
@@ -1506,6 +1510,38 @@ code `W-PACKAGE-OVERRIDE`. All three are in `compiler/support/diag_codes.mdk`. T
 language server publishes a manifest fault on the manifest and also, at the start
 of its first line, on the document whose load it failed.
 
+A `[target]` that cannot be read (no `profile`, a `profile` that is not a string or
+holds a control character, a profile name the table does not know, a manifest that
+cannot be read) is a manifest fault too: `R-PACKAGE-MANIFEST`, located at its line in
+the message, on `check`, `check --json` (one document, `"range":null`), `run`, `build`,
+`doc`, `medaka test` and the MCP tools that report package faults. For a manifest that
+cannot be read at all the message is `<manifest>: cannot read the manifest: <why>`,
+with no line. A `[target]` fault is not an `R-MODULE-LOAD` and has no code of its own.
+
+What the language server shows, whether or not the open file imports anything:
+
+- Every open file is judged with its project's package graph, so a manifest fault is
+  published for a file that imports nothing as it is for one that does.
+- A fault of the graph (and a `[target]` fault) is shown on the manifest and, at the
+  start of the open document's first line, on the document. Each project's latest
+  judgement replaces the manifest's faults, so a fault fixed on disk is cleared
+  (published as `[]`) on the manifest when any open file of the project is analysed
+  again; a document's own copy is cleared when that document is analysed again.
+- A document shows its own analysis. A file that is not open shows the union of the
+  analyses that produced a diagnostic on it.
+- A file the client has open is named by the URI the client opened it under (decoded,
+  so `%20` is a space); every other file is named by its real path, links resolved, so
+  no published URI holds a `..` and a dependency reached through a directory link is
+  named at the link's target.
+- The editor places a graph fault at the start of the manifest's first line, and a
+  `[target]` fault at its line (0-based line 4 for a fault on line 5); the message of
+  either carries the manifest line.
+
+Not covered: re-analysing the other open documents of a project when one analysis sees
+the manifest change (a document keeps the copy it was last analysed with), and
+retracting a document's diagnostics when it is closed (`CONTRACT` Out rows of the
+`packages-every-server` sprint).
+
 ### Not enforced
 
 - **The key need not equal the dependency's own `[package] name`** (design P3,
@@ -1680,7 +1716,7 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/loader.mdk:1766` `manifestAllowsInternal`, `:1779` `scanAllowInternal` | `allow-internal` |
 | `compiler/driver/loader.mdk:1803` `manifestSiteRoot`, `:1809` `scanSiteRoot` | `site-root` |
 | `compiler/driver/loader.mdk:1824` `manifestLintInternal`, `:1827` `scanLintInternal` | `[lint] internal` |
-| `compiler/driver/profile_select.mdk:31` `manifestProfileOf`, `compiler/support/manifest.mdk:376` `targetProfile` | `[target] profile` |
+| `compiler/driver/profile_select.mdk:45` `manifestProfileOf`, `compiler/support/manifest.mdk:376` `targetProfile`, `:407` `targetLine` | `[target] profile`, and its line; the fault it returns is the package graph's `TargetUnread` (`compiler/driver/package_graph.mdk:997`) |
 | `compiler/tools/test_cmd.mdk:679` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
 
 The sentence for a value that holds a control character is one function for every reader
