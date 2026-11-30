@@ -1,0 +1,15 @@
+import frontend.parser.{parseLocated}
+import frontend.desugar.{desugarIn}
+import frontend.resolve.{openWalk, resolveGraph, resolvedErrors}
+import support.timer.{allocSnap}
+
+main = match args ()
+  [path] => match readFile path
+    Err msg => panic msg
+    Ok source =>
+      let decls = desugarIn "subject" (parseLocated source)
+      let before = allocSnap ()
+      let count = length (resolvedErrors (resolveGraph (openWalk [] []) [("subject", decls)]))
+      let after = allocSnap ()
+      println (intToString count ++ " " ++ floatToString (after - before))
+  _ => panic "expected a path"
