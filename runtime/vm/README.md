@@ -25,7 +25,8 @@ from the generated `opcodes.h`, whose authority is `compiler/backend/bc_isa.mdk`
 The instruction-start table retains the encoded operand count and the number of
 stack inputs in one byte per code byte. Large argument lists use the count in
 the instruction itself. The dispatcher checks the live stack height before it
-executes the instruction. A bytecode frame saves its next byte offset when it
+executes the instruction. Each handler reads its operands directly from the
+validated bytecode. A bytecode frame saves its next byte offset when it
 suspends to run a callee or continuation.
 Validation is structural; it does not replace the language typechecker.
 
