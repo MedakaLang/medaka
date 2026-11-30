@@ -1,5 +1,6 @@
 import tools.lsp_publish.{
-  Owner(..), Ledger, emptyLedger, withOwned, publications, fileUri, uriPath
+  Owner(..), Ledger, emptyLedger, withOwned, withoutOwner, publications,
+  fileUri, uriPath
 }
 import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
 import support.diag_codes.{DiagCode(..)}
@@ -22,13 +23,28 @@ stated : List (Owner, List (String, List Diag)) -> Ledger -> Ledger
 stated judgements ledger =
   fold (acc (owner, files) => withOwned owner files acc) ledger judgements
 
+-- What going from [before] through [judgements] publishes, and the ledger after.
+judging : Ledger ->
+  List (Owner, List (String, List Diag)) ->
+  List (String, String) ->
+  (List (String, List String), Ledger)
+judging before judgements opens =
+  let (out, after) = publications before (stated judgements before) opens
+  (shown out, after)
+
 -- What going from [before] through [judgements] publishes.
 step : Ledger ->
   List (Owner, List (String, List Diag)) ->
   List (String, String) ->
   List (String, List String)
-step before judgements opens =
-  shown (publications before (stated judgements before) opens)
+step before judgements opens = fst (judging before judgements opens)
+
+-- [before] once [judgements] are published.
+published : Ledger ->
+  List (Owner, List (String, List Diag)) ->
+  List (String, String) ->
+  Ledger
+published before judgements opens = snd (judging before judgements opens)
 
 mainPath : String
 mainPath = "/w/app/main.mdk"
@@ -45,15 +61,16 @@ manifestUri = "file:///w/app/medaka.toml"
 opensMain : List (String, String)
 opensMain = [(mainPath, mainUri)]
 
--- d2 opened: the graph's fault on the manifest and its copy on main.mdk.
+-- main.mdk open: the graph's fault on the manifest and its copy on main.mdk.
 faulty : Ledger
 faulty =
-  stated
+  published
+    emptyLedger
     [
       (OwnerProject "/w/app", [(manifest, [graphFault "dependency missing"])]),
       (OwnerDoc mainUri, [(mainPath, [graphFault "dependency missing"])]),
     ]
-    emptyLedger
+    opensMain
 
 test "a file that is not open is named by its real path, encoded" =
   expectEqual
@@ -81,9 +98,10 @@ test "another open document keeps its own copy of a cleared fault" =
   let bUri = "file:///w/app/b.mdk"
   let opens = [(mainPath, mainUri), (bPath, bUri)]
   let both =
-    stated
-      [(OwnerDoc bUri, [(bPath, [graphFault "dependency missing"])])]
+    published
       faulty
+      [(OwnerDoc bUri, [(bPath, [graphFault "dependency missing"])])]
+      opens
   expectEqual
     [(mainUri, []), (manifestUri, [])]
     (step
@@ -91,74 +109,138 @@ test "another open document keeps its own copy of a cleared fault" =
       [(OwnerProject "/w/app", []), (OwnerDoc mainUri, [(mainPath, [])])]
       opens)
 
-test "a manifest two projects fault stays shown until both clear it" =
+test "a manifest two projects judge shows the latest judgement, and either clears it" =
   let dep = "/w/dep/medaka.toml"
-  let both =
-    stated
-      [
-        (OwnerProject "/w/p1", [(dep, [graphFault "bad line"])]),
-        (OwnerProject "/w/p2", [(dep, [graphFault "bad line"])]),
-      ]
-      emptyLedger
-  let one = stated [(OwnerProject "/w/p1", [])] both
+  let depUri = "file:///w/dep/medaka.toml"
+  let judgements = [
+    (OwnerProject "/w/p1", [(dep, [graphFault "p1's copy"])]),
+    (OwnerProject "/w/p2", [(dep, [graphFault "p2's copy"])]),
+  ]
+  let both = published emptyLedger judgements []
   expectEach [
     (
-      "one project clears",
-      expectEqual [] (step both [(OwnerProject "/w/p1", [])] []),
+      "the latest copy",
+      expectEqual [(depUri, ["p2's copy"])] (step emptyLedger judgements []),
     ),
     (
-      "both clear",
-      expectEqual
-        [("file:///w/dep/medaka.toml", [])]
-        (step one [(OwnerProject "/w/p2", [])] []),
+      "the earlier project clears",
+      expectEqual [(depUri, [])] (step both [(OwnerProject "/w/p1", [])] []),
+    ),
+    (
+      "the later project clears",
+      expectEqual [(depUri, [])] (step both [(OwnerProject "/w/p2", [])] []),
     ),
   ]
 
-test "a file that is not open shows another owner's copy once, an owner's own list as stated" =
+test "a fresher judgement of a file that is not open replaces an older one" =
+  let aUri = "file:///w/app/a.mdk"
+  let bUri = "file:///w/app/b.mdk"
+  let util = "/w/app/util.mdk"
+  let opens = [("/w/app/a.mdk", aUri), ("/w/app/b.mdk", bUri)]
+  let faultedTwice =
+    published
+      emptyLedger
+      [
+        (OwnerDoc aUri, [(util, [loadFault "type mismatch"])]),
+        (OwnerDoc bUri, [(util, [loadFault "type mismatch"])]),
+      ]
+      opens
+  expectEqual
+    [("file:///w/app/util.mdk", [])]
+    (step faultedTwice [(OwnerDoc aUri, [(util, [])])] opens)
+
+test "a file that is not open shows its latest statement of each question as stated" =
   let dep = "/w/dep/medaka.toml"
   expectEqual
-    [("file:///w/dep/medaka.toml", ["bad line", "bad line", "other"])]
+    [("file:///w/dep/medaka.toml", ["bad line", "bad line", "unknown target"])]
     (step
       emptyLedger
       [
+        (OwnerProject "/w/p2", [(dep, [graphFault "other"])]),
+        (OwnerTarget "/w/dep", [(dep, [loadFault "unknown target"])]),
         (
           OwnerProject "/w/p1",
           [(dep, [graphFault "bad line", graphFault "bad line"])],
-        ),
-        (
-          OwnerProject "/w/p2",
-          [(dep, [graphFault "bad line", graphFault "other"])],
         ),
       ]
       [])
 
 test "a file an owner leaves is cleared" =
   let loaded =
-    stated
+    published
+      emptyLedger
       [
         (
           OwnerDoc mainUri,
           [(mainPath, []), ("/w/dep/m.mdk", [loadFault "no module"])],
         ),
       ]
-      emptyLedger
+      opensMain
   expectEqual
     [(mainUri, []), ("file:///w/dep/m.mdk", [])]
     (step loaded [(OwnerDoc mainUri, [(mainPath, [])])] opensMain)
+
+test "a closed document no longer states anything" =
+  let utilPath = "/w/app/util.mdk"
+  let utilUri = "file:///w/app/util.mdk"
+  let broken =
+    published
+      emptyLedger
+      [(OwnerDoc utilUri, [(utilPath, [loadFault "expected an expression"])])]
+      [(utilPath, utilUri)]
+  let closed = withoutOwner (OwnerDoc utilUri) broken
+  expectEach [
+    (
+      "another owner's clean reading is shown",
+      expectEqual
+        [(mainUri, []), (utilUri, [])]
+        (step
+          closed
+          [(OwnerDoc mainUri, [(mainPath, []), (utilPath, [])])]
+          opensMain),
+    ),
+    ("closing publishes nothing", expectEqual [] (step closed [] opensMain)),
+  ]
+
+test "a file opened or closed under another spelling clears the URI it leaves" =
+  let utilPath = "/w/real/util.mdk"
+  let realUri = "file:///w/real/util.mdk"
+  let linkUri = "file:///w/lnk/util.mdk"
+  let fromMain = ds => [(OwnerDoc mainUri, [(mainPath, []), (utilPath, ds)])]
+  let fromLink = [(OwnerDoc linkUri, [(utilPath, [loadFault "x"])])]
+  let faulted = published emptyLedger (fromMain [loadFault "x"]) opensMain
+  let opens = [(mainPath, mainUri), (utilPath, linkUri)]
+  let closed =
+    withoutOwner (OwnerDoc linkUri) (published faulted fromLink opens)
+  expectEach [
+    (
+      "opened under another spelling",
+      expectEqual
+        [(linkUri, ["x"]), (realUri, [])]
+        (step faulted fromLink opens),
+    ),
+    (
+      "closed again",
+      expectEqual
+        [(mainUri, []), (realUri, ["x"]), (linkUri, [])]
+        (step closed (fromMain [loadFault "x"]) opensMain),
+    ),
+  ]
 
 test "an open document shows its own analysis only, under its own URI" =
   let depPath = "/w/dep/m.mdk"
   let depUri = "file:///w/dep/m.mdk"
   let opens = [(depPath, depUri), (mainPath, mainUri)]
   let depOpen =
-    stated
+    published
+      emptyLedger
       [
         (
           OwnerDoc depUri,
           [(depPath, [loadFault "unknown module: nosuch.thing"])],
         ),
       ]
-      emptyLedger
+      opens
   expectEqual
     [(depUri, ["unknown module: nosuch.thing"]), (mainUri, ["copy from main"])]
     (step
@@ -197,15 +279,16 @@ test "one file open under two URIs shows each URI's own analysis" =
 
 test "the `[target]` judgement and the graph judgement own a manifest apart" =
   let both =
-    stated
+    published
+      emptyLedger
       [
         (OwnerTarget "/w/app", [(manifest, [loadFault "unknown target"])]),
         (OwnerProject "/w/app", [(manifest, [graphFault "refused line"])]),
       ]
-      emptyLedger
+      []
   expectEach [
     (
-      "the union, graph first",
+      "both, graph first",
       expectEqual
         [(manifestUri, ["refused line", "unknown target"])]
         (step

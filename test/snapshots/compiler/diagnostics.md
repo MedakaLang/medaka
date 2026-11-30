@@ -1,5 +1,5 @@
 # META
-source_lines=3626
+source_lines=3627
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -1761,6 +1761,7 @@ overrideDiag n =
 
 -- [buckets] with the notes of the replaced requirements added, each to the
 -- bucket of its manifest.
+export
 withOverrideNotes : List OverrideNote ->
   List (String, List Diag) ->
   List (String, List Diag)
@@ -3900,7 +3901,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "failedAnalysis" ((PVar "diags")) (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EVar "None")) (fa "paResolved" (EVar "None")) (fa "paDiags" (EVar "diags")))))
 (DTypeSig false "overrideDiag" (TyFun (TyCon "OverrideNote") (TyCon "Diag")))
 (DFunDef false "overrideDiag" ((PVar "n")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "WPackageOverride")) (EFieldAccess (EVar "n") "onText")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EFieldAccess (EVar "n") "onFile")) (EFieldAccess (EVar "n") "onLine")) (ELit (LInt 0))) (EFieldAccess (EVar "n") "onLine")) (ELit (LInt 0))))))
-(DTypeSig false "withOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
+(DTypeSig true "withOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "withOverrideNotes" ((PVar "notes") (PVar "buckets")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "pushDiags") (EFieldAccess (EVar "n") "onFile")) (EListLit (EApp (EVar "overrideDiag") (EVar "n")))) (EVar "acc")))) (EVar "buckets")) (EVar "notes")))
 (DTypeSig true "cjWithOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyFun (TyCon "CheckJson") (TyCon "CheckJson"))))
 (DFunDef false "cjWithOverrideNotes" ((PVar "notes") (PCon "CjParts" (PVar "key") (PVar "triples"))) (EApp (EApp (EVar "CjParts") (EVar "key")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EVar "addNoteTriple") (EVar "n")) (EVar "acc")))) (EVar "triples")) (EVar "notes"))))
@@ -4510,7 +4511,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "failedAnalysis" ((PVar "diags")) (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EVar "None")) (fa "paResolved" (EVar "None")) (fa "paDiags" (EVar "diags")))))
 (DTypeSig false "overrideDiag" (TyFun (TyCon "OverrideNote") (TyCon "Diag")))
 (DFunDef false "overrideDiag" ((PVar "n")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "WPackageOverride")) (EFieldAccess (EVar "n") "onText")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EFieldAccess (EVar "n") "onFile")) (EFieldAccess (EVar "n") "onLine")) (ELit (LInt 0))) (EFieldAccess (EVar "n") "onLine")) (ELit (LInt 0))))))
-(DTypeSig false "withOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
+(DTypeSig true "withOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "withOverrideNotes" ((PVar "notes") (PVar "buckets")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "pushDiags") (EFieldAccess (EVar "n") "onFile")) (EListLit (EApp (EVar "overrideDiag") (EVar "n")))) (EVar "acc")))) (EVar "buckets")) (EVar "notes")))
 (DTypeSig true "cjWithOverrideNotes" (TyFun (TyApp (TyCon "List") (TyCon "OverrideNote")) (TyFun (TyCon "CheckJson") (TyCon "CheckJson"))))
 (DFunDef false "cjWithOverrideNotes" ((PVar "notes") (PCon "CjParts" (PVar "key") (PVar "triples"))) (EApp (EApp (EVar "CjParts") (EVar "key")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EVar "addNoteTriple") (EVar "n")) (EVar "acc")))) (EVar "triples")) (EVar "notes"))))
