@@ -42,35 +42,36 @@ static mdk_vm_word pop(mdk_vm_stack *stack) {
   return word;
 }
 
-static mdk_vm_word arithmetic(unsigned opcode, long long a, long long b,
-                               const struct mdk_source_location *source) {
-  long long result = 0;
-  int overflow = 0, operation = 0;
+static mdk_vm_word compare(unsigned opcode, long long a, long long b) {
   switch (opcode) {
-    case MDK_BC_ADD: case MDK_BC_ADD_CHECKED:
-      overflow = __builtin_add_overflow(a, b, &result); operation = 0; break;
-    case MDK_BC_SUB: case MDK_BC_SUB_CHECKED:
-      overflow = __builtin_sub_overflow(a, b, &result); operation = 1; break;
-    case MDK_BC_MUL: case MDK_BC_MUL_CHECKED:
-      overflow = __builtin_mul_overflow(a, b, &result); operation = 2; break;
-    case MDK_BC_DIV: case MDK_BC_DIV_CHECKED:
-      if (!b) mdk_div_zero_source(source);
-      if (a == INT_LOW && b == -1) mdk_int_overflow_source(3, a, b, source);
-      result = a / b; operation = 3; break;
-    case MDK_BC_REM: case MDK_BC_REM_CHECKED:
-      if (!b) mdk_mod_zero_source(source);
-      result = a % b; break;
     case MDK_BC_EQ: return a == b ? 3 : 1;
     case MDK_BC_NE: return a != b ? 3 : 1;
     case MDK_BC_LT: return a < b ? 3 : 1;
     case MDK_BC_LE: return a <= b ? 3 : 1;
     case MDK_BC_GT: return a > b ? 3 : 1;
-    case MDK_BC_GE: return a >= b ? 3 : 1;
-    default: break;
+    default: return a >= b ? 3 : 1;
   }
-  if (overflow || result < INT_LOW || result > INT_HIGH)
-    mdk_int_overflow_source(operation, a, b, source);
-  return tag(result);
+}
+
+static mdk_vm_word arithmetic(unsigned opcode, mdk_vm_word left, mdk_vm_word right,
+                              const struct mdk_source_location *source) {
+  switch (opcode) {
+    case MDK_BC_ADD: case MDK_BC_ADD_CHECKED: return mdk_tagged_add(left, right, source);
+    case MDK_BC_SUB: case MDK_BC_SUB_CHECKED: return mdk_tagged_sub(left, right, source);
+    case MDK_BC_MUL: case MDK_BC_MUL_CHECKED: return mdk_tagged_mul(left, right, source);
+    case MDK_BC_DIV: case MDK_BC_DIV_CHECKED: {
+      long long a = left >> 1, b = right >> 1;
+      if (!b) mdk_div_zero_source(source);
+      if (a == INT_LOW && b == -1) mdk_int_overflow_source(3, a, b, source);
+      return tag(a / b);
+    }
+    case MDK_BC_REM: case MDK_BC_REM_CHECKED: {
+      long long b = right >> 1;
+      if (!b) mdk_mod_zero_source(source);
+      return tag((left >> 1) % b);
+    }
+    default: return compare(opcode, left, right);
+  }
 }
 
 static void reverse_words(mdk_vm_word *words, size_t count) {
@@ -205,7 +206,12 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 next_frame:
   frame = stack.frames + stack.frame_count - 1;
   owner = frame->function;
-  at = owner >= MDK_VM_NATIVE_FRAME ? 0 : (uint32_t)frame->pc;
+  if (owner < MDK_VM_NATIVE_FRAME) {
+    function = program->functions + owner;
+    pc = (uint32_t)frame->pc;
+    goto next_instruction;
+  }
+  at = 0;
   if (!mdk_vm_budget_tick(&budget)) goto exhausted;
   if (owner == MDK_VM_NATIVE_FRAME) {
     size_t base = frame->base, end = frame->operands;
@@ -265,7 +271,7 @@ next_frame:
     opcode = MDK_BC_TAIL_DYNAMIC;
     goto dynamic_call;
   }
-  if (owner == MDK_VM_ARRAY_FRAME) {
+  { /* MDK_VM_ARRAY_FRAME */
     size_t base = frame->base, length;
     if (!mdk_vm_array(stack.words[base], &length) || frame->pc > length ||
         (stack.word_count != base + 2 && stack.word_count != base + 3)) {
@@ -290,14 +296,10 @@ next_frame:
     opcode = MDK_BC_CALL_DYNAMIC;
     goto dynamic_call;
   }
-  function = program->functions + owner;
-  pc = at;
-  goto decode;
 
 next_instruction:
   at = pc;
   if (!mdk_vm_budget_tick(&budget)) goto exhausted;
-decode:
   opcode = function->code[pc++];
   unsigned layout = function->layout[at] - 1u;
   unsigned count_operands = layout & 3u;
@@ -494,10 +496,10 @@ binary:
       if (!mdk_vm_string(left) || !mdk_vm_string(right)) {
         reason = "comparison operand is not String"; goto failed;
       }
-      value = arithmetic(opcode, mdk_string_compare_raw(left, right), 0, NULL);
+      value = compare(opcode, mdk_string_compare_raw(left, right), 0);
     } else {
       if (!(right & 1) || !(left & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
-      value = arithmetic(opcode, (left - 1) / 2, (right - 1) / 2, source);
+      value = arithmetic(opcode, left, right, source);
     }
   }
   goto replace_pair;

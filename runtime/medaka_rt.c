@@ -2764,33 +2764,18 @@ static long long mdk_box_w64_like(long long like, unsigned long long x) {
   return mdk_is_i64(like) ? mdk_box_i64((long long)x) : mdk_box_u64(x);
 }
 
-/* Int's arithmetic here traps as the inline path does (mdk_int_overflow): on
-   the tagged words, (2a+1) + 2b = 2(a+b)+1 overflows 64 bits exactly when a+b
-   overflows 63, and likewise for `-`; `*` multiplies a by 2b. */
 long long mdk_num_add(long long l, long long r) {
-  if (mdk_is_int(l)) {
-    long long s;
-    if (__builtin_add_overflow(l, r - 1, &s)) mdk_int_overflow(0, l >> 1, r >> 1);
-    return s;
-  }
+  if (mdk_is_int(l)) return mdk_tagged_add(l, r, NULL);
   if (mdk_is_w64(l)) return mdk_box_w64_like(l, mdk_u64_payload(l) + mdk_u64_payload(r));
   return mdk_box_float(((double *)l)[1] + ((double *)r)[1]);
 }
 long long mdk_num_sub(long long l, long long r) {
-  if (mdk_is_int(l)) {
-    long long s;
-    if (__builtin_sub_overflow(l, r - 1, &s)) mdk_int_overflow(1, l >> 1, r >> 1);
-    return s;
-  }
+  if (mdk_is_int(l)) return mdk_tagged_sub(l, r, NULL);
   if (mdk_is_w64(l)) return mdk_box_w64_like(l, mdk_u64_payload(l) - mdk_u64_payload(r));
   return mdk_box_float(((double *)l)[1] - ((double *)r)[1]);
 }
 long long mdk_num_mul(long long l, long long r) {
-  if (mdk_is_int(l)) {
-    long long p;
-    if (__builtin_mul_overflow(l >> 1, r - 1, &p)) mdk_int_overflow(2, l >> 1, r >> 1);
-    return p | 1;
-  }
+  if (mdk_is_int(l)) return mdk_tagged_mul(l, r, NULL);
   if (mdk_is_w64(l)) return mdk_box_w64_like(l, mdk_u64_payload(l) * mdk_u64_payload(r));
   return mdk_box_float(((double *)l)[1] * ((double *)r)[1]);
 }

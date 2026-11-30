@@ -29,6 +29,33 @@ _Noreturn void mdk_div_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_mod_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_int_overflow_source(long long, long long, long long,
                                       const struct mdk_source_location *);
+
+/* On tagged Ints, signed overflow of (2a + 1) +/- 2b or a * 2b is
+   exactly overflow of the 63-bit result. Trap operands are untagged. */
+static inline long long mdk_tagged_add(long long l, long long r,
+                                       const struct mdk_source_location *source) {
+  long long result;
+  if (__builtin_add_overflow(l, r - 1, &result))
+    mdk_int_overflow_source(0, l >> 1, r >> 1, source);
+  return result;
+}
+
+static inline long long mdk_tagged_sub(long long l, long long r,
+                                       const struct mdk_source_location *source) {
+  long long result;
+  if (__builtin_sub_overflow(l, r - 1, &result))
+    mdk_int_overflow_source(1, l >> 1, r >> 1, source);
+  return result;
+}
+
+static inline long long mdk_tagged_mul(long long l, long long r,
+                                       const struct mdk_source_location *source) {
+  long long result;
+  if (__builtin_mul_overflow(l >> 1, r - 1, &result))
+    mdk_int_overflow_source(2, l >> 1, r >> 1, source);
+  return result | 1;
+}
+
 _Noreturn void mdk_nonexhaustive_match_source(const struct mdk_source_location *);
 _Noreturn void mdk_let_refute_source(const struct mdk_source_location *);
 _Noreturn void mdk_variant_update_miss_source(long long, const struct mdk_source_location *);
