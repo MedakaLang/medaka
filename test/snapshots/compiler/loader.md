@@ -1,5 +1,5 @@
 # META
-source_lines=2604
+source_lines=2630
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -15,6 +15,7 @@ stages=DESUGAR,MARK
 --   * Cycles ARE detected (an in-progress stack) and reported as an Err.
 
 import support.stage_count.{stageBump}
+import support.content_digest.{sha256Hex}
 import support.path.{
   hostText, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf
 }
@@ -942,7 +943,12 @@ parsedModule parseFn path src =
 --     resolves to.  Keys are injective over a load, so each key has one row.
 -- A load that returns narrows both to that graph (`settleLoad`), so they are
 -- bounded by the graph and no graph size evicts a module mid-load.
-data LoadRecords = { sources : OrdMap String, homes : OrdMap (String, String) }
+data LoadedText = { source : String, digest : Ref (Option String) }
+
+data LoadRecords = {
+  sources : OrdMap LoadedText,
+  homes : OrdMap (String, String),
+}
 
 loadedSourcesRef : Ref LoadRecords
 loadedSourcesRef = Ref LoadRecords { sources = omEmpty, homes = omEmpty }
@@ -955,7 +961,12 @@ clearLoadedSourceRecords () =
 noteLoadedSource : String -> String -> Unit
 noteLoadedSource path src =
   let records = !loadedSourcesRef
-  loadedSourcesRef := { records | sources = omInsert path src records.sources }
+  match omLookup path records.sources
+    Some old if old.source == src => ()
+    _ =>
+      let row = LoadedText { source = src, digest = Ref None }
+      loadedSourcesRef :=
+        { records | sources = omInsert path row records.sources }
 
 noteLoadedHome : String -> String -> String -> Unit
 noteLoadedHome key path homeRoot =
@@ -966,7 +977,21 @@ noteLoadedHome key path homeRoot =
 -- The source the loader last parsed for `path` (None if it never did).
 export
 loadedSourceOf : String -> Option String
-loadedSourceOf path = omLookup path (!loadedSourcesRef).sources
+loadedSourceOf path =
+  map (row => row.source) (omLookup path (!loadedSourcesRef).sources)
+
+-- The saved syntax, interface and package readers verify the same input bytes.
+-- A caller holding an older load may still ask for its digest after an edit.
+export
+loadedSourceDigest : String -> String -> String
+loadedSourceDigest path src = match omLookup path (!loadedSourcesRef).sources
+  Some row if row.source == src => match !row.digest
+    Some digest => digest
+    None =>
+      let digest = sha256Hex src
+      row.digest := Some digest
+      digest
+  _ => sha256Hex src
 
 loadedHomeOf : String -> Option (String, String)
 loadedHomeOf key = omLookup key (!loadedSourcesRef).homes
@@ -985,12 +1010,13 @@ settleLoad acc =
     sources = omFromPairs kept omEmpty,
     homes = omFromPairs (loadedHomes acc) omEmpty,
   }
-  map snd kept
+  map ((_, row) => row.source) kept
 
-loadedPairs : List (String, String, List Decl) -> List (String, String)
+loadedPairs : List (String, String, List Decl) -> List (String, LoadedText)
 loadedPairs mods =
-  flatMap
-    ((_, path, _) => toList (map (src => (path, src)) (loadedSourceOf path)))
+  let sources = (!loadedSourcesRef).sources
+  filterMap
+    ((_, path, _) => map (row => (path, row)) (omLookup path sources))
     mods
 
 loadedHomes : List (String, String, List Decl) ->
@@ -2609,6 +2635,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
+(DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "baseOf" false) (mem "relativeBetween" false) (mem "stripMdk" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
@@ -2818,24 +2845,27 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "readModuleAt" ((PVar "parseFn") (PVar "read") (PVar "path")) (EMatch (EApp (EVar "read") (EVar "path")) (arm (PCon "Some" (PVar "src")) () (EApp (EApp (EApp (EVar "parsedModule") (EVar "parseFn")) (EVar "path")) (EVar "src"))) (arm (PCon "None") () (EMatch (EApp (EVar "readSourceE") (EVar "path")) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "Err") (EApp (EVar "LoadMsg") (EApp (EVar "sourceNotUtf8Message") (EVar "path"))))) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "LoadMsg") (EVar "e")))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EApp (EVar "parsedModule") (EVar "parseFn")) (EVar "path")) (EVar "src")))))))
 (DTypeSig false "parsedModule" (TyFun (TyCon "ModuleParser") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "parsedModule" ((PVar "parseFn") (PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "noteLoadedSource") (EVar "path")) (EVar "src"))) (DoExpr (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "LoadParseFailed") (EVar "path")) (EVar "src"))) (EApp (EApp (EVar "parseFn") (EVar "path")) (EVar "src"))))))
-(DData Private "LoadRecords" () ((variant "LoadRecords" (ConNamed (field "sources" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "homes" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
+(DData Private "LoadedText" () ((variant "LoadedText" (ConNamed (field "source" (TyCon "String")) (field "digest" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))))) ())
+(DData Private "LoadRecords" () ((variant "LoadRecords" (ConNamed (field "sources" (TyApp (TyCon "OrdMap") (TyCon "LoadedText"))) (field "homes" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DTypeSig false "loadedSourcesRef" (TyApp (TyCon "Ref") (TyCon "LoadRecords")))
 (DFunDef false "loadedSourcesRef" () (EApp (EVar "Ref") (ERecordCreate "LoadRecords" ((fa "sources" (EVar "omEmpty")) (fa "homes" (EVar "omEmpty"))))))
 (DTypeSig true "clearLoadedSourceRecords" (TyFun (TyCon "Unit") (TyCon "Unit")))
 (DFunDef false "clearLoadedSourceRecords" ((PLit LUnit)) (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordCreate "LoadRecords" ((fa "sources" (EVar "omEmpty")) (fa "homes" (EVar "omEmpty"))))))
 (DTypeSig false "noteLoadedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
-(DFunDef false "noteLoadedSource" ((PVar "path") (PVar "src")) (EBlock (DoLet false false (PVar "records") (EUnOp "!" (EVar "loadedSourcesRef"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordUpdate (EVar "records") ((fa "sources" (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EFieldAccess (EVar "records") "sources")))))))))
+(DFunDef false "noteLoadedSource" ((PVar "path") (PVar "src")) (EBlock (DoLet false false (PVar "records") (EUnOp "!" (EVar "loadedSourcesRef"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EVar "records") "sources")) (arm (PCon "Some" (PVar "old")) ((GBool (EBinOp "==" (EFieldAccess (EVar "old") "source") (EVar "src")))) (ELit LUnit)) (arm PWild () (EBlock (DoLet false false (PVar "row") (ERecordCreate "LoadedText" ((fa "source" (EVar "src")) (fa "digest" (EApp (EVar "Ref") (EVar "None")))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordUpdate (EVar "records") ((fa "sources" (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "row")) (EFieldAccess (EVar "records") "sources")))))))))))))
 (DTypeSig false "noteLoadedHome" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))
 (DFunDef false "noteLoadedHome" ((PVar "key") (PVar "path") (PVar "homeRoot")) (EBlock (DoLet false false (PVar "records") (EUnOp "!" (EVar "loadedSourcesRef"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordUpdate (EVar "records") ((fa "homes" (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "path") (EVar "homeRoot"))) (EFieldAccess (EVar "records") "homes")))))))))
 (DTypeSig true "loadedSourceOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "loadedSourceOf" ((PVar "path")) (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")))
+(DFunDef false "loadedSourceOf" ((PVar "path")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "source"))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources"))))
+(DTypeSig true "loadedSourceDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "loadedSourceDigest" ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")) (arm (PCon "Some" (PVar "row")) ((GBool (EBinOp "==" (EFieldAccess (EVar "row") "source") (EVar "src")))) (EMatch (EUnOp "!" (EFieldAccess (EVar "row") "digest")) (arm (PCon "Some" (PVar "digest")) () (EVar "digest")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "digest") (EApp (EVar "sha256Hex") (EVar "src"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "row") "digest")) (EApp (EVar "Some") (EVar "digest")))) (DoExpr (EVar "digest")))))) (arm PWild () (EApp (EVar "sha256Hex") (EVar "src")))))
 (DTypeSig false "loadedHomeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "loadedHomeOf" ((PVar "key")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "homes")))
 (DTypeAlias true "LoadedDecls" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DTypeSig false "settleLoad" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "settleLoad" ((PVar "acc")) (EBlock (DoLet false false (PVar "kept") (EApp (EVar "loadedPairs") (EVar "acc"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordCreate "LoadRecords" ((fa "sources" (EApp (EApp (EVar "omFromPairs") (EVar "kept")) (EVar "omEmpty"))) (fa "homes" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "loadedHomes") (EVar "acc"))) (EVar "omEmpty"))))))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EVar "kept")))))
-(DTypeSig false "loadedPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "loadedPairs" ((PVar "mods")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EVar "toList") (EApp (EApp (EVar "map") (ELam ((PVar "src")) (ETuple (EVar "path") (EVar "src")))) (EApp (EVar "loadedSourceOf") (EVar "path")))))) (EVar "mods")))
+(DFunDef false "settleLoad" ((PVar "acc")) (EBlock (DoLet false false (PVar "kept") (EApp (EVar "loadedPairs") (EVar "acc"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordCreate "LoadRecords" ((fa "sources" (EApp (EApp (EVar "omFromPairs") (EVar "kept")) (EVar "omEmpty"))) (fa "homes" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "loadedHomes") (EVar "acc"))) (EVar "omEmpty"))))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "row"))) (EFieldAccess (EVar "row") "source"))) (EVar "kept")))))
+(DTypeSig false "loadedPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "LoadedText")))))
+(DFunDef false "loadedPairs" ((PVar "mods")) (EBlock (DoLet false false (PVar "sources") (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EVar "path") (EVar "row")))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources"))))) (EVar "mods")))))
 (DTypeSig false "loadedHomes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "loadedHomes" ((PVar "mods")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "key") PWild PWild)) (EApp (EVar "toList") (EApp (EApp (EVar "map") (ELam ((PVar "home")) (ETuple (EVar "key") (EVar "home")))) (EApp (EVar "loadedHomeOf") (EVar "key")))))) (EVar "mods")))
 (DTypeSig false "splitDot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3108,6 +3138,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
+(DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "dirOf" false) (mem "baseOf" false) (mem "relativeBetween" false) (mem "stripMdk" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
@@ -3317,24 +3348,27 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DFunDef false "readModuleAt" ((PVar "parseFn") (PVar "read") (PVar "path")) (EMatch (EApp (EVar "read") (EVar "path")) (arm (PCon "Some" (PVar "src")) () (EApp (EApp (EApp (EVar "parsedModule") (EVar "parseFn")) (EVar "path")) (EVar "src"))) (arm (PCon "None") () (EMatch (EApp (EVar "readSourceE") (EVar "path")) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "Err") (EApp (EVar "LoadMsg") (EApp (EVar "sourceNotUtf8Message") (EVar "path"))))) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EVar "Err") (EApp (EVar "LoadMsg") (EVar "e")))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EApp (EVar "parsedModule") (EVar "parseFn")) (EVar "path")) (EVar "src")))))))
 (DTypeSig false "parsedModule" (TyFun (TyCon "ModuleParser") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "parsedModule" ((PVar "parseFn") (PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "noteLoadedSource") (EVar "path")) (EVar "src"))) (DoExpr (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "LoadParseFailed") (EVar "path")) (EVar "src"))) (EApp (EApp (EVar "parseFn") (EVar "path")) (EVar "src"))))))
-(DData Private "LoadRecords" () ((variant "LoadRecords" (ConNamed (field "sources" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "homes" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
+(DData Private "LoadedText" () ((variant "LoadedText" (ConNamed (field "source" (TyCon "String")) (field "digest" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))))) ())
+(DData Private "LoadRecords" () ((variant "LoadRecords" (ConNamed (field "sources" (TyApp (TyCon "OrdMap") (TyCon "LoadedText"))) (field "homes" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DTypeSig false "loadedSourcesRef" (TyApp (TyCon "Ref") (TyCon "LoadRecords")))
 (DFunDef false "loadedSourcesRef" () (EApp (EVar "Ref") (ERecordCreate "LoadRecords" ((fa "sources" (EVar "omEmpty")) (fa "homes" (EVar "omEmpty"))))))
 (DTypeSig true "clearLoadedSourceRecords" (TyFun (TyCon "Unit") (TyCon "Unit")))
 (DFunDef false "clearLoadedSourceRecords" ((PLit LUnit)) (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordCreate "LoadRecords" ((fa "sources" (EVar "omEmpty")) (fa "homes" (EVar "omEmpty"))))))
 (DTypeSig false "noteLoadedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
-(DFunDef false "noteLoadedSource" ((PVar "path") (PVar "src")) (EBlock (DoLet false false (PVar "records") (EUnOp "!" (EVar "loadedSourcesRef"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordUpdate (EVar "records") ((fa "sources" (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EFieldAccess (EVar "records") "sources")))))))))
+(DFunDef false "noteLoadedSource" ((PVar "path") (PVar "src")) (EBlock (DoLet false false (PVar "records") (EUnOp "!" (EVar "loadedSourcesRef"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EVar "records") "sources")) (arm (PCon "Some" (PVar "old")) ((GBool (EBinOp "==" (EFieldAccess (EVar "old") "source") (EVar "src")))) (ELit LUnit)) (arm PWild () (EBlock (DoLet false false (PVar "row") (ERecordCreate "LoadedText" ((fa "source" (EVar "src")) (fa "digest" (EApp (EVar "Ref") (EVar "None")))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordUpdate (EVar "records") ((fa "sources" (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "row")) (EFieldAccess (EVar "records") "sources")))))))))))))
 (DTypeSig false "noteLoadedHome" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))
 (DFunDef false "noteLoadedHome" ((PVar "key") (PVar "path") (PVar "homeRoot")) (EBlock (DoLet false false (PVar "records") (EUnOp "!" (EVar "loadedSourcesRef"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordUpdate (EVar "records") ((fa "homes" (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ETuple (EVar "path") (EVar "homeRoot"))) (EFieldAccess (EVar "records") "homes")))))))))
 (DTypeSig true "loadedSourceOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "loadedSourceOf" ((PVar "path")) (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")))
+(DFunDef false "loadedSourceOf" ((PVar "path")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "source"))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources"))))
+(DTypeSig true "loadedSourceDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "loadedSourceDigest" ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")) (arm (PCon "Some" (PVar "row")) ((GBool (EBinOp "==" (EFieldAccess (EVar "row") "source") (EVar "src")))) (EMatch (EUnOp "!" (EFieldAccess (EVar "row") "digest")) (arm (PCon "Some" (PVar "digest")) () (EVar "digest")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "digest") (EApp (EVar "sha256Hex") (EVar "src"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "row") "digest")) (EApp (EVar "Some") (EVar "digest")))) (DoExpr (EVar "digest")))))) (arm PWild () (EApp (EVar "sha256Hex") (EVar "src")))))
 (DTypeSig false "loadedHomeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "loadedHomeOf" ((PVar "key")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "homes")))
 (DTypeAlias true "LoadedDecls" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DTypeSig false "settleLoad" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "settleLoad" ((PVar "acc")) (EBlock (DoLet false false (PVar "kept") (EApp (EVar "loadedPairs") (EVar "acc"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordCreate "LoadRecords" ((fa "sources" (EApp (EApp (EVar "omFromPairs") (EVar "kept")) (EVar "omEmpty"))) (fa "homes" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "loadedHomes") (EVar "acc"))) (EVar "omEmpty"))))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "kept")))))
-(DTypeSig false "loadedPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "loadedPairs" ((PVar "mods")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EMethodRef "toList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "src")) (ETuple (EVar "path") (EVar "src")))) (EApp (EVar "loadedSourceOf") (EVar "path")))))) (EVar "mods")))
+(DFunDef false "settleLoad" ((PVar "acc")) (EBlock (DoLet false false (PVar "kept") (EApp (EVar "loadedPairs") (EVar "acc"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "loadedSourcesRef")) (ERecordCreate "LoadRecords" ((fa "sources" (EApp (EApp (EVar "omFromPairs") (EVar "kept")) (EVar "omEmpty"))) (fa "homes" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "loadedHomes") (EVar "acc"))) (EVar "omEmpty"))))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "row"))) (EFieldAccess (EVar "row") "source"))) (EVar "kept")))))
+(DTypeSig false "loadedPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "LoadedText")))))
+(DFunDef false "loadedPairs" ((PVar "mods")) (EBlock (DoLet false false (PVar "sources") (EFieldAccess (EUnOp "!" (EVar "loadedSourcesRef")) "sources")) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple PWild (PVar "path") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EVar "path") (EVar "row")))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources"))))) (EVar "mods")))))
 (DTypeSig false "loadedHomes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "loadedHomes" ((PVar "mods")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "key") PWild PWild)) (EApp (EMethodRef "toList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "home")) (ETuple (EVar "key") (EVar "home")))) (EApp (EVar "loadedHomeOf") (EVar "key")))))) (EVar "mods")))
 (DTypeSig false "splitDot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))

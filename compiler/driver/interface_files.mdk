@@ -10,15 +10,15 @@ import support.ordmap.{
 import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith, initList}
 import driver.loader.{
   LoadedDecls, ModuleParser, loadProgramFilesLocatedCachedSourcesE,
-  loadErrorMessage, loadedSourceOf, availableModuleIds
+  loadErrorMessage, loadedSourceOf, loadedSourceDigest, availableModuleIds
 }
 import io.{runCommandOk}
 import frontend.visibility.{useModuleIds}
 import types.effect_rows.{Atom}
 import types.module_interface.{
-  FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..), fileKeysOf,
-  moduleInterfaceIdentity, moduleSourceKey, seedModuleInterfaces,
-  forgetModuleInterfaces
+  FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..),
+  fileKeysFromDigests, moduleInterfaceIdentity, moduleSourceKey,
+  seedModuleInterfaces, forgetModuleInterfaces
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
@@ -530,7 +530,9 @@ savedSyntax notice root compiler path src = do
     None
   else do
     text <- fromResult (readFile (file ++ "d"))
-    match readModuleDecls (moduleDeclsGate mid (sha256Hex src) compiler) text
+    match (readModuleDecls
+      (moduleDeclsGate mid (loadedSourceDigest path src) compiler)
+      text)
       Ok (_, decls) => Some decls
       Err (StaleKey "sources") => None
       Err fault =>
@@ -626,7 +628,7 @@ loadedFrom sources (mid, path, decls) = match omLookup path sources
 export
 moduleFileKeys : PreludeInputs -> List LoadedModule -> List FileKey
 moduleFileKeys inputs mods =
-  fileKeysOf
+  fileKeysFromDigests
     sha256Hex
     moduleFormatVersion
     [
@@ -634,7 +636,9 @@ moduleFileKeys inputs mods =
       preludeSourceHash inputs.pnCoreSrc,
     ]
     inputs.pnCompiler
-    (map (m => (m.lmId, m.lmSource, m.lmImports)) mods)
+    (map
+      (m => (m.lmId, loadedSourceDigest m.lmPath m.lmSource, m.lmImports))
+      mods)
 
 -- How the file at [modulePath] stands against [key], the key the module has now.
 -- The header alone is read, so a fresh header over a torn body reads as fresh.
@@ -844,7 +848,8 @@ packageSourceDigests : PreludeInputs ->
   Option (List (String, String))
 packageSourceDigests inputs loaded = do
   rows <- traverse
-    ((mid, path) => map (src => (mid, sha256Hex src)) (loadedSourceOf path))
+    ((mid, path) =>
+      map (src => (mid, loadedSourceDigest path src)) (loadedSourceOf path))
     (filterMap
       ((_, path, _) =>
         map (mid => (mid, path)) (moduleIdUnder inputs.pnStdlibDir path))
