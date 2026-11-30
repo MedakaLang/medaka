@@ -38,12 +38,11 @@ int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
 
 int mdk_vm_stack_resize(mdk_vm_stack *stack, size_t words) {
   if (!mdk_vm_stack_reserve(stack, words)) return 0;
+  /* The scanned buffer starts cleared. Pop and shrink clear every vacated
+     slot so it releases its GC root and is already zero when reused. */
   if (words < stack->word_count)
     memset(stack->words + words, 0,
            (stack->word_count - words) * sizeof(*stack->words));
-  else if (words > stack->word_count)
-    memset(stack->words + stack->word_count, 0,
-           (words - stack->word_count) * sizeof(*stack->words));
   stack->word_count = words;
   if (words > stack->peak_words) stack->peak_words = words;
   return 1;
