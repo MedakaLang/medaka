@@ -313,13 +313,23 @@ countRow l = match split "\t" l
 -- How many rows of `new` rise against `old`: a count row whose count grew
 -- (absent reads as 0), or a non-count row absent from `old`. This is the rule of
 -- `test/arch_ratchet.sh` Check B, which holds the other copy; keep them equal.
+-- Of several count rows with one key the last decides, on either side, as the
+-- awk's array assignment does; non-count rows (an empty row included) are a set.
 risenRows : List String -> List String -> Int
 risenRows old new =
   let oldCounts = M.fromList (filterMap countRow old)
+  let newCounts = M.entries (M.fromList (filterMap countRow new))
   let oldItems = S.fromList (filter (l => isNone (countRow l)) old)
   let countRose = (k, n) => n > M.getOr 0 k oldCounts
   let itemRose = l => isNone (countRow l) && not (S.has l oldItems)
-  count countRose (filterMap countRow new) + count itemRose (nub new)
+  count countRose newCounts + count itemRose (nub new)
+
+-- The rows of a golden's text as Check B's `sed`/`awk` read them: split at each
+-- newline, with no row after a final newline (`lines` would yield a trailing
+-- empty row, and drops a `\r` the awk keeps).
+fileRows : String -> List String
+fileRows "" = []
+fileRows text = split "\n" (optionOr text (stripSuffix "\n" text))
 
 -- The prefix of every re-pin hint line.
 hint : String
@@ -360,7 +370,7 @@ withTrailerHint _ _ _ result = result
 -- The golden's rows on disk, none when it is absent.
 goldenOnDisk : String -> <IO> Option (List String)
 goldenOnDisk path = match readFile path
-  Ok text => Some (lines text)
+  Ok text => Some (fileRows text)
   Err _ => None
 
 pin : String -> List String -> <IO> Expectation
@@ -434,6 +444,57 @@ test "arch_boundaries: a re-pin hint names the trailer for each way a golden ris
       expectEqual
         ["\{hint}Arch-Pin-Raise: closure.m.golden: <reason>"]
         (trailerHints "closure.m.golden" ["a"] ["a", "b"]),
+    ),
+  ]
+
+test "arch_boundaries: risenRows counts what arch_ratchet.sh Check B prints as rise lines" = expectEach
+  [
+    (
+      "duplicate count keys in head: the last row decides (3 then 1)",
+      expectEqual 0 (risenRows ["a\t2"] ["a\t3", "a\t1"]),
+    ),
+    (
+      "duplicate count keys in head: the last row decides (1 then 3)",
+      expectEqual 1 (risenRows ["a\t2"] ["a\t1", "a\t3"]),
+    ),
+    (
+      "duplicate count keys in base: the last row decides (5 then 1)",
+      expectEqual 1 (risenRows ["a\t5", "a\t1"] ["a\t3"]),
+    ),
+    (
+      "duplicate count keys in base: the last row decides (1 then 5)",
+      expectEqual 0 (risenRows ["a\t1", "a\t5"] ["a\t3"]),
+    ),
+    (
+      "equal duplicate count rows in head are one rise",
+      expectEqual 1 (risenRows ["a\t1"] ["a\t2", "a\t2"]),
+    ),
+    (
+      "an empty row is a list item",
+      expectEqual 1 (risenRows ["a"] ["a", ""]),
+    ),
+    (
+      "an empty row in both is no rise",
+      expectEqual 0 (risenRows ["a", ""] ["a", ""]),
+    ),
+    (
+      "a repeated list item is one rise",
+      expectEqual 1 (risenRows ["a"] ["a", "b", "b"]),
+    ),
+  ]
+
+test "arch_boundaries: fileRows reads a golden's text as the awk's sed does" = expectEach
+  [
+    (
+      "a final newline ends the last row",
+      expectEqual ["a", "b"] (fileRows "a\nb\n"),
+    ),
+    ("no final newline", expectEqual ["a", "b"] (fileRows "a\nb")),
+    ("a blank last row is kept", expectEqual ["a", ""] (fileRows "a\n\n")),
+    ("empty text has no rows", expectEqual [] (fileRows "")),
+    (
+      "a carriage return stays in its row",
+      expectEqual ["a\t1\r"] (fileRows "a\t1\r\n"),
     ),
   ]
 
