@@ -475,11 +475,11 @@ void *mdk_alloc_atomic(long long n) {
  * is the C entry `(cw, argv)`, generated for that arity. The emitter
  * calls a closure INLINE (`code_ptr(cw, args...)`) only when it can prove the
  * supplied count equals the runtime arity and the native entry is nonzero;
- * otherwise it routes through __mdk_apply.
+ * otherwise it routes through the generic application loop.
  *
  * A PARTIAL APPLICATION (PAP) is `[ i64 -1 | i64 orig_cw | i64 n_supplied |
  * supplied_args... ]`: the -1 header sentinel (never equals a real supplied count
- * >= 1) forces every application of a PAP through __mdk_apply, which FLATTENS it —
+ * >= 1) sends each PAP to the application loop, which flattens it by
  * re-dispatching the original closure against (already-supplied ++ new) args.  So a
  * PAP is never called via the inline fast path and needs no per-arity trampoline. */
 
@@ -503,11 +503,39 @@ static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc,
   return (mdk_i64)cell;
 }
 
-/* apply the closure/PAP word `cw` to `argc` args (a pointer to `argc` i64 words).
- * The single entry point for any application the emitter could not resolve to an
- * exact-arity inline call. */
-mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
-                    const mdk_i64 * __attribute__((noescape)) argv) {
+/* Each compiler image registers its ordinary C vector adapters with their
+   corresponding tailcc entries. A vector from an older image or a C host
+   continues through its ordinary entry. The tables live in static storage. */
+struct mdk_vector_segment {
+  struct mdk_vector_segment *next;
+  const struct mdk_tail_vector *rows;
+  size_t count;
+};
+static _Atomic(struct mdk_vector_segment *) mdk_tail_vectors;
+
+void mdk_register_tail_vectors(const struct mdk_tail_vector *rows, mdk_i64 count) {
+  if (!count) return;
+  if (!rows || count < 0) abort();
+  struct mdk_vector_segment *s = malloc(sizeof(*s));
+  if (!s) abort();
+  s->rows = rows;
+  s->count = (size_t)count;
+  s->next = atomic_load_explicit(&mdk_tail_vectors, memory_order_relaxed);
+  while (!atomic_compare_exchange_weak_explicit(&mdk_tail_vectors, &s->next, s,
+                  memory_order_release, memory_order_relaxed)) {}
+}
+
+static void *mdk_find_tail_vector(mdk_i64 ordinary, mdk_i64 arity) {
+  for (const struct mdk_vector_segment *s = atomic_load_explicit(&mdk_tail_vectors,
+           memory_order_acquire); s; s = s->next)
+    for (size_t i = 0; i < s->count; ++i)
+      if (s->rows[i].ordinary == (void *)(uintptr_t)ordinary && s->rows[i].arity == arity)
+        return s->rows[i].tail;
+  return NULL;
+}
+
+static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+                              struct mdk_apply_transfer *transfer) {
   mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
   mdk_i64 *owned = NULL;
   for (;;) {
@@ -533,6 +561,25 @@ mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
     mdk_i64 arity = cell[0];
     mdk_i64 (*entry)(mdk_i64, const mdk_i64 *) =
       (mdk_i64 (*)(mdk_i64, const mdk_i64 *))cell[MDK_CLOSURE_VECTOR_SLOT];
+    if (argc == arity && transfer && cell[MDK_CLOSURE_CODE_SLOT]) {
+      void *tail = mdk_find_tail_vector(cell[MDK_CLOSURE_VECTOR_SLOT], arity);
+      if (tail) {
+        /* The caller frame is retired before the adapter reads these words.
+           An interior pointer into a flattened vector cannot own its buffer. */
+        mdk_i64 *args = NULL;
+        if (argc && owned && argv == owned) args = owned;
+        else if (argc) {
+          if ((uint64_t)argc > (uint64_t)LLONG_MAX / sizeof(*args)) abort();
+          args = mdk_alloc(argc * (mdk_i64)sizeof(*args));
+          memcpy(args, argv, (size_t)argc * sizeof(*args));
+        }
+        transfer->closure = cw;
+        transfer->arguments = args;
+        transfer->entry = tail;
+        GC_reachable_here(owned);
+        return 0;
+      }
+    }
     if (argc <= arity) {
       mdk_i64 result = argc == arity ? entry(cw, argv) : mdk_make_pap(cw, argc, argv);
       GC_reachable_here(owned);
@@ -544,6 +591,17 @@ mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
     argc -= arity;
     if (arity) argv += arity;
   }
+}
+
+mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+                    const mdk_i64 * __attribute__((noescape)) argv) {
+  return mdk_apply_loop(cw, argc, argv, NULL);
+}
+
+mdk_i64 mdk_apply_tail(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+                       struct mdk_apply_transfer *transfer) {
+  transfer->entry = NULL;
+  return mdk_apply_loop(cw, argc, argv, transfer);
 }
 
 /* Forward-declared: defined below (near mdk_putstr) alongside the rest of the

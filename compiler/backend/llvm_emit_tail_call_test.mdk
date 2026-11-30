@@ -344,6 +344,46 @@ test "native tailcc wide closure and eta forwarding" =
 test "native tailcc saturated named partial application" =
   expectEqual 99 (tailPapStep 99 1 2 3 4 5 6 7 8 nativeTailDepth)
 
+partialAt : (Int -> a) -> Int -> a
+partialAt f k = f k
+
+tailOne : (Int -> Int) -> Int -> Int
+tailOne f n = f n
+
+finishPap : Int -> Int -> Int
+finishPap k n = k + n + 1
+
+runtimePap : Int -> Int -> Int
+runtimePap k n =
+  if n == 0 then
+    k
+  else
+    tailOne (partialAt (if n == 1 then finishPap else runtimePap) k) (n - 1)
+
+test "native tail call saturates a partial application of a runtime-selected function" =
+  expectEqual 43 (runtimePap 42 1000000)
+
+wideRuntimePap : Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int
+wideRuntimePap bias a b c d e g h i n =
+  if n == 0 then
+    bias + a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * g + 7 * h + 8 * i
+  else
+    let target = if n > 0 then wideRuntimePap else tailPapStep
+    tailWideHop (partialAt target bias) a b c d e g h i n
+
+test "native tail call restores captured and stack-passed arguments from a partial closure" =
+  expectEqual 246 (wideRuntimePap 42 1 2 3 4 5 6 7 8 1000000)
+
 test "native tailcc wide runtime dictionary slot forwarding" =
   expectEqual 46 (applyTailHop 10 1 2 3 4 5 6 7 8 nativeTailDepth)
 

@@ -1,0 +1,13 @@
+arm	call	depth	result	stack_bytes
+parent	direct	300	42	730024
+candidate	direct	300	42	731184
+parent	direct	3000	42	730024
+candidate	direct	3000	42	730944
+parent	direct	30000	42	730024
+candidate	direct	30000	42	730944
+parent	indirect	300	42	839152
+candidate	indirect	300	42	730944
+parent	indirect	3000	42	1879792
+candidate	indirect	3000	42	756256
+parent	indirect	30000	42	12223984
+candidate	indirect	30000	42	756256

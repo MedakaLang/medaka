@@ -4,6 +4,9 @@
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
 declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
+declare i64 @mdk_apply_tail(i64, i64, ptr, ptr)
+declare void @mdk_register_tail_vectors(ptr, i64)
+declare void @mdk_register_static_cells(ptr, i64)
 declare ptr @mdk_array_alloc(i64)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
@@ -382,6 +385,12 @@ entry:
 }
 
 ; mdk-module program
+define internal void @mdk.gen.dictcell.70726f6772616d..4() {
+entry:
+  notail call void @mdk_register_tail_vectors(ptr @mdk.gen.dictcell.70726f6772616d..5, i64 1)
+  ret void
+}
+; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
 @mdk_runtime_abi_4 = external constant i64
@@ -418,6 +427,27 @@ entry:
 }
 
 ; mdk-module program
+define internal tailcc i64 @mdk.vectortail.3(i64 %clos, ptr %argv) noinline {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = getelementptr i64, ptr %argv, i64 1
+  %t3 = load i64, ptr %t2
+  %t4 = getelementptr i64, ptr %argv, i64 2
+  %t5 = load i64, ptr %t4
+  %t6 = inttoptr i64 %clos to ptr
+  %t7 = getelementptr i8, ptr %t6, i64 8
+  %t8 = load i64, ptr %t7
+  %callee = inttoptr i64 %t8 to ptr
+  %result = musttail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3, i64 %t5)
+  ret i64 %result
+}
+
+; mdk-module program
 @mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a45717c496e747c.6571 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 4190803891842103885, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 to i64)]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..5 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.3, ptr @mdk.vectortail.3, i64 3 }]
+; mdk-module program
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @mdk.gen.dictcell.70726f6772616d..4, ptr null }]

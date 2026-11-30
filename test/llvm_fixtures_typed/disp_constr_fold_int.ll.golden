@@ -4,6 +4,9 @@
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
 declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
+declare i64 @mdk_apply_tail(i64, i64, ptr, ptr)
+declare void @mdk_register_tail_vectors(ptr, i64)
+declare void @mdk_register_static_cells(ptr, i64)
 declare ptr @mdk_array_alloc(i64)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
@@ -338,6 +341,12 @@ decend1:
 }
 
 ; mdk-module program
+define internal void @mdk.gen.dictcell.70726f6772616d..3() {
+entry:
+  notail call void @mdk_register_tail_vectors(ptr @mdk.gen.dictcell.70726f6772616d..4, i64 2)
+  ret void
+}
+; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
 @mdk_runtime_abi_4 = external constant i64
@@ -370,6 +379,25 @@ entry:
   %t10 = load i64, ptr %t9
   %callee = inttoptr i64 %t10 to ptr
   %result = notail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3, i64 %t5, i64 %t7)
+  ret i64 %result
+}
+
+; mdk-module program
+define internal tailcc i64 @mdk.vectortail.4(i64 %clos, ptr %argv) noinline {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = getelementptr i64, ptr %argv, i64 1
+  %t3 = load i64, ptr %t2
+  %t4 = getelementptr i64, ptr %argv, i64 2
+  %t5 = load i64, ptr %t4
+  %t6 = getelementptr i64, ptr %argv, i64 3
+  %t7 = load i64, ptr %t6
+  %t8 = inttoptr i64 %clos to ptr
+  %t9 = getelementptr i8, ptr %t8, i64 8
+  %t10 = load i64, ptr %t9
+  %callee = inttoptr i64 %t10 to ptr
+  %result = musttail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3, i64 %t5, i64 %t7)
   ret i64 %result
 }
 
@@ -409,5 +437,24 @@ entry:
   ret i64 %result
 }
 
+; mdk-module program
+define internal tailcc i64 @mdk.vectortail.2(i64 %clos, ptr %argv) noinline {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = getelementptr i64, ptr %argv, i64 1
+  %t3 = load i64, ptr %t2
+  %t4 = inttoptr i64 %clos to ptr
+  %t5 = getelementptr i8, ptr %t4, i64 8
+  %t6 = load i64, ptr %t5
+  %callee = inttoptr i64 %t6 to ptr
+  %result = musttail call tailcc i64 %callee(i64 %clos, i64 %t1, i64 %t3)
+  ret i64 %result
+}
+
 ; mdk-module module.5f5f757365725f5f
 @mdk.gen.ctorcell.6d6f64756c652e35663566373537333635373235663566..1 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.lambda.6d6f64756c652e35663566373537333635373235663566..0 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..4 = internal constant [2 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.4, ptr @mdk.vectortail.4, i64 4 }, { ptr, ptr, i64 } { ptr @mdk.vectorcall.2, ptr @mdk.vectortail.2, i64 2 }]
+; mdk-module program
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @mdk.gen.dictcell.70726f6772616d..3, ptr null }]

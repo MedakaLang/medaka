@@ -129,6 +129,9 @@ runtimeDecls = [
     ["i64"]
     " allockind(\"alloc,uninitialized\") allocsize(0) \"alloc-family\"=\"mdk_gc\"",
   fn "i64" "__mdk_apply" ["i64", "i64", "ptr"],
+  fn "i64" "mdk_apply_tail" ["i64", "i64", "ptr", "ptr"],
+  fn "void" "mdk_register_tail_vectors" ["ptr", "i64"],
+  fn "void" "mdk_register_static_cells" ["ptr", "i64"],
   fn "ptr" "mdk_array_alloc" ["i64"],
   noReturn "mdk_oob" [],
   -- #1787: the same coded E-INDEX-OOB abort, carrying the offending index (raw
