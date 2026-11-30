@@ -16,7 +16,7 @@
 #   needs a `Hooks-Field: <reason>` trailer; a rise in any other golden needs
 #   `Arch-Pin-Raise: <basename>: <reason>`, one per golden that rose. A closure golden
 #   (`closure.*.golden`) needs one per added line, so its trailer count must reach the rise.
-#   The rise rule has a second copy, `goldenRises` in test/arch_boundaries_test.mdk, which
+#   The rise rule has a second copy, `risenRows` in test/arch_boundaries_test.mdk, which
 #   `pin` uses to name the trailer a failing re-pin needs; keep the two equal.
 #
 # Trailers are read from commit messages of the range, never a PR body: a
@@ -82,12 +82,14 @@ complete() { # $@ = tips
 # unreachable can still complete from the remote it was made from.
 make_complete() { # $@ = tips
   complete "$@" && return 0
+  tried=""
   for r in origin $(git remote | grep -vx origin); do
+    tried="$tried $r"
     git fetch --no-tags --unshallow --filter=tree:0 "$r" "$@" >/dev/null 2>&1 ||
       git fetch --no-tags --unshallow "$r" "$@" >/dev/null 2>&1 || true
     complete "$@" && return 0
   done
-  fail "history of $* is shallow and could not be completed from any remote; refusing to trust a partial range (try: git fetch --unshallow $(git remote | head -1) main)"
+  fail "history of $* is shallow and could not be completed from any remote; refusing to trust a partial range (tried:$tried; run git fetch --unshallow <remote> main from a remote that has the history)"
 }
 
 event="${GITHUB_EVENT_NAME:-}"
