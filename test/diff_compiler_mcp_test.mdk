@@ -251,14 +251,15 @@ coordinateResponse line = do
 interfaceRequest : String ->
   String ->
   List String ->
-  <Exec, IO, FileRead> Result String (Int, String, String)
-interfaceRequest root request flags =
-  boundedVerbSeconds
+  <Exec, IO, FileRead> Result String (String, String)
+interfaceRequest root request flags = do
+  (code, out, err) <- boundedVerbSeconds
     60
     "env"
     (["MEDAKA_STAGE_COUNTS=1", "MEDAKA_STRICT=", "MEDAKA_NO_INTERFACE="]
       ++ flags
       ++ ["sh", "-c", mcpScript, "sh", root, medakaBin (), request, ""])
+  if code == 0 then Ok (out, err) else Err "MCP exited \{code}: \{err}"
 
 test "MCP file checks serve stdlib interfaces and scope a stale verdict to its request" = withScratchDir
   (dir =>
@@ -287,7 +288,7 @@ test "MCP file checks serve stdlib interfaces and scope a stale verdict to its r
         interfaceRequest dir request [],
         interfaceRequest dir request ["MEDAKA_NO_INTERFACE=1"],
       )
-        (Ok (0, on, hit), Ok (0, off, cold)) =>
+        (Ok (on, hit), Ok (off, cold)) =>
           let setup = do
             _ <- writeFile "\{stdlib}/u8.mdki" "torn"
             _ <- writeFile "\{stdlib}/u8.mdkd" "torn"
@@ -312,7 +313,7 @@ staleRequest root request reference = match (
   interfaceRequest root request [],
   interfaceRequest root request ["MEDAKA_STRICT=1"],
 )
-  (Ok (0, soft, softLog), Ok (0, strict, strictLog)) => match (
+  (Ok (soft, softLog), Ok (strict, strictLog)) => match (
     split "\n" soft,
     split "\n" strict,
   )
