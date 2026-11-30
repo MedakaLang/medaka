@@ -9,7 +9,6 @@
 
    Runs natively: the interpreter binds no socket extern. -}
 
-import async.{Async, liftIO}
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import http as H
@@ -30,14 +29,17 @@ import testkit.peer.{
   Act(..),
   againstPeer,
   againstTwoPeers,
+  answers,
   expectSpentOnTime,
-  need,
+  hiResponse,
   reply,
   Seen,
+  targets,
   testClient,
+  timedCall,
 }
-import testkit.script.{headerTexts, responseBytes}
-import time.{Duration, elapsedSince, millis, monotonic, subDuration, toMillis}
+import testkit.script.{headerTexts, need, responseBytes}
+import time.{Duration, millis, subDuration, toMillis}
 import url.lib.url.{Url, parse}
 
 -- # Helpers
@@ -54,18 +56,6 @@ redirectTo location =
 -- A `302` to `/` on the loopback `port`.
 redirectToPort : Int -> Bytes
 redirectToPort port = redirectTo "http://127.0.0.1:\{port}/"
-
--- A `200` with the body `hi`.
-hiResponse : Bytes
-hiResponse = need (responseBytes 200 "OK" [] "hi")
-
--- A script that reads one request and answers with `response`.
-answers : Bytes -> List Act
-answers response = [ReadRequest, Write response]
-
--- The request targets a peer's scripts read, in order.
-targets : List (List H.Request) -> List String
-targets seen = map H.requestTarget (flatMap (r => r) seen)
 
 -- The targets a peer's scripts read, and whether a connection was left that
 -- no script accepted.
@@ -175,14 +165,6 @@ test "a redirect that never ends is refused after the hop limit" =
 -- silence budget, so that no single wait runs out.
 holdPerHop : Duration
 holdPerHop = subDuration (silenceBudget testClient) (millis 20)
-
--- What `call` gave and the milliseconds it took.
-timedCall : Async <Clock | e> a -> Async <Clock | e> (a, Int)
-timedCall call = defer
-  started <- liftIO (u => monotonic ())
-  got <- call
-  took <- liftIO (u => floatToInt (elapsedSince started * 1000.0))
-  deferPure (got, took)
 
 test "one deadline spans the hops of a call" =
   let hop next = [ReadRequest, Pause holdPerHop, Write (redirectToPort next)]

@@ -14,6 +14,8 @@
    The manifest rows compare `capabilities/*.toml` with a fresh
    `medaka manifest` of the example it describes, byte for byte, so a change
    to what an example may do shows up as a diff to a file a reviewer reads.
+   The manifest reads the rows the example declares, so a change to its body
+   that keeps its signatures is not seen.
 
    Runs natively: it spawns `medaka`, and the interpreter binds no
    subprocess extern. -}
@@ -22,6 +24,7 @@ import list.{indexed}
 import string.{contains, lines, replaceOnce, unlines}
 import test.{Expectation(..), expectAll, expectEqualLines}
 import test_process.{boundedVerbSeconds, medakaBin, underRoot, withScratchDir}
+import testkit.scratch.{checkSeconds, writeModule}
 
 -- # A refused program and its twin
 
@@ -35,10 +38,6 @@ data Refused = Refused {
   from : String,
   to : String,
 }
-
--- | The seconds one `medaka check` may run before it is cut off.
-checkSeconds : Int
-checkSeconds = 120
 
 -- | The manifest of a scratch project that depends on the real `httpc` and
 -- `url`, by absolute path.
@@ -64,9 +63,10 @@ check path =
 -- | The 1-based number of the first line of `src` that contains `piece`.
 lineOf : String -> String -> Option Int
 lineOf piece src =
-  map
-    (nl => fst nl + 1)
-    (find (nl => contains piece (snd nl)) (indexed (lines src)))
+  lines src
+    |> indexed
+    |> find (nl => contains piece (snd nl))
+    |> map (nl => fst nl + 1)
 
 -- | Whether some line is the diagnostic on line `n` of `path` that contains
 -- `text`.
@@ -121,9 +121,6 @@ writeProject dir files = do
   () <- writeFile "\{dir}/medaka.toml" (scratchManifest ())
   () <- forEach (writeModule dir) files
   Ok ()
-
-writeModule : String -> (String, String) -> <FileWrite> Result String Unit
-writeModule dir (name, text) = writeFile "\{dir}/\{name}" text
 
 -- # The fixtures
 

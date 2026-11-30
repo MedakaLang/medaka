@@ -16,13 +16,9 @@ import lib.origin.{
 import lib.request.{destination}
 import lib.error.{HttpError(..)}
 import test.{Expectation, expectAll, expectEach, expectEqual}
-import testkit.script.{errorName}
+import testkit.script.{errorName, need}
 import url.lib.url as U
 import url.lib.url.{Url, host, hostText, path, toString}
-
--- A value the fixture needs, or a loud failure of the test setup itself.
-need : Debug e => Result e a -> a
-need r = resultOrPanic "origin_test: a fixture did not build" (mapErr debug r)
 
 -- What a call to `hopUrl` gives: the URL as text, or the refusal's constructor.
 printed : Result HttpError Url -> Result String String

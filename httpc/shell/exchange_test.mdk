@@ -9,7 +9,6 @@
    Runs natively: the interpreter binds no socket extern. -}
 
 import async.{Async, liftIO, runAsync}
-import bytes as B
 import bytes.{Bytes, concat, encodeUtf8}
 import lib.client.{
   Client,
@@ -24,36 +23,30 @@ import lib.client.{
 import lib.error.{Budget(..), HttpError}
 import lib.origin.{hopUrl, httpAt}
 import lib.request.{Method(..), destination, request}
-import lib.response.{Response, body, status}
+import lib.response.{Response}
 import list.{replicate}
 import net as N
 import net.{Connection}
 import net_async as A
 import shell.exchange.{bounded, exchange}
 import string.{repeat}
-import test.{
-  Expectation,
-  expectAll,
-  expectAtLeast,
-  expectAtMost,
-  expectEqual,
-  expectLessThan,
-  fail,
-}
+import test.{Expectation, expectAll, expectEqual, expectLessThan}
 import testkit.peer.{
   Act(..),
   againstPeer,
   budgetSlack,
   elapsedMillis,
-  need,
+  expectNoDescriptorGrowth,
+  expectSpentOnTime,
+  hiResponse,
+  mebibyte,
   onLoopback,
-  openDescriptors,
   peerHoldLimit,
-  skipped,
+  reply,
   testClient,
 }
-import testkit.script.{errorName, responseBytes}
-import time.{Duration, addDuration, elapsedSince, millis, monotonic, toMillis}
+import testkit.script.{need}
+import time.{addDuration, elapsedSince, millis, monotonic, toMillis}
 
 -- # Helpers
 
@@ -70,11 +63,6 @@ call client port = defer
   took <- liftIO (u => floatToInt (elapsedSince started * 1000.0))
   deferPure (got, took)
 
--- What a call gave: its status and body text, or its error's constructor.
-outcome : Result HttpError Response -> Result String (Int, Option String)
-outcome got =
-  mapErr errorName (map (r => (status r, B.decodeUtf8 (body r))) got)
-
 -- What a call with `client` gave against a peer serving `script`, and the
 -- milliseconds the call took.
 served : Client ->
@@ -82,25 +70,11 @@ served : Client ->
   <Clock, Net "127.0.0.1"> (Result String (Int, Option String), Int)
 served client script =
   let ((got, took), _) = need (againstPeer [script] (call client))
-  (outcome got, took)
-
--- `took` is at least `bound` and at most `budgetSlack` past it.
-expectSpentOnTime : Duration -> Int -> Expectation
-expectSpentOnTime bound took = expectAll [
-  expectAtLeast (toMillis bound) took,
-  expectAtMost (toMillis (addDuration bound budgetSlack)) took,
-]
-
-utf8 : String -> Bytes
-utf8 = encodeUtf8
+  (reply got, took)
 
 -- A head with no framing field: the body runs to the close.
 unframedHead : Bytes
-unframedHead = utf8 "HTTP/1.1 200 OK\r\n\r\n"
-
--- A response of `content-length: 2` and the body `hi`.
-hiResponse : Bytes
-hiResponse = need (responseBytes 200 "OK" [] "hi")
+unframedHead = encodeUtf8 "HTTP/1.1 200 OK\r\n\r\n"
 
 -- A port nothing listens on: a listener's, opened and closed.
 closedPort : Unit -> <Net "127.0.0.1"> Int
@@ -123,7 +97,7 @@ test "a complete response is delivered without waiting for the peer's close" =
 test "a response with no length is read to the peer's close" =
   let (got, _) = served testClient [
     ReadRequest,
-    Write (concat [unframedHead, utf8 "to the close"]),
+    Write (concat [unframedHead, encodeUtf8 "to the close"]),
     Close,
   ]
   expectEqual (Ok (200, Some "to the close")) got
@@ -138,7 +112,7 @@ test "a peer that reads the request and sends nothing spends the silence budget"
 test "a body that drips without end spends the deadline, not the silence budget" =
   let gap = millis 100
   let endless =
-    utf8 (repeat (2 * toMillis (deadline testClient) / toMillis gap) "x")
+    encodeUtf8 (repeat (2 * toMillis (deadline testClient) / toMillis gap) "x")
   let (got, took) =
     served testClient [ReadRequest, Write unframedHead, Drip gap endless]
   expectAll [
@@ -155,7 +129,7 @@ test "a body that stops less than one silence budget before the deadline spends 
   let (got, took) = served testClient [
     ReadRequest,
     Write unframedHead,
-    Drip gap (utf8 (repeat count "x")),
+    Drip gap (encodeUtf8 (repeat count "x")),
     AwaitClose,
   ]
   expectAll [
@@ -180,13 +154,18 @@ fillQueue port limit = go limit []
           Ok conn => go (left - 1) (conn :: held)
           Err _ => deferPure held
 
+-- Far more dials than the accept queue of a listener holds (the runtime
+-- listens with a backlog of 128), so the queue is full before they run out.
+dialsToFill : Int
+dialsToFill = 4096
+
 -- A call with `client` to a listener whose accept queue is full, and the
 -- connections that filled it, closed after it.
 callFullQueue : Client ->
   Int ->
   <Clock, Net "127.0.0.1"> (Result HttpError Response, Int)
 callFullQueue client port = runAsync (defer
-  held <- fillQueue port 4096
+  held <- fillQueue port dialsToFill
   result <- call client port
   _ <- liftIO (u =>
     each
@@ -197,7 +176,7 @@ callFullQueue client port = runAsync (defer
 test "a dial to a listener whose accept queue is full spends the connect budget" =
   let (got, took) = need (onLoopback (_ port => callFullQueue testClient port))
   expectAll [
-    expectEqual (Err "BudgetSpent ConnectBudget") (outcome got),
+    expectEqual (Err "BudgetSpent ConnectBudget") (reply got),
     expectSpentOnTime (connectBudget testClient) took,
   ]
 
@@ -227,7 +206,7 @@ test "a dial to a full accept queue spends the connect budget, not the longer si
     need (onLoopback (_ port => callFullQueue unequalBudgets port))
   expectAll [
     expectBudgetsApart unequalBudgets,
-    expectEqual (Err "BudgetSpent ConnectBudget") (outcome got),
+    expectEqual (Err "BudgetSpent ConnectBudget") (reply got),
     expectSpentOnTime (connectBudget unequalBudgets) took,
   ]
 
@@ -252,12 +231,13 @@ test "a budget equal to what is left of the deadline is spent as the budget, and
 test "a dial to a closed port fails before any budget" =
   let (got, took) = runAsync (call testClient (closedPort ()))
   expectAll [
-    expectEqual (Err "ConnectFailed") (outcome got),
+    expectEqual (Err "ConnectFailed") (reply got),
     expectLessThan (toMillis (connectBudget testClient)) took,
   ]
 
 test "a body cut short by the peer's close is malformed" =
-  let truncated = utf8 "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n12345"
+  let truncated =
+    encodeUtf8 "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n12345"
   let (got, _) = served testClient [ReadRequest, Write truncated, Close]
   expectEqual (Err "ResponseMalformed") got
 
@@ -268,14 +248,14 @@ test "a peer that closes without a byte gives no response" =
 test "bytes after a complete response are discarded" =
   let (got, _) = served testClient [
     ReadRequest,
-    Write (concat [hiResponse, utf8 "EXTRA"]),
+    Write (concat [hiResponse, encodeUtf8 "EXTRA"]),
     Close,
   ]
   expectEqual (Ok (200, Some "hi")) got
 
 test "a body past the wire ceiling fails the call, and the peer's next write fails" =
-  let client = withWireCeiling (1024 * 1024) testClient
-  let endless = utf8 (repeat (16 * wireCeiling client) "x")
+  let client = withWireCeiling mebibyte testClient
+  let endless = encodeUtf8 (repeat (16 * wireCeiling client) "x")
   let script = [
     ReadRequest,
     Write unframedHead,
@@ -286,7 +266,7 @@ test "a body past the wire ceiling fails the call, and the peer's next write fai
     elapsedMillis (u => need (againstPeer [script] (call client)))
   let ((got, _), _) = result
   expectAll [
-    expectEqual (Err "CeilingExceeded WireCeiling") (outcome got),
+    expectEqual (Err "CeilingExceeded WireCeiling") (reply got),
     expectLessThan (toMillis peerHoldLimit) took,
   ]
 
@@ -296,8 +276,8 @@ test "a body past the wire ceiling fails the call, and the peer's next write fai
 -- closes with nothing sent, and a body past the wire ceiling.
 failingCalls : List (Unit -> <Clock, Net "127.0.0.1"> Unit)
 failingCalls =
-  let small = withWireCeiling (1024 * 1024) testClient
-  let endless = utf8 (repeat (2 * wireCeiling small) "x")
+  let small = withWireCeiling mebibyte testClient
+  let endless = encodeUtf8 (repeat (2 * wireCeiling small) "x")
   let against client script u =
     let _ = need (againstPeer [script] (call client))
     ()
@@ -310,13 +290,5 @@ failingCalls =
     against small [ReadRequest, Write unframedHead, Write endless],
   ]
 
-test "calls that fail in every way leave no descriptor open" =
-  match openDescriptors ()
-    Err why =>
-      skipped "the descriptors of this process cannot be listed: \{why}"
-    Ok before =>
-      each (_ => each (f => f ()) failingCalls) (replicate 50 ())
-      match openDescriptors ()
-        Err why =>
-          fail "the descriptors could not be listed after the calls: \{why}"
-        Ok after => expectAtMost before after
+test "calls that fail in every way leave no descriptor open" = expectNoDescriptorGrowth
+  (u => each (_ => each (f => f ()) failingCalls) (replicate 50 ()))

@@ -15,16 +15,11 @@ import lib.response.{Response, fromParsed}
 import list.{last}
 import string.{join, startsWith}
 import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
-import testkit.script.{headerTexts, refusalName, setAll}
+import testkit.script.{headerTexts, need, refusalName, setAll}
 import url.lib.url as U
 import url.lib.url.{Url}
 
 -- # Helpers
-
--- A value the fixture needs, or a loud failure of the test setup itself that
--- prints the error.
-need : Debug e => Result e a -> a
-need r = resultOrPanic "redirect_test: a fixture did not build" (mapErr debug r)
 
 urlOf : String -> Url
 urlOf input = need (U.parse input)

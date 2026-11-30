@@ -49,8 +49,16 @@ import lib.error.{HttpError}
 import lib.response.{Response, body, status}
 import list.{reverse}
 import shell.exchange.{readSize}
-import test.{Expectation, expectAll, expectAtLeast, expectAtMost, pass}
-import testkit.script.{errorName}
+import test.{
+  Expectation,
+  expectAll,
+  expectAtLeast,
+  expectAtMost,
+  expectEqual,
+  fail,
+  pass,
+}
+import testkit.script.{errorName, need, responseBytes}
 import time.{
   Duration,
   addDuration,
@@ -75,6 +83,12 @@ export
 peerHoldLimit : Duration
 peerHoldLimit = seconds 10
 
+-- | The bytes of one mebibyte, for a body, a ceiling or a size that a test
+-- names in mebibytes.
+export
+mebibyte : Int
+mebibyte = 1024 * 1024
+
 -- | How far past its budget a timed wait may end on a loaded box.
 export
 budgetSlack : Duration
@@ -98,6 +112,16 @@ data PeerState = PeerState Builder (List H.Request)
 remaining : Float -> <Clock> Int
 remaining t0 =
   max 0 (toMillis peerHoldLimit - floatToInt (elapsedSince t0 * 1000.0))
+
+-- `spent` once the hold limit of the script that started at `t0` is spent,
+-- else `more` given the milliseconds it has left.
+ifTimeLeft : Float ->
+  Async <Clock | e> a ->
+  (Int -> Async <Clock | e> a) ->
+  Async <Clock | e> a
+ifTimeLeft t0 spent more = defer
+  left <- liftIO (u => remaining t0)
+  if left <= 0 then spent else more left
 
 {- | One accepted connection per script, in order. The requests each script
    read, in the order it read them. A script whose connection never comes
@@ -140,15 +164,11 @@ perform : Connection a ->
 perform conn t0 start script = go start script
   where
     go state [] = deferPure state
-    go state (act :: rest) = defer
-      left <- liftIO (u => remaining t0)
-      if left <= 0 then
-        deferPure state
-      else defer
-        next <- step conn t0 left state act
-        match next
-          None => deferPure state
-          Some state2 => go state2 rest
+    go state (act :: rest) = ifTimeLeft t0 (deferPure state) (left => defer
+      next <- step conn t0 left state act
+      match next
+        None => deferPure state
+        Some state2 => go state2 rest)
 
 -- One act. `None` ends the script.
 step : Connection a ->
@@ -183,11 +203,8 @@ drip conn t0 gap bytes = go 0
     go i =
       if i >= B.length bytes then
         deferPure True
-      else defer
-        left <- liftIO (u => remaining t0)
-        if left <= 0 then
-          deferPure False
-        else defer
+      else
+        ifTimeLeft t0 (deferPure False) (left => defer
           sent <- A.sendAllWithin
             (millis left)
             conn
@@ -196,7 +213,7 @@ drip conn t0 gap bytes = go 0
             Err _ => deferPure False
             Ok _ => defer
               _ <- sleep (min gap (millis left))
-              go (i + 1)
+              go (i + 1))
 
 -- Reads and discards until the client closes, a read fails or the hold limit
 -- is spent.
@@ -207,15 +224,11 @@ awaitClose conn t0 = go ()
     -- (`compiler/backend/llvm_emit.mdk`) fails a self-recursive nullary
     -- `where` binding as an unbound variable, though `check` and `run`
     -- accept it. The parameter stays until the emitter is fixed.
-    go () = defer
-      left <- liftIO (u => remaining t0)
-      if left <= 0 then
-        deferPure ()
-      else defer
-        got <- A.recvWithin (millis left) conn readSize
-        match got
-          Err _ => deferPure ()
-          Ok bytes => if B.length bytes == 0 then deferPure () else go ()
+    go () = ifTimeLeft t0 (deferPure ()) (left => defer
+      got <- A.recvWithin (millis left) conn readSize
+      match got
+        Err _ => deferPure ()
+        Ok bytes => if B.length bytes == 0 then deferPure () else go ())
 
 -- One request, framed and parsed by the stdlib, added to the record. `None`
 -- when the client closes, a read fails, the hold limit is spent or the bytes
@@ -234,20 +247,17 @@ readRequest conn t0 (PeerState pending seen) = go pending H.httpScanStart
             (map
               (req => PeerState (leftover n buffer) (req :: seen))
               (fromResult (H.parseRequestAt backing 0 n)))
-        (H.HttpNeedMore, scanned) => defer
-          left <- liftIO (u => remaining t0)
-          if left <= 0 then
-            deferPure None
-          else defer
-            got <- A.recvWithin (millis left) conn readSize
-            match got
-              Err _ => deferPure None
-              Ok bytes =>
-                if B.length bytes == 0 then
-                  deferPure None
-                else defer
-                  _ <- liftIO (u => emitBytes bytes buffer)
-                  go buffer scanned
+        (H.HttpNeedMore, scanned) => ifTimeLeft t0 (deferPure
+          None) (left => defer
+          got <- A.recvWithin (millis left) conn readSize
+          match got
+            Err _ => deferPure None
+            Ok bytes =>
+              if B.length bytes == 0 then
+                deferPure None
+              else defer
+                _ <- liftIO (u => emitBytes bytes buffer)
+                go buffer scanned)
         (H.HttpFrameFailed _, _) => deferPure None
 
 -- The bytes of `buffer` after its first `n`, in a builder of their own.
@@ -430,10 +440,20 @@ elapsedMillis f =
   let r = f ()
   (r, floatToInt (elapsedSince t0 * 1000.0))
 
--- | A value a test needs, or a loud failure of the test's setup itself.
+-- | A response of `content-length: 2` and the body `hi`.
 export
-need : Debug e => Result e a -> a
-need r = resultOrPanic "a fixture of the test did not build" (mapErr debug r)
+hiResponse : Bytes
+hiResponse = need (responseBytes 200 "OK" [] "hi")
+
+-- | A script that reads one request and answers with `response`.
+export
+answers : Bytes -> List Act
+answers response = [ReadRequest, Write response]
+
+-- | The request targets a peer's scripts read, in order.
+export
+targets : List (List H.Request) -> List String
+targets seen = map H.requestTarget (flatMap (r => r) seen)
 
 -- | The count of descriptors this process holds, or why they cannot be
 -- listed.
@@ -447,3 +467,17 @@ skipped : String -> <Stdout> Expectation
 skipped why =
   println "skipped: \{why}"
   pass
+
+-- | The process holds as many descriptors after `work` as before it, or the
+-- row says why they cannot be counted.
+export
+expectNoDescriptorGrowth : (Unit -> <e> Unit) ->
+  <FileRead "/proc/self/fd", Stdout | e> Expectation
+expectNoDescriptorGrowth work = match openDescriptors ()
+  Err why => skipped "the descriptors of this process cannot be listed: \{why}"
+  Ok before =>
+    work ()
+    match openDescriptors ()
+      Err why =>
+        fail "the descriptors could not be listed after the work: \{why}"
+      Ok after => expectEqual before after

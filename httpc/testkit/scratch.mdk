@@ -1,0 +1,13 @@
+{- | What the tests that write a scratch project and run the compiler on it
+   share: the longest one run may take, and a module written into a
+   directory. -}
+
+-- | The seconds one `medaka check` may run before it is cut off.
+export
+checkSeconds : Int
+checkSeconds = 120
+
+-- | The module `name`, with the source `text`, written into `dir`.
+export
+writeModule : String -> (String, String) -> <FileWrite> Result String Unit
+writeModule dir (name, text) = writeFile "\{dir}/\{name}" text

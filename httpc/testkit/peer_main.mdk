@@ -23,7 +23,7 @@ import async.{
 import bytes.{Bytes}
 import net as N
 import testkit.peer.{Act(..), peerHoldLimit, serveScripts}
-import testkit.script.{responseBytes}
+import testkit.script.{need, responseBytes}
 
 -- The script an argument names.
 scriptNamed : String -> Option (List Act)
@@ -33,9 +33,7 @@ scriptNamed "redirect" =
 scriptNamed _ = None
 
 bytesOf : Int -> String -> List (String, String) -> String -> Bytes
-bytesOf code why fields content = match responseBytes code why fields content
-  Ok bytes => bytes
-  Err e => panic "peer_main: a fixed response did not build: \{e}"
+bytesOf code why fields content = need (responseBytes code why fields content)
 
 -- Serves `scripts` on `lis` and returns when they are done or when
 -- `peerHoldLimit` has passed, whichever comes first.

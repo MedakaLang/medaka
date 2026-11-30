@@ -184,6 +184,12 @@ setAll req ((name, value) :: rest) = do
   next <- withHeader name value req
   setAll next rest
 
+-- | A value a test needs, or a loud failure of the test's setup itself that
+-- prints the error.
+export
+need : Debug e => Result e a -> a
+need r = resultOrPanic "a fixture of the test did not build" (mapErr debug r)
+
 -- | The bytes of a response the stdlib builds and serializes: its status,
 -- reason, fields and body, with the `content-length` that serializing adds.
 export

@@ -14,11 +14,11 @@ import test.{expectAll, expectEqual, expectLessThan}
 import testkit.peer.{
   elapsedMillis,
   expectSpentOnTime,
-  need,
   onLoopback,
   reply,
   testClient,
 }
+import testkit.script.{need}
 import time.{toMillis}
 import url.lib.url.{parse}
 

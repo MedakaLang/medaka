@@ -48,6 +48,7 @@ import string.{
   endsWith,
   fromChars,
   indexOf,
+  join,
   lines,
   replaceAll,
   split,
@@ -70,6 +71,7 @@ import test_process.{
   underRoot,
   withScratchDir,
 }
+import testkit.scratch.{checkSeconds, writeModule}
 
 -- # The scan
 
@@ -86,10 +88,6 @@ addReports a b = Report {
   rows = a.rows + b.rows,
   findings = a.findings ++ b.findings,
 }
-
--- | The seconds one `medaka check` may run before it is cut off.
-checkSeconds : Int
-checkSeconds = 120
 
 -- | Every non-test module under `dir`, in path order.
 libModules : String -> <FileRead> Result String (List String)
@@ -127,9 +125,11 @@ before sep s = option s (i => take i s) (indexOf sep s)
 -- hidden so that its `>` does not close a row.
 rowLabels : String -> List String
 rowLabels line =
-  flatMap
-    groupLabels
-    (drop 1 (split "<" (replaceAll "->" "to" (unquoted line))))
+  unquoted line
+    |> replaceAll "->" "to"
+    |> split "<"
+    |> drop 1
+    |> flatMap groupLabels
 
 -- What a scan of a line has read: the characters it keeps, newest first,
 -- whether it is inside a string literal, and whether the character before
@@ -154,20 +154,27 @@ quoting q c
 
 groupLabels : String -> List String
 groupLabels group =
-  filterMap
-    (piece => head (words piece))
-    (split "," (before "|" (before ">" group)))
+  before ">" group
+    |> before "|"
+    |> split ","
+    |> filterMap (piece => head (words piece))
 
 -- | The labels a `shell` binding may name.
 shellLabels : List String
 shellLabels = ["Clock", "Net"]
+
+-- | `shellLabels` as prose, for the findings and the rows that expect them.
+-- The names of the `test` blocks below say "Clock and Net" in text, because
+-- a `test` name must be a plain string literal.
+shellLabelsText : String
+shellLabelsText = join " or " shellLabels
 
 -- | One finding per line of `check` output whose rows name a label that is
 -- not in `shellLabels`.
 shellRowFindings : String -> String -> List String
 shellRowFindings path out =
   map
-    (line => "\{path}: names a label other than Clock or Net in \{line}")
+    (line => "\{path}: names a label other than \{shellLabelsText} in \{line}")
     (filter foreignLabel (lines out))
 
 foreignLabel : String -> Bool
@@ -242,7 +249,7 @@ shellImportProblem line = do
 
 -- | One finding per import line of `src` that `problem` names.
 importFindings : (String -> Option String) -> String -> String -> List String
-importFindings problem path src = flatMap (nl => finding nl) (indexed (lines src))
+importFindings problem path src = indexed (lines src) |> flatMap finding
   where
     finding nl = match problem (snd nl)
       None => []
@@ -260,40 +267,33 @@ importModule problem path = do
     findings = importFindings problem path src,
   }
 
+-- | The reports of `scanModule` over every module under `dir`, added.
+scanWith : (String -> <FileRead | e> Result String Report) ->
+  String ->
+  <FileRead | e> Result String Report
+scanWith scanModule dir = do
+  paths <- libModules dir
+  reports <- traverse scanModule paths
+  Ok (fold addReports emptyReport reports)
+
 -- | The `lib` import scan over every module under `dir`.
 importScan : String -> <FileRead> Result String Report
-importScan = importScanWith importProblem
+importScan = scanWith (importModule importProblem)
 
 -- | The `shell` import scan over every module under `dir`.
 shellImportScan : String -> <FileRead> Result String Report
-shellImportScan = importScanWith shellImportProblem
-
-importScanWith : (String -> Option String) ->
-  String ->
-  <FileRead> Result String Report
-importScanWith problem dir = do
-  paths <- libModules dir
-  reports <- traverse (importModule problem) paths
-  Ok (fold addReports emptyReport reports)
+shellImportScan = scanWith (importModule shellImportProblem)
 
 -- | The `medaka check` scan over every module under `dir`, naming every row.
 checkScan : String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-checkScan = checkScanWith rowFindings
+checkScan = scanWith (checkModule rowFindings)
 
 -- | The `medaka check` scan over every module under `dir`, naming a row
 -- with a label that is not `Clock` or `Net`.
 shellCheckScan : String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-shellCheckScan = checkScanWith shellRowFindings
-
-checkScanWith : (String -> String -> List String) ->
-  String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-checkScanWith rowCheck dir = do
-  paths <- libModules dir
-  reports <- traverse (checkModule rowCheck) paths
-  Ok (fold addReports emptyReport reports)
+shellCheckScan = scanWith (checkModule shellRowFindings)
 
 -- | Both scans over the modules of `lib` under `dir`: the one function the
 -- real tree and the scratch trees share.
@@ -321,8 +321,8 @@ shellDir : Unit -> <Env "MEDAKA_ROOT"> String
 shellDir () = underRoot "httpc/shell"
 
 -- The scan reads one file per module under `httpc/lib`: `client`, `engine`,
--- `error`, `origin`, `redirect`, `request`, `response`. A module added there
--- raises this pin.
+-- `error`, `origin`, `redirect`, `request`, `response`. The count is typed so
+-- that a module added there is raised here by hand, where a reviewer sees it.
 test "real tree: every module is scanned, binding lines are read, and there are no findings" =
   match scanLib (libDir ())
     Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
@@ -332,13 +332,23 @@ test "real tree: every module is scanned, binding lines are read, and there are 
       expectEqual [] report.findings,
     ]
 
--- The scan reads one file per module under `httpc/shell`: `client`,
--- `client_async`, `exchange`. A module added there raises this pin.
+-- The modules listed under `dir`, and the scan of them.
+listedAndScannedShell : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, Report)
+listedAndScannedShell dir = do
+  paths <- libModules dir
+  report <- scanShell dir
+  Ok (length paths, report)
+
+-- The scan reads every module listed under `httpc/shell`, and at least one;
+-- the count is the listing's, so a module added there is scanned without
+-- raising a pin.
 test "real tree: every shell module is scanned and none imports a test kit or names a label beyond Clock and Net" =
-  match scanShell (shellDir ())
+  match listedAndScannedShell (shellDir ())
     Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
-    Ok report => expectAll [
-      expectEqual 3 report.scanned,
+    Ok (listed, report) => expectAll [
+      expectEqual listed report.scanned,
+      expectTrue (report.scanned > 0),
       expectTrue (report.rows > 0),
       expectEqual [] report.findings,
     ]
@@ -371,9 +381,6 @@ withShell : List (String, String) ->
   (String -> <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 withShell = withTree "shell"
-
-writeModule : String -> (String, String) -> <FileWrite> Result String Unit
-writeModule lib (name, text) = writeFile "\{lib}/\{name}" text
 
 -- | The scan found exactly the findings `want lib` over `n` modules.
 exactly : Int ->
@@ -545,7 +552,7 @@ stdoutBehindIndex (name, index) = (
   withShell
     [(name, stdoutAfterIndexModule index)]
     (exactly 1 (shell => [
-      "\{shell}/\{name}: names a label other than Clock or Net in \{stdoutAfterIndex index}",
+      "\{shell}/\{name}: names a label other than \{shellLabelsText} in \{stdoutAfterIndex index}",
     ]))
     shellCheckScan,
 )
@@ -699,7 +706,7 @@ test "controls: the shell fence names an import of a shell module from lib, a te
       withShell
         [("r.mdk", shellStdoutModule)]
         (exactly 1 (shell => [
-          "\{shell}/r.mdk: names a label other than Clock or Net in say : Unit -> <Stdout> Unit",
+          "\{shell}/r.mdk: names a label other than \{shellLabelsText} in say : Unit -> <Stdout> Unit",
         ]))
         shellCheckScan,
     ),

@@ -25,7 +25,6 @@ import test.{
   expectFalse,
   expectationTag,
   expectTrue,
-  fail,
 }
 import testkit.peer.{
   Act(..),
@@ -33,17 +32,16 @@ import testkit.peer.{
   againstTwoPeers,
   budgetSlack,
   elapsedMillis,
+  expectNoDescriptorGrowth,
   expectSpentOnTime,
-  need,
+  mebibyte,
   onLoopback,
-  openDescriptors,
   peerHoldLimit,
   serveScripts,
-  skipped,
   testClient,
   timedCall,
 }
-import testkit.script.{headerTexts, responseBytes}
+import testkit.script.{headerTexts, need, responseBytes}
 import time.{addDuration, millis, seconds, toMillis}
 
 -- # Helpers
@@ -106,15 +104,23 @@ summary r = Summary {
   body = B.decodeUtf8 (H.requestBody r),
 }
 
-text : String -> Bytes
-text = encodeUtf8
+-- More bytes than the buffers of a connection nobody reads can hold.
+unreadable : Bytes
+unreadable = encodeUtf8 (repeat (8 * mebibyte) "x")
+
+-- `dialed` with what it gave forgotten: a client that is graded on the
+-- peer's side alone.
+dialing : (Connection "127.0.0.1" -> Async <Clock, Net "127.0.0.1" | e> a) ->
+  Int ->
+  Async <Clock, Net "127.0.0.1" | e> Unit
+dialing use port = deferMap (_ => ()) (dialed port use)
 
 -- # Tests
 
 test "a request the client writes is recorded as the stdlib parsed it" =
   let reply = need (responseBytes 200 "OK" [("x-seen", "1")] "hi")
   let sent =
-    text
+    encodeUtf8
       "POST /submit?x=1 HTTP/1.1\r\nhost: h\r\ncontent-type: text/plain\r\ncontent-length: 4\r\n\r\nbody"
   let (got, seen, _) =
     served
@@ -148,8 +154,8 @@ test "a request that arrives in pieces is framed once and the bytes after it are
     served
       [[ReadRequest, ReadRequest, Close]]
       (port => dialed port (conn => defer
-        _ <- A.sendAll conn (text (first ++ "GET /tw"))
-        _ <- A.sendAll conn (text "o HTTP/1.1\r\nhost: h\r\n\r\n")
+        _ <- A.sendAll conn (encodeUtf8 (first ++ "GET /tw"))
+        _ <- A.sendAll conn (encodeUtf8 "o HTTP/1.1\r\nhost: h\r\n\r\n")
         readToEnd conn))
   expectAll [
     expectEqual (Ok (empty, Closed)) got,
@@ -159,10 +165,10 @@ test "a request that arrives in pieces is framed once and the bytes after it are
 test "bytes the peer writes arrive as written" =
   let (got, seen, _) =
     served
-      [[Write (text "ab"), Write (text "\r\ncd"), Close]]
+      [[Write (encodeUtf8 "ab"), Write (encodeUtf8 "\r\ncd"), Close]]
       (port => dialed port readToEnd)
   expectAll [
-    expectEqual (Ok (text "ab\r\ncd", Closed)) got,
+    expectEqual (Ok (encodeUtf8 "ab\r\ncd", Closed)) got,
     expectEqual [[]] (map (map summary) seen),
   ]
 
@@ -170,19 +176,21 @@ test "a pause delays the next act by at least its length" =
   let pause = millis 200
   let (got, _, took) =
     served
-      [[Pause pause, Write (text "x"), Close]]
+      [[Pause pause, Write (encodeUtf8 "x"), Close]]
       (port => dialed port readToEnd)
   expectAll [
-    expectEqual (Ok (text "x", Closed)) got,
+    expectEqual (Ok (encodeUtf8 "x", Closed)) got,
     expectAtLeast (toMillis pause) took,
   ]
 
 test "a drip writes one byte at a time with the pause after each" =
   let gap = millis 40
   let (got, _, took) =
-    served [[Drip gap (text "abcd"), Close]] (port => dialed port readToEnd)
+    served
+      [[Drip gap (encodeUtf8 "abcd"), Close]]
+      (port => dialed port readToEnd)
   expectAll [
-    expectEqual (Ok (text "abcd", Closed)) got,
+    expectEqual (Ok (encodeUtf8 "abcd", Closed)) got,
     expectAtLeast (4 * toMillis gap) took,
   ]
 
@@ -198,10 +206,9 @@ test "a connection awaiting its close stays open until the client closes, then t
   ]
 
 test "a script whose write fails because the client closed ends before the hold limit" =
-  let big = text (repeat 8388608 "x")
   let (got, seen, took) =
     served
-      [[Pause (millis 200), Write big]]
+      [[Pause (millis 200), Write unreadable]]
       (port => dialed port (conn => deferPure ()))
   expectAll [
     expectEqual (Ok ()) got,
@@ -249,34 +256,19 @@ test "a script nobody finishes and a script nobody dials each end at the hold li
 rounds : List (List (List Act), Int -> Async <Clock, Net "127.0.0.1"> Unit)
 rounds = [
   (
-    [[ReadRequest, Write (text "ok"), Close]],
-    port =>
-      deferMap
-        (_ => ())
-        (dialed port (conn => defer
-          _ <- A.sendAll conn (text "GET / HTTP/1.1\r\nhost: h\r\n\r\n")
-          readToEnd conn)),
+    [[ReadRequest, Write (encodeUtf8 "ok"), Close]],
+    dialing (conn => defer
+      _ <- A.sendAll conn (encodeUtf8 "GET / HTTP/1.1\r\nhost: h\r\n\r\n")
+      readToEnd conn),
   ),
-  (
-    [[AwaitClose]],
-    port => deferMap (_ => ()) (dialed port (conn => readToEnd conn)),
-  ),
-  (
-    [[Pause (millis 50), Write (text (repeat 8388608 "x"))]],
-    port => deferMap (_ => ()) (dialed port (conn => deferPure ())),
-  ),
-  (
-    [[Drip (millis 20) (text "abcdef")]],
-    port => deferMap (_ => ()) (dialed port (conn => deferPure ())),
-  ),
+  ([[AwaitClose]], dialing readToEnd),
+  ([[Pause (millis 50), Write unreadable]], dialing (conn => deferPure ())),
+  ([[Drip (millis 20) (encodeUtf8 "abcdef")]], dialing (conn => deferPure ())),
   (
     [[ReadRequest]],
-    port =>
-      deferMap
-        (_ => ())
-        (dialed port (conn => defer
-          _ <- A.sendAll conn (text "GET / HT")
-          deferPure ())),
+    dialing (conn => defer
+      _ <- A.sendAll conn (encodeUtf8 "GET / HT")
+      deferPure ()),
   ),
 ]
 
@@ -286,31 +278,23 @@ runRound (scripts, client) =
   let (_, _, _) = served scripts client
   ()
 
-test "scripts that end in every way leave no descriptor open" =
-  match openDescriptors ()
-    Err why =>
-      skipped "the descriptors of this process cannot be listed: \{why}"
-    Ok before =>
-      each (_ => each runRound rounds) (replicate 10 ())
-      match openDescriptors ()
-        Err why =>
-          fail "the descriptors could not be listed after the batch: \{why}"
-        Ok after => expectEqual before after
+test "scripts that end in every way leave no descriptor open" = expectNoDescriptorGrowth
+  (u => each (_ => each runRound rounds) (replicate 10 ()))
 
 test "two peers each record what their scripts read, and report a connection no script accepted" =
   let ask = "GET /one HTTP/1.1\r\nhost: h\r\n\r\n"
   let (got, peers) =
     need
       (againstTwoPeers
-        (a b => ([[ReadRequest, Write (text "ok"), Close]], []))
+        (a b => ([[ReadRequest, Write (encodeUtf8 "ok"), Close]], []))
         (a b => defer
           answered <- dialed a (conn => defer
-            _ <- A.sendAll conn (text ask)
+            _ <- A.sendAll conn (encodeUtf8 ask)
             readToEnd conn)
           _ <- dialed b (conn => deferPure ())
           deferPure answered))
   expectAll [
-    expectEqual (Ok (text "ok", Closed)) got,
+    expectEqual (Ok (encodeUtf8 "ok", Closed)) got,
     expectEqual [["/one"]] (map (map H.requestTarget) peers.peerA.requests),
     expectEqual [] (map (map H.requestTarget) peers.peerB.requests),
     expectFalse peers.peerA.unaccepted,
