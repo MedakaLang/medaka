@@ -1133,11 +1133,12 @@ renameMethodVar qualified members (e@(EMethodAt x ev)) =
       None => e
 renameMethodVar _ _ e = e
 
--- ── #1386: the alias-qualified spelling, resolved AFTER inference ───────────────
+-- ── the alias-qualified spelling, resolved AFTER inference ───────────────────────
 -- `A.mth`, and a member alias `loc` from `import m.{mth as loc}`, reach inference
 -- spelled as written, because that spelling is what makes the occurrence decidable:
 -- rewriting either to a bare `mth` up front merges it with whatever else a bare `mth`
--- names in this module (`renameAliasedMethods`' header, #1386 Repro B, #3708).  Every
+-- names in this module (see the header of `renameAliasedMethods` in
+-- `compiler/types/tc_scope.mdk`).  Every
 -- reader inference needs is supplied under that spelling — the obligation table, the
 -- mark sets, the dispatch index — so the distinction survives exactly as long as it
 -- decides something.

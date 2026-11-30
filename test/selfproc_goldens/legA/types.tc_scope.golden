@@ -44,7 +44,7 @@ declMethodNames : List Decl -> List String
 declMethodNamesOf : Decl -> List String
 declaresCtorNamed : List Decl -> String -> Bool
 depExportsCtorIdent : GraphCtx -> String -> String -> Ident -> Bool
-depRowCarriesMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
+depExportsMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
 dispatchIdxScoped : ModuleCtx -> String -> List ((IfaceRef, String), Int) -> Option Int
 exportsCtorIdentFor : String -> Ident -> List (String, String, Ident) -> Bool
 exportsIdentFor : String -> Ident -> List (String, Ident) -> Bool
