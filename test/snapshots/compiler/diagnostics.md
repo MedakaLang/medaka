@@ -1,5 +1,5 @@
 # META
-source_lines=3637
+source_lines=3649
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -85,6 +85,7 @@ import frontend.visibility.{
 }
 import list.{last}
 import support.ordmap.{
+  omFromNames,
   OrdMap,
   omEmpty,
   omInsert,
@@ -2084,11 +2085,13 @@ stepKeysFor : ChainSteps ->
   List (String, String, List Decl) ->
   StepKeys
 stepKeysFor RecordSteps _ mods = Recording (map moduleStepKey mods)
-stepKeysFor NoSteps owned mods =
-  ReadOnly
-    (map
-      (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
-      mods)
+stepKeysFor NoSteps owned mods = ReadOnly (fileStepKeys owned mods)
+
+fileStepKeys : OrdMap Unit ->
+  List (String, String, List Decl) ->
+  List (Option String)
+fileStepKeys owned =
+  map (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
 
 -- The keys of a drive of [d]'s graph that serves the stdlib modules a seed read
 -- (`interface_files.seedStdlibFiles`) and records nothing, as `check`'s does; None
@@ -2101,6 +2104,15 @@ servingKeys d = match d.fdMods
     map
       (_ => stepKeysFor NoSteps d.fdInputs.diStdlibOwned mods)
       (resolvedPreludeKey d.fdResolved)
+
+-- Only tree files loaded for this drive have binders in its desugared graph.
+export
+servingTreeKeys : List String -> FrontDriveIn -> Option StepKeys
+servingTreeKeys [] _ = None
+servingTreeKeys seeded d =
+  map
+    (_ => ReadOnlyTrees (fileStepKeys (omFromNames seeded omEmpty) d.fdMods))
+    (resolvedPreludeKey d.fdResolved)
 
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a
 -- driver already produced: fold in each module's guard-exhaustiveness, `deriving`
@@ -3654,7 +3666,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "checkGuardExhaustivenessWith" false) (mem "exhaustToLinesWith" false) (mem "topFunDefClauses" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "bindsLocalName" false) (mem "preludeStandaloneShadows" false) (mem "preludeStandaloneSet" false) (mem "preludeStandaloneShadowsWith" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
@@ -3963,9 +3975,14 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "modIdOf" ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))
 (DTypeSig false "stepKeysFor" (TyFun (TyCon "ChainSteps") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "StepKeys")))))
 (DFunDef false "stepKeysFor" ((PCon "RecordSteps") PWild (PVar "mods")) (EApp (EVar "Recording") (EApp (EApp (EVar "map") (EVar "moduleStepKey")) (EVar "mods"))))
-(DFunDef false "stepKeysFor" ((PCon "NoSteps") (PVar "owned") (PVar "mods")) (EApp (EVar "ReadOnly") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "modIdOf") (EVar "m"))) (EVar "owned")) (EApp (EVar "moduleStepKey") (EVar "m")) (EVar "None")))) (EVar "mods"))))
+(DFunDef false "stepKeysFor" ((PCon "NoSteps") (PVar "owned") (PVar "mods")) (EApp (EVar "ReadOnly") (EApp (EApp (EVar "fileStepKeys") (EVar "owned")) (EVar "mods"))))
+(DTypeSig false "fileStepKeys" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "fileStepKeys" ((PVar "owned")) (EApp (EVar "map") (ELam ((PVar "m")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "modIdOf") (EVar "m"))) (EVar "owned")) (EApp (EVar "moduleStepKey") (EVar "m")) (EVar "None")))))
 (DTypeSig true "servingKeys" (TyFun (TyCon "FrontDriveIn") (TyApp (TyCon "Option") (TyCon "StepKeys"))))
 (DFunDef false "servingKeys" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "fdMods") (arm (PList) () (EVar "None")) (arm (PVar "mods") () (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EApp (EApp (EVar "stepKeysFor") (EVar "NoSteps")) (EFieldAccess (EFieldAccess (EVar "d") "fdInputs") "diStdlibOwned")) (EVar "mods")))) (EApp (EVar "resolvedPreludeKey") (EFieldAccess (EVar "d") "fdResolved"))))))
+(DTypeSig true "servingTreeKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FrontDriveIn") (TyApp (TyCon "Option") (TyCon "StepKeys")))))
+(DFunDef false "servingTreeKeys" ((PList) PWild) (EVar "None"))
+(DFunDef false "servingTreeKeys" ((PVar "seeded") (PVar "d")) (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EVar "ReadOnlyTrees") (EApp (EApp (EVar "fileStepKeys") (EApp (EApp (EVar "omFromNames") (EVar "seeded")) (EVar "omEmpty"))) (EFieldAccess (EVar "d") "fdMods"))))) (EApp (EVar "resolvedPreludeKey") (EFieldAccess (EVar "d") "fdResolved"))))
 (DTypeSig false "typecheckDiagsFold" (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))))))
 (DFunDef false "typecheckDiagsFold" ((PVar "outputs") (PVar "sibling") (PVar "served") (PVar "runtimeP") (PVar "coreP") (PVar "mods") (PVar "modPairs") (PVar "tcByMid") (PVar "buckets")) (EBlock (DoLet false false (PVar "preludeDecls") (EBinOp "++" (EVar "runtimeP") (EVar "coreP"))) (DoLet false false (PVar "desugaredPool") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "modPairs"))) (EVar "omEmpty"))) (DoLet false false (PVar "passes") (ERecordCreate "RawPasses" ((fa "rpCoreExports" (EApp (EVar "coreExports") (EVar "coreP"))) (fa "rpSubjectOf" (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "modPairs"))) (fa "rpPool" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "rawPairOf")) (EVar "mods"))) (EVar "omEmpty"))) (fa "rpPrelude" (EVar "preludeDecls")) (fa "rpShadowPool" (EApp (EVar "preludeStandaloneSet") (EVar "preludeDecls"))) (fa "rpShadowGraph" (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "preludeDecls")) (EVar "modPairs"))) (fa "rpOutputs" (EVar "outputs")) (fa "rpDesugared" (EVar "desugaredPool")) (fa "rpTc" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "tcByMid"))) (EVar "omEmpty")))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModuleTc") (EVar "passes")) (EApp (EApp (EApp (EVar "option") (EVar "None")) (ELam ((PVar "k")) (EApp (EApp (EApp (EApp (EApp (EVar "foldGraphPart") (EVar "k")) (EVar "outputs")) (EVar "mods")) (EApp (EVar "listLen") (EVar "modPairs"))) (EVar "desugaredPool")))) (EVar "served"))) (EVar "omEmpty")) (EVar "omEmpty")) (EVar "mods")) (EVar "buckets")))))
 (DData Private "RawPasses" () ((variant "RawPasses" (ConNamed (field "rpCoreExports" (TyCon "ModuleExports")) (field "rpSubjectOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))) (field "rpPool" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (field "rpPrelude" (TyApp (TyCon "List") (TyCon "Decl"))) (field "rpShadowPool" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "rpShadowGraph" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "rpOutputs" (TyCon "DriveOutputs")) (field "rpDesugared" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (field "rpTc" (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))) ())
@@ -4266,7 +4283,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "checkGuardExhaustivenessWith" false) (mem "exhaustToLinesWith" false) (mem "topFunDefClauses" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "bindsLocalName" false) (mem "preludeStandaloneShadows" false) (mem "preludeStandaloneSet" false) (mem "preludeStandaloneShadowsWith" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
@@ -4575,9 +4592,14 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "modIdOf" ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))
 (DTypeSig false "stepKeysFor" (TyFun (TyCon "ChainSteps") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "StepKeys")))))
 (DFunDef false "stepKeysFor" ((PCon "RecordSteps") PWild (PVar "mods")) (EApp (EVar "Recording") (EApp (EApp (EMethodRef "map") (EVar "moduleStepKey")) (EVar "mods"))))
-(DFunDef false "stepKeysFor" ((PCon "NoSteps") (PVar "owned") (PVar "mods")) (EApp (EVar "ReadOnly") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "modIdOf") (EVar "m"))) (EVar "owned")) (EApp (EVar "moduleStepKey") (EVar "m")) (EVar "None")))) (EVar "mods"))))
+(DFunDef false "stepKeysFor" ((PCon "NoSteps") (PVar "owned") (PVar "mods")) (EApp (EVar "ReadOnly") (EApp (EApp (EVar "fileStepKeys") (EVar "owned")) (EVar "mods"))))
+(DTypeSig false "fileStepKeys" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "fileStepKeys" ((PVar "owned")) (EApp (EMethodRef "map") (ELam ((PVar "m")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "modIdOf") (EVar "m"))) (EVar "owned")) (EApp (EVar "moduleStepKey") (EVar "m")) (EVar "None")))))
 (DTypeSig true "servingKeys" (TyFun (TyCon "FrontDriveIn") (TyApp (TyCon "Option") (TyCon "StepKeys"))))
 (DFunDef false "servingKeys" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "fdMods") (arm (PList) () (EVar "None")) (arm (PVar "mods") () (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EApp (EApp (EVar "stepKeysFor") (EVar "NoSteps")) (EFieldAccess (EFieldAccess (EVar "d") "fdInputs") "diStdlibOwned")) (EVar "mods")))) (EApp (EVar "resolvedPreludeKey") (EFieldAccess (EVar "d") "fdResolved"))))))
+(DTypeSig true "servingTreeKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FrontDriveIn") (TyApp (TyCon "Option") (TyCon "StepKeys")))))
+(DFunDef false "servingTreeKeys" ((PList) PWild) (EVar "None"))
+(DFunDef false "servingTreeKeys" ((PVar "seeded") (PVar "d")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EVar "ReadOnlyTrees") (EApp (EApp (EVar "fileStepKeys") (EApp (EApp (EVar "omFromNames") (EVar "seeded")) (EVar "omEmpty"))) (EFieldAccess (EVar "d") "fdMods"))))) (EApp (EVar "resolvedPreludeKey") (EFieldAccess (EVar "d") "fdResolved"))))
 (DTypeSig false "typecheckDiagsFold" (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))))))
 (DFunDef false "typecheckDiagsFold" ((PVar "outputs") (PVar "sibling") (PVar "served") (PVar "runtimeP") (PVar "coreP") (PVar "mods") (PVar "modPairs") (PVar "tcByMid") (PVar "buckets")) (EBlock (DoLet false false (PVar "preludeDecls") (EBinOp "++" (EVar "runtimeP") (EVar "coreP"))) (DoLet false false (PVar "desugaredPool") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "modPairs"))) (EVar "omEmpty"))) (DoLet false false (PVar "passes") (ERecordCreate "RawPasses" ((fa "rpCoreExports" (EApp (EVar "coreExports") (EVar "coreP"))) (fa "rpSubjectOf" (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "modPairs"))) (fa "rpPool" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "rawPairOf")) (EVar "mods"))) (EVar "omEmpty"))) (fa "rpPrelude" (EVar "preludeDecls")) (fa "rpShadowPool" (EApp (EVar "preludeStandaloneSet") (EVar "preludeDecls"))) (fa "rpShadowGraph" (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "preludeDecls")) (EVar "modPairs"))) (fa "rpOutputs" (EVar "outputs")) (fa "rpDesugared" (EVar "desugaredPool")) (fa "rpTc" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "tcByMid"))) (EVar "omEmpty")))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "foldModuleTc") (EVar "passes")) (EApp (EApp (EApp (EVar "option") (EVar "None")) (ELam ((PVar "k")) (EApp (EApp (EApp (EApp (EApp (EVar "foldGraphPart") (EVar "k")) (EVar "outputs")) (EVar "mods")) (EApp (EVar "listLen") (EVar "modPairs"))) (EVar "desugaredPool")))) (EVar "served"))) (EVar "omEmpty")) (EVar "omEmpty")) (EVar "mods")) (EVar "buckets")))))
 (DData Private "RawPasses" () ((variant "RawPasses" (ConNamed (field "rpCoreExports" (TyCon "ModuleExports")) (field "rpSubjectOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))) (field "rpPool" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (field "rpPrelude" (TyApp (TyCon "List") (TyCon "Decl"))) (field "rpShadowPool" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "rpShadowGraph" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "rpOutputs" (TyCon "DriveOutputs")) (field "rpDesugared" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (field "rpTc" (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))))) ())

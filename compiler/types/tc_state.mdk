@@ -393,6 +393,16 @@ raiseToHighWater gctx =
 
 -- A tree file carries authority cells in addition to schemes and existential
 -- ids. A reader must start above the variable ids allocated by this drive.
+-- Reserve before mintGraphCtx so the served evidence lies below the new
+-- drive's cell arrays and above any held prelude segment.
+export
+reserveModuleEvidence : Int -> Int -> Int
+reserveModuleEvidence floor count =
+  let counter = interners.value.lineage.lnEvCounter
+  let first = max floor counter.value
+  counter := first + count
+  first
+
 export
 interfaceHighWater : Unit -> Int
 interfaceHighWater _ =

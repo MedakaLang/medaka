@@ -975,6 +975,7 @@ public export data ScopeAnswers = ScopeAnswers {
 public export data StepKeys =
   | Recording (List (Option String))
   | ReadOnly (List (Option String))
+  | ReadOnlyTrees (List (Option String))
 
 -- What one graph drive is handed besides its output selection: [daValueMain] is the
 -- caller's value-main candidate (`autoPrintWanted`), [daExecutes] names the `async`

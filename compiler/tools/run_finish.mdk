@@ -36,7 +36,11 @@ public export data RunOptions = RunOptions {
 
 -- How `run` drives the program: serving its stdlib modules from their
 -- interface files, or checking every module.
-public export data RunDrive = ServeStdlib | CheckAll deriving (Eq, Debug)
+public export data RunDrive =
+  | ServeStdlib
+  | ServeTrees
+  | CheckAll
+  deriving (Eq, Debug)
 
 -- What `run`'s drive is chosen from, all of it known before the drive: the
 -- engine, the VM's link verdict, whether `--json` was given, whether interface
@@ -50,10 +54,8 @@ public export data DriveFacts = DriveFacts {
   dfStdlibImport : Bool,
 }
 
--- The drive serves the stdlib exactly when the program will be linked against
--- the package (`vmPathFor`): the user-only lowering then reads no library tree.
--- The eval engine, the closed object and a `--json` report lower the whole
--- program from its trees, so they check every module.
+-- A linked VM lowers only the user modules. A plain evaluator run can
+-- instead take the marked library trees from the files its loader verified.
 export
 runDriveFor : DriveFacts -> RunDrive
 runDriveFor facts = match (facts.dfEngine, facts.dfLink)
@@ -61,6 +63,9 @@ runDriveFor facts = match (facts.dfEngine, facts.dfLink)
     && facts.dfStdlibImport
     && vmPathFor verdict.linkPolicy facts.dfJson verdict.linkApplicable
       == ViaPackage => ServeStdlib
+  (EvalEngine, _) if facts.dfInterfaces
+    && facts.dfStdlibImport
+    && not facts.dfJson => ServeTrees
   _ => CheckAll
 
 -- The VM's link verdict for the stdlib under [stdlibRoot]; the eval engine
@@ -81,6 +86,7 @@ servedFor : RunDrive ->
   List (String, List Decl) ->
   (Unit -> <IO> Result String RunProgram) ->
   Option ServedStdlib
+servedFor ServeTrees _ _ = None
 servedFor CheckAll _ _ = None
 servedFor ServeStdlib modules fullDrive = Some ServedStdlib {
   stampedModules = modules,

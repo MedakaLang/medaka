@@ -9,17 +9,23 @@ import support.sexp_value.{
 }
 import types.evidence.{ScopeId(..)}
 import types.interface_sexp.{
-  Reader, at, authorityOfSExp, authoritySExp, effRowOfSExp, effRowSExp, intNode,
-  listOfSExp, listSExp, misfit, monoOfSExp, monoSExp, nested, optionOfSExp,
-  optionSExp, pairOfSExp, pairSExp, predicateSlotOfSExp, predicateSlotSExp,
-  pubSchemeOfSExp, pubSchemeSExp, tagged
+  Reader, at, atomSExp, decJoins, authorityOfSExp, authoritySExp, effRowOfSExp,
+  effRowSExp, intNode, listOfSExp, listSExp, misfit, monoOfSExp, monoSExp,
+  nested, optionOfSExp, optionSExp, pairOfSExp, pairSExp, predicateSlotOfSExp,
+  predicateSlotSExp, pubSchemeOfSExp, pubSchemeSExp, tagged
 }
-import types.module_interface.{ModuleKey, ModuleInterface(..), ModuleTrees(..)}
+import types.module_interface.{
+  FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..)
+}
 import types.interface_frame as F
 import types.interface_frame.{InterfaceFault(..)}
 import types.module_interface_sexp.{
-  decGrant, grantNode, factsFileCodec, ModuleSection(..), ModuleFileCodec(..)
+  decGrant, grantNode, decodeModuleSectionGated, ModuleSection(..),
+  ModuleFileCodec(..)
 }
+import types.prelude_interface.{joinKey}
+import types.effect_rows.{Atom}
+import types.module_tree_ids.{treeIdProblem}
 import types.tc_types.{GrantBinder(..), GrantOcc(..), LocalAbs(..)}
 
 grantBinderNode : GrantBinder -> SExp
@@ -64,6 +70,8 @@ metadata t = tagged "trees" [
   optionSExp (pairSExp SAtom (listSExp SAtom)) t.mtInitOrder,
   listSExp (pairSExp intNode grantOccNode) t.mtGrantOccs,
   listSExp intNode t.mtGrantOnly,
+  intNode t.mtEvFirst,
+  intNode t.mtEvCount,
 ]
 
 -- The module's published evidence and the cells read by its final elaboration
@@ -116,7 +124,7 @@ decOcc path (SList [SAtom "occ", name, cells, ids, trailing, chain]) = do
 decOcc path node = misfit path [("occ", 5)] node
 
 decMetadata : List Decl -> EvTable -> Reader ModuleTrees
-decMetadata marked evidence path (SList [SAtom "trees", tops, locals, ids, grants, sources, bounds, values, promoted, mainS, init, occs, only]) =
+decMetadata marked evidence path (SList [SAtom "trees", tops, locals, ids, grants, sources, bounds, values, promoted, mainS, init, occs, only, first, count]) =
   do
     let p = at path "trees"
     topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 1) tops
@@ -155,7 +163,11 @@ decMetadata marked evidence path (SList [SAtom "trees", tops, locals, ids, grant
       init
     occurrences <- listOfSExp (pairOfSExp atomInt decOcc) (p 11) occs
     grantOnly <- listOfSExp atomInt (p 12) only
+    start <- atomInt (p 13) first
+    size <- atomInt (p 14) count
     Ok ModuleTrees {
+      mtEvFirst = start,
+      mtEvCount = size,
       mtMarked = marked,
       mtEvidence = evidence,
       mtGrantOccs = occurrences,
@@ -171,7 +183,7 @@ decMetadata marked evidence path (SList [SAtom "trees", tops, locals, ids, grant
       mtMain = scheme,
       mtInitOrder = order,
     }
-decMetadata _ _ path node = misfit path [("trees", 12)] node
+decMetadata _ _ path node = misfit path [("trees", 14)] node
 
 export
 decodeTreePayload : String -> Result SexpError (ModuleTrees, EvTable)
@@ -191,32 +203,64 @@ decodeTreePayload text = do
       seWhat = "trailing text after tree metadata",
     }
 
--- The first line carries the module's diagnostics and export bindings from
--- the same recording as its trees. All three ordinal-keyed tables thus come
--- from one writer even if a different process rewrites the facts-only file.
+-- The digest binds the trees to the facts from the very same recording,
+-- including binder and authority ids that can differ between writers.
 export
-treeFileCodec : ModuleFileCodec
-treeFileCodec = ModuleFileCodec {
-  mfTag = "medaka-module-trees",
-  mfEncode = treeSectionLine,
-  mfDecode = readTreeSection,
-}
+treeFileTag : String
+treeFileTag = "medaka-module-trees"
 
-treeSectionLine : ModuleSection -> String
-treeSectionLine s = match s.msInterface.miTrees
+export
+treeFileCodec : String -> ModuleFileCodec
+treeFileCodec facts =
+  let digest = F.sha256Hex facts
+  ModuleFileCodec {
+    mfTag = treeFileTag,
+    mfEncode = treeSectionLine digest,
+    mfDecode = readTreeSection facts digest,
+  }
+
+treeSectionLine : String -> ModuleSection -> String
+treeSectionLine digest s = match s.msInterface.miTrees
   Some trees =>
-    "\{factsFileCodec.mfEncode s}\{encodeTreePayload trees s.msInterface.miEvTable}\n"
+    let header =
+      renderSExp
+        (tagged "marked" [
+          SAtom digest,
+          tagged "joins" [listSExp (listSExp atomSExp) s.msJoins],
+        ])
+    "\{header}\n\{encodeTreePayload trees s.msInterface.miEvTable}\n"
   None => panic "tree section without recorded trees"
 
-readTreeSection : ModuleKey ->
+treeHeader : Reader (String, List (List Atom))
+treeHeader path (SList [SAtom "marked", SAtom digest, js]) =
+  map (joins => (digest, joins)) (decJoins (at path "marked" 2) js)
+treeHeader path node = misfit path [("marked", 2)] node
+
+readTreeSection : String ->
+  String ->
+  ModuleKey ->
   String ->
   String ->
   Result InterfaceFault ModuleSection
-readTreeSection key path text = match F.splitAfterLine text
+readTreeSection facts digest key path text = match F.splitAfterLine text
   None => F.refuse path "missing tree payload"
-  Some (facts, payload) => do
-    section <- factsFileCodec.mfDecode key path facts
-    (trees, evidence) <- mapErr Malformed (decodeTreePayload payload)
-    let mi =
-      { section.msInterface | miTrees = Some trees, miEvTable = evidence }
-    Ok ({ section | msInterface = mi })
+  Some (header, payload) => do
+    node <- mapErr Malformed (parseSExp header)
+    (expected, joins) <- mapErr Malformed (treeHeader path node)
+    if expected /= digest then
+      Err (StaleKey "interface (.mdki)")
+    else do
+      let matches = js => all (j => elem (joinKey j) (map joinKey js)) joins
+      (_, value) <- decodeModuleSectionGated
+        (k => if k.fkModule == key.mkModule then None else Some "module")
+        matches
+        key
+        facts
+      match value
+        None => F.refuse path "no matching facts section"
+        Some mi => do
+          (trees, evidence) <- mapErr Malformed (decodeTreePayload payload)
+          let full = { mi | miTrees = Some trees, miEvTable = evidence }
+          match treeIdProblem full trees
+            Some why => F.refuse path why
+            None => Ok ModuleSection { msJoins = joins, msInterface = full }

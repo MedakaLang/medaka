@@ -53,7 +53,7 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
 import support.stage_count.{stageExit}
 import support.util.{joinNl, joinWith, lookupAssoc, envOr}
 import types.effect_rows.{Atom, renderAtom}
-import types.interface_frame.{KeyGate}
+import types.interface_frame.{KeyGate, sha256Hex}
 import types.module_interface.{
   FileKey(..), ModuleInterface(..), ModuleTrees(..), ModuleKey(..),
   currentModuleInterfaces, retainModuleInterfaces
@@ -62,7 +62,7 @@ import types.module_interface_sexp.{
   ModuleSection(..), ModuleFileCodec(..), factsFileCodec, encodeModuleFileWith,
   decodeModuleFileGatedWith, isModuleFile, readModuleFileKeyWith
 }
-import types.module_tree_sexp.{treeFileCodec}
+import types.module_tree_sexp.{treeFileCodec, treeFileTag}
 import types.tc_state.{interfaceHighWater}
 import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), encodeInterface,
@@ -530,30 +530,25 @@ cleanSections mods runs m =
           (filter (mi => mi.miKey.mkModule == m.lmId) run.prInterfaces))
     runs
 
--- [sections] with those that encode alike under [key] made one, listing every
+-- [sections] with those that encode alike made one, listing every
 -- join of them: a section is addressed by its content, so equal sections share
 -- one entry.
-mergedSections : FileKey ->
+mergedSections : List (List (List Atom), ModuleInterface) -> List ModuleSection
+mergedSections =
+  mergedSectionsWith (section => sha256Hex (factsFileCodec.mfEncode section))
+
+mergedSectionsWith : (ModuleSection -> String) ->
   List (List (List Atom), ModuleInterface) ->
   List ModuleSection
-mergedSections = mergedSectionsWith factsFileCodec
+mergedSectionsWith fingerprint sections =
+  map snd (fold (acc s => placeSection fingerprint s acc) [] sections)
 
-mergedSectionsWith : ModuleFileCodec ->
-  FileKey ->
-  List (List (List Atom), ModuleInterface) ->
-  List ModuleSection
-mergedSectionsWith codec key sections =
-  map snd (fold (acc s => placeSection codec key s acc) [] sections)
-
-placeSection : ModuleFileCodec ->
-  FileKey ->
+placeSection : (ModuleSection -> String) ->
   (List (List Atom), ModuleInterface) ->
   List (String, ModuleSection) ->
   List (String, ModuleSection)
-placeSection codec key (joins, mi) acc =
-  let body = encodeModuleFileWith codec key 0 [
-    ModuleSection { msJoins = [], msInterface = mi },
-  ]
+placeSection fingerprint (joins, mi) acc =
+  let body = fingerprint ModuleSection { msJoins = [], msInterface = mi }
   match find (e => fst e == body) acc
     Some _ =>
       map
@@ -653,8 +648,50 @@ buildRuns paths targets = do
   mods <- mapErr
     (e => "cannot load \{joinWith ", " paths}: \{e}")
     (loadModuleClosure root ids)
-  runs <- withProbe root ids (probe => map (driveModules inputs probe) profiles)
+  initial <- withProbe root ids (probe =>
+    map (driveModules inputs probe) profiles)
+  runs <- traverse
+    ((profile, run) => completeUnblocked inputs root mods profile run)
+    (zip profiles initial)
   Ok (inputs, mods, runs, ids)
+
+-- Resolve can reject the synthetic import graph before its tree drive runs.
+-- Recheck its unaffected modules together so they still receive both files.
+completeUnblocked : PreludeInputs ->
+  String ->
+  List LoadedModule ->
+  Option TargetProfile ->
+  ProfileRun ->
+  <IO> Result String ProfileRun
+completeUnblocked inputs root mods profile run
+  | isEmpty run.prErrors = Ok run
+  | otherwise =
+    let blocked = taintedIds mods run
+    let trees =
+      omFromNames
+        (map
+          (mi => mi.miKey.mkModule)
+          (filter (mi => isSome mi.miTrees) run.prInterfaces))
+        omEmpty
+    let missing =
+      filter (m => not (omHasKey m.lmId blocked || omHasKey m.lmId trees)) mods
+    if isEmpty missing then
+      Ok run
+    else do
+      recovered <- withProbe root (map (m => m.lmId) missing) (probe =>
+        driveModules inputs probe profile)
+      let replaced = omFromNames (map (m => m.lmId) missing) omEmpty
+      Ok ({ run |
+        prInterfaces =
+          filter
+              (mi => omHasKey mi.miKey.mkModule replaced)
+              recovered.prInterfaces
+            ++ filter
+              (mi => not (omHasKey mi.miKey.mkModule replaced))
+              run.prInterfaces,
+        prErrors = run.prErrors ++ recovered.prErrors,
+        prHigh = max run.prHigh recovered.prHigh,
+      })
 
 writeModule : List (String, FileKey) ->
   List LoadedModule ->
@@ -665,20 +702,22 @@ writeModule keys mods runs m = match lookupAssoc m.lmId keys
   None => reportFailure mods runs m
   Some key =>
     let clean = cleanSections mods runs m
-    let sections = mergedSections key clean
+    let sections = mergedSections clean
     if isEmpty sections then
       reportFailure mods runs m
     else
       let target = moduleInterfacePath m.lmPath
-      let trees =
-        mergedSectionsWith
-          treeFileCodec
-          key
-          (filter (s => isSome (snd s).miTrees) clean)
       let facts = (
         target,
         encodeModuleFileWith factsFileCodec key (highWaterOf sections) sections,
       )
+      let codec = treeFileCodec (snd facts)
+      let trees =
+        mergedSectionsWith
+          (section =>
+            sha256Hex (factsFileCodec.mfEncode section)
+              ++ sha256Hex (codec.mfEncode section))
+          (filter (s => isSome (snd s).miTrees) clean)
       let files =
         if isEmpty trees then
           [facts]
@@ -688,7 +727,7 @@ writeModule keys mods runs m = match lookupAssoc m.lmId keys
             (
               elabPath m.lmPath,
               encodeModuleFileWith
-                treeFileCodec
+                codec
                 key
                 (fold max 0 (map (r => r.prHigh) runs))
                 trees,
@@ -797,8 +836,11 @@ showElabLines digest key pe =
 showElabFile : String -> <IO> Unit
 showElabFile path = match readFile path
   Err e => cannotReadInterface path e
-  Ok text if S.startsWith "(\{treeFileCodec.mfTag} " text =>
-    showModuleFile treeFileCodec path text
+  Ok text if S.startsWith "(\{treeFileTag} " text =>
+    let companion = "\{S.take (S.length path - 1) path}i"
+    match readFile companion
+      Err e => cannotReadInterface companion e
+      Ok facts => showModuleFile (treeFileCodec facts) path text
   Ok text => match readElabFile text
     Err fault =>
       failWith "medaka interface show: `\{path}`: \{renderElabFault fault}"

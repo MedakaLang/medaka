@@ -25,6 +25,7 @@ import types.module_interface.{
   fileKeyText, fileKeysOf, applyModuleInterface, applyModuleTrees,
   currentModuleInterfaces, retainModuleInterfaces, seedModuleInterfaces
 }
+import types.module_tree_ids.{treeIdProblem}
 import types.module_tree_sexp.{encodeTreePayload, decodeTreePayload}
 import types.interface_frame.{sha256Hex}
 import types.module_interface_test_support.{
@@ -915,6 +916,50 @@ test "a fresh drive retains only the grant occurrences of the tree it restores" 
             ]
           None => fail "the reader recorded no trees"
         None => fail "the reader recorded no interface"
+    None => fail "could not read the prelude pair"
+
+test "tree validation requires each marked operator to have exactly one matching evidence row" =
+  match preludePair ()
+    Some (runtime, core) =>
+      let _ = treeDrive 4761 "validate-files" runtime core servedTreeMods
+      match interfaceOf "st_box"
+        Some mi => match mi.miTrees
+          Some trees => match mi.miEvTable ++ trees.mtEvidence
+            row :: _ =>
+              let shape = (EvEntry id _) => EvEntry id (EvHead "Box")
+              let validate =
+                table cells =>
+                  treeIdProblem
+                    { mi | miEvTable = table }
+                    { trees | mtEvidence = cells }
+              expectEach [
+                (
+                  "the recording is usable",
+                  expectEqual None (treeIdProblem mi trees),
+                ),
+                (
+                  "duplicate",
+                  expectTrue
+                    (isSome (validate (row :: mi.miEvTable) trees.mtEvidence)),
+                ),
+                (
+                  "shape",
+                  expectTrue
+                    (isSome
+                      (validate
+                        (map shape mi.miEvTable)
+                        (map shape trees.mtEvidence))),
+                ),
+                ("missing", expectTrue (isSome (validate [] []))),
+                (
+                  "impossible block",
+                  expectTrue
+                    (isSome (treeIdProblem mi { trees | mtEvCount = -1 })),
+                ),
+              ]
+            [] => fail "the operator published no evidence"
+          None => fail "the library recorded no trees"
+        None => fail "the library recorded no interface"
     None => fail "could not read the prelude pair"
 
 test "decoded library trees replay grants and produce the cold program's evidence and output" =

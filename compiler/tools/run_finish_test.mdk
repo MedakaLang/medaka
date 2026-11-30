@@ -71,7 +71,7 @@ test "the drive serves the stdlib for a linked VM run and for no other combinati
     ]
     (map fst (filter ((_, drive) => drive == ServeStdlib) combinations))
 
-test "each input alone sends the drive back to checking every module" = expectEach
+test "the engine, link policy and available files select the drive" = expectEach
   [
     (
       "linked VM run",
@@ -79,7 +79,7 @@ test "each input alone sends the drive back to checking every module" = expectEa
     ),
     (
       "eval engine",
-      expectEqual CheckAll (driveOf EvalEngine LinkAuto False True True True),
+      expectEqual ServeTrees (driveOf EvalEngine LinkAuto False True True True),
     ),
     (
       "MEDAKA_VM_LINK=closed",

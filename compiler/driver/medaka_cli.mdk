@@ -68,6 +68,7 @@ import driver.interface_files.{
   preludeDeclsVerdict,
   reportStaleLine,
   seedStdlibFiles,
+  seedStdlibTreeFiles,
   interfacesDisabled,
   loadsStdlibModule,
   packageSourceDigests,
@@ -227,6 +228,7 @@ import driver.diagnostics.{
   mainShapeWarnings,
   mainEntryError,
   servingKeys,
+  servingTreeKeys,
 }
 import json.{
   Json(..),
@@ -2899,8 +2901,13 @@ runRunCmd sources argv =
         dfInterfaces = not (interfacesDisabled ()),
         dfStdlibImport = loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
       }
-      if drive == ServeStdlib then
-        seedStdlibFiles runAbort prelude ownedStdlib modsWithPath
+      let seededTrees = match drive
+        ServeTrees =>
+          seedStdlibTreeFiles runAbort prelude ownedStdlib modsWithPath modsD
+        ServeStdlib =>
+          seedStdlibFiles runAbort prelude ownedStdlib modsWithPath
+          []
+        CheckAll => []
       let perfTLoad = now ()
       emitPhase perfOn "load" (perfTLoad - perfT0) target
       -- One front-end run (`frontEnd`), the same raw-tree passes and resolve
@@ -2924,7 +2931,7 @@ runRunCmd sources argv =
       let frontOf drove =
         frontEnd
           cliStdlibExportsEnv
-          (d => elaborateRun drove d executionDriver)
+          (d => elaborateRun drove seededTrees d executionDriver)
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
@@ -3098,15 +3105,19 @@ desugarPair (mid, p) = (mid, desugarIn mid p)
 -- evidence `executedTrees` wraps the elaborated trees with.  A drive that serves
 -- the stdlib serves the modules the seed read (`servingKeys`).
 elaborateRun : RunDrive ->
+  List String ->
   FrontDriveIn ->
   EntryKey ->
   <IO> (EntryAnalysis, TcReport, DriveOutputs)
-elaborateRun drive d executionDriver =
+elaborateRun drive seeded d executionDriver =
   let resolved = d.fdResolved
   let modsD = resolvedModules resolved
   let (analysis, report, outputs) =
     analyzeKeyedReport
-      (if drive == ServeStdlib then servingKeys d else None)
+      (match drive
+        ServeStdlib => servingKeys d
+        ServeTrees => servingTreeKeys seeded d
+        CheckAll => None)
       (executedMainInputs d.fdInputs executionDriver modsD)
       (valueMainCandidate (resolvedCore resolved) modsD)
       (Some executionDriver.binding)

@@ -469,19 +469,19 @@ line with exit 1, as it does for the trees line.
 **The other stdlib modules' interfaces (`stdlib/<module>.mdki`).** `medaka interface write
 <module.mdk>...` (or `--stdlib`, below) checks every module named in one drive per profile (the full IO join and
 `wasmgc/browser-worker`, or each `--target`) below the stdlib directory that holds `runtime.mdk`
-and `core.mdk`, and writes `<module>.mdki` beside each. A module's file holds one section per
+and `core.mdk`, and writes `<module>.mdki` and `<module>.mdke` beside each checked module. A module's file holds one section per
 distinct interface, each listing the joins it is valid under, and is keyed by the module's import
 closure (its id, its source digest, its imports' key digests, the two prelude digests and the
 compiler), not by a path or a process. A module that does not check under a profile has no section
 for it; a module that checks under none, or that imports one that does not, leaves no file, has its
 diagnostics printed, and makes the command exit 1, while the other modules named are still written.
 A module that does not load fails the whole command (`medaka interface write: cannot load <paths>:
-<the loader's message>`) and nothing is written. No `.mdke` or `.mdkd` is written for a module. `interface show <file.mdki>` reads the header tag
+<the loader's message>`) and nothing is written. The `.mdke` holds the module's marked declarations, evidence and grant information. Its digest of the companion `.mdki` ties both files to the same recording. `interface show <file.mdki>` reads the header tag
 (`medaka-module` for a module's file) and prints the key fields, the high-water (the largest
 existential or pattern-authority id the sections hold: a quantified id is replaced by a fresh
 variable when a scheme is instantiated, and a module holding a weak top-level variable is never
 written), the section count and, per section, its joins and counts. `interface verify <module.mdk>...` reads
-the header alone and prints `fresh`, `stale: <component>` (`module`, `source`, `imports`, `prelude`,
+the facts header and every tree section, including its matching facts, and prints `fresh`, `stale: <component>` (`module`, `source`, `imports`, `prelude`,
 `compiler` or `format`; `source` also when the module does not load) or `missing`, exit 0 only on
 `fresh`; with several modules each line is `<module.mdk>: <verdict>`. `--stdlib`, on `write` and on
 `verify` in place of the modules named, stands for every non-test module below the stdlib directory
@@ -490,7 +490,7 @@ the others, with the prelude written first as always; a module named beside it i
 (exit 1). That list has one producer, `driver.interface_files.stdlibModulePaths`; `make medaka` and
 both CI binary setups call `interface write --stdlib` and `interface verify --stdlib`, so
 `runtime.mdki` is written too and a module that imports `stdio_async` is served. The format version
-is 10: the index line repeats the header's high-water, which the header's digest covers, and a
+is 11. The index line repeats the header's high-water, which the header's digest covers, and a
 header whose `(high n)` is not the index's is refused (`stale: file`) before any section is read.
 
 `check`, `check --json` and a linked `run --engine vm` serve a stdlib module from its `.mdki` when the file is fresh (its key
@@ -507,6 +507,12 @@ exit 1, as it does for core's. A section other than the one the join selects is 
 path, so only `interface show` verifies it. The VM run takes the full drive when the package
 does not apply, `MEDAKA_VM_LINK=closed`, or `--json` is selected. If user-only lowering
 cannot handle a program after a served drive, the run retries with the full drive.
+
+Plain `run` with the eval engine reads the matching tree section and its companion facts.
+It moves the saved evidence into a fresh range and matches the saved binders to the declarations
+in this process. This lets one program import libraries written by separate compiler processes.
+A missing tree section falls back to source. A damaged tree file or a missing or mismatched
+facts companion follows the same stale-file reporting and strict-mode rules as `check`.
 
 ✅ **DRAINED by S-5.** `check --types` under `--json` used to be a silent drop: `medaka check
 --types ok.mdk` printed `main : Unit`; `medaka check --json --types ok.mdk` printed the same

@@ -385,12 +385,8 @@ runs:
         fi
         echo "artifact provenance OK: emitter stamp matches this checkout ($stamped)"
 
-    # stdlib/core.mdki, core.mdke and core.mdkd, and the <module>.mdki of every other
-    # stdlib module, are gitignored and not shipped in the artifact: each is a pure
-    # function of its module's sources (and of core's, for a module), so re-deriving
-    # them here (a core check, a tree-arm elaboration and a desugar of core, then one
-    # drive over the other modules) is never stale, whereas a shipped copy would have
-    # to be trusted like the stamp.
+    # Generate each module's .mdki and .mdke and the prelude's core.mdkd
+    # from this checkout with its verified compiler.
     - name: Write the stdlib interface files (derived from this checkout)
       if: inputs.binary == 'artifact'
       shell: bash
