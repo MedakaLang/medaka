@@ -100,6 +100,16 @@ refsOf n decls =
       _ => [])
     (flatMap declExprs decls)
 
+-- The plain `EVar` occurrences of [n] in the bodies of [decls].
+export
+bareVarsOf : String -> List Decl -> Int
+bareVarsOf n decls =
+  count
+    (e => match e
+      EVar m => m == n
+      _ => False)
+    (flatMap declExprs decls)
+
 preludeSrc : String
 preludeSrc =
   """

@@ -26,7 +26,14 @@ import test.{
   expectTrue, fail
 }
 import list.{last, replicate, sort}
-import frontend.name_scope_test.{declExprs, declId, declRef, exprsOf, refsOf}
+import frontend.name_scope_test.{
+  bareVarsOf,
+  declExprs,
+  declId,
+  declRef,
+  exprsOf,
+  refsOf,
+}
 import types.tc_mark.{scopeAnswersOf}
 import types.tc_types.{ScopeAnswers(..)}
 import frontend.desugar.{desugar}
@@ -853,14 +860,6 @@ isLocalRef : NameRef -> Bool
 isLocalRef (Local _) = True
 isLocalRef (Global _) = False
 
-bareVarsOf : String -> List Decl -> Int
-bareVarsOf n decls =
-  count
-    (e => match e
-      EVar m => m == n
-      _ => False)
-    (flatMap declExprs decls)
-
 bindersNamed : String -> List Decl -> List BinderId
 bindersNamed n decls =
   map snd (filterList (p => fst p == n) (flatMap declBinders decls))
@@ -1185,6 +1184,83 @@ test "True holds the builtin constructor identity, and the catalog's Ref the run
         (refsOf "Ref" (stampedCatalog "bare")),
     ),
   ]
+
+-- A prelude that uses its own interface method, its own constructor, a catalog extern and
+-- `True` in its own bodies.
+stampCore : List Decl
+stampCore =
+  desugar
+    (parse
+      """
+interface Same a where
+  same : a -> a -> Bool
+
+public export data Option a = Some a | None
+
+label : Int -> Option String
+label x = if same x 1 then Some (intToString x) else None
+
+flag = True
+""")
+
+-- [stampCore] stamped as a drive stamps core's text checked under [mid]: the prelude
+-- pass checks it as `""`, core's text as the program's module as `core`.
+stampedCore : String -> List Decl
+stampedCore mid =
+  let answers =
+    scopeAnswersOf (resolveGraph (openWalk catalogDecls stampCore) [])
+  let (top, _) = stampTopScope mid stampCore
+  map (stampDeclWith (answers.saReference mid) top) stampCore
+
+-- The `EVar`s left in the bodies of [decls].
+varsLeft : List Decl -> Int
+varsLeft decls =
+  count
+    (e => match e
+      EVar _ => True
+      _ => False)
+    (flatMap declExprs decls)
+
+test "core's own method, constructor, catalog extern and True hold the identity core's scope binds, under the prelude pass's id and core's alike" = expectEach
+  [
+    (
+      "method",
+      expectEqual
+        [declRef NsMethod "core" "same"]
+        (refsOf "same" (stampedCore "")),
+    ),
+    (
+      "constructor",
+      expectEqual
+        [declRef NsCtor "core" "Some", declRef NsCtor "core" "None"]
+        (refsOf "Some" (stampedCore "") ++ refsOf "None" (stampedCore "")),
+    ),
+    (
+      "catalog extern",
+      expectEqual
+        [declRef NsValue "runtime" "intToString"]
+        (refsOf "intToString" (stampedCore "")),
+    ),
+    (
+      "True",
+      expectEqual
+        [Global (Ident NsCtor identOriginBuiltin "True")]
+        (refsOf "True" (stampedCore "")),
+    ),
+    (
+      "core's id answers as the prelude pass's",
+      expectEqual
+        (map (n => refsOf n (stampedCore "")) stampCoreNames)
+        (map (n => refsOf n (stampedCore "core")) stampCoreNames),
+    ),
+    (
+      "no EVar left",
+      expectEqual [0, 0] (map (mid => varsLeft (stampedCore mid)) ["", "core"]),
+    ),
+  ]
+
+stampCoreNames : List String
+stampCoreNames = ["same", "Some", "None", "intToString", "True", "x"]
 
 -- A single file whose imports name core under `C` and, once a string interpolates,
 -- under the generated `$core`.

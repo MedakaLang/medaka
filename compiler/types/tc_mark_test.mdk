@@ -47,9 +47,11 @@ import frontend.parser.{
 }
 import frontend.resolve.{
   openWalk,
+  resolveFile,
   resolveGraph,
   stampDeclWith,
   stampTopScope,
+  userModuleId,
 }
 import support.ordmap.{
   OrdMap,
@@ -714,7 +716,7 @@ interface Loc a where
 -- ── what a spelling names ─────────────────────────────────────────────────
 
 -- `lib` exports a value; `bit_test` imports it and declares an interface method; `core` is
--- resolved like any module but answers nothing, since a drive marks core without a scope.
+-- resolved like any module, core's text under test, and its scope answers core's two ids.
 referenceUnits : List (String, List Decl)
 referenceUnits = [
   (
@@ -767,8 +769,80 @@ test "a spelling names the declaration the scope of the module id asked binds it
       "a name the scope does not bind",
       expectNone (reference "bit_test" "nothing"),
     ),
-    ("a module id the scopes do not hold", expectNone (reference "" "libV")),
-    ("core, which no scope answers for", expectNone (reference "core" "coreV")),
+    (
+      "a module id the scopes do not hold",
+      expectNone (reference "nowhere" "libV"),
+    ),
+    (
+      "core, by the program's own core module",
+      expectEqual
+        (Some (declRef NsValue "core" "coreV"))
+        (reference "core" "coreV"),
+    ),
+    (
+      "the prelude pass's id, as core",
+      expectEqual (reference "core" "coreV") (reference "" "coreV"),
+    ),
+    ("a name core's scope does not bind", expectNone (reference "" "libV")),
+  ]
+
+-- `ext` exports `map`, which `m` imports; the prelude declares `map` and `Option` too.
+coreKeyUnits : List (String, List Decl)
+coreKeyUnits = [
+  ("ext", parse "export\nmap : Int -> Int\nmap x = x\n"),
+  ("m", parse "import ext.{map}\nuse = map 1\n"),
+]
+
+coreKeyPrelude : List Decl
+coreKeyPrelude =
+  parse
+    "map : Int -> Int\nmap x = x\npublic export data Option a = Some a | None\n"
+
+test "core's scope answers the prelude pass's id and core's alike, and a module under its own id keeps its own answer" =
+  let reference = (answersOf coreKeyPrelude coreKeyUnits).saReference
+  expectEach [
+    (
+      "a module under its own id",
+      expectEqual (Some (declRef NsValue "ext" "map")) (reference "m" "map"),
+    ),
+    (
+      "the prelude pass's id",
+      expectEqual (Some (declRef NsValue "core" "map")) (reference "" "map"),
+    ),
+    ("core's id", expectEqual (reference "" "map") (reference "core" "map")),
+    (
+      "a constructor under both ids",
+      expectEqual
+        [
+          Some (declRef NsCtor "core" "Some"),
+          Some (declRef NsCtor "core" "Some"),
+        ]
+        [reference "" "Some", reference "core" "Some"],
+    ),
+  ]
+
+-- Core's text as a single file: resolve scopes it as `__user__` against the prelude it
+-- is, and a drive checks it as `core`.
+test "core's text checked as a single file is answered from the prelude's scope, never the file's" =
+  let rp = resolveFile (openWalk [] coreKeyPrelude) userModuleId coreKeyPrelude
+  let reference = (scopeAnswersOf rp).saReference
+  expectEach [
+    (
+      "a constructor",
+      expectEqual
+        (Some (declRef NsCtor "core" "Some"))
+        (reference "core" "Some"),
+    ),
+    (
+      "a value",
+      expectEqual (Some (declRef NsValue "core" "map")) (reference "core" "map"),
+    ),
+    (
+      "the file's own id keeps its own scope",
+      expectEqual
+        (Some (declRef NsCtor userModuleId "Some"))
+        (reference userModuleId "Some"),
+    ),
   ]
 
 -- `lib` exports a value and a constructor spelled alike but for case; `user` imports all

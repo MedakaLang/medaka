@@ -112,6 +112,7 @@ import map as IdMap
 import frontend.resolve.{
   ResolvedProgram,
   primitiveConstructors,
+  resolvedCoreScope,
   resolvedRuntime,
   resolvedScopes,
 }
@@ -722,18 +723,47 @@ declaredIn units =
 
 -- What the program's module scopes answer, from the scope resolve built for each
 -- module (`frontend.resolve.resolvedScopes`), and the runtime catalog those scopes'
--- prelude rung answers from.  Core has no scope here: it marks its own names
--- without a scope class, whichever module resolve scoped as `core`.
+-- prelude rung answers from.  Core marks its own names without a scope class,
+-- whichever module resolve scoped as `core`; its occurrences are stamped from
+-- core's scope under both ids a drive checks core by: `""`, the prelude pass,
+-- and `core`, core's text as the program's module.
 export
 scopeAnswersOf : ResolvedProgram -> ScopeAnswers
 scopeAnswersOf rp =
-  let userScopes = omDelete "core" (resolvedScopes rp)
+  let scopes = resolvedScopes rp
+  let userScopes = omDelete "core" scopes
+  let built = Ref None
   ScopeAnswers {
     saScopeClass = scopeClassFrom userScopes,
     saAliasKey = aliasKeyFrom userScopes,
-    saReference = referenceFrom userScopes,
+    saReference =
+      mid =>
+        if mid == "" || mid == "core" then
+          n => referenceIn (coreScopeIn built scopes rp) n
+        else
+          referenceFrom userScopes mid,
     saRuntime = resolvedRuntime rp,
   }
+
+-- Core's scope, built on the first question and kept in [built] for the drive:
+-- the program's own `core` module when it has one (core's text under test,
+-- resolved against no prelude), else the scope of the program's prelude.  A
+-- drive that takes core from its interface stamps none of core's text and never
+-- asks.  The module of a single file whose text is core's is scoped as
+-- `__user__`, whose own rung names core's constructors and methods as that
+-- module's, so it never answers here.
+coreScopeIn : Ref (Option NameScope) ->
+  OrdMap NameScope ->
+  ResolvedProgram ->
+  NameScope
+coreScopeIn built scopes rp = match !built
+  Some scope => scope
+  None =>
+    let scope = match omLookup "core" scopes
+      Some own => own
+      None => resolvedCoreScope rp
+    built := Some scope
+    scope
 
 -- The drive's scope answers, or the gap that left a drive without them.  It is
 -- `toResult` with the panic's text, a function of its own so a test can read that
@@ -764,7 +794,11 @@ aliasKeyFrom scopes mid k = match omLookup mid scopes
 referenceFrom : OrdMap NameScope -> String -> String -> Option NameRef
 referenceFrom scopes mid n = do
   scope <- omLookup mid scopes
-  referenceOf (namespaceBinding scope (spellingNs n) n)
+  referenceIn scope n
+
+-- The declaration [scope] binds [n] to, as `referenceFrom` reads it.
+referenceIn : NameScope -> String -> Option NameRef
+referenceIn scope n = referenceOf (namespaceBinding scope (spellingNs n) n)
 
 referenceOf : Option NameBinding -> Option NameRef
 referenceOf (Some (Bound _ i)) = Some (Global i)

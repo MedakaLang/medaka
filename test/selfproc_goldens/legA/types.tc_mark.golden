@@ -7,6 +7,7 @@ boundInsert : List String -> Map String String -> Map String String
 boundOfList : List String -> Map String String
 buildStandaloneShadowsGraph : List Decl -> List Decl -> List String
 constrainedSigNames : List Decl -> List String
+coreScopeIn : Ref (Option NameScope) -> Map String NameScope -> ResolvedProgram -> NameScope
 declaredIn : List (String, List Decl) -> Ident -> Bool
 finishModuleMarking : ModuleMarking -> TcEnv -> Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 freshLocalAbsName : GraphCtx -> String -> String
@@ -49,6 +50,7 @@ rebuildGroupDeclsGo : Map String (List (List Pat, Expr)) -> Map String (List (Li
 rebuildLetBinds : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> List LetBind -> (List LetBind, Map String (List (List Pat, Expr)))
 recMarkMembers : ModuleCtx -> Map String Unit -> List (String, Mono) -> List ScopedMember -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 referenceFrom : Map String NameScope -> String -> String -> Option NameRef
+referenceIn : NameScope -> String -> Option NameRef
 referenceOf : Option NameBinding -> Option NameRef
 rewriteArgArm : ModuleCtx -> ArgRw -> Map String String -> Arm -> Arm
 rewriteArgField : ModuleCtx -> ArgRw -> Map String String -> FieldAssign -> FieldAssign

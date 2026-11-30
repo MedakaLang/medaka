@@ -4902,6 +4902,19 @@ resolvedScopes (ResolvedProgram _ _ _ mods) =
 resolvedScope : ResolvedModule -> NameScope
 resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 
+-- The scope of the program's prelude, core, built by the rule every module's is
+-- (`resolveModuleG`): its own declarations over the prelude rung.  Built on each
+-- call, so a drive asks for it only when it stamps core's text.
+export
+resolvedCoreScope : ResolvedProgram -> NameScope
+resolvedCoreScope (ResolvedProgram key rt core _) =
+  let ps = preludeScopeFor key rt core
+  nameScopeWith
+    "core"
+    ps.psNames
+    core
+    (flatMap (importedSurfaces (surfaceOfModule ps omEmpty)) core)
+
 -- ── binding-reference stamping (stampTopScope, stampExpr) ───────────────────
 -- Stamps every surviving plain `EVar x` occurrence with the binder it names
 -- (`ERef x ref`): `Local` the BinderId of a lambda/function parameter, `let`,
@@ -6526,7 +6539,8 @@ stampGraphTyOrigins sibling reference coreDecls modules =
     map (typeDeclaredIn "core") (dataRecordNames coreDecls)
       ++ map (ifaceDeclaredIn "core") (interfaceNamesOf coreDecls)
       ++ map (effectDeclaredIn "core") (effectNames coreDecls)
-  let coreS = stampOneModule coreTypes omEmpty "core" (_ => None) coreDecls
+  let coreS =
+    stampOneModule coreTypes omEmpty "core" (reference "core") coreDecls
   -- A test sibling's occurrences are stamped against its subject's full view
   -- (`importerSubject`); every module's exports for the modules after it are
   -- its exported view.

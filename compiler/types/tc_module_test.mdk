@@ -16,10 +16,10 @@ import support.diag_codes.{DiagCode(..), codeText}
 import frontend.exhaust.{oracleAccEmpty}
 import test.{expectAll, expectEach, expectEqual, expectNotEqual}
 import frontend.ast.{
-  Decl(..), EvEntry(..), EvVal(..), Loc(..), Ns(..), Route(..), Ty(..),
-  TyConOrigin(..), tyConBuiltin, variantName
+  Decl(..), EvEntry(..), EvVal(..), Expr(..), Loc(..), Ns(..), Route(..),
+  Ty(..), TyConOrigin(..), tyConBuiltin, variantName
 }
-import frontend.name_scope_test.{declRef, refsOf}
+import frontend.name_scope_test.{bareVarsOf, declRef, refsOf}
 import types.tc_state.{
   freshGraphRun, carryModuleCtx, probeGraphCtx, initialModuleCtx
 }
@@ -428,9 +428,14 @@ test "a body check under a module id the envelope never indexed says so, once" =
 -- The tree `checkBodyImpl` returns for module [mid] of [mods] (id, source), checked in a
 -- graph that holds all of [mods].
 stampedTree : String -> List (String, String) -> List Decl
-stampedTree mid mods =
+stampedTree mid mods = stampedTreeAs mid mid mods
+
+-- The tree `checkBodyImpl` returns for the declarations of module [src] of [mods],
+-- checked as module [mid].
+stampedTreeAs : String -> String -> List (String, String) -> List Decl
+stampedTreeAs mid src mods =
   let (m, decls) = prepared mods
-  let (_, tree, _) = bodyCheckedFull mid m (optionOr [] (lookupAssoc mid decls))
+  let (_, tree, _) = bodyCheckedFull mid m (optionOr [] (lookupAssoc src decls))
   tree
 
 -- `ext` and the subject module export one value each; the module that reads them is
@@ -503,8 +508,27 @@ test "a module stamped under the id its scope is keyed by holds the identities t
     ),
   ]
 
-test "a module checked under an id with no scope gets no answer: its imported names stay EVar and nothing panics" =
-  expectEqual [] (refsOf "shown" (stampedTree "" stampMods))
+test "a module checked under an id with no scope of its own gets no answer for its imports: they stay EVar and nothing panics" = expectEach
+  [
+    (
+      "an id no scope holds",
+      expectEqual
+        ([], 1)
+        (
+          refsOf "shown" (stampedTreeAs "ghost" "bit_test" stampMods),
+          bareVarsOf "shown" (stampedTreeAs "ghost" "bit_test" stampMods),
+        ),
+    ),
+    (
+      "the prelude pass's id, answered by core's scope",
+      expectEqual
+        ([], 1)
+        (
+          refsOf "shown" (stampedTreeAs "" "bit_test" stampMods),
+          bareVarsOf "shown" (stampedTreeAs "" "bit_test" stampMods),
+        ),
+    ),
+  ]
 
 -- ── what a graph is stamped with ──────────────────────────────────────────
 
