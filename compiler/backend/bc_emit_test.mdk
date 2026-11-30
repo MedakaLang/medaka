@@ -95,23 +95,19 @@ renameSentinel : Expr -> Expr
 renameSentinel (EVar "__fallthrough__") = EVar fallthroughName
 renameSentinel e = e
 
-test "bytecode emission copies argument slots and emits exact tail calls" = withObject
+test "bytecode reads parameters from incoming slots and emits exact tail calls" = withObject
   "id x = x\nforward y = id y\nmain = forward 42\n"
   (object => expectAll [
     expectEqual (Ok ()) (validateObject object),
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 35 [],
       ]
       (instructions object 0),
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 33 [0, 1],
         Instruction 35 [],
       ]
@@ -145,28 +141,22 @@ test "nested closures capture lexical slots and tail overapplication stays dynam
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 7 [1, 1],
         Instruction 35 [],
       ]
       (instructions object 0),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 96 [0],
-        Instruction 1 [1],
+        Instruction 1 [0],
         Instruction 12 [2],
         Instruction 35 [],
       ]
       (instructions object 1),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 7 [0, 0],
-        Instruction 1 [1],
+        Instruction 1 [0],
         Instruction 0 [0],
         Instruction 34 [2],
         Instruction 35 [],
@@ -181,8 +171,6 @@ test "frame identities from separate top-level functions stay distinct" = withOb
     expectEqual 5 (length (object : BytecodeObject).functions),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 7 [3, 0],
         Instruction 35 [],
       ]
@@ -312,8 +300,6 @@ test "nested capture forwarding uses the immediate parent's capture vector" = wi
   (object => expectAll [
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 96 [0],
         Instruction 7 [2, 1],
         Instruction 35 [],
@@ -321,8 +307,6 @@ test "nested capture forwarding uses the immediate parent's capture vector" = wi
       (instructions object 1),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 96 [0],
         Instruction 35 [],
       ]
@@ -658,7 +642,7 @@ test "tuple parameter patterns check shape before reading fields" = withObject
   "first (x, _) = x\nmain = first (1, 2)\n"
   (object => expectAll [
     expectEqual
-      [1, 2, 1, 23, 20, 1, 16, 2, 1, 2, 1, 16, 2, 1, 35, 27]
+      [1, 23, 20, 1, 16, 2, 1, 2, 1, 16, 2, 1, 35, 27]
       (map ((Instruction opcode _) => opcode) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -951,15 +935,11 @@ test "boolean clause guards branch to the next clause on failure" = withObject
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
-        Instruction 20 [30],
+        Instruction 20 [20],
         Instruction 0 [0],
-        Instruction 19 [35],
-        Instruction 19 [36],
+        Instruction 19 [25],
+        Instruction 19 [26],
         Instruction 35 [],
-        Instruction 1 [0],
-        Instruction 2 [2],
         Instruction 0 [1],
         Instruction 35 [],
       ]

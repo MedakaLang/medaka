@@ -494,11 +494,18 @@ is 11. The index line repeats the header's high-water, which the header's digest
 header whose `(high n)` is not the index's is refused (`stale: file`) before any section is read.
 
 Each module's `.mdkd` holds the located declarations returned by the parser before the loader
-resolves imports. Plain `run` on either engine reads this file for sources in the physical stdlib
-directory. Its header identifies the module, exact source bytes, format and compiler. A missing
+resolves imports. Both forms of `check` and plain `run` on either engine read this file for
+sources in the physical stdlib directory. Its header identifies the module, exact source bytes,
+format and compiler. A missing
 file or a different source text falls back to parsing. A misplaced or damaged file produces a
 diagnostic and falls back, or exits 1 under `MEDAKA_STRICT`. `MEDAKA_NO_INTERFACE` disables this
 reader as well. `interface verify` checks the syntax body and its digest alongside the other files.
+The editor consults saved syntax on a dependency's first parse-cache miss. Open buffers supply
+their current text. An unusable file falls back to the parser, and the language server reports a
+damaged file in a `window/logMessage` warning while continuing to publish source diagnostics.
+Project diagnostics and type queries also reuse a fresh checked stdlib interface. An edit to
+a library or its imports selects the current source graph silently. Repeated requests preserve
+the identity of a verified interface while its bytes, import closure and selected IO join match.
 
 `check`, `check --json` and a linked `run --engine vm` serve a stdlib module from its `.mdki` when the file is fresh (its key
 matches the module's import closure now) and holds a section for the drive's IO join; every other

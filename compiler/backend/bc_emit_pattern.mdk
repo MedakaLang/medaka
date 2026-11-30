@@ -29,6 +29,7 @@ patternCanFail _ = True
 
 bindSlot : PatternEmit -> String -> Int -> Result EmitFault Unit
 bindSlot env name input = match M.get name env.bindings
+  Some slot if slot == input => Ok ()
   Some slot =>
     instruction env.output 1 [input]
     Ok (instruction env.output 2 [slot])
@@ -160,16 +161,13 @@ matchPattern env input = go
         env.output
         "record pattern emission is not supported yet: core_ir_lower rewritePat turns a record pattern of a declared type into a positional constructor pattern"
 
--- Consumes the value on top of the stack. On success, every binder has its
--- planned slot; on mismatch, control jumps to the caller's failure label.
-export
-emitPattern : EmitState ->
+patternEnv : EmitState ->
   FunctionEmit ->
   Pat ->
   List SlotBinding ->
   Int ->
-  Result EmitFault Unit
-emitPattern state output pattern bindings failed =
+  Result EmitFault PatternEmit
+patternEnv state output pattern bindings failed =
   let slots =
     M.fromList
       (map (binding => ((binding : SlotBinding).name, binding.slot)) bindings)
@@ -180,7 +178,34 @@ emitPattern state output pattern bindings failed =
       "recursive pattern cells are not supported yet: bc_frames allocates cells only for recursive lets, which bc_emit_bindings emits without emitPattern"
   else if M.keys slots /= binderNames pattern then
     failure env.output "pattern binders disagree with frame metadata"
-  else match (pattern, bindings)
+  else
+    Ok env
+
+-- Parameters already occupy frame slots, including when a previous clause
+-- fell through. Inspect the incoming word in place.
+export
+emitParameter : EmitState ->
+  FunctionEmit ->
+  Int ->
+  Pat ->
+  List SlotBinding ->
+  Int ->
+  Result EmitFault Unit
+emitParameter state output slot pattern bindings failed = do
+  env <- patternEnv state output pattern bindings failed
+  matchPattern env slot pattern
+
+-- A let or match consumes its input from the operand stack.
+export
+emitPattern : EmitState ->
+  FunctionEmit ->
+  Pat ->
+  List SlotBinding ->
+  Int ->
+  Result EmitFault Unit
+emitPattern state output pattern bindings failed = do
+  env <- patternEnv state output pattern bindings failed
+  match (pattern, bindings)
     (PVar _ _ _, [binding]) => Ok (instruction output 2 [binding.slot])
     (PWild, []) => Ok (instruction output 3 [])
     _ =>

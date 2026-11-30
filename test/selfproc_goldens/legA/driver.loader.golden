@@ -65,9 +65,9 @@ loadProgramE : String -> List String -> <IO> Result LoadError (List (String, Lis
 loadProgramFilesE : (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedCached : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result String (List (String, String, List Decl))
 loadProgramFilesLocatedCachedE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
-loadProgramFilesLocatedCachedNotesE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesLocatedCachedNotesE : (String -> String -> <IO> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
 loadProgramFilesLocatedCachedSourcesE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> (Result LoadError (List (String, String, List Decl)), Map String String)
-loadProgramFilesLocatedCachedSourcesNotesE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), Map String String)
+loadProgramFilesLocatedCachedSourcesNotesE : (String -> String -> <IO> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), Map String String)
 loadProgramFilesLocatedE : (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedNotesE : (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
 loadProgramFilesUsing : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
@@ -124,6 +124,7 @@ packageOf : PackageNotes -> DepLine -> String
 packageWins : String -> Option String -> Bool
 parentDir : String -> String
 parseCachedLocated : Ref (Map String (List Decl)) -> String -> Result ParseError (List Decl)
+parseCachedWith : (String -> <a> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> String -> <a> Result ParseError (List Decl)
 parsedModule : (String -> String -> <IO> Result ParseError (List Decl)) -> String -> String -> <IO> Result LoadError (List Decl)
 pathFromManifest : String -> DepLine -> <IO> String
 projectTrustedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String

@@ -3,9 +3,9 @@ import ir.core_ir.{
   CStmt(..), givenNames
 }
 import ir.core_walk.{patBinderIds}
-import frontend.ast.{Pat, BinderId(..), Loc(..), noDeclLoc}
+import frontend.ast.{Pat(..), BinderId(..), Loc(..), noDeclLoc}
 import map as M
-import list.{reverse}
+import list.{mapWithIndex, reverse}
 
 -- Addresses on optimized Core are not lexical answers. This VM-owned value
 -- resolves the final tree without changing it; emission consumes these facts.
@@ -173,13 +173,21 @@ allocate : FrameState -> Bool -> (String, Option (String, Int)) -> SlotBinding
 allocate state cell (name, binder) =
   let slot = !state.nextSlot
   state.nextSlot := slot + 1
-  SlotBinding {
-    name = name,
-    owner = state.identity,
-    slot = slot,
-    cell = cell,
-    binder = binder,
-  }
+  slotBinding state cell slot name binder
+
+slotBinding : FrameState ->
+  Bool ->
+  Int ->
+  String ->
+  Option (String, Int) ->
+  SlotBinding
+slotBinding state cell slot name binder = SlotBinding {
+  name = name,
+  owner = state.identity,
+  slot = slot,
+  cell = cell,
+  binder = binder,
+}
 
 binderId : BinderId -> Option (String, Int)
 binderId (BinderId moduleName ordinal) =
@@ -256,11 +264,19 @@ planClause : FrameState -> Scope -> Int -> CClause -> FramedClause
 planClause state scope arity (clause@(CClause pats body)) =
   if length pats /= arity then
     defect state (ClauseArity state.identity arity (length pats))
-  let parameters =
-    map (pat => map (allocate state False) (patternNames pat)) pats
+  let parameters = mapWithIndex (parameterBindings state) pats
   let inner = fold extend scope parameters
   let body2 = planNode state inner body
   FramedClause { source = clause, parameters = parameters, body = body2 }
+
+-- Clause selection leaves the incoming words intact. A closure captures a
+-- parameter's value before a tail call can reuse its frame.
+parameterBindings : FrameState -> Int -> Pat -> List SlotBinding
+parameterBindings state slot = go
+  where
+    go (PVar name _ id) = [slotBinding state False slot name (binderId id)]
+    go (PAnn pat _) = go pat
+    go pat = map (allocate state False) (patternNames pat)
 
 export
 layoutFunction : Loc -> List CClause -> Result (List FrameDefect) FunctionFrame

@@ -776,6 +776,16 @@ retainModuleInterfaces mids =
   let cache = moduleCacheRef.value
   moduleCacheRef := { cache | mcEntries = omRestrict mids cache.mcEntries }
 
+-- A server's next drive must miss any file its current load could not seed.
+export
+forgetModuleInterfaces : List String -> Unit
+forgetModuleInterfaces [] = ()
+forgetModuleInterfaces mids =
+  let cache = moduleCacheRef.value
+  moduleCacheRef := { cache |
+    mcEntries = fold (acc mid => omDelete mid acc) cache.mcEntries mids,
+  }
+
 -- Adds interfaces read from elsewhere.  The serials handed out afterwards start
 -- above theirs.
 export
