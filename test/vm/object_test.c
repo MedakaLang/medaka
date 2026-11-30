@@ -69,7 +69,7 @@ static int run_fault(object b, mdk_vm_limits limits, const char *reason) {
   return 0;
 }
 
-static int native_layout(object b, int list) {
+static int native_layout(object b, unsigned array_length) {
   mdk_vm_fault fault;
   mdk_vm_result result;
   mdk_vm_program *program = mdk_vm_load(b.bytes, b.size, &fault);
@@ -80,8 +80,8 @@ static int native_layout(object b, int list) {
   GC_gcollect();
   long long *cell = (long long *)(uintptr_t)result.value;
   ok = result.root && cell[1] == 85;
-  if (list) ok = ok && cell[0] == MDK_TAG_CONS && mdk_list_index(result.value, 1) == 85;
-  else ok = ok && cell[MDK_ARRAY_LENGTH_SLOT] == 1 && cell[MDK_ARRAY_ELEMENTS_SLOT] == 85;
+  if (!array_length) ok = ok && cell[0] == MDK_TAG_CONS && mdk_list_index(result.value, 1) == 85;
+  else ok = ok && cell[MDK_ARRAY_LENGTH_SLOT] == array_length && cell[MDK_ARRAY_ELEMENTS_SLOT] == 85;
   mdk_vm_result_destroy(&result);
   if (!ok) fprintf(stderr, "VM aggregate disagrees with native layout\n");
   return !ok;
@@ -104,6 +104,12 @@ int vm_object_tests(void) {
   memset(valid.bytes, 0, valid.size);
   mdk_vm_result result;
   mdk_vm_limits limits = {100, 100, 100};
+  if (mdk_vm_run(program, 0, (mdk_vm_limits){100, 100, 1}, &result, &fault) ||
+      !fault.reason || strcmp(fault.reason, "VM instruction limit reached") ||
+      fault.function != 0 || fault.offset != 5) {
+    fprintf(stderr, "budget fault did not name the pending return instruction\n");
+    mdk_vm_program_destroy(program); return 1;
+  }
   int ok = mdk_vm_run(program, 0, limits, &result, &fault);
   mdk_vm_program_destroy(program);
   if (!ok || result.value != 85 || result.peak_frames != 1 || result.peak_words != 2) {
@@ -221,8 +227,15 @@ int vm_object_tests(void) {
   if (run_fault(make_object(bad_dynamic_arity, sizeof(bad_dynamic_arity), 0), limits,
                 "VM instruction limit reached")) return 1;
   const unsigned char list[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_NIL, MDK_BC_CONS, MDK_BC_RETURN};
-  if (native_layout(make_object(list, sizeof(list), 0), 1)) return 1;
-  const unsigned char array[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_ARRAY, 1, 0, 0, 0, MDK_BC_RETURN};
-  if (native_layout(make_object(array, sizeof(array), 0), 0)) return 1;
+  if (native_layout(make_object(list, sizeof(list), 0), 0)) return 1;
+  const unsigned lengths[] = {1, 61, 62, 63, 80};
+  for (size_t i = 0; i < sizeof(lengths) / sizeof(*lengths); ++i) {
+    unsigned count = lengths[i];
+    object code = {0};
+    byte(&code, MDK_BC_CONST); word(&code, 0);
+    for (unsigned j = 1; j < count; ++j) byte(&code, MDK_BC_DUP);
+    byte(&code, MDK_BC_ARRAY); word(&code, count); byte(&code, MDK_BC_RETURN);
+    if (native_layout(make_object(code.bytes, (unsigned)code.size, 0), count)) return 1;
+  }
   return 0;
 }
