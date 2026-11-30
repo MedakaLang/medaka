@@ -17,7 +17,8 @@ import frontend.visibility.{useModuleIds}
 import types.effect_rows.{Atom}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..), fileKeysOf,
-  moduleInterfaceIdentity, moduleSourceKey, seedModuleInterfaces
+  moduleInterfaceIdentity, moduleSourceKey, seedModuleInterfaces,
+  forgetModuleInterfaces
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
@@ -700,7 +701,7 @@ driveJoin _ =
 -- the module cache from each fresh one and report the stale ones in one line,
 -- through [stop] under MEDAKA_STRICT (`reportStaleLine`).  `check`, `check --json`
 -- and a `run` whose drive serves the stdlib (`tools.run_drive.runDriveFor`) call
--- this: the LSP, the MCP server and every other verb seed no module file.
+-- this. The MCP file check delivers its notice on the individual request.
 export
 seedStdlibFiles : (String -> <IO> Unit) ->
   PreludeInputs ->
@@ -708,10 +709,16 @@ seedStdlibFiles : (String -> <IO> Unit) ->
   List LoadedDecls ->
   <IO> Unit
 seedStdlibFiles stop inputs owned loaded =
-  reportStaleLine
-    stop
-    None
-    (moduleStaleLine (seedModuleFiles inputs owned loaded))
+  reportStaleLine stop None (seedStdlibNotice inputs owned loaded)
+
+-- A server returns this notice to the request whose source graph it seeded.
+export
+seedStdlibNotice : PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> Option String
+seedStdlibNotice inputs owned loaded =
+  moduleStaleLine (seedModuleFiles inputs owned loaded)
 
 -- Seed the module cache from the files of the stdlib modules among [loaded] (the
 -- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),
@@ -724,7 +731,13 @@ seedModuleFiles : PreludeInputs ->
   List LoadedDecls ->
   <IO> List (String, FileVerdict)
 seedModuleFiles inputs owned loaded =
-  reverse (seedFilesFrom FactFiles inputs owned loaded).sdVerdicts
+  let done = seedFilesFrom FactFiles inputs owned loaded
+  -- Even a fresh header is insufficient when an import could not be seeded.
+  forgetModuleInterfaces
+    (filterMap
+      ((mid, _) => if omHasKey mid done.sdSeeded then None else Some mid)
+      done.sdVerdicts)
+  reverse done.sdVerdicts
 
 data SeedFiles = FactFiles | TreeFiles Int (OrdMap (List Decl))
 

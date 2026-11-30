@@ -12,13 +12,17 @@ import list.{get, indexed, zip, take, drop}
 import string as S
 import support.util.{lookupAssoc}
 import driver.build_cmd.{readPreludeSourcesAs}
+import driver.loader.{loadProgramFilesLocatedE, loadErrorMessage}
 import driver.interface_files.{
   staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
-  stdlibModulePaths
+  stdlibModulePaths, seedStdlibNotice
 }
-import types.module_interface.{FileKey(..), fileKeyText}
+import types.module_interface.{
+  FileKey(..), ModuleKey(..), ModuleInterface(..), fileKeyText,
+  currentModuleInterfaces
+}
 import types.module_interface_sexp.{encodeModuleFile}
 import types.module_interface_test_support.{
   stagePrelude, twiceSrc, quadSrcOver, underCheckRoot
@@ -472,6 +476,46 @@ writeModules root = match runCommandBatch "env" 1 [
 ]
   [Ok (0, _, _)] => Ok ()
   other => Err "interface write failed: \{debug other}"
+
+test "a warm server drops both an unreadable interface and its importer, then serves the repaired files" = withScratchDir
+  (root => match shipped ()
+    None => fail "could not read shipped prelude"
+    Some sh =>
+      let lib = "\{root}/stdlib"
+      let app = "\{root}/app"
+      let run = do
+        _ <- stageCheckRoot root
+        _ <- writeModules root
+        inputs <- readPreludeSourcesAs sh.shKey.ikCompiler lib
+        mods <- mapErr
+          loadErrorMessage
+          (loadProgramFilesLocatedE (_ => None) "\{app}/main.mdk" [app, lib])
+        valid <- readFile "\{lib}/a.mdki"
+        let seeded =
+          () =>
+            let notice = seedStdlibNotice inputs ["a", "b"] mods
+            let names =
+              map (mi => mi.miKey.mkModule) (currentModuleInterfaces ())
+            (notice, filter (mid => elem mid names) ["a", "b"])
+        let fresh = seeded ()
+        _ <- writeFile "\{lib}/a.mdki" "torn"
+        let torn = seeded ()
+        _ <- writeFile "\{lib}/a.mdki" valid
+        Ok [fresh, torn, seeded ()]
+      match run
+        Err e => fail e
+        Ok rows =>
+          expectEqual
+            [
+              (None, ["a", "b"]),
+              (
+                Some
+                  "stdlib module interfaces stale: checking stdlib/a.mdk (file)",
+                [],
+              ),
+              (None, ["a", "b"]),
+            ]
+            rows)
 
 -- One spawned run: exit code (None when it did not start), stdout and stderr.
 data CheckRun = CheckRun {

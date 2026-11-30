@@ -3448,15 +3448,16 @@ cjSingleParts target src decls diags =
 -- `stdlibDir` is the <root>/stdlib dir; roots are derived from the target's
 -- directory + stdlibDir.
 export
-checkJsonFile : Bool ->
+checkJsonFile : CheckSeed ->
+  Bool ->
   String ->
   String ->
   String ->
   String ->
   <IO> (String, Bool)
-checkJsonFile allowInternal rsrc csrc target stdlibDir =
+checkJsonFile seed allowInternal rsrc csrc target stdlibDir =
   let (cj, hasErr, _) =
-    checkJsonFileParts (_ _ => ()) allowInternal rsrc csrc target stdlibDir
+    checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir
   (ppCheckJson cj, hasErr)
 
 -- What `checkJsonFileParts` calls before the drive: the stdlib-owned module ids
@@ -3467,8 +3468,8 @@ export type CheckSeed = List String -> List LoadedDecls -> <IO> Unit
 -- check --json` runs this rather than `checkJsonFile` so it can fold the
 -- target refusal into the SAME `{"files":[…]}` envelope, judged from the drive
 -- it hands back.  [seed] is handed the stdlib-owned module ids and the loaded
--- modules once the load succeeds, before the drive: `check --json` seeds the
--- module cache from interface files there, every other caller nothing.
+-- modules once the load succeeds, before the drive. CLI and MCP file checks
+-- seed the module cache from interfaces for the active target profile there.
 export
 checkJsonFileParts : CheckSeed ->
   Bool ->
