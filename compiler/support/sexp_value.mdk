@@ -104,12 +104,6 @@ skipWsAt b n p0 = go p0
       | p < n && isWsByte (byteBlockGetUnsafe p b) = go (p + 1)
       | otherwise = p
 
-sliceText : ByteBlock -> Int -> Int -> String
-sliceText b i j =
-  let blk = byteBlockMake (j - i)
-  byteBlockBlit b i blk 0 (j - i)
-  byteBlockToString blk
-
 bareEnd : ByteBlock -> Int -> Int -> Int
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
@@ -168,13 +162,13 @@ unescapeGo b i0 j out k0 = go i0 k0
           go (i + 1) (k + 1)
 
 -- The text of the quoted atom whose body is the bytes `i` up to `j`.
-quotedText : ByteBlock -> Int -> Int -> Bool -> String
-quotedText b i j esc
+quotedText : String -> ByteBlock -> Int -> Int -> Bool -> String
+quotedText text b i j esc
   | esc =
     let out = byteBlockMake (j - i)
     let k = unescapeGo b i j out 0
     byteBlockToString (byteBlockCopyUnsafe k out)
-  | otherwise = sliceText b i j
+  | otherwise = stringSliceBytes i j text
 
 -- ── the tree reader ─────────────────────────────────────────────────────────
 
@@ -214,7 +208,7 @@ readNodes input pos open items parents =
             open
             items
             parents
-            (SAtom (quotedText bytes (p + 1) e esc))
+            (SAtom (quotedText input.text bytes (p + 1) e esc))
         else if e == -1 then
           failAt p "unterminated string"
         else
@@ -265,6 +259,7 @@ parseSExp text =
 -- half-read value.
 
 export data SexpCursor = SexpCursor {
+  scText : String,
   scBytes : ByteBlock,
   scLen : Int,
   scPos : Ref Int,
@@ -276,6 +271,7 @@ cursorOf : String -> SexpCursor
 cursorOf text =
   let b = byteBlockFromString text
   SexpCursor {
+    scText = text,
     scBytes = b,
     scLen = byteBlockLength b,
     scPos = Ref 0,
@@ -393,6 +389,16 @@ cursorInt cur =
     else
       0 - v
 
+-- A grammar delimiter ends the slice on a codepoint boundary. An explicit
+-- byte advance can start it inside a codepoint, where decoding is lossy.
+cursorSlice : SexpCursor -> Int -> Int -> Int -> String
+cursorSlice cur first start end
+  | first >= 128 && first < 192 =
+    let bytes = byteBlockMake (end - start)
+    byteBlockBlit cur.scBytes start bytes 0 (end - start)
+    byteBlockToString bytes
+  | otherwise = stringSliceBytes start end cur.scText
+
 -- A bare or quoted atom, escapes resolved.
 export
 cursorAtom : SexpCursor -> String
@@ -405,7 +411,7 @@ cursorAtom cur =
         cursorFail cur ""
       else
         cursorStep cur (e + 1)
-        quotedText cur.scBytes (p + 1) e esc
+        quotedText cur.scText cur.scBytes (p + 1) e esc
   else if c < 0 || isSpecialByte c then
     cursorFail cur ""
   else
@@ -414,7 +420,7 @@ cursorAtom cur =
       cursorFail cur ""
     else
       cursorStep cur e
-      sliceText cur.scBytes p e
+      cursorSlice cur c p e
 
 -- A bare atom of exactly one byte, as that byte: the compact tag a codec can
 -- read without building a string.
@@ -497,7 +503,7 @@ cursorSkipText cur =
   if p >= cur.scLen || e <= p then
     cursorFail cur ""
   else
-    sliceText cur.scBytes p e
+    cursorSlice cur (byteBlockGetUnsafe p cur.scBytes) p e
 
 skipNodeAt : ByteBlock -> Int -> Int -> Int -> Bool -> Int
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.

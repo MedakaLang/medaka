@@ -45,6 +45,7 @@ import ir.core_ir.{
   CallSite(..), CallMode(..), originModule, DeclFacts, siteSentinelName,
   LinkedInstance(..)
 }
+import set as Labels
 import map as M
 import list.{filterMap, reverse, zip}
 import support.util.{fallthroughName}
@@ -663,6 +664,24 @@ emitListUnit state output self = do
     output
     output.unit.frame.clauses
 
+-- The buffer is newest first. When a forward jump lands directly on RETURN,
+-- its arm can return the value already on the operand stack.
+functionCodeOrder : List AsmItem -> List AsmItem
+functionCodeOrder items = go items False empty []
+  where
+    go [] _ _ code = code
+    go ((item@(Label label)) :: rest) returning targets code =
+      let next = if returning then Labels.insert label targets else targets
+      go rest returning next (item :: code)
+    go ((item@(Emit 19 [LabelTarget target])) :: rest) _ targets code =
+      if Labels.has target targets then
+        go rest True targets (Emit 35 [] :: code)
+      else
+        go rest False targets (item :: code)
+    go ((item@(Emit 35 [])) :: rest) _ targets code =
+      go rest True targets (item :: code)
+    go (item :: rest) _ targets code = go rest False targets (item :: code)
+
 emitUnit : EmitState ->
   M.Map String SelfRef ->
   FunctionUnit ->
@@ -674,7 +693,7 @@ emitUnit state candidates unit =
       Some self if supportsListFrame self unit.frame =>
         emitListUnit state output self
       _ => emitClauses (emitExpr state) state output unit.frame.clauses
-    assembled <- match assemble (reverse !output.code) []
+    assembled <- match assemble (functionCodeOrder !output.code) []
       Err fault => failure output (display fault)
       Ok result => Ok result
     let code =

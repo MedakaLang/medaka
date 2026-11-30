@@ -507,15 +507,26 @@ stdlibModuleParser : Bool ->
   PreludeInputs ->
   <IO> ModuleParser
 stdlibModuleParser enabled notice inputs =
+  shippedModuleParser notice (if enabled then Some inputs else None)
+
+-- A child with no writer identity and a structured request with no files
+-- both use the located source parser.
+export
+shippedModuleParser : (String -> <IO> Unit) ->
+  Option PreludeInputs ->
+  <IO> ModuleParser
+shippedModuleParser notice inputs =
   let source = _ src => parseLocatedResult src
-  if not enabled || inputs.pnCompiler == "" || interfacesDisabled () then
-    source
-  else match canonicalizePath inputs.pnStdlibDir
-    Err _ => source
-    Ok root =>
-      path src => match savedSyntax notice root inputs.pnCompiler path src
-        Some decls => Ok decls
-        None => parseLocatedResult src
+  match inputs
+    Some prelude if prelude.pnCompiler /= ""
+      && not
+        (interfacesDisabled ()) => match canonicalizePath prelude.pnStdlibDir
+      Err _ => source
+      Ok root =>
+        path src => match savedSyntax notice root prelude.pnCompiler path src
+          Some decls => Ok decls
+          None => parseLocatedResult src
+    _ => source
 
 savedSyntax : (String -> <IO> Unit) ->
   String ->

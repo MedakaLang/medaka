@@ -60,13 +60,15 @@ import driver.interface_files.{
   PreludeInputs(..),
   seedStdlibTreeFiles,
   preludeCompilerEnv,
-  shippedInputs,
+  shippedInputsFor,
+  shippedModuleParser,
+  reportStaleLine,
 }
 import driver.front_gate.{
   JsonFront(..),
   cliStdlibExports,
   diagJsonPathOfEnv,
-  frontGate,
+  frontGateUsing,
   frontGateJson,
   frontGateOfEnv,
   resolveRefusal,
@@ -125,6 +127,7 @@ import driver.loader.{
   dropPathTriple,
   loadErrorMessage,
   loadProgramFilesLocatedE,
+  loadProgramFilesUsing,
   findProjectRoot,
   manifestSiteRoot,
   modIdToPath,
@@ -261,20 +264,22 @@ emitDriveInputs profile ask = match (ask.askOwnership, ask.askPreludeSrcs)
     diSibling = ask.askSibling,
   }
 
--- The prelude's interface and elaborated trees beside `core.mdk` in [stdlibDir],
--- held for this process when the spawning `medaka` named its compiler identity
--- (`preludeCompilerEnv`); with none, or with a file that does not load, the
--- drive elaborates core as it always did.  This process prints nothing about
--- either file: the verb that spawned it reports the verdict.
-holdShippedPrelude : String -> String -> String -> <IO> Option PreludeInputs
-holdShippedPrelude stdlibDir rsrc csrc = match getEnv preludeCompilerEnv
+-- The CLI hands its writer identity to its matching emitter child. Standalone
+-- probes have no such identity.
+childPreludeInputs : String -> String -> String -> <IO> Option PreludeInputs
+childPreludeInputs stdlibDir rsrc csrc = match getEnv preludeCompilerEnv
   None => None
   Some "" => None
-  Some id =>
-    let inputs = { shippedInputs stdlibDir rsrc csrc | pnCompiler = id }
-    let _ = loadPreludeInterface inputs
-    let _ = loadPreludeElab inputs
-    Some inputs
+  Some id => Some (shippedInputsFor id stdlibDir rsrc csrc)
+
+-- The parent reports the prelude files' verdicts. The child holds whichever
+-- files it can use for this drive.
+holdShippedPrelude : Option PreludeInputs -> <IO> Unit
+holdShippedPrelude None = ()
+holdShippedPrelude (Some inputs) =
+  let _ = loadPreludeInterface inputs
+  let _ = loadPreludeElab inputs
+  ()
 
 -- `driveModules` for a terminal that needs the loader's `(modId, path, decls)`
 -- triples and the route's ask (`runEmitAsked`) as well — the emit drivers do,
@@ -351,71 +356,77 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
     Ok (rsrc, csrc)
   match r
     Err e => failWith e
-    Ok (rsrc, csrc) => match (frontGateOfEnv (), diagJsonPathOfEnv ())
-      -- `medaka build --json` asked for the gate's verdict as `check --json`'s
-      -- envelope, written to `path` (`driver/front_gate.mdk`).
-      (Some allowInternal, Some path) =>
-        let verdict = frontGateJson allowInternal (dirOf coreP) entry
-        writeGateAck ()
-        match verdict
-          Err cj => refuseJson path cj
-          Ok (mods, front) =>
-            emitLoaded
-              runEmit
-              (rsrc, csrc)
-              (_ => EmitJson path front)
-              coreP
-              entry
-              front.jfRoots
-              mods
-              (desugaredPrelude rsrc)
-              (desugaredPrelude csrc)
-              (desugaredWithoutPaths mods)
-      -- `medaka build` asked for its front-end gate, whose verdict is final and
-      -- whose graph is the one elaborated (`driver/front_gate.mdk`).
-      (Some allowInternal, None) =>
-        let verdict = frontGate allowInternal (dirOf coreP) rsrc csrc entry
-        writeGateAck ()
-        match verdict
-          Err msg => refuseBuild msg
-          Ok g =>
-            let resolved = g.fgResolved
-            emitLoaded
-              runEmit
-              (rsrc, csrc)
-              (_ => EmitResolved resolved)
-              coreP
-              entry
-              g.fgRoots
-              g.fgMods
-              (resolvedRuntime resolved)
-              (resolvedCore resolved)
-              (resolvedModules resolved)
-      -- No gate: the graph is resolved once, under `medaka test`'s walk (internal
-      -- externs allowed), and the emitter child refuses a program that resolve
-      -- rejects as the gate refuses it before any drive; an oracle probe drives it
-      -- anyway.  Either way the drive is handed resolve's value.
-      (None, _) => match loadProgramFilesLocatedE (_ => None) entry roots
-        Err e => failWith (moduleLoadHint (loadErrorMessage e))
-        Ok mods =>
-          let runtimeD = desugaredPrelude rsrc
-          let coreD = desugaredPrelude csrc
-          let modsD = desugaredWithoutPaths mods
-          emitLoaded
-            runEmit
-            (rsrc, csrc)
-            (sibling =>
-              let resolved =
-                resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
-              refuseResolved role (dirOf coreP) entry mods resolved
-              EmitResolved resolved)
-            coreP
-            entry
-            roots
-            mods
-            runtimeD
-            coreD
-            modsD
+    Ok (rsrc, csrc) =>
+      let shipped = childPreludeInputs (dirOf coreP) rsrc csrc
+      let emit = emitLoaded runEmit (rsrc, csrc) shipped
+      match (frontGateOfEnv (), diagJsonPathOfEnv ())
+        -- `medaka build --json` asked for the gate's verdict as `check --json`'s
+        -- envelope, written to `path` (`driver/front_gate.mdk`).
+        (Some allowInternal, Some path) =>
+          let verdict = frontGateJson allowInternal (dirOf coreP) entry
+          writeGateAck ()
+          match verdict
+            Err cj => refuseJson path cj
+            Ok (mods, front) =>
+              emit
+                (_ => EmitJson path front)
+                coreP
+                entry
+                front.jfRoots
+                mods
+                (desugaredPrelude rsrc)
+                (desugaredPrelude csrc)
+                (desugaredWithoutPaths mods)
+        -- `medaka build` asked for its front-end gate, whose verdict is final and
+        -- whose graph is the one elaborated (`driver/front_gate.mdk`).
+        (Some allowInternal, None) =>
+          let parser =
+            shippedModuleParser
+              (msg => reportStaleLine refuseBuild None (Some msg))
+              shipped
+          let verdict =
+            frontGateUsing parser allowInternal (dirOf coreP) rsrc csrc entry
+          writeGateAck ()
+          match verdict
+            Err msg => refuseBuild msg
+            Ok g =>
+              let resolved = g.fgResolved
+              emit
+                (_ => EmitResolved resolved)
+                coreP
+                entry
+                g.fgRoots
+                g.fgMods
+                (resolvedRuntime resolved)
+                (resolvedCore resolved)
+                (resolvedModules resolved)
+        -- No gate: the graph is resolved once, under `medaka test`'s walk (internal
+        -- externs allowed), and the emitter child refuses a program that resolve
+        -- rejects as the gate refuses it before any drive; an oracle probe drives it
+        -- anyway.  Either way the drive is handed resolve's value.
+        (None, _) =>
+          -- The test supervisor owns file notices. Its probe forces strict
+          -- emitter provenance even when the user allows source fallback.
+          let parser = shippedModuleParser (_ => ()) shipped
+          match loadProgramFilesUsing parser (_ => None) entry roots
+            Err e => failWith (moduleLoadHint (loadErrorMessage e))
+            Ok (mods, _) =>
+              let runtimeD = desugaredPrelude rsrc
+              let coreD = desugaredPrelude csrc
+              let modsD = desugaredWithoutPaths mods
+              emit
+                (sibling =>
+                  let resolved =
+                    resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
+                  refuseResolved role (dirOf coreP) entry mods resolved
+                  EmitResolved resolved)
+                coreP
+                entry
+                roots
+                mods
+                runtimeD
+                coreD
+                modsD
 
 -- The ungated emitter child's verdict on its one resolve: the refusal `build`'s
 -- gate prints for the same program, under the same exit code.  An oracle probe
@@ -450,6 +461,7 @@ refuseJson path cj =
 -- [frontOf] gives the route's front end from the graph's test sibling pairs.
 emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   (String, String) ->
+  Option PreludeInputs ->
   (List SiblingPair -> <IO> EmitFront) ->
   String ->
   String ->
@@ -459,8 +471,8 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   List Decl ->
   List (String, List Decl) ->
   <IO> Unit
-emitLoaded runEmit srcs frontOf coreP entry roots mods runtimeD coreD modsD =
-  let shipped = holdShippedPrelude (dirOf coreP) (fst srcs) (snd srcs)
+emitLoaded runEmit srcs shipped frontOf coreP entry roots mods runtimeD coreD modsD =
+  holdShippedPrelude shipped
   -- Only a `medaka test` scratch entry stands for another file: the
   -- `scratchEntryName` prefixes of native_test_decls, native_props and
   -- native_doctest.
