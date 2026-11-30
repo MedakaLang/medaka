@@ -1239,6 +1239,9 @@ while IFS= read -r f; do
     # under test/ that `_fixture_dir_for` cannot see, and both are exactly what
     # someone edits ALONE when their gate goes red.
     test/IFACE-ORDER-LEDGER.txt)   add 'diff_compiler_iface_order' ;;
+    # The prelude shadow census ratchet: a loose ledger under test/ that the gate
+    # reads and that is re-pinned alone when the census moves.
+    test/prelude_shadow_census.ledger) add 'diff_compiler_prelude_shadow_census' ;;
     # #2191 (S-4-gate-verify): the registry itself. A loose file under test/
     # that `_fixture_dir_for` cannot see (no *fixtures*/*goldens* ancestor),
     # and exactly what someone edits ALONE when enrolling or fixing a gate.
