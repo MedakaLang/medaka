@@ -3,13 +3,14 @@
 import test.{Expectation(..), expectEach, expectEqual}
 import test_process.{withScratchDir}
 import fs.{mkdirAll}
-import driver.package_graph.{packageCacheRoot, packageGraphOf}
+import driver.package_graph.{
+  PackageError(..), PackageGraph, packageCacheRoot, packageGraphOf
+}
+import driver.manifest_keys.{Declared(..), KeyFault(..), foreignLibrariesOf}
 import driver.link_libraries.{
-  Declared(..),
   ForeignLib(..),
   LinkPlan(..),
   Remedy(..),
-  collectLibs,
   linkPlanOf,
   readForeignLibs,
   remedyFrom,
@@ -21,9 +22,12 @@ import support.path.{dirOf}
 -- ── the lines of one manifest ────────────────────────────────────────────────
 
 -- The libraries of a manifest text as the root package `r` declares them:
--- each name with its search directory.
+-- each name with its search directory, or the reason of the first fault.
 libsOf : String -> Result String (List (String, String))
-libsOf text = map (map (asRootLib "r")) (collectLibs (readManifestText text))
+libsOf text =
+  map
+    (map (asRootLib "r"))
+    (mapErr (f => f.kfReason) (foreignLibrariesOf (readManifestText text)))
 
 asRootLib : String -> Declared -> (String, String)
 asRootLib root d =
@@ -168,12 +172,24 @@ test "a trailing comment on a foreign library value is not part of its directory
 -- The plan of the build of `<dir>/app/main.mdk` once [files] (each a path
 -- below [dir] and its text) are written, or why there is none.
 planIn : String -> List (String, String) -> <IO> Result String LinkPlan
-planIn dir files = match writeTree dir files
-  Err e => Err "could not write the tree: \{e}"
-  Ok _ =>
-    match packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "\{dir}/std"]
-      Err _ => Err "the package graph faults"
-      Ok g => linkPlanOf g
+planIn dir files = match graphIn dir files
+  Err faults => Err "the package graph faults: \{debug faults}"
+  Ok g => linkPlanOf g
+
+-- The package graph of the build of `<dir>/app/main.mdk` once [files] are
+-- written, or its faults.
+graphIn : String ->
+  List (String, String) ->
+  <IO> Result (List PackageError) PackageGraph
+graphIn dir files = match writeTree dir files
+  Err e => Err [ManifestUnread dir None "could not write the tree: \{e}"]
+  Ok _ => packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "\{dir}/std"]
+
+-- The faults of the graph of [files], none when it is valid.
+graphFaultsIn : String -> List (String, String) -> <IO> List PackageError
+graphFaultsIn dir files = match graphIn dir files
+  Err faults => faults
+  Ok _ => []
 
 writeTree : String -> List (String, String) -> <IO> Result String Unit
 writeTree _ [] = Ok ()
@@ -310,7 +326,7 @@ test "the root's line decides a name, and a dependency's directory is never sear
         ),
       ]))
 
-test "a dependency's value that cannot name a directory is a fault naming its manifest" = withScratchDir
+test "a dependency's value that cannot name a directory is the graph's fault at its line" = withScratchDir
   (dir =>
     let deps = """
       [package]
@@ -334,9 +350,13 @@ test "a dependency's value that cannot name a directory is a fault naming its ma
       (
         "not a string",
         expectEqual
-          (Err
-            "cannot read `[foreign-libraries]` in \{dir}/app/../p/medaka.toml: `m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none")
-          (planIn dir [
+          [
+            ManifestUnread
+              "\{dir}/app/../p/medaka.toml"
+              (Some 5)
+              "`m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none",
+          ]
+          (graphFaultsIn dir [
             ("app/main.mdk", mainText),
             ("app/medaka.toml", depsAndK),
             (
@@ -354,9 +374,13 @@ test "a dependency's value that cannot name a directory is a fault naming its ma
       (
         "a control character",
         expectEqual
-          (Err
-            "cannot read `[foreign-libraries]` in \{dir}/app/../p/medaka.toml: `m` holds a control character (U+0000), which a path cannot hold; write the path without the escape")
-          (planIn dir [
+          [
+            ManifestUnread
+              "\{dir}/app/../p/medaka.toml"
+              (Some 5)
+              "`m` holds a control character (U+0000), which a path cannot hold; write the path without the escape",
+          ]
+          (graphFaultsIn dir [
             ("app/main.mdk", mainText),
             ("app/medaka.toml", deps),
             (
@@ -373,12 +397,16 @@ test "a dependency's value that cannot name a directory is a fault naming its ma
       ),
     ])
 
-test "a dependency's name that holds a control character is a fault naming its manifest" = withScratchDir
+test "a dependency's name that holds a control character is the graph's fault at its line" = withScratchDir
   (dir =>
     expectEqual
-      (Err
-        "cannot read `[foreign-libraries]` in \{dir}/app/../p/medaka.toml: `\"m\\u0000x\"` holds a control character (U+0000), which a library name cannot hold; write the name without the escape")
-      (planIn dir [
+      [
+        ManifestUnread
+          "\{dir}/app/../p/medaka.toml"
+          (Some 5)
+          "`\"m\\u0000x\"` holds a control character (U+0000), which a library name cannot hold; write the name without the escape",
+      ]
+      (graphFaultsIn dir [
         ("app/main.mdk", mainText),
         (
           "app/medaka.toml",

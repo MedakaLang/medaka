@@ -39,10 +39,8 @@ import driver.interface_files.{
 }
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
-  findProjectRoot,
   findProjectRootOrSelf,
   loadErrorMessage,
-  manifestSiteRoot,
   packageFaultsOf,
   packageGraphOfTyped,
   readDeps,
@@ -1265,13 +1263,12 @@ data EntryPlace = EntryPlace {
 }
 
 -- What `build` judges before any target-specific step, on either target: the
--- graph of the packages and the project's `site-root`, for a `build` whose
--- emitter child runs the front gate ([frontGate] `Some`).  A fault of the
--- packages is the status `check` prints for it, `site-root`'s is the reader's
--- own sentence; each ends the build alone.  The `--json` route leaves both to
--- the child, whose envelope carries the packages' fault (`R-PACKAGE-MANIFEST`):
--- printing it here would turn it into `R-BUILD-FAILED`.  `Ok None` = no graph
--- to plan from.
+-- graph of the packages, with every key of their manifests (`site-root` and
+-- `[foreign-libraries]` among them), for a `build` whose emitter child runs the
+-- front gate ([frontGate] `Some`).  A fault is the status `check` prints for
+-- it, and ends the build.  The `--json` route leaves it to the child, whose
+-- envelope carries it (`R-PACKAGE-MANIFEST`): printing it here would turn it
+-- into `R-BUILD-FAILED`.  `Ok None` = no graph to plan from.
 judgedFirst : Option GateAsk ->
   EntryPlace ->
   <IO> Result String (Option PackageGraph)
@@ -1281,25 +1278,12 @@ judgedFirst (Some ask) place =
   match packageGraphOfTyped roots place.epInput
     Err fault =>
       if ask.askDiagJson then Ok None else Err (loadErrorMessage fault)
-    Ok (_, g) =>
-      if ask.askDiagJson then
-        Ok (Some g)
-      else match siteRootFault place.epHome
-        Some why => Err "error: \{why}"
-        None => Ok (Some g)
-
--- The reason the entry's project cannot name its `site-root`, the read the
--- emitter children make (`entries/entry_support.mdk`) before they stamp trap sites.
-siteRootFault : String -> <IO> Option String
-siteRootFault inputHome = do
-  projectRoot <- findProjectRoot inputHome
-  match manifestSiteRoot projectRoot
-    Err why => Some why
-    Ok _ => None
+    Ok (_, g) => Ok (Some g)
 
 -- The directory of the build's root package, which the provenance stamp reads,
--- and the plan of the link.  A value that cannot name a directory, or a library
--- the linker does not find, is its own error.
+-- and the plan of the link.  A library the linker does not find is its own
+-- error; a line that cannot name a library or a directory is the graph's fault,
+-- and the plan's own reading of it is a refusal the graph has already made.
 linkInputsOf : Option GateAsk ->
   BuildPaths ->
   String ->
