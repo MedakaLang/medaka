@@ -48,6 +48,7 @@ import net_async as A
 import lib.error.{HttpError}
 import lib.response.{Response, body, status}
 import list.{reverse}
+import shell.exchange.{readSize}
 import test.{Expectation, expectAll, expectAtLeast, expectAtMost, pass}
 import testkit.script.{errorName}
 import time.{
@@ -208,7 +209,7 @@ awaitClose conn t0 = go ()
       if left <= 0 then
         deferPure ()
       else defer
-        got <- A.recvWithin (millis left) conn 65536
+        got <- A.recvWithin (millis left) conn readSize
         match got
           Err _ => deferPure ()
           Ok bytes => if B.length bytes == 0 then deferPure () else go ()
@@ -235,7 +236,7 @@ readRequest conn t0 (PeerState pending seen) = go pending H.httpScanStart
           if left <= 0 then
             deferPure None
           else defer
-            got <- A.recvWithin (millis left) conn 65536
+            got <- A.recvWithin (millis left) conn readSize
             match got
               Err _ => deferPure None
               Ok bytes =>

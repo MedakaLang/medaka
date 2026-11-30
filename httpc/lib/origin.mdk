@@ -14,17 +14,27 @@
    only at run time is `Origin *`, from `originOf`. -}
 
 import lib.error.{HttpError(..)}
-import lib.request.{Destination, destinationHost, destinationPort}
+import lib.request.{
+  Destination,
+  defaultPortOf,
+  destinationHost,
+  destinationPort,
+  refuseUnless,
+}
 import string.{contains, startsWith, toLower}
 import url.lib.url.{Url, effectivePort, fragment, host, hostText, parse}
 
 -- | The host to dial, at the type's index, and a port.
 export data Origin (h : Authority Net) = Origin (String @h) Int
 
+-- The port of an `http` URL that writes none.
+httpPort : Int
+httpPort = defaultPortOf "http"
+
 -- | The origin on port 80 of `host`.
 export
 http : (host : String) -> Origin host
-http h = Origin h 80
+http h = Origin h httpPort
 
 -- | The origin on `port` of `host`.
 export
@@ -74,10 +84,7 @@ hostPart : String -> String
 hostPart h = if contains ":" h then "[\{h}]" else h
 
 portPart : Int -> String
-portPart port = if port == 80 then "" else ":\{port}"
+portPart port = if port == httpPort then "" else ":\{port}"
 
 sameHost : String -> Url -> Bool
 sameHost h u = option False (found => hostText found == toLower h) (host u)
-
-refuseUnless : Bool -> String -> Result HttpError Unit
-refuseUnless ok why = if ok then Ok () else Err (RequestRefused why)

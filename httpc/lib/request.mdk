@@ -199,10 +199,14 @@ destination u = do
     target = root ++ option "" ("?" ++ _) (query u),
   }
 
+-- | `RequestRefused` with `why` unless `ok`.
+export
 refuseUnless : Bool -> String -> Result HttpError Unit
 refuseUnless ok why = if ok then Ok () else Err (RequestRefused why)
 
--- `url` keeps its scheme-to-port table private, so this restates it.
+-- | The port a URL of scheme `s`, `http` or `https`, names when it writes
+-- none. `url` keeps its scheme-to-port table private, so this restates it.
+export
 defaultPortOf : String -> Int
 defaultPortOf s = if s == "https" then 443 else 80
 

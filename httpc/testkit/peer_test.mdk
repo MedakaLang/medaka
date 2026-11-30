@@ -15,6 +15,7 @@ import net as N
 import net.{Connection, Listener}
 import net_async as A
 import list.{replicate, reverse}
+import shell.exchange.{readSize}
 import string.{repeat}
 import test.{
   expectAll,
@@ -56,7 +57,7 @@ readToEnd : Connection h -> Async <Clock, Net h | e> (Bytes, Ending)
 readToEnd conn = go []
   where
     go chunks = defer
-      read <- A.recvWithin (silenceBudget testClient) conn 65536
+      read <- A.recvWithin (silenceBudget testClient) conn readSize
       match read
         Err _ => deferPure (concat (reverse chunks), Errored)
         Ok bytes =>

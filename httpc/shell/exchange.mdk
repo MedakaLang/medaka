@@ -38,7 +38,8 @@ import time.{Duration, millis, monotonic, toMillis}
 -- A call's budgets and the monotonic reading its deadline counts from.
 data Call = Call { client : Client, startedAt : Float }
 
--- The most bytes one read asks for.
+-- | The most bytes one read asks for.
+export
 readSize : Int
 readSize = 65536
 
