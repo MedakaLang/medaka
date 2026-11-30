@@ -1,5 +1,5 @@
 # META
-source_lines=1064
+source_lines=1075
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -511,15 +511,26 @@ stdlibModuleParser : Bool ->
   PreludeInputs ->
   <IO> ModuleParser
 stdlibModuleParser enabled notice inputs =
+  shippedModuleParser notice (if enabled then Some inputs else None)
+
+-- A child with no writer identity and a structured request with no files
+-- both use the located source parser.
+export
+shippedModuleParser : (String -> <IO> Unit) ->
+  Option PreludeInputs ->
+  <IO> ModuleParser
+shippedModuleParser notice inputs =
   let source = _ src => parseLocatedResult src
-  if not enabled || inputs.pnCompiler == "" || interfacesDisabled () then
-    source
-  else match canonicalizePath inputs.pnStdlibDir
-    Err _ => source
-    Ok root =>
-      path src => match savedSyntax notice root inputs.pnCompiler path src
-        Some decls => Ok decls
-        None => parseLocatedResult src
+  match inputs
+    Some prelude if prelude.pnCompiler /= ""
+      && not
+        (interfacesDisabled ()) => match canonicalizePath prelude.pnStdlibDir
+      Err _ => source
+      Ok root =>
+        path src => match savedSyntax notice root prelude.pnCompiler path src
+          Some decls => Ok decls
+          None => parseLocatedResult src
+    _ => source
 
 savedSyntax : (String -> <IO> Unit) ->
   String ->
@@ -1184,7 +1195,9 @@ staleModule _ = None
 (DTypeSig true "moduleIdUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "moduleIdUnder" ((PVar "root") (PVar "modulePath")) (EBlock (DoLet false false (PVar "below") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "S.startsWith") (EVar "below")) (EVar "modulePath")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "/"))) (ELit (LString "."))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "S.drop") (EApp (EVar "S.byteLength") (EVar "below"))) (EVar "modulePath"))))) (EVar "None")))))
 (DTypeSig true "stdlibModuleParser" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "ModuleParser"))))))
-(DFunDef false "stdlibModuleParser" ((PVar "enabled") (PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EVar "enabled")) (EBinOp "==" (EFieldAccess (EVar "inputs") "pnCompiler") (ELit (LString "")))) (EApp (EVar "interfacesDisabled") (ELit LUnit))) (EVar "source") (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "inputs") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "inputs") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "parseLocatedResult") (EVar "src")))))))))))
+(DFunDef false "stdlibModuleParser" ((PVar "enabled") (PVar "notice") (PVar "inputs")) (EApp (EApp (EVar "shippedModuleParser") (EVar "notice")) (EIf (EVar "enabled") (EApp (EVar "Some") (EVar "inputs")) (EVar "None"))))
+(DTypeSig true "shippedModuleParser" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "PreludeInputs")) (TyEffect ("IO") None (TyCon "ModuleParser")))))
+(DFunDef false "shippedModuleParser" ((PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (DoExpr (EMatch (EVar "inputs") (arm (PCon "Some" (PVar "prelude")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "prelude") "pnCompiler") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))))) (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "prelude") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "parseLocatedResult") (EVar "src")))))))) (arm PWild () (EVar "source"))))))
 (DTypeSig false "savedSyntax" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
 (DFunDef false "savedSyntax" ((PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromResult") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromResult") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (EVar "decls"))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None")))))))))))))
 (DData Public "LoadedModule" () ((variant "LoadedModule" (ConNamed (field "lmId" (TyCon "String")) (field "lmPath" (TyCon "String")) (field "lmSource" (TyCon "String")) (field "lmImports" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -1381,7 +1394,9 @@ staleModule _ = None
 (DTypeSig true "moduleIdUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "moduleIdUnder" ((PVar "root") (PVar "modulePath")) (EBlock (DoLet false false (PVar "below") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "S.startsWith") (EVar "below")) (EVar "modulePath")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "/"))) (ELit (LString "."))) (EApp (EVar "stripMdk") (EApp (EApp (EVar "S.drop") (EApp (EVar "S.byteLength") (EVar "below"))) (EVar "modulePath"))))) (EVar "None")))))
 (DTypeSig true "stdlibModuleParser" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "ModuleParser"))))))
-(DFunDef false "stdlibModuleParser" ((PVar "enabled") (PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EVar "enabled")) (EBinOp "==" (EFieldAccess (EVar "inputs") "pnCompiler") (ELit (LString "")))) (EApp (EVar "interfacesDisabled") (ELit LUnit))) (EVar "source") (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "inputs") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "inputs") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "parseLocatedResult") (EVar "src")))))))))))
+(DFunDef false "stdlibModuleParser" ((PVar "enabled") (PVar "notice") (PVar "inputs")) (EApp (EApp (EVar "shippedModuleParser") (EVar "notice")) (EIf (EVar "enabled") (EApp (EVar "Some") (EVar "inputs")) (EVar "None"))))
+(DTypeSig true "shippedModuleParser" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "PreludeInputs")) (TyEffect ("IO") None (TyCon "ModuleParser")))))
+(DFunDef false "shippedModuleParser" ((PVar "notice") (PVar "inputs")) (EBlock (DoLet false false (PVar "source") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (DoExpr (EMatch (EVar "inputs") (arm (PCon "Some" (PVar "prelude")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "prelude") "pnCompiler") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "interfacesDisabled") (ELit LUnit)))))) (EMatch (EApp (EVar "canonicalizePath") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (arm (PCon "Err" PWild) () (EVar "source")) (arm (PCon "Ok" (PVar "root")) () (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "savedSyntax") (EVar "notice")) (EVar "root")) (EFieldAccess (EVar "prelude") "pnCompiler")) (EVar "path")) (EVar "src")) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EVar "parseLocatedResult") (EVar "src")))))))) (arm PWild () (EVar "source"))))))
 (DTypeSig false "savedSyntax" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
 (DFunDef false "savedSyntax" ((PVar "notice") (PVar "root") (PVar "compiler") (PVar "path") (PVar "src")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromResult") (EApp (EVar "canonicalizePath") (EVar "path")))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "file"))) (ELam ((PVar "mid")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fromResult") (EApp (EVar "readFile") (EBinOp "++" (EVar "file") (ELit (LString "d")))))) (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EVar "mid")) (EApp (EApp (EVar "loadedSourceDigest") (EVar "path")) (EVar "src"))) (EVar "compiler"))) (EVar "text")) (arm (PCon "Ok" (PTuple PWild (PVar "decls"))) () (EApp (EVar "Some") (EVar "decls"))) (arm (PCon "Err" (PCon "StaleKey" (PLit (LString "sources")))) () (EVar "None")) (arm (PCon "Err" (PVar "fault")) () (EBlock (DoExpr (EApp (EVar "notice") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "S.replace") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdkd stale ("))) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString "): parsing source"))))) (DoExpr (EVar "None")))))))))))))
 (DData Public "LoadedModule" () ((variant "LoadedModule" (ConNamed (field "lmId" (TyCon "String")) (field "lmPath" (TyCon "String")) (field "lmSource" (TyCon "String")) (field "lmImports" (TyApp (TyCon "List") (TyCon "String")))))) ())
