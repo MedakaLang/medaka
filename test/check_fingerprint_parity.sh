@@ -4,7 +4,7 @@
 # still agrees with itself (issue #267).
 #
 # WHY THIS GATE EXISTS. test/build_native_medaka.sh's src_fingerprint_compiler()
-# hashes `find compiler -name '*.mdk' -not -name '*_test.mdk' -print | LC_ALL=C sort`
+# hashes `find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print | LC_ALL=C sort`
 # (names AND contents, via a `while read f; do printf ...; cat "$f"; done` shell
 # loop) and stamps the
 # result into ./medaka through its generated provenance object.

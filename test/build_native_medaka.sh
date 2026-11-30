@@ -480,7 +480,8 @@ promote_binary() {
 # and peers) is never linked into the emitter or the CLI, so hashing one would make
 # editing a test rebuild the compiler and — because the baked FP_COMPILER is recomputed
 # at runtime — make every ./medaka invocation warn stale. medaka_cli.mdk's
-# `liveSourceFingerprint` carries the identical exclusion; the two must move together.
+# `liveSourceFingerprint` carries the identical exclusion and the same `find -H` walk (a symlinked
+# `compiler/` or `stdlib/` is followed); the exclusion, `-H` and the sort must move together.
 # FORCE_EMITTER_REBUILD=1 overrides the FP_FULL skip regardless.
 src_fingerprint_compiler() {
   ( cd "$ROOT" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print

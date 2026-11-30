@@ -310,25 +310,33 @@ countRow l = match split "\t" l
       None
   _ => None
 
--- Whether `new` rises against `old`: a count row whose count grew (absent reads
--- as 0), or a non-count row absent from `old`. This is the rule of
+-- How many rows of `new` rise against `old`: a count row whose count grew
+-- (absent reads as 0), or a non-count row absent from `old`. This is the rule of
 -- `test/arch_ratchet.sh` Check B, which holds the other copy; keep them equal.
-goldenRises : List String -> List String -> Bool
-goldenRises old new =
+risenRows : List String -> List String -> Int
+risenRows old new =
   let oldCounts = M.fromList (filterMap countRow old)
   let oldItems = S.fromList (filter (l => isNone (countRow l)) old)
   let countRose = (k, n) => n > M.getOr 0 k oldCounts
   let itemRose = l => isNone (countRow l) && not (S.has l oldItems)
-  any countRose (filterMap countRow new) || any itemRose new
+  count countRose (filterMap countRow new) + count itemRose (nub new)
 
--- The one trailer line a re-pin of golden `name` needs when `new` rises against
--- `old`, as `arch_ratchet.sh` words its FAIL; empty when nothing rose.
+-- The prefix of every re-pin hint line.
+hint : String
+hint = "needs a commit trailer: "
+
+-- The trailer lines a re-pin of golden `name` needs when `new` rises against
+-- `old`, as `arch_ratchet.sh` words its FAIL; empty when nothing rose. A
+-- `closure.*.golden` needs one trailer per added row, so it gets one line that
+-- states the count when more than one row rose.
 trailerHints : String -> List String -> List String -> List String
-trailerHints name old new =
-  if goldenRises old new then
-    ["needs a commit trailer: \{trailerFor name}"]
-  else
-    []
+trailerHints name old new = match risenRows old new
+  0 => []
+  n =>
+    if startsWith "closure." name && n > 1 then
+      ["needs \{n} commit trailers: \{trailerFor name} (one per added line)"]
+    else
+      ["\{hint}\{trailerFor name}"]
 
 trailerFor : String -> String
 trailerFor "hooks.golden" = "Hooks-Field: <reason>"
@@ -369,21 +377,23 @@ pin name rows =
         rows
         (expectGolden path (unlines rows))
 
+-- The hint line a rising `g.golden` gets.
+gHint : String
+gHint = "\{hint}Arch-Pin-Raise: g.golden: <reason>"
+
 test "arch_boundaries: a re-pin hint names the trailer for each way a golden rises" = expectEach
   [
     (
       "count grew",
       expectEqual
-        ["needs a commit trailer: Arch-Pin-Raise: g.golden: <reason>"]
+        [gHint]
         (trailerHints "g.golden" ["a\t1", "b\t2"] ["a\t1", "b\t3"]),
     ),
     ("count fell", expectEqual [] (trailerHints "g.golden" ["a\t2"] ["a\t1"])),
     ("count equal", expectEqual [] (trailerHints "g.golden" ["a\t2"] ["a\t2"])),
     (
       "new count row",
-      expectEqual
-        ["needs a commit trailer: Arch-Pin-Raise: g.golden: <reason>"]
-        (trailerHints "g.golden" ["a\t1"] ["a\t1", "b\t4"]),
+      expectEqual [gHint] (trailerHints "g.golden" ["a\t1"] ["a\t1", "b\t4"]),
     ),
     (
       "new count row of zero reads as absent",
@@ -391,9 +401,7 @@ test "arch_boundaries: a re-pin hint names the trailer for each way a golden ris
     ),
     (
       "new non-count row",
-      expectEqual
-        ["needs a commit trailer: Arch-Pin-Raise: g.golden: <reason>"]
-        (trailerHints "g.golden" ["x"] ["x", "y"]),
+      expectEqual [gHint] (trailerHints "g.golden" ["x"] ["x", "y"]),
     ),
     (
       "removed row",
@@ -401,25 +409,36 @@ test "arch_boundaries: a re-pin hint names the trailer for each way a golden ris
     ),
     (
       "a tab row whose second field is not digits is a list item",
-      expectEqual
-        ["needs a commit trailer: Arch-Pin-Raise: g.golden: <reason>"]
-        (trailerHints "g.golden" ["a\tx"] ["a\ty"]),
+      expectEqual [gHint] (trailerHints "g.golden" ["a\tx"] ["a\ty"]),
     ),
     (
       "hooks.golden names Hooks-Field",
       expectEqual
-        ["needs a commit trailer: Hooks-Field: <reason>"]
+        ["\{hint}Hooks-Field: <reason>"]
         (trailerHints "hooks.golden" ["hooks.fields\t0"] ["hooks.fields\t1"]),
     ),
     (
       "nothing rose, nothing printed",
       expectEqual [] (trailerHints "hooks.golden" [] []),
     ),
+    (
+      "a closure golden that rose by two rows states the count",
+      expectEqual
+        [
+          "needs 2 commit trailers: Arch-Pin-Raise: closure.m.golden: <reason> (one per added line)",
+        ]
+        (trailerHints "closure.m.golden" ["a"] ["a", "b", "c"]),
+    ),
+    (
+      "a closure golden that rose by one row gets the plain line",
+      expectEqual
+        ["\{hint}Arch-Pin-Raise: closure.m.golden: <reason>"]
+        (trailerHints "closure.m.golden" ["a"] ["a", "b"]),
+    ),
   ]
 
 test "arch_boundaries: a mismatching golden's failure names the trailer only when it rises" =
   let mismatch = expectEqualText "x" "y"
-  let hint = "needs a commit trailer: "
   expectEach [
     (
       "a risen golden gets exactly one trailer line",
@@ -433,14 +452,14 @@ test "arch_boundaries: a mismatching golden's failure names the trailer only whe
     (
       "the trailer line names the golden",
       expectTextContainsAll
-        ["needs a commit trailer: Arch-Pin-Raise: g.golden: <reason>"]
+        [gHint]
         (expectationMessage
           (withTrailerHint "g.golden" (Some ["a\t1"]) ["a\t2"] mismatch)),
     ),
     (
       "hooks.golden names Hooks-Field",
       expectTextContainsAll
-        ["needs a commit trailer: Hooks-Field: <reason>", "ARCH_PINS_WRITE=1"]
+        ["\{hint}Hooks-Field: <reason>", "ARCH_PINS_WRITE=1"]
         (expectationMessage
           (withTrailerHint "hooks.golden" (Some ["h\t0"]) ["h\t1"] mismatch)),
     ),
