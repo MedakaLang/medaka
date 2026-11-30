@@ -1,0 +1,251 @@
+{- | The TLS 1.3 key schedule (RFC 8446 § 7.1) and the labelled expansions of
+   § 7.3, written as calls on the opaque exports of `xcrypto`.
+
+   # What this module holds
+
+   Labels, contexts, transcript hashes and public values: the only `Bytes`
+   here. Every secret is a `Prk`, a `TrafficKey`, an `Iv` or a `MacKey`, made
+   and used by `xcrypto.lib.hkdf` and `xcrypto.lib.derive`, and this module
+   imports from `xcrypto` the names of `tls/test/boundary_test.mdk`'s
+   allow-list and no others (design § 3). Nothing here reads, compares or
+   branches on a secret.
+
+   # `HkdfLabel`
+
+   `hkdfLabel label context size` is the `info` of `HKDF-Expand-Label`
+   (RFC 8446 § 7.1): the output length as a `uint16`, the label `tls13 `
+   followed by `label` as a vector of 7 to 255 bytes, and `context` as a
+   vector of 0 to 255 bytes. `label` is the text without `tls13 `, so a label
+   longer than 249 bytes, a context longer than 255 or a `size` outside 0 to
+   65535 is refused as `Unencodable`. The length field is the caller's `size`:
+   the caller agrees it with the size of what the derivation returns. The
+   functions below pass the size of their output.
+
+   # The chain
+
+   `earlySecret` is the extract of an all-zero input under no salt (no PSK).
+   `handshakeSecret` extracts the agreed shared secret under
+   `Derive-Secret(earlySecret, "derived", "")`, and `masterSecret` an
+   all-zero input under `Derive-Secret(handshake, "derived", "")`.
+   `deriveSecret secret label context` is `HKDF-Expand-Label(secret, label,
+   context, 32)`, where `context` is the hash of a transcript at the point
+   the label names (§ 7.1, § 4.4.1): through ServerHello for the two
+   handshake traffic secrets, through the server Finished for the two
+   application traffic secrets and the exporter master secret, through the
+   client Finished for the resumption master secret. A label or a context
+   outside the bounds of `hkdfLabel` is a caller's mistake that no label of
+   this module and no hash makes, and it panics.
+
+   `finishedKey`, `writeKey` and `writeIv` expand a traffic secret into the
+   Finished key (§ 4.4.4), the AEAD key and the IV (§ 7.3), each with an
+   empty context and the size of its type: the key is the `keyLength` of the
+   `Aead` it is for, 32 bytes for ChaCha20-Poly1305 and 16 for AES-128-GCM,
+   and the `length` field of its `HkdfLabel` says so. `nextTrafficSecret` is the update
+   of § 7.2.
+
+   # The Finished
+
+   `clientFinished base hash` is the verify_data of a Finished to send: the
+   HMAC of the transcript hash under the Finished key of `base` (§ 4.4.4).
+   It is a `VerifyData`, which has no instance, so it is never compared or
+   shown; `verifyDataBytes` gives the bytes to send, which are public once
+   sent. A received Finished is checked by `finishedMatches`, whose verdict
+   is the audited `macVerify`: no tag is ever compared with `==`. This is the
+   one module of `tls/lib` that imports `mac`. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import xcrypto.lib.aead.{Aead, TrafficKey, keyLength}
+import lib.codec_error.{CodecError(..)}
+import xcrypto.lib.derive.{
+  Iv,
+  MacKey,
+  expandIv,
+  expandMacKey,
+  expandPrk,
+  expandTrafficKey,
+  extractShared,
+  mac,
+  macVerify,
+}
+import xcrypto.lib.hkdf.{Prk, extract, extractWith}
+import xcrypto.lib.key_share.{SharedSecret}
+import lib.wire.{bounded, uint16Bytes, vectorBytes}
+
+-- # Labels
+
+-- | The label of the secret that salts the next extract.
+export
+derivedLabel : String
+derivedLabel = "derived"
+
+-- | The label of the client handshake traffic secret.
+export
+clientHandshakeTrafficLabel : String
+clientHandshakeTrafficLabel = "c hs traffic"
+
+-- | The label of the server handshake traffic secret.
+export
+serverHandshakeTrafficLabel : String
+serverHandshakeTrafficLabel = "s hs traffic"
+
+-- | The label of the client application traffic secret.
+export
+clientApplicationTrafficLabel : String
+clientApplicationTrafficLabel = "c ap traffic"
+
+-- | The label of the server application traffic secret.
+export
+serverApplicationTrafficLabel : String
+serverApplicationTrafficLabel = "s ap traffic"
+
+-- | The label of the exporter master secret.
+export
+exporterMasterLabel : String
+exporterMasterLabel = "exp master"
+
+-- | The label of the resumption master secret.
+export
+resumptionMasterLabel : String
+resumptionMasterLabel = "res master"
+
+-- | The label of an AEAD write key.
+export
+keyLabel : String
+keyLabel = "key"
+
+-- | The label of a write IV.
+export
+ivLabel : String
+ivLabel = "iv"
+
+-- | The label of a Finished key.
+export
+finishedLabel : String
+finishedLabel = "finished"
+
+-- | The label of the next generation of a traffic secret.
+export
+trafficUpdateLabel : String
+trafficUpdateLabel = "traffic upd"
+
+-- # HkdfLabel
+
+-- | The prefix every label of RFC 8446 § 7.1 carries.
+labelPrefix : String
+labelPrefix = "tls13 "
+
+-- | The size of a `Prk` and a `MacKey`, and of a hash.
+secretSize : Int
+secretSize = 32
+
+-- | The size of an `Iv`.
+ivSize : Int
+ivSize = 12
+
+{- | The `info` of `HKDF-Expand-Label(_, label, context, size)` (RFC 8446
+   § 7.1): `size` as a `uint16`, `tls13 ` and `label` as a vector of 7 to
+   255 bytes, `context` as a vector of 0 to 255 bytes. -}
+export
+hkdfLabel : String -> Bytes -> Int -> Result CodecError Bytes
+hkdfLabel label context size = do
+  length <- uint16Bytes "length" size
+  name <- vectorBytes
+    "label"
+    (bounded 7 255)
+    (B.encodeUtf8 (labelPrefix ++ label))
+  scope <- vectorBytes "context" (bounded 0 255) context
+  Ok (B.concat [length, name, scope])
+
+-- | The `info` of an expansion at a label, context and size that cannot
+-- be refused: every caller here passes a label of this module, a hash or
+-- no context, and the size of its output.
+infoOf : String -> Bytes -> Int -> Bytes
+infoOf label context size =
+  resultOrPanic "key_schedule" (hkdfLabel label context size)
+
+-- # The chain
+
+-- | The hash of the empty transcript.
+emptyHash : Bytes
+emptyHash = sha256 empty
+
+-- | `size` zero bytes.
+export
+zeros : Int -> Bytes
+zeros size = B.fromArrayAssumeByteDomain (arrayMakeWith size (_ => 0))
+
+{- | `HKDF-Expand-Label(secret, label, context, 32)` as a secret
+   (`Derive-Secret`, RFC 8446 § 7.1). -}
+export
+deriveSecret : Prk -> String -> Bytes -> Prk
+deriveSecret secret label context =
+  expandPrk secret (infoOf label context secretSize)
+
+{- | The early secret without a PSK: the extract of 32 zero bytes under an
+   empty salt. -}
+export
+earlySecret : Prk
+earlySecret = extract empty (zeros secretSize)
+
+{- | The handshake secret: the extract of the shared secret `secret` under
+   `Derive-Secret(earlySecret, "derived", "")`. The refusal of an all-zero
+   secret (RFC 8446 § 7.4.2) is `lib.key_share.agree`'s. -}
+export
+handshakeSecret : SharedSecret -> Prk
+handshakeSecret secret =
+  extractShared (deriveSecret earlySecret derivedLabel emptyHash) secret
+
+{- | The master secret: the extract of 32 zero bytes under
+   `Derive-Secret(handshake, "derived", "")`. -}
+export
+masterSecret : Prk -> Prk
+masterSecret handshake =
+  extractWith (deriveSecret handshake derivedLabel emptyHash) (zeros secretSize)
+
+-- # From a traffic secret
+
+{- | The Finished key of a traffic secret (RFC 8446 § 4.4.4). -}
+export
+finishedKey : Prk -> MacKey
+finishedKey base = expandMacKey base (infoOf finishedLabel empty secretSize)
+
+{- | The write key of `aead` of a traffic secret (RFC 8446 § 7.3): the
+   `keyLength aead` bytes of `HKDF-Expand-Label(secret, "key", "", length)`. -}
+export
+writeKey : Aead -> Prk -> TrafficKey
+writeKey aead secret =
+  expandTrafficKey aead secret (infoOf keyLabel empty (keyLength aead))
+
+{- | The write IV of a traffic secret (RFC 8446 § 7.3). -}
+export
+writeIv : Prk -> Iv
+writeIv secret = expandIv secret (infoOf ivLabel empty ivSize)
+
+{- | The next generation of a traffic secret (RFC 8446 § 7.2). -}
+export
+nextTrafficSecret : Prk -> Prk
+nextTrafficSecret secret =
+  expandPrk secret (infoOf trafficUpdateLabel empty secretSize)
+
+-- # The Finished
+
+-- | The verify_data of a Finished this client sends. It has no instance.
+export data VerifyData = VerifyData Bytes
+
+{- | The verify_data of the Finished keyed from the traffic secret `base`
+   over the transcript hash `hash` (RFC 8446 § 4.4.4). -}
+export
+clientFinished : Prk -> Bytes -> VerifyData
+clientFinished base hash = VerifyData (mac (finishedKey base) hash)
+
+-- | The bytes of a verify_data, to send.
+export
+verifyDataBytes : VerifyData -> Bytes
+verifyDataBytes (VerifyData tag) = tag
+
+{- | Whether `received` is the verify_data of the Finished keyed from the
+   traffic secret `base` over the transcript hash `hash` (RFC 8446 § 4.4.4). -}
+export
+finishedMatches : Prk -> Bytes -> Bytes -> Bool
+finishedMatches base hash received = macVerify (finishedKey base) hash received

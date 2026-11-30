@@ -1,0 +1,411 @@
+{- | `lib.field25519` against the whole-number reference `testkit.refnum`.
+
+   Every element here is built through the exported functions, and its value
+   modulo `p = 2^255 - 19` is computed beside it by `testkit.refnum`, which
+   shares no limb width, carry chain or fold with the library. An element is
+   graded by its encoding: `toBytes` must give the reference's value as 32
+   little-endian bytes. The inputs are public patterns and numbers derived
+   from `p` and powers of two; no vector byte is typed here.
+
+   The encodings run every class RFC 7748 § 5 names: below `p`, in
+   `[p, 2^255)`, and with bit 255 set. The extreme elements are the ones the
+   module's bounds table admits at its edges, reached through the exports:
+   `2^255 - 1`, whose every limb is full; its sum with itself, whose limb 1
+   is past its width and whose value is past 2^255; products and
+   differences of those; and `mulSmall` by the largest factor it admits.
+   Every operation is checked over every pair of them. The last test is the
+   must-refuse fixture for `Fe`. It spawns `medaka`, so the file runs
+   natively. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.field25519.{
+  Fe,
+  add,
+  cswap,
+  fromBytes,
+  invert,
+  mul,
+  mulSmall,
+  one,
+  square,
+  sub,
+  toBytes,
+  zero,
+}
+import test.{Expectation, expectAll, expectEach, expectEqual, expectFalse}
+import testkit.refnum.{
+  Whole,
+  decodeLE255,
+  inverseP25519,
+  minus,
+  modP25519,
+  ofInt,
+  p25519,
+  plus,
+  pow2,
+  times,
+  timesSmall,
+  toBytesLE,
+}
+import testkit.scratch.{
+  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, mustRefuse
+}
+import testkit.wycheproof.{strided}
+import u64 as U64
+
+-- # The reference
+
+-- | The canonical encoding of `n`, which must be below `p`.
+encoding : Whole -> Bytes
+encoding n = toBytesLE 32 n
+
+-- | An element, its value modulo `p` by the reference, and how it was built.
+data Known = Known { label : String, fe : Fe, residue : Whole }
+
+-- | The element `fromBytes` reads from `b`.
+decoded : String -> Bytes -> Known
+decoded label b = Known {
+  label = label,
+  fe = fromBytes b,
+  residue = modP25519 (decodeLE255 b),
+}
+
+-- | The element whose encoding is the low 32 bytes of `n`.
+ofWhole : String -> Whole -> Known
+ofWhole label n = decoded label (toBytesLE 32 n)
+
+knownAdd : Known -> Known -> Known
+knownAdd x y = Known {
+  label = "(\{x.label} + \{y.label})",
+  fe = add x.fe y.fe,
+  residue = modP25519 (plus x.residue y.residue),
+}
+
+-- | `x - y`; `x + p - y` is not negative, since `y`'s value is below `p`.
+knownSub : Known -> Known -> Known
+knownSub x y = Known {
+  label = "(\{x.label} - \{y.label})",
+  fe = sub x.fe y.fe,
+  residue = modP25519 (minus (plus x.residue p25519) y.residue),
+}
+
+knownMul : Known -> Known -> Known
+knownMul x y = Known {
+  label = "(\{x.label} * \{y.label})",
+  fe = mul x.fe y.fe,
+  residue = modP25519 (times x.residue y.residue),
+}
+
+knownSquare : Known -> Known
+knownSquare x = Known {
+  label = "(\{x.label})^2",
+  fe = square x.fe,
+  residue = modP25519 (times x.residue x.residue),
+}
+
+knownSmall : Int -> Known -> Known
+knownSmall n x = Known {
+  label = "(\{x.label} * \{intToString n})",
+  fe = mulSmall x.fe n,
+  residue = modP25519 (timesSmall n x.residue),
+}
+
+knownInvert : Known -> Known
+knownInvert x = Known {
+  label = "(\{x.label})^-1",
+  fe = invert x.fe,
+  residue = inverseP25519 x.residue,
+}
+
+-- | `toBytes` of each element is the reference's encoding of its value.
+agree : List Known -> Expectation
+agree ks =
+  expectEach
+    (map (k => (k.label, expectEqual (encoding k.residue) (toBytes k.fe))) ks)
+
+-- | Every binary operation over every ordered pair of `ks`.
+pairwise : List Known -> List Known
+pairwise ks =
+  flatMap (x => flatMap (y => [knownAdd x y, knownSub x y, knownMul x y]) ks) ks
+
+-- | Every unary operation on each of `ks`.
+unary : List Known -> List Known
+unary ks =
+  flatMap
+    (x => [
+      knownSquare x,
+      knownSmall 0 x,
+      knownSmall 1 x,
+      knownSmall 121665 x,
+      knownSmall 131071 x,
+      knownInvert x,
+    ])
+    ks
+
+-- # The encodings
+
+-- | 32 bytes of the public pattern for `seed`, with byte 31 replaced by `top`.
+withTop : Int -> Int -> Bytes
+withTop seed top = B.concat [
+  strided seed (2 * seed + 11) 31,
+  B.fromArrayAssumeByteDomain (arrayFromList [top]),
+]
+
+-- | The top byte of the encoding of pattern `n`, which picks its class.
+patternTop : Int -> Int
+patternTop 1 = 0x2c
+patternTop 2 = 0x7e
+patternTop 3 = 0x01
+patternTop 4 = 0xc5
+patternTop 5 = 0xff
+patternTop _ = 0x00
+
+-- | The encoding of pattern `n`: 31 bytes of the pattern for seed `n`, then its top byte.
+patternBytes : Int -> Bytes
+patternBytes n = withTop n (patternTop n)
+
+-- | The element `fromBytes` reads from pattern `n`.
+pattern : Int -> Known
+pattern n = decoded "pattern\{intToString n}" (patternBytes n)
+
+-- | Values below `p`: zero, one, `p - 1`, and patterns.
+belowP : List Known
+belowP = [
+  ofWhole "0" (ofInt 0),
+  ofWhole "1" (ofInt 1),
+  ofWhole "p-1" (minus p25519 (ofInt 1)),
+  pattern 1,
+  pattern 2,
+  pattern 3,
+]
+
+-- | Every value in `[p, 2^255)`: `p + k` for `k` from 0 to 18.
+pastP : List Known
+pastP = map (k => ofWhole "p+\{intToString k}" (plus p25519 (ofInt k))) [0..=18]
+
+-- | Encodings with bit 255 set, which `fromBytes` ignores.
+bit255 : List Known
+bit255 = [
+  ofWhole "2^255" (pow2 255),
+  ofWhole "2^255+1" (plus (pow2 255) (ofInt 1)),
+  ofWhole "2^255+p" (plus (pow2 255) p25519),
+  ofWhole "2^256-1" (minus (pow2 256) (ofInt 1)),
+  pattern 4,
+  pattern 5,
+]
+
+-- | A list of elements is not empty, so a check over it is not vacuous.
+nonEmpty : String -> List Known -> (String, Expectation)
+nonEmpty label ks = (label, expectFalse (isEmpty ks))
+
+test "toBytes of fromBytes is the value modulo p for every encoding class" = expectAll
+  [
+    expectEach [
+      nonEmpty "below p" belowP,
+      nonEmpty "past p" pastP,
+      nonEmpty "bit 255 set" bit255,
+    ],
+    agree (belowP ++ pastP ++ bit255),
+  ]
+
+{- | Below `p` an encoding is its own canonical encoding, so `toBytes`
+   returns its input unchanged. -}
+test "toBytes of fromBytes is the identity below p" =
+  let inputs = [
+    toBytesLE 32 (ofInt 0),
+    toBytesLE 32 (minus p25519 (ofInt 1)),
+    patternBytes 1,
+    patternBytes 2,
+  ]
+  expectEqual inputs (map (b => toBytes (fromBytes b)) inputs)
+
+test "zero and one encode as 0 and 1" =
+  expectEqual
+    [encoding (ofInt 0), encoding (ofInt 1)]
+    [toBytes zero, toBytes one]
+
+-- # The operations
+
+-- | One element of each encoding class but the identity ones.
+patterns : List Known
+patterns = [
+  pattern 1,
+  pattern 2,
+  pattern 6,
+  ofWhole "p+7" (plus p25519 (ofInt 7)),
+  pattern 4,
+  pattern 5,
+]
+
+test "every operation equals the reference over public patterns" =
+  let results = pairwise patterns ++ unary patterns
+  expectAll [expectFalse (isEmpty results), agree results]
+
+-- | `2^255 - 1`: every limb at its full width.
+full : Known
+full = ofWhole "max" (minus (pow2 255) (ofInt 1))
+
+{- | The elements at the edges of the bounds table, each reached through the
+   exports: `full`; `full + full`, whose limb 1 is 2^25, past its width,
+   and whose value is past 2^255; products and squares of those, which
+   reach the widest product rows; `0 - full`, the widest subtrahend over the
+   smallest minuend; `p` read as itself; and `full` times the largest
+   factor `mulSmall` admits. -}
+extremes : List Known
+extremes =
+  let doubled = knownAdd full full
+  [
+    full,
+    doubled,
+    knownMul full full,
+    knownMul doubled doubled,
+    knownSquare doubled,
+    knownSub (ofWhole "0" (ofInt 0)) full,
+    knownSub doubled full,
+    ofWhole "p" p25519,
+    knownSmall 131071 full,
+    knownSmall 131071 doubled,
+  ]
+
+test "every operation equals the reference over the extreme elements" =
+  let results = extremes ++ pairwise extremes ++ unary extremes
+  expectAll [expectFalse (isEmpty results), agree results]
+
+{- | `full + full` is `2^256 - 2`, which reduces to 36, from limbs whose
+   value is `2^255 + 17`: `toBytes` drops the carry out of bit 255. -}
+test "toBytes reduces a value past 2^255" =
+  expectEqual (encoding (ofInt 36)) (toBytes (add full.fe full.fe))
+
+-- | The non-zero elements `invert` is checked on.
+nonZero : List Known
+nonZero =
+  patterns
+    ++ [full, ofWhole "1" (ofInt 1), ofWhole "p-1" (minus p25519 (ofInt 1))]
+
+test "invert x * x is one for every non-zero x" =
+  expectEach
+    (map
+      (x =>
+        (x.label, expectEqual (toBytes one) (toBytes (mul (invert x.fe) x.fe))))
+      nonZero)
+
+test "invert of zero is zero, for each encoding of zero" =
+  let zeros = [
+    ofWhole "0" (ofInt 0),
+    ofWhole "p" p25519,
+    ofWhole "2^255" (pow2 255),
+    ofWhole "2^255+p" (plus (pow2 255) p25519),
+  ]
+  expectEqual
+    (map (_ => encoding (ofInt 0)) zeros)
+    (map (z => toBytes (invert z.fe)) zeros)
+
+-- | The encodings of the pair `cswap mask` returns.
+swapped : U64 -> Known -> Known -> (Bytes, Bytes)
+swapped mask x y =
+  let (a, b) = cswap mask x.fe y.fe
+  (toBytes a, toBytes b)
+
+test "cswap keeps the pair under mask 0 and exchanges it under all ones" =
+  let x = pattern 1
+  let y = knownAdd full full
+  let ex = encoding x.residue
+  let ey = encoding y.residue
+  expectEqual [(ex, ey), (ey, ex)] [swapped 0 x y, swapped (U64.bitNot 0) x y]
+
+{- | Masks other than 0 and all ones, each with whether its low bit is set.
+   `0x1ffffff` is the one that mixed limbs when `cswap` blended by the whole
+   mask: it takes the low 25 bits of one operand and the rest of the other. -}
+oddMasks : List (U64, Bool)
+oddMasks = [
+  (U64.truncate 0x1ffffff, True),
+  (U64.truncate 2, False),
+  (U64.truncate 3, True),
+  (U64.shiftLeft (U64.truncate 1) 63, False),
+  (U64.bitNot (U64.truncate 1), False),
+]
+
+{- | `cswap mask f g` exchanges the pair exactly when `odd`, and each element
+   it returns still cancels itself: `w + (0 - w)` encodes as zero. -}
+exchangedBy : Fe -> Fe -> (U64, Bool) -> Expectation
+exchangedBy f g (mask, odd) =
+  let (a, b) = cswap mask f g
+  let want = if odd then (toBytes g, toBytes f) else (toBytes f, toBytes g)
+  let cancels = map (w => toBytes (add (sub zero w) w)) [a, b]
+  expectAll [
+    expectEqual want (toBytes a, toBytes b),
+    expectEqual [toBytes zero, toBytes zero] cancels,
+  ]
+
+{- | Operand pairs that tell every limb apart. The first is `2^255 - 1` times a
+   product with `mulSmall`'s largest factor, an element whose limbs 0 and 1
+   both reach bit 25, so that blending it with `2^255 - 1` by `0x1ffffff`
+   gives a limb 1 of `2^26 - 1`, past what `sub` admits. The second is zero and
+   `2^255 - 1`, whose difference is full in every limb, so a limb blended by a
+   mask short of all ones loses bits. The last two are public patterns whose
+   limbs all differ, so a limb taken from the wrong operand or the wrong
+   position shows. -}
+swapOperands : List (String, Fe, Fe)
+swapOperands = [
+  ("wide limbs 0 and 1", mul full.fe (mulSmall full.fe 131071), full.fe),
+  ("zero and full", zero, full.fe),
+  ("patterns 1 and 2", (pattern 1).fe, (pattern 2).fe),
+  ("patterns 6 and 3", (pattern 6).fe, (pattern 3).fe),
+]
+
+-- | One row for each of `oddMasks`, over the operands `(label, f, g)`.
+maskRows : (String, Fe, Fe) -> List (String, Expectation)
+maskRows (label, f, g) = map (maskRow label f g) oddMasks
+
+maskRow : String -> Fe -> Fe -> (U64, Bool) -> (String, Expectation)
+maskRow label f g (mask, odd) =
+  ("\{label} under mask \{debug mask}", exchangedBy f g (mask, odd))
+
+test "cswap reads any other mask by its low bit and never mixes the operands" =
+  expectEach (flatMap maskRows swapOperands)
+
+-- # An `Fe` cannot be compared, shown, interpolated or hashed
+
+-- | Uses of an `Fe` that the type must refuse: `==`, `debug`, interpolation, `hash`, `+` and `<`.
+misuseSource : String
+misuseSource =
+  r"""import lib.field25519.{Fe}
+
+same : Fe -> Fe -> Bool
+same x y = x == y
+
+shown : Fe -> String
+shown x = debug x
+
+interpolated : Fe -> String
+interpolated x = "\{x}"
+
+hashed : Fe -> Int
+hashed x = hash x
+
+summed : Fe -> Fe -> Fe
+summed x y = x + y
+
+ordered : Fe -> Fe -> Bool
+ordered x y = x < y
+"""
+
+-- | A use `lib.field25519` is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.field25519.{fromBytes, mul, toBytes}
+
+product : Bytes -> Bytes -> Bytes
+product a b = toBytes (mul (fromBytes a) (fromBytes b))
+"""
+
+test "must-refuse: ==, debug, interpolation, hash, + and < of an Fe fail medaka check" = mustRefuse
+  (forbiddenInterfaces ++ arithmeticInterfaces)
+  MustRefuse {
+    target = "field25519",
+    deps = ["words"],
+    types = ["Fe"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

@@ -1,0 +1,293 @@
+{- | Both drivers of `tls/shell`, the blocking `client` and the non-blocking
+   `client_async`, against the hostile peers of `tls/testkit/slow_peer.py`:
+   a test peer that speaks no TLS, started through the bracket of
+   `testkit.openssl_server` and stopped by it.
+
+   Each mode is a test and each driver a row of it, under a lowered
+   deadline or byte budget, and every failing row is reported:
+
+   - `silent`, which accepts and says nothing, and `drip`, which sends a
+     record header and a byte of it at a time, end with
+     `DeadlinePassed`, judged by the clock, within the deadline and a slack
+     the test states;
+   - `vanish`, which closes once it has read the ClientHello, ends with the
+     peer's vanishing or the transport's error, never a session;
+   - `fragments`, which cuts a ServerHello header into records of one byte
+     and goes on, ends with `OverBudget` once the lowered budget is read.
+
+   After each row the peer's port refuses a connection and the bracket
+   reports its exit status: the peer was stopped, not left to its own
+   lifetime.
+
+   Options no connection can use (a `readChunk` or `readBudget` below one,
+   an `operationTimeout` that is not positive) are refused as `BadOptions`
+   by each driver before it dials a port no peer listens on. Runs natively
+   only: it starts `python3` and opens sockets. -}
+import async.{runAsync}
+import net as N
+import process.{ExitStatus}
+import shell.client as C
+import shell.client_async as CA
+import test.{Expectation, expectAll, expectEqual, fail}
+import test_process.{underRoot}
+import time.{millis, monotonic}
+import x509.lib.trust.{TrustStore}
+import x509.testkit.fixtures.{bundlePath}
+import xcrypto.testkit.wycheproof.{expectRows}
+import lib.drive.{
+  ConnectOptions(..),
+  OptionRefusal(..),
+  TlsError(..),
+  defaultConnectOptions,
+}
+import testkit.live.{deadlineOptions, expectAtDeadline, storeAt}
+import testkit.openssl_server.{
+  Launch(..), Launched(..), ServerEnd(..), withLaunch
+}
+
+-- # The peers
+
+-- | What the peer does once a client has connected.
+data PeerMode =
+  | SilentPeer
+  | DripPeer
+  | VanishPeer
+  | FragmentPeer
+  deriving (Eq, Debug)
+
+-- | The word of a mode on the peer's command line.
+modeWord : PeerMode -> String
+modeWord SilentPeer = "silent"
+modeWord DripPeer = "drip"
+modeWord VanishPeer = "vanish"
+modeWord FragmentPeer = "fragments"
+
+-- | Seconds between the bytes of a drip and the records of a fragmenting
+-- peer.
+paceSeconds : Float
+paceSeconds = 0.05
+
+-- | The seconds a peer lives if nothing stops it: a test that dies leaves it
+-- that long.
+lifetimeSeconds : Int
+lifetimeSeconds = 60
+
+{- | The launch of the peer of `mode`: `python3 -I`, no standard input, no
+   wait for the peer to exit by itself, since it holds the connection until
+   it is stopped. -}
+peerLaunch : PeerMode -> <Env "MEDAKA_ROOT"> Launch
+peerLaunch mode = Launch {
+  peerName = "the slow peer",
+  toolName = "python3",
+  arguments = [
+    "-I",
+    underRoot "tls/testkit/slow_peer.py",
+    modeWord mode,
+    floatToString paceSeconds,
+    intToString lifetimeSeconds,
+  ],
+  workDir = underRoot "tls/testkit",
+  holdsStdin = False,
+  waitSeconds = None,
+  logPath = None,
+}
+
+-- # The drivers
+
+-- | The two drivers of `tls/shell`.
+data Driver = Blocking | NonBlocking deriving (Eq, Debug)
+
+-- | The drivers a row runs, with the name its label gives them.
+drivers : List (Driver, String)
+drivers = [(Blocking, "blocking driver"), (NonBlocking, "non-blocking driver")]
+
+-- | A connection to the peer at `port` under `options`, closed if it was
+-- made: what the driver gave, `Ok ()` standing for a session.
+attempt : Driver ->
+  ConnectOptions ->
+  TrustStore ->
+  Int ->
+  <Clock, Net "127.0.0.1", Rand> Result TlsError Unit
+attempt Blocking options store port = do
+  session <- C.connectWith options "127.0.0.1" port store
+  C.close session
+attempt NonBlocking options store port = runAsync (defer
+  opened <- CA.connectWith options "127.0.0.1" port store
+  match opened
+    Err e => deferPure (Err e)
+    Ok session => CA.close session)
+
+-- | The trust store of the vendored bundle: the peer never reaches a
+-- certificate, so any store will do.
+bundleStore : Unit ->
+  <FileRead, Env "MEDAKA_ROOT", Trust "custom"> Result String TrustStore
+bundleStore _ = storeAt (underRoot bundlePath)
+
+{- | What became of the peer once the row was done: stopped (its port
+   refuses a connection and the bracket saw it exit), still listening, or
+   refusing connections without an exit status. A connect that fails for any
+   reason counts as a port that refuses. -}
+data PeerFate = Stopped | StillListening | NoExitStatus deriving (Eq, Debug)
+
+-- | The attempt's outcome, the seconds it took and the fate of the peer.
+data Held = Held {
+  attempted : Result TlsError Unit,
+  tookSeconds : Float,
+  peerFate : PeerFate,
+}
+
+-- | The fate of the peer that listened on `port` and ended with `exit`.
+fateOf : Int -> Option ExitStatus -> <Net "127.0.0.1"> PeerFate
+fateOf port exit = match N.connect "127.0.0.1" port
+  Ok conn =>
+    bestEffort "the row fails on the open port" (N.close conn)
+    StillListening
+  Err _ => if isSome exit then Stopped else NoExitStatus
+
+-- | One row: `driver` against the peer of `mode` under `options`.
+held : PeerMode ->
+  ConnectOptions ->
+  Driver ->
+  <Clock, Exec, FileRead, Env "MEDAKA_ROOT", Net "127.0.0.1", Rand, Trust "custom"> Result String Held
+held mode options driver = do
+  store <- bundleStore ()
+  ran <- withLaunch (peerLaunch mode) (port =>
+    let t0 = monotonic ()
+    let outcome = attempt driver options store port
+    Ok (outcome, monotonic () - t0, port))
+  let (outcome, took, port) = ran.launchedValue
+  Ok Held {
+    attempted = outcome,
+    tookSeconds = took,
+    peerFate = fateOf port ran.leftBehind.exit,
+  }
+
+-- | The row of one driver: judged by `judge` over the outcome and the seconds
+-- it took, and by the peer having been stopped.
+rowOf : PeerMode ->
+  ConnectOptions ->
+  (Result TlsError Unit -> Float -> Expectation) ->
+  (Driver, String) ->
+  <Clock, Exec, FileRead, Env "MEDAKA_ROOT", Net "127.0.0.1", Rand, Trust "custom"> (String, Expectation)
+rowOf mode options judge (driver, name) =
+  let label = "\{modeWord mode} peer, \{name}"
+  match held mode options driver
+    Err why => (label, fail why)
+    Ok result => (
+      label,
+      expectAll [
+        judge result.attempted result.tookSeconds,
+        expectEqual Stopped result.peerFate,
+      ],
+    )
+
+-- | The rows of `mode` for both drivers, every failing one reported.
+rows : PeerMode ->
+  ConnectOptions ->
+  (Result TlsError Unit -> Float -> Expectation) ->
+  <Clock, Exec, FileRead, Env "MEDAKA_ROOT", Net "127.0.0.1", Rand, Trust "custom"> Expectation
+rows mode options judge = expectRows (map (rowOf mode options judge) drivers)
+
+-- # Deadlines
+
+-- | The judgement of a row that ends at the deadline: `DeadlinePassed`, no
+-- sooner than the deadline and within the slack after it.
+atDeadline : Result TlsError Unit -> Float -> Expectation
+atDeadline (Err e) took = expectAtDeadline e took
+atDeadline (Ok ()) _ = fail "a session was opened with a peer that sent nothing"
+
+test "hostile socket: a peer that says nothing ends each driver at its lowered deadline" =
+  rows SilentPeer deadlineOptions atDeadline
+
+test "hostile socket: a peer that drips a record a byte at a time ends each driver at its lowered deadline" =
+  rows DripPeer deadlineOptions atDeadline
+
+-- # A vanishing peer
+
+-- | What an attempt came to: a session, an ending under the client by the
+-- peer's TCP end without close_notify or by the transport failing, or any
+-- other error.
+data Verdict =
+  | SessionOpened
+  | PeerGone
+  | OtherError TlsError
+  deriving (Eq, Debug)
+
+-- | The verdict of an outcome.
+verdictOf : Result TlsError Unit -> Verdict
+verdictOf (Ok ()) = SessionOpened
+verdictOf (Err PeerVanished) = PeerGone
+verdictOf (Err (TransportFailed _)) = PeerGone
+verdictOf (Err e) = OtherError e
+
+test "hostile socket: a peer that closes after the ClientHello ends each driver with the peer vanished or a transport error, never a session" = rows
+  VanishPeer
+  defaultConnectOptions
+  (outcome _ => expectEqual PeerGone (verdictOf outcome))
+
+-- # A fragmenting peer
+
+-- | The byte budget of the fragmenting rows.
+loweredBudget : Int
+loweredBudget = 256
+
+-- | Options with `loweredBudget`.
+budgetOptions : ConnectOptions
+budgetOptions = { defaultConnectOptions | readBudget = loweredBudget }
+
+test "hostile socket: a peer that fragments a ServerHello into one-byte records ends each driver over the lowered byte budget" = rows
+  FragmentPeer
+  budgetOptions
+  (outcome _ => expectEqual (Err (OverBudget loweredBudget)) outcome)
+
+-- # Options no connection can use
+
+-- | A port no peer listens on: a driver that dialled it would fail there, so
+-- a refusal of the options comes before the dial.
+unlistenedPort : Int
+unlistenedPort = 1
+
+-- | Each field of the options at a value no connection can use, and its
+-- refusal.
+unusable : List (String, ConnectOptions, OptionRefusal)
+unusable = [
+  (
+    "readChunk 0",
+    { defaultConnectOptions | readChunk = 0 },
+    ReadChunkBelowOne 0,
+  ),
+  (
+    "readChunk -1",
+    { defaultConnectOptions | readChunk = -1 },
+    ReadChunkBelowOne -1,
+  ),
+  (
+    "readBudget 0",
+    { defaultConnectOptions | readBudget = 0 },
+    ReadBudgetBelowOne 0,
+  ),
+  (
+    "operationTimeout 0",
+    { defaultConnectOptions | operationTimeout = millis 0 },
+    OperationTimeoutNotPositive (millis 0),
+  ),
+]
+
+-- | The row of one unusable value through one driver.
+refusalRow : TrustStore ->
+  (String, ConnectOptions, OptionRefusal) ->
+  (Driver, String) ->
+  <Clock, Net "127.0.0.1", Rand> (String, Expectation)
+refusalRow store (label, options, refusal) (driver, name) = (
+  "\{label}, \{name}",
+  expectEqual
+    (Err (BadOptions refusal))
+    (attempt driver options store unlistenedPort),
+)
+
+test "hostile socket: options no connection can use are refused by each driver before it dials" =
+  match bundleStore ()
+    Err why => fail why
+    Ok store =>
+      expectRows
+        (flatMap (value => map (refusalRow store value) drivers) unusable)

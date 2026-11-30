@@ -1,0 +1,685 @@
+{- | Scratch trees and finding accessors for the tests of `boundary`,
+   `provenance` and the vendored vectors.
+
+   Test-support code, imported by the `*_test` modules of all three, which
+   cannot import each other. `withTree` builds a tree of files in a scratch
+   directory, and `withTreeIn` in one inside a given directory; `manifest`
+   and `manifestAt` write the `medaka.toml` of such a tree; `mustRefuse`
+   grades the must-refuse fixture of a secret type in `lib/`, and that no
+   pure directory has an `impl` of it, and `misuseOf` writes the functions
+   of that fixture's misuse program for one type; `oneFinding`,
+   `flagged` and `clean` grade a `Result String
+   Report` by what it holds; `ledgerText` renders a provenance ledger;
+   `modulesUnder`, `holdsModules` and `scratchFiles` list a project's
+   directory and grade it against a named list. `scratchInstance`,
+   `scratchManifest`, `scratchClean` and `scratchFinds` run a registered
+   instance over a scratch project one directory below the repo root, whose
+   manifest reaches the real dependencies; `moduleListControl` shows the
+   module-list assertion able to fire over such a project, and `importsNat`,
+   `importsHkdf`, `importsTimer` and `prints` are the `lib/` modules those
+   projects are built from. -}
+
+import fs.{fixtureFiles, mkdirAll, walkFiles}
+import list.{drop, nub, reverse, sort}
+import path.{basename, dirname, isAbsolute, stem, stripPrefix}
+import string.{endsWith, join, replaceAll, split, trim, unlines}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectFindings,
+  expectLineContainsAll,
+  expectNoFindings,
+  expectTextContainsAll,
+  expectationTag,
+}
+import test_process.{
+  boundedVerb,
+  expectSpawnOk,
+  medakaBin,
+  medakaRoot,
+  underRoot,
+  withScratchDir,
+}
+import testkit.boundary.{
+  Boundary(..),
+  Report(..),
+  checkTree,
+  nodesTagged,
+  xcryptoBoundary,
+}
+import testkit.compiler_view.{Sexp(..), moduleDecls}
+
+-- # Scratch trees
+
+writeOne : String ->
+  (String, String) ->
+  <FileRead, FileWrite> Result String Unit
+writeOne dir (rel, content) = do
+  let path = "\{dir}/\{rel}"
+  () <- mapErr
+    (e => "could not create \{dirname path}: \{e}")
+    (mkdirAll (dirname path))
+  mapErr (e => "could not write \{path}: \{e}") (writeFile path content)
+
+-- | Writes each `(path under dir, content)` pair, creating directories.
+export
+writeTree : String ->
+  List (String, String) ->
+  <FileRead, FileWrite> Result String Unit
+writeTree dir files = forEach (writeOne dir) files
+
+-- | Builds `files` in a scratch directory and grades the directory.
+export
+withTree : List (String, String) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withTree files grade = withScratchDir (dir => buildAndGrade files grade dir)
+
+buildAndGrade : List (String, String) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+buildAndGrade files grade dir = match writeTree dir files
+  Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
+  Ok _ => grade dir
+
+{- | `withTree`, with the scratch directory made inside `parent`, which must
+   be absolute, and removed after grading. A directory that cannot be
+   removed fails the test. -}
+export
+withTreeIn : String ->
+  List (String, String) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withTreeIn parent files grade =
+  match boundedVerb "mktemp" ["-d", "\{parent}/.boundary-scratch.XXXXXX"]
+    Ok (0, out, _) =>
+      let dir = trim out
+      if not (isAbsolute dir) || dirname dir /= parent then
+        Fail "mktemp made \{debug dir}" "a directory in \{parent}" dir
+      else
+        let graded = buildAndGrade files grade dir
+        expectAll [graded, expectSpawnOk "rm" ["-rf", dir]]
+    Ok (code, _, err) =>
+      Fail
+        "mktemp exited \{intToString code}: \{err}"
+        "a directory in \{parent}"
+        "none"
+    Err e => Fail "could not run mktemp: \{e}" "a directory in \{parent}" "none"
+
+-- # Manifests
+
+{- | The text of a `medaka.toml` naming the package `name`, with a
+   `[dependencies]` section holding `deps`, one line each, as written; none
+   when `deps` is empty. -}
+export
+manifestWith : String -> List String -> String
+manifestWith name deps =
+  let header = """[package]
+name = "\{name}"
+version = "0.1.0"
+"""
+  if isEmpty deps then header else "\{header}\n[dependencies]\n\{unlines deps}"
+
+-- | A `medaka.toml` at `path` that names the package `name`.
+export
+manifestAt : String -> String -> (String, String)
+manifestAt path name = (path, manifestWith name [])
+
+-- | The `medaka.toml` at the root of a scratch project named `name`.
+export
+manifest : String -> (String, String)
+manifest name = manifestAt "medaka.toml" name
+
+-- # Module lists
+
+{- | The `.mdk` files under the directory `dir` of the project at
+   `projectDir`, relative to `projectDir`, sorted. -}
+export
+modulesUnder : String -> String -> <FileRead> Result String (List String)
+modulesUnder projectDir dir =
+  let relativeModules paths =
+    paths
+      |> filter (endsWith ".mdk")
+      |> map (p => optionOr p (stripPrefix projectDir p))
+      |> sort
+  map relativeModules (walkFiles "\{projectDir}/\{dir}")
+
+{- | The directory `dir` of the project at `projectDir` holds exactly the
+   modules `expected`, relative to `projectDir`: a module there that is not
+   listed fails it, as does a listed module that is missing. -}
+export
+holdsModules : List String -> String -> String -> <FileRead> Expectation
+holdsModules expected projectDir dir =
+  expectEqual (Ok expected) (modulesUnder projectDir dir)
+
+-- | A scratch file at `<project>/<path>` for each of `paths`.
+export
+scratchFiles : String -> List String -> List (String, String)
+scratchFiles project paths =
+  map (p => ("\{project}/\{p}", "-- a scratch module\n")) paths
+
+{- | The control of the module-list assertion over a scratch project named
+   `project` whose `lib/` should hold `expected`: a module added to the
+   directory, and a listed module taken away, each make `holdsModules` fail,
+   and the tree that holds exactly the list passes it. -}
+export
+moduleListControl : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+moduleListControl project expected = expectAll [
+  listVerdict "Fail" project expected ("lib/extra.mdk" :: expected),
+  listVerdict "Fail" project expected (drop 1 expected),
+  listVerdict "Pass" project expected expected,
+]
+
+-- | The tag `holdsModules expected` gives the project `project` holding the `present` modules.
+listVerdict : String ->
+  String ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+listVerdict tag project expected present = withTree (scratchFiles
+  project
+  present) (dir =>
+  expectEqual
+    tag
+    (expectationTag (holdsModules expected "\{dir}/\{project}" "lib")))
+
+-- # Scratch projects of the boundary tests
+
+{- | `b` for the scratch project of the same name inside the scratch
+   directory `dir`, which is one directory below the repo root. -}
+export
+scratchInstance : Boundary -> String -> Boundary
+scratchInstance b dir = { b | project = "\{basename dir}/\{b.project}" }
+
+{- | The manifest of the scratch project `b`, one directory below the repo
+   root, declaring each of `deps` at the real project of that name. -}
+export
+scratchManifest : Boundary -> List String -> (String, String)
+scratchManifest b deps = (
+  "\{b.project}/medaka.toml",
+  manifestWith b.project (map (d => "\{d} = \"../../\{d}\"") deps),
+)
+
+{- | `grade root dir report` over the registered instance `b` run over the
+   scratch project made from `files` inside the repo root, `root`, which holds
+   the scratch directory `dir`. -}
+checkScratch : Boundary ->
+  List (String, String) ->
+  (String -> String -> Result String Report -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+checkScratch b files grade =
+  let root = canonicalizePath (medakaRoot ())
+  withTreeIn root files (dir =>
+    grade root dir (checkTree root (scratchInstance b dir)))
+
+-- | The instance `b` finds nothing in the scratch project `files`, and scans `n` modules.
+export
+scratchClean : Boundary ->
+  List (String, String) ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+scratchClean b files n = checkScratch b files (_ _ r => clean n r)
+
+{- | The instance `b` finds exactly `expected root` in the scratch project
+   `files`, in order, each finding with the scratch directory taken off its
+   path, over `n` scanned modules. -}
+export
+scratchFinds : Boundary ->
+  List (String, String) ->
+  Int ->
+  (String -> List String) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+scratchFinds b files n expected = checkScratch b files (root dir r =>
+  withFindings
+    "findings"
+    (found => expectAll [
+      expectEqual (expected root) (map (replaceAll "\{dir}/" "") found),
+      expectEqual (Ok n) (scannedOf r),
+    ])
+    r)
+
+-- | A `lib/` module that imports a module of `xcrypto/vartime`.
+export
+importsNat : String
+importsNat =
+  """import bytes.{Bytes}
+import xcrypto.vartime.nat.{bitLength, fromBytesBE}
+
+export
+bitsOf : Bytes -> Int
+bitsOf b = bitLength (fromBytesBE b)
+"""
+
+-- | A `lib/` module that imports a module of `xcrypto/lib`.
+export
+importsHkdf : String
+importsHkdf =
+  """import bytes.{Bytes}
+import xcrypto.lib.hkdf.{Prk, extract}
+
+export
+prkOf : Bytes -> Bytes -> Prk
+prkOf salt ikm = extract salt ikm
+"""
+
+-- | A `lib/` module that imports a module of `xcrypto/testkit`.
+export
+importsTimer : String
+importsTimer =
+  """import xcrypto.testkit.timing.{timed}
+
+export
+keep : Int -> Int
+keep x = x
+"""
+
+-- | A `lib/` module whose one binding prints, under an inferred row.
+export
+prints : String
+prints = """say s = println s
+"""
+
+-- # Must-refuse fixtures
+
+{- | A secret type's must-refuse fixture. `target` is the module of `lib/`
+   that defines `types`, and `deps` the other modules of `lib/` it imports,
+   each read from the real tree. `misuse` is a program that uses every type
+   in `types` once for each interface `mustRefuse` is given, and `honest` one
+   that uses the module as it is meant to be used. -}
+public export data MustRefuse = MustRefuse {
+  target : String,
+  deps : List String,
+  types : List String,
+  misuse : String,
+  honest : String,
+}
+
+-- | The interfaces every secret type must not have, as `medaka check` names them.
+export
+forbiddenInterfaces : List String
+forbiddenInterfaces = ["Eq", "Debug", "Display", "Hashable"]
+
+-- | The arithmetic and ordering interfaces, for a type that must not be added or ordered.
+export
+arithmeticInterfaces : List String
+arithmeticInterfaces = ["Num", "Ord"]
+
+{- | The functions of a misuse program for the type `t`: one each that
+   compares two of them with `==`, shows one with `debug`, interpolates one
+   into a string, hashes one, adds two and orders two. Each is named for the
+   use and then `stem`, so that the programs of several types can share one
+   module. -}
+export
+misuseOf : String -> String -> String
+misuseOf t stem =
+  let useOf (name, sig, body) =
+    "\{name}\{stem} : \{sig}\n\{name}\{stem} \{body}\n"
+  join
+    "\n"
+    (map useOf [
+      ("same", "\{t} -> \{t} -> Bool", "x y = x == y"),
+      ("shown", "\{t} -> String", "x = debug x"),
+      ("interpolated", "\{t} -> String", "x = \"\\{x}\""),
+      ("hashed", "\{t} -> Int", "x = hash x"),
+      ("summed", "\{t} -> \{t} -> \{t}", "x y = x + y"),
+      ("ordered", "\{t} -> \{t} -> Bool", "x y = x < y"),
+    ])
+
+{- | The impl of `interface` for the type `t`, or no text for a name this
+   module does not know; the fixture then fails its third check, which
+   expects the impls to make the misuse check clean. `Num` and `Ord` require
+   `Eq`, so a list that names them names `Eq` too. -}
+implFor : String -> String -> String
+implFor "Eq" t = """
+impl Eq \{t} where
+  eq _ _ = True
+
+"""
+implFor "Debug" t = """
+impl Debug \{t} where
+  debug _ = "\{t}"
+
+"""
+implFor "Display" t = """
+impl Display \{t} where
+  display _ = "\{t}"
+
+"""
+implFor "Hashable" t = """
+impl Hashable \{t} where
+  hash _ = 0
+
+"""
+implFor "Num" t =
+  """
+impl Num \{t} where
+  add x _ = x
+  sub x _ = x
+  mul x _ = x
+  div x _ = x
+  negate x = x
+  abs x = x
+  signum x = x
+  fromInt _ = panic "fromInt"
+  rem x _ = x
+
+"""
+implFor "Ord" t = """
+impl Ord \{t} where
+  compare _ _ = Eq
+
+"""
+implFor _ _ = ""
+
+-- | `source` with the impl of each of `interfaces` added for each of `types`.
+withImpls : List String -> List String -> String -> String
+withImpls interfaces types source =
+  source ++ join "" (flatMap (t => map (i => implFor i t) interfaces) types)
+
+-- | The text of `<libDir>/<name>.mdk`, paired with `name`.
+libText : String -> String -> <FileRead> Result String (String, String)
+libText libDir name =
+  map (text => (name, text)) (readFile "\{libDir}/\{name}.mdk")
+
+libFile : (String, String) -> (String, String)
+libFile (name, text) = ("lib/\{name}.mdk", text)
+
+{- | `medaka check` of `useText` in a scratch project holding `libs` and
+   `lib/<target>.mdk` as `targetText`, graded by its exit code and its
+   output. -}
+checked : MustRefuse ->
+  List (String, String) ->
+  String ->
+  String ->
+  (Int -> String -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+checked fixture libs targetText useText grade =
+  let bin = medakaBin ()
+  let files =
+    [manifest "misuse"]
+      ++ map libFile libs
+      ++ [libFile (fixture.target, targetText), ("use.mdk", useText)]
+  withTree files (dir => match boundedVerb bin ["check", "\{dir}/use.mdk"]
+    Err e => Fail "could not run medaka check: \{e}" "a check" "no spawn"
+    Ok (code, out, err) => grade code (out ++ err))
+
+-- # No impl on a secret type
+
+{- | The findings in `mods`, the name and parse of each module of a lib, for
+   the secret `types`: no module at all; a type with no `data` in any parse (a
+   parse that shows nothing is not a lib without impls); and in any module a
+   `deriving` on one, and an `impl`, of any interface, whose head names a type,
+   or a `type` alias that resolves to one, or is a bare type variable. An
+   `impl`, `data` or `type` the reader cannot read is a finding too. -}
+implFindings : List String -> List (String, List Sexp) -> List String
+implFindings types mods =
+  let decls = flatMap snd mods
+  let secret = withAliases types (nodesTagged "DTypeAlias" decls)
+  (if isEmpty mods then ["the lib holds no module"] else [])
+    ++ flatMap (undeclared decls) types
+    ++ flatMap (moduleFindings types secret) mods
+
+moduleFindings : List String ->
+  List String ->
+  (String, List Sexp) ->
+  List String
+moduleFindings types secret (file, decls) =
+  map
+    (finding => "\{file}: \{finding}")
+    (flatMap (derivedFinding types) (nodesTagged "DData" decls)
+      ++ flatMap (implFinding secret) (nodesTagged "DImpl" decls)
+      ++ flatMap aliasFinding (nodesTagged "DTypeAlias" decls))
+
+undeclared : List Sexp -> String -> List String
+undeclared decls t =
+  if any (isDataOf t) (nodesTagged "DData" decls) then
+    []
+  else
+    ["no `data \{t}` in the parse"]
+
+isDataOf : String -> List Sexp -> Bool
+isDataOf t (_ :: (Str name) :: _) = name == t
+isDataOf _ _ = False
+
+derivedFinding : List String -> List Sexp -> List String
+derivedFinding types (_ :: (Str name) :: rest) =
+  if not (elem name types) then
+    []
+  else match rest
+    [_, _, Node []] => []
+    _ => ["`\{name}` derives an interface, or its `data` is unreadable"]
+derivedFinding _ _ = []
+
+implFinding : List String -> List Sexp -> List String
+implFinding secret (_ :: (Str iface) :: (Node heads) :: _) =
+  filterMap (headFinding iface secret) heads
+implFinding _ _ = ["an `impl` the reader cannot read"]
+
+-- | `impl iface` over `head`, as a finding when it names one of `secret` or is a bare type variable.
+headFinding : String -> List String -> Sexp -> Option String
+headFinding iface secret head = match (isVarHead head, named secret head)
+  (True, _) => Some "`impl \{iface}` of a type variable"
+  (_, n :: _) => Some "`impl \{iface}` of `\{n}`"
+  _ => None
+
+isVarHead : Sexp -> Bool
+isVarHead (Node ((Atom "TyVar") :: _)) = True
+isVarHead _ = False
+
+{- | The names in `secret` that the type `head` mentions, at any depth. A
+   qualified name `M.T` is `T`: an alias or type is known by its bare name,
+   whichever module the lib reads it through. -}
+named : List String -> Sexp -> List String
+named secret head =
+  filter (n => elem n secret) (filterMap tyConName (nodesTagged "TyCon" [head]))
+
+tyConName : List Sexp -> Option String
+tyConName ((Str n) :: _) = Some (bareName n)
+tyConName _ = None
+
+bareName : String -> String
+bareName n = match reverse (split "." n)
+  last :: _ => last
+  [] => n
+
+-- | The `(name, body)` of the items of a `DTypeAlias` node.
+aliasOf : List Sexp -> Option (String, Sexp)
+aliasOf (_ :: (Str name) :: _ :: body :: _) = Some (name, body)
+aliasOf _ = None
+
+aliasFinding : List Sexp -> List String
+aliasFinding items = match aliasOf items
+  Some _ => []
+  None => ["a `type` alias the reader cannot read"]
+
+{- | `names`, and every alias of `aliases` that names one of them, directly or
+   through other aliases. Each round adds an alias, so one round per alias
+   reaches a fixed point. -}
+withAliases : List String -> List (List Sexp) -> List String
+withAliases names aliases =
+  growBy (length aliases) (filterMap aliasOf aliases) names
+
+growBy : Int -> List (String, Sexp) -> List String -> List String
+growBy 0 _ names = names
+growBy rounds aliases names =
+  let added = nub (filterMap (aliasNaming names) aliases)
+  if isEmpty added then names else growBy (rounds - 1) aliases (added ++ names)
+
+aliasNaming : List String -> (String, Sexp) -> Option String
+aliasNaming names (name, body) =
+  if not (elem name names) && not (isEmpty (named names body)) then
+    Some name
+  else
+    None
+
+{- | The name and parse of `file`, a module of a pure directory. The name
+   holds the directory's own name, so a finding says which directory the
+   module is in. -}
+parsedModule : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (String, List Sexp)
+parsedModule file = match moduleDecls file
+  Err e => Err "could not run the compiler's parse of \{file}: \{e}"
+  Ok (Err e) => Err "could not parse \{file}: \{e}"
+  Ok (Ok decls) => Ok ("\{basename (dirname file)}/\{stem file}", decls)
+
+-- | The compiler's parse of every module under `dir`, by name.
+dirParses : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (String, List Sexp))
+dirParses dir = do
+  paths <- mapErr (e => "could not walk \{dir}: \{e}") (fixtureFiles dir)
+  traverse parsedModule (sort (filter (endsWith ".mdk") paths))
+
+-- | The compiler's parse of every module under each of `dirs`.
+libParses : List String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (String, List Sexp))
+libParses dirs = map (flatMap identity) (traverse dirParses dirs)
+
+{- | The pure directories of the real project, as paths: the ones an `impl`
+   of a secret type must not appear in. -}
+pureDirPaths : Unit -> <Env "MEDAKA_ROOT"> List String
+pureDirPaths () = map (d => underRoot "xcrypto/\{d}") xcryptoBoundary.pureDirs
+
+{- | No module under any of `dirs`, as the compiler parses it, has an `impl`
+   or `deriving` for any of `types`, whatever the interface, nor an `impl` for
+   an alias of one, in the module that defines it or any other. A parse that
+   cannot be made fails the fixture. -}
+implFreeIn : List String ->
+  List String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+implFreeIn dirs types = match libParses dirs
+  Err e => Fail "could not parse the lib: \{e}" "a parse of every module" "none"
+  Ok mods => expectEqual [] (implFindings types mods)
+
+{- | The scratch project is sound (the honest use checks clean), every
+   misuse of every type is refused with the missing impl of each of
+   `interfaces` named, and the same misuses check clean once the types are
+   given the impls, so the fixture can go red. No module of any pure
+   directory of the real project, `lib/` and `vartime/`, has an `impl` or
+   `deriving` of any interface for the types, or for an alias of one. -}
+export
+mustRefuse : List String ->
+  MustRefuse ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+mustRefuse interfaces fixture =
+  mustRefuseIn (underRoot "xcrypto/lib") (pureDirPaths ()) interfaces fixture
+
+{- | `mustRefuse` over the lib at `libDir`, whose modules `fixture` names by
+   their file name, with the no-impl check over every directory of
+   `pureDirs`. -}
+mustRefuseIn : String ->
+  List String ->
+  List String ->
+  MustRefuse ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+mustRefuseIn libDir pureDirs interfaces fixture = match (
+  traverse (libText libDir) fixture.deps,
+  libText libDir fixture.target,
+)
+  (Err e, _) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
+  (_, Err e) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
+  (Ok libs, Ok (_, real)) => expectAll [
+    implFreeIn pureDirs fixture.types,
+    checked fixture libs real fixture.honest (code _ => expectEqual 0 code),
+    checked fixture libs real fixture.misuse (code err => expectAll [
+      expectEqual 1 code,
+      expectTextContainsAll
+        (flatMap
+          (t => map (i => "no impl of \{i} for \{t}") interfaces)
+          fixture.types)
+        err,
+    ]),
+    checked fixture libs (withImpls
+      interfaces
+      fixture.types
+      real) fixture.misuse (code _ =>
+      expectEqual 0 code),
+  ]
+
+-- # Reports
+
+export
+findingsOf : Result String Report -> Result String (List String)
+findingsOf r = map (rep => rep.findings) r
+
+export
+scannedOf : Result String Report -> Result String Int
+scannedOf r = map (rep => rep.scanned) r
+
+-- | `grade` over the findings of a check that ran; a check that could not run
+-- fails with its error, and `want` names what was expected of it.
+withFindings : String ->
+  (List String -> Expectation) ->
+  Result String Report ->
+  Expectation
+withFindings want grade r = match findingsOf r
+  Err e => Fail "the check could not run: \{e}" want "an Err"
+  Ok found => grade found
+
+{- | The report holds a finding whose text has every needle on one line, over
+   `n` scanned modules. -}
+export
+flagged : Int -> List String -> Result String Report -> Expectation
+flagged n needles r =
+  withFindings
+    "findings"
+    (found => expectAll [
+      expectFindings "the control raised no finding" (Ok found),
+      expectLineContainsAll needles (unlines found),
+      expectEqual (Ok n) (scannedOf r),
+    ])
+    r
+
+{- | The report holds exactly one finding, with every needle on one line, over
+   `n` scanned modules. -}
+export
+oneFinding : Int -> List String -> Result String Report -> Expectation
+oneFinding n needles r =
+  withFindings
+    "one finding"
+    (found => expectAll [
+      expectEqual 1 (length found),
+      expectLineContainsAll needles (unlines found),
+      expectEqual (Ok n) (scannedOf r),
+    ])
+    r
+
+-- | The report holds no finding, over `n` scanned modules.
+export
+clean : Int -> Result String Report -> Expectation
+clean n r = expectAll [
+  expectNoFindings "the control raised a finding" (findingsOf r),
+  expectEqual (Ok n) (scannedOf r),
+]
+
+-- # Ledgers
+
+-- | The `[source]` table of a ledger, without the key `lacking` when it names one.
+export
+sourceTable : String -> String
+sourceTable lacking =
+  "[source]\n"
+    ++ join
+      ""
+      (map
+        (key => "\{key} = \"x\"\n")
+        (filter (/= lacking) ["repo", "commit", "licence"]))
+
+-- | One `[[file]]` row of a ledger.
+export
+ledgerRow : String -> String -> String -> Int -> String
+ledgerRow path upstream digest size =
+  """[[file]]
+path = "\{path}"
+upstream = "\{upstream}"
+sha256 = "\{digest}"
+bytes = \{intToString size}
+"""
+
+-- | A ledger holding the rendered `rows` under a complete `[source]` table.
+export
+ledgerText : List String -> String
+ledgerText rows = unlines (sourceTable "" :: rows)

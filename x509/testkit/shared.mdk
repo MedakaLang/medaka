@@ -1,0 +1,177 @@
+{- | Helpers the tests of the x509 project share.
+
+   Like `testkit.build` it imports no module of `x509/lib`, so nothing it
+   makes is produced by the code under test. It takes the stdlib,
+   `xcrypto.testkit.wycheproof` for the vendored suites and
+   `xcrypto.testkit.timing` for the clock. -}
+import bytes.{Bytes}
+import bytes as B
+import hex as H
+import json as J
+import test.{Expectation, expectAll, expectEqual, expectLessThan, fail}
+import test_process.{underRoot}
+import time.{DateTime(..)}
+import xcrypto.testkit.timing.{bestOf}
+import xcrypto.testkit.wycheproof.{
+  Group(..),
+  Suite(..),
+  hexField,
+  loadSuite,
+  suitePath,
+}
+
+-- # Sizes
+
+-- | 2^20, the size of the large inputs of the `large:` and `scaling:` rows.
+export
+mebibyte : Int
+mebibyte = 1048576
+
+-- # Values
+
+{- | The length and hash of `b`, so a large value is compared without the
+   `Debug` of `Bytes` that `expectEqual` computes, which is quadratic. -}
+export
+digest : Bytes -> (Int, Int)
+digest b = (B.length b, hash b)
+
+-- | A UTC date and time.
+export
+dt : Int -> Int -> Int -> Int -> Int -> Int -> DateTime
+dt y mo d h mi s = DateTime {
+  year = y,
+  month = mo,
+  day = d,
+  hour = h,
+  minute = mi,
+  second = s,
+}
+
+-- # The vendored suites
+
+-- | The first group of the vendored suite `name`.
+export
+firstGroup : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Group
+firstGroup name = do
+  suite <- loadSuite (suitePath name)
+  match (suite : Suite).groups
+    [] => Err "\{name} has no group"
+    g :: _ => Ok g
+
+-- | The vendored `publicKeyDer` of the first group of the suite `name`.
+export
+firstPublicKey : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Bytes
+firstPublicKey name = do
+  g <- firstGroup name
+  hexField "publicKeyDer" g.params
+
+-- # The recorded files
+
+{- | The JSON file `name` of `x509/test/recorded/`, parsed; an `Err` names the
+   path. The file is one a generator under `x509/testkit/gen/` wrote. -}
+export
+recordedJson : String -> <FileRead, Env "MEDAKA_ROOT"> Result String J.Json
+recordedJson name = do
+  let path = underRoot "x509/test/recorded/\{name}"
+  src <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  mapErr (e => "\{path}: \{e}") (J.parse src)
+
+{- | The array member `key` of the JSON file `name` of `x509/test/recorded/`;
+   an `Err` names the file and the key. -}
+export
+recordedArray : String ->
+  String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List J.Json)
+recordedArray name key = do
+  doc <- recordedJson name
+  rows <- toResult
+    "\{name} has no `\{key}` array"
+    (J.get key doc |> flatMap J.asArray)
+  Ok (toList rows)
+
+-- | The string at `path` of the JSON `row`; an `Err` names the path.
+export
+stringAt : List String -> J.Json -> Result String String
+stringAt path row =
+  toResult
+    "the recorded row has no string at \{debug path}"
+    (fold (j key => flatMap (J.get key) j) (Some row) path
+      |> flatMap J.asString)
+
+{- | The value `readBytes` makes of the hex member `key` of `row`; an `Err`
+   names the key. -}
+export
+recordedRead : Display e =>
+  (Bytes -> Result e a) ->
+  String ->
+  J.Json ->
+  Result String a
+recordedRead readBytes key row = do
+  bytes <- stringAt [key] row |> flatMap H.decode
+  mapErr (e => "\{key}: \{display e}") (readBytes bytes)
+
+{- | The row of `signatures.json` graded by `check`, labelled with its `id`. A
+   row with no `id`, or one `check` refuses, is labelled by the fault and
+   fails. -}
+export
+rowOf : (J.Json -> Result String Expectation) -> J.Json -> (String, Expectation)
+rowOf check row = match (stringAt ["id"] row, check row)
+  (Err e, _) => (e, fail e)
+  (Ok id, Err e) => (id, fail e)
+  (Ok id, Ok verdict) => (id, verdict)
+
+-- | Where a signature or a key is refused, in the order the readers meet them.
+public export data Edge =
+  | Verified
+  | AlgorithmUnsupported
+  | KeyUnsupported
+  | KeyOutsidePolicy
+  | ModulusBitsRefused
+  | HashRefusedForCurve
+  | SchemeRefusedForKey
+  | SignatureFailed
+  deriving (Eq, Debug)
+
+-- | The name of an edge in `signatures.json`.
+export
+edgeName : Edge -> String
+edgeName Verified = "ok"
+edgeName AlgorithmUnsupported = "algorithm-refused"
+edgeName KeyUnsupported = "key-unread"
+edgeName KeyOutsidePolicy = "key-refused"
+edgeName ModulusBitsRefused = "modulus-not-whole-bytes"
+edgeName HashRefusedForCurve = "hash-not-of-curve"
+edgeName SchemeRefusedForKey = "scheme-not-for-key"
+edgeName SignatureFailed = "invalid"
+
+-- # Scaling
+
+{- | A reader is linear when 4 times the input costs under 10 times the time.
+   A reader that rescans what it has read once per element costs 16 times, so
+   the bound sits between the two. -}
+growth : Int
+growth = 4
+
+bound : Float
+bound = 10.0
+
+{- | `read` over `build n` and `build (4 * n)`, each the fastest of five runs:
+   what it returns must equal `answer` at that size, and the large input must
+   cost under 10 times the small one. -}
+export
+expectLinear : (Eq r, Debug r) =>
+  (Int -> a) ->
+  (a -> r) ->
+  (Int -> r) ->
+  Int ->
+  <Clock> Expectation
+expectLinear build read answer smallN =
+  let largeN = growth * smallN
+  let small = build smallN
+  let large = build largeN
+  let (smallTime, smallResult) = bestOf 5 (_ => read small)
+  let (largeTime, largeResult) = bestOf 5 (_ => read large)
+  expectAll [
+    expectEqual (answer smallN, answer largeN) (smallResult, largeResult),
+    expectLessThan (bound * smallTime) largeTime,
+  ]

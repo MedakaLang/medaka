@@ -1,0 +1,391 @@
+{- | `lib.chacha20_poly1305` against the vendored Wycheproof
+   `chacha20_poly1305_test.json`, and against hostile input.
+
+   Every case is graded, with no vector byte typed here. A valid case with a
+   96-bit nonce must `seal` to exactly `ct` followed by `tag` and `open` that
+   sealed input back to `msg`. An invalid case with a nonce of another size
+   must be refused by `aeadNonceFromBytes`. Every other invalid case (a
+   modified tag) must be refused by `open`: a `Some` is the release of
+   unverified plaintext. The counts of each outcome and of each flag are
+   asserted beside the findings, so a suite that loads empty or loses a group
+   cannot pass. The hostile-input tests need no vectors: a key or nonce of
+   the wrong length, a sealed input shorter than a tag, and a sealed input
+   changed in any one byte. The last test is the must-refuse fixture for
+   `AeadKey` and `AeadNonce`: `==`, `debug`, interpolation and `hash` of
+   either fail `medaka check`. It and the loader read files and spawn
+   `medaka`, so the file runs natively. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{replicate}
+import lib.chacha20_poly1305.{
+  AeadKey,
+  AeadNonce,
+  aeadKeyFromBytes,
+  aeadNonceFromBytes,
+  open,
+  seal,
+  tagCheck,
+}
+import lib.refusal.{Refusal(..)}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectNoFindings,
+}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
+import u8 as U8
+import testkit.wycheproof.{
+  Case(..),
+  Group(..),
+  Verdict(..),
+  aeadSuite,
+  caseAt,
+  countFlag,
+  countOf,
+  hexField,
+  loadCases,
+  nonceBits,
+  pattern,
+}
+
+-- | How a case was handled.
+data Outcome = SealedAndOpened | NonceRefused | OpenRefused deriving (Eq, Debug)
+
+-- | The outcome of one case, with the problems it raised.
+data Graded = Graded { outcome : Outcome, problems : List String }
+
+-- | A case with a nonce of another size: the constructor must refuse it.
+gradeOddNonce : Case -> Int -> Result String Graded
+gradeOddNonce c bits = do
+  iv <- hexField "iv" c.fields
+  let accepted = match aeadNonceFromBytes iv
+    Ok _ => ["\{caseAt c}: a \{intToString bits}-bit nonce was accepted"]
+    Err _ => []
+  let notInvalid =
+    if c.verdict == Invalid then
+      []
+    else
+      [
+        "\{caseAt c}: a \{intToString bits}-bit nonce in a case not marked invalid",
+      ]
+  Ok Graded { outcome = NonceRefused, problems = accepted ++ notInvalid }
+
+-- | A case with a 96-bit nonce, read: the typed key and nonce, the `aad`,
+-- and the `ct` and `tag` the suite gives.
+data Vector = Vector {
+  key : AeadKey,
+  nonce : AeadNonce,
+  aad : Bytes,
+  ct : Bytes,
+  tag : Bytes,
+}
+
+vectorOf : Case -> Result String Vector
+vectorOf c = do
+  keyBytes <- hexField "key" c.fields
+  nonceBytes <- hexField "iv" c.fields
+  aad <- hexField "aad" c.fields
+  ct <- hexField "ct" c.fields
+  tag <- hexField "tag" c.fields
+  key <- mapErr display (aeadKeyFromBytes keyBytes)
+  nonce <- mapErr display (aeadNonceFromBytes nonceBytes)
+  Ok Vector { key = key, nonce = nonce, aad = aad, ct = ct, tag = tag }
+
+-- | `open` of `ct ++ tag` under the vector's key, nonce and `aad`.
+openedOf : Vector -> Option Bytes
+openedOf v = open v.key v.nonce v.aad (B.concat [v.ct, v.tag])
+
+-- | A valid case: `seal` gives `ct ++ tag` and `open` of it gives `msg`.
+gradeValid : Case -> Vector -> Result String Graded
+gradeValid c v = do
+  msg <- hexField "msg" c.fields
+  sealed <- mapErr display (seal v.key v.nonce v.aad msg)
+  let sealedFinding =
+    if sealed == B.concat [v.ct, v.tag] then
+      []
+    else
+      ["\{caseAt c}: seal differs from ct ++ tag"]
+  let openedFinding =
+    if openedOf v == Some msg then
+      []
+    else
+      ["\{caseAt c}: open of ct ++ tag is not msg"]
+  Ok Graded {
+    outcome = SealedAndOpened,
+    problems = sealedFinding ++ openedFinding,
+  }
+
+-- | An invalid case with a 96-bit nonce: `open` of `ct ++ tag` must be `None`.
+gradeInvalid : Case -> Vector -> Graded
+gradeInvalid c v = Graded {
+  outcome = OpenRefused,
+  problems = match openedOf v
+    None => []
+    Some _ => ["\{caseAt c}: an invalid case opened to plaintext"],
+}
+
+-- | The outcome and findings of `c` in its group.
+gradeCase : (Group, Case) -> Result String Graded
+gradeCase (g, c) = do
+  bits <- nonceBits g
+  if bits /= 96 then
+    gradeOddNonce c bits
+  else do
+    v <- vectorOf c
+    match c.verdict
+      Valid => gradeValid c v
+      Invalid => Ok (gradeInvalid c v)
+      Acceptable =>
+        Err "\{caseAt c}: an acceptable case, which this suite has none of"
+
+countOutcome : Outcome -> List Graded -> Int
+countOutcome o graded = count (x => x.outcome == o) graded
+
+test "every case of chacha20_poly1305_test.json is graded: sealed and opened, nonce refused, or open refused" =
+  let graded = andThen (loadCases aeadSuite) (traverse gradeCase)
+  expectAll [
+    expectEqual
+      (Ok [256, 9, 60])
+      (map
+        (gs => [
+          countOutcome SealedAndOpened gs,
+          countOutcome NonceRefused gs,
+          countOutcome OpenRefused gs,
+        ])
+        graded),
+    expectEqual (Ok 325) (map length graded),
+    expectNoFindings "aead vectors" (map (flatMap (g => g.problems)) graded),
+  ]
+
+{- | The cases by result and by flag. The flags are exclusive here, one per
+   case. A flag with no case would leave its class ungraded. -}
+test "the cases cross by result and by flag" =
+  let rows = loadCases aeadSuite
+  expectAll [
+    expectEqual
+      (Ok [256, 69])
+      (map
+        (rs => [
+          countOf Valid rs,
+          countOf Invalid rs,
+        ])
+        rows),
+    expectEqual
+      (Ok [120, 84, 60, 24, 20, 9, 7, 1])
+      (map
+        (rs =>
+          map
+            (flag => countFlag flag rs)
+            [
+              "Pseudorandom",
+              "EdgeCasePoly1305",
+              "ModifiedTag",
+              "EdgeCaseCiphertext",
+              "EdgeCasePolyKey",
+              "InvalidNonceSize",
+              "EdgeCaseTag",
+              "Ktv",
+            ])
+        rows),
+  ]
+
+-- | Whether a constructor accepted `n` bytes.
+accepts : (Bytes -> Result Refusal a) -> Int -> Bool
+accepts make n = isOk (make (pattern 1 n))
+
+{- | A key of any length but 32 and a nonce of any length but 12 are refused;
+   the message names the length it saw. -}
+test "a key of 32 bytes and a nonce of 12 are the only ones accepted" = expectAll
+  [
+    expectEqual [32] (filter (accepts aeadKeyFromBytes) [0..=200]),
+    expectEqual [12] (filter (accepts aeadNonceFromBytes) [0..=200]),
+    expectEqual (Err (WrongLength "chacha20 key" 32 31)) (keyUnit 31),
+    expectEqual (Err (WrongLength "chacha20 key" 32 0)) (keyUnit 0),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 13)) (nonceUnit 13),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 0)) (nonceUnit 0),
+  ]
+
+-- | The constructors' results with the (undebuggable) value dropped.
+keyUnit : Int -> Result Refusal Unit
+keyUnit n = map (_ => ()) (aeadKeyFromBytes (pattern 1 n))
+
+nonceUnit : Int -> Result Refusal Unit
+nonceUnit n = map (_ => ()) (aeadNonceFromBytes (pattern 1 n))
+
+-- | A sealed input made from public patterns, with what opens it.
+data Sealed = Sealed {
+  key : Bytes,
+  nonce : Bytes,
+  aad : Bytes,
+  plaintext : Bytes,
+  sealed : Bytes,
+}
+
+-- | `seal` over the public patterns for a plaintext and an `aad` of the given lengths.
+sealedOf : Int -> Int -> Result Refusal Sealed
+sealedOf plaintextLength aadLength = do
+  let key = pattern 3 32
+  let nonce = pattern 5 12
+  let aad = pattern 11 aadLength
+  let plaintext = pattern 13 plaintextLength
+  k <- aeadKeyFromBytes key
+  n <- aeadNonceFromBytes nonce
+  sealed <- seal k n aad plaintext
+  Ok Sealed {
+    key = key,
+    nonce = nonce,
+    aad = aad,
+    plaintext = plaintext,
+    sealed = sealed,
+  }
+
+-- | `open` of `sealed` under `key`, `nonce` and `aad`.
+openWith : Bytes -> Bytes -> Bytes -> Bytes -> Result Refusal (Option Bytes)
+openWith key nonce aad sealed = do
+  k <- aeadKeyFromBytes key
+  n <- aeadNonceFromBytes nonce
+  Ok (open k n aad sealed)
+
+-- | `bytes` with the byte at `i` xored with 1.
+flipAt : Int -> Bytes -> Bytes
+flipAt i bytes =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (j =>
+      if j == i then bitXor (U8.toInt bytes[j]) 1 else U8.toInt bytes[j]))
+
+-- | Opening what `sealedOf` made gives the plaintext back, and the sealed
+-- input is the plaintext and a 16-byte tag.
+roundTrip : Int -> Int -> Expectation
+roundTrip plaintextLength aadLength = match sealedOf plaintextLength aadLength
+  Err e => Fail "could not seal: \{e}" "a sealed input" "an Err"
+  Ok s => expectAll [
+    expectEqual (Ok (Some s.plaintext)) (openWith s.key s.nonce s.aad s.sealed),
+    expectEqual (plaintextLength + 16) (B.length s.sealed),
+  ]
+
+-- | `roundTrip` named by the lengths it was given.
+roundTripRow : (Int, Int) -> (String, Expectation)
+roundTripRow (plaintextLength, aadLength) = (
+  "plaintext \{intToString plaintextLength}, aad \{intToString aadLength}",
+  roundTrip plaintextLength aadLength,
+)
+
+{- | Every length class of the RFC 8439 § 2.8 padding: plaintext and `aad`
+   lengths below, at and above a multiple of 16 and of 64. -}
+test "seal then open gives the plaintext back for every length class" =
+  expectEach
+    (map roundTripRow [
+      (0, 0),
+      (0, 1),
+      (1, 0),
+      (1, 16),
+      (15, 15),
+      (16, 17),
+      (17, 16),
+      (63, 1),
+      (64, 0),
+      (65, 17),
+      (130, 16),
+      (130, 17),
+    ])
+
+{- | The tag verifies only for the exact input: every one of the 87 bytes of
+   a 71-byte plaintext's sealed input changed in turn, a changed `aad`, a
+   changed key and a changed nonce are each `None`, and so is a sealed input
+   with its last byte removed. -}
+test "open returns None when any byte of the sealed input, the aad, the key or the nonce changes" =
+  match sealedOf 71 17
+    Err e => Fail "could not seal: \{e}" "a sealed input" "an Err"
+    Ok s => expectAll [
+      expectEach
+        (map
+          (i => (
+            "byte \{intToString i}",
+            expectEqual
+              (Ok None)
+              (openWith s.key s.nonce s.aad (flipAt i s.sealed)),
+          ))
+          [0..=B.length s.sealed - 1]),
+      expectEqual 87 (B.length s.sealed),
+      expectEqual (Ok None) (openWith s.key s.nonce (flipAt 3 s.aad) s.sealed),
+      expectEqual (Ok None) (openWith (flipAt 0 s.key) s.nonce s.aad s.sealed),
+      expectEqual (Ok None) (openWith s.key (flipAt 11 s.nonce) s.aad s.sealed),
+      expectEqual (Ok None) (openWith s.key s.nonce s.aad (B.take 86 s.sealed)),
+    ]
+
+{- | A sealed input shorter than a tag, of 0 to 15 bytes, is refused by `open`
+   and gets 0 from `tagCheck`, as does a tag alone (16 bytes) that is not the
+   tag of an empty plaintext. -}
+test "a sealed input of 0 to 16 bytes under a wrong tag is refused, and tagCheck gives 0" =
+  let verdicts =
+    traverse
+      (n => do
+        k <- aeadKeyFromBytes (pattern 3 32)
+        nonce <- aeadNonceFromBytes (pattern 5 12)
+        Ok (
+          open k nonce (pattern 11 4) (pattern 2 n),
+          tagCheck k nonce (pattern 11 4) (pattern 2 n),
+        ))
+      [0..=16]
+  expectEqual (Ok (replicate 17 (None, 0))) verdicts
+
+-- # An `AeadKey` and an `AeadNonce` cannot be compared, shown, interpolated or hashed
+
+-- | Uses of the types that must be refused: `==`, `debug`, interpolation and `hash`.
+misuseSource : String
+misuseSource =
+  r"""import lib.chacha20_poly1305.{AeadKey, AeadNonce}
+
+sameKey : AeadKey -> AeadKey -> Bool
+sameKey k l = k == l
+
+shownKey : AeadKey -> String
+shownKey k = debug k
+
+interpolatedKey : AeadKey -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : AeadKey -> Int
+hashedKey k = hash k
+
+sameNonce : AeadNonce -> AeadNonce -> Bool
+sameNonce k l = k == l
+
+shownNonce : AeadNonce -> String
+shownNonce k = debug k
+
+interpolatedNonce : AeadNonce -> String
+interpolatedNonce k = "\{k}"
+
+hashedNonce : AeadNonce -> Int
+hashedNonce k = hash k
+"""
+
+-- | The use the module is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.chacha20_poly1305.{aeadKeyFromBytes, aeadNonceFromBytes, open, seal}
+import lib.refusal.{Refusal}
+
+roundTrip : Bytes -> Bytes -> Bytes -> Result Refusal (Option Bytes)
+roundTrip k n m = do
+  key <- aeadKeyFromBytes k
+  nonce <- aeadNonceFromBytes n
+  sealed <- seal key nonce m m
+  Ok (open key nonce m sealed)
+"""
+
+{- | The nonce is public in TLS, but it has no impl either: the choice is
+   that nothing in this module is comparable, shown or hashed. -}
+test "must-refuse: ==, debug, interpolation and hash of an AeadKey and an AeadNonce fail medaka check" = mustRefuse
+  forbiddenInterfaces
+  MustRefuse {
+    target = "chacha20_poly1305",
+    deps = ["refusal", "words", "chacha20", "poly1305"],
+    types = ["AeadKey", "AeadNonce"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

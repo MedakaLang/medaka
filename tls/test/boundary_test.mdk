@@ -1,0 +1,786 @@
+{- | The boundary checker of `xcrypto.testkit.boundary` over the `tls`
+   project, under its registered instance `tlsBoundary`: `tls/lib` is a pure
+   directory that loads the stdlib, its own modules, and `xcrypto/lib` and
+   `x509/lib`, never a test kit, and does not spell `xcrypto.vartime`.
+
+   The real-tree test holds that `tls/lib` holds exactly `expectedLib`, that
+   the checker scans that many modules and finds nothing, the dependencies'
+   own checks included. The module-list control lays a scratch tree out like
+   `tls/` with a module added to the list and one taken away, and grades the
+   module-list assertion over it. The scratch controls build a project named
+   `tls` in a directory inside `MEDAKA_ROOT`, so that its manifest reaches
+   the real `xcrypto/` and `x509/`, and run the registered instance over it
+   with the project named by that path: a module of `lib/` that imports
+   `xcrypto.lib.hkdf` and one that imports `x509.lib.algorithms` are clean;
+   one that spells `xcrypto.vartime.nat`, one that imports a module of a
+   dependency's test kit, and one that prints, each get their findings,
+   named, and nothing else is found.
+
+   The entropy fence holds the one place that can make a `HandshakeEntropy`
+   from bytes: no module of `tls/lib` but `lib/client_hello.mdk` imports
+   `handshakeEntropy`. An import of `lib.client_hello` is allowed only as a
+   group import that does not name it, so a wildcard, an alias, a bare import
+   and a single-name import of the module are refused as well. The real-tree
+   row reads the compiler's parse of every other module and counts the modules
+   it judged; the controls write a scratch `tls/lib` module for each form.
+
+   The import fence holds the names `tls/lib` takes from `xcrypto/lib`
+   (design § 3): each import of an `xcrypto` module is a group import,
+   `import xcrypto.lib.m.{a, b}`, whose module and every member are on
+   `fenceAllow`. No name import, alias, wildcard or bare import is allowed,
+   and a module or a member not listed is refused, so a new `xcrypto` export
+   is out of reach until it is listed. The list holds no export that returns
+   a secret as `Bytes`, no audited bit, no verdict `...Matches` but
+   `serverFinishedMatches`, no constructor of a key, a nonce or an IV from
+   bytes, nor `prf`'s `masterOfShared`, `masterCheck`, `masterMatches` and
+   `serverFinishedCheck`, nor `key_share`'s `shared`, `sharedCheck` and
+   `sharedSecretBytes`, and not `lib.{chacha20, poly1305, words, field25519,
+   x25519, p256, field_p256}`. `importerAllow` adds names for one module
+   alone: `mac`, whose tag is the expected value of a Finished, for
+   `lib/key_schedule.mdk`, which returns it as an opaque `VerifyData`, and
+   `clientVerifyData`, the tag a Finished sends, for `lib/engine.mdk`. The
+   real-tree row reads the compiler's own parse of every `tls/lib` module
+   (`moduleDecls`), and counts the imports it judged, so a fence over
+   nothing is red. The controls write a scratch `tls/lib` module for each
+   shape the fence refuses, beside the accepted import of the same module,
+   and read it the same way.
+
+   `tls/shell` is a zone of its own under the labels `Net`, `Rand` and
+   `Clock`, and holds exactly `expectedShell`; a scratch shell module that
+   prints is found. In it only the entropy makers (`shellDrivers`) may
+   import `handshakeEntropy`, and no module names a generator a seed fixes
+   (`seededGenerators`, of `stdlib/runtime.mdk`): each scan reads the
+   compiler's parse of every shell module and counts what it judged, and a
+   scratch module for each refused shape is found beside its accepted
+   counterpart.
+
+   Runs natively: the checker spawns the compiler, and the interpreter binds no
+   subprocess extern. -}
+import list.{last, lookup, replicate}
+import string.{contains, join, split}
+import test.{
+  Expectation,
+  expectAll,
+  expectAtLeast,
+  expectEqual,
+  expectNoFindings,
+  expectNotEqual,
+  expectTrue,
+  fail,
+}
+import test_process.{medakaBin, scratchDir, underRoot}
+import xcrypto.testkit.boundary.{checkBoundary, nodesTagged, tlsBoundary}
+import xcrypto.testkit.compiler_view.{
+  Sexp(..),
+  Use(..),
+  membersOf,
+  moduleDecls,
+  parseInto,
+  useModule,
+}
+import xcrypto.testkit.scratch.{
+  findingsOf,
+  holdsModules,
+  importsHkdf,
+  importsNat,
+  importsTimer,
+  moduleListControl,
+  prints,
+  scannedOf,
+  scratchClean,
+  scratchFinds,
+  withTree,
+  scratchManifest,
+}
+
+-- | The modules `tls/lib` holds, relative to `tls/`: the claim of what the
+-- real-tree test judges. A module in `lib/` that is not listed here makes it
+-- red, as does a listed module that is missing.
+expectedLib : List String
+expectedLib = [
+  "lib/alert.mdk",
+  "lib/client_hello.mdk",
+  "lib/codec_error.mdk",
+  "lib/drive.mdk",
+  "lib/engine.mdk",
+  "lib/extensions.mdk",
+  "lib/handshake.mdk",
+  "lib/handshake_rules.mdk",
+  "lib/handshake_rules12.mdk",
+  "lib/key_schedule.mdk",
+  "lib/messages.mdk",
+  "lib/messages12.mdk",
+  "lib/record.mdk",
+  "lib/record_protection.mdk",
+  "lib/record_protection12.mdk",
+  "lib/transcript.mdk",
+  "lib/wire.mdk",
+]
+
+-- | The modules `tls/shell` holds, relative to `tls/`.
+expectedShell : List String
+expectedShell = ["shell/client.mdk", "shell/client_async.mdk"]
+
+test "real tree: tls/lib and tls/shell hold exactly the named modules, all scanned, no findings" =
+  let r = checkBoundary tlsBoundary
+  expectAll [
+    expectNotEqual [] expectedLib,
+    expectNotEqual [] expectedShell,
+    holdsModules expectedLib (underRoot "tls") "lib",
+    holdsModules expectedShell (underRoot "tls") "shell",
+    expectNoFindings "the real tls tree" (findingsOf r),
+    expectEqual (Ok (length expectedLib + length expectedShell)) (scannedOf r),
+  ]
+
+test "module list: an unlisted module added to lib, and a listed one removed, each red the assertion" =
+  moduleListControl "tls" expectedLib
+
+-- | The manifest of a project named `tls`, whose dependencies are the real
+-- `xcrypto/` and `x509/`.
+manifest : (String, String)
+manifest = scratchManifest tlsBoundary ["xcrypto", "x509"]
+
+-- | A `lib/` module that imports a module of `x509/lib`.
+importsAlgorithms : String
+importsAlgorithms =
+  """import bytes.{Bytes}
+import x509.lib.algorithms.{SubjectPublicKeyInfo, spkiFromDer}
+import x509.lib.parse_error.{ParseError}
+
+export
+spkiOf : Bytes -> Result ParseError SubjectPublicKeyInfo
+spkiOf input = spkiFromDer input
+"""
+
+-- | A `lib/` module that imports a module of `x509/testkit`.
+importsBuild : String
+importsBuild =
+  """import bytes.{Bytes}
+import x509.testkit.build.{integerOf}
+
+export
+keep : Bytes -> Bytes
+keep b = integerOf b
+"""
+
+{- | Under the real `tlsBoundary`, a `lib/` module that imports
+   `xcrypto.lib.hkdf` and one that imports `x509.lib.algorithms` are clean:
+   `tls/lib` may load both dependencies' `lib/`. -}
+test "scratch: lib modules importing xcrypto.lib.hkdf and x509.lib.algorithms are clean" =
+  scratchClean
+    tlsBoundary
+    [
+      manifest,
+      ("tls/lib/uses_hkdf.mdk", importsHkdf),
+      ("tls/lib/uses_algorithms.mdk", importsAlgorithms),
+    ]
+    2
+
+{- | Under the real `tlsBoundary`, a `lib/` module that spells
+   `xcrypto.vartime.nat` gets the spelling finding, and one that calls
+   `println` the host-label finding of its inferred row; nothing else is
+   found. `xcrypto/vartime` is in the reach of `tls/lib` through `x509/lib`,
+   so the loaded file is not itself a finding. -}
+test "scratch: a lib module spelling xcrypto.vartime, and one that prints, are each found, and nothing else" =
+  scratchFinds
+    tlsBoundary
+    [
+      manifest,
+      ("tls/lib/uses_nat.mdk", importsNat),
+      ("tls/lib/prints.mdk", prints),
+    ]
+    2
+    (_ => [
+      "tls/lib/uses_nat.mdk: imports xcrypto.vartime.nat, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+      "tls/lib/prints.mdk: names Stdout in say : Display a => a -> <Stdout> Unit",
+    ])
+
+{- | Under the real `tlsBoundary`, a `lib/` module that imports a module of
+   `xcrypto/testkit` gets the spelling finding, a loaded-file finding and a
+   closure finding. -}
+test "scratch: a lib module importing a dependency's test kit is found, and nothing else" =
+  scratchFinds
+    tlsBoundary
+    [manifest, ("tls/lib/uses_timer.mdk", importsTimer)]
+    1
+    (root => [
+      "tls/lib/uses_timer.mdk: imports xcrypto.testkit.timing, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+      "tls/lib/uses_timer.mdk: loads \{root}/xcrypto/testkit/timing.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, x509/lib, xcrypto/vartime]",
+      "tls/lib/uses_timer.mdk: captured import not ruled out: \{root}/xcrypto/testkit/timing.mdk is under the dependency xcrypto, whose instance views no module there",
+    ])
+
+{- | Under the real `tlsBoundary`, a `lib/` module that imports a module of
+   `x509/testkit` gets the spelling finding, and a loaded-file and a closure
+   finding for each test kit it loads. -}
+test "scratch: a lib module importing x509's test kit is found" =
+  scratchFinds
+    tlsBoundary
+    [manifest, ("tls/lib/uses_build.mdk", importsBuild)]
+    1
+    (root => [
+      "tls/lib/uses_build.mdk: imports x509.testkit.build, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+      "tls/lib/uses_build.mdk: loads \{root}/xcrypto/testkit/wycheproof.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, x509/lib, xcrypto/vartime]",
+      "tls/lib/uses_build.mdk: loads \{root}/x509/testkit/build.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, x509/lib, xcrypto/vartime]",
+      "tls/lib/uses_build.mdk: captured import not ruled out: \{root}/xcrypto/testkit/wycheproof.mdk is under the dependency xcrypto, whose instance views no module there",
+      "tls/lib/uses_build.mdk: captured import not ruled out: \{root}/x509/testkit/build.mdk is under the dependency x509, whose instance views no module there",
+    ])
+
+-- # The import fence
+
+{- | The `xcrypto` modules `tls/lib` may import from and, for each, the names
+   it may take: the allow-list of design § 3. A module or a name that is not
+   here is refused. -}
+fenceAllow : List (String, List String)
+fenceAllow = [
+  ("xcrypto.lib.hkdf", ["Prk", "extract", "extractWith"]),
+  (
+    "xcrypto.lib.derive",
+    [
+      "Iv",
+      "MacKey",
+      "expandPrk",
+      "expandTrafficKey",
+      "expandIv",
+      "expandMacKey",
+      "explicitNonce",
+      "recordNonce",
+      "extractShared",
+      "macVerify",
+    ],
+  ),
+  (
+    "xcrypto.lib.aead",
+    ["Aead", "TrafficKey", "aeadOf", "keyLength", "seal", "open"],
+  ),
+  ("xcrypto.lib.chacha20_poly1305", ["AeadNonce"]),
+  (
+    "xcrypto.lib.key_share",
+    [
+      "Group",
+      "KeyShare",
+      "PeerShare",
+      "SharedSecret",
+      "keyShareOf",
+      "shareGroup",
+      "publicShare",
+      "peerShareOf",
+      "agree",
+    ],
+  ),
+  (
+    "xcrypto.lib.prf",
+    [
+      "MasterSecret",
+      "masterSecret",
+      "KeyBlock",
+      "keyBlock",
+      "serverFinishedMatches",
+    ],
+  ),
+  ("xcrypto.lib.refusal", ["Refusal"]),
+]
+
+-- | Names one module of `tls/lib`, as `expectedLib` names it, may take from
+-- the `xcrypto` module spelled `spelled` beside those of `fenceAllow`.
+data Allowance = Allowance {
+  importer : String,
+  spelled : String,
+  names : List String,
+}
+
+-- | The names each importer may take beside `fenceAllow`.
+importerAllow : List Allowance
+importerAllow = [
+  Allowance {
+    importer = "lib/key_schedule.mdk",
+    spelled = "xcrypto.lib.derive",
+    names = ["mac"],
+  },
+  Allowance {
+    importer = "lib/engine.mdk",
+    spelled = "xcrypto.lib.prf",
+    names = ["clientVerifyData"],
+  },
+]
+
+-- | The names the module at `path` may take from `spelled`: the listed ones
+-- and its own.
+allowedFor : String -> String -> List String -> List String
+allowedFor path spelled listed =
+  listed
+    ++ flatMap
+      (a => if a.importer == path && a.spelled == spelled then a.names else [])
+      importerAllow
+
+-- | The findings of one import of an `xcrypto` module, spelled as `use`.
+fenceUse : String -> Use -> List String
+fenceUse path use =
+  let spelled = join "." use.segments
+  if use.shape /= "UseGroup" then
+    [
+      "\{path}: imports \{spelled} as \{use.shape}; the fence allows a group import of listed names only",
+    ]
+  else match lookup spelled fenceAllow
+    None => ["\{path}: imports \{spelled}, which the fence does not list"]
+    Some allowed => match membersOf use.rest
+      None =>
+        ["\{path}: imports \{spelled} with members the reader cannot name"]
+      Some names =>
+        map
+          (n =>
+            "\{path}: imports \{n} from \{spelled}, which the fence does not list")
+          (filter (n => not (elem n (allowedFor path spelled allowed))) names)
+
+-- | Whether `use` imports a module of `xcrypto`.
+isXcrypto : Use -> Bool
+isXcrypto use = match use.segments
+  "xcrypto" :: _ => True
+  _ => False
+
+{- | How many imports of an `xcrypto` module the parse `decls` of `path`
+   holds, and the findings of the fence over them. An import the reader
+   cannot name is a finding. -}
+fenceReport : String -> List Sexp -> (Int, List String)
+fenceReport path decls =
+  let uses = map useModule (nodesTagged "DUse" decls)
+  let crossing = filter isXcrypto (filterMap (u => u) uses)
+  let unnamed = count isNone uses
+  (
+    length crossing,
+    replicate unnamed "\{path}: an import whose module the reader cannot name"
+      ++ flatMap (fenceUse path) crossing,
+  )
+
+-- | A fence `report` over the compiler's parse of the module at `path`,
+-- `label` naming it in a finding.
+judgedAt : (String -> List Sexp -> (Int, List String)) ->
+  String ->
+  String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+judgedAt report label path = do
+  parsed <- moduleDecls path
+  decls <- parsed
+  Ok (report label decls)
+
+-- | The fence over the module at `path`, `label` naming it in a finding.
+fenceOf : String ->
+  String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+fenceOf label path = judgedAt fenceReport label path
+
+-- | `grade` of the fence over the scratch module `source`, written as a
+-- `scratch_fence` module under `tls/lib/` of a scratch tree and read by the
+-- compiler's own parse.
+withScratchModule : (String -> List Sexp -> (Int, List String)) ->
+  String ->
+  (Result String (Int, List String) -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withScratchModule judge source grade =
+  let bin = medakaBin ()
+  withTree
+    [(scratchModule, source)]
+    (dir => match scratchDir ()
+      Err why => fail "no scratch directory: \{why}"
+      Ok out => grade (do
+        parsed <- parseInto bin out "\{dir}/\{scratchModule}"
+        decls <- parsed
+        Ok (judge scratchModule decls)))
+
+-- | The path of the scratch module in its tree.
+scratchModule : String
+scratchModule = "tls/lib/scratch_fence.mdk"
+
+-- | The row of one scratch module under a fence `report`: the number of
+-- imports the fence judged and its findings.
+scratchRow : (String -> List Sexp -> (Int, List String)) ->
+  String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+scratchRow judge source crossings findings = withScratchModule
+  judge
+  source
+  (report => expectEqual (Ok (crossings, findings)) report)
+
+-- | The row of one scratch module under the `xcrypto` fence.
+fenceRow : String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+fenceRow source crossings findings =
+  scratchRow fenceReport source crossings findings
+
+test "real tree: every xcrypto import of tls/lib is a group of listed names, and the fence judged at least one" =
+  match traverse (m => fenceOf m (underRoot "tls/\{m}")) expectedLib
+    Err why => fail "the fence could not run: \{why}"
+    Ok reports => expectAll [
+      expectAtLeast 1 (sum (map fst reports)),
+      expectNoFindings "the real tls tree" (Ok (flatMap snd reports)),
+    ]
+
+test "fence: a group import of listed names is accepted; a name outside the list, a module outside it, and every other import form are refused" = expectAll
+  [
+    fenceRow "import xcrypto.lib.hkdf.{Prk, extract, extractWith}\n" 1 [],
+    fenceRow "import xcrypto.lib.hkdf.{expand}\n" 1 [
+      "\{scratchModule}: imports expand from xcrypto.lib.hkdf, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.hkdf.{Prk, expand, prkFromBytes}\n" 1 [
+      "\{scratchModule}: imports expand from xcrypto.lib.hkdf, which the fence does not list",
+      "\{scratchModule}: imports prkFromBytes from xcrypto.lib.hkdf, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.hkdf as H\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.hkdf as UseAlias; the fence allows a group import of listed names only",
+    ],
+    fenceRow "import xcrypto.lib.hkdf.*\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.hkdf as UseWild; the fence allows a group import of listed names only",
+    ],
+    fenceRow "import xcrypto.lib.hkdf.extract\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.hkdf.extract as UseName; the fence allows a group import of listed names only",
+    ],
+    fenceRow "import xcrypto.lib.hkdf\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.hkdf as UseName; the fence allows a group import of listed names only",
+    ],
+    fenceRow "import xcrypto.lib.words.{isZero}\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.words, which the fence does not list",
+    ],
+    fenceRow "import bytes.{Bytes}\nimport lib.wire.{uint8Bytes}\n" 0 [],
+  ]
+
+{- | `mac` returns the expected tag as `Bytes`, so a `tls/lib` module that
+   compared it with `==` would exit early on a secret byte. It is not on the
+   list: the fence refuses it beside `macVerify`, which is. -}
+test "fence: the tag of mac, which returns Bytes, is refused; macVerify, the audited verdict, is accepted" = expectAll
+  [
+    fenceRow "import xcrypto.lib.derive.{MacKey, macVerify}\n" 1 [],
+    fenceRow "import xcrypto.lib.derive.{MacKey, mac}\n" 1 [
+      "\{scratchModule}: imports mac from xcrypto.lib.derive, which the fence does not list",
+    ],
+  ]
+
+{- | `key_share`'s `shared` returns the secret unchecked, `sharedCheck` is
+   the audited bit and `sharedSecretBytes` returns the secret as `Bytes`, and
+   `lib.x25519`, `lib.p256` and `lib.field_p256` return unchecked values and
+   keys of their own: none is on the list, so the fence refuses each beside
+   the names of `key_share` that are. -}
+test "fence: key_share's shared, sharedCheck and sharedSecretBytes and the curve modules are refused; agree and its companions are accepted" = expectAll
+  [
+    fenceRow
+      "import xcrypto.lib.key_share.{Group, KeyShare, PeerShare, SharedSecret, keyShareOf, shareGroup, publicShare, peerShareOf, agree}\n"
+      1
+      [],
+    fenceRow "import xcrypto.lib.key_share.{agree, shared}\n" 1 [
+      "\{scratchModule}: imports shared from xcrypto.lib.key_share, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.key_share.{agree, sharedCheck}\n" 1 [
+      "\{scratchModule}: imports sharedCheck from xcrypto.lib.key_share, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.key_share.{agree, sharedSecretBytes}\n" 1 [
+      "\{scratchModule}: imports sharedSecretBytes from xcrypto.lib.key_share, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.x25519.{PrivateKey}\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.x25519, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.p256.{scalarMult}\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.p256, which the fence does not list",
+    ],
+    fenceRow "import xcrypto.lib.field_p256.{Fe256}\n" 1 [
+      "\{scratchModule}: imports xcrypto.lib.field_p256, which the fence does not list",
+    ],
+  ]
+
+-- | The importer the per-importer row lists for `mac`.
+macImporter : String
+macImporter = "lib/key_schedule.mdk"
+
+-- | The finding of an import of `mac` by a module the row does not list.
+macFinding : String -> String
+macFinding path =
+  "\{path}: imports mac from xcrypto.lib.derive, which the fence does not list"
+
+test "fence: mac is accepted from lib/key_schedule.mdk alone; the same import from a scratch module or judged as any other lib module is refused, and the real key_schedule.mdk crosses that row" = expectAll
+  [
+    withScratchModule
+      (_ decls => fenceReport macImporter decls)
+      "import xcrypto.lib.derive.{MacKey, mac}\n"
+      (report => expectEqual (Ok (1, [])) report),
+    fenceRow "import xcrypto.lib.derive.{MacKey, mac}\n" 1 [
+      macFinding scratchModule,
+    ],
+    withScratchModule
+      (_ decls => fenceReport "lib/record_protection.mdk" decls)
+      "import xcrypto.lib.derive.{MacKey, mac}\n"
+      (report =>
+        expectEqual (Ok (1, [macFinding "lib/record_protection.mdk"])) report),
+    match (
+      fenceOf macImporter (underRoot "tls/\{macImporter}"),
+      fenceOf "lib/engine.mdk" (underRoot "tls/\{macImporter}"),
+    )
+      (Ok (_, own), Ok (_, other)) => expectAll [
+        expectEqual [] own,
+        expectEqual [macFinding "lib/engine.mdk"] other,
+      ]
+      _ => fail "the fence could not read \{macImporter}",
+  ]
+
+-- # The entropy fence
+
+-- | The module whose import of `handshakeEntropy` is refused, as its import
+-- path spells it.
+entropyModule : List String
+entropyModule = ["lib", "client_hello"]
+
+-- | The function that makes a `HandshakeEntropy` from bytes.
+entropyConstructor : String
+entropyConstructor = "handshakeEntropy"
+
+-- | The findings of one import in the module at `path`, `allowed` naming
+-- the modules that may import `entropyConstructor`.
+entropyUse : String -> String -> Use -> List String
+entropyUse allowed path use =
+  if not (elem "client_hello" use.segments) then
+    []
+  else if use.shape == "UseGroup"
+    && use.segments == entropyModule then match membersOf use.rest
+    None =>
+      ["\{path}: imports lib.client_hello with members the reader cannot name"]
+    Some names =>
+      if elem entropyConstructor names then
+        [
+          "\{path}: imports \{entropyConstructor} from lib.client_hello, which only \{allowed} may do",
+        ]
+      else
+        []
+  else
+    [
+      "\{path}: imports \{join "." use.segments} as \{use.shape}; only a group import of lib.client_hello that does not name \{entropyConstructor} is allowed",
+    ]
+
+{- | How many imports of `lib.client_hello` the parse `decls` of `path` holds,
+   and the findings of the entropy fence over them. An import the reader
+   cannot name is a finding. -}
+entropyReport : String -> List Sexp -> (Int, List String)
+entropyReport path decls = entropyReportBy entropyHome path decls
+
+-- | `entropyReport`, `allowed` naming the modules that may import
+-- `entropyConstructor`.
+entropyReportBy : String -> String -> List Sexp -> (Int, List String)
+entropyReportBy allowed path decls =
+  let uses = map useModule (nodesTagged "DUse" decls)
+  let named = filterMap (u => u) uses
+  (
+    count (u => elem "client_hello" u.segments) named,
+    replicate
+        (count isNone uses)
+        "\{path}: an import whose module the reader cannot name"
+      ++ flatMap (entropyUse allowed path) named,
+  )
+
+-- | The entropy fence over the module at `path`, `label` naming it in a
+-- finding.
+entropyOf : String ->
+  String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+entropyOf label path = judgedAt entropyReport label path
+
+-- | The module that makes the entropy, as `expectedLib` names it.
+entropyHome : String
+entropyHome = "lib/client_hello.mdk"
+
+test "real tree: no module of tls/lib but client_hello.mdk imports handshakeEntropy, and client_hello.mdk defines it" =
+  let others = filter (/= entropyHome) expectedLib
+  match (
+    traverse (m => entropyOf m (underRoot "tls/\{m}")) others,
+    readFile (underRoot "tls/\{entropyHome}"),
+  )
+    (Ok reports, Ok source) => expectAll [
+      expectTrue (elem entropyHome expectedLib),
+      expectEqual (length expectedLib - 1) (length reports),
+      expectNoFindings "the real tls tree" (Ok (flatMap snd reports)),
+      expectTrue (contains "\n\{entropyConstructor} : " source),
+    ]
+    (Err why, _) => fail "the fence could not run: \{why}"
+    (_, Err why) => fail "could not read \{entropyHome}: \{why}"
+
+-- | The row of one scratch module under the entropy fence.
+entropyRow : String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+entropyRow source crossings findings =
+  scratchRow entropyReport source crossings findings
+
+test "entropy fence: a group import that leaves handshakeEntropy out is accepted; naming it, and every other form of importing lib.client_hello, are refused" = expectAll
+  [
+    entropyRow
+      "import lib.client_hello.{HandshakeEntropy, clientHelloMessage}\n"
+      1
+      [],
+    entropyRow "import lib.client_hello.{handshakeEntropy}\n" 1 [
+      "\{scratchModule}: imports handshakeEntropy from lib.client_hello, which only lib/client_hello.mdk may do",
+    ],
+    entropyRow
+      "import lib.client_hello.{HandshakeEntropy, handshakeEntropy}\n"
+      1
+      [
+        "\{scratchModule}: imports handshakeEntropy from lib.client_hello, which only lib/client_hello.mdk may do",
+      ],
+    entropyRow "import lib.client_hello.*\n" 1 [
+      "\{scratchModule}: imports lib.client_hello as UseWild; only a group import of lib.client_hello that does not name handshakeEntropy is allowed",
+    ],
+    entropyRow "import lib.client_hello as C\n" 1 [
+      "\{scratchModule}: imports lib.client_hello as UseAlias; only a group import of lib.client_hello that does not name handshakeEntropy is allowed",
+    ],
+    entropyRow "import lib.client_hello.handshakeEntropy\n" 1 [
+      "\{scratchModule}: imports lib.client_hello.handshakeEntropy as UseName; only a group import of lib.client_hello that does not name handshakeEntropy is allowed",
+    ],
+    entropyRow "import lib.client_hello\n" 1 [
+      "\{scratchModule}: imports lib.client_hello as UseName; only a group import of lib.client_hello that does not name handshakeEntropy is allowed",
+    ],
+    entropyRow "import bytes.{Bytes}\nimport lib.wire.{uint8Bytes}\n" 0 [],
+  ]
+
+-- # The shell
+
+{- | The modules of `tls/shell` that make a handshake's entropy, as
+   `expectedShell` names them (the non-blocking driver takes
+   `shell/client.mdk`'s): the only ones of the zone that may import
+   `entropyConstructor`. -}
+shellDrivers : List String
+shellDrivers = ["shell/client.mdk"]
+
+{- | The entropy fence over a `tls/shell` module: a driver's imports are
+   counted and allowed; any other module is held to the fence of `tls/lib`,
+   with the drivers as the modules that may import the constructor. -}
+shellEntropyReport : String -> List Sexp -> (Int, List String)
+shellEntropyReport path decls =
+  let (crossings, findings) =
+    entropyReportBy (join ", " shellDrivers) path decls
+  if elem path shellDrivers then (crossings, []) else (crossings, findings)
+
+{- | The generator functions of `stdlib/runtime.mdk` whose stream a seed
+   fixes, and the `Arbitrary` methods of `stdlib/core.mdk` that draw from
+   it: none is fit for a handshake's entropy, which is `osEntropyBytes`. -}
+seededGenerators : List String
+seededGenerators = [
+  "randomInt",
+  "randomBool",
+  "randomFloat",
+  "randomChar",
+  "setSeed",
+  "randomState",
+  "restoreRandomState",
+  "arbitrary",
+  "arbitraryString",
+  "arbitraryList",
+]
+
+-- | The name a variable reference spells, its qualifier dropped.
+bareVar : List Sexp -> Option String
+bareVar [Str name] = last (split "." name)
+bareVar _ = None
+
+{- | How many variable references the parse `decls` of `path` holds, and
+   one finding for each that names a seeded generator. -}
+seededReport : String -> List Sexp -> (Int, List String)
+seededReport path decls =
+  let names = filterMap bareVar (nodesTagged "EVar" decls)
+  (
+    length names,
+    map
+      (n =>
+        "\{path}: names \{n}, a seeded generator; a handshake's entropy is osEntropyBytes")
+      (filter (n => elem n seededGenerators) names),
+  )
+
+-- | `report` over every module of `tls/shell`.
+shellReports : (String -> List Sexp -> (Int, List String)) ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (Int, List String))
+shellReports report =
+  traverse (m => judgedAt report m (underRoot "tls/\{m}")) expectedShell
+
+test "real tree: in tls/shell only the driver modules import handshakeEntropy, and each does" =
+  match shellReports shellEntropyReport
+    Err why => fail "the fence could not run: \{why}"
+    Ok reports => expectAll [
+      expectTrue (all (d => elem d expectedShell) shellDrivers),
+      expectAtLeast (length shellDrivers) (sum (map fst reports)),
+      expectNoFindings "the real tls/shell" (Ok (flatMap snd reports)),
+    ]
+
+test "real tree: no module of tls/shell names a seeded generator, and the scan read its references" =
+  match shellReports seededReport
+    Err why => fail "the scan could not run: \{why}"
+    Ok reports => expectAll [
+      expectAtLeast 1 (sum (map fst reports)),
+      expectNoFindings "the real tls/shell" (Ok (flatMap snd reports)),
+    ]
+
+-- | A scratch module that imports the entropy constructor.
+importsEntropy : String
+importsEntropy =
+  "import lib.client_hello.{HandshakeEntropy, handshakeEntropy}\n"
+
+-- | The scratch shell module's path, as `expectedShell` would name it.
+scratchShell : String
+scratchShell = "shell/scratch_fence.mdk"
+
+test "shell entropy fence: a driver may import handshakeEntropy; any other shell module that does is found" = expectAll
+  [
+    scratchRow
+      (_ decls => shellEntropyReport scratchShell decls)
+      importsEntropy
+      1
+      [
+        "\{scratchShell}: imports handshakeEntropy from lib.client_hello, which only \{join ", " shellDrivers} may do",
+      ],
+    scratchRow
+      (_ decls => shellEntropyReport scratchShell decls)
+      "import lib.client_hello.{HandshakeEntropy}\n"
+      1
+      [],
+    scratchRow
+      (_ decls => shellEntropyReport "shell/client.mdk" decls)
+      importsEntropy
+      1
+      [],
+  ]
+
+-- | The row of one scratch shell module under the seeded-generator scan.
+seededRow : String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+seededRow source references findings =
+  scratchRow
+    (_ decls => seededReport scratchShell decls)
+    source
+    references
+    findings
+
+-- | The finding of a scratch shell module that names `name`.
+seededFinding : String -> String
+seededFinding name =
+  "\{scratchShell}: names \{name}, a seeded generator; a handshake's entropy is osEntropyBytes"
+
+test "seeded-generator scan: a shell module naming each generator is found; one drawing osEntropyBytes is not" =
+  expectAll
+    (seededRow "draw _ = osEntropyBytes 96\n" 1 []
+      :: map
+        (name => seededRow "keep = \{name}\n" 1 [seededFinding name])
+        seededGenerators)
+
+test "seeded-generator scan: a shell module naming an Arbitrary method of core is found" = expectAll
+  [
+    seededRow "keep = arbitrary\n" 1 [seededFinding "arbitrary"],
+    seededRow "keep = arbitraryString\n" 1 [seededFinding "arbitraryString"],
+    seededRow "keep = arbitraryList\n" 1 [seededFinding "arbitraryList"],
+  ]
+
+test "scratch: a shell module that prints is found, and nothing else" =
+  scratchFinds
+    tlsBoundary
+    [manifest, ("tls/shell/prints.mdk", prints)]
+    1
+    (_ => [
+      "tls/shell/prints.mdk: names Stdout in say : Display a => a -> <Stdout> Unit",
+    ])
