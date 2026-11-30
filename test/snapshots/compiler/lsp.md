@@ -1,5 +1,5 @@
 # META
-source_lines=2830
+source_lines=2836
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -101,7 +101,7 @@ import support.stage_count.{stageBump}
 import support.path.{canonicalOrSelf, baseName, dirOf}
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, withoutOwner, publications,
-  fileUri, uriPath
+  fileUri, uriPath, uriSpellings
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -314,13 +314,13 @@ docsLookup uri ((k, v) :: rest)
   | otherwise = docsLookup uri rest
 
 -- The key an open document at [path] is held under, else [path]'s own URI.
--- A client may spell a URI raw or encoded, so keys are compared decoded.
+-- A client may spell a URI raw or encoded, so a key matches under either.
 docsKeyOf : String -> Docs -> String
 docsKeyOf path (Docs xs _ _ _ _ _ _) = go xs
   where
     go [] = uriOfPath path
     go ((uri, _) :: rest)
-      | pathOfUri uri == path = uri
+      | elem path (uriSpellings uri) = uri
       | otherwise = go rest
 
 docsLedger : Docs -> Ledger
@@ -801,8 +801,8 @@ hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
     projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs
   | otherwise = docEnvFor runtimeSrc coreSrc uri src docs
 
--- Load the import graph rooted at this buffer (same loader/cache/read disk-
--- fallback as publishProjectDiagnostics) and return the ENTRY module's own
+-- Load the import graph rooted at this buffer (same loader, cache and disk
+-- fallback as `projectAnalysis`) and return the ENTRY module's own
 -- schemes, with the entry's locals + import-scoped seed (runtime + core +
 -- imported names) from the drive's `PartialAnalysis`.  The analysis the
 -- buffer's last publish kept answers when that publish read `src` and the
@@ -1677,10 +1677,12 @@ singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir decls =
 -- ── B.10.5: project-wide (multi-file) diagnostics ───────────────────────────
 --
 -- When the edited buffer imports a sibling module, run analyzeProject over the
--- whole import graph (with the OPEN BUFFERS as unsaved-source overrides) and
--- publish one publishDiagnostics PER affected file.
--- A buffer with no (non-core)
--- imports keeps the single-document path (publishDiagnosticsFrom above).
+-- whole import graph (with the OPEN BUFFERS as unsaved-source overrides). The
+-- buffer itself is published with the project's view; a dependency module that
+-- is open is published with its own document judgement, and one that is not
+-- open is published at its real path by the ledger (`tools.lsp_publish`). A
+-- buffer with no (non-core) imports takes the single-document path
+-- (`singleDocumentDiagnostics`).
 --
 -- Simplifications (consistent with the single-root compiler
 -- loader, which has no medaka.toml / multi-root support — see loader.mdk):
@@ -1704,7 +1706,7 @@ projectCache = Ref []
 projectParseCache : Ref (OrdMap (List Decl))
 projectParseCache = Ref omEmpty
 
-retainOpenProjectSources : Docs -> Unit
+retainOpenProjectSources : Docs -> <FileRead> Unit
 retainOpenProjectSources (Docs xs _ _ _ _ _ _) =
   let openPaths = omFromNames (map ((uri, _) => pathOfUri uri) xs) omEmpty
   projectCache := filter ((path, _) => omHasKey path openPaths) !projectCache
@@ -1715,9 +1717,13 @@ clearSessionSourceOwners () =
   clearProjectPassEntries ()
 
 -- file:// URI ↔ filesystem path, percent-decoded and percent-encoded
--- (`tools.lsp_publish`); the loader works in plain paths.
-pathOfUri : String -> String
-pathOfUri uri = uriPath uri
+-- (`tools.lsp_publish`); the loader works in plain paths. A raw `%` in a
+-- client's spelling is ambiguous, so the decoded path wins when it exists on
+-- disk, else the text after `file://` when that exists, else the decoded path.
+pathOfUri : String -> <FileRead> String
+pathOfUri uri = match filter fileExists (uriSpellings uri)
+  path :: _ => path
+  [] => uriPath uri
 
 export
 uriOfPath : String -> String
@@ -1933,7 +1939,7 @@ withLoc loc (Diag sev code msg _ help fix) = Diag sev code msg loc help fix
 withDocFaults : String ->
   List Diag ->
   List (Owner, List (String, List Diag)) ->
-  List (Owner, List (String, List Diag))
+  <FileRead> List (Owner, List (String, List Diag))
 withDocFaults _ [] judged = judged
 withDocFaults uri faults judged =
   map
@@ -2852,7 +2858,7 @@ unit = ()
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "baseName" false) (mem "dirOf" false))))
-(DUse false (UseGroup ("tools" "lsp_publish") ((mem "Owner" true) (mem "Ledger" false) (mem "emptyLedger" false) (mem "withOwned" false) (mem "withoutOwner" false) (mem "publications" false) (mem "fileUri" false) (mem "uriPath" false))))
+(DUse false (UseGroup ("tools" "lsp_publish") ((mem "Owner" true) (mem "Ledger" false) (mem "emptyLedger" false) (mem "withOwned" false) (mem "withoutOwner" false) (mem "publications" false) (mem "fileUri" false) (mem "uriPath" false) (mem "uriSpellings" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "lspPositionToOffset" false) (mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false) (mem "manifestPathOf" false))))
@@ -2914,7 +2920,7 @@ unit = ()
 (DFunDef false "docsLookup" (PWild (PList)) (EVar "None"))
 (DFunDef false "docsLookup" ((PVar "uri") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "uri")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "docsLookup") (EVar "uri")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "docsKeyOf" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyCon "String"))))
-(DFunDef false "docsKeyOf" ((PVar "path") (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild)) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "uriOfPath") (EVar "path"))) (clause ((PCons (PTuple (PVar "uri") PWild) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "pathOfUri") (EVar "uri")) (EVar "path")) (EVar "uri") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs"))))
+(DFunDef false "docsKeyOf" ((PVar "path") (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild)) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "uriOfPath") (EVar "path"))) (clause ((PCons (PTuple (PVar "uri") PWild) (PVar "rest"))) (EIf (EApp (EApp (EVar "elem") (EVar "path")) (EApp (EVar "uriSpellings") (EVar "uri"))) (EVar "uri") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs"))))
 (DTypeSig false "docsLedger" (TyFun (TyCon "Docs") (TyCon "Ledger")))
 (DFunDef false "docsLedger" ((PCon "Docs" PWild (PVar "ledger") PWild PWild PWild PWild PWild)) (EVar "ledger"))
 (DTypeSig false "docsSetLedger" (TyFun (TyCon "Ledger") (TyFun (TyCon "Docs") (TyCon "Docs"))))
@@ -3202,12 +3208,12 @@ unit = ()
 (DFunDef false "projectCache" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "projectParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "projectParseCache" () (EApp (EVar "Ref") (EVar "omEmpty")))
-(DTypeSig false "retainOpenProjectSources" (TyFun (TyCon "Docs") (TyCon "Unit")))
+(DTypeSig false "retainOpenProjectSources" (TyFun (TyCon "Docs") (TyEffect ("FileRead") None (TyCon "Unit"))))
 (DFunDef false "retainOpenProjectSources" ((PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "openPaths") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "uri") PWild)) (EApp (EVar "pathOfUri") (EVar "uri")))) (EVar "xs"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "projectCache")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "path") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "openPaths")))) (EUnOp "!" (EVar "projectCache")))))))
 (DTypeSig false "clearSessionSourceOwners" (TyFun (TyCon "Unit") (TyCon "Unit")))
 (DFunDef false "clearSessionSourceOwners" ((PLit LUnit)) (EBlock (DoExpr (EApp (EVar "clearLoadedSourceRecords") (ELit LUnit))) (DoExpr (EApp (EVar "clearProjectPassEntries") (ELit LUnit)))))
-(DTypeSig false "pathOfUri" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "pathOfUri" ((PVar "uri")) (EApp (EVar "uriPath") (EVar "uri")))
+(DTypeSig false "pathOfUri" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "String"))))
+(DFunDef false "pathOfUri" ((PVar "uri")) (EMatch (EApp (EApp (EVar "filter") (EVar "fileExists")) (EApp (EVar "uriSpellings") (EVar "uri"))) (arm (PCons (PVar "path") PWild) () (EVar "path")) (arm (PList) () (EApp (EVar "uriPath") (EVar "uri")))))
 (DTypeSig true "uriOfPath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "uriOfPath" ((PVar "path")) (EApp (EVar "fileUri") (EVar "path")))
 (DTypeSig false "bufferHasImports" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -3254,7 +3260,7 @@ unit = ()
 (DFunDef false "targetFaultLoc" (PWild PWild) (EVar "None"))
 (DTypeSig false "withLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Diag") (TyCon "Diag"))))
 (DFunDef false "withLoc" ((PVar "loc") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")))
-(DTypeSig false "withDocFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
+(DTypeSig false "withDocFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))))
 (DFunDef false "withDocFaults" (PWild (PList) (PVar "judged")) (EVar "judged"))
 (DFunDef false "withDocFaults" ((PVar "uri") (PVar "faults") (PVar "judged")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "owner") (PVar "files"))) (EIf (EBinOp "==" (EVar "owner") (EApp (EVar "OwnerDoc") (EVar "uri"))) (ETuple (EVar "owner") (EBinOp "++" (EVar "files") (EListLit (ETuple (EApp (EVar "pathOfUri") (EVar "uri")) (EVar "faults"))))) (ETuple (EVar "owner") (EVar "files"))))) (EVar "judged")))
 (DTypeSig false "analyzeDocument" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Analysis")))))))))
@@ -3374,7 +3380,7 @@ unit = ()
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "baseName" false) (mem "dirOf" false))))
-(DUse false (UseGroup ("tools" "lsp_publish") ((mem "Owner" true) (mem "Ledger" false) (mem "emptyLedger" false) (mem "withOwned" false) (mem "withoutOwner" false) (mem "publications" false) (mem "fileUri" false) (mem "uriPath" false))))
+(DUse false (UseGroup ("tools" "lsp_publish") ((mem "Owner" true) (mem "Ledger" false) (mem "emptyLedger" false) (mem "withOwned" false) (mem "withoutOwner" false) (mem "publications" false) (mem "fileUri" false) (mem "uriPath" false) (mem "uriSpellings" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "lspPositionToOffset" false) (mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false) (mem "manifestPathOf" false))))
@@ -3436,7 +3442,7 @@ unit = ()
 (DFunDef false "docsLookup" (PWild (PList)) (EVar "None"))
 (DFunDef false "docsLookup" ((PVar "uri") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "uri")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "docsLookup") (EVar "uri")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "docsKeyOf" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyCon "String"))))
-(DFunDef false "docsKeyOf" ((PVar "path") (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild)) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "uriOfPath") (EVar "path"))) (clause ((PCons (PTuple (PVar "uri") PWild) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "pathOfUri") (EVar "uri")) (EVar "path")) (EVar "uri") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs"))))
+(DFunDef false "docsKeyOf" ((PVar "path") (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild)) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "uriOfPath") (EVar "path"))) (clause ((PCons (PTuple (PVar "uri") PWild) (PVar "rest"))) (EIf (EApp (EApp (EDictApp "elem") (EVar "path")) (EApp (EVar "uriSpellings") (EVar "uri"))) (EVar "uri") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs"))))
 (DTypeSig false "docsLedger" (TyFun (TyCon "Docs") (TyCon "Ledger")))
 (DFunDef false "docsLedger" ((PCon "Docs" PWild (PVar "ledger") PWild PWild PWild PWild PWild)) (EVar "ledger"))
 (DTypeSig false "docsSetLedger" (TyFun (TyCon "Ledger") (TyFun (TyCon "Docs") (TyCon "Docs"))))
@@ -3724,12 +3730,12 @@ unit = ()
 (DFunDef false "projectCache" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "projectParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "projectParseCache" () (EApp (EVar "Ref") (EVar "omEmpty")))
-(DTypeSig false "retainOpenProjectSources" (TyFun (TyCon "Docs") (TyCon "Unit")))
+(DTypeSig false "retainOpenProjectSources" (TyFun (TyCon "Docs") (TyEffect ("FileRead") None (TyCon "Unit"))))
 (DFunDef false "retainOpenProjectSources" ((PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "openPaths") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "uri") PWild)) (EApp (EVar "pathOfUri") (EVar "uri")))) (EVar "xs"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "projectCache")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "path") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "openPaths")))) (EUnOp "!" (EVar "projectCache")))))))
 (DTypeSig false "clearSessionSourceOwners" (TyFun (TyCon "Unit") (TyCon "Unit")))
 (DFunDef false "clearSessionSourceOwners" ((PLit LUnit)) (EBlock (DoExpr (EApp (EVar "clearLoadedSourceRecords") (ELit LUnit))) (DoExpr (EApp (EVar "clearProjectPassEntries") (ELit LUnit)))))
-(DTypeSig false "pathOfUri" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "pathOfUri" ((PVar "uri")) (EApp (EVar "uriPath") (EVar "uri")))
+(DTypeSig false "pathOfUri" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "String"))))
+(DFunDef false "pathOfUri" ((PVar "uri")) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "fileExists")) (EApp (EVar "uriSpellings") (EVar "uri"))) (arm (PCons (PVar "path") PWild) () (EVar "path")) (arm (PList) () (EApp (EVar "uriPath") (EVar "uri")))))
 (DTypeSig true "uriOfPath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "uriOfPath" ((PVar "path")) (EApp (EVar "fileUri") (EVar "path")))
 (DTypeSig false "bufferHasImports" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -3776,7 +3782,7 @@ unit = ()
 (DFunDef false "targetFaultLoc" (PWild PWild) (EVar "None"))
 (DTypeSig false "withLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Diag") (TyCon "Diag"))))
 (DFunDef false "withLoc" ((PVar "loc") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")))
-(DTypeSig false "withDocFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
+(DTypeSig false "withDocFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))))
 (DFunDef false "withDocFaults" (PWild (PList) (PVar "judged")) (EVar "judged"))
 (DFunDef false "withDocFaults" ((PVar "uri") (PVar "faults") (PVar "judged")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "owner") (PVar "files"))) (EIf (EBinOp "==" (EVar "owner") (EApp (EVar "OwnerDoc") (EVar "uri"))) (ETuple (EVar "owner") (EBinOp "++" (EVar "files") (EListLit (ETuple (EApp (EVar "pathOfUri") (EVar "uri")) (EVar "faults"))))) (ETuple (EVar "owner") (EVar "files"))))) (EVar "judged")))
 (DTypeSig false "analyzeDocument" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Analysis")))))))))

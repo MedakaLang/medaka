@@ -1546,8 +1546,7 @@ What the language server shows, whether or not the open file imports anything:
 
 Not covered: re-analysing the other open documents of a project when one analysis sees
 the manifest change (a document keeps the copy it was last analysed with), and
-retracting a document's diagnostics when it is closed (`CONTRACT` Out rows of the
-`packages-every-server` sprint).
+retracting a document's diagnostics when it is closed.
 
 ### Not enforced
 

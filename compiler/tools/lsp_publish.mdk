@@ -212,3 +212,13 @@ uriPath : String -> String
 uriPath uri = match stripPrefix "file://" uri
   None => uri
   Some rest => resultOr rest (decodeString rest)
+
+-- The paths a client's `file:` URI can name: its decoded path, then the text
+-- after the scheme when that differs. A raw `%` in a client's spelling is
+-- ambiguous, so the caller that can read the file system picks the one that
+-- exists.
+export
+uriSpellings : String -> List String
+uriSpellings uri = match stripPrefix "file://" uri
+  None => [uri]
+  Some rest => dedupBy (s => s) [uriPath uri, rest]

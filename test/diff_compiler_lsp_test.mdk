@@ -136,7 +136,19 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
 
 import array as A
 import compiler_cli_test_support.{
-  between, boundedInTree, chompNewlines, summarizeSweep, sweepUnits
+  between,
+  boundedInTree,
+  chompNewlines,
+  decodeFrames,
+  summarizeSweep,
+  sweepUnits,
+  dig,
+  replyTo,
+  resultTo,
+  publishes,
+  elems,
+  diagsOf,
+  uriOf,
 }
 import fs.{mkdirAll}
 import json.{
@@ -177,139 +189,18 @@ frame msg =
 utf8Len : String -> Int
 utf8Len s = arrayLength (stringToUtf8Bytes s)
 
--- # Decoding
-
-headerBytes : Array Int
-headerBytes = stringToUtf8Bytes "Content-Length: "
-
-separatorBytes : Array Int
-separatorBytes = stringToUtf8Bytes "\r\n\r\n"
-
-{- | The JSON objects of a framed JSON-RPC response stream, or an `Err`
-   naming the byte offset where the framing stopped making sense.
-
-   Strict by construction: each frame's declared count is consumed exactly,
-   and the bytes that follow must begin the next header or end the stream.
-   A declared count that does not match the body therefore fails here rather
-   than being re-synchronized. -}
-decodeFrames : String -> Result String (List Json)
-decodeFrames out = framesFrom (stringToUtf8Bytes out) 0 []
-
-framesFrom : Array Int -> Int -> List Json -> Result String (List Json)
-framesFrom bs i acc
-  | i >= arrayLength bs = Ok (reverse acc)
-  | not (matchesAt bs i headerBytes) =
-    Err
-      "byte \{intToString i}: expected a Content-Length header, found \{debug (peek bs i)}"
-  | otherwise = match digitsAt bs (i + arrayLength headerBytes)
-    None => Err "byte \{intToString i}: Content-Length carries no digits"
-    Some (declared, afterDigits) =>
-      if not (matchesAt bs afterDigits separatorBytes) then
-        Err
-          "byte \{intToString afterDigits}: Content-Length is not followed by a blank line"
-      else
-        bodyFrom bs declared (afterDigits + arrayLength separatorBytes) acc
-
-bodyFrom : Array Int -> Int -> Int -> List Json -> Result String (List Json)
-bodyFrom bs declared start acc =
-  let stop = start + declared
-  if stop > arrayLength bs then
-    Err
-      "byte \{intToString start}: the frame declares \{intToString declared} bytes but only \{intToString (arrayLength bs - start)} remain"
-  else match parse (stringFromUtf8Bytes (A.sliceClamped start stop bs))
-    Err e =>
-      Err
-        "byte \{intToString start}: the \{intToString declared} bytes the frame declares are not one JSON value: \{e}"
-    Ok j => framesFrom bs stop (j :: acc)
-
--- | The byte at `i`, or `-1` past either end, so a scan never has to bound
--- itself twice.
-byteAt : Array Int -> Int -> Int
-byteAt bs i = match A.get i bs
-  Some b => b
-  None => -1
-
-matchesAt : Array Int -> Int -> Array Int -> Bool
-matchesAt bs i pat = matchesFrom bs i pat 0
-
-matchesFrom : Array Int -> Int -> Array Int -> Int -> Bool
-matchesFrom bs i pat j
-  | j >= arrayLength pat = True
-  | byteAt bs (i + j) /= byteAt pat j = False
-  | otherwise = matchesFrom bs i pat (j + 1)
-
--- | The decimal run at `i` and the index just past it, or `None` when `i`
--- is not a digit.
-digitsAt : Array Int -> Int -> Option (Int, Int)
-digitsAt bs i =
-  if isDigitByte (byteAt bs i) then Some (digitsFrom bs i 0) else None
-
-digitsFrom : Array Int -> Int -> Int -> (Int, Int)
-digitsFrom bs i acc =
-  let b = byteAt bs i
-  if isDigitByte b then
-    digitsFrom bs (i + 1) (acc * 10 + (b - 48))
-  else
-    (acc, i)
-
-isDigitByte : Int -> Bool
-isDigitByte b = b >= 48 && b <= 57
-
--- | A short excerpt for a framing failure's message.
-peek : Array Int -> Int -> String
-peek bs i = stringFromUtf8Bytes (A.sliceClamped i (i + 48) bs)
-
--- # Reading a response apart
-
--- | The value at a path of object keys, or `None` at the first key that is
--- absent or whose parent is not an object.
-dig : List String -> Json -> Option Json
-dig [] j = Some j
-dig (k :: rest) j = match get k j
-  None => None
-  Some v => dig rest v
-
--- | The response object carrying `id`, or `None` when the server never
--- answered that request.
-replyTo : Int -> List Json -> Option Json
-replyTo idn objs = match filter (o => get "id" o == Some (JInt idn)) objs
-  o :: _ => Some o
-  [] => None
-
-{- | The `result` of the reply to `id`.
-
-   `Some JNull` (the server answered `null`) and `None` (the server did not
-   answer at all) are different outcomes, and `textDocument/hover` off an
-   identifier is specified to produce the first. -}
-resultTo : Int -> List Json -> Option Json
-resultTo idn objs = match replyTo idn objs
-  None => None
-  Some o => get "result" o
-
-publishes : List Json -> List Json
-publishes objs =
-  filter
-    (o => get "method" o == Some (JString "textDocument/publishDiagnostics"))
-    objs
-
--- | The elements of a JSON array, or `[]` for anything else.
-elems : Option Json -> List Json
-elems (Some (JArray a)) = toList a
-elems _ = []
-
-diagsOf : Json -> List Json
-diagsOf pub = elems (dig ["params", "diagnostics"] pub)
-
-uriOf : Json -> String
-uriOf pub = match dig ["params", "uri"] pub
-  Some (JString u) => u
-  _ => ""
-
 -- The program of the rows that open `alpha.api` under the alias `A`.
 aliasedMain : String
 aliasedMain = """import alpha.api as A
 
 main = println A.describe
+"""
+
+-- The program of the rows that open `beta.api` under the alias `B`.
+betaMain : String
+betaMain = """import beta.api as B
+
+main = println B.v
 """
 
 -- The diagnostics [objs] publish for the document [u].
@@ -1787,14 +1678,15 @@ test "an unknown [target] profile is the manifest's fault at its line, for a buf
   withScratchDir (targetFaultRow "main = println \"hi\"\n")
 
 test "an unknown [target] profile is the manifest's fault at its line, for a buffer with a stdlib import" =
-  withScratchDir
-    (targetFaultRow
-      "import list.{reverse}\n\nmain = println (reverse [1, 2])\n")
+  withScratchDir (targetFaultRow stdlibImporter)
 
 -- A server started in a project reads the stdlib the prelude came from, not
 -- `./stdlib` of its working directory.
 stdlibImporter : String
-stdlibImporter = "import list.{reverse}\n\nmain = println (reverse [1, 2])\n"
+stdlibImporter = """import list.{reverse}
+
+main = println (reverse [1, 2])
+"""
 
 test "a stdlib import resolves for a server started in a project" = withScratchDir
   (dir => match layOut dir [("lst.mdk", stdlibImporter)]
@@ -1846,7 +1738,7 @@ test "a package fault is published on the manifest and on the open buffer" = wit
       let uri = "file://" ++ dir ++ "/app/main.mdk"
       let manifestUri = "file://" ++ dir ++ "/app/medaka.toml"
       let (errors, out) = drive [
-        didOpenMsg uri "import beta.api as B\n\nmain = println B.v\n",
+        didOpenMsg uri betaMain,
         bye,
       ]
       match decodeFrames out
@@ -1883,6 +1775,54 @@ test "a package fault is published on the manifest and on the open buffer" = wit
 realDir : String -> <FileRead> String
 realDir dir = resultOr dir (canonicalizePath dir)
 
+gammaAlphaApi : String
+gammaAlphaApi =
+  """import gamma.core as G
+
+export
+describe : String
+describe = G.version
+"""
+
+gammaCore1 : String
+gammaCore1 = """export
+version : String
+version = "gamma-1"
+"""
+
+gammaCore2 : String
+gammaCore2 = """export
+version : String
+version = "gamma-2"
+"""
+
+apponlyApi : String
+apponlyApi =
+  """import apponly as G
+
+export
+describe : String
+describe = G.version
+"""
+
+brokenUtil : String
+brokenUtil = """export
+f : Int -> Int
+f x = = 1
+"""
+
+depMSrc : String
+depMSrc = """export
+g : Int
+g = 1
+"""
+
+plainUtilF : String
+plainUtilF = """export
+f : Int
+f = 1
+"""
+
 -- A project whose entry manifest replaces `alpha`'s requirement of `gamma`.
 overrideProject : String -> <FileWrite, IO> Result String Unit
 overrideProject dir = do
@@ -1900,16 +1840,16 @@ overrideProject dir = do
     ),
     (
       "api.mdk",
-      "import gamma.core as G\n\nexport\ndescribe : String\ndescribe = G.version\n",
+      gammaAlphaApi,
     ),
   ]
   _ <- layOut "\{dir}/gamma1" [
     ("medaka.toml", "[package]\nname = \"gamma\"\n"),
-    ("core.mdk", "export\nversion : String\nversion = \"gamma-1\"\n"),
+    ("core.mdk", gammaCore1),
   ]
   layOut "\{dir}/gamma2" [
     ("medaka.toml", "[package]\nname = \"gamma\"\n"),
-    ("core.mdk", "export\nversion : String\nversion = \"gamma-2\"\n"),
+    ("core.mdk", gammaCore2),
   ]
 
 test "a requirement the root manifest replaced is published on the manifest that holds it" = withScratchDir
@@ -2002,7 +1942,7 @@ upwardProject dir = do
     ("medaka.toml", "[package]\nname = \"alpha\"\n"),
     (
       "api.mdk",
-      "import apponly as G\n\nexport\ndescribe : String\ndescribe = G.version\n",
+      apponlyApi,
     ),
   ]
 
@@ -2091,7 +2031,7 @@ packageFaultProject dir = match mkdirAll (dir ++ "/app")
       "app/medaka.toml",
       "[package]\nname = \"app\"\n\n[dependencies]\nbeta = \"../beta\"\n",
     ),
-    ("app/main.mdk", "import beta.api as B\n\nmain = println B.v\n"),
+    ("app/main.mdk", betaMain),
   ]
 
 {- | `drive` with a disk edit in the middle of the session: [first] is
@@ -2130,7 +2070,7 @@ test "a package fault the disk repairs is cleared on the manifest" = withScratch
     Ok _ =>
       let uri = "file://\{dir}/app/main.mdk"
       let manifestUri = "file://\{realDir dir}/app/medaka.toml"
-      let mainSrc = "import beta.api as B\n\nmain = println B.v\n"
+      let mainSrc = betaMain
       let (errors, out) =
         driveEditing
           "\{dir}/session.out"
@@ -2272,14 +2212,24 @@ test "a manifest the disk repairs is cleared on a buffer that imports nothing" =
 
 -- A module with a type error, the same module fixed, and an importer of it.
 badUtil : String
-badUtil = "export\nf : Int -> Int\nf x = x + \"a long string literal here\"\n"
+badUtil = """export
+f : Int -> Int
+f x = x + "a long string literal here"
+"""
 
 goodUtil : String
-goodUtil = "export\nf : Int -> Int\nf x = x\n"
+goodUtil = """export
+f : Int -> Int
+f x = x
+"""
 
 utilMain : String
 utilMain =
-  "import util.{f}\n\nmain : <IO> Unit\nmain = println (intToString (f 1))\n"
+  """import util.{f}
+
+main : <IO> Unit
+main = println (intToString (f 1))
+"""
 
 -- A project of `util.mdk` with [util] as its text and two importers of it.
 utilProject : String -> String -> <FileWrite, IO> Result String Unit
@@ -2321,7 +2271,7 @@ test "a closed document's discarded buffer is not published again" = withScratch
       let utilUri = "file://\{real}/util.mdk"
       let (errors, out) = drive [
         didOpenMsg utilUri goodUtil,
-        didChangeMsg utilUri "export\nf : Int -> Int\nf x = = 1\n",
+        didChangeMsg utilUri brokenUtil,
         notify "textDocument/didClose" (docParams utilUri),
         didOpenMsg "file://\{real}/a.mdk" utilMain,
         bye,
@@ -2422,14 +2372,18 @@ test "a buffer that does not parse is judged against its package graph" = withSc
 -- An importer of `dep`'s module `m`.
 depMMain : String
 depMMain =
-  "import dep.m.{g}\n\nmain : <IO> Unit\nmain = println (intToString g)\n"
+  """import dep.m.{g}
+
+main : <IO> Unit
+main = println (intToString g)
+"""
 
 -- Projects `p` and `q`, both depending on `dep`, whose manifest refuses a line.
 sharedDepProjects : String -> <FileWrite, IO> Result String Unit
 sharedDepProjects dir = do
   _ <- layOut "\{dir}/dep" [
     ("medaka.toml", "[package]\nname = \"dep\"\nx = junk\n"),
-    ("m.mdk", "export\ng : Int\ng = 1\n"),
+    ("m.mdk", depMSrc),
   ]
   _ <- layOut "\{dir}/p" (dependentOf "p")
   layOut "\{dir}/q" (dependentOf "q")
@@ -2486,13 +2440,24 @@ brokenDepProject dir = do
   ]
 
 depMain : String
-depMain = "import dep.m as M\n\nmain = println M.v\n"
+depMain = """import dep.m as M
+
+main = println M.v
+"""
 
 brokenDepSrc : String
-brokenDepSrc = "import nosuch.thing as N\n\nexport\nv : String\nv = N.v\n"
+brokenDepSrc = """import nosuch.thing as N
+
+export
+v : String
+v = N.v
+"""
 
 fixedDepSrc : String
-fixedDepSrc = "export\nv : String\nv = \"dep\"\n"
+fixedDepSrc = """export
+v : String
+v = "dep"
+"""
 
 test "an open dependency module shows its own analysis under the URI it was opened by" = withScratchDir
   (dir => match brokenDepProject dir
@@ -2562,7 +2527,7 @@ test "a percent-encoded document URI is decoded and the manifest's URI encoded" 
       let uri = encodedUri "\{dir}/sp ace/app/main.mdk"
       let manifestUri = encodedUri "\{realDir dir}/sp ace/app/medaka.toml"
       let (errors, out) = drive [
-        didOpenMsg uri "import beta.api as B\n\nmain = println B.v\n",
+        didOpenMsg uri betaMain,
         bye,
       ]
       match decodeFrames out
@@ -3989,3 +3954,32 @@ test "an open link importing an unknown module is published at its import line" 
                 (map (dig ["range", "start", "line"]) diags),
             ),
           ])
+
+-- The program of the row that opens a directory by a raw `%` spelling.
+utilImportMain : String
+utilImportMain = """import util.{f}
+
+main = println (intToString f)
+"""
+
+test "a raw percent in a client's directory spelling still reads that directory" = withScratchDir
+  (dir => match layOut "\{dir}/a%41b" [
+    ("medaka.toml", refusedManifest),
+    ("util.mdk", plainUtilF),
+    ("main.mdk", utilImportMain),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/a%41b/main.mdk"
+      let (errors, out) = drive [didOpenMsg uri utilImportMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the buffer is judged in its project",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs uri)),
+          ),
+        ])
