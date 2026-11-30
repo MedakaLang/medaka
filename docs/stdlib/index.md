@@ -67,6 +67,7 @@ Operations on `Array a`.
 - [`sortOn`](array.md#sorton)
 - [`find`](array.md#find)
 - [`findIndex`](array.md#findindex)
+- [`partitionPoint`](array.md#partitionpoint)
 - [`foldWithIndex`](array.md#foldwithindex)
 - [`forEachWithIndex`](array.md#foreachwithindex)
 - [`mapWithIndex`](array.md#mapwithindex)

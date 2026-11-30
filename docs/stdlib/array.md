@@ -457,6 +457,29 @@ The index of the first element satisfying `pred`, or `None`.
 Some 2
 ```
 
+### `partitionPoint`
+
+```
+partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int
+partitionPoint pred arr
+```
+
+The index of the first element for which `pred` is false, by binary search.
+
+When `pred` holds for a prefix of the array and fails for the rest, this is
+the length of that prefix: `length arr` when `pred` holds throughout, `0`
+for an empty array. So on a sorted array `partitionPoint (< x)` is the
+lower bound of `x` and `partitionPoint (<= x)` its upper bound. `pred` is
+called `O(log n)` times. When `pred` does not partition the array, the
+result is some index from `0` to `length arr`, and not a particular one.
+
+```medaka
+> partitionPoint (< 3) (fromList [1, 2, 3, 3, 5])
+2
+> partitionPoint (<= 3) (fromList [1, 2, 3, 3, 5])
+4
+```
+
 ## Indexed iteration
 
 ### `foldWithIndex`
