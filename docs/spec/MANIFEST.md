@@ -1533,7 +1533,13 @@ What the language server shows, whether or not the open file imports anything:
   holding that manifest runs again, whichever project or open file it is for, and a
   manifest two projects depend on shows one copy of a fault, the latest. A
   document's own copy is cleared when that document is analysed again. A closed
-  document's analysis is no longer shown for any file.
+  document's analysis is no longer shown for any file. A module an open document
+  stops importing, or that a closed document read, shows what the other open
+  documents that read it last stated, and is cleared only when none does; at the
+  close, each URI but the closed document's own whose diagnostics that changes is
+  published. A project that stops reading a dependency's manifest clears that
+  manifest's fault although another project's graph may still state it; the fault
+  is shown again when that project is next analysed.
 - A file the client has open is named by the URI the client opened it under (decoded,
   so `%20` is a space); every other file is named by its real path, links resolved, so
   no published URI holds a `..` and a dependency reached through a directory link is

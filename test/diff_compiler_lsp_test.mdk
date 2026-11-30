@@ -2263,6 +2263,53 @@ test "a file that is not open shows the latest analysis that read it" = withScra
           ),
         ])
 
+test "a document that stops importing a module leaves the other importer's fault on it" = withScratchDir
+  (dir => match utilProject dir badUtil
+    Err e => fail e
+    Ok _ =>
+      let real = realDir dir
+      let aUri = "file://\{real}/a.mdk"
+      let (errors, out) = drive [
+        didOpenMsg aUri utilMain,
+        didOpenMsg "file://\{real}/b.mdk" utilMain,
+        didChangeMsg aUri soloMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "faulted twice, never cleared",
+            expectEqual [1, 1] (countsOn objs "file://\{real}/util.mdk"),
+          ),
+        ])
+
+test "a closed module shows the fault its importer still states" = withScratchDir
+  (dir => match utilProject dir badUtil
+    Err e => fail e
+    Ok _ =>
+      let real = realDir dir
+      let utilUri = "file://\{real}/util.mdk"
+      let bUri = "file://\{real}/b.mdk"
+      let (errors, out) = drive [
+        didOpenMsg "file://\{real}/a.mdk" utilMain,
+        didOpenMsg bUri utilMain,
+        didOpenMsg utilUri goodUtil,
+        notify "textDocument/didClose" (docParams utilUri),
+        didChangeMsg bUri soloMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "faulted twice, its own clean buffer, then a's fault again",
+            expectEqual [1, 1, 0, 1] (countsOn objs utilUri),
+          ),
+        ])
+
 test "a closed document's discarded buffer is not published again" = withScratchDir
   (dir => match utilProject dir goodUtil
     Err e => fail e
@@ -2306,9 +2353,9 @@ test "a file opened under another spelling clears the URI it was published under
           Ok objs => expectEach [
             ("process", expectEqual [] errors),
             (
-              "the real path: faulted, cleared when opened, faulted when closed",
+              "the real path: faulted, cleared when opened, faulted at the close and when restated",
               expectEqual
-                [1, 0, 1]
+                [1, 0, 1, 1]
                 (countsOn objs "file://\{realDir dir}/real/util.mdk"),
             ),
             (

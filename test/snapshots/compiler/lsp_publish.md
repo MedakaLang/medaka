@@ -1,5 +1,5 @@
 # META
-source_lines=224
+source_lines=266
 stages=DESUGAR,MARK
 # SOURCE
 {- Which URI names a file, and what each URI shows.
@@ -9,16 +9,19 @@ stages=DESUGAR,MARK
    document shows its own analysis's diagnostics. Any other file shows, for each
    question asked of it, what the most recent judgement that stated it says: a
    module's diagnostics, its project's package graph and its project's
-   `[target]` are three questions, shown together. An owner that leaves a file
-   it stated states it clean, and a closed document is no longer an owner. A URI
-   is published when what it shows changes, `[]` once it is empty or no longer
-   names its file, and whenever an owner restates its file. Real paths are the
-   caller's: nothing here reads the file system. -}
+   `[target]` are three questions, shown together. A document that stops
+   reading a module, or is closed, takes its statement back, and the module
+   shows the latest statement of the documents that still read it; a project
+   that stops stating a manifest states it clean, because its judgement names
+   only the manifests that carry something. A URI is published when what it
+   shows changes, `[]` once it is empty or no longer names its file, and
+   whenever an owner restates its file. Real paths are the caller's: nothing
+   here reads the file system. -}
 
 import driver.diagnostic_value.{Diag}
 import map as M
 import set as S
-import list.{lookup, sortOn}
+import list.{lookup, maximumBy, sortOn}
 import percent.{decodeString, encodeString}
 import string.{join, split, stripPrefix}
 import support.util.{dedupBy}
@@ -32,9 +35,9 @@ public export data Owner =
   | OwnerTarget String
   deriving (Eq, Ord, Debug)
 
--- The question an owner's judgement of a file answers. A statement replaces the
--- previous statement of its question whichever owner made that one; a file that
--- is not open shows its questions' answers in this order.
+-- The question an owner's judgement of a file answers. A file that is not open
+-- shows, for each question in this order, the most recent statement of it,
+-- whichever owner made that one.
 data Question = OfModule | OfGraph | OfTarget deriving (Eq, Ord, Debug)
 
 questionOf : Owner -> Question
@@ -43,13 +46,13 @@ questionOf (OwnerProject _) = OfGraph
 questionOf (OwnerTarget _) = OfTarget
 
 -- Every owner's latest judgement by real path, stamped with the turn that
--- stated it; each file's latest statement of each question, with the owner that
--- made it; and each file's URIs that hold a non-empty publication of it, with
+-- stated it; each file's standing statements by the owner that made each, with
+-- its turn; and each file's URIs that hold a non-empty publication of it, with
 -- what each holds.
 export data Ledger = Ledger {
   lgTurn : Int,
   lgOwners : M.Map Owner (Int, List (String, List Diag)),
-  lgLatest : M.Map String (M.Map Question (Owner, List Diag)),
+  lgStated : M.Map String (M.Map Owner (Int, List Diag)),
   lgShown : M.Map String (List (String, List Diag)),
 }
 
@@ -58,13 +61,13 @@ emptyLedger : Ledger
 emptyLedger = Ledger {
   lgTurn = 0,
   lgOwners = M.fromList [],
-  lgLatest = M.fromList [],
+  lgStated = M.fromList [],
   lgShown = M.fromList [],
 }
 
 -- [owner]'s new diagnostics by real path, replacing everything it stated
--- before: each file it states gets its question's latest statement, and a file
--- it stated before and leaves is stated clean.
+-- before. A file it stated before and leaves is taken back by a document and
+-- stated clean by a project.
 export
 withOwned : Owner -> List (String, List Diag) -> Ledger -> Ledger
 withOwned owner files ledger =
@@ -73,57 +76,76 @@ withOwned owner files ledger =
   let statedPaths = S.fromList (map fst stated)
   let left =
     ownedFiles owner ledger
-      |> filter (b => not (S.has (fst b) statedPaths))
-      |> map (b => (fst b, []))
+      |> map fst
+      |> filter (path => not (S.has path statedPaths))
+  let leaving = match questionOf owner
+    OfModule => retracting owner
+    _ => path acc => stating owner turn path [] acc
+  let restated =
+    fold
+      (acc (path, ds) => stating owner turn path ds acc)
+      ledger.lgStated
+      stated
   { ledger |
     lgTurn = turn,
     lgOwners = M.set owner (turn, stated) ledger.lgOwners,
-    lgLatest =
-      fold
-        (acc (path, ds) => stating owner path ds acc)
-        ledger.lgLatest
-        (stated ++ left),
+    lgStated = fold (acc path => leaving path acc) restated left,
   }
 
--- [ledger] with [owner] no longer an owner: its judgement and every latest
--- statement it made are dropped. Nothing is published for it.
+-- [ledger] with the document open under [uri] closed, and the URIs to publish
+-- with [opens] the documents still open: each file it stated shows what the
+-- remaining statements say. Nothing is published under [uri], which keeps
+-- what it holds.
 export
-withoutOwner : Owner -> Ledger -> Ledger
-withoutOwner owner ledger = { ledger |
-  lgOwners = M.delete owner ledger.lgOwners,
-  lgLatest =
-    fold
-      (acc (path, _) => unstating owner path acc)
-      ledger.lgLatest
-      (ownedFiles owner ledger),
-}
+closing : String ->
+  List (String, String) ->
+  Ledger ->
+  (List (String, List Diag), Ledger)
+closing uri opens ledger =
+  let owner = OwnerDoc uri
+  let files = map fst (ownedFiles owner ledger)
+  let after = { ledger |
+    lgOwners = M.delete owner ledger.lgOwners,
+    lgStated =
+      fold (acc path => retracting owner path acc) ledger.lgStated files,
+  }
+  let open = M.groupByKey fst opens
+  let looked =
+    map
+      (path =>
+        let (out, holding) = publishedAt open after False path
+        let kept = filter ((u, _) => u == uri) (M.getOr [] path ledger.lgShown)
+        (path, (notUnder uri out, notUnder uri holding ++ kept)))
+      files
+  recorded looked after
+
+-- [xs] without the entries under [uri].
+notUnder : String -> List (String, List Diag) -> List (String, List Diag)
+notUnder uri xs = filter ((u, _) => u /= uri) xs
 
 ownedFiles : Owner -> Ledger -> List (String, List Diag)
 ownedFiles owner ledger = snd (M.getOr (0, []) owner ledger.lgOwners)
 
 stating : Owner ->
+  Int ->
   String ->
   List Diag ->
-  M.Map String (M.Map Question (Owner, List Diag)) ->
-  M.Map String (M.Map Question (Owner, List Diag))
-stating owner path ds latest =
-  let questions = M.getOr (M.fromList []) path latest
-  M.set path (M.set (questionOf owner) (owner, ds) questions) latest
+  M.Map String (M.Map Owner (Int, List Diag)) ->
+  M.Map String (M.Map Owner (Int, List Diag))
+stating owner turn path ds stated =
+  let statements = M.getOr (M.fromList []) path stated
+  M.set path (M.set owner (turn, ds) statements) stated
 
-unstating : Owner ->
+retracting : Owner ->
   String ->
-  M.Map String (M.Map Question (Owner, List Diag)) ->
-  M.Map String (M.Map Question (Owner, List Diag))
-unstating owner path latest =
-  let question = questionOf owner
-  let questions = M.getOr (M.fromList []) path latest
-  match M.get question questions
-    Some (by, _) =>
-      if by == owner then
-        M.set path (M.delete question questions) latest
-      else
-        latest
-    None => latest
+  M.Map String (M.Map Owner (Int, List Diag)) ->
+  M.Map String (M.Map Owner (Int, List Diag))
+retracting owner path stated =
+  let statements = M.delete owner (M.getOr (M.fromList []) path stated)
+  if M.isEmpty statements then
+    M.delete path stated
+  else
+    M.set path statements stated
 
 -- One entry per path, in first-seen order, holding every diagnostic stated for it.
 mergePaths : List (String, List Diag) -> List (String, List Diag)
@@ -161,13 +183,21 @@ publications before after opens =
     map
       (path => (path, publishedAt open after (S.has path restatedSet) path))
       (restated ++ left)
+  recorded looked after
+
+-- What each looked-at file publishes, and [ledger] recording what its URIs
+-- then hold.
+recorded : List (String, (List (String, List Diag), List (String, List Diag))) ->
+  Ledger ->
+  (List (String, List Diag), Ledger)
+recorded looked ledger =
   let shown =
     fold
       (acc (path, (_, holding)) =>
         if isEmpty holding then M.delete path acc else M.set path holding acc)
-      after.lgShown
+      ledger.lgShown
       looked
-  (flatMap (b => fst (snd b)) looked, { after | lgShown = shown })
+  (flatMap (b => fst (snd b)) looked, { ledger | lgShown = shown })
 
 -- What [path] publishes, and what each URI that names it then holds: a URI that
 -- names it, when what it shows changed or [restated]; `[]` on a URI that held
@@ -200,7 +230,19 @@ shownAt : M.Map String (List (String, String)) ->
   List Diag
 shownAt open ledger path uri = match M.get path open
   Some _ => optionOr [] (lookup path (ownedFiles (OwnerDoc uri) ledger))
-  None => flatMap snd (M.values (M.getOr (M.fromList []) path ledger.lgLatest))
+  None =>
+    M.getOr (M.fromList []) path ledger.lgStated
+      |> M.entries
+      |> M.groupByKey (statement => questionOf (fst statement))
+      |> M.values
+      |> flatMap latestOf
+
+-- The diagnostics of the most recent of one question's statements.
+latestOf : List (Owner, (Int, List Diag)) -> List Diag
+latestOf statements =
+  match maximumBy (a b => compare (fst (snd a)) (fst (snd b))) statements
+    Some (_, (_, ds)) => ds
+    None => []
 
 -- [path] as a `file:` URI: each segment percent-encoded (RFC 3986), every byte
 -- but an unreserved one escaped, as editors spell the URIs they send.
@@ -231,7 +273,7 @@ uriSpellings uri = match stripPrefix "file://" uri
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
@@ -247,27 +289,33 @@ uriSpellings uri = match stripPrefix "file://" uri
 (DFunDef false "questionOf" ((PCon "OwnerDoc" PWild)) (EVar "OfModule"))
 (DFunDef false "questionOf" ((PCon "OwnerProject" PWild)) (EVar "OfGraph"))
 (DFunDef false "questionOf" ((PCon "OwnerTarget" PWild)) (EVar "OfTarget"))
-(DData Abstract "Ledger" () ((variant "Ledger" (ConNamed (field "lgTurn" (TyCon "Int")) (field "lgOwners" (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) (field "lgLatest" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag")))))) (field "lgShown" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))) ())
+(DData Abstract "Ledger" () ((variant "Ledger" (ConNamed (field "lgTurn" (TyCon "Int")) (field "lgOwners" (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) (field "lgStated" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag")))))) (field "lgShown" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))) ())
 (DTypeSig true "emptyLedger" (TyCon "Ledger"))
-(DFunDef false "emptyLedger" () (ERecordCreate "Ledger" ((fa "lgTurn" (ELit (LInt 0))) (fa "lgOwners" (EApp (EVar "M.fromList") (EListLit))) (fa "lgLatest" (EApp (EVar "M.fromList") (EListLit))) (fa "lgShown" (EApp (EVar "M.fromList") (EListLit))))))
+(DFunDef false "emptyLedger" () (ERecordCreate "Ledger" ((fa "lgTurn" (ELit (LInt 0))) (fa "lgOwners" (EApp (EVar "M.fromList") (EListLit))) (fa "lgStated" (EApp (EVar "M.fromList") (EListLit))) (fa "lgShown" (EApp (EVar "M.fromList") (EListLit))))))
 (DTypeSig true "withOwned" (TyFun (TyCon "Owner") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyCon "Ledger") (TyCon "Ledger")))))
-(DFunDef false "withOwned" ((PVar "owner") (PVar "files") (PVar "ledger")) (EBlock (DoLet false false (PVar "turn") (EBinOp "+" (EFieldAccess (EVar "ledger") "lgTurn") (ELit (LInt 1)))) (DoLet false false (PVar "stated") (EApp (EVar "mergePaths") (EVar "files"))) (DoLet false false (PVar "statedPaths") (EApp (EVar "S.fromList") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "stated")))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")) (EApp (EVar "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EApp (EVar "fst") (EVar "b"))) (EVar "statedPaths")))))) (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EListLit)))))) (DoExpr (ERecordUpdate (EVar "ledger") ((fa "lgTurn" (EVar "turn")) (fa "lgOwners" (EApp (EApp (EApp (EVar "M.set") (EVar "owner")) (ETuple (EVar "turn") (EVar "stated"))) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgLatest" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EApp (EApp (EVar "stating") (EVar "owner")) (EVar "path")) (EVar "ds")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgLatest")) (EBinOp "++" (EVar "stated") (EVar "left")))))))))
-(DTypeSig true "withoutOwner" (TyFun (TyCon "Owner") (TyFun (TyCon "Ledger") (TyCon "Ledger"))))
-(DFunDef false "withoutOwner" ((PVar "owner") (PVar "ledger")) (ERecordUpdate (EVar "ledger") ((fa "lgOwners" (EApp (EApp (EVar "M.delete") (EVar "owner")) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgLatest" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "path") PWild)) (EApp (EApp (EApp (EVar "unstating") (EVar "owner")) (EVar "path")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgLatest")) (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")))))))
+(DFunDef false "withOwned" ((PVar "owner") (PVar "files") (PVar "ledger")) (EBlock (DoLet false false (PVar "turn") (EBinOp "+" (EFieldAccess (EVar "ledger") "lgTurn") (ELit (LInt 1)))) (DoLet false false (PVar "stated") (EApp (EVar "mergePaths") (EVar "files"))) (DoLet false false (PVar "statedPaths") (EApp (EVar "S.fromList") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "stated")))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")) (EApp (EVar "map") (EVar "fst"))) (EApp (EVar "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "statedPaths"))))))) (DoLet false false (PVar "leaving") (EMatch (EApp (EVar "questionOf") (EVar "owner")) (arm (PCon "OfModule") () (EApp (EVar "retracting") (EVar "owner"))) (arm PWild () (ELam ((PVar "path") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "stating") (EVar "owner")) (EVar "turn")) (EVar "path")) (EListLit)) (EVar "acc")))))) (DoLet false false (PVar "restated") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EApp (EApp (EApp (EVar "stating") (EVar "owner")) (EVar "turn")) (EVar "path")) (EVar "ds")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "stated"))) (DoExpr (ERecordUpdate (EVar "ledger") ((fa "lgTurn" (EVar "turn")) (fa "lgOwners" (EApp (EApp (EApp (EVar "M.set") (EVar "owner")) (ETuple (EVar "turn") (EVar "stated"))) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgStated" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "path")) (EApp (EApp (EVar "leaving") (EVar "path")) (EVar "acc")))) (EVar "restated")) (EVar "left"))))))))
+(DTypeSig true "closing" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Ledger") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger"))))))
+(DFunDef false "closing" ((PVar "uri") (PVar "opens") (PVar "ledger")) (EBlock (DoLet false false (PVar "owner") (EApp (EVar "OwnerDoc") (EVar "uri"))) (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")))) (DoLet false false (PVar "after") (ERecordUpdate (EVar "ledger") ((fa "lgOwners" (EApp (EApp (EVar "M.delete") (EVar "owner")) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgStated" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "path")) (EApp (EApp (EApp (EVar "retracting") (EVar "owner")) (EVar "path")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "files")))))) (DoLet false false (PVar "open") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "opens"))) (DoLet false false (PVar "looked") (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "holding")) (EApp (EApp (EApp (EApp (EVar "publishedAt") (EVar "open")) (EVar "after")) (EVar "False")) (EVar "path"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "u") PWild)) (EBinOp "==" (EVar "u") (EVar "uri")))) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EFieldAccess (EVar "ledger") "lgShown")))) (DoExpr (ETuple (EVar "path") (ETuple (EApp (EApp (EVar "notUnder") (EVar "uri")) (EVar "out")) (EBinOp "++" (EApp (EApp (EVar "notUnder") (EVar "uri")) (EVar "holding")) (EVar "kept")))))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "recorded") (EVar "looked")) (EVar "after")))))
+(DTypeSig false "notUnder" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
+(DFunDef false "notUnder" ((PVar "uri") (PVar "xs")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "u") PWild)) (EBinOp "/=" (EVar "u") (EVar "uri")))) (EVar "xs")))
 (DTypeSig false "ownedFiles" (TyFun (TyCon "Owner") (TyFun (TyCon "Ledger") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "ownedFiles" ((PVar "owner") (PVar "ledger")) (EApp (EVar "snd") (EApp (EApp (EApp (EVar "M.getOr") (ETuple (ELit (LInt 0)) (EListLit))) (EVar "owner")) (EFieldAccess (EVar "ledger") "lgOwners"))))
-(DTypeSig false "stating" (TyFun (TyCon "Owner") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
-(DFunDef false "stating" ((PVar "owner") (PVar "path") (PVar "ds") (PVar "latest")) (EBlock (DoLet false false (PVar "questions") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "latest"))) (DoExpr (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EApp (EApp (EApp (EVar "M.set") (EApp (EVar "questionOf") (EVar "owner"))) (ETuple (EVar "owner") (EVar "ds"))) (EVar "questions"))) (EVar "latest")))))
-(DTypeSig false "unstating" (TyFun (TyCon "Owner") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag")))))))))
-(DFunDef false "unstating" ((PVar "owner") (PVar "path") (PVar "latest")) (EBlock (DoLet false false (PVar "question") (EApp (EVar "questionOf") (EVar "owner"))) (DoLet false false (PVar "questions") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "latest"))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "question")) (EVar "questions")) (arm (PCon "Some" (PTuple (PVar "by") PWild)) () (EIf (EBinOp "==" (EVar "by") (EVar "owner")) (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EApp (EApp (EVar "M.delete") (EVar "question")) (EVar "questions"))) (EVar "latest")) (EVar "latest"))) (arm (PCon "None") () (EVar "latest"))))))
+(DTypeSig false "stating" (TyFun (TyCon "Owner") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag")))))))))))
+(DFunDef false "stating" ((PVar "owner") (PVar "turn") (PVar "path") (PVar "ds") (PVar "stated")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "stated"))) (DoExpr (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EApp (EApp (EApp (EVar "M.set") (EVar "owner")) (ETuple (EVar "turn") (EVar "ds"))) (EVar "statements"))) (EVar "stated")))))
+(DTypeSig false "retracting" (TyFun (TyCon "Owner") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag")))))))))
+(DFunDef false "retracting" ((PVar "owner") (PVar "path") (PVar "stated")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EVar "M.delete") (EVar "owner")) (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "stated")))) (DoExpr (EIf (EApp (EVar "M.isEmpty") (EVar "statements")) (EApp (EApp (EVar "M.delete") (EVar "path")) (EVar "stated")) (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EVar "statements")) (EVar "stated"))))))
 (DTypeSig false "mergePaths" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DFunDef false "mergePaths" ((PVar "files")) (EBlock (DoLet false false (PVar "byPath") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "files"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EVar "byPath")))))) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "files")))))))
 (DTypeSig true "publications" (TyFun (TyCon "Ledger") (TyFun (TyCon "Ledger") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger"))))))
-(DFunDef false "publications" ((PVar "before") (PVar "after") (PVar "opens")) (EBlock (DoLet false false (PVar "open") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "opens"))) (DoLet false false (PVar "judged") (EBinOp "|>" (EBinOp "|>" (EApp (EVar "M.entries") (EFieldAccess (EVar "after") "lgOwners")) (EApp (EVar "filter") (ELam ((PVar "entry")) (EBinOp ">" (EApp (EVar "fst") (EApp (EVar "snd") (EVar "entry"))) (EFieldAccess (EVar "before") "lgTurn"))))) (EApp (EVar "sortOn") (ELam ((PVar "entry")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "entry"))))))) (DoLet false false (PVar "restated") (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "entry")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "entry")))))) (EVar "judged")))) (DoLet false false (PVar "restatedSet") (EApp (EVar "S.fromList") (EVar "restated"))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "judged") (EApp (EVar "flatMap") (ELam ((PVar "entry")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "fst") (EVar "entry"))) (EVar "before")))))) (EApp (EVar "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "restatedSet")))))) (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))))) (DoLet false false (PVar "looked") (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EApp (EApp (EVar "publishedAt") (EVar "open")) (EVar "after")) (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "restatedSet"))) (EVar "path"))))) (EBinOp "++" (EVar "restated") (EVar "left")))) (DoLet false false (PVar "shown") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PTuple PWild (PVar "holding")))) (EIf (EApp (EVar "isEmpty") (EVar "holding")) (EApp (EApp (EVar "M.delete") (EVar "path")) (EVar "acc")) (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EVar "holding")) (EVar "acc"))))) (EFieldAccess (EVar "after") "lgShown")) (EVar "looked"))) (DoExpr (ETuple (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "b"))))) (EVar "looked")) (ERecordUpdate (EVar "after") ((fa "lgShown" (EVar "shown"))))))))
+(DFunDef false "publications" ((PVar "before") (PVar "after") (PVar "opens")) (EBlock (DoLet false false (PVar "open") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "opens"))) (DoLet false false (PVar "judged") (EBinOp "|>" (EBinOp "|>" (EApp (EVar "M.entries") (EFieldAccess (EVar "after") "lgOwners")) (EApp (EVar "filter") (ELam ((PVar "entry")) (EBinOp ">" (EApp (EVar "fst") (EApp (EVar "snd") (EVar "entry"))) (EFieldAccess (EVar "before") "lgTurn"))))) (EApp (EVar "sortOn") (ELam ((PVar "entry")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "entry"))))))) (DoLet false false (PVar "restated") (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "entry")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "entry")))))) (EVar "judged")))) (DoLet false false (PVar "restatedSet") (EApp (EVar "S.fromList") (EVar "restated"))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "judged") (EApp (EVar "flatMap") (ELam ((PVar "entry")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "fst") (EVar "entry"))) (EVar "before")))))) (EApp (EVar "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "restatedSet")))))) (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))))) (DoLet false false (PVar "looked") (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EApp (EApp (EVar "publishedAt") (EVar "open")) (EVar "after")) (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "restatedSet"))) (EVar "path"))))) (EBinOp "++" (EVar "restated") (EVar "left")))) (DoExpr (EApp (EApp (EVar "recorded") (EVar "looked")) (EVar "after")))))
+(DTypeSig false "recorded" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) (TyFun (TyCon "Ledger") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger")))))
+(DFunDef false "recorded" ((PVar "looked") (PVar "ledger")) (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PTuple PWild (PVar "holding")))) (EIf (EApp (EVar "isEmpty") (EVar "holding")) (EApp (EApp (EVar "M.delete") (EVar "path")) (EVar "acc")) (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EVar "holding")) (EVar "acc"))))) (EFieldAccess (EVar "ledger") "lgShown")) (EVar "looked"))) (DoExpr (ETuple (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "b"))))) (EVar "looked")) (ERecordUpdate (EVar "ledger") ((fa "lgShown" (EVar "shown"))))))))
 (DTypeSig false "publishedAt" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Ledger") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
 (DFunDef false "publishedAt" ((PVar "open") (PVar "ledger") (PVar "restated") (PVar "path")) (EBlock (DoLet false false (PVar "uris") (EMatch (EApp (EApp (EVar "M.get") (EVar "path")) (EVar "open")) (arm (PCon "Some" (PVar "docs")) () (EApp (EApp (EVar "map") (EVar "snd")) (EVar "docs"))) (arm (PCon "None") () (EListLit (EApp (EVar "fileUri") (EVar "path")))))) (DoLet false false (PVar "held") (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EFieldAccess (EVar "ledger") "lgShown"))) (DoLet false false (PVar "showing") (EApp (EApp (EVar "map") (ELam ((PVar "uri")) (ETuple (EVar "uri") (EApp (EApp (EApp (EApp (EVar "shownAt") (EVar "open")) (EVar "ledger")) (EVar "path")) (EVar "uri"))))) (EVar "uris"))) (DoLet false false (PVar "changed") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "uri") (PVar "ds"))) (EBinOp "||" (EVar "restated") (EBinOp "/=" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "uri")) (EVar "held"))) (EVar "ds"))))) (EVar "showing"))) (DoLet false false (PVar "gone") (EBinOp "|>" (EBinOp "|>" (EVar "held") (EApp (EVar "filter") (ELam ((PTuple (PVar "uri") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "uri")) (EVar "uris")))))) (EApp (EVar "map") (ELam ((PTuple (PVar "uri") PWild)) (ETuple (EVar "uri") (EListLit)))))) (DoExpr (ETuple (EBinOp "++" (EVar "changed") (EVar "gone")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "ds"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "ds"))))) (EVar "showing"))))))
 (DTypeSig false "shownAt" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Ledger") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
-(DFunDef false "shownAt" ((PVar "open") (PVar "ledger") (PVar "path") (PVar "uri")) (EMatch (EApp (EApp (EVar "M.get") (EVar "path")) (EVar "open")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "path")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "OwnerDoc") (EVar "uri"))) (EVar "ledger"))))) (arm (PCon "None") () (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EVar "M.values") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EFieldAccess (EVar "ledger") "lgLatest")))))))
+(DFunDef false "shownAt" ((PVar "open") (PVar "ledger") (PVar "path") (PVar "uri")) (EMatch (EApp (EApp (EVar "M.get") (EVar "path")) (EVar "open")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "path")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "OwnerDoc") (EVar "uri"))) (EVar "ledger"))))) (arm (PCon "None") () (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "M.entries")) (EApp (EVar "M.groupByKey") (ELam ((PVar "statement")) (EApp (EVar "questionOf") (EApp (EVar "fst") (EVar "statement")))))) (EVar "M.values")) (EApp (EVar "flatMap") (EVar "latestOf"))))))
+(DTypeSig false "latestOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyCon "List") (TyCon "Diag"))))
+(DFunDef false "latestOf" ((PVar "statements")) (EMatch (EApp (EApp (EVar "maximumBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "fst") (EApp (EVar "snd") (EVar "a")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "b")))))) (EVar "statements")) (arm (PCon "Some" (PTuple PWild (PTuple PWild (PVar "ds")))) () (EVar "ds")) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "fileUri" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "fileUri" ((PVar "path")) (EBinOp "++" (ELit (LString "file://")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EApp (EApp (EVar "map") (EVar "encodeString")) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))))
 (DTypeSig true "uriPath" (TyFun (TyCon "String") (TyCon "String")))
@@ -279,7 +327,7 @@ uriSpellings uri = match stripPrefix "file://" uri
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
@@ -295,27 +343,33 @@ uriSpellings uri = match stripPrefix "file://" uri
 (DFunDef false "questionOf" ((PCon "OwnerDoc" PWild)) (EVar "OfModule"))
 (DFunDef false "questionOf" ((PCon "OwnerProject" PWild)) (EVar "OfGraph"))
 (DFunDef false "questionOf" ((PCon "OwnerTarget" PWild)) (EVar "OfTarget"))
-(DData Abstract "Ledger" () ((variant "Ledger" (ConNamed (field "lgTurn" (TyCon "Int")) (field "lgOwners" (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) (field "lgLatest" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag")))))) (field "lgShown" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))) ())
+(DData Abstract "Ledger" () ((variant "Ledger" (ConNamed (field "lgTurn" (TyCon "Int")) (field "lgOwners" (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) (field "lgStated" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag")))))) (field "lgShown" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))) ())
 (DTypeSig true "emptyLedger" (TyCon "Ledger"))
-(DFunDef false "emptyLedger" () (ERecordCreate "Ledger" ((fa "lgTurn" (ELit (LInt 0))) (fa "lgOwners" (EApp (EVar "M.fromList") (EListLit))) (fa "lgLatest" (EApp (EVar "M.fromList") (EListLit))) (fa "lgShown" (EApp (EVar "M.fromList") (EListLit))))))
+(DFunDef false "emptyLedger" () (ERecordCreate "Ledger" ((fa "lgTurn" (ELit (LInt 0))) (fa "lgOwners" (EApp (EVar "M.fromList") (EListLit))) (fa "lgStated" (EApp (EVar "M.fromList") (EListLit))) (fa "lgShown" (EApp (EVar "M.fromList") (EListLit))))))
 (DTypeSig true "withOwned" (TyFun (TyCon "Owner") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyCon "Ledger") (TyCon "Ledger")))))
-(DFunDef false "withOwned" ((PVar "owner") (PVar "files") (PVar "ledger")) (EBlock (DoLet false false (PVar "turn") (EBinOp "+" (EFieldAccess (EVar "ledger") "lgTurn") (ELit (LInt 1)))) (DoLet false false (PVar "stated") (EApp (EVar "mergePaths") (EVar "files"))) (DoLet false false (PVar "statedPaths") (EApp (EVar "S.fromList") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "stated")))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")) (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EApp (EVar "fst") (EVar "b"))) (EVar "statedPaths")))))) (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EListLit)))))) (DoExpr (ERecordUpdate (EVar "ledger") ((fa "lgTurn" (EVar "turn")) (fa "lgOwners" (EApp (EApp (EApp (EVar "M.set") (EVar "owner")) (ETuple (EVar "turn") (EVar "stated"))) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgLatest" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EApp (EApp (EVar "stating") (EVar "owner")) (EVar "path")) (EVar "ds")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgLatest")) (EBinOp "++" (EVar "stated") (EVar "left")))))))))
-(DTypeSig true "withoutOwner" (TyFun (TyCon "Owner") (TyFun (TyCon "Ledger") (TyCon "Ledger"))))
-(DFunDef false "withoutOwner" ((PVar "owner") (PVar "ledger")) (ERecordUpdate (EVar "ledger") ((fa "lgOwners" (EApp (EApp (EVar "M.delete") (EVar "owner")) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgLatest" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "path") PWild)) (EApp (EApp (EApp (EVar "unstating") (EVar "owner")) (EVar "path")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgLatest")) (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")))))))
+(DFunDef false "withOwned" ((PVar "owner") (PVar "files") (PVar "ledger")) (EBlock (DoLet false false (PVar "turn") (EBinOp "+" (EFieldAccess (EVar "ledger") "lgTurn") (ELit (LInt 1)))) (DoLet false false (PVar "stated") (EApp (EVar "mergePaths") (EVar "files"))) (DoLet false false (PVar "statedPaths") (EApp (EVar "S.fromList") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "stated")))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")) (EApp (EMethodRef "map") (EVar "fst"))) (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "statedPaths"))))))) (DoLet false false (PVar "leaving") (EMatch (EApp (EVar "questionOf") (EVar "owner")) (arm (PCon "OfModule") () (EApp (EVar "retracting") (EVar "owner"))) (arm PWild () (ELam ((PVar "path") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "stating") (EVar "owner")) (EVar "turn")) (EVar "path")) (EListLit)) (EVar "acc")))))) (DoLet false false (PVar "restated") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EApp (EApp (EApp (EVar "stating") (EVar "owner")) (EVar "turn")) (EVar "path")) (EVar "ds")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "stated"))) (DoExpr (ERecordUpdate (EVar "ledger") ((fa "lgTurn" (EVar "turn")) (fa "lgOwners" (EApp (EApp (EApp (EVar "M.set") (EVar "owner")) (ETuple (EVar "turn") (EVar "stated"))) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgStated" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "path")) (EApp (EApp (EVar "leaving") (EVar "path")) (EVar "acc")))) (EVar "restated")) (EVar "left"))))))))
+(DTypeSig true "closing" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Ledger") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger"))))))
+(DFunDef false "closing" ((PVar "uri") (PVar "opens") (PVar "ledger")) (EBlock (DoLet false false (PVar "owner") (EApp (EVar "OwnerDoc") (EVar "uri"))) (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")))) (DoLet false false (PVar "after") (ERecordUpdate (EVar "ledger") ((fa "lgOwners" (EApp (EApp (EVar "M.delete") (EVar "owner")) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgStated" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "path")) (EApp (EApp (EApp (EVar "retracting") (EVar "owner")) (EVar "path")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "files")))))) (DoLet false false (PVar "open") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "opens"))) (DoLet false false (PVar "looked") (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "holding")) (EApp (EApp (EApp (EApp (EVar "publishedAt") (EVar "open")) (EVar "after")) (EVar "False")) (EVar "path"))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "u") PWild)) (EBinOp "==" (EVar "u") (EVar "uri")))) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EFieldAccess (EVar "ledger") "lgShown")))) (DoExpr (ETuple (EVar "path") (ETuple (EApp (EApp (EVar "notUnder") (EVar "uri")) (EVar "out")) (EBinOp "++" (EApp (EApp (EVar "notUnder") (EVar "uri")) (EVar "holding")) (EVar "kept")))))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "recorded") (EVar "looked")) (EVar "after")))))
+(DTypeSig false "notUnder" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
+(DFunDef false "notUnder" ((PVar "uri") (PVar "xs")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "u") PWild)) (EBinOp "/=" (EVar "u") (EVar "uri")))) (EVar "xs")))
 (DTypeSig false "ownedFiles" (TyFun (TyCon "Owner") (TyFun (TyCon "Ledger") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "ownedFiles" ((PVar "owner") (PVar "ledger")) (EApp (EVar "snd") (EApp (EApp (EApp (EVar "M.getOr") (ETuple (ELit (LInt 0)) (EListLit))) (EVar "owner")) (EFieldAccess (EVar "ledger") "lgOwners"))))
-(DTypeSig false "stating" (TyFun (TyCon "Owner") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
-(DFunDef false "stating" ((PVar "owner") (PVar "path") (PVar "ds") (PVar "latest")) (EBlock (DoLet false false (PVar "questions") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "latest"))) (DoExpr (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EApp (EApp (EApp (EVar "M.set") (EApp (EVar "questionOf") (EVar "owner"))) (ETuple (EVar "owner") (EVar "ds"))) (EVar "questions"))) (EVar "latest")))))
-(DTypeSig false "unstating" (TyFun (TyCon "Owner") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Question")) (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyCon "Diag")))))))))
-(DFunDef false "unstating" ((PVar "owner") (PVar "path") (PVar "latest")) (EBlock (DoLet false false (PVar "question") (EApp (EVar "questionOf") (EVar "owner"))) (DoLet false false (PVar "questions") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "latest"))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "question")) (EVar "questions")) (arm (PCon "Some" (PTuple (PVar "by") PWild)) () (EIf (EBinOp "==" (EVar "by") (EVar "owner")) (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EApp (EApp (EVar "M.delete") (EVar "question")) (EVar "questions"))) (EVar "latest")) (EVar "latest"))) (arm (PCon "None") () (EVar "latest"))))))
+(DTypeSig false "stating" (TyFun (TyCon "Owner") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag")))))))))))
+(DFunDef false "stating" ((PVar "owner") (PVar "turn") (PVar "path") (PVar "ds") (PVar "stated")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "stated"))) (DoExpr (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EApp (EApp (EApp (EVar "M.set") (EVar "owner")) (ETuple (EVar "turn") (EVar "ds"))) (EVar "statements"))) (EVar "stated")))))
+(DTypeSig false "retracting" (TyFun (TyCon "Owner") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag")))))))))
+(DFunDef false "retracting" ((PVar "owner") (PVar "path") (PVar "stated")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EVar "M.delete") (EVar "owner")) (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "stated")))) (DoExpr (EIf (EApp (EVar "M.isEmpty") (EVar "statements")) (EApp (EApp (EVar "M.delete") (EVar "path")) (EVar "stated")) (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EVar "statements")) (EVar "stated"))))))
 (DTypeSig false "mergePaths" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DFunDef false "mergePaths" ((PVar "files")) (EBlock (DoLet false false (PVar "byPath") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "files"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EVar "byPath")))))) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "files")))))))
 (DTypeSig true "publications" (TyFun (TyCon "Ledger") (TyFun (TyCon "Ledger") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger"))))))
-(DFunDef false "publications" ((PVar "before") (PVar "after") (PVar "opens")) (EBlock (DoLet false false (PVar "open") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "opens"))) (DoLet false false (PVar "judged") (EBinOp "|>" (EBinOp "|>" (EApp (EVar "M.entries") (EFieldAccess (EVar "after") "lgOwners")) (EApp (EMethodRef "filter") (ELam ((PVar "entry")) (EBinOp ">" (EApp (EVar "fst") (EApp (EVar "snd") (EVar "entry"))) (EFieldAccess (EVar "before") "lgTurn"))))) (EApp (EVar "sortOn") (ELam ((PVar "entry")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "entry"))))))) (DoLet false false (PVar "restated") (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "entry")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "entry")))))) (EVar "judged")))) (DoLet false false (PVar "restatedSet") (EApp (EVar "S.fromList") (EVar "restated"))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "judged") (EApp (EDictApp "flatMap") (ELam ((PVar "entry")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "fst") (EVar "entry"))) (EVar "before")))))) (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "restatedSet")))))) (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))))) (DoLet false false (PVar "looked") (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EApp (EApp (EVar "publishedAt") (EVar "open")) (EVar "after")) (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "restatedSet"))) (EVar "path"))))) (EBinOp "++" (EVar "restated") (EVar "left")))) (DoLet false false (PVar "shown") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PTuple PWild (PVar "holding")))) (EIf (EApp (EMethodRef "isEmpty") (EVar "holding")) (EApp (EApp (EVar "M.delete") (EVar "path")) (EVar "acc")) (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EVar "holding")) (EVar "acc"))))) (EFieldAccess (EVar "after") "lgShown")) (EVar "looked"))) (DoExpr (ETuple (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "b"))))) (EVar "looked")) (ERecordUpdate (EVar "after") ((fa "lgShown" (EVar "shown"))))))))
+(DFunDef false "publications" ((PVar "before") (PVar "after") (PVar "opens")) (EBlock (DoLet false false (PVar "open") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "opens"))) (DoLet false false (PVar "judged") (EBinOp "|>" (EBinOp "|>" (EApp (EVar "M.entries") (EFieldAccess (EVar "after") "lgOwners")) (EApp (EMethodRef "filter") (ELam ((PVar "entry")) (EBinOp ">" (EApp (EVar "fst") (EApp (EVar "snd") (EVar "entry"))) (EFieldAccess (EVar "before") "lgTurn"))))) (EApp (EVar "sortOn") (ELam ((PVar "entry")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "entry"))))))) (DoLet false false (PVar "restated") (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "entry")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "entry")))))) (EVar "judged")))) (DoLet false false (PVar "restatedSet") (EApp (EVar "S.fromList") (EVar "restated"))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "judged") (EApp (EDictApp "flatMap") (ELam ((PVar "entry")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "fst") (EVar "entry"))) (EVar "before")))))) (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "restatedSet")))))) (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))))) (DoLet false false (PVar "looked") (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EApp (EApp (EVar "publishedAt") (EVar "open")) (EVar "after")) (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "restatedSet"))) (EVar "path"))))) (EBinOp "++" (EVar "restated") (EVar "left")))) (DoExpr (EApp (EApp (EVar "recorded") (EVar "looked")) (EVar "after")))))
+(DTypeSig false "recorded" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) (TyFun (TyCon "Ledger") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger")))))
+(DFunDef false "recorded" ((PVar "looked") (PVar "ledger")) (EBlock (DoLet false false (PVar "shown") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PTuple PWild (PVar "holding")))) (EIf (EApp (EMethodRef "isEmpty") (EVar "holding")) (EApp (EApp (EVar "M.delete") (EVar "path")) (EVar "acc")) (EApp (EApp (EApp (EVar "M.set") (EVar "path")) (EVar "holding")) (EVar "acc"))))) (EFieldAccess (EVar "ledger") "lgShown")) (EVar "looked"))) (DoExpr (ETuple (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "b"))))) (EVar "looked")) (ERecordUpdate (EVar "ledger") ((fa "lgShown" (EVar "shown"))))))))
 (DTypeSig false "publishedAt" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Ledger") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
 (DFunDef false "publishedAt" ((PVar "open") (PVar "ledger") (PVar "restated") (PVar "path")) (EBlock (DoLet false false (PVar "uris") (EMatch (EApp (EApp (EVar "M.get") (EVar "path")) (EVar "open")) (arm (PCon "Some" (PVar "docs")) () (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "docs"))) (arm (PCon "None") () (EListLit (EApp (EVar "fileUri") (EVar "path")))))) (DoLet false false (PVar "held") (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EFieldAccess (EVar "ledger") "lgShown"))) (DoLet false false (PVar "showing") (EApp (EApp (EMethodRef "map") (ELam ((PVar "uri")) (ETuple (EVar "uri") (EApp (EApp (EApp (EApp (EVar "shownAt") (EVar "open")) (EVar "ledger")) (EVar "path")) (EVar "uri"))))) (EVar "uris"))) (DoLet false false (PVar "changed") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "uri") (PVar "ds"))) (EBinOp "||" (EVar "restated") (EBinOp "/=" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "uri")) (EVar "held"))) (EVar "ds"))))) (EVar "showing"))) (DoLet false false (PVar "gone") (EBinOp "|>" (EBinOp "|>" (EVar "held") (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "uri") PWild)) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "uri")) (EVar "uris")))))) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "uri") PWild)) (ETuple (EVar "uri") (EListLit)))))) (DoExpr (ETuple (EBinOp "++" (EVar "changed") (EVar "gone")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "ds"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "ds"))))) (EVar "showing"))))))
 (DTypeSig false "shownAt" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Ledger") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
-(DFunDef false "shownAt" ((PVar "open") (PVar "ledger") (PVar "path") (PVar "uri")) (EMatch (EApp (EApp (EVar "M.get") (EVar "path")) (EVar "open")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "path")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "OwnerDoc") (EVar "uri"))) (EVar "ledger"))))) (arm (PCon "None") () (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EVar "M.values") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EFieldAccess (EVar "ledger") "lgLatest")))))))
+(DFunDef false "shownAt" ((PVar "open") (PVar "ledger") (PVar "path") (PVar "uri")) (EMatch (EApp (EApp (EVar "M.get") (EVar "path")) (EVar "open")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "path")) (EApp (EApp (EVar "ownedFiles") (EApp (EVar "OwnerDoc") (EVar "uri"))) (EVar "ledger"))))) (arm (PCon "None") () (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "M.entries")) (EApp (EVar "M.groupByKey") (ELam ((PVar "statement")) (EApp (EVar "questionOf") (EApp (EVar "fst") (EVar "statement")))))) (EVar "M.values")) (EApp (EDictApp "flatMap") (EVar "latestOf"))))))
+(DTypeSig false "latestOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyCon "List") (TyCon "Diag"))))
+(DFunDef false "latestOf" ((PVar "statements")) (EMatch (EApp (EApp (EVar "maximumBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "fst") (EApp (EVar "snd") (EVar "a")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "b")))))) (EVar "statements")) (arm (PCon "Some" (PTuple PWild (PTuple PWild (PVar "ds")))) () (EVar "ds")) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "fileUri" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "fileUri" ((PVar "path")) (EBinOp "++" (ELit (LString "file://")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EApp (EApp (EMethodRef "map") (EVar "encodeString")) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))))
 (DTypeSig true "uriPath" (TyFun (TyCon "String") (TyCon "String")))
