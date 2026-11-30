@@ -122,6 +122,7 @@ deeper than this measured ~75% rework.
    `oversize.golden` and a header reason (law A8). Record
    `make arch-census` at cut; wrap-up diffs against it
    (`compiler/ARCHITECTURE-PLAYBOOK.md` §10).
+   A contract that adds or changes a stdlib module's exports writes its approved rows into `SURFACE.md`, and its exit check is `python3 -I scripts/sprint-surface-check.py <base> <head> <SURFACE.md>`, which must print `verdict: EXACT`.
    **If the sprint belongs to a family in `.claude/dossier/sprint-families.md`**,
    read the section whose heading names your kind of work, or add one at
    retro, before writing the contract.
@@ -194,9 +195,8 @@ Fixes are 10× cheaper here than as mid-run refusals.
 A contract table cell that says "unchanged" or "unaffected", and a rule's own
 worked example, are each run under the new rule before the cut. A rule that
 adds or deletes a refusal also runs the gates that write manifests or fixtures
-at run time, by name (`packages-one-manifest-reader`: T3 contradicted its
-"unchanged here" cells and `internal_extern` case 18, and a later rule
-contradicted its own example).
+at run time, by name (`packages-one-manifest-reader`; story in
+`.claude/dossier/sprint.md`).
 
 The contract is provisional: contact revises it (the orchestrator edits it and
 logs one line in NOTES.md). A contract that survives unchanged is suspicious.

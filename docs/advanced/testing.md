@@ -352,7 +352,10 @@ running doctests in ledger.mdk
 ledger.mdk: 1/1 passed
 ```
 
-A filter that matches nothing is an error, not a pass.
+A filter that matches nothing is an error, not a pass. On a directory, a file
+that matches nothing prints its own note and is not a failure; the run fails
+when a file failed or could not be run (its runner died, or it did not parse),
+or when the filter matched no file at all.
 
 ## Which engine runs the tests
 

@@ -953,7 +953,9 @@ while IFS= read -r f; do
       # native-engine half of this arm (`medaka test --native` / `--engines`);
       # without this line a change to test_cmd.mdk derives a gate set that omits
       # the one gate that would catch it regressing native doctest execution.
-      add 'diff_compiler_test_native' ;;
+      add 'diff_compiler_test_native'
+      # diff_native_cli grades test/native_cli_goldens/test/*.golden, which `medaka test`'s report text writes.
+      add 'diff_native_cli' ;;
     # #2191 (S-4-gate-verify): gate_cmd.mdk implements `medaka gate verify`/
     # `explain` — a change here moves the registry drift gate's OWN behavior.
     # It is ALSO an ordinary compiler/tools/*.mdk file, so it must keep the

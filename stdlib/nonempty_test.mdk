@@ -1,0 +1,79 @@
+-- Tests for `last`, `tail` and `reduce` in `stdlib/nonempty.mdk`.
+
+import nonempty as N
+import nonempty.{NonEmpty(..)}
+import list as L
+import test.{Expectation, expectAll, expectEqual}
+
+-- # Agreement with the list functions
+
+prop "last agrees with list.last" (x : Int) (xs : List Int) =
+  let ne = NonEmpty x xs
+  Some (N.last ne) == L.last (toList ne)
+
+prop "tail agrees with list.tail" (x : Int) (xs : List Int) =
+  let ne = NonEmpty x xs
+  Some (N.tail ne) == L.tail (toList ne)
+
+prop "reduce agrees with list.reduce" (x : Int) (xs : List Int) =
+  let ne = NonEmpty x xs
+  Some (N.reduce (-) ne) == L.reduce (-) (toList ne)
+
+-- # Fold direction
+
+-- `reduce` folds from the left, so an operator that is not commutative or
+-- not associative still sees the earlier element on the left.
+
+test "reduce folds from the left with a non-commutative operator" =
+  expectEqual
+    (7, "abc")
+    (
+      N.reduce (-) (NonEmpty 10 [1, 2]),
+      N.reduce (++) (NonEmpty "a" ["b", "c"]),
+    )
+
+-- The callback sees the accumulator and the next element, in list order.
+-- The result is bound before the Ref is read, so the walk has run by then.
+
+test "reduce calls the callback once per element, left to right" =
+  let seen : Ref (List (Int, Int)) = Ref []
+  let step acc y =
+    seen := (acc, y) :: !seen
+    acc * 10 + y
+  let result = N.reduce step (NonEmpty 1 [2, 3, 4])
+  expectEqual (1234, [(1, 2), (12, 3), (123, 4)]) (result, L.reverse !seen)
+
+-- # Chunk boundaries
+
+-- The walk is chunked by 1,024 elements. These tails are 1,023, 1,024, 1,025
+-- and 2,048 elements long, which straddle the chunk edge.
+-- reduce (-) over 1, 2 .. n is 1 - (2 + .. + n) = 2 - n(n+1)/2.
+
+closedDiff : Int -> Int
+closedDiff n = 2 - n * (n + 1) / 2
+
+boundaryCheck : Int -> Expectation
+boundaryCheck n =
+  let ne = NonEmpty 1 [2..=n]
+  expectEqual (n, closedDiff n) (N.last ne, N.reduce (-) ne)
+
+test "last and reduce match the closed forms at the chunk boundaries" =
+  expectAll (map boundaryCheck [1024, 1025, 1026, 2049])
+
+-- # Size
+
+big : Int
+big = 100000
+
+test "last and reduce over 100000 elements" =
+  let ne = NonEmpty 1 [2..=big]
+  expectEqual
+    (big, big * (big + 1) / 2, 2 - big * (big + 1) / 2)
+    (N.last ne, N.reduce (+) ne, N.reduce (-) ne)
+
+-- `tail` is checked without a core walk over the 99,999-element tail: its
+-- head and its last element are what show it kept the whole list.
+
+test "tail over 100000 elements keeps its head and its last element" =
+  let rest = N.tail (NonEmpty 1 [2..=big])
+  expectEqual (Some 2, big) (L.head rest, N.last (NonEmpty 0 rest))

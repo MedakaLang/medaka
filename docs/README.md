@@ -104,6 +104,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`ATPROTO-PDS-DESIGN.md`](design/ATPROTO-PDS-DESIGN.md) | A self-hosted atproto PDS in Medaka | ACTIVE |
 | [`ATPROTO-PDS-SIGNING-CONTRACT.md`](design/ATPROTO-PDS-SIGNING-CONTRACT.md) | atproto PDS native signing and public-key contract | accepted implementation contract for #1700, prerequisite #1877 |
 | [`ATPROTO-PDS-VIDEO-DESIGN.md`](design/ATPROTO-PDS-VIDEO-DESIGN.md) | atproto PDS: accepting video uploads | implemented for slices 1, 2 and 4 of sprint `pds-video-upload` |
+| [`BYTE-STREAMS-DESIGN.md`](design/BYTE-STREAMS-DESIGN.md) | Byte streams: one reader and one writer | — |
 | [`BYTES-DESIGN.md`](design/BYTES-DESIGN.md) | Bytes — a packed byte string for Medaka | B1, B2 and B3 have all shipped |
 | [`CAPABILITY-EFFECTS.md`](design/CAPABILITY-EFFECTS.md) | Capability-safe effects — Medaka's headline direction | PARTIAL |
 | [`CAPABILITY-PLATFORM.md`](design/CAPABILITY-PLATFORM.md) | The capability platform — runtime/product architecture | OPEN |
@@ -132,6 +133,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`RUNTIME-TRAP-UNIFY-DESIGN.md`](design/RUNTIME-TRAP-UNIFY-DESIGN.md) | Runtime-trap-format unification — design | OPEN, but the `Array.set`/`Vector.set` OOB row is discharged: `setInPlace` |
 | [`SOURCE-POSITION-DESIGN.md`](design/SOURCE-POSITION-DESIGN.md) | SOURCE-POSITION-DESIGN.md — principled, unified line:column (source-span) tracking; #331 as increment 1 | DESIGN |
 | [`SQLITE3-BINDING.md`](design/SQLITE3-BINDING.md) | sqlite3: libsqlite3 through Medaka's FFI | as built by sprint `sqlite-ffi-core` |
+| [`STDLIB-ROADMAP.md`](design/STDLIB-ROADMAP.md) | Standard library roadmap: what is left to build | — |
 | [`STYLE-RUBRIC.md`](design/STYLE-RUBRIC.md) | Style rubric | — |
 | [`STYLE-RULINGS.md`](design/STYLE-RULINGS.md) | Style rulings | — |
 | [`TARGETS-DESIGN.md`](design/TARGETS-DESIGN.md) | Targets and host profiles | ratified 2026-10-01; the host-binding half |

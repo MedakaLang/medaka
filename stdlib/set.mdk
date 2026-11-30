@@ -423,6 +423,31 @@ splitMember x (Bin _ y l r) = match compare x y
     (link y l below, found, above)
   Eq => (l, True, r)
 
+-- # Filtering
+
+-- `Filterable` requires `Mappable`, and a set cannot be mapped without `Ord`
+-- on the result, so `Set` has no `Filterable` instance.
+
+{- | The elements that satisfy the predicate. The predicate is called once per
+   element, in ascending order.
+
+   `Set` has no `Filterable` instance, so the prelude `filter` does not take a
+   set.
+
+   This `filter` shadows the prelude's `filter` under `import set.*` and
+   `import set.{filter}`.
+
+   > toList (filter (n => n % 2 == 0) (fromList [1, 2, 3, 4]))
+   [2, 4] -}
+export
+filter : (a -> <e> Bool) -> Set a -> <e> Set a
+filter _p Tip = Tip
+filter p (Bin _ x l r) =
+  let l2 = filter p l
+  let keep = p x
+  let r2 = filter p r
+  if keep then link x l2 r2 else link2 l2 r2
+
 -- # Set algebra
 
 -- These operations are divide-and-conquer over the tree structure, costing
