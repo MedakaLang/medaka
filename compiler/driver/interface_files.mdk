@@ -21,8 +21,9 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, readModuleFileKey, keyDifference,
-  decodeModuleSectionGated
+  decodeModuleSectionGated, decodeModuleFileGatedWith
 }
+import types.module_tree_sexp.{treeFileCodec}
 import types.tc_state.{probeGraphCtx, raiseHighWaterTo}
 import types.tc_decls_types.{populateEffectDomainsGraph}
 import types.target_profile.{selectedProfile}
@@ -642,7 +643,25 @@ verdictAmong keys root path = match moduleIdUnder root path
   None => FileStale "source"
   Some mid => match lookupAssoc mid keys
     None => FileStale "source"
-    Some key => moduleFileVerdict key path
+    Some key => match moduleFileVerdict key path
+      FileLoaded => match readFile (path ++ "e")
+        Err _ => FileStale "marked trees (.mdke) missing"
+        Ok text =>
+          let receiver = ModuleKey {
+            mkModule = mid,
+            mkSource = "",
+            mkImports = [],
+            mkGraph = "",
+          }
+          match (decodeModuleFileGatedWith
+            treeFileCodec
+            (keyDifference key)
+            receiver
+            text)
+            Err fault =>
+              FileStale "marked trees (.mdke) \{faultComponent fault}"
+            Ok _ => FileLoaded
+      other => other
 
 -- ---- serving a program's stdlib modules ----
 -- A `check`, and a `run --engine vm` that links the package, seed the process
@@ -658,6 +677,7 @@ verdictAmong keys root path = match moduleIdUnder root path
 -- over the builtin effect domains, as the drive's configuration computes it
 -- (`tcConfigOf`).  A label a program declares registers under its module's name,
 -- so no declaration moves it; a join that differed anyway would only miss.
+export
 driveJoin : Unit -> List Atom
 driveJoin _ =
   let gctx = probeGraphCtx ()

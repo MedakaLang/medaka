@@ -1,0 +1,222 @@
+-- The tree arm's additional rows. Declarations and both evidence tables use
+-- the AST cursor reader so decoding a library never materialises a second AST
+-- made of S-expressions.
+import frontend.ast.{Decl, EvTable}
+import frontend.ast_codec.{declsSExp, evEntriesSExp, readDecls, readEvEntries}
+import support.sexp_value.{
+  SExp(..), SexpError(..), atomInt, cursorAtEnd, cursorOf, cursorOffset,
+  cursorSkipText, expectAtom, parseSExp, renderSExp
+}
+import types.evidence.{ScopeId(..)}
+import types.interface_sexp.{
+  Reader, at, authorityOfSExp, authoritySExp, effRowOfSExp, effRowSExp, intNode,
+  listOfSExp, listSExp, misfit, monoOfSExp, monoSExp, nested, optionOfSExp,
+  optionSExp, pairOfSExp, pairSExp, predicateSlotOfSExp, predicateSlotSExp,
+  pubSchemeOfSExp, pubSchemeSExp, tagged
+}
+import types.module_interface.{ModuleKey, ModuleInterface(..), ModuleTrees(..)}
+import types.interface_frame as F
+import types.interface_frame.{InterfaceFault(..)}
+import types.module_interface_sexp.{
+  decGrant, grantNode, factsFileCodec, ModuleSection(..), ModuleFileCodec(..)
+}
+import types.tc_types.{GrantBinder(..), GrantOcc(..), LocalAbs(..)}
+
+grantBinderNode : GrantBinder -> SExp
+grantBinderNode (TopGrantBinder mid n) = tagged "top" [SAtom mid, SAtom n]
+grantBinderNode (LocalGrantBinder n) = tagged "local" [SAtom n]
+grantBinderNode (BodyGrantBinder n ids) =
+  tagged "body" [SAtom n, listSExp intNode ids]
+
+localNode : LocalAbs -> SExp
+localNode la =
+  let (ScopeId scope) = la.laScope
+  tagged "local-abs" [
+    intNode scope,
+    listSExp predicateSlotSExp la.laSlots,
+    listSExp SAtom la.laParams,
+  ]
+
+grantOccNode : GrantOcc -> SExp
+grantOccNode (GrantOcc callee cells recIds trailing chain) = tagged "occ" [
+  SAtom callee,
+  listSExp authoritySExp cells,
+  listSExp intNode recIds,
+  optionSExp intNode trailing,
+  listSExp grantBinderNode chain,
+]
+
+metadata : ModuleTrees -> SExp
+metadata t = tagged "trees" [
+  listSExp (pairSExp SAtom (listSExp intNode)) t.mtTopIds,
+  listSExp (pairSExp SAtom (optionSExp localNode)) t.mtLocalAbs,
+  listSExp (pairSExp SAtom (listSExp intNode)) t.mtLocalIds,
+  listSExp (pairSExp SAtom (optionSExp grantNode)) t.mtMethodGrants,
+  listSExp intNode t.mtSourceless,
+  listSExp
+    (pairSExp SAtom (listSExp (pairSExp effRowSExp (listSExp grantBinderNode))))
+    t.mtBounds,
+  listSExp
+    (pairSExp SAtom (listSExp (pairSExp monoSExp (listSExp grantBinderNode))))
+    t.mtValueBounds,
+  listSExp SAtom t.mtPromoted,
+  optionSExp pubSchemeSExp t.mtMain,
+  optionSExp (pairSExp SAtom (listSExp SAtom)) t.mtInitOrder,
+  listSExp (pairSExp intNode grantOccNode) t.mtGrantOccs,
+  listSExp intNode t.mtGrantOnly,
+]
+
+-- The module's published evidence and the cells read by its final elaboration
+-- are disjoint parts of the published table on replay.
+export
+encodeTreePayload : ModuleTrees -> EvTable -> String
+encodeTreePayload t published = stringJoin "\n" [
+  renderSExp (declsSExp t.mtMarked),
+  renderSExp (evEntriesSExp published),
+  renderSExp (evEntriesSExp t.mtEvidence),
+  renderSExp (metadata t),
+]
+
+decGrantBinder : Reader GrantBinder
+decGrantBinder path (SList [SAtom "top", m, n]) = do
+  mid <- expectAtom (at path "top" 1) m
+  name <- expectAtom (at path "top" 2) n
+  Ok (TopGrantBinder mid name)
+decGrantBinder path (SList [SAtom "local", n]) =
+  map LocalGrantBinder (expectAtom (at path "local" 1) n)
+decGrantBinder path (SList [SAtom "body", n, ids]) = do
+  name <- expectAtom (at path "body" 1) n
+  ns <- listOfSExp atomInt (at path "body" 2) ids
+  Ok (BodyGrantBinder name ns)
+decGrantBinder path node =
+  misfit path [("top", 2), ("local", 1), ("body", 2)] node
+
+decLocal : Reader LocalAbs
+decLocal path (SList [SAtom "local-abs", scope, slots, params]) = do
+  sid <- atomInt (at path "local-abs" 1) scope
+  ss <- listOfSExp (nested predicateSlotOfSExp) (at path "local-abs" 2) slots
+  ps <- listOfSExp expectAtom (at path "local-abs" 3) params
+  Ok LocalAbs { laScope = ScopeId sid, laSlots = ss, laParams = ps }
+decLocal path node = misfit path [("local-abs", 3)] node
+
+decOcc : Reader GrantOcc
+decOcc path (SList [SAtom "occ", name, cells, ids, trailing, chain]) = do
+  callee <- expectAtom (at path "occ" 1) name
+  cs <- listOfSExp (nested authorityOfSExp) (at path "occ" 2) cells
+  rs <- listOfSExp atomInt (at path "occ" 3) ids
+  arity <- optionOfSExp atomInt (at path "occ" 4) trailing
+  enclosing <- listOfSExp decGrantBinder (at path "occ" 5) chain
+  Ok GrantOcc {
+    goCallee = callee,
+    goCells = cs,
+    goRecIds = rs,
+    goTrailing = arity,
+    goChain = enclosing,
+  }
+decOcc path node = misfit path [("occ", 5)] node
+
+decMetadata : List Decl -> EvTable -> Reader ModuleTrees
+decMetadata marked evidence path (SList [SAtom "trees", tops, locals, ids, grants, sources, bounds, values, promoted, mainS, init, occs, only]) =
+  do
+    let p = at path "trees"
+    topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 1) tops
+    localAbs <- listOfSExp
+      (pairOfSExp expectAtom (optionOfSExp decLocal))
+      (p 2)
+      locals
+    localIds <- listOfSExp
+      (pairOfSExp expectAtom (listOfSExp atomInt))
+      (p 3)
+      ids
+    methods <- listOfSExp
+      (pairOfSExp expectAtom (optionOfSExp decGrant))
+      (p 4)
+      grants
+    sourceless <- listOfSExp atomInt (p 5) sources
+    rowBounds <- listOfSExp
+      (pairOfSExp
+        expectAtom
+        (listOfSExp
+          (pairOfSExp (nested effRowOfSExp) (listOfSExp decGrantBinder))))
+      (p 6)
+      bounds
+    valueBounds <- listOfSExp
+      (pairOfSExp
+        expectAtom
+        (listOfSExp
+          (pairOfSExp (nested monoOfSExp) (listOfSExp decGrantBinder))))
+      (p 7)
+      values
+    names <- listOfSExp expectAtom (p 8) promoted
+    scheme <- optionOfSExp (nested pubSchemeOfSExp) (p 9) mainS
+    order <- optionOfSExp
+      (pairOfSExp expectAtom (listOfSExp expectAtom))
+      (p 10)
+      init
+    occurrences <- listOfSExp (pairOfSExp atomInt decOcc) (p 11) occs
+    grantOnly <- listOfSExp atomInt (p 12) only
+    Ok ModuleTrees {
+      mtMarked = marked,
+      mtEvidence = evidence,
+      mtGrantOccs = occurrences,
+      mtGrantOnly = grantOnly,
+      mtTopIds = topIds,
+      mtLocalAbs = localAbs,
+      mtLocalIds = localIds,
+      mtMethodGrants = methods,
+      mtSourceless = sourceless,
+      mtBounds = rowBounds,
+      mtValueBounds = valueBounds,
+      mtPromoted = names,
+      mtMain = scheme,
+      mtInitOrder = order,
+    }
+decMetadata _ _ path node = misfit path [("trees", 12)] node
+
+export
+decodeTreePayload : String -> Result SexpError (ModuleTrees, EvTable)
+decodeTreePayload text = do
+  let cur = cursorOf text
+  marked <- readDecls cur
+  published <- readEvEntries cur
+  evidence <- readEvEntries cur
+  node <- parseSExp (cursorSkipText cur)
+  trees <- decMetadata marked evidence "file" node
+  if cursorAtEnd cur then
+    Ok (trees, published)
+  else
+    Err SexpError {
+      seOffset = cursorOffset cur,
+      sePath = "file/trees",
+      seWhat = "trailing text after tree metadata",
+    }
+
+-- The first line carries the module's diagnostics and export bindings from
+-- the same recording as its trees. All three ordinal-keyed tables thus come
+-- from one writer even if a different process rewrites the facts-only file.
+export
+treeFileCodec : ModuleFileCodec
+treeFileCodec = ModuleFileCodec {
+  mfTag = "medaka-module-trees",
+  mfEncode = treeSectionLine,
+  mfDecode = readTreeSection,
+}
+
+treeSectionLine : ModuleSection -> String
+treeSectionLine s = match s.msInterface.miTrees
+  Some trees =>
+    "\{factsFileCodec.mfEncode s}\{encodeTreePayload trees s.msInterface.miEvTable}\n"
+  None => panic "tree section without recorded trees"
+
+readTreeSection : ModuleKey ->
+  String ->
+  String ->
+  Result InterfaceFault ModuleSection
+readTreeSection key path text = match F.splitAfterLine text
+  None => F.refuse path "missing tree payload"
+  Some (facts, payload) => do
+    section <- factsFileCodec.mfDecode key path facts
+    (trees, evidence) <- mapErr Malformed (decodeTreePayload payload)
+    let mi =
+      { section.msInterface | miTrees = Some trees, miEvTable = evidence }
+    Ok ({ section | msInterface = mi })

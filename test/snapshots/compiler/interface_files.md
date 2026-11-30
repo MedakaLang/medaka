@@ -1,5 +1,5 @@
 # META
-source_lines=831
+source_lines=851
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -25,8 +25,9 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, readModuleFileKey, keyDifference,
-  decodeModuleSectionGated
+  decodeModuleSectionGated, decodeModuleFileGatedWith
 }
+import types.module_tree_sexp.{treeFileCodec}
 import types.tc_state.{probeGraphCtx, raiseHighWaterTo}
 import types.tc_decls_types.{populateEffectDomainsGraph}
 import types.target_profile.{selectedProfile}
@@ -646,7 +647,25 @@ verdictAmong keys root path = match moduleIdUnder root path
   None => FileStale "source"
   Some mid => match lookupAssoc mid keys
     None => FileStale "source"
-    Some key => moduleFileVerdict key path
+    Some key => match moduleFileVerdict key path
+      FileLoaded => match readFile (path ++ "e")
+        Err _ => FileStale "marked trees (.mdke) missing"
+        Ok text =>
+          let receiver = ModuleKey {
+            mkModule = mid,
+            mkSource = "",
+            mkImports = [],
+            mkGraph = "",
+          }
+          match (decodeModuleFileGatedWith
+            treeFileCodec
+            (keyDifference key)
+            receiver
+            text)
+            Err fault =>
+              FileStale "marked trees (.mdke) \{faultComponent fault}"
+            Ok _ => FileLoaded
+      other => other
 
 -- ---- serving a program's stdlib modules ----
 -- A `check`, and a `run --engine vm` that links the package, seed the process
@@ -662,6 +681,7 @@ verdictAmong keys root path = match moduleIdUnder root path
 -- over the builtin effect domains, as the drive's configuration computes it
 -- (`tcConfigOf`).  A label a program declares registers under its module's name,
 -- so no declaration moves it; a join that differed anyway would only miss.
+export
 driveJoin : Unit -> List Atom
 driveJoin _ =
   let gctx = probeGraphCtx ()
@@ -845,7 +865,8 @@ staleModule _ = None
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleKey" true) (mem "fileKeysOf" false) (mem "moduleInterfaceIdentity" false) (mem "moduleSourceKey" false) (mem "seedModuleInterfaces" false))))
-(DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "readModuleFileKey" false) (mem "keyDifference" false) (mem "decodeModuleSectionGated" false))))
+(DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "readModuleFileKey" false) (mem "keyDifference" false) (mem "decodeModuleSectionGated" false) (mem "decodeModuleFileGatedWith" false))))
+(DUse false (UseGroup ("types" "module_tree_sexp") ((mem "treeFileCodec" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "probeGraphCtx" false) (mem "raiseHighWaterTo" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -970,8 +991,8 @@ staleModule _ = None
 (DTypeSig false "aloneVerdict" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
 (DFunDef false "aloneVerdict" ((PVar "inputs") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EApp (EVar "loadedVerdicts") (EVar "inputs")) (EVar "root")) (EListLit (EVar "path"))) (arm (PCon "Some" (PList (PTuple PWild (PVar "verdict")))) () (EVar "verdict")) (arm PWild () (EApp (EVar "FileStale") (ELit (LString "source"))))))
 (DTypeSig false "verdictAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
-(DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "moduleFileVerdict") (EVar "key")) (EVar "path")))))))
-(DTypeSig false "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))
+(DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EMatch (EApp (EApp (EVar "moduleFileVerdict") (EVar "key")) (EVar "path")) (arm (PCon "FileLoaded") () (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "e")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "marked trees (.mdke) missing")))) (arm (PCon "Ok" (PVar "text")) () (EBlock (DoLet false false (PVar "receiver") (ERecordCreate "ModuleKey" ((fa "mkModule" (EVar "mid")) (fa "mkSource" (ELit (LString ""))) (fa "mkImports" (EListLit)) (fa "mkGraph" (ELit (LString "")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "decodeModuleFileGatedWith") (EVar "treeFileCodec")) (EApp (EVar "keyDifference") (EVar "key"))) (EVar "receiver")) (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "marked trees (.mdke) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EVar "FileLoaded")))))))) (arm (PVar "other") () (EVar "other"))))))))
+(DTypeSig true "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))
 (DFunDef false "driveJoin" (PWild) (EBlock (DoLet false false (PVar "gctx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EListLit)) (EListLit))) (DoExpr (EFieldAccess (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) "tcIoJoin"))))
 (DTypeSig true "seedStdlibFiles" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "seedStdlibFiles" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EVar "moduleStaleLine") (EApp (EApp (EApp (EVar "seedModuleFiles") (EVar "inputs")) (EVar "owned")) (EVar "loaded")))))
@@ -1009,7 +1030,8 @@ staleModule _ = None
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleKey" true) (mem "fileKeysOf" false) (mem "moduleInterfaceIdentity" false) (mem "moduleSourceKey" false) (mem "seedModuleInterfaces" false))))
-(DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "readModuleFileKey" false) (mem "keyDifference" false) (mem "decodeModuleSectionGated" false))))
+(DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "readModuleFileKey" false) (mem "keyDifference" false) (mem "decodeModuleSectionGated" false) (mem "decodeModuleFileGatedWith" false))))
+(DUse false (UseGroup ("types" "module_tree_sexp") ((mem "treeFileCodec" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "probeGraphCtx" false) (mem "raiseHighWaterTo" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -1134,8 +1156,8 @@ staleModule _ = None
 (DTypeSig false "aloneVerdict" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
 (DFunDef false "aloneVerdict" ((PVar "inputs") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EApp (EVar "loadedVerdicts") (EVar "inputs")) (EVar "root")) (EListLit (EVar "path"))) (arm (PCon "Some" (PList (PTuple PWild (PVar "verdict")))) () (EVar "verdict")) (arm PWild () (EApp (EVar "FileStale") (ELit (LString "source"))))))
 (DTypeSig false "verdictAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "FileKey"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict"))))))
-(DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "moduleFileVerdict") (EVar "key")) (EVar "path")))))))
-(DTypeSig false "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))
+(DFunDef false "verdictAmong" ((PVar "keys") (PVar "root") (PVar "path")) (EMatch (EApp (EApp (EVar "moduleIdUnder") (EVar "root")) (EVar "path")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "mid")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "keys")) (arm (PCon "None") () (EApp (EVar "FileStale") (ELit (LString "source")))) (arm (PCon "Some" (PVar "key")) () (EMatch (EApp (EApp (EVar "moduleFileVerdict") (EVar "key")) (EVar "path")) (arm (PCon "FileLoaded") () (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "e")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "marked trees (.mdke) missing")))) (arm (PCon "Ok" (PVar "text")) () (EBlock (DoLet false false (PVar "receiver") (ERecordCreate "ModuleKey" ((fa "mkModule" (EVar "mid")) (fa "mkSource" (ELit (LString ""))) (fa "mkImports" (EListLit)) (fa "mkGraph" (ELit (LString "")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "decodeModuleFileGatedWith") (EVar "treeFileCodec")) (EApp (EVar "keyDifference") (EVar "key"))) (EVar "receiver")) (EVar "text")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "marked trees (.mdke) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EVar "FileLoaded")))))))) (arm (PVar "other") () (EVar "other"))))))))
+(DTypeSig true "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))
 (DFunDef false "driveJoin" (PWild) (EBlock (DoLet false false (PVar "gctx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EListLit)) (EListLit))) (DoExpr (EFieldAccess (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) "tcIoJoin"))))
 (DTypeSig true "seedStdlibFiles" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "seedStdlibFiles" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EVar "moduleStaleLine") (EApp (EApp (EApp (EVar "seedModuleFiles") (EVar "inputs")) (EVar "owned")) (EVar "loaded")))))

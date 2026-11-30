@@ -23,8 +23,9 @@ import support.ordmap.{OrdMap, omEmpty, omFromPairs, omKeys, omLookup}
 import types.module_interface.{
   ModuleInterface(..), FrozenExport(..), ModuleKey(..), FileKey(..),
   fileKeyText, fileKeysOf, applyModuleInterface, applyModuleTrees,
-  currentModuleInterfaces, retainModuleInterfaces
+  currentModuleInterfaces, retainModuleInterfaces, seedModuleInterfaces
 }
+import types.module_tree_sexp.{encodeTreePayload, decodeTreePayload}
 import types.interface_frame.{sha256Hex}
 import types.module_interface_test_support.{
   bareDrive, chainDrive, entrySrc, keyedDrive, leafSrc, midSrc, render,
@@ -865,6 +866,38 @@ test "a fresh drive retains only the grant occurrences of the tree it restores" 
             ]
           None => fail "the reader recorded no trees"
         None => fail "the reader recorded no interface"
+    None => fail "could not read the prelude pair"
+
+test "decoded library trees replay grants and produce the cold program's evidence and output" =
+  match preludePair ()
+    Some (runtime, core) =>
+      retainModuleInterfaces []
+      let drive = _ => treeDrive 4747 "tree-file" runtime core grantTreeMods
+      let (cold, output, _) = drive ()
+      let decode =
+        mi => match mi.miTrees
+          None => Err "a recorded library lacks trees"
+          Some trees =>
+            let wire = encodeTreePayload trees mi.miEvTable
+            match decodeTreePayload wire
+              Err e => Err e.seWhat
+              Ok (decoded, table) =>
+                Ok ({ mi | miTrees = Some decoded, miEvTable = table })
+      match traverse decode (currentModuleInterfaces ())
+        Err msg => fail msg
+        Ok files =>
+          retainModuleInterfaces []
+          seedModuleInterfaces files
+          let (warm, actual, served) = drive ()
+          expectEach [
+            (
+              "both libraries came from the decoded payload",
+              expectEqual 2 served,
+            ),
+            ("trees and evidence match the fresh check", expectEqual cold warm),
+            ("the original program runs", expectEqual "Ok (echo x)\n" output),
+            ("the decoded program runs", expectEqual output actual),
+          ]
     None => fail "could not read the prelude pair"
 
 -- The rows applying a tree record to [g] leaves behind that the trees' readers

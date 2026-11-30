@@ -229,6 +229,7 @@ headerFields tag version count node = match declaredVersion tag node
 
 -- The text through the first newline, and the bytes after it: cut by byte
 -- offset, so the cost does not grow with the length of the rest.
+export
 splitAfterLine : String -> Option (String, String)
 splitAfterLine text = do
   i <- S.indexOf "\n" text
