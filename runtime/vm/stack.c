@@ -19,8 +19,8 @@ int mdk_vm_stack_init(mdk_vm_stack *stack, size_t words, size_t frames) {
 }
 
 int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
-  if (need > stack->word_limit) return 0;
   if (need <= stack->word_capacity) return 1;
+  if (need > stack->word_limit) return 0;
   size_t capacity = capacity_for(stack->word_capacity, need, stack->word_limit);
   mdk_vm_word *words = GC_malloc_uncollectable(capacity * sizeof(*words));
   if (!words) return 0;
@@ -37,20 +37,14 @@ int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
 }
 
 int mdk_vm_stack_resize(mdk_vm_stack *stack, size_t words) {
-  if (!mdk_vm_stack_reserve(stack, words)) return 0;
-  /* The scanned buffer starts cleared. Pop and shrink clear every vacated
-     slot so it releases its GC root and is already zero when reused. */
-  if (words < stack->word_count)
-    memset(stack->words + words, 0,
-           (stack->word_count - words) * sizeof(*stack->words));
-  stack->word_count = words;
-  if (words > stack->peak_words) stack->peak_words = words;
+  if (words >= stack->word_count) return mdk_vm_stack_grow(stack, words);
+  mdk_vm_stack_shrink(stack, words);
   return 1;
 }
 
 int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
-  if (stack->frame_count == stack->frame_limit) return 0;
   if (stack->frame_count == stack->frame_capacity) {
+    if (stack->frame_count == stack->frame_limit) return 0;
     size_t capacity = capacity_for(stack->frame_capacity,
                                   stack->frame_count + 1, stack->frame_limit);
     mdk_vm_frame *frames = realloc(stack->frames, capacity * sizeof(*frames));
