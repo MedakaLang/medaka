@@ -132,7 +132,7 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
 
   <!-- fixture: forms/target-no-profile -->
   ```
-  error: cannot read `[target]` in <dir>/medaka.toml: it states no `profile`; write one, such as `profile = "wasmgc/node"`
+  <dir>/medaka.toml:4: it states no `profile`; write one, such as `profile = "wasmgc/node"`
   ```
 
   (`<dir>` is the absolute path of the project; the text is the one printed for
@@ -141,7 +141,7 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
 
   <!-- fixture: reader/bom-target -->
   ```
-  error: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
+  <dir>/medaka.toml:2: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
   ```
 
   A profile that holds a control character once decoded (`profile = "nope\u000Aforged: line"`)
@@ -150,7 +150,7 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
 
   <!-- fixture: forms/target-control-char -->
   ```
-  error: cannot read `[target]` in <dir>/medaka.toml: `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape
+  <dir>/medaka.toml:5: `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape
   ```
 
 - An unknown key in `[package]`, an unknown section, and a key beside `[lint]`'s
@@ -341,7 +341,7 @@ A header whose segment is quoted is the table it spells (`["target"]` with `prof
 
 <!-- fixture: reader/quoted-target -->
 ```
-error: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
+<dir>/medaka.toml:5: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
 ```
 
 A value followed by text that is not a comment (`json5 = "../json5" then more`, line 4):
