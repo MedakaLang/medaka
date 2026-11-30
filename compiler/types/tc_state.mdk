@@ -229,6 +229,7 @@ plainModuleSeed schemes = ModuleSeed {
   msImportedValues = omEmpty,
   msImportedNames = omEmpty,
   msImportedExterns = omEmpty,
+  msImportedDictNames = [],
 }
 
 -- ── A-3.2a (#1112): the `DataEnv` slice ─────────────────────────────────────
@@ -336,7 +337,7 @@ initialGraphCtx ctors run = GraphCtx {
   dictEligibleRef = Ref [],
   dictEligibleSetRef = Ref omEmpty,
   builtinExternNamesRef = Ref omEmpty,
-  promotionHarvestRef = Ref [],
+  promotionHarvestRef = Ref omEmpty,
   mainSchemeRef = Ref None,
   markSetsRef = Ref None,
   typeErrorsSticky = Ref False,

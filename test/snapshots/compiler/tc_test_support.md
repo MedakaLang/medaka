@@ -22,6 +22,7 @@ stages=DESUGAR,MARK
 -- import those, and its fixtures need the same tables.  `recordKindsOf` reads `tc_decls`'
 -- own `kindIsDeclared`, so the registration test it serves cannot disagree with it.
 
+import support.ordmap.{omEmpty}
 import support.diag_codes.{codeText}
 import list.{drop, range, reverse, zip}
 import test.{Expectation, expectEqual}
@@ -109,8 +110,7 @@ placeholderMarkSets = MarkSets {
   msMarkSharedNames = [],
   msGraphShadowNames = [],
   msArgNames = [],
-  msBareDictNames = [],
-  msUnits = [],
+  msPreludeDictNames = omEmpty,
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
   msReference = _ _ => None,
@@ -450,6 +450,7 @@ oblOver iface args = UObligation {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEqual" false))))
@@ -470,7 +471,7 @@ oblOver iface args = UObligation {
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
 (DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
-(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msBareDictNames" (EListLit)) (fa "msUnits" (EListLit)) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
+(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
 (DTypeSig true "routeTag" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))
@@ -578,6 +579,7 @@ oblOver iface args = UObligation {
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEqual" false))))
@@ -598,7 +600,7 @@ oblOver iface args = UObligation {
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
 (DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
-(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msBareDictNames" (EListLit)) (fa "msUnits" (EListLit)) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
+(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
 (DTypeSig true "routeTag" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))

@@ -1,5 +1,5 @@
 # META
-source_lines=452
+source_lines=447
 stages=DESUGAR,MARK
 # SOURCE
 -- Which modules of a keyed drive are served, checked, recorded, and the per-drive
@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 --
 -- The policy reaches the drive's drain and its open-variable test through
 -- `ServeOps`, which `typecheck.mdk` builds once; this module imports nothing from it.
-import list.{drop, take, sort}
+import list.{drop, take}
 import string.{lines}
 import frontend.visibility.{isSubjectIn, useModuleIds}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey}
@@ -98,8 +98,7 @@ export data ServeState = ServeState {
 -- The policy's start for a drive over [modules] whose chain key and source keys are
 -- [keyed]: the graph key of a recording drive is the drive's configuration, the
 -- chain key's prelude generation (not its entry or roots), and every module's
--- instance heads and constrained signature names, which a module reads whether or
--- not it imports their definer (`chainGraphKey`).  A module's key adds the
+-- instance heads (`chainGraphKey`). A module's key adds the
 -- interface declarations of the modules before it (`graphPart`).  A read-only
 -- drive builds no graph key: what it serves was read from interface files, whose
 -- content is a function of the module's import closure.
@@ -163,8 +162,7 @@ diagsServe st = ModuleServe {
 
 -- A keyed tree drive's serve policy: `diagsServe`'s, over interfaces that carry the
 -- module's trees (`ModuleTrees`).  The key's graph part also names the drive's
--- selection and the promotion harvest of the modules before this one, which its
--- marking reads.  A served module contributes its own promotions to the harvest.
+-- selection. Imported dictionary requirements travel with the selected bindings.
 -- A read-only tree drive serves what interface files hold, which carry no trees:
 -- a module it serves contributes no tree, nor its binder rows (`fileServed`).
 export
@@ -267,10 +265,7 @@ graphPart st prev
   | not st.ssRecords = joinKey prev.mcGraph.config.value.tcIoJoin
   | otherwise =
     let graph = joinNl (st.ssGraph :: st.ssIfaces)
-    if st.ssTrees then
-      joinNl ("\{graph}\ntrees" :: sort prev.mcGraph.promotionHarvestRef.value)
-    else
-      graph
+    if st.ssTrees then "\{graph}\ntrees" else graph
 
 -- A recording tree drive serves only an interface that carries trees.
 servable : ServeState -> Option ModuleInterface -> Option ModuleInterface
@@ -456,7 +451,7 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
   (mid, { p | dpSchemes = schemes, dpErrs = errs, dpWarns = warns })
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "sort" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "isSubjectIn" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
@@ -492,7 +487,7 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DTypeSig true "isSubject" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isSubject" ((PVar "prev") (PVar "mid")) (EApp (EApp (EVar "isSubjectIn") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid")))
 (DTypeSig false "graphPart" (TyFun (TyCon "ServeState") (TyFun (TyCon "ModuleCtx") (TyCon "String"))))
-(DFunDef false "graphPart" ((PVar "st") (PVar "prev")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EVar "joinKey") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcIoJoin")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "graph") (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "st") "ssGraph") (EFieldAccess (EVar "st") "ssIfaces")))) (DoExpr (EIf (EFieldAccess (EVar "st") "ssTrees") (EApp (EVar "joinNl") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "graph"))) (ELit (LString "\ntrees"))) (EApp (EVar "sort") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value")))) (EVar "graph")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "graphPart" ((PVar "st") (PVar "prev")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EVar "joinKey") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcIoJoin")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "graph") (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "st") "ssGraph") (EFieldAccess (EVar "st") "ssIfaces")))) (DoExpr (EIf (EFieldAccess (EVar "st") "ssTrees") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "graph"))) (ELit (LString "\ntrees"))) (EVar "graph")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "servable" (TyFun (TyCon "ServeState") (TyFun (TyApp (TyCon "Option") (TyCon "ModuleInterface")) (TyApp (TyCon "Option") (TyCon "ModuleInterface")))))
 (DFunDef false "servable" ((PVar "st") (PCon "Some" (PVar "mi"))) (EIf (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "st") "ssTrees") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EVar "isNone") (EFieldAccess (EVar "mi") "miTrees"))) (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "servable" (PWild (PVar "hit")) (EVar "hit"))
@@ -527,7 +522,7 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DFunDef false "withMarked" ((PTuple (PTuple (PVar "mid") (PVar "p")) (PTuple PWild (PTuple (PVar "schemes") (PVar "errs") (PVar "warns"))))) (ETuple (EVar "mid") (ERecordUpdate (EVar "p") ((fa "dpSchemes" (EVar "schemes")) (fa "dpErrs" (EVar "errs")) (fa "dpWarns" (EVar "warns"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "sort" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "isSubjectIn" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
@@ -563,7 +558,7 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DTypeSig true "isSubject" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isSubject" ((PVar "prev") (PVar "mid")) (EApp (EApp (EVar "isSubjectIn") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid")))
 (DTypeSig false "graphPart" (TyFun (TyCon "ServeState") (TyFun (TyCon "ModuleCtx") (TyCon "String"))))
-(DFunDef false "graphPart" ((PVar "st") (PVar "prev")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EVar "joinKey") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcIoJoin")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "graph") (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "st") "ssGraph") (EFieldAccess (EVar "st") "ssIfaces")))) (DoExpr (EIf (EFieldAccess (EVar "st") "ssTrees") (EApp (EVar "joinNl") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "graph"))) (ELit (LString "\ntrees"))) (EApp (EVar "sort") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "promotionHarvestRef") "value")))) (EVar "graph")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "graphPart" ((PVar "st") (PVar "prev")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EVar "joinKey") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcIoJoin")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "graph") (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "st") "ssGraph") (EFieldAccess (EVar "st") "ssIfaces")))) (DoExpr (EIf (EFieldAccess (EVar "st") "ssTrees") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "graph"))) (ELit (LString "\ntrees"))) (EVar "graph")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "servable" (TyFun (TyCon "ServeState") (TyFun (TyApp (TyCon "Option") (TyCon "ModuleInterface")) (TyApp (TyCon "Option") (TyCon "ModuleInterface")))))
 (DFunDef false "servable" ((PVar "st") (PCon "Some" (PVar "mi"))) (EIf (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "st") "ssTrees") (EFieldAccess (EVar "st") "ssRecords")) (EApp (EVar "isNone") (EFieldAccess (EVar "mi") "miTrees"))) (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "servable" (PWild (PVar "hit")) (EVar "hit"))

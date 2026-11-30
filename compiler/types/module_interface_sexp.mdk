@@ -39,7 +39,7 @@
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
 --   (loc <file> <int> <int> <int> <int>)      a fix is a `(<loc> <text>)` pair
---   (export <pub> <pub-opt> <bool>)           `FrozenExport`
+--   (export <pub> <pub-opt> <extern> <dictionary>)           `FrozenExport`
 --   (grant <arity> (<name> ...))              `MethodGrant`
 --   (<id> <name> <type> (<type>?) <bool>)     `BinderRow`; an id of module
 --                                             `""` is its bare ordinal
@@ -116,7 +116,7 @@ factsFileCodec = ModuleFileCodec {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 10
+moduleFormatVersion = 11
 
 fileTag : String
 fileTag = "medaka-module"
@@ -166,6 +166,7 @@ exportNode fe = tagged "export" [
   pubSchemeSExp fe.feScheme,
   optionSExp pubSchemeSExp fe.feStandalone,
   boolNode fe.feExtern,
+  boolNode fe.feDictionary,
 ]
 
 export
@@ -308,16 +309,18 @@ decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
 decModDiags path node = misfit path [("moddiags", 4)] node
 
 decExport : Reader FrozenExport
-decExport path (SList [SAtom "export", s, alt, ext]) = do
+decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
   scheme <- nested pubSchemeOfSExp (at path "export" 1) s
   standalone <- optionOfSExp (nested pubSchemeOfSExp) (at path "export" 2) alt
   isExtern <- atomBool (at path "export" 3) ext
+  dictionary <- atomBool (at path "export" 4) dict
   Ok FrozenExport {
     feScheme = scheme,
     feStandalone = standalone,
     feExtern = isExtern,
+    feDictionary = dictionary,
   }
-decExport path node = misfit path [("export", 3)] node
+decExport path node = misfit path [("export", 4)] node
 
 export
 decGrant : Reader MethodGrant

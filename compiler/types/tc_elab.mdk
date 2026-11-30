@@ -1696,7 +1696,7 @@ dictParamsFrom n start count
       :: dictParamsFrom n (start + 1) (count - 1)
 
 -- E5/E6: final dict-pass of the stamped module trees, on every path.
--- [dictNames] is the prelude + module `=>`-constrained fn set.
+-- [dictNames] gives each module's definitions that take dictionary parameters.
 -- E6: each module's typecheck calls `freshModuleCtx`, which clears funConstraintsRef,
 -- so by this final pass only the LAST module's constraint arities survive — a
 -- core-level constrained fn like `clamp` would get `dictArityOf` = 0 and NO leading
@@ -1723,7 +1723,7 @@ dictParamsFrom n start count
 -- shipped trees), so only the user modules are passed.
 export
 dictPassModulesIfEnabled : ModuleCtx ->
-  List String ->
+  (String -> List Decl -> List String) ->
   Bool ->
   List Decl ->
   List (String, List Decl) ->
@@ -1915,7 +1915,7 @@ scopeSlotsFor (ScopeSlotIndexed core defs proms) promoted mods scope =
 -- question for every module, so nothing here re-walks the import graph.
 dictPassModulesScoped : ModuleCtx ->
   EvIndex ->
-  List String ->
+  (String -> List Decl -> List String) ->
   List ((String, String), List PredicateSlot) ->
   OrdMap (OrdMap Unit) ->
   List Decl ->
@@ -1958,7 +1958,7 @@ dictPassModulesScoped mctx idx dn pq reach core2 mods xs = go xs
         scopeMethodPredicateSlots
           mctx.mcGraph.crossRun.crossModuleMethodPredicateSlotsQualRef.value
           scopeMods
-      (mid, dictPass mctx idx mid dn prog) :: go rest
+      (mid, dictPass mctx idx mid (dn mid prog) prog) :: go rest
 
 -- the arity table for a scope: every `=>`-constrained signature in [scope]
 -- (constrainedSigPredicateSlots) PLUS the joint-discovered promoted-fn slots whose fn is

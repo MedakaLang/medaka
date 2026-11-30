@@ -2878,10 +2878,11 @@ topFnNamesUnder view decls =
 -- The ordinary winner and standalone alternative travel together through
 -- import selection, aliases, re-exports, and graph memoization.
 export
-tagModuleExports : OrdMap Scheme ->
+tagModuleExports : OrdMap Unit ->
+  OrdMap Scheme ->
   List (String, Scheme) ->
   List (String, ExportBinding)
-tagModuleExports standalones schemes =
+tagModuleExports dictionaries standalones schemes =
   map
     ((name, scheme) => (
       name,
@@ -2889,29 +2890,42 @@ tagModuleExports standalones schemes =
         xbScheme = scheme,
         xbStandalone = omLookup name standalones,
         xbExtern = False,
+        xbDictionary = omHasKey name standalones && omHasKey name dictionaries,
       },
     ))
     schemes
 
 -- [prog]'s own export bindings, out of the bindings its check produced.
 export
-publicModuleExports : List Decl ->
+publicModuleExports : OrdMap Unit ->
+  List Decl ->
   ModuleBindings ->
   List (String, ExportBinding)
-publicModuleExports prog bindings =
-  moduleBindingsUnder ExportedView (pubTopFnNames prog) prog bindings
+publicModuleExports dictionaries prog bindings =
+  moduleBindingsUnder
+    dictionaries
+    ExportedView
+    (pubTopFnNames prog)
+    prog
+    bindings
 
 -- The bindings of [prog]'s full view that its exports [own] leave out.
 export
-privateModuleExports : List Decl ->
+privateModuleExports : OrdMap Unit ->
+  List Decl ->
   ModuleBindings ->
   List (String, ExportBinding) ->
   List (String, ExportBinding)
-privateModuleExports prog bindings own =
+privateModuleExports dictionaries prog bindings own =
   let exported = omFromNames (map fst own) omEmpty
   filterList
     (b => not (omHasKey (fst b) exported))
-    (moduleBindingsUnder FullView (declTopFnNames prog) prog bindings)
+    (moduleBindingsUnder
+      dictionaries
+      FullView
+      (declTopFnNames prog)
+      prog
+      bindings)
 
 -- [envs]' export bindings, with the private bindings of [mid]'s test subject
 -- beside its exports when [mid] is a test sibling.
@@ -2932,12 +2946,13 @@ siblingDepEnv prev mid (depEnv, privEnv) =
 
 -- [prog]'s value bindings under [view], [fns] the functions among them whose
 -- standalone alternative travels with them.
-moduleBindingsUnder : ExportView ->
+moduleBindingsUnder : OrdMap Unit ->
+  ExportView ->
   List String ->
   List Decl ->
   ModuleBindings ->
   List (String, ExportBinding)
-moduleBindingsUnder view fns prog bindings =
+moduleBindingsUnder dictionaries view fns prog bindings =
   let standalones = omRestrict fns bindings.mbStandaloneSchemes
   let externs = omFromNames (map (e => e.edName) (externDecls prog)) omEmpty
   map
@@ -2946,6 +2961,7 @@ moduleBindingsUnder view fns prog bindings =
       ExportBinding { binding | xbExtern = omHasKey name externs },
     ))
     (tagModuleExports
+      dictionaries
       standalones
       (restrictedPairs
         (valueNamesUnder view prog)

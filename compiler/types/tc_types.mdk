@@ -880,7 +880,7 @@ public export data GraphCtx = GraphCtx {
   dictEligibleRef : Ref (List String),
   dictEligibleSetRef : Ref (OrdMap Unit),
   builtinExternNamesRef : Ref (OrdMap (Ty, List (String, Int))),
-  promotionHarvestRef : Ref (List String),
+  promotionHarvestRef : Ref (OrdMap (List String)),
   mainSchemeRef : Ref (Option Scheme),
   -- The graph's mark sets (`markSetsOf`), written by the Module-arm driver
   -- preambles and read by `checkBodyImpl` to mark each module's groups on the
@@ -3325,6 +3325,7 @@ public export data ExportBinding = ExportBinding {
   xbScheme : Scheme,
   xbStandalone : Option Scheme,
   xbExtern : Bool,
+  xbDictionary : Bool,
 }
 
 public export data ModuleSeed = ModuleSeed {
@@ -3334,6 +3335,7 @@ public export data ModuleSeed = ModuleSeed {
   msImportedNames : OrdMap Unit,
   -- the imported names that denote an extern
   msImportedExterns : OrdMap Unit,
+  msImportedDictNames : List String,
 }
 
 -- Shared preamble of the ONE graph driver (`driveGraphK`), and of the schemes-only
@@ -3637,16 +3639,14 @@ public export data DrainFinding = DrainFinding {
 -- shadow component per user module (#1354).  `msArgNames` is the arg-dispatch NAME
 -- set (names only — the indices are answered by the identity-keyed
 -- `argDispatchIdxByIdRef`, written here so a marked tree can be inferred by
--- whichever driver marked it).  `msBareDictNames` is the `=>`-constrained
--- function set WITHOUT any promotion — the seed the check drivers mark with outright
--- and the promotion fixpoint grows.
+-- whichever driver marked it). `msPreludeDictNames` holds the dictionary functions
+-- available from the implicit prelude.
 public export data MarkSets = MarkSets {
   msMarkRpNames : List String,
   msMarkSharedNames : List String,
   msGraphShadowNames : List String,
   msArgNames : List String,
-  msBareDictNames : List String,
-  msUnits : List (String, List Decl),  -- `("core", coreDecls) :: modules`, for import-alias expansion
+  msPreludeDictNames : OrdMap Unit,
   -- What a module's scope binds a bare name to at rungs 2 to 5, by module id
   -- and name (`frontend/name_scope.mdk`).
   msScopeClass : String -> String -> ScopeClass,
@@ -3722,9 +3722,8 @@ public export data PreludeMarkFacts = PreludeMarkFacts {
 --
 -- One module's marking state: the mark context (`moduleMarkCtx`), the binding-id
 -- scope resolve's `stampTopScope` minted for the module, and the dict-name set —
--- the bare set plus every promotion so far (earlier modules through
--- `promotionHarvestRef`, this module's earlier groups through
--- `markRecursiveOccurrences`) plus this module's import aliases of those names.
+-- the module's own signatures, its selected imports, and the functions its
+-- earlier groups promoted (`markRecursiveOccurrences`).
 public export data ModuleMarking = ModuleMarking {
   mmCtx : MarkCtx,
   mmTop : OrdMap NameRef,

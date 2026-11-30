@@ -59,7 +59,7 @@ metadata t = tagged "trees" [
   listSExp
     (pairSExp SAtom (listSExp (pairSExp monoSExp (listSExp grantBinderNode))))
     t.mtValueBounds,
-  listSExp SAtom t.mtPromoted,
+  pairSExp SAtom (listSExp SAtom) t.mtPromoted,
   optionSExp pubSchemeSExp t.mtMain,
   optionSExp (pairSExp SAtom (listSExp SAtom)) t.mtInitOrder,
   listSExp (pairSExp intNode grantOccNode) t.mtGrantOccs,
@@ -147,7 +147,7 @@ decMetadata marked evidence path (SList [SAtom "trees", tops, locals, ids, grant
           (pairOfSExp (nested monoOfSExp) (listOfSExp decGrantBinder))))
       (p 7)
       values
-    names <- listOfSExp expectAtom (p 8) promoted
+    names <- pairOfSExp expectAtom (listOfSExp expectAtom) (p 8) promoted
     scheme <- optionOfSExp (nested pubSchemeOfSExp) (p 9) mainS
     order <- optionOfSExp
       (pairOfSExp expectAtom (listOfSExp expectAtom))
