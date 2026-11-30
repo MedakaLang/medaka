@@ -80,8 +80,7 @@ export
 budgetSlack : Duration
 budgetSlack = millis 500
 
--- | Budgets short enough for a test to see them fire: connect 300 ms,
--- silence 300 ms, deadline 1 s.
+-- | Budgets short enough for a test to see them fire.
 export
 testClient : Client
 testClient =
@@ -204,6 +203,10 @@ drip conn t0 gap bytes = go 0
 awaitClose : Connection a -> Float -> Async <Clock, Net a | e> Unit
 awaitClose conn t0 = go ()
   where
+    -- `go` takes `()` because the native emitter
+    -- (`compiler/backend/llvm_emit.mdk`) fails a self-recursive nullary
+    -- `where` binding as an unbound variable, though `check` and `run`
+    -- accept it. The parameter stays until the emitter is fixed.
     go () = defer
       left <- liftIO (u => remaining t0)
       if left <= 0 then
@@ -270,6 +273,7 @@ acceptUntil : Listener a ->
   Async <Clock, Net a | e> (Result String (Connection a))
 acceptUntil lis dl = go ()
   where
+    -- `go` takes `()` for the native emitter, as in `awaitClose`.
     go () = defer
       tried <- liftIO (u => tryAccept lis)
       match tried
@@ -283,6 +287,8 @@ acceptUntil lis dl = go ()
         Ok (Some conn) => deferPure (Ok conn)
         Err e => deferPure (Err e)
 
+-- The `tryAccept` of `stdlib/net_async.mdk`, which that module does not
+-- export.
 tryAccept : Listener a -> <Net a> Result String (Option (Connection a))
 tryAccept lis = do
   _ <- netSetNonblockListener lis True

@@ -80,6 +80,10 @@ hops : Pinning ->
   Async <Clock | e> (Result HttpError Response)
 hops pinning first req dial = begin ()
   where
+    -- `begin` takes `()` because the native emitter
+    -- (`compiler/backend/llvm_emit.mdk`) fails a nullary `where` binding that
+    -- refers to a recursive one as an unbound variable, though `check` and
+    -- `run` accept it. The parameter stays until the emitter is fixed.
     begin () = defer
       started <- liftIO (u => monotonic ())
       go started 0 first req
