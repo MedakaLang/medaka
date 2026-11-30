@@ -80,6 +80,7 @@ import frontend.ast.{
   UsePath(..),
   Ns(..),
   identModule,
+  identOriginBuiltin,
 }
 import types.repr.{
   Mono(..),
@@ -98,6 +99,7 @@ import support.ordmap.{
 import support.util.{
   allList,
   anyList,
+  contains,
   dedup,
   filterList,
   listLen,
@@ -110,6 +112,12 @@ import list.{
   reverse,
 }
 import map as IdMap
+import frontend.resolve.{
+  ResolvedProgram,
+  primitiveConstructors,
+  resolvedRuntime,
+  resolvedScopes,
+}
 import frontend.name_scope.{
   NameBinding(..),
   NameScope,
@@ -687,7 +695,7 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
     msReference = scopes.saReference,
-    msDeclared = declaredIn units,
+    msDeclared = declaredIn (("runtime", scopes.saRuntime) :: units),
   }
   gctx.markSetsRef := Some ms
   ms
@@ -710,30 +718,36 @@ unitDeclsOf prog =
   }
 
 -- Whether some unit declares [i] in the namespace it says.  The tables are
--- built once, when the closure is.
+-- built once, when the closure is.  A builtin constructor belongs to no unit:
+-- the language provides it (`primitiveConstructors`).
 declaredIn : List (String, List Decl) -> Ident -> Bool
 declaredIn units =
   let tables =
     fold (m (k, prog) => omInsert k (unitDeclsOf prog) m) omEmpty units
-  (i@(Ident ns _ n)) => match omLookup (identModule i) tables
-    None => False
-    Some d => match ns
-      NsValue => omHasKey n d.udValues
-      NsMethod => omHasKey n d.udMethods
-      NsCtor => omHasKey n d.udCtors
-      _ => False
+  (i@(Ident ns o n)) =>
+    if ns == NsCtor && o == identOriginBuiltin then
+      contains n primitiveConstructors
+    else match omLookup (identModule i) tables
+      None => False
+      Some d => match ns
+        NsValue => omHasKey n d.udValues
+        NsMethod => omHasKey n d.udMethods
+        NsCtor => omHasKey n d.udCtors
+        _ => False
 
 -- What the program's module scopes answer, from the scope resolve built for each
--- module (`frontend.resolve.resolvedScopes`).  Core has no scope here: it marks
--- its own names without a scope class, whichever module resolve scoped as `core`.
+-- module (`frontend.resolve.resolvedScopes`), and the runtime catalog those scopes'
+-- prelude rung answers from.  Core has no scope here: it marks its own names
+-- without a scope class, whichever module resolve scoped as `core`.
 export
-scopeAnswersOf : OrdMap NameScope -> ScopeAnswers
-scopeAnswersOf scopes =
-  let userScopes = omDelete "core" scopes
+scopeAnswersOf : ResolvedProgram -> ScopeAnswers
+scopeAnswersOf rp =
+  let userScopes = omDelete "core" (resolvedScopes rp)
   ScopeAnswers {
     saScopeClass = scopeClassFrom userScopes,
     saAliasKey = aliasKeyFrom userScopes,
     saReference = referenceFrom userScopes,
+    saRuntime = resolvedRuntime rp,
   }
 
 -- The drive's scope answers, or the gap that left a drive without them.  It is

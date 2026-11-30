@@ -211,7 +211,6 @@ import frontend.resolve.{
   resolvedCore,
   resolvedModules,
   resolvedRejectedModules,
-  resolvedScopes,
 }
 -- The type-aware non-exhaustive-`match` check (`checkMatchExhaustive` in compiler/frontend/exhaust.mdk)
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only
@@ -2330,7 +2329,7 @@ driveArgs inputs valueMain executes preludeKey keyed resolved =
 withRejected : DriveInputs -> ResolvedProgram -> DriveInputs
 withRejected inputs rp = { inputs |
   diRejected = resolvedRejectedModules rp,
-  diScopeAnswers = Some (scopeAnswersOf (resolvedScopes rp)),
+  diScopeAnswers = Some (scopeAnswersOf rp),
 }
 
 -- The program's runtime-stamped core and modules, with type-constructor identity

@@ -1620,7 +1620,11 @@ storeSugPool cell pool =
 test "the value pool memo is empty until the first fuzzy lookup, then holds one" =
   let env =
     buildEnv
-      (nameScopeWith userModuleId (preludeNamesOf (coreExports [])) [] [])
+      (nameScopeWith
+        userModuleId
+        (preludeNamesOf omEmpty [] (coreExports []))
+        []
+        [])
       []
       []
       []
@@ -1635,7 +1639,11 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
 test "the type pool memo is empty until the first fuzzy lookup, then holds one" =
   let env =
     buildEnv
-      (nameScopeWith userModuleId (preludeNamesOf (coreExports [])) [] [])
+      (nameScopeWith
+        userModuleId
+        (preludeNamesOf omEmpty [] (coreExports []))
+        []
+        [])
       []
       []
       []
@@ -2230,6 +2238,7 @@ primitiveTypes = [
   "ByteBlock", "U8", "U16", "U32", "U64", "I32", "I64"
 ]
 
+export
 primitiveConstructors : List String
 primitiveConstructors = ["True", "False"]
 
@@ -3175,7 +3184,7 @@ resolveProgramG2 internalGuard runtimeDecls preludeDecls prog =
 
 -- The single-file resolve of [prog] as the module [name], which is not `""`: the
 -- module's scope is keyed by it.  A single file builds no exports (nothing after it
--- reads them), and its imports bring no surface.
+-- reads them), and the only surface its imports bring is core's.
 fileModule : List String ->
   List Decl ->
   List Decl ->
@@ -3185,7 +3194,13 @@ fileModule : List String ->
 fileModule internalGuard runtimeDecls preludeDecls name prog =
   stageBump "resolve"
   let coreExp = coreExports preludeDecls
-  let scope = nameScopeWith name (preludeNamesOf coreExp) prog []
+  let externs = omFromNames (externNames runtimeDecls) omEmpty
+  let surfaces =
+    flatMap
+      (importedSurfaces (mid => if mid == "core" then Some coreExp else None))
+      prog
+  let prelude = preludeNamesOf externs primitiveConstructors coreExp
+  let scope = nameScopeWith name prelude prog surfaces
   let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard
   let errs =
     dedupResErrors
@@ -4268,6 +4283,7 @@ preludeScopeOf runtimeDecls preludeDecls =
   let cts = ctorNames preludeDecls
   let vls = preludeValueNames preludeDecls
   let coreExp = coreExports preludeDecls
+  let externsM = omFromNames (externNames runtimeDecls) omEmpty
   PreludeScope {
     psTypes = tys,
     psCtors = cts,
@@ -4277,9 +4293,9 @@ preludeScopeOf runtimeDecls preludeDecls =
     psValuesM = omFromNames (externNames runtimeDecls ++ vls) omEmpty,
     psTypesM = omFromNames (primitiveTypes ++ tys) omEmpty,
     psCtorsM = omFromNames (primitiveConstructors ++ cts) omEmpty,
-    psExternsM = omFromNames (externNames runtimeDecls) omEmpty,
+    psExternsM = externsM,
     psCoreExports = coreExp,
-    psNames = preludeNamesOf coreExp,
+    psNames = preludeNamesOf externsM primitiveConstructors coreExp,
     psCoreAliasValues = coreAliasableValues preludeDecls,
   }
 

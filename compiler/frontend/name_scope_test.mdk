@@ -11,11 +11,12 @@ import list.{take}
 import frontend.ast.{
   Decl(..),
   Expr(..),
-  Ident,
+  Ident(..),
   Loc(..),
   NameRef(..),
   Ns(..),
   TyConOrigin(..),
+  identOriginBuiltin,
   mkIdent,
 }
 import frontend.ast_walk.{childExprs}
@@ -48,7 +49,7 @@ import frontend.visibility.{
   findExports,
   pubIfaceMethodSets,
 }
-import support.ordmap.{OrdMap, omEmpty, omInsert}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert}
 
 declsOf : String -> List Decl
 declsOf src = desugar (parseLocated src)
@@ -179,6 +180,118 @@ sizedIfc = """
 export interface Sized a where
   sz : a -> Int
 """
+
+-- The scope of [src] whose prelude rung also answers the catalog externs
+-- `intToString` and `Ref`, and `True` as a builtin constructor, beside the
+-- modules [mods].
+catalogScopeOf : List (String, String) -> String -> NameScope
+catalogScopeOf mods src =
+  let prog = declsOf src
+  nameScopeWith
+    mainKey
+    (preludeNamesOf
+      (omFromNames ["intToString", "Ref"] omEmpty)
+      ["True"]
+      prelude)
+    prog
+    (surfacesOf (knownOf mods) prog)
+
+-- The catalog's identity of [n]: a value of the module `runtime`.
+catalogId : String -> Ident
+catalogId = valueId "runtime"
+
+valueM : String
+valueM = """
+export
+intToString : Int -> String
+intToString _ = "m"
+"""
+
+test "L2: a catalog extern answers at the prelude rung, below every rung the module binds" =
+  let bare = catalogScopeOf [] "main = intToString\n"
+  let own = catalogScopeOf [] "intToString _ = 1\nmain = 0\n"
+  let explicit =
+    catalogScopeOf [("m", valueM)] "import m.{intToString}\nmain = 0\n"
+  let wild = catalogScopeOf [("m", valueM)] "import m.*\nmain = 0\n"
+  expectEach [
+    (
+      "prelude",
+      expectEqual
+        (Some (Bound RungPrelude (catalogId "intToString")))
+        (bareBinding bare "intToString"),
+    ),
+    (
+      "own",
+      expectEqual
+        (Some (Bound RungOwn (valueId mainKey "intToString")))
+        (bareBinding own "intToString"),
+    ),
+    (
+      "explicit",
+      expectEqual
+        (Some (Bound RungExplicit (valueId "m" "intToString")))
+        (bareBinding explicit "intToString"),
+    ),
+    (
+      "wildcard",
+      expectEqual
+        (Some (Bound RungWild (valueId "m" "intToString")))
+        (bareBinding wild "intToString"),
+    ),
+    ("a misspelling", expectEqual None (bareBinding bare "intToStrin")),
+    (
+      "no catalog, no answer",
+      expectEqual None (bareBinding (scopeOf [] "main = 0\n") "intToString"),
+    ),
+  ]
+
+test "L2: a core declaration answers over a catalog extern of its spelling" =
+  let scope =
+    nameScopeWith
+      mainKey
+      (preludeNamesOf (omFromNames ["optionOr"] omEmpty) [] prelude)
+      (declsOf "main = optionOr\n")
+      []
+  expectEqual
+    (Some (Bound RungPrelude (valueId "core" "optionOr")))
+    (bareBinding scope "optionOr")
+
+test "a builtin constructor answers at the prelude rung of the constructor namespace" =
+  let scope = catalogScopeOf [] "main = True\n"
+  expectEach [
+    (
+      "True",
+      expectEqual
+        (Some (Bound RungPrelude (Ident NsCtor identOriginBuiltin "True")))
+        (namespaceBinding scope NsCtor "True"),
+    ),
+    (
+      "no False given",
+      expectEqual None (namespaceBinding scope NsCtor "False"),
+    ),
+    ("not a value", expectEqual None (bareBinding scope "True")),
+  ]
+
+test "a catalog extern spelled as a constructor answers with the constructors, as the value it is" =
+  let scope = catalogScopeOf [] "main = Ref 1\n"
+  expectEach [
+    (
+      "Ref",
+      expectEqual
+        (Some (Bound RungPrelude (catalogId "Ref")))
+        (namespaceBinding scope NsCtor "Ref"),
+    ),
+    (
+      "and a value of the value ladder",
+      expectEqual
+        (Some (Bound RungPrelude (catalogId "Ref")))
+        (bareBinding scope "Ref"),
+    ),
+    (
+      "intToString is no constructor",
+      expectEqual None (namespaceBinding scope NsCtor "intToString"),
+    ),
+  ]
 
 test "L2: own beats explicit beats wildcard beats prelude" =
   let scope =
@@ -719,7 +832,8 @@ test "a scope against prebuilt prelude tables is the scope nameScopeOf builds" =
   let prog = declsOf clashSrc
   let surfaces = surfacesOf (knownOf [("a", valueA)]) prog
   let direct = nameScopeOf mainKey prog surfaces prelude
-  let shared = nameScopeWith mainKey (preludeNamesOf prelude) prog surfaces
+  let shared =
+    nameScopeWith mainKey (preludeNamesOf omEmpty [] prelude) prog surfaces
   expectEach [
     ("collisions", expectEqual (collisionRows direct) (collisionRows shared)),
     (

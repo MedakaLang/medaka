@@ -62,7 +62,7 @@ rewriteArgLetBind : ModuleCtx -> ArgRw -> Map String String -> LetBind -> LetBin
 rewriteArgScoped : ModuleCtx -> ArgRw -> Map String String -> Expr -> Expr
 rewriteArgStmts : ModuleCtx -> ArgRw -> Map String String -> List DoStmt -> List DoStmt
 scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
-scopeAnswersOf : Map String NameScope -> ScopeAnswers
+scopeAnswersOf : ResolvedProgram -> ScopeAnswers
 scopeClassFrom : Map String NameScope -> String -> String -> ScopeClass
 scopeClassIn : GraphCtx -> String -> String -> ScopeClass
 scopeClassOf : Option NameBinding -> ScopeClass

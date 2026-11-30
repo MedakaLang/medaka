@@ -89,10 +89,12 @@ import frontend.ast.{
   Decl(..),
   Field(..),
   FunClause(..),
+  Ident(..),
   LetBind(..),
   Loc(..),
   UsePath(..),
   Variant(..),
+  identOriginBuiltin,
 }
 import frontend.visibility.{
   ExpNs,
@@ -1096,7 +1098,132 @@ useUnboundCtor = Nowhere
 -- What the scopes resolve builds for [graph], against `scopeCore`, answer.
 answersOfGraph : List (String, List Decl) -> ScopeAnswers
 answersOfGraph graph =
-  scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] scopeCore) graph))
+  scopeAnswersOf (resolveGraph (openWalk [] scopeCore) graph)
+
+-- The runtime catalog the spelling cells run against: one extern.
+catalogDecls : List Decl
+catalogDecls =
+  desugar
+    (parse "extern intToString : Int -> String\nextern Ref : a -> Ref a\n")
+
+-- A module that exports the catalog's spelling as a value of its own.
+catalogShadow : String -> List Decl
+catalogShadow body =
+  desugar
+    (parse
+      ("export\nintToString : Int -> String\nintToString _ = \"m\"\n" ++ body))
+
+-- `main` over each rung that can answer the catalog spelling `intToString`: the
+-- prelude alone (`bare`), an own declaration (`own`), an explicit import
+-- (`expl`) and a wildcard import (`wild`).
+catalogGraph : List (String, List Decl)
+catalogGraph = [
+  ("m", catalogShadow ""),
+  ("bare", desugar (parse "f = intToString 1\ng = True\nh = Ref 1\n")),
+  ("own", desugar (parse "intToString _ = \"own\"\nf = intToString 1\n")),
+  ("expl", desugar (parse "import m.{intToString}\nf = intToString 1\n")),
+  ("wild", desugar (parse "import m.*\nf = intToString 1\n")),
+]
+
+-- [mid] of [catalogGraph] stamped as typecheck's module driver stamps it.
+stampedCatalog : String -> List Decl
+stampedCatalog mid =
+  let answers =
+    scopeAnswersOf (resolveGraph (openWalk catalogDecls scopeCore) catalogGraph)
+  let decls = optionOr [] (lookupAssoc mid catalogGraph)
+  let (top, _) = stampTopScope mid decls
+  map (stampDeclWith (answers.saReference mid) top) decls
+
+test "a bare runtime catalog extern holds its runtime identity unless an own, explicit or wildcard rung answers it" = expectEach
+  [
+    (
+      "prelude rung",
+      expectEqual
+        [declRef NsValue "runtime" "intToString"]
+        (refsOf "intToString" (stampedCatalog "bare")),
+    ),
+    (
+      "own",
+      expectEqual
+        [declRef NsValue "own" "intToString"]
+        (refsOf "intToString" (stampedCatalog "own")),
+    ),
+    (
+      "explicit",
+      expectEqual
+        [declRef NsValue "m" "intToString"]
+        (refsOf "intToString" (stampedCatalog "expl")),
+    ),
+    (
+      "wildcard",
+      expectEqual
+        [declRef NsValue "m" "intToString"]
+        (refsOf "intToString" (stampedCatalog "wild")),
+    ),
+    (
+      "no EVar left",
+      expectEqual
+        [0, 0, 0, 0]
+        (map
+          (mid => bareVarsOf "intToString" (stampedCatalog mid))
+          ["bare", "own", "expl", "wild"]),
+    ),
+  ]
+
+test "True holds the builtin constructor identity, and the catalog's Ref the runtime value it is" = expectEach
+  [
+    (
+      "True",
+      expectEqual
+        [Global (Ident NsCtor identOriginBuiltin "True")]
+        (refsOf "True" (stampedCatalog "bare")),
+    ),
+    (
+      "Ref",
+      expectEqual
+        [declRef NsValue "runtime" "Ref"]
+        (refsOf "Ref" (stampedCatalog "bare")),
+    ),
+  ]
+
+-- A single file whose imports name core under `C` and, once a string interpolates,
+-- under the generated `$core`.
+aliasFile : List Decl
+aliasFile =
+  desugar (parse "import core as C\nf = C.optionOr 0 None\ng = \"\\{1}\"\n")
+
+-- The file stamped as a drive of a single file stamps it.
+stampedFile : List Decl
+stampedFile =
+  let rp = resolveFile (openWalk [] scopeCore) "main" aliasFile
+  let answers = scopeAnswersOf rp
+  let (top, _) = stampTopScope "main" aliasFile
+  map (stampDeclWith (answers.saReference "main") top) aliasFile
+
+test "in a single file an alias-qualified core spelling, the generated one included, holds core's declaration" = expectEach
+  [
+    (
+      "C.n",
+      expectEqual
+        [declRef NsValue "core" "optionOr"]
+        (refsOf "C.optionOr" stampedFile),
+    ),
+    (
+      "$core.n",
+      expectEqual
+        [declRef NsValue "core" "display"]
+        (refsOf "$core.display" stampedFile),
+    ),
+    (
+      "no EVar left",
+      expectEqual
+        [0, 0]
+        [
+          bareVarsOf "C.optionOr" stampedFile,
+          bareVarsOf "$core.display" stampedFile,
+        ],
+    ),
+  ]
 
 -- Module [mid] of [scopeGraph] stamped as typecheck's module driver stamps it, with
 -- the scope answers the drive hands it.

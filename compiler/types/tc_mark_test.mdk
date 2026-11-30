@@ -13,9 +13,11 @@ import test.{
   Expectation,
   expectAll,
   expectEach,
+  expectFalse,
   expectNone,
   expectEqual,
   expectTextContainsAll,
+  expectTrue,
   fail,
   labelFail,
 }
@@ -23,11 +25,13 @@ import frontend.ast.{
   Decl(..),
   EvId(..),
   Expr(..),
+  Ident(..),
   NameRef(..),
   Ns(..),
   Pat,
   Route(..),
   TyConOrigin(..),
+  identOriginBuiltin,
   mkIdent,
 }
 import frontend.ast_walk.{
@@ -44,7 +48,6 @@ import frontend.parser.{
 import frontend.resolve.{
   openWalk,
   resolveGraph,
-  resolvedScopes,
   stampDeclWith,
   stampTopScope,
 }
@@ -645,8 +648,15 @@ import ma.{mth as m2}
 -- the scope answers a drive of [units] fills its inputs with.
 export
 answersOf : List Decl -> List (String, List Decl) -> ScopeAnswers
-answersOf prelude units =
-  scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] prelude) units))
+answersOf = answersWithRuntime []
+
+-- `answersOf` with the runtime catalog [runtime] behind the prelude.
+answersWithRuntime : List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  ScopeAnswers
+answersWithRuntime runtime prelude units =
+  scopeAnswersOf (resolveGraph (openWalk runtime prelude) units)
 
 -- The mark sets a drive's preamble publishes to [g] for the graph [units], over no
 -- prelude: the sets `markSetsOf` computes from `units` and what their scopes answer.
@@ -890,6 +900,51 @@ expectDeclared : MarkSets -> Bool -> Ns -> String -> String -> Expectation
 expectDeclared ms expected ns m n =
   let i = declId ns m n
   expectEqual (i, expected) (i, ms.msDeclared i)
+
+-- The graph's mark sets over the runtime catalog [runtime].
+declaredSets : List Decl -> MarkSets
+declaredSets runtime =
+  markSetsOf
+    (probeGraphCtx ())
+    noPreludeFacts
+    []
+    declaredUnits
+    (flatMap snd declaredUnits)
+    (Some (answersWithRuntime runtime [] declaredUnits))
+
+test "the clause-3 predicate declares a catalog extern under runtime and a builtin constructor, and refuses a misspelled extern" =
+  let ms =
+    declaredSets
+      (parse "extern intToString : Int -> String\nextern Ref : a -> Ref a\n")
+  let declares = expectDeclared ms
+  let builtin = Ident NsCtor identOriginBuiltin
+  expectEach [
+    ("a catalog extern", declares True NsValue "runtime" "intToString"),
+    ("a constructor-spelled extern", declares True NsValue "runtime" "Ref"),
+    ("a misspelled extern", declares False NsValue "runtime" "intToStrin"),
+    (
+      "a catalog extern asked under core",
+      declares False NsValue "core" "intToString",
+    ),
+    (
+      "a catalog extern asked as a constructor",
+      declares False NsCtor "runtime" "intToString",
+    ),
+    ("True", expectTrue (ms.msDeclared (builtin "True"))),
+    ("False", expectTrue (ms.msDeclared (builtin "False"))),
+    (
+      "a constructor no language provides",
+      expectFalse (ms.msDeclared (builtin "Node")),
+    ),
+    (
+      "a builtin value",
+      expectFalse (ms.msDeclared (Ident NsValue identOriginBuiltin "True")),
+    ),
+  ]
+
+test "with no catalog the predicate declares no extern" =
+  let declares = expectDeclared (declaredSets [])
+  declares False NsValue "runtime" "intToString"
 
 test "the graph's declarations answer each identity for its module and namespace, private declarations included" =
   let ms =
