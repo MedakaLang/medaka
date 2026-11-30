@@ -38,12 +38,10 @@
 -- A tree drive needs more of a module than its interface: the trees the drive
 -- continues with, and the rows its graph-end passes read for them (`ModuleTrees`).
 -- The trees are the module's marked trees, taken before `dictPass`, which the
--- serving drive runs again over the whole graph.  Two of its rows are
--- exceptions to the admissibility rule above: the trees, a frozen `List Decl` that
--- holds no cell, admitted as the prelude's shipped trees are
--- (`types/prelude_elab.mdk`), and the file bounds, which keep the recording check's
--- own variables because the grant pass resolves them against the authority cells
--- that check's occurrences hold.  In process the trees' evidence ordinals stay below
+-- serving drive runs again over the whole graph. The trees hold no cells.
+-- The captured grant occurrences and file bounds share the recording check's
+-- authority variables: the grant pass resolves one against the other.
+-- In process the trees' evidence ordinals stay below
 -- every ordinal the serving drive mints, so they are carried as recorded.
 --
 -- The cache holds one interface per module id, the newest recorded, with no count
@@ -78,8 +76,8 @@ import types.tc_types.{
   GraphCtx(..), CrossRun(..), GraphRun(..), GrantState(..), ModuleCtx(..),
   ModuleCells(..), ExportBinding(..), PredicateSlot, MethodPredicateSlot,
   CDeclaredPrefix, RecordInfo, MethodGrant, PublishedInvocationView, EvCell(..),
-  SiteCell(..), LocalAbs(..), LocalAbsState(..), GrantBinder, grantTopKey,
-  methodGrantKey, setGrantIds, funSlotRows, funSlotTablePrepend
+  SiteCell(..), LocalAbs(..), LocalAbsState(..), GrantBinder, GrantOcc,
+  grantTopKey, methodGrantKey, setGrantIds, funSlotRows, funSlotTablePrepend
 }
 
 -- ── the key ─────────────────────────────────────────────────────────────────
@@ -261,6 +259,9 @@ public export data ModuleInterface = ModuleInterface {
 public export data ModuleTrees = ModuleTrees {
   mtMarked : List Decl,
   mtEvidence : EvTable,
+  -- Uses minted since the module started, keyed by its evidence ordinals.
+  mtGrantOccs : List (Int, GrantOcc),
+  mtGrantOnly : List Int,
   mtTopIds : List (String, List Int),
   mtLocalAbs : List (String, Option LocalAbs),
   mtLocalIds : List (String, List Int),
@@ -445,6 +446,11 @@ freezeModuleTrees mid marked published before mctx =
   ModuleTrees {
     mtMarked = marked,
     mtEvidence = cellEntriesFrom r before.mrEvCounter,
+    mtGrantOccs = M.entriesFrom (Some before.mrEvCounter) None gs.gsOccs.value,
+    mtGrantOnly =
+      map
+        fst
+        (M.entriesFrom (Some before.mrEvCounter) None gs.gsGrantOnly.value),
     mtTopIds =
       idsUnder
         (map (grantTopKey mid) (topBinderNames marked))
@@ -480,6 +486,9 @@ applyModuleTrees g t =
   let gs = r.grants
   let las = r.localAbs
   r.evTable := t.mtEvidence ++ r.evTable.value
+  gs.gsOccs :=
+    fold (acc (i, occ) => M.set i occ acc) gs.gsOccs.value t.mtGrantOccs
+  gs.gsGrantOnly := insertIds t.mtGrantOnly gs.gsGrantOnly.value
   each (setGrantIds gs.gsTopIds) t.mtTopIds
   each (row => forgetLocalRows las gs (fst row)) t.mtLocalIds
   las.lasBinders :=
