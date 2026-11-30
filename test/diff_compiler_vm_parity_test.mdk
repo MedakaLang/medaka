@@ -276,8 +276,8 @@ gradeLedgered row eval vm report = match report
   Some r =>
     if r.reportPath /= "linked" then
       ledgerBroken row "the VM's report is `\{describeReport r}`"
-    else if isNone r.reportLowered then
-      ledgerBroken row noLoweringProblem
+    else if not (knownLowering r.reportLowered) then
+      ledgerBroken row (loweringProblem r.reportLowered)
     else match hangProblem (vmMayHang row.class) eval vm
       Some problem => ledgerBroken row problem
       None => match classProblem row eval vm
@@ -287,8 +287,15 @@ gradeLedgered row eval vm report = match report
 
 -- A linked report must say how the program was lowered (`lowered=user` or
 -- `lowered=whole:<class>`).
-noLoweringProblem : String
-noLoweringProblem = "the VM's linked report names no lowering"
+knownLowering : Option String -> Bool
+knownLowering (Some how) =
+  elem how ["user", "whole:synthesized", "whole:kept", "whole:missing"]
+knownLowering None = False
+
+loweringProblem : Option String -> String
+loweringProblem None = "the VM's linked report names no lowering"
+loweringProblem (Some how) =
+  "the VM's linked report names an unknown lowering: \{how}"
 
 -- The grade of one program from its two runs and the VM's report, [row] being
 -- its ledger row.
@@ -299,8 +306,8 @@ grade None eval vm report = match (hangProblem False eval vm, report)
   (None, Some r) =>
     if r.reportPath /= "linked" then
       RowBroken "the VM's report is `\{describeReport r}`, not path=linked"
-    else if isNone r.reportLowered then
-      RowBroken noLoweringProblem
+    else if not (knownLowering r.reportLowered) then
+      RowBroken (loweringProblem r.reportLowered)
     else match agreement eval vm
       [] => RowLinked r
       problem :: _ => RowBroken problem
@@ -598,6 +605,16 @@ paritySweep scratch = match (
       (expectAll [
         expectEqual [] (ledgerProblems ledgerText (map (p => p.key) programs)),
         expectEach (map rowExpectation (corpusGraded ++ ownGraded)),
+        labelFail
+          "local guarded functions must lower on the user-only path"
+          (expectEqual
+            [Some "user"]
+            (map
+              (r => r.reportLowered)
+              (reportsOf
+                (filter
+                  ((p, _) => p.key == "eval_fixtures/guards_where")
+                  corpusGraded)))),
         expectAtLeast corpusFloor (length corpus),
         expectAtLeast linkedFloor (countKind isLinked corpusGraded),
         expectAtLeast rejectedFloor (countKind isRejected corpusGraded),

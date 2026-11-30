@@ -5,6 +5,7 @@ import tools.package_build.{
 import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
 import driver.build_cmd.{cleanupTempDir, makeTempDir}
 import backend.package_identity.{packageFileBase, packageFileMark}
+import backend.package_identity_sexp.{hash}
 import support.ordmap.{omKeys}
 import map.{values}
 import backend.package_interface.{
@@ -245,16 +246,23 @@ test "a package built from a stdlib root carries that root's fingerprint" = with
     let runtimeP = underRoot "stdlib/runtime.mdk"
     let coreP = underRoot "stdlib/core.mdk"
     expectOkThen
-      ((artifact, fingerprint) => expectAll [
+      ((artifact, fingerprint, sources) => expectAll [
         expectEqual fingerprint artifact.packageInterface.identity.fingerprint,
         expectEqual ["core", "a", "b"] artifact.packageInterface.modules,
+        expectEqual
+          (map ((mid, text) => (mid, hash text)) sources)
+          artifact.packageInterface.sourceDigests,
       ])
       (do
         artifact <- buildPackageAt runtimeP coreP dir
         rsrc <- readFile runtimeP
         csrc <- readFile coreP
         fingerprint <- stdlibFingerprint dir rsrc csrc
-        Ok (artifact, fingerprint)))
+        Ok (
+          artifact,
+          fingerprint,
+          ("runtime", rsrc) :: ("core", csrc) :: libraryModules,
+        )))
 
 test "a package names its files by their path below the root under the package prefix, numbered above the file base" = withLibraryRoot
   (dir =>

@@ -21,12 +21,13 @@ import driver.main_autoprint.{
 import tools.package_build.{PackageArtifact(..), buildPackage}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
 import tools.vm_run.{
-  prepareLinkedVm, RunProgram(..), PreparedVm(..), LinkCounts(..),
-  LinkLowering(..), VmLinkPolicy(..), VmPath(..), parseVmLinkPolicy,
-  packageApplies, vmPathFor, linkReportLine, LinkReport(..),
-  needsInProgramOrder, linkedSiteFiles, writeLinkReportFile, executedUnits,
-  LinkedUnits(..), lowerUserVm, linkedConfig, linkUserProgram, driverPins,
-  libraryDeclaration, bodilessIn, ServedStdlib(..), prepareServedVm
+  prepareFullVm, prepareExternalVm, RunProgram(..), PreparedVm(..),
+  LinkCounts(..), LinkLowering(..), VmLinkPolicy(..), VmPath(..),
+  parseVmLinkPolicy, packageApplies, checkPackageSources, vmPathFor,
+  linkReportLine, LinkReport(..), needsInProgramOrder, linkedSiteFiles,
+  writeLinkReportFile, executedUnits, LinkedUnits(..), lowerUserVm,
+  linkedConfig, linkUserProgram, driverPins, libraryDeclaration, bodilessIn,
+  ServedStdlib(..), prepareServedVm
 }
 import backend.bc_object.{BytecodeObject, Reference(..), SiteFile(..)}
 import backend.bc_native_exports.{HeldInBytecode(..)}
@@ -1148,7 +1149,8 @@ linkedFrom : String ->
   <IO, FileRead> Result String (PreparedVm, LinkCounts)
 linkedFrom fingerprint tweak loads source paths = do
   (artifact, checked) <- checkedAgainst libraryModules loads source paths
-  prepareLinkedVm (tweak artifact.packageInterface) fingerprint "/lib" checked
+  let pkg = tweak artifact.packageInterface
+  prepareExternalVm (interfaceDigest pkg, pkg) fingerprint "/lib" checked
 
 -- The package of the library modules [libraries] and the program [source],
 -- loading the library modules [loads], checked as `run` hands it to the VM,
@@ -1259,6 +1261,9 @@ test "a library row the package lacks that the program calls is refused before e
     expectErrContains
       "a.unbox: not exported, referenced by"
       (prepared (withoutRow "a" "unbox") programBoth libraryPaths),
+    expectErrContains
+      "a.unbox: exported as a function of arity 2, wanted a function of arity 1"
+      (prepared (withArity "a" "unbox" 2) programBoth libraryPaths),
     -- Naming `k.main` sends the program down the whole path, which holds every
     -- library binding it lowers to the package's arity.
     expectErrContains
@@ -1289,7 +1294,8 @@ keptLinked tweak source = do
       ("k", "/lib/k.mdk"),
       ("app", "/work/app.mdk"),
     ]
-  prepareLinkedVm (tweak artifact.packageInterface) "test" "/lib" checked
+  let pkg = tweak artifact.packageInterface
+  prepareFullVm (interfaceDigest pkg) pkg "/lib" checked
 
 test "a library type the package never numbered is refused" =
   expectErrContains
@@ -1303,7 +1309,7 @@ test "a library type the package never numbered is refused" =
 
 test "a library instance the package holds otherwise is refused" =
   expectErrContains
-    "linked instance slot count disagrees with its interface's slots"
+    "the package's instance has other supers, requirements or slots"
     (prepared
       ((package : PackageInterface) => { package |
         plan = { package.plan |
@@ -1320,7 +1326,7 @@ test "a library instance the package holds otherwise is refused" =
 
 -- The objects of `programBoth` lowered user-only from three forms of the
 -- library trees: whole, with their bodies dropped before the mangle
--- (`bodilessIn`, as `prepareLinkedVm` has them) and with only their
+-- (`bodilessIn`, as `prepareFullVm` has them) and with only their
 -- declarations kept after it.
 userObjects : Unit -> <IO, FileRead> Result String (List BytecodeObject)
 userObjects () = do
@@ -1346,6 +1352,7 @@ userObjects () = do
   let objectOf =
     (coreD, modulesD, origins) => do
       let units = ("core", coreD) :: modulesD
+      let pins = driverPins libs units
       let program =
         lowerUserVm
           (linkedRowsOfPackage pkg)
@@ -1353,13 +1360,14 @@ userObjects () = do
           linkedConfig
           owner
           (withSymbolOrigins origins facts)
-          coreD
-          modulesD
+          pins
+          units
       (prepared, _) <- linkUserProgram
+        (interfaceDigest pkg)
         pkg
         "/lib"
         unit
-        (driverPins libs units)
+        pins
         program
       Ok prepared.object
   let (coreW, modulesW, originsW) =
@@ -1410,7 +1418,11 @@ test "a library global the program reads is imported from the package row" =
         ["a", "g"]
         "import a.{unbox}\nimport g.{boxed}\n\nmain : Int\nmain = unbox boxed\n"
         [("a", "/lib/a.mdk"), ("g", "/lib/g.mdk"), ("app", "/work/app.mdk")]
-      prepareLinkedVm artifact.packageInterface "test" "/lib" checked)
+      prepareFullVm
+        (interfaceDigest artifact.packageInterface)
+        artifact.packageInterface
+        "/lib"
+        checked)
 
 isGlobalImport : Reference -> Bool
 isGlobalImport (GlobalImport _ _) = True
@@ -1456,13 +1468,18 @@ servedAndFull : List (String, String) ->
 servedAndFull libraries loads source paths redrive = do
   (artifact, checked) <- checkedAgainst libraries loads source paths
   let pkg = artifact.packageInterface
-  full <- prepareLinkedVm pkg "test" "/lib" checked
+  full <- prepareFullVm (interfaceDigest pkg) pkg "/lib" checked
   let stdlib = ServedStdlib {
     loadCore = [],
     loadModules = loadOf libraries loads source,
     fullDrive = _ => redrive checked,
   }
-  served <- prepareServedVm pkg "test" "/lib" stdlib (servedTrees loads checked)
+  served <- prepareServedVm
+    (interfaceDigest pkg)
+    pkg
+    "/lib"
+    stdlib
+    (servedTrees loads checked)
   Ok (full, served)
 
 test "a served drive's program links from the load's declarations as from its trees" =
@@ -1596,6 +1613,39 @@ test "the package applies when the sources agree" =
   expectOkThen
     (package => expectEqual (Ok ()) (appliesTo "test" package))
     (libraryInterface ())
+
+test "a stamped source tree links only when the package agrees with the loaded source texts" =
+  match libraryInterface ()
+    Err reason => fail reason
+    Ok pkg =>
+      let rows = [("runtime", "r"), ("core", "c"), ("deque", "original")]
+      let package = { pkg | sourceDigests = rows }
+      expectAll [
+        expectEqual
+          (Ok ())
+          (checkPackageSources package "/no-stdlib" (Some rows)),
+        expectErrContains
+          "source digest of deque differs"
+          (checkPackageSources
+            package
+            "/no-stdlib"
+            (Some [("deque", "edited")])),
+        expectErrContains
+          "source digest of core differs"
+          (checkPackageSources
+            package
+            "/no-stdlib"
+            (Some [("core", "edited")])),
+        expectErrContains
+          "source digest of runtime differs"
+          (checkPackageSources
+            package
+            "/no-stdlib"
+            (Some [("runtime", "edited")])),
+        expectErrContains
+          "cannot fingerprint the stdlib"
+          (checkPackageSources package "/no-stdlib" None),
+      ]
 
 test "the package does not apply to a binary that carries none" =
   expectErrContains

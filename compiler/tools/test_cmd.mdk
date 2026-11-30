@@ -1460,7 +1460,6 @@ keyedElab sibling chainKey mods valueMain resolved =
   elaborateModulesChainReport
     (testDriveInputs sibling (resolvedCore resolved))
     valueMain
-    None
     chainKey
     (Recording (graphIdOf mods).giSteps)
     resolved

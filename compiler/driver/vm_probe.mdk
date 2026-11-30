@@ -1,8 +1,8 @@
 import tools.vm_run.{
   compilePreparedVm, ClosedVmInput(..), runScalarObject, lowerPreparedVm,
-  entryIndex, prepareLinkedVm, RunProgram(..), LinkCounts
+  entryIndex, prepareExternalVm, RunProgram(..), LinkCounts
 }
-import backend.package_interface.{decodeInterface}
+import backend.package_interface.{decodeInterfaceWithDigest}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
 import driver.front_gate.{frontGate}
 import frontend.resolve.{
@@ -550,7 +550,7 @@ runVmPackage : String ->
   <Exec, IO, FileRead, FileWrite> Result String PackageRun
 runVmPackage entryPath host interfacePath arguments = do
   interfaceText <- readFile interfacePath
-  package <- decodeInterface interfaceText
+  package <- decodeInterfaceWithDigest interfaceText
   let stdlibRoot = medakaRoot () ++ "/stdlib"
   rsrc <- readFile (stdlibRoot ++ "/runtime.mdk")
   csrc <- readFile (stdlibRoot ++ "/core.mdk")
@@ -585,7 +585,7 @@ runVmPackage entryPath host interfacePath arguments = do
     driver
     (core, desugared)
     (elab.erCore, elab.erModules)
-  (prepared, counts) <- prepareLinkedVm
+  (prepared, counts) <- prepareExternalVm
     package
     fingerprint
     stdlibRoot

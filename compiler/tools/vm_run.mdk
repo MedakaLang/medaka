@@ -1,6 +1,6 @@
 import support.path.{hostText}
 import frontend.source_sites.{stampModulePaths}
-import backend.native_call_plan.{nativeCalls, NativeCall}
+import backend.native_call_plan.{nativeCall}
 import map as M
 import driver.main_autoprint.{
   mainEntryKey, executedMainRequirement, factsForExecutedTrees,
@@ -30,13 +30,11 @@ import backend.package_identity.{
   PackageIdentity(..), IdentityPlan(..), renderIdentityDefect, packageFileMark
 }
 import backend.package_interface.{
-  PackageInterface(..), interfaceDigest, missingExports, decodeInterface,
+  PackageInterface(..), missingExports, decodeInterfaceWithDigest,
   linkedRowsOfPackage
 }
 import tools.stdlib_fingerprint.{stdlibFingerprint}
-import backend.package_plan.{
-  planPackage, PackagePlan(..), PackageInstance(..), PackageBinding(..)
-}
+import backend.package_plan.{planPackage, PackagePlan(..), PackageInstance(..)}
 import backend.emit_target.{Backend(..)}
 import backend.dispatch_reach.{reachClosedProgram}
 import backend.extern_catalog.{runtimeDomain}
@@ -59,7 +57,7 @@ import bytes as B
 import set as Elems
 import string as S
 import string.{join, replaceAll, stripPrefix}
-import list.{partitionResults, nub, lookup}
+import list.{partitionResults, nub}
 import types.tc_decls.{stampGraphDecls}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
@@ -146,12 +144,10 @@ lowerUserVm : LinkedRows ->
   PassConfig ->
   String ->
   ProgramFacts ->
-  List Decl ->
+  List String ->
   List (String, List Decl) ->
   CProgram
-lowerUserVm rows libs config owner facts core modules =
-  let units = ("core", core) :: modules
-  let pins = driverPins libs units
+lowerUserVm rows libs config owner facts pins units =
   let declarations =
     flatMap
       ((mid, decls) =>
@@ -204,8 +200,9 @@ driverPins libs units =
   flatMap
     ((mid, decls) =>
       if elem mid libs then
+        let names = flatMap declBinderNames decls
         filter
-          (name => elem name (flatMap declBinderNames decls))
+          (name => elem name names)
           (map (mangledName mid) [autoPrintPinName, asyncMainPinName])
       else
         [])
@@ -251,9 +248,7 @@ runScalarWithArgs arguments (object, entry, kind) = do
 
 runtimeObjectBytes : BytecodeObject -> Result String B.Bytes
 runtimeObjectBytes object = do
-  available <- mapErr display nativeCalls
-  let names = M.fromList (map ((call : NativeCall) => (call.key, ())) available)
-  _ <- checkRuntimeExterns names object.references
+  _ <- checkRuntimeExterns object.references
   mapErr display (encodeObject object)
 
 -- The checked program a verb hands the VM: the files the loader read each module
@@ -342,28 +337,27 @@ impl Display LinkLowering where
   display LoweredUser = "user"
   display (LoweredWhole reason) = "whole:\{reason}"
 
--- Prepares the program for `run --engine vm` against [pkg]: the object
--- calls the package's functions and values by native reference, imports its
--- instances, and names the package's digest and the library modules the
--- program loads. Only the user modules are lowered (`lowerUserVm`), unless
--- `wholeLoweringClass` names a reason the program cannot be linked so; then the
--- whole program is lowered and every library binding it holds is checked
--- against the package interface before any bytecode is emitted. [stdlibRoot] is
--- the directory the loader read the library modules from and [fingerprint] the
--- fingerprint of its sources (`stdlibFingerprint`): the program's library
--- declarations are read from them, so a package built from other sources is
--- refused before anything is lowered.
+-- An externally supplied package interface is checked against independently
+-- lowered source declarations, including the physical arity of each used export.
 export
-prepareLinkedVm : PackageInterface ->
+prepareExternalVm : (String, PackageInterface) ->
   String ->
   String ->
   RunProgram ->
   Result String (PreparedVm, LinkCounts)
-prepareLinkedVm pkg fingerprint stdlibRoot checked = do
+prepareExternalVm (digest, pkg) fingerprint stdlibRoot checked = do
   _ <- refuseOtherSources pkg fingerprint
-  match lowerUserOnly pkg checked
-    Ok lowered => linkLowered pkg stdlibRoot lowered
-    Err reason => linkWhole reason pkg stdlibRoot checked
+  linkWhole "external" digest pkg stdlibRoot checked
+
+-- The embedded package has already been checked against the loaded sources.
+prepareFullVm : String ->
+  PackageInterface ->
+  String ->
+  RunProgram ->
+  Result String (PreparedVm, LinkCounts)
+prepareFullVm digest pkg stdlibRoot checked = match lowerUserOnly pkg checked
+  Ok lowered => linkLowered digest pkg stdlibRoot lowered
+  Err reason => linkWhole reason digest pkg stdlibRoot checked
 
 -- The stdlib modules of a program whose drive served them from their interface
 -- files (`tools.run_finish.runDriveFor`): the load's desugared prelude and
@@ -376,34 +370,39 @@ public export data ServedStdlib = ServedStdlib {
   fullDrive : Unit -> <IO> Result String RunProgram,
 }
 
--- `prepareLinkedVm` for a program whose drive served its stdlib modules. Only
+-- `prepareFullVm` for a program whose drive served its stdlib modules. Only
 -- the user-only lowering can take it, as it reads no library body; a program
 -- `wholeLoweringClass` sends down the whole path is driven again in full first,
 -- and its counts say so (`drives`).
-prepareServedVm : PackageInterface ->
-  String ->
+prepareServedVm : String ->
+  PackageInterface ->
   String ->
   ServedStdlib ->
   RunProgram ->
   <IO> Result String (PreparedVm, LinkCounts)
-prepareServedVm pkg fingerprint stdlibRoot served checked = do
-  _ <- refuseOtherSources pkg fingerprint
+prepareServedVm digest pkg stdlibRoot served checked =
   match lowerUserOnly pkg (withServedDeclarations served checked)
-    Ok lowered => linkLowered pkg stdlibRoot lowered
+    Ok lowered => linkLowered digest pkg stdlibRoot lowered
     Err reason => do
       full <- served.fullDrive ()
-      (prepared, counts) <- linkWhole reason pkg stdlibRoot full
+      (prepared, counts) <- linkWhole reason digest pkg stdlibRoot full
       Ok (prepared, { counts | drives = 2 })
 
 -- [checked] with each module its drive served, whose tree is empty, given the
 -- load's declarations of it, stamped as the drive stamped the graph
 -- (`stampGraphDecls`).
 withServedDeclarations : ServedStdlib -> RunProgram -> RunProgram
+withServedDeclarations _ checked
+  | all (m => not (isEmpty (snd m))) checked.modules = checked
 withServedDeclarations served checked =
   let (_, stamped) =
-    stampGraphDecls checked.facts.pfSibling served.loadCore served.loadModules
+    stampGraphDecls
+      checked.facts.pfSibling
+      (map bodiless served.loadCore)
+      (map ((mid, decls) => (mid, map bodiless decls)) served.loadModules)
+  let byModule = M.fromList stamped
   let declared (mid, decls) = match decls
-    [] => (mid, optionOr [] (lookup mid stamped))
+    [] => (mid, optionOr [] (M.get mid byModule))
     _ => (mid, decls)
   { checked | modules = map declared checked.modules }
 
@@ -415,12 +414,14 @@ data UserLowered = UserLowered {
   loweredProgram : CProgram,
 }
 
-linkLowered : PackageInterface ->
+linkLowered : String ->
+  PackageInterface ->
   String ->
   UserLowered ->
   Result String (PreparedVm, LinkCounts)
-linkLowered pkg stdlibRoot lowered =
+linkLowered digest pkg stdlibRoot lowered =
   linkUserProgram
+    digest
     pkg
     stdlibRoot
     lowered.loweredUnit
@@ -445,6 +446,7 @@ lowerUserOnly pkg checked =
       (bodilessIn libs "core" checked.core)
       (map ((mid, decls) => (mid, bodilessIn libs mid decls)) modules)
   let units = ("core", coreD) :: modulesD
+  let pins = driverPins libs units
   let program =
     lowerUserVm
       (linkedRowsOfPackage pkg)
@@ -452,28 +454,29 @@ lowerUserOnly pkg checked =
       linkedConfig
       owner
       (withSymbolOrigins origins executedFacts)
-      coreD
-      modulesD
+      pins
+      units
   let unit = LinkedUnits {
     unitRuntime = checked.runtime,
     unitModules = modules,
     unitOwner = owner,
   }
-  match wholeLoweringClass pkg units origins program
+  match wholeLoweringClass pkg pins units origins program
     None => Ok UserLowered {
       loweredUnit = unit,
-      loweredPins = driverPins libs units,
+      loweredPins = pins,
       loweredProgram = program,
     }
     Some reason => Err reason
 
 -- The object of the whole [checked] program for the whole-path class [reason].
 linkWhole : String ->
+  String ->
   PackageInterface ->
   String ->
   RunProgram ->
   Result String (PreparedVm, LinkCounts)
-linkWhole reason pkg stdlibRoot checked =
+linkWhole reason digest pkg stdlibRoot checked =
   let (modules, executedFacts, owner) =
     executedUnits
       checked.paths
@@ -483,6 +486,7 @@ linkWhole reason pkg stdlibRoot checked =
       checked.modules
   linkWholeProgram
     reason
+    digest
     pkg
     stdlibRoot
     LinkedUnits {
@@ -513,15 +517,15 @@ linkedConfig = { defaultPassConfig | noInline = indexTwinNames }
 -- instance the package has no row for. [units] are the mangled trees and
 -- [origins] their symbol origins.
 wholeLoweringClass : PackageInterface ->
+  List String ->
   List (String, List Decl) ->
   SymbolOrigins ->
   CProgram ->
   Option String
-wholeLoweringClass pkg units origins program =
+wholeLoweringClass pkg pins units origins program =
   let libs = pkg.modules
   let named = Elems.fromList (foreignNames program)
   let libraryUnits = filter ((mid, _) => elem mid libs) units
-  let pins = driverPins libs units
   let unpinned =
     flatMap
       ((mid, decls) =>
@@ -532,15 +536,13 @@ wholeLoweringClass pkg units origins program =
                 (optionOr name (stripPrefix (mangledName mid "") name)))
           (flatMap declBinderNames decls))
       libraryUnits
-  let rowNames =
-    Elems.fromList
-      (map ((row : PackageBinding) => row.coreName) pkg.plan.bindings)
+  let (CProgram _ _ _ impls _ facts) = program
+  let rowNames = facts.factLinked.linkedTables.ltArities
   let keptMains = filter (mid => Elems.has (mangledName mid "main") named) libs
   let unlinkedFunctions =
     filter
-      (name => Elems.has name named && not (Elems.has name rowNames))
+      (name => Elems.has name named && not (omHasKey name rowNames))
       (flatMap (unit => flatMap declBinderNames (snd unit)) libraryUnits)
-  let (CProgram _ _ _ impls _ _) = program
   let ownKeys = Elems.fromList (map entryKey impls)
   let packageKeys =
     Elems.fromList (map ((row : PackageInstance) => row.key) pkg.plan.instances)
@@ -567,13 +569,14 @@ wholeLoweringClass pkg units origins program =
 -- names is a native reference to its package row, each library instance it
 -- names is imported, and the driver pins in [pins] are its only library
 -- bindings in bytecode.
-linkUserProgram : PackageInterface ->
+linkUserProgram : String ->
+  PackageInterface ->
   String ->
   LinkedUnits ->
   List String ->
   CProgram ->
   Result String (PreparedVm, LinkCounts)
-linkUserProgram pkg stdlibRoot unit pins lowered = do
+linkUserProgram digest pkg stdlibRoot unit pins lowered = do
   let program = withNamedInstances lowered
   let (CProgram binds _ _ _ _ facts) = program
   let domain = runtimeDomain (externDecls unit.unitRuntime)
@@ -588,7 +591,15 @@ linkUserProgram pkg stdlibRoot unit pins lowered = do
       unit.unitOwner
       program
       plan)
-  prepared <- finishLinked pkg stdlibRoot unit plan identity program emitted
+  prepared <- finishLinked
+    digest
+    pkg
+    stdlibRoot
+    unit
+    plan
+    identity
+    program
+    emitted
   Ok (
     prepared,
     LinkCounts {
@@ -627,12 +638,13 @@ withNamedInstances (program@(CProgram binds ctors ctorTypes impls externs facts)
 -- and every other one is classified (`classifyLibraryBindings`), each library
 -- instance its impls need is imported, and the counts name [reason].
 linkWholeProgram : String ->
+  String ->
   PackageInterface ->
   String ->
   LinkedUnits ->
   CProgram ->
   Result String (PreparedVm, LinkCounts)
-linkWholeProgram reason pkg stdlibRoot unit program = do
+linkWholeProgram reason digest pkg stdlibRoot unit program = do
   let domain = runtimeDomain (externDecls unit.unitRuntime)
   let libs = pkg.modules
   let links =
@@ -670,7 +682,15 @@ linkWholeProgram reason pkg stdlibRoot unit program = do
     Ok ()
   else
     Err "the object holds \{frames} library impl frames"
-  prepared <- finishLinked pkg stdlibRoot unit plan identity program emitted
+  prepared <- finishLinked
+    digest
+    pkg
+    stdlibRoot
+    unit
+    plan
+    identity
+    program
+    emitted
   Ok (
     prepared,
     LinkCounts {
@@ -716,7 +736,8 @@ refuseUnlinked refusals =
 -- [emitted] as the loader takes it: naming the package's digest, the library
 -- modules the program loads in its initialisation order and the files of the
 -- package and the program, validated, with its entry.
-finishLinked : PackageInterface ->
+finishLinked : String ->
+  PackageInterface ->
   String ->
   LinkedUnits ->
   EmitPlan ->
@@ -724,9 +745,9 @@ finishLinked : PackageInterface ->
   CProgram ->
   BytecodeObject ->
   Result String PreparedVm
-finishLinked pkg stdlibRoot unit plan identity program emitted = do
+finishLinked digest pkg stdlibRoot unit plan identity program emitted = do
   let object = { emitted |
-    package = Some (interfaceDigest pkg),
+    package = Some digest,
     needs =
       needsInProgramOrder
         pkg.modules
@@ -963,10 +984,10 @@ writeLinkReportFile file line =
     (writeFile file line)
 
 -- The package interface linked into this binary, or None when it links none.
-binaryPackage : Unit -> <IO> Result String (Option PackageInterface)
+binaryPackage : Unit -> <IO> Result String (Option (String, PackageInterface))
 binaryPackage _ = match vmPackageInterface ()
   None => Ok None
-  Some text => match decodeInterface text
+  Some text => match decodeInterfaceWithDigest text
     Ok pkg => Ok (Some pkg)
     Err reason =>
       Err
@@ -979,36 +1000,47 @@ sourcesFingerprint stdlibRoot = do
   csrc <- mapErr hostText (readFile "\{stdlibRoot}/core.mdk")
   stdlibFingerprint stdlibRoot rsrc csrc
 
--- What `run --engine vm` knows of the package before it drives the program:
--- the link policy, the package in this binary (None under `closed` or when it
--- carries none), the fingerprint of the stdlib sources and whether the package
--- applies to them (`packageApplies`).
+-- The verified interface digest travels with its package to the bytecode object.
 public export data LinkVerdict = LinkVerdict {
   linkPolicy : VmLinkPolicy,
-  linkPackage : Option PackageInterface,
-  linkFingerprint : Result String String,
+  linkPackage : Option (String, PackageInterface),
   linkApplicable : Result String Unit,
 }
 
--- The link verdict for the stdlib under [stdlibRoot]. `Err` is a policy that
--- does not parse or a package that does not decode, which refuses the run.
+-- The package records the sources its native code was built from. When the
+-- source tree matches the binary stamp, check those rows against the texts
+-- the loader actually parsed. Otherwise retain the whole-stdlib comparison.
+checkPackageSources : PackageInterface ->
+  String ->
+  Option (List (String, String)) ->
+  <FileRead> Result String Unit
+checkPackageSources pkg _ (Some rows) =
+  let built = M.fromList pkg.sourceDigests
+  match find ((mid, digest) => M.get mid built /= Some digest) rows
+    None => Ok ()
+    Some (mid, _) =>
+      Err
+        "the package was built from other stdlib sources than the program is lowered against: source digest of \{mid} differs"
+checkPackageSources pkg root None = do
+  sources <- mapErr
+    (reason => "cannot fingerprint the stdlib under \{root}: \{reason}")
+    (sourcesFingerprint root)
+  refuseOtherSources pkg sources
+
+-- Eval and a closed VM never request source digests or decode the package.
 export
-vmLinkVerdict : String -> <IO, FileRead> Result String LinkVerdict
-vmLinkVerdict stdlibRoot = do
+vmLinkVerdict : String ->
+  (Unit -> <IO> Option (List (String, String))) ->
+  <IO, FileRead> Result String LinkVerdict
+vmLinkVerdict stdlibRoot loaded = do
   policy <- vmLinkPolicy ()
   package <- if policy == LinkClosed then Ok None else binaryPackage ()
-  let fingerprint = match package
-    Some _ => sourcesFingerprint stdlibRoot
-    None => Err "no package"
-  let applicable = match (package, fingerprint)
-    (Some _, Err reason) =>
-      Err "cannot fingerprint the stdlib under \{stdlibRoot}: \{reason}"
-    (_, Ok sources) => packageApplies package sources
-    (None, _) => packageApplies None ""
+  let applicable = match package
+    None => packageApplies None ""
+    Some (_, pkg) => checkPackageSources pkg stdlibRoot (loaded ())
   Ok LinkVerdict {
     linkPolicy = policy,
     linkPackage = package,
-    linkFingerprint = fingerprint,
     linkApplicable = applicable,
   }
 
@@ -1030,29 +1062,28 @@ runVmProgram stdlibRoot link served checked reporting arguments = do
   match (
     vmPathFor verdict.linkPolicy (isSome reporting) verdict.linkApplicable,
     verdict.linkPackage,
-    verdict.linkFingerprint,
   )
-    (Refused reason, _, _) => refuseWith reason
-    (ViaClosed reason, _, _) => do
+    (Refused reason, _) => refuseWith reason
+    (ViaClosed reason, _) => do
       _ <- writeLinkReport (ReportClosed reason)
       runExecutedVm checked reporting arguments
-    (ViaPackage, Some pkg, Ok sources) =>
+    (ViaPackage, Some (digest, pkg)) =>
       let prepared = match served
-        Some stdlib => prepareServedVm pkg sources stdlibRoot stdlib checked
-        None => prepareLinkedVm pkg sources stdlibRoot checked
+        Some stdlib => prepareServedVm digest pkg stdlibRoot stdlib checked
+        None => prepareFullVm digest pkg stdlibRoot checked
       match prepared
         Err reason => refuseWith reason
         Ok (prepared, counts) => do
           _ <- writeLinkReport (ReportLinked counts)
           runPreparedReporting reporting arguments prepared
-    (ViaPackage, _, _) =>
+    (ViaPackage, None) =>
       Err "internal: the package applies but this binary has none"
 
-checkRuntimeExterns : M.Map String Unit -> List Reference -> Result String Unit
-checkRuntimeExterns _ [] = Ok ()
-checkRuntimeExterns names ((RuntimeExtern name) :: rest) =
-  if M.has name names then
-    checkRuntimeExterns names rest
-  else
-    Err ("unsupported runtime extern: " ++ name)
-checkRuntimeExterns names (_ :: rest) = checkRuntimeExterns names rest
+checkRuntimeExterns : List Reference -> Result String Unit
+checkRuntimeExterns [] = Ok ()
+checkRuntimeExterns ((RuntimeExtern name) :: rest) = do
+  call <- mapErr display (nativeCall name)
+  match call
+    None => Err ("unsupported runtime extern: " ++ name)
+    Some _ => checkRuntimeExterns rest
+checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest

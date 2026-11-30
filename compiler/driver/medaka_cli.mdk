@@ -71,6 +71,7 @@ import driver.interface_files.{
   seedStdlibFiles,
   interfacesDisabled,
   loadsStdlibModule,
+  packageSourceDigests,
 }
 import support.util.{
   envOr,
@@ -146,7 +147,7 @@ import frontend.parser.{
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
-import frontend.resolve.{ResolvedProgram, resolvedCore, resolvedModules}
+import frontend.resolve.{resolvedCore, resolvedModules}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
@@ -425,28 +426,31 @@ liveSourceFingerprint root =
       if h == "" then None else Some h
     _ => None
 
--- The staleness VERDICT, factored out of `checkSourceStaleness` (#846) so the
--- MCP layer (compiler/tools/mcp.mdk) can surface the SAME fingerprint check
--- per tool call, not just once as a CLI-startup stderr warning a tool-calling
--- agent never sees. `mcp.mdk` cannot import this module directly (medaka_cli
--- is the top of the dependency graph — it is the one that imports mcp.mdk),
--- so this is threaded down as a closure instead (`runMcpServer`'s 4th
--- argument): `Some compilerDir` on a mismatch, `None` when fresh, unknown
--- (no baked stamp — a dev build or a shipped binary), or the `compiler/`
--- directory itself is missing.
-sourceStalenessVerdict : Unit -> <IO> Option String
-sourceStalenessVerdict _ =
+-- An absent stamp or source tree leaves the identity unknown. Only a positive
+-- match lets the VM reuse the source check made at startup.
+data BuildSources =
+  | UnknownSources
+  | MatchingSources
+  | StaleSources String
+  deriving (Eq)
+
+buildSources : Unit -> <IO> BuildSources
+buildSources _ =
   let baked = buildFingerprint ()
-  if baked == "" then
-    None
-  else
-    let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-    let compilerDir = joinPath root "compiler"
-    if not (fileExists compilerDir) then
-      None
-    else do
-      live <- liveSourceFingerprint root
-      if live == baked then None else Some compilerDir
+  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let compilerDir = joinPath root "compiler"
+  if baked == "" || not (fileExists compilerDir) then
+    UnknownSources
+  else match liveSourceFingerprint root
+    None => UnknownSources
+    Some live =>
+      if live == baked then MatchingSources else StaleSources compilerDir
+
+-- The MCP repeats the source check per request.
+sourceStalenessVerdict : Unit -> <IO> Option String
+sourceStalenessVerdict _ = match buildSources ()
+  StaleSources dir => Some dir
+  _ => None
 
 -- C4 (docs/ops/CLI-CONFORMANCE.md §4): `run --json` and `test --json` are the
 -- invocations whose aborted run writes its envelope to stderr — `run`'s stdout
@@ -462,21 +466,20 @@ sourceStalenessVerdict _ =
 --
 -- MEDAKA_STRICT keeps its hard stop and keeps printing prose: it exits before
 -- any envelope can exist, so prose is the only channel there is.
-checkSourceStaleness : List String -> <IO> Unit
-checkSourceStaleness argv = match sourceStalenessVerdict ()
-  None => ()
-  Some compilerDir =>
-    let msg =
-      "warning: this ./medaka was built from compiler source that differs from "
-        ++ compilerDir
-        ++ "; rebuild with `make medaka`"
-    if envOr "MEDAKA_STRICT" "" /= "" then
-      dieMsg msg
-    else if envelopeOnStderrInvocation argv then
-      pendingStaleNotice := Some msg
-      registerEarlyNotice argv msg
-    else
-      ePutStrLn msg
+checkSourceStaleness : BuildSources -> List String -> <IO> Unit
+checkSourceStaleness (StaleSources compilerDir) argv =
+  let msg =
+    "warning: this ./medaka was built from compiler source that differs from "
+      ++ compilerDir
+      ++ "; rebuild with `make medaka`"
+  if envOr "MEDAKA_STRICT" "" /= "" then
+    dieMsg msg
+  else if envelopeOnStderrInvocation argv then
+    pendingStaleNotice := Some msg
+    registerEarlyNotice argv msg
+  else
+    ePutStrLn msg
+checkSourceStaleness _ _ = ()
 
 -- The check family's prelude: load `<stdlibDir>/core.mdki` into the prelude
 -- cache, and report a stale file on stderr, once per process: the interface,
@@ -666,12 +669,13 @@ orExit (Err msg) =
 main : <IO> Unit
 main =
   stageCountInit ()
-  checkSourceStaleness (args ())
-  runCli ()
+  let sources = buildSources ()
+  checkSourceStaleness sources (args ())
+  runCli sources
   stageDump ()
 
-runCli : Unit -> <IO> Unit
-runCli _ = match args ()
+runCli : BuildSources -> <IO> Unit
+runCli sources = match args ()
   [] => usage ()
   "help" :: _ => usage ()
   "--help" :: _ => usage ()
@@ -685,7 +689,7 @@ runCli _ = match args ()
   "fetch" :: rest => dispatchSub fetchHelpText runFetchCmd rest
   "add" :: rest => dispatchSub addHelpText runAddCmd rest
   "build" :: rest => runBuildCmd rest
-  "run" :: rest => dispatchSub runHelpText runRunCmd rest
+  "run" :: rest => dispatchSub runHelpText (runRunCmd sources) rest
   "test" :: rest => dispatchSub testHelpText runTestCmd rest
   "snapshot" :: rest => dispatchSub snapshotHelpText runSnapshotCmd rest
   "doc" :: rest => dispatchSub docHelpText runDocCmd rest
@@ -2763,8 +2767,8 @@ runEvalPerf perfOn target marks _ =
     (opSnap () - marks.marksOps)
   emitTotal perfOn (perfTEval - marks.marksStart)
 
-runRunCmd : List String -> <IO> Unit
-runRunCmd argv =
+runRunCmd : BuildSources -> List String -> <IO> Unit
+runRunCmd sources argv =
   let perfOn = perfEnabled ()
   setOpCounting perfOn
   let perfT0 = now ()
@@ -2886,7 +2890,11 @@ runRunCmd argv =
           flatStdlib
           ownedStdlib
           (siblingPairsOf roots modsWithPath)
-      let link = runLinkVerdict engine stdlibDir
+      let link = runLinkVerdict engine stdlibDir (_ =>
+        if sources == MatchingSources && not (interfacesDisabled ()) then
+          packageSourceDigests prelude modsWithPath
+        else
+          None)
       let drive = runDriveFor DriveFacts {
         dfEngine = engine,
         dfLink = link,
@@ -2919,7 +2927,7 @@ runRunCmd argv =
       let frontOf drove =
         frontEnd
           cliStdlibExportsEnv
-          (d => elaborateRun drove d executionDriver d.fdResolved)
+          (d => elaborateRun drove d executionDriver)
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
@@ -3100,9 +3108,9 @@ desugarPair (mid, p) = (mid, desugarIn mid p)
 elaborateRun : RunDrive ->
   FrontDriveIn ->
   EntryKey ->
-  ResolvedProgram ->
   <IO> (EntryAnalysis, TcReport, DriveOutputs)
-elaborateRun drive d executionDriver resolved =
+elaborateRun drive d executionDriver =
+  let resolved = d.fdResolved
   let modsD = resolvedModules resolved
   let (analysis, report, outputs) =
     analyzeKeyedReport

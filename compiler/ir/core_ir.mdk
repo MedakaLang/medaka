@@ -62,7 +62,9 @@ import frontend.ast.{
   noDeclLoc,
   noBinderId,
 }
-import support.ordmap.{OrdMap, omEmpty, omFromPairs, omInsert, omLookup}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromPairs, omInsert, omLookup, omMapValues
+}
 import ir.extern_types.{ExternDeclFact}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
 import support.util.{lenKey, reverseL, startsWith}
@@ -597,23 +599,20 @@ linkedRowsOf : List LinkedBinding ->
   List LinkedInstance ->
   List LinkedUnfolding ->
   LinkedRows
-linkedRowsOf bindings instances unfoldings = LinkedRows {
-  linkedBindings = bindings,
-  linkedInstances = instances,
-  linkedUnfoldings = unfoldings,
-  linkedTables = LinkedTables {
-    ltArities =
-      omFromPairs
-        (map ((row : LinkedBinding) => (row.lbName, row.lbArity)) bindings)
-        omEmpty,
-    ltDicts =
-      omFromPairs
-        (map ((row : LinkedBinding) => (row.lbName, row.lbDicts)) bindings)
-        omEmpty,
-    ltEntries = omFromPairs (flatMap linkedEntryRows instances) omEmpty,
-    ltLeast = fold leastLinkedArity omEmpty instances,
-  },
-}
+linkedRowsOf bindings instances unfoldings =
+  let byName =
+    fold (acc (b : LinkedBinding) => omInsert b.lbName b acc) omEmpty bindings
+  LinkedRows {
+    linkedBindings = bindings,
+    linkedInstances = instances,
+    linkedUnfoldings = unfoldings,
+    linkedTables = LinkedTables {
+      ltArities = omMapValues ((b : LinkedBinding) => b.lbArity) byName,
+      ltDicts = omMapValues ((b : LinkedBinding) => b.lbDicts) byName,
+      ltEntries = omFromPairs (flatMap linkedEntryRows instances) omEmpty,
+      ltLeast = fold leastLinkedArity omEmpty instances,
+    },
+  }
 
 export
 noLinkedRows : LinkedRows

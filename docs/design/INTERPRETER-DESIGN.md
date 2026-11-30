@@ -542,6 +542,21 @@ from source. The closed path and `--json` use the full drive. With the served dr
 the `startup4` probe typechecks one module, compared with thirteen when interfaces are
 disabled. The loader still reads and parses stdlib sources.
 
+The native package records the SHA-256 of each stdlib source, including `core`
+and `runtime`. When the startup fingerprint confirms the whole source tree matches
+the binary, the linker checks the texts the loader consumed against those rows.
+An unstamped binary, an unverified or changed tree, or disabled interfaces use the
+full stdlib fingerprint. The bytecode object carries the interface digest verified
+during package decoding.
+
+On the Linux build box, whole-process user instructions for linked VM hello
+fell from 567 million on GitLab main `b4b25b593` to 333 million. The four-import
+probe fell from 3,208 million to 1,381 million, with 12 modules typechecked on
+the baseline and one on the served drive. Each figure is the minimum of three
+fresh `perf stat -e instructions:u` processes with `MEDAKA_VM_LINK=require`.
+Both printed the same output. Eval, build and test still need the elaborated
+stdlib trees tracked by MedakaLang/medaka#4792.
+
 ## 4. The ABI is a contract (V0)
 
 The census found the ABI described in three places that disagree with the code:

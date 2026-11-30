@@ -61,9 +61,12 @@ runDriveFor facts = match (facts.dfEngine, facts.dfLink)
 -- The VM's link verdict for the stdlib under [stdlibRoot]; the eval engine
 -- reads no package, and never reads this.
 export
-runLinkVerdict : RunEngine -> String -> <IO, FileRead> Result String LinkVerdict
-runLinkVerdict EvalEngine _ = Err "the eval engine links no package"
-runLinkVerdict VmEngine stdlibRoot = vmLinkVerdict stdlibRoot
+runLinkVerdict : RunEngine ->
+  String ->
+  (Unit -> <IO> Option (List (String, String))) ->
+  <IO, FileRead> Result String LinkVerdict
+runLinkVerdict EvalEngine _ _ = Err "the eval engine links no package"
+runLinkVerdict VmEngine root loaded = vmLinkVerdict root loaded
 
 -- What the VM is told of a drive that served the stdlib: the load's desugared
 -- prelude [core] and [modules], and [fullDrive], a full drive of the same

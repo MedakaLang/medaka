@@ -1,5 +1,5 @@
 # META
-source_lines=146
+source_lines=149
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{RunEngine(..)}
@@ -65,9 +65,12 @@ runDriveFor facts = match (facts.dfEngine, facts.dfLink)
 -- The VM's link verdict for the stdlib under [stdlibRoot]; the eval engine
 -- reads no package, and never reads this.
 export
-runLinkVerdict : RunEngine -> String -> <IO, FileRead> Result String LinkVerdict
-runLinkVerdict EvalEngine _ = Err "the eval engine links no package"
-runLinkVerdict VmEngine stdlibRoot = vmLinkVerdict stdlibRoot
+runLinkVerdict : RunEngine ->
+  String ->
+  (Unit -> <IO> Option (List (String, String))) ->
+  <IO, FileRead> Result String LinkVerdict
+runLinkVerdict EvalEngine _ _ = Err "the eval engine links no package"
+runLinkVerdict VmEngine root loaded = vmLinkVerdict root loaded
 
 -- What the VM is told of a drive that served the stdlib: the load's desugared
 -- prelude [core] and [modules], and [fullDrive], a full drive of the same
@@ -164,9 +167,9 @@ finishRun options program entry cohWarns abort abortJson postPerf =
 (DData Public "DriveFacts" () ((variant "DriveFacts" (ConNamed (field "dfEngine" (TyCon "RunEngine")) (field "dfLink" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict"))) (field "dfJson" (TyCon "Bool")) (field "dfInterfaces" (TyCon "Bool")) (field "dfStdlibImport" (TyCon "Bool"))))) ())
 (DTypeSig true "runDriveFor" (TyFun (TyCon "DriveFacts") (TyCon "RunDrive")))
 (DFunDef false "runDriveFor" ((PVar "facts")) (EMatch (ETuple (EFieldAccess (EVar "facts") "dfEngine") (EFieldAccess (EVar "facts") "dfLink")) (arm (PTuple (PCon "VmEngine") (PCon "Ok" (PVar "verdict"))) ((GBool (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "facts") "dfInterfaces") (EFieldAccess (EVar "facts") "dfStdlibImport")) (EBinOp "==" (EApp (EApp (EApp (EVar "vmPathFor") (EFieldAccess (EVar "verdict") "linkPolicy")) (EFieldAccess (EVar "facts") "dfJson")) (EFieldAccess (EVar "verdict") "linkApplicable")) (EVar "ViaPackage"))))) (EVar "ServeStdlib")) (arm PWild () (EVar "CheckAll"))))
-(DTypeSig true "runLinkVerdict" (TyFun (TyCon "RunEngine") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict"))))))
-(DFunDef false "runLinkVerdict" ((PCon "EvalEngine") PWild) (EApp (EVar "Err") (ELit (LString "the eval engine links no package"))))
-(DFunDef false "runLinkVerdict" ((PCon "VmEngine") (PVar "stdlibRoot")) (EApp (EVar "vmLinkVerdict") (EVar "stdlibRoot")))
+(DTypeSig true "runLinkVerdict" (TyFun (TyCon "RunEngine") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict")))))))
+(DFunDef false "runLinkVerdict" ((PCon "EvalEngine") PWild PWild) (EApp (EVar "Err") (ELit (LString "the eval engine links no package"))))
+(DFunDef false "runLinkVerdict" ((PCon "VmEngine") (PVar "root") (PVar "loaded")) (EApp (EApp (EVar "vmLinkVerdict") (EVar "root")) (EVar "loaded")))
 (DTypeSig true "servedFor" (TyFun (TyCon "RunDrive") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))) (TyApp (TyCon "Option") (TyCon "ServedStdlib")))))))
 (DFunDef false "servedFor" ((PCon "CheckAll") PWild PWild PWild) (EVar "None"))
 (DFunDef false "servedFor" ((PCon "ServeStdlib") (PVar "core") (PVar "modules") (PVar "fullDrive")) (EApp (EVar "Some") (ERecordCreate "ServedStdlib" ((fa "loadCore" (EVar "core")) (fa "loadModules" (EVar "modules")) (fa "fullDrive" (EVar "fullDrive"))))))
@@ -188,9 +191,9 @@ finishRun options program entry cohWarns abort abortJson postPerf =
 (DData Public "DriveFacts" () ((variant "DriveFacts" (ConNamed (field "dfEngine" (TyCon "RunEngine")) (field "dfLink" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict"))) (field "dfJson" (TyCon "Bool")) (field "dfInterfaces" (TyCon "Bool")) (field "dfStdlibImport" (TyCon "Bool"))))) ())
 (DTypeSig true "runDriveFor" (TyFun (TyCon "DriveFacts") (TyCon "RunDrive")))
 (DFunDef false "runDriveFor" ((PVar "facts")) (EMatch (ETuple (EFieldAccess (EVar "facts") "dfEngine") (EFieldAccess (EVar "facts") "dfLink")) (arm (PTuple (PCon "VmEngine") (PCon "Ok" (PVar "verdict"))) ((GBool (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "facts") "dfInterfaces") (EFieldAccess (EVar "facts") "dfStdlibImport")) (EBinOp "==" (EApp (EApp (EApp (EVar "vmPathFor") (EFieldAccess (EVar "verdict") "linkPolicy")) (EFieldAccess (EVar "facts") "dfJson")) (EFieldAccess (EVar "verdict") "linkApplicable")) (EVar "ViaPackage"))))) (EVar "ServeStdlib")) (arm PWild () (EVar "CheckAll"))))
-(DTypeSig true "runLinkVerdict" (TyFun (TyCon "RunEngine") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict"))))))
-(DFunDef false "runLinkVerdict" ((PCon "EvalEngine") PWild) (EApp (EVar "Err") (ELit (LString "the eval engine links no package"))))
-(DFunDef false "runLinkVerdict" ((PCon "VmEngine") (PVar "stdlibRoot")) (EApp (EVar "vmLinkVerdict") (EVar "stdlibRoot")))
+(DTypeSig true "runLinkVerdict" (TyFun (TyCon "RunEngine") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict")))))))
+(DFunDef false "runLinkVerdict" ((PCon "EvalEngine") PWild PWild) (EApp (EVar "Err") (ELit (LString "the eval engine links no package"))))
+(DFunDef false "runLinkVerdict" ((PCon "VmEngine") (PVar "root") (PVar "loaded")) (EApp (EApp (EVar "vmLinkVerdict") (EVar "root")) (EVar "loaded")))
 (DTypeSig true "servedFor" (TyFun (TyCon "RunDrive") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))) (TyApp (TyCon "Option") (TyCon "ServedStdlib")))))))
 (DFunDef false "servedFor" ((PCon "CheckAll") PWild PWild PWild) (EVar "None"))
 (DFunDef false "servedFor" ((PCon "ServeStdlib") (PVar "core") (PVar "modules") (PVar "fullDrive")) (EApp (EVar "Some") (ERecordCreate "ServedStdlib" ((fa "loadCore" (EVar "core")) (fa "loadModules" (EVar "modules")) (fa "fullDrive" (EVar "fullDrive"))))))

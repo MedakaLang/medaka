@@ -706,6 +706,24 @@ seedModuleFiles inputs owned loaded
       raiseHighWaterTo done.sdHigh
       reverse done.sdVerdicts
 
+-- Source digests from the actual load, including the two prelude texts.
+-- A missing source in the loader cache makes the caller use the full fingerprint.
+export
+packageSourceDigests : PreludeInputs ->
+  List LoadedDecls ->
+  Option (List (String, String))
+packageSourceDigests inputs loaded = do
+  rows <- traverse
+    ((mid, path) => map (src => (mid, sha256Hex src)) (loadedSourceOf path))
+    (filterMap
+      ((_, path, _) =>
+        map (mid => (mid, path)) (moduleIdUnder inputs.pnStdlibDir path))
+      loaded)
+  Some
+    (("runtime", preludeSourceHash inputs.pnRuntimeSrc)
+      :: ("core", preludeSourceHash inputs.pnCoreSrc)
+      :: rows)
+
 -- Whether a load holds a stdlib module before its entry, one a seed reads the
 -- file of (`stdlibModulesOf`).
 export

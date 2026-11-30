@@ -10,7 +10,6 @@ verdictOf : VmLinkPolicy -> Bool -> LinkVerdict
 verdictOf policy applies = LinkVerdict {
   linkPolicy = policy,
   linkPackage = None,
-  linkFingerprint = Ok "sources",
   linkApplicable = if applies then Ok () else Err "other sources",
 }
 
@@ -116,4 +115,7 @@ test "each input alone sends the drive back to checking every module" = expectEa
 test "the eval engine reads no link verdict" =
   expectEqual
     (Err "the eval engine links no package")
-    (map (_ => ()) (runLinkVerdict EvalEngine "/nonexistent"))
+    (map
+      (_ => ())
+      (runLinkVerdict EvalEngine "/nonexistent" (_ =>
+        panic "eval read package sources")))

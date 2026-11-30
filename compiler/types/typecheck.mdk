@@ -2292,13 +2292,8 @@ chainArgs : DriveInputs ->
   DriveArgs
 chainArgs inputs valueMain chainKey stepKeys resolved =
   let preludeKey = resolvedPreludeKey resolved
-  driveArgs
-    inputs
-    valueMain
-    None
-    preludeKey
-    (chainKeyed chainKey stepKeys preludeKey)
-    resolved
+  let keyed = chainKeyed chainKey stepKeys preludeKey
+  driveArgs inputs valueMain None preludeKey keyed resolved
 
 -- The arguments of a drive over [resolved], with the `async` driver [executes] it
 -- runs, the prelude interface's key [preludeKey] and the chain key [keyed].  The
@@ -3349,21 +3344,24 @@ elaborateModulesWithReport inputs valueMain executes resolved =
 export
 elaborateModulesChainReport : DriveInputs ->
   Bool ->
+  String ->
+  StepKeys ->
+  ResolvedProgram ->
+  (ElabResult, TcReport, DriveOutputs)
+elaborateModulesChainReport inputs valueMain =
+  elaborateModulesKeyed inputs valueMain None
+
+export
+elaborateModulesKeyed : DriveInputs ->
+  Bool ->
   Option String ->
   String ->
   StepKeys ->
   ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
-elaborateModulesChainReport inputs valueMain executes chainKey stepKeys resolved =
-  fst
-    (elabTreesDrive
-      (driveArgs
-        inputs
-        valueMain
-        executes
-        None
-        (chainKeyed chainKey stepKeys (resolvedPreludeKey resolved))
-        resolved))
+elaborateModulesKeyed inputs valueMain executes chainKey stepKeys resolved =
+  let keyed = chainKeyed chainKey stepKeys (resolvedPreludeKey resolved)
+  fst (elabTreesDrive (driveArgs inputs valueMain executes None keyed resolved))
 
 -- The tree-producing drive of [args], as `elaborateModules` projects it.
 elabTreesDrive : DriveArgs -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)

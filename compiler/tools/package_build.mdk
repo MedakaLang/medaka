@@ -17,7 +17,7 @@ import types.typecheck.{
 }
 import driver.loader.{
   loadProgramFilesLocatedE, loadErrorMessage, stdinEntry, stdinReadOverride,
-  stdlibOwnership, modIdToPath, dropPathTriple
+  stdlibOwnership, modIdToPath, dropPathTriple, loadedSourceOf
 }
 import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, reportErrorMessages, internalFrontWalk
@@ -42,7 +42,10 @@ import ir.core_ir_lower.{
 }
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import ir.core_opt_unfold.{unfoldingRows}
-import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
+import tools.stdlib_fingerprint.{
+  packageModules, fingerprintSources, digestSources
+}
+import support.ordmap.{omEmpty, omInsert, omLookup}
 import list.{indexed, last}
 import string.{join, startsWith, stripPrefix, toChars, isAlphaNum}
 
@@ -158,8 +161,27 @@ buildPackageAt runtimeP coreP stdlibRoot = do
       elab.erCore
       stamped
       (factsOfElab elab)
-  fingerprint <- stdlibFingerprint root rsrc csrc
-  buildPackage fingerprint (desugaredPrelude rsrc) facts elab.erCore stamped
+  let paths =
+    fold
+      (acc (mid, path) => omInsert mid path acc)
+      omEmpty
+      (map modIdToPath loaded)
+  sources <- traverse
+    (mid => match omLookup mid paths
+      Some path => match loadedSourceOf path
+        Some source => Ok (mid, source)
+        None => Err "package: no loaded source for \{mid}"
+      None => Err "package: module \{mid} was not loaded")
+    (filter (/= "core") ids)
+  let sourceSnapshot = ("runtime", rsrc) :: ("core", csrc) :: sources
+  buildPackageWithSources
+    defaultPassConfig
+    (fingerprintSources sourceSnapshot)
+    (digestSources sourceSnapshot)
+    (desugaredPrelude rsrc)
+    facts
+    elab.erCore
+    stamped
 
 -- A module's name for its file: its path with [root] taken off, under
 -- `packageFileMark`. A package names its files by the path below the stdlib
@@ -189,6 +211,17 @@ buildPackageWith : PassConfig ->
   List (String, List Decl) ->
   Result String PackageArtifact
 buildPackageWith config fingerprint runtime facts core modules =
+  buildPackageWithSources config fingerprint [] runtime facts core modules
+
+buildPackageWithSources : PassConfig ->
+  String ->
+  List (String, String) ->
+  List Decl ->
+  ProgramFacts ->
+  List Decl ->
+  List (String, List Decl) ->
+  Result String PackageArtifact
+buildPackageWithSources config fingerprint sources runtime facts core modules =
   if config.wholeProgram then
     Err "package: a package is not lowered with the whole-program passes"
   else do
@@ -219,6 +252,7 @@ buildPackageWith config fingerprint runtime facts core modules =
       identity = identity,
       modules = libs,
       plan = emission.plan,
+      sourceDigests = sources,
       -- Read from the lowering itself, before any reach step: an entry whose
       -- every call in the package was unfolded is still a row a program needs.
       unfoldings =

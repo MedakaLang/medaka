@@ -1,5 +1,5 @@
 # META
-source_lines=63
+source_lines=72
 stages=DESUGAR,MARK
 # SOURCE
 -- The identity of a stdlib's sources: the module ids a package covers and the
@@ -42,6 +42,17 @@ moduleRow : String -> String -> String
 moduleRow mid text =
   "\{mid}\n\{intToString (B.length (B.encodeUtf8 text))}\n\{text}\n"
 
+-- The same source snapshot can supply both the package fingerprint and its
+-- per-module identities.
+export
+fingerprintSources : List (String, String) -> String
+fingerprintSources sources =
+  hash (join "" (map ((mid, text) => moduleRow mid text) sources))
+
+export
+digestSources : List (String, String) -> List (String, String)
+digestSources sources = map ((mid, text) => (mid, hash text)) sources
+
 -- The fingerprint of the stdlib under [root]: the hash of `runtime.mdk` and
 -- `core.mdk` (their texts [rsrc] and [csrc]) and of every other package
 -- module's source in module-id order. A package carries it in its identity, and
@@ -59,12 +70,10 @@ stdlibFingerprint root rsrc csrc = do
     (mid => mapErr hostText (readFile "\{root}/\{replaceAll "." "/" mid}.mdk"))
     others
   Ok
-    (hash
-      (join
-        ""
-        (moduleRow "runtime" rsrc
-          :: moduleRow "core" csrc
-          :: zipWith moduleRow others sources)))
+    (fingerprintSources
+      (("runtime", rsrc)
+        :: ("core", csrc)
+        :: zipWith (a b => (a, b)) others sources))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
@@ -79,8 +88,12 @@ stdlibFingerprint root rsrc csrc = do
 (DFunDef false "moduleIdOf" ((PVar "root") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "path"))) (ELam ((PVar "below")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripSuffix") (ELit (LString ".mdk"))) (EVar "below"))) (ELam ((PVar "stem")) (EIf (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (EBinOp "==" (EVar "stem") (ELit (LString "runtime")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "/"))) (ELit (LString "."))) (EVar "stem")))))))))
 (DTypeSig false "moduleRow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "moduleRow" ((PVar "mid") (PVar "text")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "B.length") (EApp (EVar "B.encodeUtf8") (EVar "text")))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\n"))))
+(DTypeSig true "fingerprintSources" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "fingerprintSources" ((PVar "sources")) (EApp (EVar "hash") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "text"))) (EApp (EApp (EVar "moduleRow") (EVar "mid")) (EVar "text")))) (EVar "sources")))))
+(DTypeSig true "digestSources" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "digestSources" ((PVar "sources")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "text"))) (ETuple (EVar "mid") (EApp (EVar "hash") (EVar "text"))))) (EVar "sources")))
 (DTypeSig true "stdlibFingerprint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "stdlibFingerprint" ((PVar "root") (PVar "rsrc") (PVar "csrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "packageModules") (EVar "root"))) (ELam ((PVar "ids")) (ELet false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (ELam ((PVar "mid")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))))) (EVar "others"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "hash") (EApp (EApp (EVar "join") (ELit (LString ""))) (EBinOp "::" (EApp (EApp (EVar "moduleRow") (ELit (LString "runtime"))) (EVar "rsrc")) (EBinOp "::" (EApp (EApp (EVar "moduleRow") (ELit (LString "core"))) (EVar "csrc")) (EApp (EApp (EApp (EVar "zipWith") (EVar "moduleRow")) (EVar "others")) (EVar "sources")))))))))))))
+(DFunDef false "stdlibFingerprint" ((PVar "root") (PVar "rsrc") (PVar "csrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "packageModules") (EVar "root"))) (ELam ((PVar "ids")) (ELet false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (ELam ((PVar "mid")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))))) (EVar "others"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "fingerprintSources") (EBinOp "::" (ETuple (ELit (LString "runtime")) (EVar "rsrc")) (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "csrc")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "a") (PVar "b")) (ETuple (EVar "a") (EVar "b")))) (EVar "others")) (EVar "sources"))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
@@ -95,5 +108,9 @@ stdlibFingerprint root rsrc csrc = do
 (DFunDef false "moduleIdOf" ((PVar "root") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "path"))) (ELam ((PVar "below")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripSuffix") (ELit (LString ".mdk"))) (EVar "below"))) (ELam ((PVar "stem")) (EIf (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (EBinOp "==" (EVar "stem") (ELit (LString "runtime")))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "/"))) (ELit (LString "."))) (EVar "stem")))))))))
 (DTypeSig false "moduleRow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "moduleRow" ((PVar "mid") (PVar "text")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "B.length") (EApp (EVar "B.encodeUtf8") (EVar "text")))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\n"))))
+(DTypeSig true "fingerprintSources" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "fingerprintSources" ((PVar "sources")) (EApp (EMethodRef "hash") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "text"))) (EApp (EApp (EVar "moduleRow") (EVar "mid")) (EVar "text")))) (EVar "sources")))))
+(DTypeSig true "digestSources" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "digestSources" ((PVar "sources")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "text"))) (ETuple (EVar "mid") (EApp (EMethodRef "hash") (EVar "text"))))) (EVar "sources")))
 (DTypeSig true "stdlibFingerprint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "stdlibFingerprint" ((PVar "root") (PVar "rsrc") (PVar "csrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "packageModules") (EVar "root"))) (ELam ((PVar "ids")) (ELet false (PVar "others") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "mid")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))))) (EVar "others"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EMethodRef "hash") (EApp (EApp (EVar "join") (ELit (LString ""))) (EBinOp "::" (EApp (EApp (EVar "moduleRow") (ELit (LString "runtime"))) (EVar "rsrc")) (EBinOp "::" (EApp (EApp (EVar "moduleRow") (ELit (LString "core"))) (EVar "csrc")) (EApp (EApp (EApp (EVar "zipWith") (EVar "moduleRow")) (EVar "others")) (EVar "sources")))))))))))))
+(DFunDef false "stdlibFingerprint" ((PVar "root") (PVar "rsrc") (PVar "csrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "packageModules") (EVar "root"))) (ELam ((PVar "ids")) (ELet false (PVar "others") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (ELam ((PVar "mid")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "."))) (ELit (LString "/"))) (EVar "mid")))) (ELit (LString ".mdk"))))))) (EVar "others"))) (ELam ((PVar "sources")) (EApp (EVar "Ok") (EApp (EVar "fingerprintSources") (EBinOp "::" (ETuple (ELit (LString "runtime")) (EVar "rsrc")) (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "csrc")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "a") (PVar "b")) (ETuple (EVar "a") (EVar "b")))) (EVar "others")) (EVar "sources"))))))))))))

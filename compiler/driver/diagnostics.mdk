@@ -2090,13 +2090,12 @@ stepKeysFor NoSteps owned mods =
 -- (`interface_files.seedStdlibFiles`) and records nothing, as `check`'s does; None
 -- for a single file, which loads no stdlib module.
 export
-servingKeys : FrontDriveIn -> Option ((Int, Int), StepKeys)
+servingKeys : FrontDriveIn -> Option StepKeys
 servingKeys d = match d.fdMods
   [] => None
   mods =>
     map
-      (generation =>
-        (generation, stepKeysFor NoSteps d.fdInputs.diStdlibOwned mods))
+      (_ => stepKeysFor NoSteps d.fdInputs.diStdlibOwned mods)
       (resolvedPreludeKey d.fdResolved)
 
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a

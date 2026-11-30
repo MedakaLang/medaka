@@ -1,6 +1,7 @@
 import backend.package_interface.{
-  PackageInterface(..), encodeInterface, decodeInterface, interfaceDigest,
-  missingExports, linkedRowsOfPackage, unfoldingRow
+  PackageInterface(..), encodeInterface, decodeInterface,
+  decodeInterfaceWithDigest, interfaceDigest, missingExports,
+  linkedRowsOfPackage, unfoldingRow
 }
 import ir.core_ir.{
   LinkedRows(..), LinkedBinding(..), LinkedInstance(..), LinkedMethod(..),
@@ -22,7 +23,8 @@ import string.{replaceOnce, take}
 import list.{drop, reverse}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
-  expectFalse, expectNotEqual, expectOkThen, expectTextContainsAll, expectTrue
+  expectFalse, expectNotEqual, expectOkThen, expectTextContainsAll, expectTrue,
+  fail
 }
 
 fixtureIdentity : PackageIdentity
@@ -85,11 +87,21 @@ fixtureUnfoldings = [
 
 fixture : PackageInterface
 fixture =
-  PackageInterface fixtureIdentity fixtureModules fixturePlan fixtureUnfoldings
+  PackageInterface
+    fixtureIdentity
+    fixtureModules
+    fixturePlan
+    [("runtime", "abc"), ("core", "def")]
+    fixtureUnfoldings
 
 withPlan : PackagePlan -> PackageInterface
 withPlan plan =
-  PackageInterface fixtureIdentity fixtureModules plan fixtureUnfoldings
+  PackageInterface
+    fixtureIdentity
+    fixtureModules
+    plan
+    fixture.sourceDigests
+    fixtureUnfoldings
 
 withUnfoldings : List LinkedUnfolding -> PackageInterface
 withUnfoldings rows = { fixture | unfoldings = rows }
@@ -116,6 +128,7 @@ test "an interface round trips through its text with every field intact" =
   expectOkThen
     (back => expectAll [
       expectEqual fixture.modules back.modules,
+      expectEqual fixture.sourceDigests back.sourceDigests,
       expectEqual fixture.plan back.plan,
       expectEqual
         (renderedRows fixture.unfoldings)
@@ -137,10 +150,11 @@ withVersion version p = match parseSExp (encodeInterface p)
     Ok (renderSExp (SList [tag, SAtom (hash (renderSExp edited)), edited]))
   _ => Err "the encoded interface has an unexpected shape"
 
-test "a text of a format before unfolding rows is refused" = expectAll [
+test "older interface formats are refused" = expectAll [
   refused "incompatible format" (withVersion "1" fixture),
   refused "incompatible format" (withVersion "2" fixture),
   refused "incompatible format" (withVersion "3" fixture),
+  refused "incompatible format" (withVersion "4" fixture),
   expectOkThen
     (back => expectAll [
       expectEqual fixture.plan back.plan,
@@ -148,8 +162,42 @@ test "a text of a format before unfolding rows is refused" = expectAll [
         (renderedRows fixture.unfoldings)
         (renderedRows back.unfoldings),
     ])
-    (flatMap decodeInterface (withVersion "4" fixture)),
+    (flatMap decodeInterface (withVersion "5" fixture)),
 ]
+
+test "the decoder returns the verified canonical digest for canonical and noncanonical text" =
+  let text = encodeInterface fixture
+  let spaced =
+    replaceOnce "(package-interface 5 " "(package-interface   5 " text
+  expectEach [
+    (
+      "canonical",
+      expectOkThen
+        ((digest, _) => expectEqual (interfaceDigest fixture) digest)
+        (decodeInterfaceWithDigest text),
+    ),
+    (
+      "extra body whitespace",
+      match spaced
+        Ok other =>
+          expectOkThen
+            ((digest, _) => expectEqual (interfaceDigest fixture) digest)
+            (decodeInterfaceWithDigest other)
+        Err reason => fail reason,
+    ),
+  ]
+
+test "a damaged nested identity is refused under a valid outer digest" =
+  match parseSExp (encodeInterface fixture)
+    Ok (SList [tag, _, SList (head :: version :: (SAtom identity) :: fields)]) =>
+      match replaceOnce "fp-one" "fp-onf" identity
+        Ok damaged =>
+          let edited = SList (head :: version :: SAtom damaged :: fields)
+          decodedWith
+            "identity: integrity failure"
+            (renderSExp (SList [tag, SAtom (hash (renderSExp edited)), edited]))
+        Err reason => fail reason
+    _ => fail "could not parse the interface"
 
 -- The text of [p] with its first unfolding row replaced by [row] and a digest
 -- that matches the edited body, so only the row can refuse it.
@@ -307,6 +355,10 @@ test "the digest moves with every part of the interface" =
           ),
           ("module order", { fixture | modules = ["b", "a", "c"] }),
           ("added module", { fixture | modules = "d" :: fixtureModules }),
+          (
+            "source digest",
+            { fixture | sourceDigests = [("runtime", "changed")] },
+          ),
           (
             "an unfolding's literal",
             withUnfoldings
