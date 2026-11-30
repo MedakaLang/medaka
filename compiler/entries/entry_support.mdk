@@ -56,6 +56,8 @@ import frontend.resolve.{
 import driver.interface_files.{
   loadPreludeElab,
   loadPreludeInterface,
+  PreludeInputs(..),
+  seedStdlibTreeFiles,
   preludeCompilerEnv,
   shippedInputs,
 }
@@ -75,12 +77,13 @@ import driver.front_gate.{
 }
 export import support.util.{rootsOrDefault}
 import support.util.{anyList, splitLast, startsWith, joinNl, filterList}
-import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..)}
+import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys}
 import types.typecheck.{
   defaultDriveInputs,
   driveInputsFor,
   elaborateOneFacts,
   elaborateModulesWithReport,
+  elaborateModulesKeyed,
 }
 import support.path.{baseOf, dirOf, joinPath, canonicalOrSelf}
 import list.{last}
@@ -90,6 +93,8 @@ import driver.diagnostics.{
   CheckJson,
   Diag,
   FrontInput(..),
+  FrontDriveIn(..),
+  servingTreeKeys,
   FrontOutput(..),
   FrontPolicy(..),
   ChainSteps(..),
@@ -109,7 +114,7 @@ import driver.diagnostics.{
 import types.target_profile.{
   TargetProfile, selectProfile, selectedProfile, targetProfileEnv
 }
-import tools.check_policy.{EntryAnalysis(..), analyzeProgramReport}
+import tools.check_policy.{EntryAnalysis(..), analyzeKeyedReport}
 import tools.target_check.{targetRefusal, ppTargetDiag}
 import backend.core_validate.{checkedTarget, checkedTargetOf}
 import eval.eval.{evalOneOutputFacts, funNamesOf, dropShadowedExp}
@@ -262,6 +267,7 @@ askResolved ask modsD = match (ask.askFront, ask.askPreludeSrcs)
 -- module ids).
 public export data EmitAsk = EmitAsk {
   askPreludeSrcs : (String, String),
+  askShipped : Option PreludeInputs,
   askFront : EmitFront,
   askOwnership : (Bool, List String),
   askSibling : List SiblingPair,
@@ -290,15 +296,15 @@ emitDriveInputs profile ask = match (ask.askOwnership, ask.askPreludeSrcs)
 -- (`preludeCompilerEnv`); with none, or with a file that does not load, the
 -- drive elaborates core as it always did.  This process prints nothing about
 -- either file: the verb that spawned it reports the verdict.
-holdShippedPrelude : String -> String -> String -> <IO> Unit
+holdShippedPrelude : String -> String -> String -> <IO> Option PreludeInputs
 holdShippedPrelude stdlibDir rsrc csrc = match getEnv preludeCompilerEnv
-  None => ()
-  Some "" => ()
+  None => None
+  Some "" => None
   Some id =>
     let inputs = { shippedInputs stdlibDir rsrc csrc | pnCompiler = id }
     let _ = loadPreludeInterface inputs
     let _ = loadPreludeElab inputs
-    ()
+    Some inputs
 
 -- `driveModules` for a terminal that needs the loader's `(modId, path, decls)`
 -- triples and the route's ask (`runEmitAsked`) as well — the emit drivers do,
@@ -401,9 +407,7 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
         let verdict = frontGate allowInternal (dirOf coreP) rsrc csrc entry
         writeGateAck ()
         match verdict
-          Err msg =>
-            ePutStrLn msg
-            stageExit emitDiagExitCode
+          Err msg => refuseBuild msg
           Ok g =>
             let resolved = g.fgResolved
             emitLoaded
@@ -456,9 +460,7 @@ refuseResolved OracleProbe _ _ _ _ = ()
 refuseResolved EmitterChild stdlibDir entry mods resolved =
   match resolveRefusal stdlibDir entry mods resolved
     None => ()
-    Some msg =>
-      ePutStrLn msg
-      stageExit emitDiagExitCode
+    Some msg => refuseBuild msg
 
 -- A `--json` refusal: the envelope goes to the file, nothing to stderr, under
 -- the code that tells `build` the child's verdict is a diagnostic.
@@ -488,7 +490,7 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   List (String, List Decl) ->
   <IO> Unit
 emitLoaded runEmit srcs frontOf coreP entry roots mods runtimeD coreD modsD =
-  holdShippedPrelude (dirOf coreP) (fst srcs) (snd srcs)
+  let shipped = holdShippedPrelude (dirOf coreP) (fst srcs) (snd srcs)
   -- Only a `medaka test` scratch entry stands for another file: the
   -- `scratchEntryName` prefixes of native_test_decls, native_props and
   -- native_doctest.
@@ -511,6 +513,7 @@ emitLoaded runEmit srcs frontOf coreP entry roots mods runtimeD coreD modsD =
   let front = frontOf sibling
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
+    askShipped = shipped,
     askFront = front,
     askOwnership = ownership,
     askSibling = sibling,
@@ -633,6 +636,27 @@ selectTargetProfileOfEnv _ = match selectProfile (getEnv targetProfileEnv) None
     failWith ("error: " ++ m)
     None
 
+-- The module files carry the same compiler identity as the held prelude.
+-- A JSON build owns its diagnostics envelope and uses the source drive.
+emitTreeKeys : EmitAsk -> FrontDriveIn -> <IO> Option StepKeys
+emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
+  (Some inputs, EmitResolved _) =>
+    let (_, owned) = ask.askOwnership
+    let seeded =
+      seedStdlibTreeFiles
+        refuseBuild
+        inputs
+        owned
+        d.fdMods
+        (resolvedModules d.fdResolved)
+    servingTreeKeys seeded d
+  _ => None
+
+refuseBuild : String -> <IO> Unit
+refuseBuild msg =
+  ePutStrLn msg
+  stageExit emitDiagExitCode
+
 -- One elaboration either way.  With a profile it is `check-policy`'s analysis,
 -- the same drive `elaborateModules` runs with the entry's schemes and
 -- invocation table kept, so the refusal costs no second drive.  It is the
@@ -640,7 +664,8 @@ selectTargetProfileOfEnv _ = match selectProfile (getEnv targetProfileEnv) None
 -- and the drive whose trees are emitted, so it returns that print's evidence
 -- and judges an `Async` main's application to `asyncDriver`.  `paths` spells
 -- each module's file as the refusal is reported.
-elaborateForTarget : ManifestRequirement ->
+elaborateForTarget : Option StepKeys ->
+  ManifestRequirement ->
   DriveInputs ->
   EntryKey ->
   Option TargetProfile ->
@@ -648,23 +673,25 @@ elaborateForTarget : ManifestRequirement ->
   List (String, String) ->
   ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs, List Diag)
-elaborateForTarget requirement inputs asyncDriver None _ _ resolved =
-  let (elaborated, report, outputs) =
-    elaborateModulesWithReport
-      (match requirement
-        RawUnchecked => inputs
-        CheckedEntry key protocol => { inputs |
-          diExecutedMainDriver = Some asyncDriver,
-          diManifestRequests =
-            ExactEntry key protocol :: inputs.diManifestRequests,
-        })
-      (valueMainCandidate (resolvedCore resolved) (resolvedModules resolved))
-      (Some asyncDriver.binding)
-      resolved
+elaborateForTarget keys requirement inputs asyncDriver None _ _ resolved =
+  let request = match requirement
+    RawUnchecked => inputs
+    CheckedEntry key protocol => { inputs |
+      diExecutedMainDriver = Some asyncDriver,
+      diManifestRequests = ExactEntry key protocol :: inputs.diManifestRequests,
+    }
+  let valueMain =
+    valueMainCandidate (resolvedCore resolved) (resolvedModules resolved)
+  let executes = Some asyncDriver.binding
+  let (elaborated, report, outputs) = match keys
+    None => elaborateModulesWithReport request valueMain executes resolved
+    Some steps =>
+      fst (elaborateModulesKeyed request valueMain executes "" steps resolved)
   (elaborated, report, outputs, [])
-elaborateForTarget _requirement inputs asyncDriver (Some p) modsWithPath paths resolved =
+elaborateForTarget keys _requirement inputs asyncDriver (Some p) modsWithPath paths resolved =
   let (analysis, report, outputs) =
-    analyzeProgramReport
+    analyzeKeyedReport
+      keys
       (executedMainInputs inputs asyncDriver (resolvedModules resolved))
       (valueMainCandidate (resolvedCore resolved) (resolvedModules resolved))
       (Some asyncDriver.binding)
@@ -786,6 +813,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       let profile = selectTargetProfileOfEnv ()
       let (_, report, outputs, refusal) =
         elaborateForTarget
+          (emitTreeKeys ask d)
           requirement
           (emitDriveInputs profile ask)
           asyncDriver
