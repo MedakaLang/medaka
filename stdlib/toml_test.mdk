@@ -315,6 +315,17 @@ test "a table name that is no TOML name is refused" = expectEach [
   ),
 ]
 
+-- After a trailing `.` the next segment would start at the end of the text.
+test "a table name that ends in a dot is refused" = expectEach [
+  ("[a.]", expectErrContains "table name 'a.'" (parse "[a.]\nk = 1")),
+  ("[[a.]]", expectErrContains "table name 'a.'" (parse "[[a.]]\nk = 1")),
+  ("[a . ]", expectErrContains "table name 'a .'" (parse "[a . ]\nk = 1")),
+  (
+    "[\"a\".]",
+    expectErrContains "table name '\"a\".'" (parse "[\"a\".]\nk = 1"),
+  ),
+]
+
 -- ── Basic-string escapes ─────────────────────────────────────────────────────
 
 -- The one-character string for a code point.
@@ -414,6 +425,22 @@ test "an invalid string is an Err naming the key and the character" = expectEach
         (parse "xs = [\"ok\", \"\\q\"]"),
     ),
   ]
+
+-- The backslash is the last character, so its escape would start at the end.
+test "a string that ends in a backslash is unterminated" = expectEach [
+  (
+    "a value",
+    expectErrContains "key 'k': unterminated string" (parse "k = \"a\\"),
+  ),
+  (
+    "an array item",
+    expectErrContains "key 'xs': unterminated string" (parse "xs = [\"a\\"),
+  ),
+  (
+    "a quoted key",
+    expectErrContains "(quoted key)': unterminated string" (parse "\"a\\"),
+  ),
+]
 
 test "an escaped quote does not end a string or start a comment" = expectEach [
   ("quote then hash", expectEqual (str "a\"#b") (parse "k = \"a\\\"#b\" # c")),

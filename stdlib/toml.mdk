@@ -170,7 +170,8 @@ hexDigit d = match toDigit d
   Some c => charToStr c
   None => "?"
 
--- The character after a backslash at `i`.
+-- The character after a backslash at `i`.  It is read only once `i` is known
+-- to be in bounds: a `where` binding is evaluated before the guards.
 parseEscape : String ->
   Array Char ->
   Int ->
@@ -178,23 +179,22 @@ parseEscape : String ->
   Result String (String, Int)
 parseEscape key arr i acc
   | i >= arrayLength arr = Err (unterminatedMsg key)
-  | c == 'u' = parseUnicodeEscape key arr (i + 1) 4 acc
-  | c == 'U' = parseUnicodeEscape key arr (i + 1) 8 acc
-  | otherwise = match simpleEscape c
-    Some d => parseQuotedBody key arr (i + 1) (d :: acc)
-    None =>
-      Err
-        (stringConcat [
-          "invalid string for key '",
-          key,
-          "': unknown escape ",
-          if charCode c > 32 && charCode c < 127 then
-            stringConcat ["'\\", charToStr c, "'"]
-          else
-            describeChar c,
-        ])
-  where
-    c = arrayGetUnsafe i arr
+  | otherwise = match arrayGetUnsafe i arr
+    'u' => parseUnicodeEscape key arr (i + 1) 4 acc
+    'U' => parseUnicodeEscape key arr (i + 1) 8 acc
+    c => match simpleEscape c
+      Some d => parseQuotedBody key arr (i + 1) (d :: acc)
+      None =>
+        Err
+          (stringConcat [
+            "invalid string for key '",
+            key,
+            "': unknown escape ",
+            if charCode c > 32 && charCode c < 127 then
+              stringConcat ["'\\", charToStr c, "'"]
+            else
+              describeChar c,
+          ])
 
 -- The character a one-letter escape stands for.
 simpleEscape : Char -> Option Char
@@ -353,17 +353,17 @@ isBareKeyChar c = isAlphaNum c || c == '_' || c == '-'
 -- The key at `i`, as TOML reads it, and the index after it: a bare key, a
 -- basic-quoted key with its escapes decoded, or a literal-quoted key.  `None`
 -- when no key starts at `i`.  The key may be empty or hold `.`; the caller
--- decides what that means.
+-- decides what that means.  `i` may be `n`, as after a header's trailing `.`,
+-- so the character is read only below that guard.
 readKey : Array Char -> Int -> Int -> Result String (Option (String, Int))
 readKey arr n i
   | i >= n = Ok None
-  | c == '"' = map Some (parseQuotedStr quotedKeyLabel arr i)
-  | c == '\'' = map Some (parseLiteralKey arr n (i + 1) [])
-  | otherwise =
-    let j = bareEnd arr n i
-    if j == i then Ok None else Ok (Some (charsText arr i j, j))
-  where
-    c = arrayGetUnsafe i arr
+  | otherwise = match arrayGetUnsafe i arr
+    '"' => map Some (parseQuotedStr quotedKeyLabel arr i)
+    '\'' => map Some (parseLiteralKey arr n (i + 1) [])
+    _ =>
+      let j = bareEnd arr n i
+      if j == i then Ok None else Ok (Some (charsText arr i j, j))
 
 -- The characters at indices `[lo, hi)` of `arr`, as a string.
 charsText : Array Char -> Int -> Int -> String

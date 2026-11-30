@@ -174,7 +174,8 @@ hexDigit d = match toDigit d
   Some c => charToStr c
   None => "?"
 
--- The character after a backslash at `i`.
+-- The character after a backslash at `i`.  It is read only once `i` is known
+-- to be in bounds: a `where` binding is evaluated before the guards.
 parseEscape : String ->
   Array Char ->
   Int ->
@@ -182,23 +183,22 @@ parseEscape : String ->
   Result String (String, Int)
 parseEscape key arr i acc
   | i >= arrayLength arr = Err (unterminatedMsg key)
-  | c == 'u' = parseUnicodeEscape key arr (i + 1) 4 acc
-  | c == 'U' = parseUnicodeEscape key arr (i + 1) 8 acc
-  | otherwise = match simpleEscape c
-    Some d => parseQuotedBody key arr (i + 1) (d :: acc)
-    None =>
-      Err
-        (stringConcat [
-          "invalid string for key '",
-          key,
-          "': unknown escape ",
-          if charCode c > 32 && charCode c < 127 then
-            stringConcat ["'\\", charToStr c, "'"]
-          else
-            describeChar c,
-        ])
-  where
-    c = arrayGetUnsafe i arr
+  | otherwise = match arrayGetUnsafe i arr
+    'u' => parseUnicodeEscape key arr (i + 1) 4 acc
+    'U' => parseUnicodeEscape key arr (i + 1) 8 acc
+    c => match simpleEscape c
+      Some d => parseQuotedBody key arr (i + 1) (d :: acc)
+      None =>
+        Err
+          (stringConcat [
+            "invalid string for key '",
+            key,
+            "': unknown escape ",
+            if charCode c > 32 && charCode c < 127 then
+              stringConcat ["'\\", charToStr c, "'"]
+            else
+              describeChar c,
+          ])
 
 -- The character a one-letter escape stands for.
 simpleEscape : Char -> Option Char
@@ -357,17 +357,17 @@ isBareKeyChar c = isAlphaNum c || c == '_' || c == '-'
 -- The key at `i`, as TOML reads it, and the index after it: a bare key, a
 -- basic-quoted key with its escapes decoded, or a literal-quoted key.  `None`
 -- when no key starts at `i`.  The key may be empty or hold `.`; the caller
--- decides what that means.
+-- decides what that means.  `i` may be `n`, as after a header's trailing `.`,
+-- so the character is read only below that guard.
 readKey : Array Char -> Int -> Int -> Result String (Option (String, Int))
 readKey arr n i
   | i >= n = Ok None
-  | c == '"' = map Some (parseQuotedStr quotedKeyLabel arr i)
-  | c == '\'' = map Some (parseLiteralKey arr n (i + 1) [])
-  | otherwise =
-    let j = bareEnd arr n i
-    if j == i then Ok None else Ok (Some (charsText arr i j, j))
-  where
-    c = arrayGetUnsafe i arr
+  | otherwise = match arrayGetUnsafe i arr
+    '"' => map Some (parseQuotedStr quotedKeyLabel arr i)
+    '\'' => map Some (parseLiteralKey arr n (i + 1) [])
+    _ =>
+      let j = bareEnd arr n i
+      if j == i then Ok None else Ok (Some (charsText arr i j, j))
 
 -- The characters at indices `[lo, hi)` of `arr`, as a string.
 charsText : Array Char -> Int -> Int -> String
@@ -1264,7 +1264,7 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "hexDigit" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hexDigit" ((PVar "d")) (EMatch (EApp (EVar "toDigit") (EVar "d")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "charToStr") (EVar "c"))) (arm (PCon "None") () (ELit (LString "?")))))
 (DTypeSig false "parseEscape" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Int"))))))))
-(DFunDef false "parseEscape" ((PVar "key") (PVar "arr") (PVar "i") (PVar "acc")) (ELetGroup ((lgb "c" (clause () (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "Err") (EApp (EVar "unterminatedMsg") (EVar "key"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "u"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseUnicodeEscape") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 4))) (EVar "acc")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "U"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseUnicodeEscape") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 8))) (EVar "acc")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "simpleEscape") (EVar "c")) (arm (PCon "Some" (PVar "d")) () (EApp (EApp (EApp (EApp (EVar "parseQuotedBody") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "d") (EVar "acc")))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "invalid string for key '")) (EVar "key") (ELit (LString "': unknown escape ")) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "'\\")) (EApp (EVar "charToStr") (EVar "c")) (ELit (LString "'")))) (EApp (EVar "describeChar") (EVar "c")))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DFunDef false "parseEscape" ((PVar "key") (PVar "arr") (PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "Err") (EApp (EVar "unterminatedMsg") (EVar "key"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (arm (PLit (LChar "u")) () (EApp (EApp (EApp (EApp (EApp (EVar "parseUnicodeEscape") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 4))) (EVar "acc"))) (arm (PLit (LChar "U")) () (EApp (EApp (EApp (EApp (EApp (EVar "parseUnicodeEscape") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 8))) (EVar "acc"))) (arm (PVar "c") () (EMatch (EApp (EVar "simpleEscape") (EVar "c")) (arm (PCon "Some" (PVar "d")) () (EApp (EApp (EApp (EApp (EVar "parseQuotedBody") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "d") (EVar "acc")))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "invalid string for key '")) (EVar "key") (ELit (LString "': unknown escape ")) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "'\\")) (EApp (EVar "charToStr") (EVar "c")) (ELit (LString "'")))) (EApp (EVar "describeChar") (EVar "c")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "simpleEscape" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Char"))))
 (DFunDef false "simpleEscape" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "b"))) (EApp (EVar "charFromCode") (ELit (LInt 8))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EVar "charFromCode") (ELit (LInt 9))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EVar "charFromCode") (ELit (LInt 10))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EVar "charFromCode") (ELit (LInt 12))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "r"))) (EApp (EVar "charFromCode") (ELit (LInt 13))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EVar "Some") (ELit (LChar "\""))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EVar "Some") (ELit (LChar "\\"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "parseUnicodeEscape" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Int")))))))))
@@ -1288,7 +1288,7 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "isBareKeyChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isBareKeyChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))))
 (DTypeSig false "readKey" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))))
-(DFunDef false "readKey" ((PVar "arr") (PVar "n") (PVar "i")) (ELetGroup ((lgb "c" (clause () (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))))) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EVar "None")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EApp (EVar "parseQuotedStr") (EVar "quotedKeyLabel")) (EVar "arr")) (EVar "i"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "'"))) (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EApp (EApp (EVar "parseLiteralKey") (EVar "arr")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "j") (EApp (EApp (EApp (EVar "bareEnd") (EVar "arr")) (EVar "n")) (EVar "i"))) (DoExpr (EIf (EBinOp "==" (EVar "j") (EVar "i")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "charsText") (EVar "arr")) (EVar "i")) (EVar "j")) (EVar "j"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DFunDef false "readKey" ((PVar "arr") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EVar "None")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (arm (PLit (LChar "\"")) () (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EApp (EVar "parseQuotedStr") (EVar "quotedKeyLabel")) (EVar "arr")) (EVar "i")))) (arm (PLit (LChar "'")) () (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EApp (EApp (EApp (EVar "parseLiteralKey") (EVar "arr")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)))) (arm PWild () (EBlock (DoLet false false (PVar "j") (EApp (EApp (EApp (EVar "bareEnd") (EVar "arr")) (EVar "n")) (EVar "i"))) (DoExpr (EIf (EBinOp "==" (EVar "j") (EVar "i")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "charsText") (EVar "arr")) (EVar "i")) (EVar "j")) (EVar "j"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "charsText" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "charsText" ((PVar "arr") (PVar "lo") (PVar "hi")) (EBinOp "|>" (EBinOp "|>" (EVar "arr") (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi"))) (EVar "stringFromChars")))
 (DTypeSig false "bareEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -1490,7 +1490,7 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "hexDigit" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hexDigit" ((PVar "d")) (EMatch (EApp (EVar "toDigit") (EVar "d")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "charToStr") (EVar "c"))) (arm (PCon "None") () (ELit (LString "?")))))
 (DTypeSig false "parseEscape" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Int"))))))))
-(DFunDef false "parseEscape" ((PVar "key") (PVar "arr") (PVar "i") (PVar "acc")) (ELetGroup ((lgb "c" (clause () (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "Err") (EApp (EVar "unterminatedMsg") (EVar "key"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "u"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseUnicodeEscape") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 4))) (EVar "acc")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "U"))) (EApp (EApp (EApp (EApp (EApp (EVar "parseUnicodeEscape") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 8))) (EVar "acc")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "simpleEscape") (EVar "c")) (arm (PCon "Some" (PVar "d")) () (EApp (EApp (EApp (EApp (EVar "parseQuotedBody") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "d") (EVar "acc")))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "invalid string for key '")) (EVar "key") (ELit (LString "': unknown escape ")) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "'\\")) (EApp (EVar "charToStr") (EVar "c")) (ELit (LString "'")))) (EApp (EVar "describeChar") (EVar "c")))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DFunDef false "parseEscape" ((PVar "key") (PVar "arr") (PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "Err") (EApp (EVar "unterminatedMsg") (EVar "key"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (arm (PLit (LChar "u")) () (EApp (EApp (EApp (EApp (EApp (EVar "parseUnicodeEscape") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 4))) (EVar "acc"))) (arm (PLit (LChar "U")) () (EApp (EApp (EApp (EApp (EApp (EVar "parseUnicodeEscape") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 8))) (EVar "acc"))) (arm (PVar "c") () (EMatch (EApp (EVar "simpleEscape") (EVar "c")) (arm (PCon "Some" (PVar "d")) () (EApp (EApp (EApp (EApp (EVar "parseQuotedBody") (EVar "key")) (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "d") (EVar "acc")))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "invalid string for key '")) (EVar "key") (ELit (LString "': unknown escape ")) (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "'\\")) (EApp (EVar "charToStr") (EVar "c")) (ELit (LString "'")))) (EApp (EVar "describeChar") (EVar "c")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "simpleEscape" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Char"))))
 (DFunDef false "simpleEscape" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "b"))) (EApp (EVar "charFromCode") (ELit (LInt 8))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EVar "charFromCode") (ELit (LInt 9))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EVar "charFromCode") (ELit (LInt 10))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EVar "charFromCode") (ELit (LInt 12))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "r"))) (EApp (EVar "charFromCode") (ELit (LInt 13))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EVar "Some") (ELit (LChar "\""))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EVar "Some") (ELit (LChar "\\"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "parseUnicodeEscape" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Int")))))))))
@@ -1514,7 +1514,7 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "isBareKeyChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isBareKeyChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))))
 (DTypeSig false "readKey" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))))
-(DFunDef false "readKey" ((PVar "arr") (PVar "n") (PVar "i")) (ELetGroup ((lgb "c" (clause () (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))))) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EVar "None")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EApp (EVar "parseQuotedStr") (EVar "quotedKeyLabel")) (EVar "arr")) (EVar "i"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "'"))) (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EApp (EApp (EVar "parseLiteralKey") (EVar "arr")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "j") (EApp (EApp (EApp (EVar "bareEnd") (EVar "arr")) (EVar "n")) (EVar "i"))) (DoExpr (EIf (EBinOp "==" (EVar "j") (EVar "i")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "charsText") (EVar "arr")) (EVar "i")) (EVar "j")) (EVar "j"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DFunDef false "readKey" ((PVar "arr") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "Ok") (EVar "None")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (arm (PLit (LChar "\"")) () (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EApp (EVar "parseQuotedStr") (EVar "quotedKeyLabel")) (EVar "arr")) (EVar "i")))) (arm (PLit (LChar "'")) () (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EApp (EApp (EApp (EVar "parseLiteralKey") (EVar "arr")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)))) (arm PWild () (EBlock (DoLet false false (PVar "j") (EApp (EApp (EApp (EVar "bareEnd") (EVar "arr")) (EVar "n")) (EVar "i"))) (DoExpr (EIf (EBinOp "==" (EVar "j") (EVar "i")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "charsText") (EVar "arr")) (EVar "i")) (EVar "j")) (EVar "j"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "charsText" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "charsText" ((PVar "arr") (PVar "lo") (PVar "hi")) (EBinOp "|>" (EBinOp "|>" (EVar "arr") (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi"))) (EVar "stringFromChars")))
 (DTypeSig false "bareEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
