@@ -11,7 +11,7 @@ import test.{
 import types.route_key.{
   EvIndex, entriesAboveSegment, evidenceLookup, evIndexOf, evIndexSlotCount
 }
-import frontend.ast.{Decl, EvEntry(..), EvId(..)}
+import frontend.ast.{Decl, EvEntry(..), EvId(..), EvVal(..)}
 import frontend.ast.{SiblingPair(..)}
 import frontend.ast_codec.{declsSExp, evEntriesSExp}
 import eval.eval.{evalModulesOutputFacts}
@@ -823,6 +823,42 @@ test "a served module's grant-taking method occurrences publish the cold drive's
         ),
       ]
     None => fail "could not read the prelude pair"
+
+test "a local helper acquires no dictionary evidence from a same-named function in another module" =
+  match preludePair ()
+    Some (runtime, core) =>
+      let mods = [
+        ("dict_plain", "wrapValue x = x\nexport answer = wrapValue 17"),
+        ("dict_entry", "import dict_plain.{answer}\nmain = println answer"),
+      ]
+      let other = (
+        "dict_other",
+        "export\nwrapValue : Eq a => a -> Bool\nwrapValue x = x == x",
+      )
+      let readEvidence seed graph =
+        let (_, output, _) =
+          treeDrive seed ("dict-owner-" ++ intToString seed) runtime core graph
+        (
+          output,
+          map
+            (mi => count emptyDictEntry mi.miEvTable)
+            (interfaceOf "dict_plain"),
+        )
+      let plain = readEvidence 4711 mods
+      let alongside = readEvidence 4713 (other :: mods)
+      expectEach [
+        ("the plain helper runs", expectEqual "17\n" (fst plain)),
+        ("its interface was recorded", expectTrue (isSome (snd plain))),
+        (
+          "the unrelated declaration changes neither output nor evidence",
+          expectEqual plain alongside,
+        ),
+      ]
+    None => fail "could not read the prelude pair"
+
+emptyDictEntry : EvEntry -> Bool
+emptyDictEntry (EvEntry _ (EvMany [])) = True
+emptyDictEntry _ = False
 
 -- ── a frozen tree record is a fixpoint of applying it ───────────────────────
 
