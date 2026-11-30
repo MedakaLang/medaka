@@ -193,6 +193,7 @@ buildProbeSources dir opt driver extra =
         root ++ "/runtime/vm/native.c",
         root ++ "/runtime/vm/exports.c",
         root ++ "/runtime/vm/package.c",
+        root ++ "/runtime/vm/session.c",
         root ++ "/runtime/vm/budget.c",
         root ++ "/runtime/vm/apply.c",
         root ++ "/runtime/vm/number.c",

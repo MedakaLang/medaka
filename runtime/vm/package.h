@@ -25,6 +25,25 @@ typedef struct {
 mdk_vm_program *mdk_vm_load_with_package(const void *, size_t, const mdk_vm_package *,
                                          mdk_vm_fault *);
 
+/* A session shares the native package index across inputs. Closed objects can
+   also join. The host owns the session handle and serializes load and close.
+   The package must outlive the session and its loaded programs. Closing
+   releases the index; previously loaded programs and closures remain usable. */
+typedef struct mdk_vm_session mdk_vm_session;
+mdk_vm_session *mdk_vm_session_open(const mdk_vm_package *, mdk_vm_fault *);
+/* Each imported word is a checked result from a ready input. Its module is
+   the source program's serialized identity. The host supplies the published
+   binding name and keeps the inputs live while linking. */
+typedef struct {
+  const mdk_vm_program *source;
+  const char *module, *name;
+  mdk_vm_word value;
+} mdk_vm_input_binding;
+
+mdk_vm_program *mdk_vm_session_load(mdk_vm_session *, const void *, size_t,
+                                    const mdk_vm_input_binding *, size_t, mdk_vm_fault *);
+void mdk_vm_session_close(mdk_vm_session *);
+
 /* Used by the loader and mdk_vm_initialize; not part of the embedding surface. */
 
 /* NULL when the object's digest (NULL for none) is the package's, else a

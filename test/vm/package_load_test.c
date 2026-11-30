@@ -138,6 +138,12 @@ static void check_site(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_
   *out = (mdk_vm_native_result){.kind = MDK_VM_NATIVE_VALUE, .value = args[0]};
 }
 
+static void jump_to_input(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
+  (void)args;
+  mdk_vm_word target = ((mdk_vm_word *)(uintptr_t)self)[MDK_VM_NATIVE_CAPTURE_START];
+  mdk_vm_native_transfer(out, target, 0, NULL);
+}
+
 static int program_site_files(void) {
   const site_file joined[] = {{65535, "prog.mdk"}, {5, "pkg/a.mdk"}};
   const site_file below[] = {{2, "bad.mdk"}}, twice[] = {{5, "a"}, {5, "b"}};
@@ -160,18 +166,33 @@ static int program_site_files(void) {
   second.n -= 4;
   second.data[second.n - 1] = 0;
   mdk_vm_fault fault = {0};
-  mdk_vm_program *outer = mdk_vm_load_with_package(first.data, first.n, &pack, &fault);
-  inner_program = mdk_vm_load_with_package(second.data, second.n, &pack, &fault);
+  mdk_vm_session *session = mdk_vm_session_open(&pack, &fault);
+  if (!session) return 1;
+  mdk_vm_program *outer = mdk_vm_session_load(session, first.data, first.n, NULL, 0, &fault);
+  object wrong = build("other-package", NULL, 0, 0);
+  if (mdk_vm_session_load(session, wrong.data, wrong.n, NULL, 0, &fault) ||
+      !fault.reason || !strstr(fault.reason, "other-package")) return 1;
+  inner_program = mdk_vm_session_load(session, second.data, second.n, NULL, 0, &fault);
+  mdk_vm_session_close(session);
   if (!outer || !inner_program || !has_path(5, NULL)) return 1;
-  int ok = mdk_vm_initialize(outer, limits, &fault);
+  mdk_vm_word target = mdk_vm_native_new(outer, 1, mark, 0, NULL);
+  mdk_vm_word jump = mdk_vm_native_new(inner_program, 0, jump_to_input, 1, &target);
   mdk_vm_result value = {0};
+  int ok = !mdk_vm_apply(jump, NULL, 0, limits, &value, &fault) && fault.reason &&
+           strstr(fault.reason, "not initialized");
+  ok = ok && mdk_vm_initialize(outer, limits, &fault);
+  /* A native transfer from the first input enters bytecode in the second. */
+  target = mdk_vm_closure_new(inner_program, 0, NULL);
+  jump = mdk_vm_native_new(outer, 0, jump_to_input, 1, &target);
   visiting_inner = 1;
+  ok = ok && mdk_vm_apply(jump, NULL, 0, limits, &value, &fault);
+  mdk_vm_result_destroy(&value);
   ok = ok && mdk_vm_run(inner_program, 0, limits, &value, &fault);
   mdk_vm_result_destroy(&value);
   mdk_vm_program_destroy(inner_program);
   mdk_vm_program_destroy(outer);
   inner_program = NULL;
-  if (!ok || site_visits != 3 || site_failures || !has_path(5, NULL) ||
+  if (!ok || site_visits != 4 || site_failures || !has_path(5, NULL) ||
       !has_path(2, "cli/two.mdk")) {
     fputs("native file ids did not follow the executing bytecode object\n", stderr);
     return 1;

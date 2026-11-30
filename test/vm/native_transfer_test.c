@@ -1,5 +1,6 @@
 #define GC_THREADS
 #include "vm/native.h"
+#include "vm/package.h"
 #include "vm/apply.h"
 #include "vm/value.h"
 #include <gc.h>
@@ -104,14 +105,25 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(bytes && fread(bytes, 1, (size_t)length, file) == (size_t)length, "read");
   fclose(file);
   mdk_vm_fault fault;
-  mdk_vm_program *program = mdk_vm_load(bytes, (size_t)length, &fault);
+  mdk_vm_session *session = mdk_vm_session_open(NULL, &fault);
+  CHECK(session, "session open");
+  mdk_vm_program *program = mdk_vm_session_load(session, bytes, (size_t)length, NULL, 0, &fault);
+  mdk_vm_program *next = mdk_vm_session_load(session, bytes, (size_t)length, NULL, 0, &fault);
+  mdk_vm_session *separate = mdk_vm_session_open(NULL, &fault);
+  CHECK(separate, "second session open");
+  mdk_vm_program *unrelated = mdk_vm_session_load(separate, bytes, (size_t)length, NULL, 0, &fault);
+  mdk_vm_session_close(separate);
+  mdk_vm_session_close(session);
   mdk_vm_program *foreign = mdk_vm_load(bytes, (size_t)length, &fault);
   free(bytes);
-  CHECK(program && foreign, "load");
+  CHECK(program && foreign && next && unrelated, "load");
   CHECK(mdk_vm_initialize(program, limits, &fault) && mdk_vm_initialize(foreign, limits, &fault), "init");
   mdk_vm_result root = {0}, out = {0};
   CHECK(mdk_vm_run(program, (uint32_t)strtoul(argv[2], NULL, 10), limits, &root, &fault), "entry");
-  mdk_vm_word bridge = mdk_vm_native_new(program, 1, bounce, 1, &root.value);
+  /* The native half belongs to the later input, the bytecode half to the
+     earlier one. Both remain callable after all host handles are dropped. */
+  mdk_vm_word bridge = mdk_vm_native_new(next, 1, bounce, 1, &root.value);
+  mdk_vm_program_destroy(next);
   mdk_vm_program_destroy(program);
   mdk_vm_result_destroy(&root);
   GC_gcollect();
@@ -144,6 +156,13 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(tuple(__mdk_apply(f, 1, args + 2), 3, 5), "public draining vector");
   f = mdk_vm_native_new(program, 1, invalid, 0, NULL);
   CHECK(refuses(f, args, 1, limits, "invalid native VM transfer"), "borrowed transfer rejected");
+  f = mdk_vm_native_new(unrelated, 1, first, 0, NULL);
+  f = mdk_vm_native_new(program, 1, transfer_capture, 1, &f);
+  CHECK(refuses(f, args, 1, limits, "local VM callable"), "unrelated session rejected");
+  f = mdk_vm_native_new(next, 2, pair, 0, NULL);
+  f = mdk_vm_native_new(program, 1, transfer_capture, 1, &f);
+  CHECK(call(f, args + 1, 2, limits, &out) && tuple(out.value, 3, 5), "cross-input partial and surplus");
+  mdk_vm_result_destroy(&out);
   f = mdk_vm_native_new(foreign, 1, first, 0, NULL);
   f = mdk_vm_native_new(program, 1, transfer_capture, 1, &f);
   CHECK(refuses(f, args, 1, limits, "local VM callable"), "foreign owner rejected");
@@ -168,6 +187,7 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(call(bridge, args, 1, limits, &out) && out.value == 85, "quota restored after failure");
   mdk_vm_result_destroy(&out);
   mdk_vm_result_destroy(&root);
+  mdk_vm_program_destroy(unrelated);
   mdk_vm_program_destroy(foreign);
   puts("native VM transfers passed");
   return 0;

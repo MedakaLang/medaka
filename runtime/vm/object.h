@@ -101,6 +101,7 @@ typedef struct {
 
 struct mdk_vm_program {
   const void *identity;
+  const struct mdk_vm_session *session;
   struct mdk_vm_program **root;
   mdk_vm_word arguments; /* Zero preserves an embedding caller's argument scope. */
   unsigned char *image;
