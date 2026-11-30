@@ -13,6 +13,8 @@ import support.sexp_value.{
   cursorAtEnd,
   cursorOffset,
   cursorPeek,
+  cursorAdvance,
+  cursorSkipText,
   cursorOpen,
   cursorClose,
   cursorInt,
@@ -150,6 +152,32 @@ test "the cursor reads values off the bytes" =
     expectEqual ["x", "y"] rest,
     expectTrue (cursorAtEnd cur),
     expectFalse (cursorFailed cur),
+  ]
+
+test "cursor slices preserve Unicode atoms, nested text and byte offsets" =
+  let cur = cursorOf "猫 \"é 🐟\" (λ (猫))"
+  let bare = cursorAtom cur
+  let quoted = cursorAtom cur
+  let at = cursorOffset cur
+  let nested = cursorSkipText cur
+  expectAll [
+    expectEqual "猫" bare,
+    expectEqual "é 🐟" quoted,
+    expectEqual 13 at,
+    expectEqual "(λ (猫))" nested,
+    expectTrue (cursorAtEnd cur),
+  ]
+
+test "a cursor advanced inside a codepoint decodes the remaining bytes" =
+  let atom = cursorOf "éx"
+  let skipped = cursorOf "éx"
+  cursorAdvance atom
+  cursorAdvance skipped
+  expectAll [
+    expectEqual "�x" (cursorAtom atom),
+    expectEqual "�x" (cursorSkipText skipped),
+    expectTrue (cursorAtEnd atom),
+    expectTrue (cursorAtEnd skipped),
   ]
 
 -- After the first refusal every primitive is a no-op, so a decoder checks the
