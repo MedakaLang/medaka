@@ -27,11 +27,12 @@
 -- `medaka.toml`'s schema.  The `[package]`/`[workspace]` accessors live in
 -- `compiler/support/manifest.mdk`.
 
+import array.{sliceClamped}
 import list.{reverse}
 import map.{Map(..), get, insertWith}
 import string.{
   lines, toInt, startsWith, endsWith, take, drop, indexOf, contains, trimAscii,
-  fromDigit, toDigit, padLeft
+  fromDigit, toDigit, padLeft, isAlphaNum
 }
 import core.{Display}
 
@@ -83,20 +84,19 @@ stripCommentStep : Array Char ->
   String
 stripCommentStep arr i n q esc acc c = go q
   where
-    k = charCode c
     keep q2 e = stripCommentGo arr (i + 1) n q2 e (c :: acc)
     go InBasic
       | esc = keep InBasic False
-      | k == 92 = keep InBasic True
-      | k == 34 = keep NoQuote False
+      | c == '\\' = keep InBasic True
+      | c == '"' = keep NoQuote False
       | otherwise = keep InBasic False
     go InLiteral
-      | k == 39 = keep NoQuote False
+      | c == '\'' = keep NoQuote False
       | otherwise = keep InLiteral False
     go NoQuote
-      | k == 34 = keep InBasic False
-      | k == 39 = keep InLiteral False
-      | k == 35 = stringFromChars (arrayFromList (reverse acc))
+      | c == '"' = keep InBasic False
+      | c == '\'' = keep InLiteral False
+      | c == '#' = stringFromChars (arrayFromList (reverse acc))
       | otherwise = keep NoQuote False
 
 -- ── String value parser ──────────────────────────────────────────────────────
@@ -348,13 +348,7 @@ quotedKeyLabel = "(quoted key)"
 
 -- A character of a TOML bare key: `A-Za-z0-9_-`.
 isBareKeyChar : Char -> Bool
-isBareKeyChar c =
-  let k = charCode c
-  k >= 97 && k <= 122
-    || k >= 65 && k <= 90
-    || k >= 48 && k <= 57
-    || k == 95
-    || k == 45
+isBareKeyChar c = isAlphaNum c || c == '_' || c == '-'
 
 -- The key at `i`, as TOML reads it, and the index after it: a bare key, a
 -- basic-quoted key with its escapes decoded, or a literal-quoted key.  `None`
@@ -367,17 +361,13 @@ readKey arr n i
   | c == '\'' = map Some (parseLiteralKey arr n (i + 1) [])
   | otherwise =
     let j = bareEnd arr n i
-    if j == i then
-      Ok None
-    else
-      Ok
-        (Some (
-          stringFromChars
-            (arrayMakeWith (j - i) (k => arrayGetUnsafe (i + k) arr)),
-          j,
-        ))
+    if j == i then Ok None else Ok (Some (charsText arr i j, j))
   where
     c = arrayGetUnsafe i arr
+
+-- The characters at indices `[lo, hi)` of `arr`, as a string.
+charsText : Array Char -> Int -> Int -> String
+charsText arr lo hi = arr |> sliceClamped lo hi |> stringFromChars
 
 -- The index after the bare-key characters that start at `i`.
 bareEnd : Array Char -> Int -> Int -> Int
@@ -445,8 +435,7 @@ noKey : Array Char -> Int -> Int -> Result String (String, TomlValue)
 noKey arr n at = match firstEqual arr n 0
   None => Err (stringConcat ["expected '=' in: ", stringFromChars arr])
   Some e =>
-    let text =
-      trimAscii (stringFromChars (arrayMakeWith e (k => arrayGetUnsafe k arr)))
+    let text = charsText arr 0 e |> trimAscii
     if at < n && arrayGetUnsafe at arr == '.' then
       Err
         (stringConcat [
@@ -513,9 +502,7 @@ parseKvArr arr i key = do
 -- The remaining characters of the line from `i`, trimmed.  Used for the
 -- unquoted scalar forms (integer / boolean), which run to end-of-line.
 restOfLine : Array Char -> Int -> Int -> String
-restOfLine arr n i =
-  trimAscii
-    (stringFromChars (arrayMakeWith (n - i) (j => arrayGetUnsafe (i + j) arr)))
+restOfLine arr n i = charsText arr i n |> trimAscii
 
 -- Unquoted scalar: `true`/`false`, or an integer.  Anything else (an inline
 -- table `{k = v}`, a float, a datetime, a bare word) is an error, never a
