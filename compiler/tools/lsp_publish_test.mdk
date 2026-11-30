@@ -1,6 +1,6 @@
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, withoutOwner, publications,
-  fileUri, uriPath
+  fileUri, uriPath, uriSpellings
 }
 import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
 import support.diag_codes.{DiagCode(..)}
@@ -331,6 +331,16 @@ test "file URIs encode and decode a path's bytes" = expectEach [
     expectEqual "/w/50%zz.mdk" (uriPath "file:///w/50%zz.mdk"),
   ),
   ("not a file URI", expectEqual "untitled:1" (uriPath "untitled:1")),
+  (
+    "a raw percent names two paths, decoded first",
+    expectEqual
+      ["/w/aAb/m.mdk", "/w/a%41b/m.mdk"]
+      (uriSpellings "file:///w/a%41b/m.mdk"),
+  ),
+  (
+    "an encoded path names one",
+    expectEqual ["/w/sp ace/m.mdk"] (uriSpellings "file:///w/sp ace/m.mdk"),
+  ),
 ]
 
 prop "decoding a file URI gives back the path it encodes" (path : String) =

@@ -1,5 +1,5 @@
 # META
-source_lines=214
+source_lines=224
 stages=DESUGAR,MARK
 # SOURCE
 {- Which URI names a file, and what each URI shows.
@@ -216,6 +216,16 @@ uriPath : String -> String
 uriPath uri = match stripPrefix "file://" uri
   None => uri
   Some rest => resultOr rest (decodeString rest)
+
+-- The paths a client's `file:` URI can name: its decoded path, then the text
+-- after the scheme when that differs. A raw `%` in a client's spelling is
+-- ambiguous, so the caller that can read the file system picks the one that
+-- exists.
+export
+uriSpellings : String -> List String
+uriSpellings uri = match stripPrefix "file://" uri
+  None => [uri]
+  Some rest => dedupBy (s => s) [uriPath uri, rest]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
@@ -262,6 +272,8 @@ uriPath uri = match stripPrefix "file://" uri
 (DFunDef false "fileUri" ((PVar "path")) (EBinOp "++" (ELit (LString "file://")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EApp (EApp (EVar "map") (EVar "encodeString")) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))))
 (DTypeSig true "uriPath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "uriPath" ((PVar "uri")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri")) (arm (PCon "None") () (EVar "uri")) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "resultOr") (EVar "rest")) (EApp (EVar "decodeString") (EVar "rest"))))))
+(DTypeSig true "uriSpellings" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "uriSpellings" ((PVar "uri")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri")) (arm (PCon "None") () (EListLit (EVar "uri"))) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EListLit (EApp (EVar "uriPath") (EVar "uri")) (EVar "rest"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
@@ -308,3 +320,5 @@ uriPath uri = match stripPrefix "file://" uri
 (DFunDef false "fileUri" ((PVar "path")) (EBinOp "++" (ELit (LString "file://")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EApp (EApp (EMethodRef "map") (EVar "encodeString")) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))))
 (DTypeSig true "uriPath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "uriPath" ((PVar "uri")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri")) (arm (PCon "None") () (EVar "uri")) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "resultOr") (EVar "rest")) (EApp (EVar "decodeString") (EVar "rest"))))))
+(DTypeSig true "uriSpellings" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "uriSpellings" ((PVar "uri")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri")) (arm (PCon "None") () (EListLit (EVar "uri"))) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EListLit (EApp (EVar "uriPath") (EVar "uri")) (EVar "rest"))))))

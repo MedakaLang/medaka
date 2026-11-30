@@ -97,7 +97,7 @@ import support.stage_count.{stageBump}
 import support.path.{canonicalOrSelf, baseName, dirOf}
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, withoutOwner, publications,
-  fileUri, uriPath
+  fileUri, uriPath, uriSpellings
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -310,13 +310,13 @@ docsLookup uri ((k, v) :: rest)
   | otherwise = docsLookup uri rest
 
 -- The key an open document at [path] is held under, else [path]'s own URI.
--- A client may spell a URI raw or encoded, so keys are compared decoded.
+-- A client may spell a URI raw or encoded, so a key matches under either.
 docsKeyOf : String -> Docs -> String
 docsKeyOf path (Docs xs _ _ _ _ _ _) = go xs
   where
     go [] = uriOfPath path
     go ((uri, _) :: rest)
-      | pathOfUri uri == path = uri
+      | elem path (uriSpellings uri) = uri
       | otherwise = go rest
 
 docsLedger : Docs -> Ledger
@@ -797,8 +797,8 @@ hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
     projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs
   | otherwise = docEnvFor runtimeSrc coreSrc uri src docs
 
--- Load the import graph rooted at this buffer (same loader/cache/read disk-
--- fallback as publishProjectDiagnostics) and return the ENTRY module's own
+-- Load the import graph rooted at this buffer (same loader, cache and disk
+-- fallback as `projectAnalysis`) and return the ENTRY module's own
 -- schemes, with the entry's locals + import-scoped seed (runtime + core +
 -- imported names) from the drive's `PartialAnalysis`.  The analysis the
 -- buffer's last publish kept answers when that publish read `src` and the
@@ -1673,10 +1673,12 @@ singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir decls =
 -- ── B.10.5: project-wide (multi-file) diagnostics ───────────────────────────
 --
 -- When the edited buffer imports a sibling module, run analyzeProject over the
--- whole import graph (with the OPEN BUFFERS as unsaved-source overrides) and
--- publish one publishDiagnostics PER affected file.
--- A buffer with no (non-core)
--- imports keeps the single-document path (publishDiagnosticsFrom above).
+-- whole import graph (with the OPEN BUFFERS as unsaved-source overrides). The
+-- buffer itself is published with the project's view; a dependency module that
+-- is open is published with its own document judgement, and one that is not
+-- open is published at its real path by the ledger (`tools.lsp_publish`). A
+-- buffer with no (non-core) imports takes the single-document path
+-- (`singleDocumentDiagnostics`).
 --
 -- Simplifications (consistent with the single-root compiler
 -- loader, which has no medaka.toml / multi-root support — see loader.mdk):
@@ -1700,7 +1702,7 @@ projectCache = Ref []
 projectParseCache : Ref (OrdMap (List Decl))
 projectParseCache = Ref omEmpty
 
-retainOpenProjectSources : Docs -> Unit
+retainOpenProjectSources : Docs -> <FileRead> Unit
 retainOpenProjectSources (Docs xs _ _ _ _ _ _) =
   let openPaths = omFromNames (map ((uri, _) => pathOfUri uri) xs) omEmpty
   projectCache := filter ((path, _) => omHasKey path openPaths) !projectCache
@@ -1711,9 +1713,13 @@ clearSessionSourceOwners () =
   clearProjectPassEntries ()
 
 -- file:// URI ↔ filesystem path, percent-decoded and percent-encoded
--- (`tools.lsp_publish`); the loader works in plain paths.
-pathOfUri : String -> String
-pathOfUri uri = uriPath uri
+-- (`tools.lsp_publish`); the loader works in plain paths. A raw `%` in a
+-- client's spelling is ambiguous, so the decoded path wins when it exists on
+-- disk, else the text after `file://` when that exists, else the decoded path.
+pathOfUri : String -> <FileRead> String
+pathOfUri uri = match filter fileExists (uriSpellings uri)
+  path :: _ => path
+  [] => uriPath uri
 
 export
 uriOfPath : String -> String
@@ -1929,7 +1935,7 @@ withLoc loc (Diag sev code msg _ help fix) = Diag sev code msg loc help fix
 withDocFaults : String ->
   List Diag ->
   List (Owner, List (String, List Diag)) ->
-  List (Owner, List (String, List Diag))
+  <FileRead> List (Owner, List (String, List Diag))
 withDocFaults _ [] judged = judged
 withDocFaults uri faults judged =
   map

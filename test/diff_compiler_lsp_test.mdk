@@ -3989,3 +3989,32 @@ test "an open link importing an unknown module is published at its import line" 
                 (map (dig ["range", "start", "line"]) diags),
             ),
           ])
+
+-- The program of the row that opens a directory by a raw `%` spelling.
+utilImportMain : String
+utilImportMain = """import util.{f}
+
+main = println (intToString f)
+"""
+
+test "a raw percent in a client's directory spelling still reads that directory" = withScratchDir
+  (dir => match layOut "\{dir}/a%41b" [
+    ("medaka.toml", refusedManifest),
+    ("util.mdk", "export\nf : Int\nf = 1\n"),
+    ("main.mdk", utilImportMain),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/a%41b/main.mdk"
+      let (errors, out) = drive [didOpenMsg uri utilImportMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the buffer is judged in its project",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs uri)),
+          ),
+        ])
