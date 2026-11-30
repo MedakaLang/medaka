@@ -96,8 +96,8 @@ import support.ordmap.{
 import support.stage_count.{stageBump}
 import support.path.{canonicalOrSelf, baseName, dirOf}
 import tools.lsp_publish.{
-  Owner(..), Ledger, emptyLedger, withOwned, withoutOwner, publications,
-  fileUri, uriPath, uriSpellings
+  Owner(..), Ledger, emptyLedger, withOwned, closing, publications, fileUri,
+  uriPath, uriSpellings
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -2040,6 +2040,25 @@ publishJudged docs sources judged =
   publishShown docs texts shown
   docsSetLedger published docs
 
+-- Forget the document open under [uri], and publish each other URI of a file
+-- it stated whose diagnostics the remaining analyses change.
+handleDidClose : String -> Docs -> <IO> Docs
+handleDidClose uri (Docs xs ledger kept versions generations next cache) =
+  let open = docsRemove uri xs
+  let opens = map ((u, _) => (canonicalOrSelf (pathOfUri u), u)) open
+  let (shown, closed) = closing uri opens ledger
+  let docs =
+    Docs
+      open
+      closed
+      (docsRemove uri kept)
+      (docsRemove uri versions)
+      (docsRemove uri generations)
+      next
+      (invalidateSyntax uri cache)
+  publishShown docs omEmpty shown
+  docs
+
 -- Publish each URI's diagnostics, measured against the text it shows: its open
 -- buffer, else the text the load read, else the file on disk.
 publishShown : Docs -> OrdMap String -> List (String, List Diag) -> <IO> Unit
@@ -2687,17 +2706,9 @@ dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs =
         Step docs2 True
       else if meth == "textDocument/didClose" then
         let uri = fieldStr "uri" (fieldOr "textDocument" (fieldOr "params" msg))
-        let docs2 = match (uri, docs)
-          (Some u, Docs xs ledger kept versions generations next cache) =>
-            Docs
-              (docsRemove u xs)
-              (withoutOwner (OwnerDoc u) ledger)
-              (docsRemove u kept)
-              (docsRemove u versions)
-              (docsRemove u generations)
-              next
-              (invalidateSyntax u cache)
-          _ => docs
+        let docs2 = match uri
+          Some u => handleDidClose u docs
+          None => docs
         let _ = match docs2
           Docs xs _ _ _ _ _ _ =>
             retainParsed projectParseCache (map snd xs)

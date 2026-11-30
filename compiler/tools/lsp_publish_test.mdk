@@ -1,6 +1,6 @@
 import tools.lsp_publish.{
-  Owner(..), Ledger, emptyLedger, withOwned, withoutOwner, publications,
-  fileUri, uriPath, uriSpellings
+  Owner(..), Ledger, emptyLedger, withOwned, closing, publications, fileUri,
+  uriPath, uriSpellings
 }
 import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
 import support.diag_codes.{DiagCode(..)}
@@ -180,6 +180,104 @@ test "a file an owner leaves is cleared" =
     [(mainUri, []), ("file:///w/dep/m.mdk", [])]
     (step loaded [(OwnerDoc mainUri, [(mainPath, [])])] opensMain)
 
+-- a.mdk and b.mdk open, both reading util.mdk, which is not open, with a fault.
+bothRead : Ledger
+bothRead =
+  published
+    emptyLedger
+    [
+      (
+        OwnerDoc docAUri,
+        [(docA, []), (sharedUtil, [loadFault "type mismatch"])],
+      ),
+      (
+        OwnerDoc docBUri,
+        [(docB, []), (sharedUtil, [loadFault "type mismatch"])],
+      ),
+    ]
+    opensAB
+
+docA : String
+docA = "/w/app/a.mdk"
+
+docAUri : String
+docAUri = "file:///w/app/a.mdk"
+
+docB : String
+docB = "/w/app/b.mdk"
+
+docBUri : String
+docBUri = "file:///w/app/b.mdk"
+
+sharedUtil : String
+sharedUtil = "/w/app/util.mdk"
+
+sharedUtilUri : String
+sharedUtilUri = "file:///w/app/util.mdk"
+
+opensAB : List (String, String)
+opensAB = [(docA, docAUri), (docB, docBUri)]
+
+test "a document that stops reading a file takes back its statement only" =
+  let aLeft = published bothRead [(OwnerDoc docAUri, [(docA, [])])] opensAB
+  expectEach [
+    (
+      "the other reader's statement stays shown",
+      expectEqual
+        [(docAUri, [])]
+        (step bothRead [(OwnerDoc docAUri, [(docA, [])])] opensAB),
+    ),
+    (
+      "the last reader to leave clears it",
+      expectEqual
+        [(docBUri, []), (sharedUtilUri, [])]
+        (step aLeft [(OwnerDoc docBUri, [(docB, [])])] opensAB),
+    ),
+    (
+      "a reader that finds it clean clears it",
+      expectEqual
+        [(docBUri, []), (sharedUtilUri, [])]
+        (step
+          aLeft
+          [(OwnerDoc docBUri, [(docB, []), (sharedUtil, [])])]
+          opensAB),
+    ),
+  ]
+
+test "closing a document shows each file it stated as the remaining documents state it" =
+  let docC = "/w/app/c.mdk"
+  let docCUri = "file:///w/app/c.mdk"
+  let opens = [(docA, docAUri), (docC, docCUri)]
+  let read =
+    published
+      emptyLedger
+      [
+        (
+          OwnerDoc docAUri,
+          [(docA, []), (sharedUtil, [loadFault "type mismatch"])],
+        ),
+        (OwnerDoc docCUri, [(docC, []), (sharedUtil, [])]),
+      ]
+      opens
+  expectEqual
+    [(sharedUtilUri, ["type mismatch"])]
+    (shown (fst (closing docCUri [(docA, docAUri)] read)))
+
+test "closing a file's own document publishes nothing under its URI and keeps the remaining statement" =
+  let opens = [(docA, docAUri), (docB, docBUri), (sharedUtil, sharedUtilUri)]
+  let utilOpen =
+    published bothRead [(OwnerDoc sharedUtilUri, [(sharedUtil, [])])] opens
+  let (atClose, closed) = closing sharedUtilUri opensAB utilOpen
+  expectEach [
+    ("nothing at the close", expectEqual [] (shown atClose)),
+    (
+      "the next look shows what a still states",
+      expectEqual
+        [(docBUri, []), (sharedUtilUri, ["type mismatch"])]
+        (step closed [(OwnerDoc docBUri, [(docB, [])])] opensAB),
+    ),
+  ]
+
 test "a closed document no longer states anything" =
   let utilPath = "/w/app/util.mdk"
   let utilUri = "file:///w/app/util.mdk"
@@ -188,7 +286,7 @@ test "a closed document no longer states anything" =
       emptyLedger
       [(OwnerDoc utilUri, [(utilPath, [loadFault "expected an expression"])])]
       [(utilPath, utilUri)]
-  let closed = withoutOwner (OwnerDoc utilUri) broken
+  let closed = snd (closing utilUri [] broken)
   expectEach [
     (
       "another owner's clean reading is shown",
@@ -210,14 +308,18 @@ test "a file opened or closed under another spelling clears the URI it leaves" =
   let fromLink = [(OwnerDoc linkUri, [(utilPath, [loadFault "x"])])]
   let faulted = published emptyLedger (fromMain [loadFault "x"]) opensMain
   let opens = [(mainPath, mainUri), (utilPath, linkUri)]
-  let closed =
-    withoutOwner (OwnerDoc linkUri) (published faulted fromLink opens)
+  let (atClose, closed) =
+    closing linkUri opensMain (published faulted fromLink opens)
   expectEach [
     (
       "opened under another spelling",
       expectEqual
         [(linkUri, ["x"]), (realUri, [])]
         (step faulted fromLink opens),
+    ),
+    (
+      "closing shows the real path what the remaining document states",
+      expectEqual [(realUri, ["x"])] (shown atClose),
     ),
     (
       "closed again",
