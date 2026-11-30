@@ -5,6 +5,7 @@ cellEntriesFrom : GraphRun -> Int -> List EvEntry
 currentModuleInterfaces : Unit -> List ModuleInterface
 declMethodGrantKeys : Decl -> List String
 fileKeyText : FileKey -> String
+fileKeysFromDigests : (String -> String) -> Int -> List String -> String -> List (String, String, List String) -> List FileKey
 fileKeysOf : (String -> String) -> Int -> List String -> String -> List (String, String, List String) -> List FileKey
 forgetLocalRows : LocalAbsState -> GrantState -> String -> Unit
 forgetModuleInterfaces : List String -> Unit

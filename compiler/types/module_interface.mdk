@@ -168,6 +168,22 @@ fileKeysOf : (String -> String) ->
   List ModuleSource ->
   List FileKey
 fileKeysOf digest format prelude compiler modules =
+  fileKeysFromDigests
+    digest
+    format
+    prelude
+    compiler
+    (map ((mid, src, imports) => (mid, digest src, imports)) modules)
+
+-- Each row carries the digest of the exact source loaded for that module.
+export
+fileKeysFromDigests : (String -> String) ->
+  Int ->
+  List String ->
+  String ->
+  List (String, String, List String) ->
+  List FileKey
+fileKeysFromDigests digest format prelude compiler modules =
   let template = FileKey {
     fkModule = "",
     fkSource = "",
@@ -182,12 +198,12 @@ fileKeysOf digest format prelude compiler modules =
 keyOne : (String -> String) ->
   FileKey ->
   OrdMap String ->
-  ModuleSource ->
+  (String, String, List String) ->
   (OrdMap String, FileKey)
-keyOne digest template seen (modId, source, imports) =
+keyOne digest template seen (modId, sourceDigest, imports) =
   let key = { template |
     fkModule = modId,
-    fkSource = digest source,
+    fkSource = sourceDigest,
     fkImports = importDigests seen imports,
   }
   (omInsert modId (digest (fileKeyText key)) seen, key)

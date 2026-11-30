@@ -5,9 +5,7 @@ import backend.runtime_layout.{abiVersion}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp, atomInt}
 import map.{entries}
-import crypto.sha256_fast.{sha256Fast}
-import bytes.{encodeUtf8}
-import hex as Hex
+import support.content_digest.{sha256Hex}
 
 public export data PackageIdentityError =
   | MalformedMetadata
@@ -50,7 +48,7 @@ renderPackageIdentityError (InvalidPackage defects) =
 
 export
 hash : String -> String
-hash text = Hex.encode (sha256Fast (encodeUtf8 text))
+hash = sha256Hex
 
 rows : List (String, Int) -> SExp
 rows pairs =

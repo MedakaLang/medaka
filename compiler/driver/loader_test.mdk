@@ -18,6 +18,8 @@ import driver.loader.{
   siblingSubjectId,
   loadErrorMessage,
   loadProgramFilesE,
+  loadedSourceOf,
+  loadedSourceDigest,
   modulesText,
   ImportNotes(..),
   LoadError(..),
@@ -41,10 +43,48 @@ import driver.package_graph.{
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
 import support.manifest.{readManifestText}
 import support.path.{dirOf, relativeBetween, stripMdk, canonicalOrSelf}
+import support.content_digest.{sha256Hex}
 import support.util.{contains, joinWith, orElseOpt, sortUniqS, startsWith}
 
 proj : String
 proj = "test/loader_sibling_fixtures/proj"
+
+test "a digest follows the bytes in the load, including unsaved edits at the same path" = withScratchDir
+  (dir =>
+    let path = "\{dir}/main.mdk"
+    let disk = "main = 1\n"
+    let edit = "main = 2\n"
+    let load =
+      text =>
+        mapErr
+          loadErrorMessage
+          (loadProgramFilesE
+            (p => if p == path then Some text else None)
+            path
+            [dir])
+    let actual = do
+      _ <- writeFile path disk
+      _ <- load disk
+      let first = loadedSourceDigest path disk
+      _ <- load edit
+      let changed = loadedSourceDigest path edit
+      let old = loadedSourceDigest path disk
+      Ok (
+        first,
+        changed,
+        old,
+        loadedSourceDigest path edit,
+        loadedSourceOf path,
+      )
+    expectEqual
+      (Ok (
+        sha256Hex disk,
+        sha256Hex edit,
+        sha256Hex disk,
+        sha256Hex edit,
+        Some edit,
+      ))
+      actual)
 
 -- Resolution roots of a user project plus the stdlib tree, as an entry in `proj` sees them.
 sibling : String -> <IO> Option String
