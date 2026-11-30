@@ -52,12 +52,17 @@ contains the gate's structured diagnostics and UTF-16 ranges. Setup failures
 remain verbatim text in `typeError` without structured ranges and may contain
 human-formatted locations. Earlier versions embedded one-based human
 locations in that string.
+A manifest fault (a refused line, a missing path dependency, a `[target]` that cannot be
+read) is neither: `medaka_check` returns its schema document for it, one diagnostic coded
+`R-PACKAGE-MANIFEST` with `range: null`, filed under the manifest and with `isError` set;
+`medaka_test` puts the manifest's located text (`<manifest>:<line>: ...`) in `typeError` and
+the same diagnostic in `typeDiagnostics`.
 Malformed entry source also returns structured parse diagnostics before the
 test gate, and leaves the MCP session open.
 
 | Tool | Args | What it does |
 |------|------|---------------|
-| `medaka_check` | `file` \| `source` | Type-check and return structured diagnostics — same schema as `medaka check --json`, with UTF-16 ranges |
+| `medaka_check` | `file` \| `source` | Type-check and return structured diagnostics — same schema as `medaka check --json`, with UTF-16 ranges; a manifest fault comes back as its `R-PACKAGE-MANIFEST` document |
 | `medaka_type_at` | `file`, `line`, `col` \| `symbol` | Infer the type/scheme at a position (stateless hover) |
 | `medaka_symbols` | `file` | List top-level declarations with source ranges (document outline) |
 | `medaka_definition` | `file`, `line`, `col` \| `symbol` | Find the declaration defining the identifier at a position (intra-file only) |

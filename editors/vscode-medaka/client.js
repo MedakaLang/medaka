@@ -3,8 +3,9 @@
 //
 // The NATIVE `medaka lsp` reads the stdlib (runtime.mdk / core.mdk) from disk, from
 // the directory beside its own binary unless MEDAKA_ROOT names another. We set
-// MEDAKA_ROOT for the spawned server: `medaka.root` config if set, else the first
-// workspace folder. A MEDAKA_ROOT without a stdlib/ in it makes the server exit.
+// MEDAKA_ROOT for the spawned server only from the `medaka.root` config. A
+// MEDAKA_ROOT without a stdlib/ in it makes the server exit, so a workspace folder
+// is never a default for it.
 //
 // We also redirect the server's STDERR into the same append-only log the server
 // writes its own recv/handled trace to ($MEDAKA_LSP_LOG, else /tmp/medaka-lsp.log).
@@ -31,11 +32,8 @@ function activate(_context) {
   const config = workspace.getConfiguration('medaka');
   const command = config.get('serverPath', 'medaka');
 
-  // MEDAKA_ROOT: explicit config wins; otherwise the first workspace folder.
-  const folders = workspace.workspaceFolders;
-  const root =
-    config.get('root', '') ||
-    (folders && folders.length > 0 ? folders[0].uri.fsPath : undefined);
+  // MEDAKA_ROOT: only from the explicit config.
+  const root = config.get('root', '');
 
   const env = Object.assign({}, process.env);
   if (root) env.MEDAKA_ROOT = root;
