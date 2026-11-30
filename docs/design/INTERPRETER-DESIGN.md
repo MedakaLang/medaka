@@ -88,6 +88,14 @@ misses, and neither fixes the other:
 The engines differential agrees on 821 of 822 fixtures; the remaining row is the exec
 policy (#4414). What the VM still refuses that the tree-walker accepts is listed in #5209.
 
+### Dispatch measurement, 2026-11-30
+
+Reusing the current frame on ordinary instructions, decoding operands directly
+and writing pushed words once reduced the tail-recursion workload from 175 to
+109 machine instructions per bytecode step. On the build box, linked VM
+`fib 35` fell from 3.70 s to 2.98 s, about 63 times native. The ten-times-native
+criterion for the default switch remains open. [Measurements and method](../../archive/perf/2026-11-30-vm-dispatch.03GJJk/REPORT.md)
+
 ## 2. The decision
 
 **`medaka run` becomes a bytecode VM that executes on the native value layout, in the
