@@ -336,39 +336,60 @@ againstPeer scripts client = onLoopback (lis port => runAsync (defer
   deferPure (got, seen)))
 
 {- | What `client` gave, dialling the ports of two peers on loopback, one
-   serving the scripts each names. Each peer's side is the requests its
-   scripts read, in order, and whether a connection was left in its queue
-   that no script accepted. `scripts` is given the two ports, so a script
-   can name the other peer. `Err` when no listener opens. -}
+   serving the scripts each names, and what each peer saw. `scripts` is given
+   the two ports, so a script can name the other peer. `Err` when no
+   listener opens, or when a listener cannot be asked whether a connection
+   is left in its queue. -}
 export
 againstTwoPeers : (Int -> Int -> (List (List Act), List (List Act))) ->
   (Int -> Int -> Async <Clock, Net | e> a) ->
-  <Clock, Net | e> Result String (a, Side, Side)
+  <Clock, Net | e> Result String (a, TwoPeers)
 againstTwoPeers scripts client =
   flatMap
-    (r => r)
+    (r => flatMap (s => s) r)
     (listening (lisA portA => listening (lisB portB =>
       let (scriptsA, scriptsB) = scripts portA portB
-      let (got, seenA, seenB) = runAsync (defer
+      let (got, requestsA, requestsB) = runAsync (defer
         peerA <- spawnTask (serveScripts lisA scriptsA)
         peerB <- spawnTask (serveScripts lisB scriptsB)
         got <- client portA portB
-        seenA <- await peerA
-        seenB <- await peerB
-        deferPure (got, seenA, seenB))
-      (got, (seenA, connectionWaiting lisA), (seenB, connectionWaiting lisB)))))
+        requestsA <- await peerA
+        requestsB <- await peerB
+        deferPure (got, requestsA, requestsB))
+      do
+        seenA <- seenOn lisA requestsA
+        seenB <- seenOn lisB requestsB
+        Ok (got, TwoPeers { peerA = seenA, peerB = seenB }))))
 
--- | What a peer saw over a run: the requests each script read, and whether a
--- connection was left that no script accepted.
-export type Side = (List (List H.Request), Bool)
+-- | What a peer saw over a run: the requests each of its scripts read, in
+-- order, and whether a connection was left in its queue that no script
+-- accepted.
+public export data Seen = Seen {
+  requests : List (List H.Request),
+  unaccepted : Bool,
+}
 
--- Whether a connection is queued on `lis`, which is closed if so.
-connectionWaiting : Listener a -> <Net a> Bool
-connectionWaiting lis = match tryAccept lis
-  Ok (Some conn) =>
-    bestEffort "a queued connection is gone with its process" (N.close conn)
-    True
-  _ => False
+-- | What each of the two peers of `againstTwoPeers` saw.
+public export data TwoPeers = TwoPeers { peerA : Seen, peerB : Seen }
+
+-- What the peer on `lis` saw, given the requests its scripts read.
+seenOn : Listener a -> List (List H.Request) -> <Net a> Result String Seen
+seenOn lis requests =
+  map
+    (waiting => Seen { requests = requests, unaccepted = waiting })
+    (connectionWaiting lis)
+
+-- Whether a connection is queued on `lis`, which is closed if so. `Err` when
+-- the listener cannot be asked, so a broken listener never reads as one
+-- that accepted nothing.
+connectionWaiting : Listener a -> <Net a> Result String Bool
+connectionWaiting lis = map closedIfQueued (tryAccept lis)
+
+closedIfQueued : Option (Connection a) -> <Net a> Bool
+closedIfQueued None = False
+closedIfQueued (Some conn) =
+  bestEffort "a queued connection is gone with its process" (N.close conn)
+  True
 
 -- | What a call gave, as a test compares it: the status and body text of the
 -- response, or the constructor of the error.

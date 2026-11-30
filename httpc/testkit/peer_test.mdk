@@ -90,15 +90,21 @@ served scripts client =
   let (got, seen) = need result
   (got, seen, took)
 
--- A request as the stdlib parsed it: method, target, fields and body.
-summary : H.Request ->
-  (String, String, List (String, Option String), Option String)
-summary r = (
-  H.requestMethod r,
-  H.requestTarget r,
-  headerTexts (H.requestHeaders r),
-  B.decodeUtf8 (H.requestBody r),
-)
+-- A request as the stdlib parsed it.
+data Summary = Summary {
+  method : String,
+  target : String,
+  fields : List (String, Option String),
+  body : Option String,
+} deriving (Eq, Debug)
+
+summary : H.Request -> Summary
+summary r = Summary {
+  method = H.requestMethod r,
+  target = H.requestTarget r,
+  fields = headerTexts (H.requestHeaders r),
+  body = B.decodeUtf8 (H.requestBody r),
+}
 
 text : String -> Bytes
 text = encodeUtf8
@@ -121,16 +127,16 @@ test "a request the client writes is recorded as the stdlib parsed it" =
     expectEqual
       [
         [
-          (
-            "POST",
-            "/submit?x=1",
-            [
+          Summary {
+            method = "POST",
+            target = "/submit?x=1",
+            fields = [
               ("host", Some "h"),
               ("content-type", Some "text/plain"),
               ("content-length", Some "4"),
             ],
-            Some "body",
-          ),
+            body = Some "body",
+          },
         ],
       ]
       (map (map summary) seen),
@@ -203,13 +209,20 @@ test "a script whose write fails because the client closed ends before the hold 
     expectTrue (took < toMillis peerHoldLimit),
   ]
 
+-- What the client of the held peer read, and the requests the held peer and
+-- the idle peer each recorded.
+data HoldAndIdle = HoldAndIdle {
+  client : Result String (Result String Bytes),
+  held : List (List H.Request),
+  idle : List (List H.Request),
+}
+
 -- A peer on `held` whose one client waits for it past the hold limit, and a
--- peer on `idle` that nobody dials: what the client read and what each peer
--- recorded.
+-- peer on `idle` that nobody dials.
 holdAndIdle : Listener "127.0.0.1" ->
   Int ->
   Listener "127.0.0.1" ->
-  <Clock, Net "127.0.0.1"> (Result String (Result String Bytes), List (List H.Request), List (List H.Request))
+  <Clock, Net "127.0.0.1"> HoldAndIdle
 holdAndIdle held port idle = runAsync (defer
   heldTask <- spawnTask (serveScripts held [[AwaitClose]])
   idleTask <- spawnTask (serveScripts idle [[ReadRequest]])
@@ -217,17 +230,17 @@ holdAndIdle held port idle = runAsync (defer
     A.recvWithin (addDuration peerHoldLimit (seconds 2)) conn 16)
   seenHeld <- await heldTask
   seenIdle <- await idleTask
-  deferPure (client, seenHeld, seenIdle))
+  deferPure HoldAndIdle { client = client, held = seenHeld, idle = seenIdle })
 
 test "a script nobody finishes and a script nobody dials each end at the hold limit" =
   let (outcome, took) = elapsedMillis
     (u => onLoopback (held port => onLoopback (idle _ =>
       holdAndIdle held port idle)))
-  let (client, seenHeld, seenIdle) = need (need outcome)
+  let ran = need (need outcome)
   expectAll [
-    expectEqual (Ok (Ok empty)) client,
-    expectEqual [[]] (map (map summary) seenHeld),
-    expectEqual [[]] (map (map summary) seenIdle),
+    expectEqual (Ok (Ok empty)) ran.client,
+    expectEqual [[]] (map (map summary) ran.held),
+    expectEqual [[]] (map (map summary) ran.idle),
     expectAtLeast (toMillis peerHoldLimit) took,
     expectAtMost (toMillis peerHoldLimit + toMillis budgetSlack) took,
   ]
@@ -286,7 +299,7 @@ test "scripts that end in every way leave no descriptor open" =
 
 test "two peers each record what their scripts read, and report a connection no script accepted" =
   let ask = "GET /one HTTP/1.1\r\nhost: h\r\n\r\n"
-  let (got, (seenA, waitingA), (seenB, waitingB)) =
+  let (got, peers) =
     need
       (againstTwoPeers
         (a b => ([[ReadRequest, Write (text "ok"), Close]], []))
@@ -298,10 +311,10 @@ test "two peers each record what their scripts read, and report a connection no 
           deferPure answered))
   expectAll [
     expectEqual (Ok (text "ok", Closed)) got,
-    expectEqual [["/one"]] (map (map H.requestTarget) seenA),
-    expectEqual [] (map (map H.requestTarget) seenB),
-    expectFalse waitingA,
-    expectTrue waitingB,
+    expectEqual [["/one"]] (map (map H.requestTarget) peers.peerA.requests),
+    expectEqual [] (map (map H.requestTarget) peers.peerB.requests),
+    expectFalse peers.peerA.unaccepted,
+    expectTrue peers.peerB.unaccepted,
   ]
 
 test "a wait is on time when it took its bound or up to the slack more, and not otherwise" =
