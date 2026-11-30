@@ -13,6 +13,8 @@ import driver.build_cmd.{
   BuildPaths,
   BuildOptions,
   BuildReport,
+  buildErr,
+  buildOk,
   defaultMedakaRoot,
   runBuildNativeRoots,
   runBuildWasmRoots,
@@ -26,7 +28,11 @@ import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
 import support.util.{envOr}
 
-public export data ProbeBackend = NativeProbe | WasmProbe deriving (Eq, Debug)
+public export data ProbeBackend =
+  | NativeProbe
+  | WasmProbe
+  | VmProbe
+  deriving (Eq, Debug)
 
 -- The backend a compiled engine builds its probes with; the interpreter builds
 -- none.
@@ -35,11 +41,13 @@ probeBackendOf : Engine -> Option ProbeBackend
 probeBackendOf EngInterp = None
 probeBackendOf EngNative = Some NativeProbe
 probeBackendOf EngWasm = Some WasmProbe
+probeBackendOf EngVm = Some VmProbe
 
 -- The engine a backend serves; [probeBackendOf]'s inverse.
 probeEngine : ProbeBackend -> Engine
 probeEngine NativeProbe = EngNative
 probeEngine WasmProbe = EngWasm
+probeEngine VmProbe = EngVm
 
 -- The word a row's text and engine tag use for the backend that produced it
 -- ("native" or "wasm"), the one `medaka test` prints beside the row.
@@ -59,6 +67,26 @@ buildProbe NativeProbe paths tmpDir options =
   runBuildNativeRoots paths tmpDir options
 buildProbe WasmProbe paths tmpDir options =
   runBuildWasmRoots paths tmpDir options
+buildProbe VmProbe paths _ options = match options.boRealTarget
+  None => buildErr "VM test probe has no source target"
+  Some target =>
+    let argv =
+      probeEnv paths
+        ++ [
+          "MEDAKA_STRICT=1",
+          paths.bpMedaka,
+          "test",
+          "--vm-probe",
+          "build",
+          paths.bpInput,
+          paths.bpOut,
+          target,
+        ]
+        ++ options.boExtraRoots
+    match runUnderSeed argv
+      Err reason => buildErr reason
+      Ok (0, _, _) => buildOk paths.bpOut
+      Ok (_, out, err) => buildErr (err ++ out)
 
 -- Run the probe built to `paths.bpOut` with the run's seed, the environment the
 -- probe's own spawns read (`probeEnv`) and the [extra] assignments after it.
@@ -69,7 +97,7 @@ runProbe : ProbeBackend ->
   <IO> Result String (Int, String, String)
 runProbe backend paths extra =
   let env = probeEnv paths
-  runUnderSeed (probeRunArgv backend paths.bpRoot (env ++ extra) paths.bpOut)
+  runUnderSeed (probeRunArgv backend paths (env ++ extra))
 
 -- The probe's own spawns (`test_process.medakaBin`) read `MEDAKA`,
 -- `MEDAKA_ROOT` and `MEDAKA_EMITTER` from its environment; an unset emitter
@@ -84,22 +112,26 @@ probeEnv paths = [
 
 -- The `env` argument list after the seed assignment: the assignments, then the
 -- command.  [root] is the medaka checkout the wasm host script is read from.
-probeRunArgv : ProbeBackend -> String -> List String -> String -> List String
-probeRunArgv NativeProbe _ assignments out = assignments ++ [out]
-probeRunArgv WasmProbe root assignments out =
-  assignments ++ ["node", wasmHostScript root, out]
+probeRunArgv : ProbeBackend -> BuildPaths -> List String -> List String
+probeRunArgv NativeProbe paths assignments = assignments ++ [paths.bpOut]
+probeRunArgv WasmProbe paths assignments =
+  assignments ++ ["node", wasmHostScript paths.bpRoot, paths.bpOut]
+probeRunArgv VmProbe paths assignments =
+  assignments ++ [paths.bpMedaka, "test", "--vm-probe", "run", paths.bpOut]
 
 -- How a build failure names the backend: "could not build <file> <this>".
 export
 probeBuiltHow : ProbeBackend -> String
 probeBuiltHow NativeProbe = "natively"
 probeBuiltHow WasmProbe = "for wasmgc/node"
+probeBuiltHow VmProbe = "for the VM"
 
 -- Every tool the backend needs, checked before any build.  The native build
 -- reports its own missing tools.
 export
 probeBackendReady : ProbeBackend -> <IO> Result String Unit
 probeBackendReady NativeProbe = Ok ()
+probeBackendReady VmProbe = Ok ()
 probeBackendReady WasmProbe =
   let emitter = envOr "MEDAKA_WASM_EMITTER" ""
   let script = wasmHostScript (probeRoot ())

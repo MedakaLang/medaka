@@ -1,4 +1,4 @@
-import tools.run_cmd.{runRunCmd, runHelpText}
+import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
 import driver.cli_diagnostics.{
   reportTrees, reportDecls, takeShippedPrelude, flushStaleNoticeProse, dieMsg,
   orExit, emitWarningLines, locatedProjectDiags
@@ -476,6 +476,8 @@ runCli sources = match args ()
   "build" :: rest => runBuildCmd rest
   "run" :: rest =>
     dispatchSub runHelpText (runRunCmd (sources == MatchingSources)) rest
+  "test" :: "--vm-probe" :: rest =>
+    runVmProbeCmd (sources == MatchingSources) rest
   "test" :: rest => dispatchSub testHelpText runTestCmd rest
   "snapshot" :: rest => dispatchSub snapshotHelpText runSnapshotCmd rest
   "doc" :: rest => dispatchSub docHelpText runDocCmd rest
@@ -525,7 +527,7 @@ usage _ =
       "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]   Type-check and run a program\n",
       "  medaka build <file.mdk> [-o <out>] [--keep-ir]  Compile to a native binary (LLVM + clang)\n",
       "  medaka check [--json] [--types] [--allow-internal] <file.mdk>    Type-check without running\n",
-      "  medaka test [--native | --engines eval,native,wasm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n",
+      "  medaka test [--native | --engines eval,native,wasm,vm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n",
       "  medaka doc <file.mdk>     Generate Markdown documentation (one file; required)\n",
       "  medaka lint [paths...]    Lint files/dirs (style rules; --fix, --cache, --disable/--only/--deny=<rules,...>)\n",
       "  medaka codemod <name> [flags] [paths...]  Apply a named source-preserving AST transform (--write/--stdout)\n",

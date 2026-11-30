@@ -92,13 +92,14 @@ runDetails (RunResult _ _ _ _ d) = d
 -- reporting, so callers can derive labels/JSON fields from the engine(s)
 -- actually run instead of hardcoding a string that would start lying the day a
 -- second engine ships.
-public export data Engine = EngInterp | EngNative | EngWasm
+public export data Engine = EngInterp | EngNative | EngWasm | EngVm
 
 export
 engineName : Engine -> String
 engineName EngInterp = "eval"
 engineName EngNative = "native"
 engineName EngWasm = "wasm"
+engineName EngVm = "vm"
 
 -- ── reporting ────────────────────────────────────────────────────────────
 -- The per-example `ok`/`FAIL`/`ERROR` lines and the `(F failed, E errors)`
