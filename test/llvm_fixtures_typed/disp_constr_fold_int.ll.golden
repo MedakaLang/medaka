@@ -341,12 +341,6 @@ decend1:
 }
 
 ; mdk-module program
-define internal void @mdk.gen.dictcell.70726f6772616d..3() {
-entry:
-  notail call void @mdk_register_tail_vectors(ptr @mdk.gen.dictcell.70726f6772616d..4, i64 2)
-  ret void
-}
-; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
 @mdk_runtime_abi_4 = external constant i64
@@ -455,6 +449,6 @@ entry:
 ; mdk-module module.5f5f757365725f5f
 @mdk.gen.ctorcell.6d6f64756c652e35663566373537333635373235663566..1 = internal constant [3 x i64] [i64 2, i64 ptrtoint (ptr @mdk.gen.lambda.6d6f64756c652e35663566373537333635373235663566..0 to i64), i64 ptrtoint (ptr @mdk.vectorcall.2 to i64)]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..4 = internal constant [2 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.4, ptr @mdk.vectortail.4, i64 4 }, { ptr, ptr, i64 } { ptr @mdk.vectorcall.2, ptr @mdk.vectortail.2, i64 2 }]
+@mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.4, ptr @mdk.vectortail.4, i64 4 }, { ptr, ptr, i64 } { ptr @mdk.vectorcall.2, ptr @mdk.vectortail.2, i64 2 }]
 ; mdk-module program
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @mdk.gen.dictcell.70726f6772616d..3, ptr null }]
+@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.70726f6772616d..3, i64 2 }

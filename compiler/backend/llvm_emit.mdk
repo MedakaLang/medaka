@@ -14129,40 +14129,54 @@ emitImageRegistration e =
   let cells = match e.staticCells
     Some rows => reverseL !rows
     None => []
-  let arities = reverseL !e.vectorArities
-  if not (isEmptyL cells && isEmptyL arities) then
-    withProgramScope e (_ => emitRegistrationThunk e cells arities)
+  let vectors = map (tailVectorRow e) (reverseL !e.vectorArities)
+  withProgramScope e (_ =>
+    if isSome e.staticCells || libraryHalf e.input then
+      if not (isEmptyL cells && isEmptyL vectors) then
+        emitRegistrationThunk e cells vectors
+    else match vectors
+      [] => ()
+      _ =>
+        let rows = emitImageRows e "{ ptr, ptr, i64 }" vectors
+        let count = intToString (lengthS vectors)
+        registerGlobal e False "mdk_program_tail_vectors" "{ ptr, ptr, i64 }"
+        emitGlobal
+          e
+          "@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @\{rows}, i64 \{count} }")
+
+tailVectorRow : Emit -> Int -> String
+tailVectorRow e n =
+  let ordinary = symRef e (LN.llvmName (LN.LVectorCall n))
+  let tail = symRef e (LN.llvmName (LN.LVectorTail n))
+  "{ ptr, ptr, i64 } { ptr @\{ordinary}, ptr @\{tail}, i64 \{intToString n} }"
+
+emitImageRows : Emit -> String -> List String -> String
+emitImageRows e rowTy entries =
+  let table = generatedName e LN.GenDictCell ""
+  let ty = "[\{intToString (lengthS entries)} x \{rowTy}]"
+  registerGlobal e False table ty
+  emitGlobal e "@\{table} = internal constant \{ty} [\{joinWith ", " entries}]"
+  symRef e table
 
 emitRegistrationRows : Emit -> String -> String -> List String -> Unit
 emitRegistrationRows _ _ _ [] = ()
 emitRegistrationRows e register rowTy entries =
-  let count = intToString (lengthS entries)
-  let table = generatedName e LN.GenDictCell ""
-  let ty = "[\{count} x \{rowTy}]"
-  registerGlobal e False table ty
-  emitGlobal e "@\{table} = internal constant \{ty} [\{joinWith ", " entries}]"
+  let table = emitImageRows e rowTy entries
   emit
     e
     (rtLine e "" "void" register [
-      ("ptr", "@" ++ symRef e table),
-      ("i64", count),
+      ("ptr", "@" ++ table),
+      ("i64", intToString (lengthS entries)),
     ])
 
-emitRegistrationThunk : Emit -> List (String, Int) -> List Int -> Unit
-emitRegistrationThunk e cells arities =
+emitRegistrationThunk : Emit -> List (String, Int) -> List String -> Unit
+emitRegistrationThunk e cells vectors =
   let thunk = generatedName e LN.GenDictCell ""
   let entries =
     map
       ((name, words) =>
         "{ ptr, i64 } { ptr @\{symRef e name}, i64 \{intToString words} }")
       cells
-  let vectors =
-    map
-      (n =>
-        let ordinary = symRef e (LN.llvmName (LN.LVectorCall n))
-        let tail = symRef e (LN.llvmName (LN.LVectorTail n))
-        "{ ptr, ptr, i64 } { ptr @\{ordinary}, ptr @\{tail}, i64 \{intToString n} }")
-      arities
   let scope = beginDefine e
   defineHeaderAs
     e

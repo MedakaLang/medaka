@@ -620,8 +620,9 @@ arities, closure calls, dictionary slots, and saturated forwarding wrappers.
 Calls with work remaining are marked `notail`: LLVM 21 can otherwise introduce
 an accumulator after another `musttail` exit when eliminating recursion. This
 classification follows Core call-site facts and the physical worker/overapplication
-steps. A native image registers the ordinary and tail vector adapters for each
-arity at startup. When a tail application finishes flattening a PAP for a
+steps. The executable supplies an immutable table pairing its ordinary and tail vector
+adapters by arity. Packages and embedding objects register additional tables at startup.
+A linker can discard the executable's table when no live code uses tail application. When a tail application finishes flattening a PAP for a
 registered native entry, the runtime passes the original closure and a GC-owned
 vector back to the caller. Two `musttail` jumps invoke the adapter and the
 native function. An over-application can transfer once its intermediate calls

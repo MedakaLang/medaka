@@ -18,11 +18,13 @@ Use the maximum `mem_stacks_B` sample. Repeat at 300 and 3,000, then change `ind
 
 | Indirect calls | Parent stack bytes | Candidate stack bytes |
 | ---: | ---: | ---: |
-| 300 | 839,152 | 730,944 |
-| 3,000 | 1,879,792 | 756,256 |
-| 30,000 | 12,223,984 | 756,256 |
+| 300 | 839,208 | 730,568 |
+| 3,000 | 1,880,232 | 756,696 |
+| 30,000 | 12,224,808 | 756,256 |
 
-For this program the LLVM text went from 631,930 to 629,201 bytes. The linked executable's text went from 241,612 to 242,644 bytes. The two-argument shape shares one slow entry across all sites with that argument count.
+For this program the LLVM text went from 631,930 to 628,974 bytes. The linked executable's text went from 241,612 to 242,620 bytes. The two-argument shape shares one slow entry across all sites with that argument count.
+
+The executable supplies its own adapter table as static data. Programs with no reachable tail-vector lookup can discard it at link time. With the shared collector used by `test/diff_compiler_emitted_code_floor.sh`, the `fib` executable stayed at 22,992 bytes and `bintrees` went from 25,336 to 25,328 bytes. Both passed the existing byte and instruction ceilings.
 
 ## Cross-engine and arity checks
 
