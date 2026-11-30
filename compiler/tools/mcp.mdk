@@ -65,6 +65,7 @@ import driver.diagnostics.{
   stdlibExportsReader,
   checkJsonSingle,
   checkJsonFile,
+  CheckFiles(..),
   cjAllToJson,
   cjFileEntry,
   parseErrDiag,
@@ -122,7 +123,9 @@ import tools.lint.{
   StdlibIndex,
 }
 import tools.test_cmd.{runTestGradedReportParts, TestReportError(..)}
-import driver.interface_files.{lastPreludeStaleLine}
+import driver.interface_files.{
+  lastPreludeStaleLine, seedStdlibNotice, shippedInputs, stdlibModuleParser
+}
 import driver.profile_select.{carryProjectProfile}
 import types.target_profile.{selectedProfile}
 import tools.doctest.{
@@ -159,8 +162,8 @@ import tools.test_pins_report.{
   gradedPropPinDetail,
   knownRedCountProps,
 }
-import support.util.{joinWith}
-import list.{zipWith, take, lookup}
+import support.util.{joinWith, envOr}
+import list.{zipWith, take, lookup, reverse}
 import regex.{Regex, Match, mustCompile, findAll}
 
 -- ── protocol / server identity ──────────────────────────────────────────────
@@ -573,9 +576,29 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
     Ok _ => match carryProjectProfile None stdlibDir path
       Err m => toolArgError ("medaka_check: error: " ++ m)
       Ok _ =>
+        let notices = Ref []
+        let note = msg => notices := msg :: !notices
+        let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
+        let files = CheckFiles {
+          cfParse = stdlibModuleParser True note prelude,
+          cfSeed =
+            owned loaded => match seedStdlibNotice prelude owned loaded
+              None => ()
+              Some msg => note msg,
+        }
         let (json, hasErr) =
-          checkJsonFile False runtimeSrc coreSrc path stdlibDir
-        toolTextResult json hasErr
+          checkJsonFile files False runtimeSrc coreSrc path stdlibDir
+        match !notices
+          [] => toolTextResult json hasErr
+          messages =>
+            let reason = joinWith "\n" (reverse messages)
+            if envOr "MEDAKA_STRICT" "" /= "" then
+              toolArgError reason
+            else
+              jsonObjectAppend
+                "staleStdlibInterfaces"
+                (JString reason)
+                (toolTextResult json hasErr)
   (None, Some src) =>
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.

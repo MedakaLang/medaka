@@ -151,7 +151,6 @@ import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE,
-  loadProgramFilesLocatedNotesE,
   loadProgramFilesUsing,
   stdinEntry,
   readStdinProgram,
@@ -175,7 +174,7 @@ import driver.front_gate.{
 }
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
-  CheckSeed,
+  CheckFiles(..),
   ppDiagOrBare,
   loadErrorText,
   desugaredModPairs,
@@ -856,6 +855,11 @@ runCheckCmd argv =
           let rsrc = prelude.pnRuntimeSrc
           let csrc = prelude.pnCoreSrc
           loadCheckPrelude prelude
+          let parseModule =
+            stdlibModuleParser
+              True
+              (msg => reportStaleLine dieMsg None (Some msg))
+              prelude
           if jsonMode then
             -- E: `--types` requests a human-text scheme dump; the `--json`
             -- envelope has no field for one (structured diagnostics only), so
@@ -868,7 +872,10 @@ runCheckCmd argv =
                 ePutStrLn
                   "medaka check: --types has no effect under --json; the envelope carries no scheme dump"
             runCheckJsonCmd
-              (seedStdlibFiles dieMsg prelude)
+              CheckFiles {
+                cfParse = parseModule,
+                cfSeed = seedStdlibFiles dieMsg prelude,
+              }
               perfOn
               perfT0
               allowInternal
@@ -884,7 +891,7 @@ runCheckCmd argv =
             -- file's Unbound-variable diagnostic pointed at the import
             -- line instead of the actual use site.
             Ok tsrc =>
-              match loadProgramFilesLocatedNotesE (_ => None) target roots
+              match loadProgramFilesUsing parseModule (_ => None) target roots
                 Err lerr => match parseResult tsrc
                   Err e => dieMsg (ppParseError tsrc target e)
                   Ok _ =>
@@ -1485,9 +1492,8 @@ requireArgs sp argv = match parseArgs sp argv
 -- diagnostic (`checkJsonFile` reads the path itself via `readFileSafe`, which
 -- swallows the error as `""`). This guard only validates readability; the
 -- content it reads is discarded and `checkJsonFile` re-reads `target` for the
--- real run with full import resolution.  [seed] is handed the loaded modules
--- before the drive (`seedStdlibFiles`).
-runCheckJsonCmd : CheckSeed ->
+-- real run with full import resolution and the CLI's stdlib file readers.
+runCheckJsonCmd : CheckFiles ->
   Bool ->
   Float ->
   Bool ->
@@ -1496,7 +1502,7 @@ runCheckJsonCmd : CheckSeed ->
   String ->
   String ->
   <IO> Unit
-runCheckJsonCmd seed perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
+runCheckJsonCmd files perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
   match readSourceE target
     Err e =>
       emitAbortTotal ()
@@ -1504,7 +1510,7 @@ runCheckJsonCmd seed perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
       stageExit 1
     Ok _ =>
       let (cj, hasErr, drive) =
-        checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir
+        checkJsonFileParts files allowInternal rsrc csrc target stdlibDir
       let refused =
         if hasErr then
           None
@@ -2846,7 +2852,11 @@ runRunCmd sources argv =
       -- match rather than composing through `orExit`/`mapErr` (both fixed to
       -- a pure error-rendering function).
       let readEntry = stdinReadOverride stdinText
-      let parseModule = stdlibModuleParser (not jsonMode) runAbort prelude
+      let parseModule =
+        stdlibModuleParser
+          (not jsonMode)
+          (msg => reportStaleLine runAbort None (Some msg))
+          prelude
       let modsWithPath =
         match loadProgramFilesUsing parseModule readEntry target roots
           Err lerr =>

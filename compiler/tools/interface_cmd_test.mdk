@@ -1259,7 +1259,27 @@ test "a fresh interpreter serves marked trees from independent writers with over
 
 -- Serving a parsed import must preserve its source locations and the ordinary
 -- search order even with a damaged file beside the installed module.
-test "run reparses a torn syntax file and resolves a shadowing source from its own directory" = withScratchDir
+-- The structured check keeps its diagnostic envelope on stdout during fallback.
+checkSyntaxFallback : String -> String -> String -> <IO> Expectation
+checkSyntaxFallback root target stale =
+  let arg = underCheckRoot root
+  expectAll
+    (map
+      (flags =>
+        let cmd = ["check"] ++ flags ++ [target]
+        match runCommandBatch "env" 1 [
+          arg ["MEDAKA_NO_INTERFACE=1"] cmd,
+          arg [] cmd,
+          arg ["MEDAKA_STRICT=1"] cmd,
+        ]
+          [Ok (0, want, ""), Ok normal, Ok strict] => expectAll [
+            expectEqual (0, want, stale) normal,
+            expectEqual (1, "", stale) strict,
+          ]
+          other => fail (debug other))
+      [[], ["--json"]])
+
+test "check and run reparse a torn syntax file and run resolves a shadowing source from its own directory" = withScratchDir
   (dir =>
     let root = "\{dir}/root"
     let stdlib = "\{root}/stdlib"
@@ -1284,12 +1304,14 @@ test "run reparses a torn syntax file and resolves a shadowing source from its o
               arg ["MEDAKA_NO_INTERFACE=1"] ["run", target],
             ]
             let stale = "stdlib/a.mdkd stale (file): parsing source\n"
+            let checks = checkSyntaxFallback root target stale
             let shadow = do
               _ <- writeFile
                 "\{dir}/a.mdk"
                 "export\ntwice : Int -> Int\ntwice x = 7 * x\n"
               writeFile "\{dir}/a.mdkd" "("
             expectAll [
+              checks,
               expectEqual
                 [
                   Ok (1, "stale: parsed declarations (.mdkd) file\n", ""),

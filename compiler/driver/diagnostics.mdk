@@ -35,6 +35,7 @@ import frontend.ast.{
 import frontend.parser.{
   parse,
   parseLocated,
+  parseLocatedResult,
   parseResult,
   ParseError,
   parseErrorDiagnostic,
@@ -129,6 +130,7 @@ import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
 import driver.loader.{
   LoadError(..),
   LoadedDecls,
+  ModuleParser,
   OverrideNote(..),
   loadErrorSite,
   loadErrorMessage,
@@ -138,7 +140,7 @@ import driver.loader.{
   loadedSourceOf,
   stdinEntry,
   parseCachedLocated,
-  loadProgramFilesLocatedNotesE,
+  loadProgramFilesUsing,
   dropPathTriple,
   projectTrustedMods,
   stdlibOwnership,
@@ -3448,39 +3450,48 @@ cjSingleParts target src decls diags =
 -- `stdlibDir` is the <root>/stdlib dir; roots are derived from the target's
 -- directory + stdlibDir.
 export
-checkJsonFile : Bool ->
+checkJsonFile : CheckFiles ->
+  Bool ->
   String ->
   String ->
   String ->
   String ->
   <IO> (String, Bool)
-checkJsonFile allowInternal rsrc csrc target stdlibDir =
+checkJsonFile files allowInternal rsrc csrc target stdlibDir =
   let (cj, hasErr, _) =
-    checkJsonFileParts (_ _ => ()) allowInternal rsrc csrc target stdlibDir
+    checkJsonFileParts files allowInternal rsrc csrc target stdlibDir
   (ppCheckJson cj, hasErr)
 
--- What `checkJsonFileParts` calls before the drive: the stdlib-owned module ids
--- and the loaded modules.
-export type CheckSeed = List String -> List LoadedDecls -> <IO> Unit
+-- The parser receives each module's path and exact source. Only a successful
+-- load hands the graph and its stdlib ownership to the interface reader.
+public export data CheckFiles = CheckFiles {
+  cfParse : ModuleParser,
+  cfSeed : List String -> List LoadedDecls -> <IO> Unit,
+}
+
+export
+sourceCheckFiles : CheckFiles
+sourceCheckFiles = CheckFiles {
+  cfParse = _ src => parseLocatedResult src,
+  cfSeed = _ _ => (),
+}
 
 -- The same check, one step before serialization — see `CheckJson`.  `medaka
 -- check --json` runs this rather than `checkJsonFile` so it can fold the
 -- target refusal into the SAME `{"files":[…]}` envelope, judged from the drive
--- it hands back.  [seed] is handed the stdlib-owned module ids and the loaded
--- modules once the load succeeds, before the drive: `check --json` seeds the
--- module cache from interface files there, every other caller nothing.
+-- it hands back. The caller selects its stdlib readers through [files].
 export
-checkJsonFileParts : CheckSeed ->
+checkJsonFileParts : CheckFiles ->
   Bool ->
   String ->
   String ->
   String ->
   String ->
   <IO> (CheckJson, Bool, Option CheckDrive)
-checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir =
+checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
   let src = readFileSafe target
   let roots = targetSearchRoots stdlibDir target
-  match loadProgramFilesLocatedNotesE (_ => None) target roots
+  match loadProgramFilesUsing files.cfParse (_ => None) target roots
     Err le => (cjLoadFailure target src stdlibDir le, True, None)
     Ok (modsWithPath, notes) =>
       let mods = map dropPathTriple modsWithPath
@@ -3491,7 +3502,7 @@ checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir =
       -- why it is not `trusted` above.
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
-      seed ownedStdlib modsWithPath
+      files.cfSeed ownedStdlib modsWithPath
       let program = match modsWithPath
         [m] => FrontFile m
         _ => FrontGraph modsWithPath (desugaredModPairs modsWithPath)

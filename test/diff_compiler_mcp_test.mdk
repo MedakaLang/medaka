@@ -27,7 +27,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
   expectTextContainsAll, expectFalse, fail, pass
 }
-import fs.{fixtureFiles, mkdirAll}
+import fs.{fixtureFiles, mkdirAll, copyFile}
 import path.{stem}
 import json.{Json(..), jObject, jArray, stringify, parse, get, asString}
 import string.{split, endsWith, join, contains, repeat}
@@ -247,6 +247,96 @@ coordinateResponse line = do
     Err _ => None
   result <- get "result" obj
   firstTextContent result
+
+interfaceRequest : String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead> Result String (Int, String, String)
+interfaceRequest root request flags =
+  boundedVerbSeconds
+    60
+    "env"
+    (["MEDAKA_STAGE_COUNTS=1", "MEDAKA_STRICT=", "MEDAKA_NO_INTERFACE="]
+      ++ flags
+      ++ ["sh", "-c", mcpScript, "sh", root, medakaBin (), request, ""])
+
+test "MCP file checks serve stdlib interfaces and scope a stale verdict to its request" = withScratchDir
+  (dir =>
+    let stdlib = "\{dir}/stdlib"
+    let target = "\{dir}/main.mdk"
+    let request = "\{dir}/check.jsonl"
+    let call = coordinateCall 1 "medaka_check" (coordinateFile target) ++ "\n"
+    let inline =
+      coordinateCall 2 "medaka_check" (jObject [("source", JString "main = 1")])
+        ++ "\n"
+    let staged = do
+      _ <- mkdirAll stdlib
+      _ <- traverse
+        (name => copyFile "\{medakaRoot ()}/stdlib/\{name}" "\{stdlib}/\{name}")
+        [
+          "core.mdk", "runtime.mdk", "core.mdki", "core.mdkd", "u8.mdk",
+          "u8.mdki", "u8.mdkd"
+        ]
+      _ <- writeFile
+        target
+        "import u8 as U8\nmain = U8.toInt (U8.truncate 257)\n"
+      writeFile request call
+    match staged
+      Err e => fail e
+      Ok _ => match (
+        interfaceRequest dir request [],
+        interfaceRequest dir request ["MEDAKA_NO_INTERFACE=1"],
+      )
+        (Ok (0, on, hit), Ok (0, off, cold)) =>
+          let setup = do
+            _ <- writeFile "\{stdlib}/u8.mdki" "torn"
+            _ <- writeFile "\{stdlib}/u8.mdkd" "torn"
+            writeFile request (call ++ inline)
+          match setup
+            Err e => fail e
+            Ok _ => expectAll [
+              expectEqual off on,
+              expectFalse (contains "\"isError\":true" on),
+              expectTextContainsAll ["[stage]\ttypecheck.module\t1\n"] hit,
+              expectTextContainsAll ["[stage]\tparse.prescan\t1\n"] hit,
+              expectTextContainsAll ["[stage]\ttypecheck.module\t3\n"] cold,
+              staleRequest dir request (coordinateResponse on),
+            ]
+        other => fail (debug other))
+
+staleRequest : String ->
+  String ->
+  Option String ->
+  <Exec, IO, FileRead> Expectation
+staleRequest root request reference = match (
+  interfaceRequest root request [],
+  interfaceRequest root request ["MEDAKA_STRICT=1"],
+)
+  (Ok (0, soft, softLog), Ok (0, strict, strictLog)) => match (
+    split "\n" soft,
+    split "\n" strict,
+  )
+    (first :: clean :: _, refused :: next :: _) => expectAll [
+      expectTextContainsAll
+        [
+          "staleStdlibInterfaces", "stdlib/u8.mdkd stale (file)",
+          "stdlib/u8.mdk (file)"
+        ]
+        first,
+      expectEqual reference (coordinateResponse first),
+      expectTextContainsAll
+        [
+          "\"isError\":true", "stdlib/u8.mdkd stale (file)",
+          "stdlib/u8.mdk (file)"
+        ]
+        refused,
+      expectEqual clean next,
+      expectFalse (contains "stdlib/u8.mdk" (softLog ++ strictLog)),
+      expectFalse (contains "staleStdlibInterfaces" next),
+      expectFalse (contains "\"isError\":true" next),
+    ]
+    _ => fail "expected a file response followed by an inline response"
+  other => fail (debug other)
 
 coordinateRun : String -> <Exec, IO, FileRead> Expectation
 coordinateRun dir =
