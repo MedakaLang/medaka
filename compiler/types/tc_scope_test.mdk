@@ -105,7 +105,11 @@ readerOf mods =
 graphOf : List Mod -> GraphCtx
 graphOf mods =
   let g = probeGraphCtx ()
-  let rows = map (m => rowOf g m) mods
+  withRows g (map (m => rowOf g m) mods)
+
+-- [g] with its method environment holding [rows].
+withRows : GraphCtx -> List DeclEnvModule -> GraphCtx
+withRows g rows =
   let empty = g.declEnvsRef.value
   g.declEnvsRef := { empty |
     deMethods = methodEnvGo g rows empty.deMethods,
@@ -411,10 +415,16 @@ aliasKey (k, _, _, _, _) = k
 -- last module imports `foo`'s `size` under a member alias.
 carriedMods : List Mod
 carriedMods = [
-  Mod 1 "ifc" "interface Sized a where\n  size : a -> Int\n",
+  Mod 1 "ifc" """
+interface Sized a where
+  size : a -> Int
+""",
   Mod 2 "foo" "import ifc.{Sized}\n",
-  Mod 3 "foo_test" "import foo.{size as sz}\n",
+  carriedSibling,
 ]
+
+carriedSibling : Mod
+carriedSibling = Mod 3 "foo_test" "import foo.{size as sz}\n"
 
 -- The graph of `carriedMods` whose test-sibling pairs are [siblings], with the
 -- subject's sibling ordinal set the way the drive sets it (`declEnvModulesFrom`).
@@ -423,23 +433,21 @@ carriedGraph siblings =
   let g0 = probeGraphCtx ()
   let config = { g0.config.value | tcSibling = siblings }
   let g = GraphCtx { g0 | config = Ref config }
-  let rows =
-    declEnvModulesFrom
+  withRows
+    g
+    (declEnvModulesFrom
       g
       1
       (map
         (m => match m
           Mod _ mid _ => (mid, modDecls m))
-        carriedMods)
-  let empty = g.declEnvsRef.value
-  g.declEnvsRef := { empty | deMethods = methodEnvGo g rows empty.deMethods }
-  g
+        carriedMods))
 
 fooSibling : List SiblingPair
 fooSibling = [SiblingPair { spSibling = "foo_test", spSubject = "foo" }]
 
 carriedReader : List Decl
-carriedReader = modDecls (Mod 3 "foo_test" "import foo.{size as sz}\n")
+carriedReader = modDecls carriedSibling
 
 test "a member alias of a method its subject imports is a candidate row for the sibling only" =
   let full = carriedGraph fooSibling

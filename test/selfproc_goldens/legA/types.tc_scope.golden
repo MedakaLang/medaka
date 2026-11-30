@@ -30,7 +30,7 @@ aliasWitnessesMethod : GraphCtx -> String -> List AliasSite -> String -> Ident -
 ambiguousAdmitted : Map String Unit -> UsePath -> List (String, List String) -> List (String, List String)
 annotateImportedMethodRows : TcEnv -> List String -> Map String Unit -> Registry MethodSchemeRow -> TcEnv
 anyMemberBindsCtor : String -> String -> List UseMember -> Bool
-anyUsePathBinds : GraphCtx -> String -> List Decl -> Bool -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
+anyUsePathBinds : GraphCtx -> String -> List Decl -> NameReach -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
 anyUsePathBindsCtor : GraphCtx -> List Decl -> String -> String -> Ident -> Bool
 applyCtorScopeOverrides : List Decl -> TcEnv -> TcEnv
 applyRecordScopeOverrides : ModuleCtx -> List Decl -> Unit
@@ -44,7 +44,7 @@ declMethodNames : List Decl -> List String
 declMethodNamesOf : Decl -> List String
 declaresCtorNamed : List Decl -> String -> Bool
 depExportsCtorIdent : GraphCtx -> String -> String -> Ident -> Bool
-depExportsMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
+depRowCarriesMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
 dispatchIdxScoped : ModuleCtx -> String -> List ((IfaceRef, String), Int) -> Option Int
 exportsCtorIdentFor : String -> Ident -> List (String, String, Ident) -> Bool
 exportsIdentFor : String -> Ident -> List (String, Ident) -> Bool
@@ -117,10 +117,10 @@ sortIfaceRefsGo : List IfaceRef -> List IfaceRef -> List IfaceRef
 sortInsertIfaceRef : IfaceRef -> List IfaceRef -> List IfaceRef
 synthesizedAdmissions : List (String, List String) -> List Decl -> List (String, String)
 useKeyCands : (UsePath -> Loc -> List (String, String, String, Ident, Loc)) -> List Decl -> List (String, String, String, Ident, Loc)
-usePathAdmitsDecl : UsePath -> Bool -> String -> IfaceRef -> Bool
+usePathAdmitsDecl : UsePath -> NameReach -> String -> IfaceRef -> Bool
 usePathBindsCtor : UsePath -> String -> String -> Bool
 usePathBindsName : UsePath -> String -> Bool
-usePathWitnesses : GraphCtx -> String -> UsePath -> Bool -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
+usePathWitnesses : GraphCtx -> String -> UsePath -> NameReach -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
 usePathWitnessesCtor : GraphCtx -> UsePath -> String -> String -> Ident -> Bool
 wildSchemeOblEntry : String -> ((String, String), List VecObl) -> List (String, List VecObl)
 withAliasMethodNames : List (String, String) -> Map String Unit -> Map String Unit
