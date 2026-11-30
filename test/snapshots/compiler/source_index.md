@@ -1,5 +1,5 @@
 # META
-source_lines=202
+source_lines=203
 stages=DESUGAR,MARK
 # SOURCE
 import array.{fromList, partitionPoint}
@@ -81,7 +81,8 @@ indexSource source =
     []
     []
 
--- First index in [lo, hi) whose value exceeds target, or hi.
+-- First index in [lo, hi) whose value exceeds target, or hi. A sub-range search:
+-- `partitionPoint` takes the whole array, and cutting the range out would copy it.
 upperBound : Array Int -> Int -> Int -> Int -> Int
 upperBound values target lo0 hi0 = go lo0 hi0
   where

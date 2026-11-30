@@ -149,7 +149,7 @@ import types.dispatch_keys.{
   headTyconHead,
 }
 import types.expr_loc.{exprStartLoc}
-import list.{replicate, take, drop, range, sortBy}
+import list.{replicate, take, drop, range, sortBy, isSortedBy}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -2804,7 +2804,7 @@ stampUpdate mk labels base fields =
   let stamped = map (stampField labels) fields
   if anyList (f => cFieldOrdinal f < 0) stamped then
     mk base fields
-  else if ascendingOrdinals stamped then
+  else if isSortedBy (a b => cFieldOrdinal a < cFieldOrdinal b) stamped then
     mk base stamped
   else
     bindUpdateTemps
@@ -2813,12 +2813,6 @@ stampUpdate mk labels base fields =
         (CVar updateBaseTemp AGlobal)
         (map recTempFieldOf (sortByOrdinal stamped)))
       base
-
-ascendingOrdinals : List CField -> Bool
-ascendingOrdinals [] = True
-ascendingOrdinals [_] = True
-ascendingOrdinals (a :: b :: rest) =
-  cFieldOrdinal a < cFieldOrdinal b && ascendingOrdinals (b :: rest)
 
 sortByOrdinal : List CField -> List CField
 sortByOrdinal fs =

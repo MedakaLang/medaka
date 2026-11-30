@@ -197,19 +197,18 @@ emptyRun lo hi = EvRun lo (arrayMake (hi - lo) None)
 entryOrdinal : EvEntry -> Int
 entryOrdinal (EvEntry (EvId _ i) _) = i
 
--- The position of the last of [runs] starting at or below ordinal [i]; -1 when
--- none does.
-runAt : Array EvRun -> Int -> Int
-runAt runs i = partitionPoint ((EvRun lo _) => lo <= i) runs - 1
+-- The last of [runs] starting at or below ordinal [i]; None when none does.
+runAt : Array EvRun -> Int -> Option EvRun
+runAt runs i =
+  let after = partitionPoint ((EvRun lo _) => lo <= i) runs
+  if after == 0 then None else Some (arrayGetUnsafe (after - 1) runs)
 
 -- The run of [idx] holding ordinal [i]'s slot; panics when none does.
 runFor : EvIndex -> String -> Int -> EvRun
-runFor (EvIndex runs) m i =
-  let k = runAt runs i
-  if k < 0 then
-    noSlot m i
-  else match arrayGetUnsafe k runs
-    run@(EvRun lo arr) => if i - lo < arrayLength arr then run else noSlot m i
+runFor (EvIndex runs) m i = match runAt runs i
+  None => noSlot m i
+  Some (run@(EvRun lo arr)) =>
+    if i - lo < arrayLength arr then run else noSlot m i
 
 noSlot : String -> Int -> a
 noSlot m i =
@@ -323,13 +322,11 @@ evidenceLookup None what (EvId m i) =
     "evidence table: no elaboration has published one (looking up \{what} \{m}#\{intToString i})"
 evidenceLookup (Some (EvIndex runs)) what (EvId m i) = match !preludeEvidenceRef
   Some seg if i >= 0 && i < arrayLength seg => slotAnswer seg what m i i
-  _ =>
-    let k = runAt runs i
-    if k < 0 then
+  _ => match runAt runs i
+    None =>
       Err
         "evidence table: \{what} \{m}#\{intToString i} is from an earlier graph"
-    else match arrayGetUnsafe k runs
-      EvRun lo arr => slotAnswer arr what m i (i - lo)
+    Some (EvRun lo arr) => slotAnswer arr what m i (i - lo)
 
 slotAnswer : Array (Option EvEntry) ->
   String ->

@@ -733,12 +733,12 @@ EQUAL
 IDENT "unsnocJoin"
 IDENT "older"
 LPAREN
-IDENT "unsnocPrepend"
+IDENT "reverseOnto"
 IDENT "chunk"
 IDENT "acc"
 RPAREN
 NEWLINE
-IDENT "unsnocPrepend"
+IDENT "reverseOnto"
 COLON
 UPPER "List"
 IDENT "a"
@@ -749,14 +749,14 @@ ARROW
 UPPER "List"
 IDENT "a"
 NEWLINE
-IDENT "unsnocPrepend"
+IDENT "reverseOnto"
 LBRACKET
 RBRACKET
 IDENT "acc"
 EQUAL
 IDENT "acc"
 NEWLINE
-IDENT "unsnocPrepend"
+IDENT "reverseOnto"
 LPAREN
 IDENT "y"
 CONS
@@ -764,7 +764,7 @@ IDENT "ys"
 RPAREN
 IDENT "acc"
 EQUAL
-IDENT "unsnocPrepend"
+IDENT "reverseOnto"
 IDENT "ys"
 LPAREN
 IDENT "y"
@@ -831,39 +831,10 @@ NEWLINE
 IDENT "reverse"
 IDENT "xs"
 EQUAL
-IDENT "go"
+IDENT "reverseOnto"
 IDENT "xs"
 LBRACKET
 RBRACKET
-INDENT
-WHERE
-INDENT
-IDENT "go"
-LBRACKET
-RBRACKET
-IDENT "acc"
-EQUAL
-IDENT "acc"
-NEWLINE
-IDENT "go"
-LPAREN
-IDENT "y"
-CONS
-IDENT "ys"
-RPAREN
-IDENT "acc"
-EQUAL
-IDENT "go"
-IDENT "ys"
-LPAREN
-IDENT "y"
-CONS
-IDENT "acc"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
 NEWLINE
 EXPORT
 NEWLINE

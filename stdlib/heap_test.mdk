@@ -185,14 +185,23 @@ prop "a heap of Down pops the maximum first" (xs : List Int) =
 
 -- # One hundred thousand elements
 
+-- The chunk size of `tabulate`, which is also in `map_test.mdk` and
+-- `list_test.mdk` with a chunk size of its own.
+chunk : Int
+chunk = 200
+
 -- The list `[f 0, ..., f (n - 1)]`, built in chunks so no call goes deeper
--- than one chunk and the chunk loop.
+-- than one chunk and the chunk loop. Identical to `map_test.mdk`'s copy apart
+-- from the chunk size: one shared copy would need a new stdlib export, because
+-- no module both test files import can hold it.
 tabulate : Int -> (Int -> a) -> List a
-tabulate n f = chunksFrom ((n - 1) / 200 * 200) []
+-- lint-disable-next-line rule-duplicate-body
+tabulate n f = chunksFrom ((n - 1) / chunk * chunk) []
   where
     chunksFrom lo acc
       | lo < 0 = acc
-      | otherwise = chunksFrom (lo - 200) (fillDown lo (min n (lo + 200)) acc)
+      | otherwise =
+        chunksFrom (lo - chunk) (fillDown lo (min n (lo + chunk)) acc)
     fillDown lo hi acc =
       if hi <= lo then acc else fillDown lo (hi - 1) (f (hi - 1) :: acc)
 

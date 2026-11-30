@@ -1,5 +1,5 @@
 # META
-source_lines=1501
+source_lines=1498
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `List a`.
@@ -244,12 +244,12 @@ unsnocRun cur k x (y :: ys) = unsnocRun (x :: cur) (k - 1) y ys
 
 unsnocJoin : List (List a) -> List a -> List a
 unsnocJoin [] acc = acc
-unsnocJoin (chunk :: older) acc = unsnocJoin older (unsnocPrepend chunk acc)
+unsnocJoin (chunk :: older) acc = unsnocJoin older (reverseOnto chunk acc)
 
--- The reversed chunk `r` read back to front, in front of `acc`.
-unsnocPrepend : List a -> List a -> List a
-unsnocPrepend [] acc = acc
-unsnocPrepend (y :: ys) acc = unsnocPrepend ys (y :: acc)
+-- `ys` (a reversed chunk) read back to front, in front of `acc`.
+reverseOnto : List a -> List a -> List a
+reverseOnto [] acc = acc
+reverseOnto (y :: ys) acc = reverseOnto ys (y :: acc)
 
 -- > unsnoc ([] : List Int)
 -- None
@@ -282,10 +282,7 @@ get i (_ :: xs) = get (i - 1) xs
    [3, 2, 1] -}
 export
 reverse : List a -> List a
-reverse xs = go xs []
-  where
-    go [] acc = acc
-    go (y :: ys) acc = go ys (y :: acc)
+reverse xs = reverseOnto xs []
 
 {- | The list with `sep` placed between each pair of adjacent elements.
 
@@ -969,15 +966,13 @@ export
 sort : Ord a => List a -> List a
 sort xs = sortBy compare xs
 
-{- | Whether every adjacent pair `x`, `y` satisfies `rel x y`.
+{- | Whether every element is related to the next by `rel`.
 
    `True` for an empty or one-element list. The relation is a `Bool`, not an
    `Ordering`, so strictly ascending is `isSortedBy (<)`. An effectful `rel` is
    called on adjacent pairs from left to right and not again after the first
    `False`.
 
-   > isSortedBy (<) [1, 2, 3]
-   True
    > isSortedBy (<) [1, 2, 2]
    False
    > isSortedBy (>=) [3, 2, 2, 1]
@@ -1007,6 +1002,8 @@ isSortedByRun _ 0 prev ys = (True, prev, ys)
 isSortedByRun rel k prev (y :: ys) =
   if rel prev y then isSortedByRun rel (k - 1) y ys else (False, prev, [])
 
+-- > isSortedBy (<) [1, 2, 3]
+-- True
 -- > isSortedBy (<) ([] : List Int)
 -- True
 -- > isSortedBy (<) [7]
@@ -1470,7 +1467,7 @@ prop "unsnoc agrees with init and last" (xs : List Int) =
     None => eq pair (None, None)
     Some (front, final) => eq pair (Some front, Some final)
 
--- Strict ascent as the map, set, interface_sexp and gate_cmd helpers spelled it.
+-- Reference model for `isSortedBy (<)`: the pairwise strict check, written without it.
 strictAscentRef : List Int -> Bool
 strictAscentRef [] = True
 strictAscentRef [_] = True
@@ -1553,16 +1550,16 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "unsnocRun" ((PVar "cur") (PVar "k") (PVar "x") (PCons (PVar "y") (PVar "ys"))) (EApp (EApp (EApp (EApp (EVar "unsnocRun") (EBinOp "::" (EVar "x") (EVar "cur"))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "y")) (EVar "ys")))
 (DTypeSig false "unsnocJoin" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "unsnocJoin" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "unsnocJoin" ((PCons (PVar "chunk") (PVar "older")) (PVar "acc")) (EApp (EApp (EVar "unsnocJoin") (EVar "older")) (EApp (EApp (EVar "unsnocPrepend") (EVar "chunk")) (EVar "acc"))))
-(DTypeSig false "unsnocPrepend" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "unsnocPrepend" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "unsnocPrepend" ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "unsnocPrepend") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc"))))
+(DFunDef false "unsnocJoin" ((PCons (PVar "chunk") (PVar "older")) (PVar "acc")) (EApp (EApp (EVar "unsnocJoin") (EVar "older")) (EApp (EApp (EVar "reverseOnto") (EVar "chunk")) (EVar "acc"))))
+(DTypeSig false "reverseOnto" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "reverseOnto" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "reverseOnto" ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "reverseOnto") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc"))))
 (DTypeSig true "get" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "get" (PWild (PList)) (EVar "None"))
 (DFunDef false "get" ((PLit (LInt 0)) (PCons (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "get" ((PVar "i") (PCons PWild (PVar "xs"))) (EApp (EApp (EVar "get") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "xs")))
 (DTypeSig true "reverse" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "reverse" ((PVar "xs")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc")))))) (EApp (EApp (EVar "go") (EVar "xs")) (EListLit))))
+(DFunDef false "reverse" ((PVar "xs")) (EApp (EApp (EVar "reverseOnto") (EVar "xs")) (EListLit)))
 (DTypeSig true "intersperse" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "intersperse" (PWild (PList)) (EListLit))
 (DFunDef false "intersperse" (PWild (PList (PVar "x"))) (EListLit (EVar "x")))
@@ -1875,16 +1872,16 @@ prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
 (DFunDef false "unsnocRun" ((PVar "cur") (PVar "k") (PVar "x") (PCons (PVar "y") (PVar "ys"))) (EApp (EApp (EApp (EApp (EVar "unsnocRun") (EBinOp "::" (EVar "x") (EVar "cur"))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "y")) (EVar "ys")))
 (DTypeSig false "unsnocJoin" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "unsnocJoin" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "unsnocJoin" ((PCons (PVar "chunk") (PVar "older")) (PVar "acc")) (EApp (EApp (EVar "unsnocJoin") (EVar "older")) (EApp (EApp (EVar "unsnocPrepend") (EVar "chunk")) (EVar "acc"))))
-(DTypeSig false "unsnocPrepend" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "unsnocPrepend" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "unsnocPrepend" ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "unsnocPrepend") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc"))))
+(DFunDef false "unsnocJoin" ((PCons (PVar "chunk") (PVar "older")) (PVar "acc")) (EApp (EApp (EVar "unsnocJoin") (EVar "older")) (EApp (EApp (EVar "reverseOnto") (EVar "chunk")) (EVar "acc"))))
+(DTypeSig false "reverseOnto" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "reverseOnto" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "reverseOnto" ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "reverseOnto") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc"))))
 (DTypeSig true "get" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "get" (PWild (PList)) (EVar "None"))
 (DFunDef false "get" ((PLit (LInt 0)) (PCons (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "get" ((PVar "i") (PCons PWild (PVar "xs"))) (EApp (EApp (EVar "get") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "xs")))
 (DTypeSig true "reverse" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "reverse" ((PVar "xs")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc")))))) (EApp (EApp (EVar "go") (EVar "xs")) (EListLit))))
+(DFunDef false "reverse" ((PVar "xs")) (EApp (EApp (EVar "reverseOnto") (EVar "xs")) (EListLit)))
 (DTypeSig true "intersperse" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "intersperse" (PWild (PList)) (EListLit))
 (DFunDef false "intersperse" (PWild (PList (PVar "x"))) (EListLit (EVar "x")))
