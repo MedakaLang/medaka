@@ -100,7 +100,7 @@
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
-import list.{mapAccumL, sortOn}
+import list.{isSortedBy, mapAccumL, sortOn}
 import string as S
 import map as IdMap
 import map.{Map}
@@ -919,15 +919,11 @@ unitOfSExp : Reader Unit
 unitOfSExp _ (SList []) = Ok ()
 unitOfSExp path node = refuse path node "expected ()"
 
-ascending : Ord a => List a -> Bool
-ascending (a :: rest@(b :: _)) = a < b && ascending rest
-ascending _ = True
-
 -- The pairs of [node] as a map, refused unless their keys ascend strictly,
 -- the order the writer uses.
 keyed : Ord k => String -> SExp -> List (k, v) -> Result SexpError (Map k v)
 keyed path node pairs =
-  if ascending (map fst pairs) then
+  if isSortedBy (<) (map fst pairs) then
     Ok (IdMap.fromList pairs)
   else
     refuse path node "keys must ascend strictly"

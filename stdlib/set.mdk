@@ -40,7 +40,7 @@ import core.{
   Option,
   FromEntries,
 }
-import list.{intersperse, sort, sortBy}
+import list.{intersperse, isSortedBy, sort, sortBy}
 
 {- | The set type.
 
@@ -665,11 +665,6 @@ balancedAt l r =
   let sr = size r
   if sl + sr <= 1 then True else sl <= 3 * sr && sr <= 3 * sl
 
-ascending : Ord a => List a -> Bool
-ascending [] = True
-ascending [_x] = True
-ascending (x :: y :: rest) = lt x y && ascending (y :: rest)
-
 -- ── Properties ──────────────────────────────────────────────────────────
 
 prop "fromList builds a well-formed tree" (xs : List Int) =
@@ -692,7 +687,7 @@ prop "minView and maxView keep the set well-formed at every step" (xs : List Int
     _ => False
 
 prop "elements come out strictly ascending (sorted, deduped)" (xs : List Int) =
-  ascending (toList (fromList xs))
+  isSortedBy (<) (toList (fromList xs))
 
 prop "insert then member" (x : Int) (xs : List Int) =
   has x (insert x (fromList xs))
@@ -770,7 +765,7 @@ prop "union agrees with naive fold-insert and stays well-formed" (xs : List Int)
   eq (toList got) (toList (naiveUnion a b)) && wellFormed got
 
 prop "union elements stay strictly ascending" (xs : List Int) (ys : List Int) =
-  ascending (toList (union (fromList xs) (fromList ys)))
+  isSortedBy (<) (toList (union (fromList xs) (fromList ys)))
 
 prop "intersection agrees with naive and stays well-formed" (xs : List Int) (ys : List Int) =
   let a = fromList xs

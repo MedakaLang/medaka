@@ -31,7 +31,7 @@ import fs.{fixtureFiles, mkdirAll}
 import path.{stem}
 import json.{Json(..), jObject, jArray, stringify, parse, get, asString}
 import string.{split, endsWith, join, contains, repeat}
-import list.{reverse}
+import list.{unsnoc}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/mcp_fixtures"
@@ -109,8 +109,8 @@ test "mcp fixtures: each request stream exits 0 and its stdout equals its golden
 -- line with exactly 4 tab-separated fields, exactly one tools/call record,
 -- and that record carries the escaped name and the stringified arguments.
 dropLastEmpty : List String -> List String
-dropLastEmpty xs = match reverse xs
-  "" :: rest => reverse rest
+dropLastEmpty xs = match unsnoc xs
+  Some (rest, "") => rest
   _ => xs
 
 secondField : String -> String
