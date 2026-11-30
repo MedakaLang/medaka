@@ -25,7 +25,8 @@ import lib.error.{HttpError}
 import lib.origin.{httpAt}
 import lib.request.{Method(..), Request, request, withBody}
 import lib.response.{Response}
-import list.{replicate}
+import list.{replicate, sort}
+import net as N
 import process.{
   ExitStatus(..),
   OutputStream(..),
@@ -66,6 +67,7 @@ import testkit.peer.{
   expectSpentOnTime,
   need,
   reply,
+  skipped,
   testClient,
   timedCall,
 }
@@ -227,6 +229,46 @@ test "a body of a megabyte is received by the peer byte for byte" =
       [(B.length patterned, True)]
       (map (b => (B.length b, b == patterned)) received),
   ]
+
+-- # A host name
+
+-- What a pinned `Get` of `/` on `localhost` gives, named as a test compares
+-- it, when the one listener at its port is open on `address` and never
+-- accepts: a dial that reaches it spends the silence budget.
+localhostAgainst : String -> <Clock, Net> Result String String
+localhostAgainst address = do
+  lis <- N.listen address 0
+  let named = map (port => outcomeName (localhostGet port)) (N.listenPort lis)
+  let () =
+    bestEffort
+      "the listener of a test is gone with its process"
+      (N.closeListener lis)
+  named
+
+localhostGet : Int -> <Clock, Net "localhost"> Result HttpError Response
+localhostGet port =
+  runAsync (Async.get testClient (httpAt "localhost" port) "/")
+
+-- The error's constructor, or the status of a response.
+outcomeName : Result HttpError Response -> String
+outcomeName got = match reply got
+  Ok (code, _) => "status \{intToString code}"
+  Err name => name
+
+-- A listener on each address of `localhost` in turn: a dial that tried every
+-- address would reach both, and one that dials the first address only
+-- reaches one of them, whichever order the resolver gives.
+test "a host name dials only the first address it resolves to, so a peer on another of its addresses is not reached" =
+  match N.resolve "localhost"
+    Err why => skipped "localhost does not resolve here: \{why}"
+    Ok (first :: second :: _) =>
+      if first == second then
+        skipped "localhost resolves to one address twice"
+      else
+        expectEqual
+          (Ok ["BudgetSpent SilenceBudget", "ConnectFailed"])
+          (map sort (traverse localhostAgainst [first, second]))
+    Ok _ => skipped "localhost resolves to one address here"
 
 -- # A peer in another process
 

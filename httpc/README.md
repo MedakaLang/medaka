@@ -389,7 +389,7 @@ The engine does not parse a response. It finds where a response ends through
 `http.responseBoundaryWithin` and reads it with `http.parseResponseClassified`
 over exactly those bytes, so `stdlib/http.mdk` remains the one owner of
 framing. Four limits of the engine follow, named L1 to L4 as the tests and
-`httpc/lib/engine.mdk` cite them. The calls add L5 to L11, under "Limits of
+`httpc/lib/engine.mdk` cite them. The calls add L5 to L12, under "Limits of
 the calls".
 
 - **L1: a malformed head is found at the close or at a ceiling, not when it
@@ -464,6 +464,17 @@ stated as one.
   The timed tests allow `budgetSlack` in `httpc/testkit/peer.mdk` past a
   budget's length, and a box slower than that fails them.
 - **L11: no `https`** until phase 4.
+- **L12: a host name dials the first address it resolves to.** A name dials
+  the first address resolved and no other. Where the resolver gives `::1`
+  first, `localhost` on a server that listens on IPv4 only fails with
+  `ConnectFailed` where curl and Node succeed, and a dual-stack name whose
+  first address is black-holed spends its connect budget without trying the
+  next.
+  Both drivers do this: `httpc/shell/client_async.mdk` dials through
+  `net_async.connectWithin`, which tries one address, and
+  `httpc/shell/client.mdk` runs those calls to completion. The blocking
+  `net.connect` does walk the list, and has no bound (L5). The examples in
+  this file use IP literals.
 
 ## The copy
 
@@ -601,6 +612,7 @@ is a review item. A claim with no row below is not made.
 | A write that fills the kernel's buffers is cut by the deadline, and a body of a megabyte is received by the peer byte for byte. | `httpc/test/loopback_test.mdk`, "a write that fills the kernel's buffers is cut by the deadline", "a body of a megabyte is received by the peer byte for byte" | none run |
 | The blocking `get` is answered by a peer in another process, and follows a redirect on the pinned origin to a second answer. The child ends of its own accord and is disposed of. | `httpc/test/loopback_test.mdk`, "a blocking call is answered by a peer in another process" | The blocking `get` replaced by a constant `Err NoResponse`; the test went red (`expected Ok (200, Some "hi") but got Err "NoResponse"`). The port line read before the child prints it; the test went red at once, inside its own wait (`the child printed no port in time`). |
 | A child that prints no port is reported within the wait, killed and disposed of. | `httpc/test/loopback_test.mdk`, "a child that prints no port is reported within the wait" | none run |
+| A host name dials only the first address it resolves to (L12): with a listener on each address of `localhost` in turn, one is reached and the other gives `ConnectFailed`, whichever order the resolver gives. The row is skipped, with its reason printed, where `localhost` has one address. That a black-holed first address spends the connect budget is not held. | `httpc/test/loopback_test.mdk`, "a host name dials only the first address it resolves to, so a peer on another of its addresses is not reached" | The same address listened on both times (`[first, first]`); the test went red (`expected Ok ["BudgetSpent SilenceBudget", "ConnectFailed"] but got Ok ["ConnectFailed", "ConnectFailed"]`). |
 | Each of nine programs is refused by the compiler with its stated diagnostic at its line, and its twin, which differs by one line, is accepted. | `httpc/test/refused_test.mdk`, "a blocking call pinned to one host cannot dial a literal other host", "a blocking call pinned to one host cannot dial a host computed at run time", "a blocking call pinned to one host cannot take a URL of any host", "an async call pinned to one host cannot dial a literal other host", "an async call pinned to one host cannot take a URL of any host", "an origin cannot be built from outside its module", "the constructor of an origin cannot be imported", "an origin of any host cannot be returned as an origin of one host", "an origin of one host cannot be returned as an origin of another" | One twin made identical to its fixture (the replacement of the host literal equal to the original); the first row went red (`member 1 of 2: member 2 of 2: the twin was refused`). The diagnostic match made to never succeed turned the fixture half of all nine rows red, with the twin halves green. |
 | `medaka manifest` of the pinned example's function is the checked-in `httpc/capabilities/pinned.toml`, and of the fetch example is `httpc/capabilities/fetch.toml`. | `httpc/test/refused_test.mdk`, "the pinned example's manifest is the checked-in one", "the fetch example's manifest is the checked-in one" | The pinned example's host changed from `example.com` to `example.org`; the first row went red (`line 3: expected "Net = \"example.com\"" but got "Net = \"example.org\""`). The fetch row: none run. |
 | No module of `httpc/shell` imports a test kit or names a label other than `Clock` and `Net` in a binding's row; a `lib` module that imports a `shell` module, a `shell` module that imports a test kit or `url.testkit`, and a `shell` binding with a `<Stdout>` row are each exactly one finding, and a `shell` binding with `<Clock, Net "x">` and one with an open async row are none. | `httpc/test/boundary_test.mdk`, "real tree: every shell module is scanned and none imports a test kit or names a label beyond Clock and Net", "controls: the shell fence names an import of a shell module from lib, a test kit in shell and a label beyond Clock and Net, and lets Clock and Net through" | The shell row filter made to accept every label (`foreignLabel line = False`); the controls test went red (a shell binding with a `<Stdout>` row gave no finding where one was expected). The real-tree test: none run. |
@@ -609,7 +621,7 @@ is a review item. A claim with no row below is not made.
 
 These are limits of the tests above, not promises. The engine's own limits,
 L1 to L4, are under "Where it differs from the stdlib's parser, and its
-limits", and the calls' limits, L5 to L11, under "Limits of the calls".
+limits", and the calls' limits, L5 to L12, under "Limits of the calls".
 
 - **The boundary test reads top-level binding rows and import lines only.** A
   row written in a `data` field is not seen, and neither is an impl method,
