@@ -3443,11 +3443,17 @@ svConflictTree dir = do
   ]
   svApp dir svConflictManifest svConflictMain
 
+-- The URI the server publishes a file under when it is not open: its real
+-- path, which differs from the scratch path where the scratch directory is
+-- under a link.
+svRealUri : String -> <FileRead> String
+svRealUri path = "file://" ++ resultOr path (canonicalizePath path)
+
 -- The package fault of a buffer that imports nothing (SV2): published on the
 -- manifest at 0:0, and at 0:0 on the buffer, with the same message on both.
-svPackageFaultRows : String -> List Json -> String -> Expectation
+svPackageFaultRows : String -> List Json -> String -> <FileRead> Expectation
 svPackageFaultRows app objs located =
-  let manifest = svShown "file://\{app}/medaka.toml" objs
+  let manifest = svShown (svRealUri "\{app}/medaka.toml") objs
   let buffer = svShown "file://\{app}/main.mdk" objs
   expectAll [
     labelFail
@@ -3519,9 +3525,9 @@ svToolRows app result = match svToolDoc result
 
 -- The language server's rows for the [target] fault of [app]: the fault on the
 -- manifest at its line, and at 0:0 on the buffer.
-svTargetLspRows : String -> List Json -> Expectation
+svTargetLspRows : String -> List Json -> <FileRead> Expectation
 svTargetLspRows app objs =
-  let manifest = svShown "file://\{app}/medaka.toml" objs
+  let manifest = svShown (svRealUri "\{app}/medaka.toml") objs
   let buffer = svShown "file://\{app}/main.mdk" objs
   expectAll [
     labelFail
@@ -3606,7 +3612,7 @@ test "server pins SV3/SV4 (d5): a dependency reached as ../alpha is published at
       (expectTextContainsAll
         ["R-PACKAGE-MANIFEST"]
         (unwords
-          (map svCodeOf (svShown "file://\{dir}/alpha/medaka.toml" objs)))),
+          (map svCodeOf (svShown (svRealUri "\{dir}/alpha/medaka.toml") objs)))),
   ])))
 
 -- SV5 (d4): the [target] fault, through `check --json`.
