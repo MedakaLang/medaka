@@ -59,23 +59,17 @@ test "a compiled engine's rows name the engine that ran them" = expectAll [
     (erroredText (noSelectedResult "wasm"))
     "wasm test runner returned no selected result",
   expectEqual
-    (skipEngineClause [EngNative] None)
+    (skipEngineClause [EngNative])
     "the native build typechecks it strictly and reports a type error below as a build error",
   expectEqual
-    (skipEngineClause [EngWasm] None)
+    (skipEngineClause [EngWasm])
     "the wasm build typechecks it strictly and reports a type error below as a build error",
   expectEqual
-    (skipEngineClause [EngInterp, EngWasm] None)
+    (skipEngineClause [EngInterp, EngWasm])
     "`medaka test` runs it untyped under `--engines eval`, and the wasm build typechecks it strictly, so a runtime error below may be an uncaught type error",
   expectEqual
-    (skipEngineClause [EngInterp] (Some "f"))
+    (skipEngineClause [EngInterp])
     "`medaka test` runs it untyped and a runtime error below may be an uncaught type error",
-  expectEqual
-    (skipEngineClause [EngNative] (Some "f"))
-    "under `--filter` the native run typechecks the whole file before it selects tests, and reports a type error as that file's failure",
-  expectEqual
-    (skipEngineClause [EngInterp, EngWasm] (Some "f"))
-    "under `--filter` the wasm run typechecks the whole file before it selects tests, and reports a type error as that file's failure",
 ]
 
 test "a native-only run with no props leaves the trees unread" =
@@ -402,9 +396,20 @@ dirWithIllTyped dir = do
   _ <- writeFile "\{dir}/b_pass_test.mdk" dirPassingSrc
   writeFile "\{dir}/c_badhelper_test.mdk" dirIllTypedHelperSrc
 
+dirDoctestIllTypedSrc : String
+dirDoctestIllTypedSrc =
+  "import test.{expectEqual}\n\n-- > 1 + 1\n-- 2\nbad : Int\nbad = \"s\"\n\ntest \"fine doc\" = expectEqual 1 1\n"
+
+dirWithIllTypedDoctest : String -> <FileWrite> Result String Unit
+dirWithIllTypedDoctest dir = do
+  _ <- writeFile "\{dir}/a_doct_test.mdk" dirDoctestIllTypedSrc
+  writeFile "\{dir}/b_pass_test.mdk" dirPassingSrc
+
 -- Under `--filter` on a compiled engine an exempt file is typechecked whole
 -- before tests are selected, so an ill-typed file fails whatever the filter
--- matched, with `medaka check`'s located message.
+-- matched, with `medaka check`'s located message.  The typecheck refusal is a
+-- failed file, not a dead runner, and the skip note is not printed for a file
+-- that was typechecked.
 test "a filtered native directory run reports a test-only file's type errors" = filteredDirRows
   dirWithIllTyped
   "fine"
@@ -418,7 +423,45 @@ test "a filtered native directory run reports a test-only file's type errors" = 
       ]
       e,
     expectFalse (contains "--filter matched no doctests" e),
+    expectFalse (contains "test runner died" e),
+    expectFalse (contains "typechecking was skipped" e),
   ])
+
+test "a filtered native directory run reports a doctest-bearing file's type error as a failed file" = filteredDirRows
+  dirWithIllTypedDoctest
+  "fine"
+  (c o e => expectAll [
+    expectEqual c 1,
+    expectTextContainsAll ["b_pass_test.mdk: 1/1 passed"] o,
+    expectTextContainsAll
+      [
+        "type error in",
+        "a_doct_test.mdk:6:6: type mismatch: Int vs String",
+      ]
+      e,
+    expectFalse (contains "test runner died" e),
+  ])
+
+nativeJsonFilteredRun : String -> <Exec, IO> Result String (Int, String, String)
+nativeJsonFilteredRun file = runVerb (medakaBin ()) [
+  "test", file, "--json", "--engines", "native", "--filter", "zzte"
+]
+
+-- The `--json` arm decides as the printing arm does: the ill-typed file is
+-- typechecked first and its error is the report's `typeError`, whatever the
+-- filter matched.
+test "a filtered native --json run reports a test-only file's type error" = withScratchDir
+  (dir => match writeFile "\{dir}/t_test.mdk" dirIllTypedTestSrc
+    Err e => fail e
+    Ok () => match nativeJsonFilteredRun "\{dir}/t_test.mdk"
+      Err _ => fail "could not spawn medaka test"
+      Ok (c, o, _) => expectAll [
+        expectEqual c 1,
+        expectTextContainsAll
+          ["\"typeError\":\"error: ", "type mismatch: Int literal vs String"]
+          o,
+        expectFalse (contains "typecheckSkipped" o),
+      ])
 
 evalFilteredDirRun : String -> <Exec, IO> Result String (Int, String, String)
 evalFilteredDirRun dir =
@@ -441,6 +484,7 @@ test "a filtered eval directory run still reads an ill-typed test-only file as a
           ]
           e,
         expectFalse (contains "type mismatch" e),
+        expectTextContainsAll ["note: typechecking was skipped for"] e,
       ])
 
 -- A directory target prints each file's output in input order and names only
