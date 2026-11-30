@@ -1,5 +1,5 @@
 # META
-source_lines=114
+source_lines=144
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/profile_select.mdk — which target profile a verb typechecks
@@ -16,6 +16,9 @@ import driver.loader.{
   LoadError(..), PackageNotes(..), findProjectRoot, loadErrorMessage
 }
 import driver.package_graph.{PackageError(..), entryDirOf}
+import driver.diagnostics.{checkJsonLoadErr, ppCheckJson}
+import support.stage_count.{stageExit}
+import support.timer.{emitAbortTotal}
 
 -- Why no profile could be selected: a `--target` value the profile table does
 -- not know, as the line a verb prints for it, or a manifest whose `[target]`
@@ -103,6 +106,33 @@ carryProjectProfile : Option String ->
 carryProjectProfile flagValue stdlibDir entry =
   carried (selectProjectProfile flagValue stdlibDir entry)
 
+-- `carryProjectProfile` for a verb that aborts through [die]: a name the
+-- profile table does not know is a usage error on stderr.  With [json] a
+-- manifest whose `[target]` cannot be read aborts with the one document
+-- `check --json` prints for a failed load.
+export
+carryVerbProfile : (String -> <IO> Unit) ->
+  Bool ->
+  Option String ->
+  String ->
+  String ->
+  <IO> Unit
+carryVerbProfile die json flagValue stdlibDir entry =
+  match carryProjectProfile flagValue stdlibDir entry
+    Ok _ => ()
+    Err (ManifestFault le) if json => dieManifestJson stdlibDir entry le
+    Err fault => die (profileFaultText fault)
+
+-- Print a manifest's fault as the `{"files":[…]}` document of a failed load,
+-- and exit 1.
+export
+dieManifestJson : String -> String -> LoadError -> <IO> Unit
+dieManifestJson stdlibDir entry le =
+  let (cj, _) = checkJsonLoadErr entry "" stdlibDir le
+  emitAbortTotal ()
+  println (ppCheckJson cj)
+  stageExit 1
+
 -- `carryProjectProfile` with no `--target`: the manifest's profile alone.
 export
 carryManifestProfile : String -> String -> <IO> Result LoadError Unit
@@ -123,6 +153,9 @@ carried (Err e) =
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "PackageNotes" true) (mem "findProjectRoot" false) (mem "loadErrorMessage" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageError" true) (mem "entryDirOf" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "checkJsonLoadErr" false) (mem "ppCheckJson" false))))
+(DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("support" "timer") ((mem "emitAbortTotal" false))))
 (DData Public "ProfileFault" () ((variant "ProfileUsage" (ConPos (TyCon "String"))) (variant "ManifestFault" (ConPos (TyCon "LoadError")))) ())
 (DTypeSig true "profileFaultText" (TyFun (TyCon "ProfileFault") (TyCon "String")))
 (DFunDef false "profileFaultText" ((PCon "ProfileUsage" (PVar "line"))) (EVar "line"))
@@ -141,6 +174,10 @@ carried (Err e) =
 (DFunDef false "selectProjectProfile" ((PCon "None") (PVar "stdlibDir") (PVar "entry")) (EApp (EApp (EVar "mapErr") (EVar "ManifestFault")) (EApp (EApp (EVar "manifestProfileOf") (EVar "stdlibDir")) (EVar "entry"))))
 (DTypeSig true "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ProfileFault")) (TyCon "Unit")))))))
 (DFunDef false "carryProjectProfile" ((PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EApp (EVar "carried") (EApp (EApp (EApp (EVar "selectProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry"))))
+(DTypeSig true "carryVerbProfile" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "carryVerbProfile" ((PVar "die") (PVar "json") (PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EMatch (EApp (EApp (EApp (EVar "carryProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PCon "ManifestFault" (PVar "le"))) ((GBool (EVar "json"))) (EApp (EApp (EApp (EVar "dieManifestJson") (EVar "stdlibDir")) (EVar "entry")) (EVar "le"))) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "die") (EApp (EVar "profileFaultText") (EVar "fault"))))))
+(DTypeSig true "dieManifestJson" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "dieManifestJson" ((PVar "stdlibDir") (PVar "entry") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "cj") PWild) (EApp (EApp (EApp (EApp (EVar "checkJsonLoadErr") (EVar "entry")) (ELit (LString ""))) (EVar "stdlibDir")) (EVar "le"))) (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EVar "println") (EApp (EVar "ppCheckJson") (EVar "cj")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig true "carryManifestProfile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyCon "Unit"))))))
 (DFunDef false "carryManifestProfile" ((PVar "stdlibDir") (PVar "entry")) (EApp (EVar "carried") (EApp (EApp (EVar "manifestProfileOf") (EVar "stdlibDir")) (EVar "entry"))))
 (DTypeSig false "carried" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyCon "Unit")))))
@@ -153,6 +190,9 @@ carried (Err e) =
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "PackageNotes" true) (mem "findProjectRoot" false) (mem "loadErrorMessage" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageError" true) (mem "entryDirOf" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "checkJsonLoadErr" false) (mem "ppCheckJson" false))))
+(DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("support" "timer") ((mem "emitAbortTotal" false))))
 (DData Public "ProfileFault" () ((variant "ProfileUsage" (ConPos (TyCon "String"))) (variant "ManifestFault" (ConPos (TyCon "LoadError")))) ())
 (DTypeSig true "profileFaultText" (TyFun (TyCon "ProfileFault") (TyCon "String")))
 (DFunDef false "profileFaultText" ((PCon "ProfileUsage" (PVar "line"))) (EVar "line"))
@@ -171,6 +211,10 @@ carried (Err e) =
 (DFunDef false "selectProjectProfile" ((PCon "None") (PVar "stdlibDir") (PVar "entry")) (EApp (EApp (EVar "mapErr") (EVar "ManifestFault")) (EApp (EApp (EVar "manifestProfileOf") (EVar "stdlibDir")) (EVar "entry"))))
 (DTypeSig true "carryProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ProfileFault")) (TyCon "Unit")))))))
 (DFunDef false "carryProjectProfile" ((PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EApp (EVar "carried") (EApp (EApp (EApp (EVar "selectProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry"))))
+(DTypeSig true "carryVerbProfile" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "carryVerbProfile" ((PVar "die") (PVar "json") (PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EMatch (EApp (EApp (EApp (EVar "carryProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PCon "ManifestFault" (PVar "le"))) ((GBool (EVar "json"))) (EApp (EApp (EApp (EVar "dieManifestJson") (EVar "stdlibDir")) (EVar "entry")) (EVar "le"))) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "die") (EApp (EVar "profileFaultText") (EVar "fault"))))))
+(DTypeSig true "dieManifestJson" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "dieManifestJson" ((PVar "stdlibDir") (PVar "entry") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "cj") PWild) (EApp (EApp (EApp (EApp (EVar "checkJsonLoadErr") (EVar "entry")) (ELit (LString ""))) (EVar "stdlibDir")) (EVar "le"))) (DoExpr (EApp (EVar "emitAbortTotal") (ELit LUnit))) (DoExpr (EApp (EDictApp "println") (EApp (EVar "ppCheckJson") (EVar "cj")))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig true "carryManifestProfile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyCon "Unit"))))))
 (DFunDef false "carryManifestProfile" ((PVar "stdlibDir") (PVar "entry")) (EApp (EVar "carried") (EApp (EApp (EVar "manifestProfileOf") (EVar "stdlibDir")) (EVar "entry"))))
 (DTypeSig false "carried" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyCon "Unit")))))

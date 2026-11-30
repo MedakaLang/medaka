@@ -108,7 +108,8 @@ import support.timer.{
 }
 import list.{sortOn, head, last}
 import driver.profile_select.{
-  ProfileFault(..), carryProjectProfile, profileFaultText, selectProjectProfile
+  ProfileFault(..), carryVerbProfile, dieManifestJson, profileFaultText,
+  selectProjectProfile
 }
 import types.target_profile.{
   Backend(..),
@@ -153,7 +154,6 @@ import frontend.resolve.{resolvedCore, resolvedModules}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
-  LoadError,
   loadProgramFilesLocatedE,
   loadProgramFilesLocatedNotesE,
   stdinEntry,
@@ -217,7 +217,6 @@ import driver.diagnostics.{
   emitOverrideNotes,
   siblingPairsOf,
   CheckJson(..),
-  checkJsonLoadErr,
   ppCheckJson,
   readFileSafe,
   diagIsError,
@@ -855,7 +854,7 @@ runCheckCmd argv =
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      carryVerbProfile jsonMode (lastValue "--target" a) stdlibDir target
+      carryVerbProfile dieMsg jsonMode (lastValue "--target" a) stdlibDir target
       let roots = targetSearchRoots stdlibDir target
       match readPreludeSources stdlibDir
         Err msg => dieMsg msg
@@ -1409,26 +1408,7 @@ runTargetGate jsonMode rel target pathMap mods analysis =
 -- table does not know aborts.
 carryTargetProfile : Option String -> String -> String -> <IO> Unit
 carryTargetProfile flagValue stdlibDir entry =
-  carryVerbProfile False flagValue stdlibDir entry
-
--- `carryTargetProfile` for a verb that may print JSON: under [json] a manifest
--- whose `[target]` cannot be read aborts with the one document `check --json`
--- prints for a failed load.  A `--target` value stays a usage error on stderr.
-carryVerbProfile : Bool -> Option String -> String -> String -> <IO> Unit
-carryVerbProfile json flagValue stdlibDir entry =
-  match carryProjectProfile flagValue stdlibDir entry
-    Ok _ => ()
-    Err (ManifestFault le) if json => dieManifestJson stdlibDir entry le
-    Err fault => dieMsg (profileFaultText fault)
-
--- Print a manifest's fault as the `{"files":[…]}` document of a failed load,
--- and exit 1.
-dieManifestJson : String -> String -> LoadError -> <IO> Unit
-dieManifestJson stdlibDir entry le =
-  let (cj, _) = checkJsonLoadErr entry "" stdlibDir le
-  emitAbortTotal ()
-  println (ppCheckJson cj)
-  stageExit 1
+  carryVerbProfile dieMsg False flagValue stdlibDir entry
 
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
