@@ -36,21 +36,24 @@
    the same `name : type` lines, so it has the same holes as the purity
    check, and a `Clock` or `Net` row it allows is not checked against the
    host it names: that is the compiler's refusal, which `refused_test`
-   covers.
+   covers. It skips the text of a quoted index, escaped quotes included, so
+   a `|`, `>`, `<` or `,` inside one does not cut the row short.
 
    Runs natively: it spawns `medaka check`, and the interpreter binds no
    subprocess extern. -}
 import fs.{fixtureFiles, mkdirAll}
-import list.{drop, head, indexed, sort}
+import list.{drop, head, indexed, reverse, sort}
 import string.{
   contains,
   endsWith,
+  fromChars,
   indexOf,
   lines,
   replaceAll,
   split,
   startsWith,
   take,
+  toChars,
   trim,
   words,
 }
@@ -118,11 +121,36 @@ before : String -> String -> String
 before sep s = option s (i => take i s) (indexOf sep s)
 
 -- | The labels of every row in a `name : type` line: each `<...>`, without
--- its `| tail`, split at commas, and each piece cut to its first word.
--- `->` is hidden first so that its `>` does not close a row.
+-- its `| tail`, split at commas, and each piece cut to its first word. The
+-- text of every string literal is removed first, so that an index cannot
+-- hide a label behind a `<`, `>`, `|` or `,` of its own, and then `->` is
+-- hidden so that its `>` does not close a row.
 rowLabels : String -> List String
 rowLabels line =
-  flatMap groupLabels (drop 1 (split "<" (replaceAll "->" "to" line)))
+  flatMap
+    groupLabels
+    (drop 1 (split "<" (replaceAll "->" "to" (unquoted line))))
+
+-- What a scan of a line has read: the characters it keeps, newest first,
+-- whether it is inside a string literal, and whether the character before
+-- was a backslash inside one.
+data Quoting = Quoting { kept : List Char, inLiteral : Bool, escaped : Bool }
+
+-- | `line` with the text inside each string literal removed and the quotes
+-- kept. A backslash inside a literal escapes the character after it, so an
+-- escaped quote does not end the literal.
+unquoted : String -> String
+unquoted line =
+  let start = Quoting { kept = [], inLiteral = False, escaped = False }
+  fromChars (reverse (fold quoting start (toChars line)).kept)
+
+quoting : Quoting -> Char -> Quoting
+quoting q c
+  | q.escaped = { q | escaped = False }
+  | q.inLiteral && c == '\\' = { q | escaped = True }
+  | c == '"' = { q | inLiteral = not q.inLiteral, kept = c :: q.kept }
+  | q.inLiteral = q
+  | otherwise = { q | kept = c :: q.kept }
 
 groupLabels : String -> List String
 groupLabels group =
@@ -498,6 +526,30 @@ later : Unit -> Async <Clock, Net | e> Unit
 later () = liftIO (_ => ())
 """
 
+-- The binding of a shell module that names `Stdout` after a `Net` index,
+-- with `index` as its source text, quotes included.
+stdoutAfterIndex : String -> String
+stdoutAfterIndex index = "say : Unit -> <Net \{index}, Stdout> Unit"
+
+-- A shell module holding `stdoutAfterIndex index`.
+stdoutAfterIndexModule : String -> String
+stdoutAfterIndexModule index =
+  "\{stdoutAfterIndex index}\nsay () = println \"x\"\n"
+
+-- A `Stdout` row behind an index that holds a character the label scan cuts
+-- at, one finding.
+stdoutBehindIndex : (String, String) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> (String, Expectation)
+stdoutBehindIndex (name, index) = (
+  "a shell binding with a <Stdout> row after the index \{index}",
+  withShell
+    [(name, stdoutAfterIndexModule index)]
+    (exactly 1 (shell => [
+      "\{shell}/\{name}: names a label other than Clock or Net in \{stdoutAfterIndex index}",
+    ]))
+    shellCheckScan,
+)
+
 test "controls: each leak is exactly one finding, a pure module none" = expectEach
   [
     (
@@ -666,6 +718,15 @@ test "controls: the shell fence names an import of a shell module from lib, a te
         shellCheckScan,
     ),
   ]
+
+test "controls: a quoted index does not hide a label beyond Clock and Net from the shell fence" =
+  expectEach
+    (map stdoutBehindIndex [
+      ("u.mdk", "\"a|b\""),
+      ("v.mdk", "\"a>b\""),
+      ("w.mdk", "\"a\\\"b|c\""),
+      ("x.mdk", "\"a,b<c->d\""),
+    ])
 
 -- # Vacuity
 
