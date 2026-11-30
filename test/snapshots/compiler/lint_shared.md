@@ -1,5 +1,5 @@
 # META
-source_lines=1238
+source_lines=1237
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -9,8 +9,10 @@ stages=DESUGAR,MARK
 import frontend.ast.{
   Loc(..), Expr(..), Decl(..), noBinderId, noDeclLoc, Ty(..), Pat(..),
   UseMember(..), Guard(..), Arm(..), ImplMethod(..), DoStmt(..), Section(..),
-  InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..), FunClause(..)
+  InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..), FunClause(..),
+  Ns(..)
 }
+import frontend.name_scope.{spellingNs}
 import frontend.parser.{Positions(..), DeclPos, positionsDecls, declPosLine}
 import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
@@ -18,7 +20,7 @@ import support.util.{
 }
 import list.{sortBy, last, reverse, findMap, partition}
 import array.{get as arrayGet}
-import string.{split, isUpper, words, unwords, trim, trimLeft}
+import string.{words, unwords, trim, trimLeft}
 import support.path.{stripMdk}
 import regex.{Regex, mustCompile, find as reFind, escape, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText, commentCol}
@@ -881,13 +883,10 @@ replaceNodeFix applicability message ctx e rewritten =
     (exprToString rewritten)
 
 -- A constructor spelling: `Some`, `M.Tip`.  Its application builds data.
+-- `name_scope.spellingNs` is the one copy of the rule.
 export
 isCtorName : String -> Bool
-isCtorName n = match reverse (split "." n)
-  last :: _ => match toList (stringToChars last)
-    c :: _ => isUpper c
-    [] => False
-  [] => False
+isCtorName n = spellingNs n == NsCtor
 
 -- Whether `e` can be passed where a lazily evaluated arm stood without changing
 -- when it is evaluated or whether it is: a literal, a constructor, or a name
@@ -1242,12 +1241,13 @@ isCodeText : String -> Bool
 isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "isUpper" false) (mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false))))
+(DUse false (UseGroup ("string") ((mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind") (mem "escape" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false) (mem "commentCol" false))))
@@ -1540,7 +1540,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig true "replaceNodeFix" (TyFun (TyCon "Applicability") (TyFun (TyCon "String") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix"))))))))
 (DFunDef false "replaceNodeFix" ((PVar "applicability") (PVar "message") (PVar "ctx") (PVar "e") (PVar "rewritten")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "replaceFix") (EVar "applicability")) (EVar "message")) (EApp (EApp (EVar "nodeSpan") (EVar "ctx")) (EVar "e"))) (EApp (EVar "bindingOf") (EVar "rewritten"))) (EVar "ctx")) (EApp (EVar "exprToString") (EVar "rewritten"))))
 (DTypeSig true "isCtorName" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isCtorName" ((PVar "n")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n"))) (arm (PCons (PVar "last") PWild) () (EMatch (EApp (EVar "toList") (EApp (EVar "stringToChars") (EVar "last"))) (arm (PCons (PVar "c") PWild) () (EApp (EVar "isUpper") (EVar "c"))) (arm (PList) () (EVar "False")))) (arm (PList) () (EVar "False"))))
+(DFunDef false "isCtorName" ((PVar "n")) (EBinOp "==" (EApp (EVar "spellingNs") (EVar "n")) (EVar "NsCtor")))
 (DTypeSig true "movableDefault" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "movableDefault" ((PVar "facts") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "n")) (EApp (EApp (EVar "strictLocal") (EVar "facts")) (EVar "e")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "strictLocal" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool"))))
@@ -1651,12 +1651,13 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "isCodeText" ((PVar "l")) (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EApp (EVar "trim") (EVar "l")) (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EApp (EVar "trim") (EVar "l"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "isUpper" false) (mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false))))
+(DUse false (UseGroup ("string") ((mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "find" false "reFind") (mem "escape" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false) (mem "commentCol" false))))
@@ -1949,7 +1950,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig true "replaceNodeFix" (TyFun (TyCon "Applicability") (TyFun (TyCon "String") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix"))))))))
 (DFunDef false "replaceNodeFix" ((PVar "applicability") (PVar "message") (PVar "ctx") (PVar "e") (PVar "rewritten")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "replaceFix") (EVar "applicability")) (EVar "message")) (EApp (EApp (EVar "nodeSpan") (EVar "ctx")) (EVar "e"))) (EApp (EVar "bindingOf") (EVar "rewritten"))) (EVar "ctx")) (EApp (EVar "exprToString") (EVar "rewritten"))))
 (DTypeSig true "isCtorName" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isCtorName" ((PVar "n")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "n"))) (arm (PCons (PVar "last") PWild) () (EMatch (EApp (EMethodRef "toList") (EApp (EVar "stringToChars") (EVar "last"))) (arm (PCons (PVar "c") PWild) () (EApp (EVar "isUpper") (EVar "c"))) (arm (PList) () (EVar "False")))) (arm (PList) () (EVar "False"))))
+(DFunDef false "isCtorName" ((PVar "n")) (EBinOp "==" (EApp (EVar "spellingNs") (EVar "n")) (EVar "NsCtor")))
 (DTypeSig true "movableDefault" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "movableDefault" ((PVar "facts") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "n")) (EApp (EApp (EVar "strictLocal") (EVar "facts")) (EVar "e")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "strictLocal" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool"))))

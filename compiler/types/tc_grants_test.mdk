@@ -19,18 +19,15 @@ import types.effect_rows.{
 }
 import types.repr.{AuthResidual(..), IfaceRef(..), Mono(..), Scheme(..)}
 import types.tc_state.{probeGraphCtx}
-import types.tc_test_support.{ifaceOf, intM, scoped}
+import types.tc_test_support.{ifaceOf, intM, placeholderMarkSets, scoped}
 import types.tc_types.{
   GrantOcc(..),
   GraphCtx,
   GroupCtx(..),
-  MarkSets(..),
   MethodGrant(..),
   MethodPredicateTemplate(..),
   MethodSchemeRow(..),
   ModuleCtx(..),
-  ScopeClass(..),
-  AliasKeyBinding(..),
 }
 import types.tc_grants.{
   appSpineArgCount,
@@ -325,16 +322,7 @@ test "a method that no longer quantifies an authority loses its recorded grants"
 grantingGraph : Unit -> GraphCtx
 grantingGraph _ =
   let gctx = probeGraphCtx ()
-  gctx.markSetsRef := Some MarkSets {
-    msMarkRpNames = [],
-    msMarkSharedNames = [],
-    msGraphShadowNames = [],
-    msArgNames = [],
-    msBareDictNames = [],
-    msUnits = [],
-    msScopeClass = _ _ => ScopeOther,
-    msAliasKey = _ _ => AliasKeyUnknown,
-  }
+  gctx.markSetsRef := Some placeholderMarkSets
   gctx
 
 topIdsOf : GraphCtx -> String -> Option (List Int)

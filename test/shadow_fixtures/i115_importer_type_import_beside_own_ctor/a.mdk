@@ -1,0 +1,6 @@
+public export data T = T Int deriving (Debug)
+
+export
+unT : T -> Int
+unT t = match t
+  T n => n

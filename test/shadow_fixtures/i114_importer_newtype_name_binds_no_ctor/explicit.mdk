@@ -1,0 +1,6 @@
+-- MedakaLang/medaka#5443: `import a.{N}` binds the type alone, so `N` is b's:
+-- N "b"
+import a.{N}
+import b.*
+
+main = println (debug (N "b"))

@@ -1,4 +1,4 @@
-export import m.{T(..), unB}
+export import m.*
 
 public export data T = A Int
 

@@ -1186,12 +1186,15 @@ scope (`import`) or forwards them across a re-export hop (`export import`):
 | Field owners | travels with the owning type | travels with the owning type | travels with the owning type | travels with the owning type | yes | yes |
 | Interfaces | yes | — | yes | yes, as `A.Iface` | yes | yes |
 | Interface methods | the named method only (`import m.{I}` binds no bare method, SHADOW-SEMANTICS L2) | — | every method of every exported interface | none bare; re-keyed under `A.name` | yes | yes |
-| Effect labels | yes, ALL of `m`'s labels — any import installs the whole set, not just the named ones | — (rejected on a label, see below) | yes | yes, bare — never `A.`-qualified | no | yes |
+| Effect labels | yes, ALL of `m`'s labels — any import installs the whole set, not just the named ones | — (rejected on a label, see below) | yes | yes, bare — never `A.`-qualified | the named labels only | yes |
 | Newtype constructors | no | no | no | no | no | no |
 
-The wildcard form (`import m.*`) brings in every namespace `m` exports, on
-equal footing with a selective import naming everything by hand — see the
-table above. A selective import can likewise name an exported effect label
+The wildcard form (`import m.*`) brings in every namespace `m` exports — see
+the table above — but a name a selective import or a dotted name binds answers
+over one a wildcard binds: a value, method, type, interface or effect label
+(SHADOW-SEMANTICS L3, NS2). Constructors are the exception for now: an explicit
+`T(..)` and a wildcard that bring two constructors of one spelling are ambiguous
+(NS3). A selective import can likewise name an exported effect label
 directly (`import eff.{Logging, doLog}`) — `(..)` on a label is rejected,
 since a label has no members for `(..)` to bring in (`import
 eff.{Logging(..), doLog}` fails with a diagnostic saying so).
@@ -1284,8 +1287,11 @@ The rungs, innermost first: local binders; the module's own top-level declaratio
 position takes part, so `length xs`, `xs |> length` and `map length [xs]` all mean the
 same `length`. An explicit import of a name the module also declares at top level is an
 error at the import member; a wildcard import loses to the module's own declaration
-silently. An interface method and a top-level function of one name in one module is a
-duplicate-declaration error. Record fields are not bare bindings (`w.size` reads a field).
+silently. The same holds for a constructor, type, interface or effect label the module
+declares: `import m.{T(..)}` beside an own `T`, or beside an own constructor that `T(..)`
+brings, is an error at the member (SHADOW-SEMANTICS NS1). An interface method and a
+top-level function of one name in one module is a duplicate-declaration error. Record
+fields are not bare bindings (`w.size` reads a field).
 
 **A member RENAME of a method binds only its alias; so does a module ALIAS.**
 `import m.{size as sz}` binds the local name `sz` to `m`'s method and nothing else, so a
