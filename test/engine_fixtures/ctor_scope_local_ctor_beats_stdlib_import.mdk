@@ -13,11 +13,11 @@
 -- `test/engine_value_pins/engine/ctor_scope_local_ctor_beats_stdlib_import.pin`, so
 -- three agreeing-but-wrong engines cannot satisfy it.
 --
--- ⚠️ THE FAILURE THIS PINS, measured on the first cut of A-2.6 (PR #1282 as first
--- pushed, binary built from f6c2d391): REJECTED, `Type mismatch: Json vs Tok`, exit
--- 1, three diagnostics — the user's own constructor clobbered by a sibling
--- constructor of a stdlib type the program never named.  Pristine `main`
--- (26585d3c) exits 0 and prints `hi`.
+-- The failure this pins: the user's own constructor clobbered by a sibling
+-- constructor of a stdlib type the program never named, which reads as
+-- `Type mismatch: Json vs Tok`.  The program is accepted and prints `hi`:
+-- the own declaration outranks the wildcard-imported sibling, as
+-- SHADOW-SEMANTICS §1 says.
 --
 -- ⚠️ COUPLING, stated rather than discovered later: this fixture depends on
 -- `stdlib/json.mdk` declaring `Json` with a `JNull` and a `JString`.  If those are
