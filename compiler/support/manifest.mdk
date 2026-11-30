@@ -387,11 +387,42 @@ targetProfile ls = match filter inTargetKey ls
       Err
         "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"
 
+{- | The line a fault of the manifest's `[target]` is at: the line
+   `targetProfile` reads `profile` from, else the first header that opens
+   `[target]` or one of its sub-tables.  A header is matched by the section it
+   opens, as `toml.parse` names it, so every spelling of it is the header.
+
+   > targetLine (readManifestText "[package]\nname = \"x\"\n\n[target]\nprofile = 5")
+   Some 5
+
+   > targetLine (readManifestText "[package]\n\n[ target ]\nprofil = \"wasmgc/node\"")
+   Some 3
+
+   > targetLine (readManifestText "[\"target\"]\nprofil = \"wasmgc/node\"")
+   Some 1
+
+   > targetLine (readManifestText "[package]\nname = \"x\"")
+   None -}
+export
+targetLine : List ManifestLine -> Option Int
+targetLine ls = match linesOfKey (== "target") "profile" (filter inTargetKey ls)
+  (KeyLine n _ _ _ _) :: _ => Some n
+  _ => targetHeaderLine ls
+
+targetHeaderLine : List ManifestLine -> Option Int
+targetHeaderLine [] = None
+targetHeaderLine ((HeaderLine n section _ _) :: rest) =
+  if inTarget section then Some n else targetHeaderLine rest
+targetHeaderLine (_ :: rest) = targetHeaderLine rest
+
 -- Whether a line is a key of `[target]` or one of its sub-tables.
 inTargetKey : ManifestLine -> Bool
-inTargetKey (KeyLine _ section _ _ _) =
-  section == "target" || startsWith "target." section
+inTargetKey (KeyLine _ section _ _ _) = inTarget section
 inTargetKey _ = False
+
+-- Whether [section] is `[target]` or one of its sub-tables.
+inTarget : String -> Bool
+inTarget section = section == "target" || startsWith "target." section
 
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).

@@ -1132,11 +1132,10 @@ checkExpr cur env scope (EDoOrigin _ e) = checkExpr cur env scope e
 -- an `@Name` impl hint is not a value reference (resolve must not flag it)
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVar cur env scope n
-  | isHint n = []
+  | scopeMem n scope || isHint n = []
   -- internal-only extern referenced (and not locally shadowed) from an
   -- untrusted module ⇒ compile error (see internalExterns / Env.internalGuard).
-  | not (scopeMem n scope) && omHasKey n env.internalGuard =
-    [InternalExternAccess n cur]
+  | omHasKey n env.internalGuard = [InternalExternAccess n cur]
   -- `Alias.Ctor` where the aliased module exports `Ctor`'s type ABSTRACTLY
   -- (#3313), checked BEFORE the `lookupValue` split below: `env.imported`
   -- binds the dotted spelling once a TYPE of that name is exported (a type
@@ -1145,18 +1144,15 @@ checkVar cur env scope n
   -- unbound path below is never reached for it — the alias and the type both
   -- resolve, only the constructor is hidden, and that is a distinct verdict
   -- from either "bound" or "generically unbound".
-  | not (scopeMem n scope) && isSome (aliasAbstractCtorMod env n) =
-    aliasAbstractCtorErrs env n cur
-  | not (lookupValue env scope n) = unboundVarErrors cur env scope n
+  | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
+  | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
-  | not (scopeMem n scope), (Some amb) <- ambiguousBinding env n =
-    ambiguityErrors cur env n amb
+  | (Some amb) <- ambiguousBinding env n = ambiguityErrors cur env n amb
   -- a CONSTRUCTOR used as an expression, brought in by ≥2 explicitly-importing
   -- modules under one name (#674), or alias-qualified onto a name this module
   -- declares — the expression peer of checkPat's PCon arm.
-  | not (scopeMem n scope) && ctorOccurrenceContested env n =
-    ambiguousCtorErrors env n cur
+  | ctorOccurrenceContested env n = ambiguousCtorErrors env n cur
   | otherwise = []
 
 -- The errors for a name that failed `lookupValue`: if it's exported by an
@@ -1354,11 +1350,11 @@ ctorOccurrenceContested env n =
   isSome (ctorAmbiguity env n) || isSome (aliasShadowedCtorMod env n)
 
 lookupValue : Env -> Scope -> String -> Bool
-lookupValue env scope n =
-  scopeMem n scope
-    || omHasKey n env.values
-    || omHasKey n env.ctors
-    || omHasKey n env.imported
+lookupValue env scope n = scopeMem n scope || moduleBindsValue env n
+
+moduleBindsValue : Env -> String -> Bool
+moduleBindsValue env n =
+  omHasKey n env.values || omHasKey n env.ctors || omHasKey n env.imported
 
 -- True when `n` resolves to a binding that belongs to the file doing the
 -- lookup itself — a local scope binder (lambda/let/pattern), or this file's

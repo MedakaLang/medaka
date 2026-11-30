@@ -311,7 +311,9 @@ next_instruction:
   uint64_t pops = layout >> 2;
   if (pops == MDK_VM_WIDE_POPS)
     pops = mdk_vm_stack_inputs(mdk_bc_shape_at(opcode), operands);
-  if (stack.word_count < frame->operands || pops > stack.word_count - frame->operands) {
+  /* A frame offset fits the word buffer (at most SIZE_MAX / sizeof(word)).
+     Adding the instruction's 32-bit count and fixed inputs fits uint64_t. */
+  if (stack.word_count < frame->operands + pops) {
     reason = "VM operand stack underflow"; goto failed;
   }
   goto *dispatch[opcode];
@@ -711,7 +713,7 @@ call:
     size_t base = stack.word_count - OPERAND(1);
     size_t words = (size_t)callee->slots + 1;
     if (words > stack.word_limit - base ||
-        !mdk_vm_stack_resize(&stack, base + words) ||
+        !mdk_vm_stack_grow(&stack, base + words) ||
         !mdk_vm_stack_frame(&stack, (mdk_vm_frame){target, 0, base, base + words}))
       goto failed;
   }
@@ -840,7 +842,7 @@ return_value:
   if (stack.frame_count) {
     size_t base = frame->base;
     stack.words[base] = value;
-    if (!mdk_vm_stack_resize(&stack, base + 1)) goto failed;
+    mdk_vm_stack_shrink(&stack, base + 1);
     goto next_frame;
   }
   *result = (mdk_vm_result){.value = value, .root = result_root};

@@ -124,15 +124,19 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
 
 - `[target]` is the one section whose reader states what it must hold. A `[target]`
   section that states keys but no `profile`, a `profile` that is not a string, or
-  a profile the compiler does not know is an error on every verb that typechecks
-  (`manifestProfileOf`, `compiler/driver/profile_select.mdk:31`, over the reader's
-  lines). A line of the manifest that the reader refuses is the package graph's fault
-  at that line, and the target reader reads no profile from it and adds no message
-  of its own.
+  a profile the compiler does not know is a manifest fault, in the package graph's
+  words and located as its faults are: `<manifest>:<line>: <reason>`, at the `profile`
+  line (the `[target]` header when there is no `profile` line), code `R-PACKAGE-MANIFEST`
+  (see "Codes"), on every verb that reads a profile (`manifestProfileOf`,
+  `compiler/driver/profile_select.mdk:45`, over the reader's lines). A `--target`
+  value the table does not know is a usage error instead, and prints
+  ``error: unknown target `<name>` (known: …)`` without a location. A line of the
+  manifest that the reader refuses is the package graph's fault at that line, and the
+  target reader reads no profile from it and adds no message of its own.
 
   <!-- fixture: forms/target-no-profile -->
   ```
-  error: cannot read `[target]` in <dir>/medaka.toml: it states no `profile`; write one, such as `profile = "wasmgc/node"`
+  <dir>/medaka.toml:4: it states no `profile`; write one, such as `profile = "wasmgc/node"`
   ```
 
   (`<dir>` is the absolute path of the project; the text is the one printed for
@@ -141,7 +145,7 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
 
   <!-- fixture: reader/bom-target -->
   ```
-  error: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
+  <dir>/medaka.toml:2: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
   ```
 
   A profile that holds a control character once decoded (`profile = "nope\u000Aforged: line"`)
@@ -150,7 +154,7 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
 
   <!-- fixture: forms/target-control-char -->
   ```
-  error: cannot read `[target]` in <dir>/medaka.toml: `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape
+  <dir>/medaka.toml:5: `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape
   ```
 
 - An unknown key in `[package]`, an unknown section, and a key beside `[lint]`'s
@@ -341,7 +345,7 @@ A header whose segment is quoted is the table it spells (`["target"]` with `prof
 
 <!-- fixture: reader/quoted-target -->
 ```
-error: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
+<dir>/medaka.toml:5: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
 ```
 
 A value followed by text that is not a comment (`json5 = "../json5" then more`, line 4):
@@ -1506,6 +1510,50 @@ code `W-PACKAGE-OVERRIDE`. All three are in `compiler/support/diag_codes.mdk`. T
 language server publishes a manifest fault on the manifest and also, at the start
 of its first line, on the document whose load it failed.
 
+A `[target]` that cannot be read (no `profile`, a `profile` that is not a string or
+holds a control character, a profile name the table does not know, a manifest that
+cannot be read) is a manifest fault too: `R-PACKAGE-MANIFEST`, located at its line in
+the message, on `check`, `check --json` (one document, `"range":null`), `run`, `build`,
+`doc`, `medaka test` and the MCP tools that report package faults. For a manifest that
+cannot be read at all the message is `<manifest>: cannot read the manifest: <why>`,
+with no line. A `[target]` fault is not an `R-MODULE-LOAD` and has no code of its own.
+
+What the language server shows, whether or not the open file imports anything:
+
+- Every open file is judged with its project's package graph, so a manifest fault is
+  published for a file that imports nothing as it is for one that does.
+- A fault of the graph (and a `[target]` fault) is shown on the manifest and, at the
+  start of the open document's first line, on the document. A document that does not
+  parse is judged with the graph too, and its parse error stays its own.
+- A document shows its own analysis. A file that is not open shows, for each question
+  asked of it, the most recent judgement that stated it: its diagnostics as a module,
+  the package graph's judgement of it as a manifest (its faults, or the notes of the
+  requirements the root manifest replaced), and its `[target]`. So a manifest fault
+  fixed on disk is cleared (published as `[]`) when any analysis that judges the graph
+  holding that manifest runs again, whichever project or open file it is for, and a
+  manifest two projects depend on shows one copy of a fault, the latest. A
+  document's own copy is cleared when that document is analysed again. A closed
+  document's analysis is no longer shown for any file. A module an open document
+  stops importing, or that a closed document read, shows what the other open
+  documents that read it last stated, and is cleared only when none does; at the
+  close, each URI but the closed document's own whose diagnostics that changes is
+  published. A project that stops reading a dependency's manifest clears that
+  manifest's fault although another project's graph may still state it; the fault
+  is shown again when that project is next analysed.
+- A file the client has open is named by the URI the client opened it under (decoded,
+  so `%20` is a space); every other file is named by its real path, links resolved, so
+  no published URI holds a `..` and a dependency reached through a directory link is
+  named at the link's target. When a file's URI changes because it was opened under
+  another spelling, the URI it was published under is cleared in that step; when it is
+  closed, the URI it was open under is cleared the next time the file is published.
+- The editor places a graph fault at the start of the manifest's first line, and a
+  `[target]` fault at its line (0-based line 4 for a fault on line 5); the message of
+  either carries the manifest line.
+
+Not covered: re-analysing the other open documents of a project when one analysis sees
+the manifest change (a document keeps the copy it was last analysed with), and
+clearing a closed document's own diagnostics at the close (they are cleared the next time the file is published).
+
 ### Not enforced
 
 - **The key need not equal the dependency's own `[package] name`** (design P3,
@@ -1680,7 +1728,7 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/loader.mdk:1766` `manifestAllowsInternal`, `:1779` `scanAllowInternal` | `allow-internal` |
 | `compiler/driver/loader.mdk:1803` `manifestSiteRoot`, `:1809` `scanSiteRoot` | `site-root` |
 | `compiler/driver/loader.mdk:1824` `manifestLintInternal`, `:1827` `scanLintInternal` | `[lint] internal` |
-| `compiler/driver/profile_select.mdk:31` `manifestProfileOf`, `compiler/support/manifest.mdk:376` `targetProfile` | `[target] profile` |
+| `compiler/driver/profile_select.mdk:45` `manifestProfileOf`, `compiler/support/manifest.mdk:376` `targetProfile`, `:407` `targetLine` | `[target] profile`, and its line; the fault it returns is the package graph's `TargetUnread` (`compiler/driver/package_graph.mdk:997`) |
 | `compiler/tools/test_cmd.mdk:679` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
 
 The sentence for a value that holds a control character is one function for every reader

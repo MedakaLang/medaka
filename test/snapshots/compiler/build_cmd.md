@@ -1,5 +1,5 @@
 # META
-source_lines=2601
+source_lines=2602
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -470,8 +470,9 @@ installedRoot () = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 
 -- The canonical stdlib directory of the medaka install.  Canonical because the
 -- scratch manifest of a probe records it as a dependency path, which
--- `lintStdlibDir` and `lspMedakaRoot` do not need to: both spell it as given,
--- and the lint and LSP import graphs may not reach `build_cmd` for this.
+-- `lintStdlibDir` and the language server's stdlib directory do not need to:
+-- both spell it as given, and the lint and LSP import graphs may not reach
+-- `build_cmd` for this.
 installedStdlib : Unit -> <IO> String
 installedStdlib () = joinPath (canonicalOrSelf (installedRoot ())) "stdlib"
 

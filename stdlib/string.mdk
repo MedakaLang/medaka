@@ -985,10 +985,14 @@ split : String -> String -> List String
 split sep s =
   if sep == "" then
     [s]
-  else
-    let a = toChars s
-    let sepA = toChars sep
-    splitFrom a (arrayLength a) sepA (arrayLength sepA) 0
+  else match indexOf sep s
+    None => [s]
+    Some first =>
+      let a = toChars s
+      let sepA = toChars sep
+      let width = arrayLength sepA
+      subChars a 0 first
+        :: splitFrom a (arrayLength a) sepA width (first + width)
 
 -- Decodes both operands once and carves each piece out of the array, so the
 -- whole split costs O(length of s) copying rather than one whole-suffix copy

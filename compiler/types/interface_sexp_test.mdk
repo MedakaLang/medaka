@@ -380,6 +380,23 @@ atom = SAtom
 node : List String -> SExp
 node items = SList (map SAtom items)
 
+test "list reader visits elements in order and stops at the first error path" =
+  let readPaths = Ref []
+  let item =
+    path x =>
+      readPaths := path :: !readPaths
+      expectAtom path x
+  let good = listOfSExp item "items" (node ["first", "second"])
+  let bad = listOfSExp item "nested" (SList [atom "ok", SList [], atom "later"])
+  let values = match good
+    Ok xs => xs
+    Err _ => []
+  expectAll [
+    expectEqual ["first", "second"] values,
+    expectEqual (Some "nested/1") (map fst (refusal bad)),
+    expectEqual ["nested/1", "nested/0", "items/1", "items/0"] !readPaths,
+  ]
+
 test "a wrong field count or an unknown head is refused at its path" =
   let closed = SList [atom "row", SList [], atom "closed"]
   expectEach [
