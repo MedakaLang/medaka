@@ -1,0 +1,6 @@
+-- NS3: an explicit `A(..)` and a wildcard bring two constructors `Node` at one
+-- rung, so the occurrence is ambiguous
+import a.{A(..), showA}
+import b.*
+
+main = println (showA (Node 5))

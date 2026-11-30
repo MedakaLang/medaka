@@ -43,6 +43,7 @@ ifaceMethodsOf : String -> List (String, List String) -> List String
 implMethodNm : ImplMethod -> String
 importFormIn : List AliasSite -> Decl -> ImportForm
 importFormsOf : List Decl -> Decl -> ImportForm
+importableCtors : ModuleExports -> List String
 indexExports : ModuleExports -> ModuleExports
 interfaceList : List Decl -> List (String, List String)
 isAliasMethodImport : List AliasSite -> Decl -> Bool

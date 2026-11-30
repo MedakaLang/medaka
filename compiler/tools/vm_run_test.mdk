@@ -13,7 +13,8 @@ import frontend.desugar.{desugarIn}
 import frontend.ast.{Decl}
 import types.program_facts.{factsOfElab}
 import frontend.resolve.{openWalk, resolveGraph}
-import types.typecheck.{driveInputsFor, elaborateModulesWithReport}
+import types.typecheck.{driveInputsFor, elaborateModulesKeyed}
+import types.tc_types.{StepKeys(..), DeclEnvModule(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
@@ -1148,7 +1149,7 @@ linkedFrom : String ->
   List (String, String) ->
   <IO, FileRead> Result String (PreparedVm, LinkCounts)
 linkedFrom fingerprint tweak loads source paths = do
-  (artifact, checked) <- checkedAgainst libraryModules loads source paths
+  (artifact, checked, _) <- checkedAgainst libraryModules loads source paths
   let pkg = tweak artifact.packageInterface
   prepareExternalVm (interfaceDigest pkg, pkg) fingerprint "/lib" checked
 
@@ -1159,18 +1160,20 @@ checkedAgainst : List (String, String) ->
   List String ->
   String ->
   List (String, String) ->
-  <IO, FileRead> Result String (PackageArtifact, RunProgram)
+  <IO, FileRead> Result String (PackageArtifact, RunProgram, List (String, List Decl))
 checkedAgainst libraries loads source paths = do
   (runtime, facts, trees) <- elaborateLibraries libraries
   artifact <- buildPackage "test" runtime facts [] trees
   let sources = filter ((m, _) => elem m loads) libraries ++ [("app", source)]
   let desugared = map ((m, src) => (m, desugarIn m (P.parse src))) sources
   let driver = EntryKey "async" "runAsyncMain"
-  let (elab, _, outputs) =
-    elaborateModulesWithReport
+  let ((elab, _, outputs), rows) =
+    elaborateModulesKeyed
       (executedMainInputs (driveInputsFor None False []) driver desugared)
       (valueMainCandidate [] desugared)
       (Some "runAsyncMain")
+      ""
+      (ReadOnly [])
       (resolveGraph (openWalk runtime []) desugared)
   (core, modules) <- executedTrees
     outputs.doEntryOutcome
@@ -1187,6 +1190,7 @@ checkedAgainst libraries loads source paths = do
       core = core,
       modules = modules,
     },
+    map (row => (row.demId, row.demDecls)) rows,
   )
 
 -- Only whether it was prepared: a refusal is judged by its message.
@@ -1285,7 +1289,7 @@ keptLinked : (PackageInterface -> PackageInterface) ->
   String ->
   <IO, FileRead> Result String (PreparedVm, LinkCounts)
 keptLinked tweak source = do
-  (artifact, checked) <- checkedAgainst
+  (artifact, checked, _) <- checkedAgainst
     withKeptMain
     ["a", "k"]
     source
@@ -1330,7 +1334,7 @@ test "a library instance the package holds otherwise is refused" =
 -- declarations kept after it.
 userObjects : Unit -> <IO, FileRead> Result String (List BytecodeObject)
 userObjects () = do
-  (artifact, checked) <- checkedAgainst
+  (artifact, checked, _) <- checkedAgainst
     libraryModules
     ["a", "b"]
     programBoth
@@ -1413,7 +1417,7 @@ test "a library global the program reads is imported from the package row" =
         (filter isGlobalImport program.object.references),
     ])
     (do
-      (artifact, checked) <- checkedAgainst
+      (artifact, checked, _) <- checkedAgainst
         withBoxedGlobal
         ["a", "g"]
         "import a.{unbox}\nimport g.{boxed}\n\nmain : Int\nmain = unbox boxed\n"
@@ -1445,17 +1449,6 @@ servedTrees served checked = { checked |
       checked.modules,
 }
 
--- The load a served drive keeps beside its program: the library modules
--- [loads] of [libraries] and the program [source], desugared.
-loadOf : List (String, String) ->
-  List String ->
-  String ->
-  List (String, List Decl)
-loadOf libraries loads source =
-  map
-    ((m, src) => (m, desugarIn m (P.parse src)))
-    (filter ((m, _) => elem m loads) libraries ++ [("app", source)])
-
 -- The program [source], loading [loads] of [libraries], prepared against their
 -- package from its full drive and as a drive that served those modules would
 -- hand it, with [redrive] as that drive's full drive of the program.
@@ -1466,12 +1459,11 @@ servedAndFull : List (String, String) ->
   (RunProgram -> Result String RunProgram) ->
   <IO, FileRead> Result String ((PreparedVm, LinkCounts), (PreparedVm, LinkCounts))
 servedAndFull libraries loads source paths redrive = do
-  (artifact, checked) <- checkedAgainst libraries loads source paths
+  (artifact, checked, stamped) <- checkedAgainst libraries loads source paths
   let pkg = artifact.packageInterface
   full <- prepareFullVm (interfaceDigest pkg) pkg "/lib" checked
   let stdlib = ServedStdlib {
-    loadCore = [],
-    loadModules = loadOf libraries loads source,
+    stampedModules = filter ((mid, _) => elem mid loads) stamped,
     fullDrive = _ => redrive checked,
   }
   served <- prepareServedVm
@@ -1586,6 +1578,25 @@ test "a library function forwarding to an extern unfolds into user code and link
   linkedLikeEval
     "user"
     "import string.{isAlpha}\n\nmain = println (isAlpha 'q', isAlpha '7')\n"
+
+test "alias-qualified library constructors keep their owner beside an unrelated constructor" = withScratchDir
+  (dir =>
+    let bystander =
+      "data Local = Success Int\nvalue (Success n) = n\n\nexport\nnumber : Int\nnumber = value (Success 2)\n"
+    let source =
+      "import bystander.{number}\nimport validation as V\n\nmain = println (number, V.toResult (V.Success 3 : V.Validation String Int))\n"
+    let runs = do
+      _ <- writeFile (dir ++ "/bystander.mdk") bystander
+      (served, stages) <- linkedRun dir [] source
+      (full, _) <- linkedRun dir ["MEDAKA_NO_INTERFACE=1"] source
+      Ok (served, stages, full)
+    match runs
+      Err reason => fail reason
+      Ok (served, stages, full) => expectAll [
+        expectEqual (0, "(2, Ok 3)\n", "") served,
+        expectEqual full served,
+        expectEqual "[stage]\ttypecheck.module\t2" stages,
+      ])
 
 test "an index site reaches the package's twin on the user-only path" =
   linkedLikeEval

@@ -1,0 +1,10 @@
+-- NS2: `import a.{T(..)}` binds a's `T`; the wildcard's `T` is not it, so `f`
+-- takes a's `TA` and prints 3
+import a.{T(..)}
+import b.*
+
+f : T -> Int
+f t = match t
+  TA n => n
+
+main = println (intToString (f (TA 3)))

@@ -2959,8 +2959,10 @@ runRunCmd sources argv =
         target = target,
         jsonMode = jsonMode,
         link = link,
-        served =
-          servedFor drive coreD modsD (_ => programFrom (frontOf CheckAll)),
+        served = servedFor drive (optionOr
+          []
+          (map (a => a.eaStdlibDecls) front.foDriven)) (_ =>
+          programFrom (frontOf CheckAll)),
       }
       match mods
         [_] =>

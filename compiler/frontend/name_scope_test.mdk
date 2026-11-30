@@ -10,12 +10,15 @@ import test.{expectEach, expectEqual}
 import list.{take}
 import frontend.ast.{
   Decl(..),
+  Expr(..),
   Ident,
   Loc(..),
+  NameRef(..),
   Ns(..),
   TyConOrigin(..),
   mkIdent,
 }
+import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.name_scope.{
   ImportedSurface(..),
@@ -25,6 +28,7 @@ import frontend.name_scope.{
   NameScope,
   bareBinding,
   bindingImporters,
+  declaredNames,
   importedSurfaces,
   nameScopeOf,
   namespaceBinding,
@@ -33,6 +37,7 @@ import frontend.name_scope.{
   preludeNamesOf,
   qualifiedBinding,
   scopeCollisions,
+  spellingNs,
 }
 import frontend.parser.{parseLocated}
 import frontend.visibility.{
@@ -60,8 +65,39 @@ valueId = declId NsValue
 methodId : String -> String -> Ident
 methodId = declId NsMethod
 
+-- The helpers the other scope tests share are exported here, the lowest of them:
+-- `declId` and `declRef` (the identity of a declaration and the reference that holds it),
+-- and `exprsOf`, `declExprs` and `refsOf` (the walk of a stamped tree).
+export
 declId : Ns -> String -> String -> Ident
 declId ns m n = optionOrPanic "empty module key" (mkIdent ns (OriginModule m) n)
+
+export
+declRef : Ns -> String -> String -> NameRef
+declRef ns m n = Global (declId ns m n)
+
+-- [e] and every expression below it, [e] first.
+export
+exprsOf : Expr -> List Expr
+exprsOf e = e :: flatMap exprsOf (childExprs e)
+
+-- The expressions of a function or property body, through attributes.
+export
+declExprs : Decl -> List Expr
+declExprs (DFunDef _ _ _ body _ _) = exprsOf body
+declExprs (DProp _ _ _ body) = exprsOf body
+declExprs (DAttrib _ d) = declExprs d
+declExprs _ = []
+
+-- The references to [n] in the bodies of [decls], in source order.
+export
+refsOf : String -> List Decl -> List NameRef
+refsOf n decls =
+  flatMap
+    (e => match e
+      ERef m r => if m == n then [r] else []
+      _ => [])
+    (flatMap declExprs decls)
 
 preludeSrc : String
 preludeSrc =
@@ -97,10 +133,14 @@ surfacesOf known prog = flatMap (importedSurfaces surfaceOfModule) prog
       | mid == "core" = Some prelude
       | otherwise = findExports mid known
 
-scopeOf : List (String, String) -> String -> NameScope
-scopeOf mods src =
+-- The scope of [src] against [pre], beside the modules [mods].
+scopeOfWith : ModuleExports -> List (String, String) -> String -> NameScope
+scopeOfWith pre mods src =
   let prog = declsOf src
-  nameScopeOf mainKey prog (surfacesOf (knownOf mods) prog) prelude
+  nameScopeOf mainKey prog (surfacesOf (knownOf mods) prog) pre
+
+scopeOf : List (String, String) -> String -> NameScope
+scopeOf = scopeOfWith prelude
 
 -- A collision as (name, rungs, line of its span).
 collisionRows : NameScope -> List (String, (NameRung, NameRung), Int)
@@ -112,6 +152,10 @@ collisionRowsOf =
 
 locLine : Loc -> Int
 locLine (Loc _ line _ _ _) = line
+
+-- A span as (line, column, end line, end column).
+locSpan : Loc -> (Int, Int, Int, Int)
+locSpan (Loc _ line col endLine endCol) = (line, col, endLine, endCol)
 
 valueA : String
 valueA = """
@@ -855,8 +899,8 @@ main = 0
 -- Expected answers are the namespace ladder: `importRung` states the import
 -- rungs and the label rule (every unaliased import is one rung, every import
 -- of a module installs its labels); the module's own declaration answering over
--- every import without a collision, and the prelude being no rung, are the
--- scope's own.
+-- every import without a collision, and the prelude being a rung of the
+-- constructor namespace alone, are the scope's own.
 
 -- One spelling of each of the four namespaces, declared differently by `a`
 -- and by `b`; `resolve_test.mdk`'s `spaceModules` declares the same two.
@@ -887,40 +931,71 @@ spaceAnswers scope = [
   namespaceBinding scope NsEffect "E",
 ]
 
--- Every one of the four spellings bound as [binding] makes of its namespace's
--- identities in [mods].
-eachSpace : (List Ident -> NameBinding) ->
-  List String ->
-  List (Option NameBinding)
-eachSpace binding mods =
+-- Every one of the four spellings bound at the rung [rungOf] gives its namespace,
+-- to its identities in [mods].
+eachSpace : (Ns -> NameRung) -> List String -> List (Option NameBinding)
+eachSpace rungOf mods =
   map
-    ((ns, n) => Some (binding (map (m => declId ns m n) mods)))
-    [(NsCtor, "Node"), (NsType, "T"), (NsIface, "I"), (NsEffect, "E")]
+    ((ns, n) => Some (boundIn (rungOf ns) (map (m => declId ns m n) mods)))
+    spaceSpellings
+
+-- The spelling `spacesA` and `spacesB` declare in each of the four
+-- namespaces, in namespace order.
+spaceSpellings : List (Ns, String)
+spaceSpellings =
+  [(NsCtor, "Node"), (NsType, "T"), (NsIface, "I"), (NsEffect, "E")]
 
 boundIn : NameRung -> List Ident -> NameBinding
 boundIn rung [i] = Bound rung i
 boundIn rung ids = Ambiguous rung ids
 
-test "an explicit and a wildcard import bind the four namespaces at one rung" =
-  let scope =
-    scopeOf
-      [("a", spacesA), ("b", spacesB)]
-      """
+-- The rung a wildcard import binds a spelling at: a constructor at the one import
+-- rung, the other three namespaces at the wildcard rung.
+wildRung : Ns -> NameRung
+wildRung NsCtor = RungImport
+wildRung _ = RungWild
+
+-- An explicit `a` beside a wildcard `b`: `a`'s type, interface and label
+-- answer, and the constructor stays ambiguous between [ctorMods], the modules
+-- in import order.
+explicitOverWild : List String -> List (Option NameBinding)
+explicitOverWild ctorMods = [
+  Some (Ambiguous RungImport (map (m => declId NsCtor m "Node") ctorMods)),
+  Some (Bound RungExplicit (declId NsType "a" "T")),
+  Some (Bound RungExplicit (declId NsIface "a" "I")),
+  Some (Bound RungExplicit (declId NsEffect "a" "E")),
+]
+
+test "L3: an explicit import answers over a wildcard one but for constructors" =
+  let mods = [("a", spacesA), ("b", spacesB)]
+  let first = scopeOf mods """
 import a.{T(..), I, E}
 import b.*
 main = 0
 """
+  let swapped = scopeOf mods """
+import b.*
+import a.{T(..), I, E}
+main = 0
+"""
   expectEach [
     (
-      "ambiguous in each namespace",
-      expectEqual
-        (eachSpace (Ambiguous RungImport) ["a", "b"])
-        (spaceAnswers scope),
+      "explicit first",
+      expectEqual (explicitOverWild ["a", "b"]) (spaceAnswers first),
     ),
     (
-      "brought by the importing modules, in import order",
-      expectEqual ["a", "b"] (bindingImporters scope NsCtor "Node"),
+      "wildcard first",
+      expectEqual (explicitOverWild ["b", "a"]) (spaceAnswers swapped),
     ),
+    (
+      "the constructor is brought by both importing modules, in import order",
+      expectEqual ["b", "a"] (bindingImporters swapped NsCtor "Node"),
+    ),
+    (
+      "the type is brought by the explicit import alone",
+      expectEqual ["a"] (bindingImporters swapped NsType "T"),
+    ),
+    ("no collision", expectEqual [] (collisionRows first)),
   ]
 
 test "one declaration reached by two paths is one binding in every namespace" =
@@ -932,14 +1007,14 @@ import a.*
 import hub.*
 main = 0
 """
-  expectEqual (eachSpace (boundIn RungImport) ["a"]) (spaceAnswers scope)
+  expectEqual (eachSpace wildRung ["a"]) (spaceAnswers scope)
 
-test "an own declaration answers over every import, with no collision" =
+test "L4: an own declaration answers over a wildcard import, with no collision" =
   let scope =
     scopeOf
       [("a", spacesA), ("b", spacesB)]
       """
-import a.{T(..), I, E}
+import a.*
 import b.*
 data T = Node Bool
 interface I x where
@@ -950,12 +1025,230 @@ main = 0
   expectEach [
     (
       "own in each namespace",
-      expectEqual (eachSpace (boundIn RungOwn) [mainKey]) (spaceAnswers scope),
+      expectEqual (eachSpace (_ => RungOwn) [mainKey]) (spaceAnswers scope),
     ),
     ("no collision", expectEqual [] (collisionRows scope)),
     (
       "brought by no import",
       expectEqual [] (bindingImporters scope NsCtor "Node"),
+    ),
+  ]
+
+test "L4: an explicit import of an own name collides at the member in each namespace" =
+  let scope =
+    scopeOf
+      [("a", spacesA)]
+      """
+import a.{T(..),
+  I, E}
+data T = Node Bool
+interface I x where
+  km : x -> Int
+effect E
+main = 0
+"""
+  expectEach [
+    (
+      "own still answers",
+      expectEqual (eachSpace (_ => RungOwn) [mainKey]) (spaceAnswers scope),
+    ),
+    (
+      "one collision per member spelling, at its member",
+      expectEqual
+        [
+          ("T", (RungOwn, RungExplicit), 1),
+          ("Node", (RungOwn, RungExplicit), 1),
+          ("I", (RungOwn, RungExplicit), 2),
+          ("E", (RungOwn, RungExplicit), 2),
+        ]
+        (collisionRows scope),
+    ),
+  ]
+
+test "L4: the constructors a `T(..)` member brings collide with own constructors" =
+  let scope =
+    scopeOf [("a", spacesA)] """
+import a.{T(..)}
+data W = Node Bool
+main = 0
+"""
+  expectEach [
+    (
+      "own constructor answers",
+      expectEqual
+        (Some (Bound RungOwn (declId NsCtor mainKey "Node")))
+        (namespaceBinding scope NsCtor "Node"),
+    ),
+    (
+      "the imported type does not collide",
+      expectEqual
+        (Some (Bound RungExplicit (declId NsType "a" "T")))
+        (namespaceBinding scope NsType "T"),
+    ),
+    (
+      "collision",
+      expectEqual [("Node", (RungOwn, RungExplicit), 1)] (collisionRows scope),
+    ),
+  ]
+
+test "L4: `export import` and a dotted import of an own name collide" =
+  let reexport =
+    scopeOf
+      [("a", spacesA)]
+      """
+export import a.{I}
+interface I x where
+  km : x -> Int
+main = 0
+"""
+  let dotted =
+    scopeOf [("a", spacesA)] """
+import a.I
+import a.T
+data T = Leaf
+main = 0
+"""
+  expectEach [
+    (
+      "export import",
+      expectEqual [("I", (RungOwn, RungExplicit), 1)] (collisionRows reexport),
+    ),
+    (
+      "dotted",
+      expectEqual [("T", (RungOwn, RungExplicit), 2)] (collisionRows dotted),
+    ),
+  ]
+
+-- A module whose type, interface and label each share a spelling with a
+-- constructor it exports, so a member or a dotted name of the type, interface
+-- or label meets an own constructor of that spelling.
+sameSpellingA : String
+sameSpellingA =
+  """
+public export data T = T Int
+public export data U = A | I | E
+export interface I x where
+  im : x -> Int
+export effect E
+"""
+
+test "NS1: a member or a dotted name names no constructor, so an own constructor of its spelling is no collision" =
+  let collisionsOf src = collisionRows (scopeOf [("a", sameSpellingA)] src)
+  expectEach [
+    (
+      "type member",
+      expectEqual
+        []
+        (collisionsOf "import a.{T}\ndata L = T String\nmain = 0\n"),
+    ),
+    (
+      "dotted type",
+      expectEqual [] (collisionsOf "import a.T\ndata L = T String\nmain = 0\n"),
+    ),
+    (
+      "interface member",
+      expectEqual [] (collisionsOf "import a.{I}\ndata L = I\nmain = 0\n"),
+    ),
+    (
+      "dotted interface",
+      expectEqual [] (collisionsOf "import a.I\ndata L = I\nmain = 0\n"),
+    ),
+    (
+      "label member",
+      expectEqual [] (collisionsOf "import a.{E}\ndata L = E\nmain = 0\n"),
+    ),
+    (
+      "dotted label",
+      expectEqual [] (collisionsOf "import a.E\ndata L = E\nmain = 0\n"),
+    ),
+    (
+      "a `T(..)` member brings its own constructors, not another type's",
+      expectEqual [] (collisionsOf "import a.{U(..)}\ndata L = U\nmain = 0\n"),
+    ),
+    (
+      "a `T(..)` member brings the constructor `T`",
+      expectEqual
+        [("T", (RungOwn, RungExplicit), 1)]
+        (collisionsOf "import a.{T(..)}\ndata L = T String\nmain = 0\n"),
+    ),
+  ]
+
+test "NS1: an own-name collision of a dotted import is located at its last component" =
+  let spanOf src =
+    map
+      (c => map locSpan c.ncLoc)
+      (scopeCollisions (scopeOf [("a", sameSpellingA ++ valueA)] src))
+  expectEach [
+    (
+      "type",
+      expectEqual
+        [Some (1, 9, 1, 10)]
+        (spanOf "import a.T\ndata T = Leaf\nmain = 0\n"),
+    ),
+    (
+      "value",
+      expectEqual
+        [Some (1, 9, 1, 12)]
+        (spanOf "import a.foo\nfoo : Int\nfoo = 2\nmain = 0\n"),
+    ),
+  ]
+
+test "D1: a label an import installs without naming it loses to one an import names" =
+  let mods = [("a", spacesA), ("b", spacesB)]
+  let named = Some (Bound RungExplicit (declId NsEffect "b" "E"))
+  expectEach [
+    (
+      "a member list naming another export",
+      expectEqual
+        named
+        (namespaceBinding
+          (scopeOf mods """
+import a.{T}
+import b.{E}
+main = 0
+""")
+          NsEffect
+          "E"),
+    ),
+    (
+      "a module alias, written after",
+      expectEqual
+        named
+        (namespaceBinding
+          (scopeOf mods """
+import b.{E}
+import a as A
+main = 0
+""")
+          NsEffect
+          "E"),
+    ),
+  ]
+
+test "MedakaLang/medaka#5443: a newtype's type name binds no constructor" =
+  let mods = [
+    ("a", "export newtype N = N Int\n"),
+    ("b", "public export data M = N String\n"),
+  ]
+  let fromB = Some (Bound RungImport (declId NsCtor "b" "N"))
+  let wild = scopeOf mods """
+import a.*
+import b.*
+main = 0
+"""
+  let explicit = scopeOf mods """
+import a.{N}
+import b.*
+main = 0
+"""
+  expectEach [
+    ("wildcard", expectEqual fromB (namespaceBinding wild NsCtor "N")),
+    ("member list", expectEqual fromB (namespaceBinding explicit NsCtor "N")),
+    (
+      "the member still binds the type",
+      expectEqual
+        (Some (Bound RungExplicit (declId NsType "a" "N")))
+        (namespaceBinding explicit NsType "N"),
     ),
   ]
 
@@ -975,12 +1268,69 @@ main = 0
     ("no collision", expectEqual [] (collisionRows scope)),
   ]
 
-test "the prelude is no rung of the four namespaces" =
+-- A prelude declaring a type and its constructors and an interface, for the
+-- prelude-rung cells.
+ctorPrelude : ModuleExports
+ctorPrelude =
+  coreExports
+    (declsOf
+      """
+public export data Opt a = Has a | Nix
+export interface Foldable t where
+  len : t -> Int
+""")
+
+-- The scope of [src] against `ctorPrelude`, beside the modules [mods].
+ctorPreludeScope : List (String, String) -> String -> NameScope
+ctorPreludeScope = scopeOfWith ctorPrelude
+
+test "the prelude is a rung of the constructor namespace only, below every own declaration and import" =
   let foldable = """
 export interface Foldable t where
   len : t -> Int
 """
+  let alone = ctorPreludeScope [] "main = 0\n"
   expectEach [
+    (
+      "a prelude constructor alone",
+      expectEqual
+        [Some (Bound RungPrelude (declId NsCtor "core" "Has")), None, None]
+        [
+          namespaceBinding alone NsCtor "Has",
+          namespaceBinding alone NsType "Opt",
+          namespaceBinding alone NsIface "Foldable",
+        ],
+    ),
+    (
+      "the prelude answers no dotted constructor",
+      expectEqual None (namespaceBinding alone NsCtor "C.Has"),
+    ),
+    (
+      "an own constructor answers over it",
+      expectEqual
+        (Some (Bound RungOwn (declId NsCtor mainKey "Has")))
+        (namespaceBinding
+          (ctorPreludeScope [] """
+data Mine = Has Int
+main = 0
+""")
+          NsCtor
+          "Has"),
+    ),
+    (
+      "an imported constructor answers over it",
+      expectEqual
+        (Some (Bound RungImport (declId NsCtor "m" "Has")))
+        (namespaceBinding
+          (ctorPreludeScope
+            [("m", "public export data Theirs = Has Int\n")]
+            """
+import m.*
+main = 0
+""")
+          NsCtor
+          "Has"),
+    ),
     (
       "a prelude interface alone",
       expectEqual
@@ -990,7 +1340,7 @@ export interface Foldable t where
     (
       "an import beside the prelude, `import core.*` written",
       expectEqual
-        (Some (Bound RungImport (declId NsIface "m" "Foldable")))
+        (Some (Bound RungWild (declId NsIface "m" "Foldable")))
         (namespaceBinding
           (scopeOf [("m", foldable)] """
 import core.*
@@ -1001,6 +1351,29 @@ main = 0
           "Foldable"),
     ),
   ]
+
+test "an alias binds a constructor under its dotted spelling and binds no bare one" =
+  let scope = scopeOf [("a", spacesA)] """
+import a as L
+main = 0
+"""
+  expectEach [
+    (
+      "the written spelling",
+      expectEqual
+        (Some (Bound RungQualified (declId NsCtor "a" "Node")))
+        (namespaceBinding scope NsCtor "L.Node"),
+    ),
+    (
+      "the shortened spelling",
+      expectEqual None (namespaceBinding scope NsCtor "Node"),
+    ),
+  ]
+
+test "a spelling names a constructor when the name after its last dot begins upper-case" =
+  expectEqual
+    [NsCtor, NsCtor, NsValue, NsValue, NsValue, NsValue]
+    (map spellingNs ["Some", "L.Node", "f", "L.f", "$core.display", ""])
 
 test "a bare import binds no constructor, type or interface and installs its labels" =
   let scope =
@@ -1018,7 +1391,7 @@ main = 0
       "the labels",
       expectEqual
         (Some
-          (Ambiguous RungImport [
+          (Ambiguous RungWild [
             declId NsEffect "a" "E",
             declId NsEffect "b" "E",
           ]))
@@ -1102,7 +1475,7 @@ main = 0
       "bare labels",
       expectEqual
         (Some
-          (Ambiguous RungImport [
+          (Ambiguous RungWild [
             declId NsEffect "a" "E",
             declId NsEffect "b" "E",
           ]))
@@ -1120,4 +1493,42 @@ import a.*
 import b.*
 main = 0
 """
-  expectEqual (eachSpace (boundIn RungImport) ["a"]) (spaceAnswers scope)
+  expectEqual (eachSpace wildRung ["a"]) (spaceAnswers scope)
+
+-- ── declared names ────────────────────────────────────────────────────────
+
+test "the declared names of a module are every value, method and constructor it writes, private ones included" =
+  let prog =
+    declsOf
+      """
+hidden : Int
+hidden = 1
+
+sigOnly : Int
+
+interface Shape a where
+  area : a -> Int
+
+data Priv = PA Int | PB
+
+newtype Wrap = MkWrap Int
+
+public export data Open = OA
+
+extern ext : Int -> Int
+
+let rec down n = if n == 0 then 0 else down (n - 1)
+"""
+  expectEach [
+    (
+      "values",
+      expectEqual
+        ["hidden", "sigOnly", "ext", "down"]
+        (declaredNames NsValue prog),
+    ),
+    ("methods", expectEqual ["area"] (declaredNames NsMethod prog)),
+    (
+      "constructors",
+      expectEqual ["PA", "PB", "MkWrap", "OA"] (declaredNames NsCtor prog),
+    ),
+  ]

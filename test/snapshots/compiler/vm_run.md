@@ -1,5 +1,5 @@
 # META
-source_lines=1089
+source_lines=1079
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostText}
@@ -62,7 +62,6 @@ import set as Elems
 import string as S
 import string.{join, replaceAll, stripPrefix}
 import list.{partitionResults, nub}
-import types.tc_decls.{stampGraphDecls}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -364,13 +363,12 @@ prepareFullVm digest pkg stdlibRoot checked = match lowerUserOnly pkg checked
   Err reason => linkWhole reason digest pkg stdlibRoot checked
 
 -- The stdlib modules of a program whose drive served them from their interface
--- files (`tools.run_finish.runDriveFor`): the load's desugared prelude and
--- modules, whose declarations stand in for the trees a served module does not
+-- files (`tools.run_finish.runDriveFor`): the owned modules' stamped declarations
+-- from the same drive, which stand in for the trees a served module does not
 -- contribute, and a full drive of the same program, for a lowering that reads
 -- every module's elaborated tree.
 public export data ServedStdlib = ServedStdlib {
-  loadCore : List Decl,
-  loadModules : List (String, List Decl),
+  stampedModules : List (String, List Decl),
   fullDrive : Unit -> <IO> Result String RunProgram,
 }
 
@@ -392,21 +390,13 @@ prepareServedVm digest pkg stdlibRoot served checked =
       (prepared, counts) <- linkWhole reason digest pkg stdlibRoot full
       Ok (prepared, { counts | drives = 2 })
 
--- [checked] with each module its drive served, whose tree is empty, given the
--- load's declarations of it, stamped as the drive stamped the graph
--- (`stampGraphDecls`).
+-- Only an absent stdlib tree takes declarations from the drive's stamped rows.
+-- Its function and impl bodies are discarded before user-only lowering.
 withServedDeclarations : ServedStdlib -> RunProgram -> RunProgram
-withServedDeclarations _ checked
-  | all (m => not (isEmpty (snd m))) checked.modules = checked
 withServedDeclarations served checked =
-  let (_, stamped) =
-    stampGraphDecls
-      checked.facts.pfSibling
-      (map bodiless served.loadCore)
-      (map ((mid, decls) => (mid, map bodiless decls)) served.loadModules)
-  let byModule = M.fromList stamped
+  let byModule = M.fromList served.stampedModules
   let declared (mid, decls) = match decls
-    [] => (mid, optionOr [] (M.get mid byModule))
+    [] => (mid, map bodiless (optionOr [] (M.get mid byModule)))
     _ => (mid, decls)
   { checked | modules = map declared checked.modules }
 
@@ -1131,7 +1121,6 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "replaceAll" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("list") ((mem "partitionResults" false) (mem "nub" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "stampGraphDecls" false))))
 (DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" false) (mem "prepareVmReport" false))))
 (DTypeSig true "entryIndex" (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "FunctionCode")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DFunDef false "entryIndex" ((PVar "owner") (PVar "facts") (PVar "functions")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PCon "None")) (EApp (EVar "Err") (ELit (LString "VM object has no main entry")))) (clause (PWild (PList) (PCon "Some" (PVar "index"))) (EApp (EVar "Ok") (EVar "index"))) (clause ((PVar "index") (PCons (PVar "entry") (PVar "rest")) (PVar "found")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FunctionCode")) "name")) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "facts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "owner"))) (EMatch (EVar "found") (arm (PCon "Some" PWild) () (EApp (EVar "Err") (ELit (LString "VM object has ambiguous main origins")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "Some") (EVar "index"))))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")) (EVar "found")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "functions")) (EVar "None"))))
@@ -1189,12 +1178,11 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "prepareExternalVm" ((PTuple (PVar "digest") (PVar "pkg")) (PVar "fingerprint") (PVar "stdlibRoot") (PVar "checked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "refuseOtherSources") (EVar "pkg")) (EVar "fingerprint"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "linkWhole") (ELit (LString "external"))) (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "checked")))))
 (DTypeSig false "prepareFullVm" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyFun (TyCon "String") (TyFun (TyCon "RunProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreparedVm") (TyCon "LinkCounts"))))))))
 (DFunDef false "prepareFullVm" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "checked")) (EMatch (EApp (EApp (EVar "lowerUserOnly") (EVar "pkg")) (EVar "checked")) (arm (PCon "Ok" (PVar "lowered")) () (EApp (EApp (EApp (EApp (EVar "linkLowered") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "lowered"))) (arm (PCon "Err" (PVar "reason")) () (EApp (EApp (EApp (EApp (EApp (EVar "linkWhole") (EVar "reason")) (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "checked")))))
-(DData Public "ServedStdlib" () ((variant "ServedStdlib" (ConNamed (field "loadCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "loadModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "fullDrive" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))))))) ())
+(DData Public "ServedStdlib" () ((variant "ServedStdlib" (ConNamed (field "stampedModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "fullDrive" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))))))) ())
 (DTypeSig false "prepareServedVm" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyFun (TyCon "String") (TyFun (TyCon "ServedStdlib") (TyFun (TyCon "RunProgram") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreparedVm") (TyCon "LinkCounts"))))))))))
 (DFunDef false "prepareServedVm" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "served") (PVar "checked")) (EMatch (EApp (EApp (EVar "lowerUserOnly") (EVar "pkg")) (EApp (EApp (EVar "withServedDeclarations") (EVar "served")) (EVar "checked"))) (arm (PCon "Ok" (PVar "lowered")) () (EApp (EApp (EApp (EApp (EVar "linkLowered") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "lowered"))) (arm (PCon "Err" (PVar "reason")) () (EApp (EApp (EVar "$core.andThen") (EApp (EFieldAccess (EVar "served") "fullDrive") (ELit LUnit))) (ELam ((PVar "full")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "linkWhole") (EVar "reason")) (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "full"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "prepared") (PVar "counts")) () (EApp (EVar "Ok") (ETuple (EVar "prepared") (ERecordUpdate (EVar "counts") ((fa "drives" (ELit (LInt 2))))))))))))))))
 (DTypeSig false "withServedDeclarations" (TyFun (TyCon "ServedStdlib") (TyFun (TyCon "RunProgram") (TyCon "RunProgram"))))
-(DFunDef false "withServedDeclarations" (PWild (PVar "checked")) (EIf (EApp (EApp (EVar "all") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EVar "snd") (EVar "m")))))) (EFieldAccess (EVar "checked") "modules")) (EVar "checked") (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "withServedDeclarations" ((PVar "served") (PVar "checked")) (EBlock (DoLet false false (PTuple PWild (PVar "stamped")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EFieldAccess (EFieldAccess (EVar "checked") "facts") "pfSibling")) (EApp (EApp (EVar "map") (EVar "bodiless")) (EFieldAccess (EVar "served") "loadCore"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EVar "map") (EVar "bodiless")) (EVar "decls"))))) (EFieldAccess (EVar "served") "loadModules")))) (DoLet false false (PVar "byModule") (EApp (EVar "M.fromList") (EVar "stamped"))) (DoLet false true (PVar "declared") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EMatch (EVar "decls") (arm (PList) () (ETuple (EVar "mid") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "mid")) (EVar "byModule"))))) (arm PWild () (ETuple (EVar "mid") (EVar "decls")))))) (DoExpr (ERecordUpdate (EVar "checked") ((fa "modules" (EApp (EApp (EVar "map") (EVar "declared")) (EFieldAccess (EVar "checked") "modules"))))))))
+(DFunDef false "withServedDeclarations" ((PVar "served") (PVar "checked")) (EBlock (DoLet false false (PVar "byModule") (EApp (EVar "M.fromList") (EFieldAccess (EVar "served") "stampedModules"))) (DoLet false true (PVar "declared") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EMatch (EVar "decls") (arm (PList) () (ETuple (EVar "mid") (EApp (EApp (EVar "map") (EVar "bodiless")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "mid")) (EVar "byModule")))))) (arm PWild () (ETuple (EVar "mid") (EVar "decls")))))) (DoExpr (ERecordUpdate (EVar "checked") ((fa "modules" (EApp (EApp (EVar "map") (EVar "declared")) (EFieldAccess (EVar "checked") "modules"))))))))
 (DData Private "UserLowered" () ((variant "UserLowered" (ConNamed (field "loweredUnit" (TyCon "LinkedUnits")) (field "loweredPins" (TyApp (TyCon "List") (TyCon "String"))) (field "loweredProgram" (TyCon "CProgram"))))) ())
 (DTypeSig false "linkLowered" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyFun (TyCon "String") (TyFun (TyCon "UserLowered") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreparedVm") (TyCon "LinkCounts"))))))))
 (DFunDef false "linkLowered" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "lowered")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "linkUserProgram") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EFieldAccess (EVar "lowered") "loweredUnit")) (EFieldAccess (EVar "lowered") "loweredPins")) (EFieldAccess (EVar "lowered") "loweredProgram")))
@@ -1335,7 +1323,6 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "replaceAll" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("list") ((mem "partitionResults" false) (mem "nub" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "stampGraphDecls" false))))
 (DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" false) (mem "prepareVmReport" false))))
 (DTypeSig true "entryIndex" (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "FunctionCode")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DFunDef false "entryIndex" ((PVar "owner") (PVar "facts") (PVar "functions")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PCon "None")) (EApp (EVar "Err") (ELit (LString "VM object has no main entry")))) (clause (PWild (PList) (PCon "Some" (PVar "index"))) (EApp (EVar "Ok") (EMethodRef "index"))) (clause ((PVar "index") (PCons (PVar "entry") (PVar "rest")) (PVar "found")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FunctionCode")) "name")) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "facts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "owner"))) (EMatch (EVar "found") (arm (PCon "Some" PWild) () (EApp (EVar "Err") (ELit (LString "VM object has ambiguous main origins")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "Some") (EMethodRef "index"))))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")) (EVar "found")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "functions")) (EVar "None"))))
@@ -1393,12 +1380,11 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "prepareExternalVm" ((PTuple (PVar "digest") (PVar "pkg")) (PVar "fingerprint") (PVar "stdlibRoot") (PVar "checked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "refuseOtherSources") (EVar "pkg")) (EVar "fingerprint"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "linkWhole") (ELit (LString "external"))) (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "checked")))))
 (DTypeSig false "prepareFullVm" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyFun (TyCon "String") (TyFun (TyCon "RunProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreparedVm") (TyCon "LinkCounts"))))))))
 (DFunDef false "prepareFullVm" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "checked")) (EMatch (EApp (EApp (EVar "lowerUserOnly") (EVar "pkg")) (EVar "checked")) (arm (PCon "Ok" (PVar "lowered")) () (EApp (EApp (EApp (EApp (EVar "linkLowered") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "lowered"))) (arm (PCon "Err" (PVar "reason")) () (EApp (EApp (EApp (EApp (EApp (EVar "linkWhole") (EVar "reason")) (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "checked")))))
-(DData Public "ServedStdlib" () ((variant "ServedStdlib" (ConNamed (field "loadCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "loadModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "fullDrive" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))))))) ())
+(DData Public "ServedStdlib" () ((variant "ServedStdlib" (ConNamed (field "stampedModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "fullDrive" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))))))) ())
 (DTypeSig false "prepareServedVm" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyFun (TyCon "String") (TyFun (TyCon "ServedStdlib") (TyFun (TyCon "RunProgram") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreparedVm") (TyCon "LinkCounts"))))))))))
 (DFunDef false "prepareServedVm" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "served") (PVar "checked")) (EMatch (EApp (EApp (EVar "lowerUserOnly") (EVar "pkg")) (EApp (EApp (EVar "withServedDeclarations") (EVar "served")) (EVar "checked"))) (arm (PCon "Ok" (PVar "lowered")) () (EApp (EApp (EApp (EApp (EVar "linkLowered") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "lowered"))) (arm (PCon "Err" (PVar "reason")) () (EApp (EApp (EVar "$core.andThen") (EApp (EFieldAccess (EVar "served") "fullDrive") (ELit LUnit))) (ELam ((PVar "full")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "linkWhole") (EVar "reason")) (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EVar "full"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "prepared") (PVar "counts")) () (EApp (EVar "Ok") (ETuple (EVar "prepared") (ERecordUpdate (EVar "counts") ((fa "drives" (ELit (LInt 2))))))))))))))))
 (DTypeSig false "withServedDeclarations" (TyFun (TyCon "ServedStdlib") (TyFun (TyCon "RunProgram") (TyCon "RunProgram"))))
-(DFunDef false "withServedDeclarations" (PWild (PVar "checked")) (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EVar "snd") (EVar "m")))))) (EFieldAccess (EVar "checked") "modules")) (EVar "checked") (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "withServedDeclarations" ((PVar "served") (PVar "checked")) (EBlock (DoLet false false (PTuple PWild (PVar "stamped")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EFieldAccess (EFieldAccess (EVar "checked") "facts") "pfSibling")) (EApp (EApp (EMethodRef "map") (EVar "bodiless")) (EFieldAccess (EVar "served") "loadCore"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (ETuple (EVar "mid") (EApp (EApp (EMethodRef "map") (EVar "bodiless")) (EVar "decls"))))) (EFieldAccess (EVar "served") "loadModules")))) (DoLet false false (PVar "byModule") (EApp (EVar "M.fromList") (EVar "stamped"))) (DoLet false true (PVar "declared") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EMatch (EVar "decls") (arm (PList) () (ETuple (EVar "mid") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "mid")) (EVar "byModule"))))) (arm PWild () (ETuple (EVar "mid") (EVar "decls")))))) (DoExpr (ERecordUpdate (EVar "checked") ((fa "modules" (EApp (EApp (EMethodRef "map") (EVar "declared")) (EFieldAccess (EVar "checked") "modules"))))))))
+(DFunDef false "withServedDeclarations" ((PVar "served") (PVar "checked")) (EBlock (DoLet false false (PVar "byModule") (EApp (EVar "M.fromList") (EFieldAccess (EVar "served") "stampedModules"))) (DoLet false true (PVar "declared") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EMatch (EVar "decls") (arm (PList) () (ETuple (EVar "mid") (EApp (EApp (EMethodRef "map") (EVar "bodiless")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "mid")) (EVar "byModule")))))) (arm PWild () (ETuple (EVar "mid") (EVar "decls")))))) (DoExpr (ERecordUpdate (EVar "checked") ((fa "modules" (EApp (EApp (EMethodRef "map") (EVar "declared")) (EFieldAccess (EVar "checked") "modules"))))))))
 (DData Private "UserLowered" () ((variant "UserLowered" (ConNamed (field "loweredUnit" (TyCon "LinkedUnits")) (field "loweredPins" (TyApp (TyCon "List") (TyCon "String"))) (field "loweredProgram" (TyCon "CProgram"))))) ())
 (DTypeSig false "linkLowered" (TyFun (TyCon "String") (TyFun (TyCon "PackageInterface") (TyFun (TyCon "String") (TyFun (TyCon "UserLowered") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PreparedVm") (TyCon "LinkCounts"))))))))
 (DFunDef false "linkLowered" ((PVar "digest") (PVar "pkg") (PVar "stdlibRoot") (PVar "lowered")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "linkUserProgram") (EVar "digest")) (EVar "pkg")) (EVar "stdlibRoot")) (EFieldAccess (EVar "lowered") "loweredUnit")) (EFieldAccess (EVar "lowered") "loweredPins")) (EFieldAccess (EVar "lowered") "loweredProgram")))

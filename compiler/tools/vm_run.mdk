@@ -58,7 +58,6 @@ import set as Elems
 import string as S
 import string.{join, replaceAll, stripPrefix}
 import list.{partitionResults, nub}
-import types.tc_decls.{stampGraphDecls}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -360,13 +359,12 @@ prepareFullVm digest pkg stdlibRoot checked = match lowerUserOnly pkg checked
   Err reason => linkWhole reason digest pkg stdlibRoot checked
 
 -- The stdlib modules of a program whose drive served them from their interface
--- files (`tools.run_finish.runDriveFor`): the load's desugared prelude and
--- modules, whose declarations stand in for the trees a served module does not
+-- files (`tools.run_finish.runDriveFor`): the owned modules' stamped declarations
+-- from the same drive, which stand in for the trees a served module does not
 -- contribute, and a full drive of the same program, for a lowering that reads
 -- every module's elaborated tree.
 public export data ServedStdlib = ServedStdlib {
-  loadCore : List Decl,
-  loadModules : List (String, List Decl),
+  stampedModules : List (String, List Decl),
   fullDrive : Unit -> <IO> Result String RunProgram,
 }
 
@@ -388,21 +386,13 @@ prepareServedVm digest pkg stdlibRoot served checked =
       (prepared, counts) <- linkWhole reason digest pkg stdlibRoot full
       Ok (prepared, { counts | drives = 2 })
 
--- [checked] with each module its drive served, whose tree is empty, given the
--- load's declarations of it, stamped as the drive stamped the graph
--- (`stampGraphDecls`).
+-- Only an absent stdlib tree takes declarations from the drive's stamped rows.
+-- Its function and impl bodies are discarded before user-only lowering.
 withServedDeclarations : ServedStdlib -> RunProgram -> RunProgram
-withServedDeclarations _ checked
-  | all (m => not (isEmpty (snd m))) checked.modules = checked
 withServedDeclarations served checked =
-  let (_, stamped) =
-    stampGraphDecls
-      checked.facts.pfSibling
-      (map bodiless served.loadCore)
-      (map ((mid, decls) => (mid, map bodiless decls)) served.loadModules)
-  let byModule = M.fromList stamped
+  let byModule = M.fromList served.stampedModules
   let declared (mid, decls) = match decls
-    [] => (mid, optionOr [] (M.get mid byModule))
+    [] => (mid, map bodiless (optionOr [] (M.get mid byModule)))
     _ => (mid, decls)
   { checked | modules = map declared checked.modules }
 

@@ -58,7 +58,9 @@ import frontend.desugar.{desugar}
 import types.repr.{Scheme(..), Mono(..), normalize}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.publish.{TcReport}
-import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys}
+import types.tc_types.{
+  ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys, DeclEnvModule(..)
+}
 import frontend.resolve.{
   ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
 }
@@ -80,7 +82,7 @@ import support.util.{
 }
 import string.{toLower}
 import list.{replicate}
-import support.ordmap.{omKeys}
+import support.ordmap.{omKeys, omHasKey}
 
 -- ── policy args ──────────────────────────────────────────────────────────
 public export data PolicyArgs = PolicyArgs (Option String) String String
@@ -355,6 +357,7 @@ public export data TargetInputs = TargetInputs {
 
 public export data EntryAnalysis = EntryAnalysis {
   eaElab : ElabResult,
+  eaStdlibDecls : List (String, List Decl),
   eaTarget : TargetInputs,
 }
 
@@ -399,10 +402,10 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
   let rtD = resolvedRuntime resolved
   let coreD = resolvedCore resolved
   let modsD = resolvedModules resolved
-  let (elaborated, report, outputs) = match keyed
+  let ((elaborated, report, outputs), rows) = match keyed
     Some keys =>
       elaborateModulesKeyed inputs valueMain executes "" keys resolved
-    None => elaborateModulesWithReport inputs valueMain executes resolved
+    None => (elaborateModulesWithReport inputs valueMain executes resolved, [])
   let (preludePub, ownPub, _, _) = entrySplit report
   let preludeSchemes = pubSchemes preludePub
   let autoPrintCall =
@@ -413,6 +416,17 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
   (
     EntryAnalysis {
       eaElab = elaborated,
+      eaStdlibDecls =
+        if outputs.doServedModules == 0 then
+          []
+        else
+          flatMap
+            (row =>
+              if omHasKey row.demId inputs.diStdlibOwned then
+                [(row.demId, row.demDecls)]
+              else
+                [])
+            rows,
       eaTarget = TargetInputs {
         tiSchemes = pubSchemes ownPub ++ preludeSchemes,
         tiEntryDecls = entryModuleDecls modsD,

@@ -3804,6 +3804,10 @@ isAliasPath : UsePath -> Bool
 isAliasPath (UseAlias _ _) = True
 isAliasPath _ = False
 
+isWildPath : UsePath -> Bool
+isWildPath (UseWild _) = True
+isWildPath _ = False
+
 ctorDeclsBoundBy : OrdMap (List Decl) ->
   OrdMap ModuleExports ->
   List UsePath ->
@@ -4377,8 +4381,8 @@ surfaceOfModule ps known mid
   | mid == "core" = Some ps.psCoreExports
   | otherwise = findExports mid known
 
--- An explicit import of a name the module declares (`frontend/name_scope.mdk`,
--- rung 3 against rung 2), at the import member.
+-- An explicit import of a name the module declares in the same namespace
+-- (`frontend/name_scope.mdk`, rung 3 against rung 2), at the import member.
 importOwnNameErrors : NameScope -> List ResError
 importOwnNameErrors scope =
   flatMap
@@ -4886,8 +4890,13 @@ resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 -- Stamps every surviving plain `EVar x` occurrence with the binder it names
 -- (`ERef x ref`): `Local` the BinderId of a lambda/function parameter, `let`,
 -- `where`, pattern, guard-bind or do-bind binder, `Global` the identity of one of
--- the module's own top-level value binders.  A name the walk does not hold
--- (imported, prelude, constructor, a hint) stays a plain `EVar`.
+-- the module's own top-level value binders; a name neither holds is answered by
+-- the module's scope (`stampDeclWith`'s `reference`: an imported, prelude,
+-- `$core.n`, qualified `A.n` or own-method name, and a constructor, is `Global` its
+-- declaration, the spelling unchanged).  An alias-qualified constructor reaches
+-- this walk already stamped by the alias strip (`unqualCtorOcc`).  A name no
+-- binder holds and the scope binds to none or to two declarations (a reported
+-- resolve error), and a hint stay a plain `EVar`.
 --
 -- Typecheck reads the top-level case as the integer id its `schemeObligationsRef`
 -- keys by (name, id): a `Global` occurrence takes the id `schemeDefIdsRef` holds for
@@ -4908,20 +4917,27 @@ resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 -- The scope: the module's top-level table, and the locals shadow-inserted over it.
 -- Keeping them apart keeps every local insert O(log locals) instead of
 -- O(log module size) allocation; a lookup tries the locals first, so a local still
--- hides a top-level name.
-data StampEnv = StampEnv (OrdMap NameRef) (OrdMap NameRef)
+-- hides a top-level name, and the module's scope answers last, as a function: a
+-- table per module would copy every import's surface.
+data StampEnv =
+  StampEnv (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
 
 stampLookup : String -> StampEnv -> Option NameRef
-stampLookup n (StampEnv top locals) = match omLookup n locals
+-- `orElse` is strict in its second argument, so the `top` and scope probes would run on
+-- every `EVar` even when a local answers it; the scope probe walks the whole ladder.
+-- lint-disable-next-line rule-orelse-staircase
+stampLookup n (StampEnv reference top locals) = match omLookup n locals
   Some r => Some r
-  None => omLookup n top
+  None => match omLookup n top
+    Some r => Some r
+    None => reference n
 
 -- shadow-insert every binder of [binders] as a `Local`.  Binders insert
 -- left-to-right so a later name in the same list wins a same-name collision.
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertBinders [] env = env
-insertBinders ((n, b) :: rest) (StampEnv top locals) =
-  insertBinders rest (StampEnv top (omInsert n (Local b) locals))
+insertBinders ((n, b) :: rest) (StampEnv reference top locals) =
+  insertBinders rest (StampEnv reference top (omInsert n (Local b) locals))
 
 insertPat : Pat -> StampEnv -> StampEnv
 insertPat p env = insertBinders (patBinders p) env
@@ -5152,9 +5168,12 @@ mintTop origin i (n :: rest) ids scope = match omLookup n scope
         (omInsert n (Global ident) scope)
     None => mintTop origin i rest ids scope
 
+-- Stamps one declaration: [reference] answers a spelling the module's scope binds
+-- (`ScopeAnswers.saReference` at the module's id), [top] the module's own top-level
+-- binders (`stampTopScope`).
 export
-stampDeclWith : OrdMap NameRef -> Decl -> Decl
-stampDeclWith top d = stampDecl (StampEnv top omEmpty) d
+stampDeclWith : (String -> Option NameRef) -> OrdMap NameRef -> Decl -> Decl
+stampDeclWith reference top d = stampDecl (StampEnv reference top omEmpty) d
 
 -- ── #1110: type-constructor ORIGIN acquisition ──────────────────────────────
 -- `ast.mdk`'s `TyCon.tyConOrigin` (the A-1 carrier, PR #1211) says WHERE a
@@ -5252,13 +5271,14 @@ stampDeclWith top d = stampDecl (StampEnv top omEmpty) d
 --   *build the layers as ONE list, LOWEST precedence first, and fold it with
 --    `omFromPairs`, which inserts left to right so a LATER entry wins.*
 --
---     builtins < prelude < imports/re-exports < this module's own declarations
+--     builtins < prelude < wildcard imports and installed labels
+--              < named imports < this module's own declarations
 --
--- `tyOriginScope` (the consumer-side scope) spells all four layers;
+-- `tyOriginScope` (the consumer-side scope) spells all five layers;
 -- `typeOriginExports` (the producer-side export list) spells the last two — it
 -- emits a LIST rather than a map, but its consumers fold it with the same
 -- last-wins `omFromPairs` (`keepTypeOrigins`) or splice it in order into
--- `tyOriginScope`'s imports layer (`UseWild`), so the same convention decides it.
+-- `tyOriginScope`'s wildcard layer (`UseWild`), so the same convention decides it.
 --
 -- ⚠️ Until #1245 the two disagreed: `tyOriginScope` nested its `omFromPairs`
 -- calls OUTERMOST-first (own written first in the source but inserted last, so
@@ -5284,6 +5304,10 @@ stampDeclWith top d = stampDecl (StampEnv top omEmpty) d
 --     against a top-level one.  Resolve's use-time ambiguity machinery
 --     (`ambiguousBinding`) only ever fires on ≥2 IMPORTED spellings for this reason:
 --     a local declaration is not a participant in the ambiguity, it settles it.
+--   * an import that names a type, interface or label beats a wildcard import
+--     and a label an import installs without naming it, the rung rule of the
+--     module's scope (`frontend/name_scope.mdk`), so the two cannot answer a
+--     head differently.
 --   * imports beat the prelude, because the prelude is implicit and an explicit
 --     `import m.{Result}` is a deliberate statement about which `Result` is meant.
 --   * the prelude beats builtins only vacuously (they are disjoint today); the
@@ -5311,16 +5335,27 @@ tyOriginScope coreTypes known mid prog =
   -- a single line and hides the very thing this function's comment argues about.
   let builtinLayer = builtinTyOrigins ++ builtinEffOrigins
   let preludeLayer = map importedTyOrigin coreTypes
-  let importLayer =
-    map importedTyOrigin (flatMap (importedTypeOrigins known) (usePathsOf prog))
+  let paths = usePathsOf prog
+  let wildPaths = filterList isWildPath paths
+  let namedPaths = filterList (p => not (isWildPath p)) paths
+  -- Every label any import installs, and every head a wildcard binds, under
+  -- the heads and labels an import names: the scope's rung rule (name_scope's
+  -- `importRung`, `labelRung`).
+  let wildLayer =
+    map importedTyOrigin (flatMap (importedTypeOrigins known) wildPaths)
+      ++ map importedTyOrigin (flatMap (importedEffectOrigins known) paths)
+  let namedLayer =
+    map importedTyOrigin (flatMap (importedTypeOrigins known) namedPaths)
       ++ map
         importedTyOrigin
-        (flatMap (importedEffectOrigins known) (usePathsOf prog))
+        (flatMap (reexportedEffectOrigins known) namedPaths)
   let ownLayer =
     map (ownTyOrigin mid) (dataRecordNames prog)
       ++ map (ownIfaceOrigin mid) (interfaceNamesOf prog)
       ++ map (ownEffOrigin mid) (effectNames prog)
-  omFromPairs (builtinLayer ++ preludeLayer ++ importLayer ++ ownLayer) omEmpty
+  omFromPairs
+    (builtinLayer ++ preludeLayer ++ wildLayer ++ namedLayer ++ ownLayer)
+    omEmpty
 
 -- The language's own labels have one program-global identity, like its
 -- builtin type heads.
@@ -5627,8 +5662,16 @@ bindOneOrigin definers key local = match omLookup key definers
 -- annotations inside bodies.
 export
 stampTyOrigins : OrdMap TyConOrigin -> List Decl -> List Decl
-stampTyOrigins scope decls =
-  map (stampDeclTyOrigins (moduleAliasNames decls) scope) decls
+stampTyOrigins = stampTyOriginsWith (_ => None)
+
+-- `stampTyOrigins` with [reference], the declaration the module's scope binds a
+-- spelling to, which an alias-qualified constructor the strip shortens keeps.
+stampTyOriginsWith : (String -> Option NameRef) ->
+  OrdMap TyConOrigin ->
+  List Decl ->
+  List Decl
+stampTyOriginsWith reference scope decls =
+  map (stampDeclTyOrigins (moduleAliasNames decls) scope reference) decls
 
 -- The module aliases `decls` declares (`import m as A` → `"A"`), which is what
 -- tells an alias-qualified type head (#2412) from an ordinary one.  Derived from
@@ -5655,11 +5698,16 @@ aliasOfUsePath _ = []
 -- `Ty`-position or interface-occurrence callback can reach.  It runs AFTER the
 -- stamping and not before — see its own comment — and it is the identity on a
 -- module that declares no `import … as`, which is almost all of them.
-stampDeclTyOrigins : List String -> OrdMap TyConOrigin -> Decl -> Decl
-stampDeclTyOrigins aliases scope d =
+stampDeclTyOrigins : List String ->
+  OrdMap TyConOrigin ->
+  (String -> Option NameRef) ->
+  Decl ->
+  Decl
+stampDeclTyOrigins aliases scope reference d =
   unqualAliasDecl
     aliases
     scope
+    reference
     (stampDeclKinds
       scope
       (mapOriginsInDecl
@@ -5813,25 +5861,48 @@ stampHeadWith t o = (TyCon { t | tyConOrigin = o }, True)
 -- failure mode `aliasStampHead` guards against on the type side, and the flat
 -- drivers get the same protection for free: `flatTyOriginScope` attributes no
 -- import, so its scope carries no alias row and nothing is stripped there.
-unqualAliasDecl : List String -> OrdMap TyConOrigin -> Decl -> Decl
-unqualAliasDecl [] _ d = d
-unqualAliasDecl aliases scope d = unqualDecl (aliasCtx aliases scope) d
+unqualAliasDecl : List String ->
+  OrdMap TyConOrigin ->
+  (String -> Option NameRef) ->
+  Decl ->
+  Decl
+unqualAliasDecl [] _ _ d = d
+unqualAliasDecl aliases scope reference d =
+  unqualDecl { aliasCtx aliases scope | acReference = reference } d
 
--- The aliases this module declares plus the scope that says what each aliased
--- module exports — threaded as one value so the walk below carries one parameter
--- instead of two.
+-- The aliases this module declares, the scope that says what each aliased
+-- module exports and the declaration the module's scope binds a spelling to,
+-- threaded as one value so the walk below carries one parameter instead of three.
+-- A context with no reference answers none.
 data AliasCtx = AliasCtx {
   acAliases : List String,
   acScope : OrdMap TyConOrigin,
+  acReference : String -> Option NameRef,
 }
 
 aliasCtx : List String -> OrdMap TyConOrigin -> AliasCtx
-aliasCtx aliases scope = AliasCtx { acAliases = aliases, acScope = scope }
+aliasCtx aliases scope = AliasCtx {
+  acAliases = aliases,
+  acScope = scope,
+  acReference = _ => None,
+}
 
 -- A constructor-only position: `EVar`/`PCon`.  A qualified VALUE (`A.f`) has a
 -- lowercase base and is in no `ctor:` row, so it passes through untouched.
 unqualCtor : AliasCtx -> String -> String
 unqualCtor ctx n = unqualIfExported ctx n (omHasKey (ctorKey n) ctx.acScope)
+
+-- A constructor occurrence the strip shortens, `A.C` to `C`, is stamped with the
+-- declaration the scope binds the WRITTEN spelling to: the shortened spelling is
+-- bound by no import of the alias alone, and may name another declaration.
+unqualCtorOcc : AliasCtx -> String -> Expr
+unqualCtorOcc ctx n =
+  let base = unqualCtor ctx n
+  if base == n then
+    EVar n
+  else match ctx.acReference n
+    Some r => ERef base r
+    None => EVar base
 
 -- A record/map/set head names a TYPE **or one of its CONSTRUCTORS** — the same
 -- two sets `recPatHead` and `recCreateHead` consult, and for the same reason.
@@ -5931,7 +6002,7 @@ unqualExpr _ (EMethodAt name ev) = EMethodAt name ev
 unqualExpr _ (EDictAt name r) = EDictAt name r
 unqualExpr ctx (EVarAt n a) = EVarAt (unqualCtor ctx n) a
 unqualExpr ctx (ERef n r) = ERef (unqualCtor ctx n) r
-unqualExpr ctx (EVar n) = EVar (unqualCtor ctx n)
+unqualExpr ctx (EVar n) = unqualCtorOcc ctx n
 unqualExpr ctx (EApp f x) = EApp (unqualExpr ctx f) (unqualExpr ctx x)
 unqualExpr ctx (ELam pats body) =
   ELam (map (unqualPat ctx) pats) (unqualExpr ctx body)
@@ -6429,16 +6500,17 @@ interfaceNamesOf (_ :: rest) = interfaceNamesOf rest
 -- `ModuleExports`.  Returns the stamped prelude and the stamped modules.
 export
 stampGraphTyOrigins : List SiblingPair ->
+  (String -> String -> Option NameRef) ->
   List Decl ->
   List (String, List Decl) ->
   (List Decl, List (String, List Decl))
-stampGraphTyOrigins sibling coreDecls modules =
+stampGraphTyOrigins sibling reference coreDecls modules =
   stageBump "typecheck.drive"
   let coreTypes =
     map (typeDeclaredIn "core") (dataRecordNames coreDecls)
       ++ map (ifaceDeclaredIn "core") (interfaceNamesOf coreDecls)
       ++ map (effectDeclaredIn "core") (effectNames coreDecls)
-  let coreS = stampOneModule coreTypes omEmpty "core" coreDecls
+  let coreS = stampOneModule coreTypes omEmpty "core" (_ => None) coreDecls
   -- A test sibling's occurrences are stamped against its subject's full view
   -- (`importerSubject`); every module's exports for the modules after it are
   -- its exported view.
@@ -6450,7 +6522,7 @@ stampGraphTyOrigins sibling coreDecls modules =
         None => known
         Some (subject, sprog) =>
           omInsert subject (originsUnder FullView known subject sprog) known
-      (mid, stampOneModule coreTypes seen mid prog)
+      (mid, stampOneModule coreTypes seen mid (reference mid) prog)
         :: go (omInsert mid (typeOriginExports known mid prog) known) rest
   (coreS, go omEmpty modules)
 
@@ -6463,10 +6535,12 @@ stampGraphTyOrigins sibling coreDecls modules =
 stampOneModule : List (String, String) ->
   OrdMap (List (String, String)) ->
   String ->
+  (String -> Option NameRef) ->
   List Decl ->
   List Decl
-stampOneModule coreTypes known mid prog =
-  stampTyOrigins
+stampOneModule coreTypes known mid reference prog =
+  stampTyOriginsWith
+    reference
     (tyOriginScope coreTypes known mid prog)
     (stampDeclOrigins mid prog)
 

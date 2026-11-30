@@ -68,19 +68,17 @@ runLinkVerdict : RunEngine ->
 runLinkVerdict EvalEngine _ _ = Err "the eval engine links no package"
 runLinkVerdict VmEngine root loaded = vmLinkVerdict root loaded
 
--- What the VM is told of a drive that served the stdlib: the load's desugared
--- prelude [core] and [modules], and [fullDrive], a full drive of the same
+-- What the VM is told of a drive that served the stdlib: the drive's stamped
+-- stdlib declarations [modules], and [fullDrive], a full drive of the same
 -- program (`ServedStdlib`); None for a drive that checked every module.
 export
 servedFor : RunDrive ->
-  List Decl ->
   List (String, List Decl) ->
   (Unit -> <IO> Result String RunProgram) ->
   Option ServedStdlib
-servedFor CheckAll _ _ _ = None
-servedFor ServeStdlib core modules fullDrive = Some ServedStdlib {
-  loadCore = core,
-  loadModules = modules,
+servedFor CheckAll _ _ = None
+servedFor ServeStdlib modules fullDrive = Some ServedStdlib {
+  stampedModules = modules,
   fullDrive = fullDrive,
 }
 

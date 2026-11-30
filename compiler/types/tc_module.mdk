@@ -20,7 +20,13 @@ import types.tc_mark.{
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.resolved_check.{
-  RefFault, clauseRefFaults, localRefFaults, refFaultLoc, refFaultMessage
+  RefFault,
+  clauseGlobalFaults,
+  clauseRefFaults,
+  localGlobalFaults,
+  localRefFaults,
+  refFaultLoc,
+  refFaultMessage,
 }
 import frontend.ast.{
   BinderId(..), ConPayload(..), NameRef(..), Decl(..), Expr(..), FunClause(..),
@@ -622,14 +628,18 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- handlers consult them during inference).  See `seedBuiltinClasses`.
   seedBuiltinClasses gctx mid prog
   -- The module is stamped once, here, before it is marked: every surviving
-  -- `EVar` that names a local binder or one of the module's own top-level values
-  -- becomes `ERef`, and the one stamped tree is marked, inferred and returned.  The
+  -- `EVar` that names a local binder, one of the module's own top-level values or
+  -- a declaration its scope binds (`msReference`) becomes `ERef`, and the one
+  -- stamped tree is marked, inferred and returned.  The
   -- mark pass reads an `ERef n _` as it reads `EVar n`.  `schemeDefIdsRef` feeds
   -- registerSchemeObligations the top-level members' ids.
   let stampRes =
     let (top, ids) = stampTopScope mid prog
+    let reference = match gctx.markSetsRef.value
+      Some ms => ms.msReference mid
+      None => _ => None
     beginModuleMarking mctx mid prog top moduleSeed
-    (map (stampDeclWith top) prog, ids)
+    (map (stampDeclWith reference top) prog, ids)
   let progS = fst stampRes
   -- #907: index name→id as an OrdMap (was a List scanned linearly per rendered
   -- scheme in ownContext / per SCC member in registerSchemeObligations → O(decls²)).
@@ -1022,7 +1032,9 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let progOut = match mctx.mcCells.markingRef.value
     Some mm => finishModuleMarking mm tailEnv groupedOut progS
     None => progS
-  reportRefFaults mctx (tailRefFaults mctx.mcCells.markingRef.value progOut)
+  reportRefFaults
+    mctx
+    (tailRefFaults (declaredAt mctx) mctx.mcCells.markingRef.value progOut)
   -- The module path runs a single inference pass; core is checked as its own
   -- invocation, which isolates the prelude's method bodies from a user binding
   -- that shadows an interface method (List Int vs Int).
@@ -1661,7 +1673,9 @@ processSCC outer sigs grouped0 members =
   let grouped = match marking
     Some mm => markGroupClauses mm env members grouped0
     None => grouped0
-  reportRefFaults env.teDyn.dcModule (groupRefFaults marking members grouped)
+  reportRefFaults
+    env.teDyn.dcModule
+    (groupRefFaults (declaredAt env.teDyn.dcModule) marking members grouped)
   enterLevel env.teDyn.dcModule ()
   beginEffectSummaryScope env.teDyn.dcModule ()
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
@@ -3302,28 +3316,43 @@ checkGraphFinish mctx =
 -- The scope invariants of the bodies stamping produced, reported as internal errors.
 -- A binding group's clauses and the tail declarations are checked; a `DFunDef` and a
 -- `DLetGroup` in the tail list are checked with their group, so the tail check skips them.
-groupRefFaults : Option ModuleMarking ->
+groupRefFaults : (Ident -> Bool) ->
+  Option ModuleMarking ->
   List String ->
   OrdMap (List (List Pat, Expr)) ->
   List RefFault
-groupRefFaults None _ _ = []
-groupRefFaults (Some _) members grouped =
-  flatMap (m => memberRefFaults (omLookup m grouped)) members
+groupRefFaults _ None _ _ = []
+groupRefFaults declared (Some _) members grouped =
+  flatMap (m => memberRefFaults declared (omLookup m grouped)) members
 
-memberRefFaults : Option (List (List Pat, Expr)) -> List RefFault
-memberRefFaults None = []
-memberRefFaults (Some clauses) =
-  flatMap ((ps, body) => clauseRefFaults ps body) clauses
+memberRefFaults : (Ident -> Bool) ->
+  Option (List (List Pat, Expr)) ->
+  List RefFault
+memberRefFaults _ None = []
+memberRefFaults declared (Some clauses) =
+  flatMap
+    ((ps, body) => clauseRefFaults ps body ++ clauseGlobalFaults declared body)
+    clauses
 
-tailRefFaults : Option ModuleMarking -> List Decl -> List RefFault
-tailRefFaults None _ = []
-tailRefFaults (Some _) decls = flatMap tailDeclFaults decls
+tailRefFaults : (Ident -> Bool) ->
+  Option ModuleMarking ->
+  List Decl ->
+  List RefFault
+tailRefFaults _ None _ = []
+tailRefFaults declared (Some _) decls = flatMap (tailDeclFaults declared) decls
 
-tailDeclFaults : Decl -> List RefFault
-tailDeclFaults (DFunDef _ _ _ _ _ _) = []
-tailDeclFaults (DLetGroup _ _) = []
-tailDeclFaults (DAttrib _ d) = tailDeclFaults d
-tailDeclFaults d = localRefFaults d
+tailDeclFaults : (Ident -> Bool) -> Decl -> List RefFault
+tailDeclFaults _ (DFunDef _ _ _ _ _ _) = []
+tailDeclFaults _ (DLetGroup _ _) = []
+tailDeclFaults declared (DAttrib _ d) = tailDeclFaults declared d
+tailDeclFaults declared d = localRefFaults d ++ localGlobalFaults declared d
+
+-- What the graph's declarations answer for [i]; a drive with no mark sets
+-- declares everything.
+declaredAt : ModuleCtx -> Ident -> Bool
+declaredAt mctx = match mctx.mcGraph.markSetsRef.value
+  Some ms => ms.msDeclared
+  None => _ => True
 
 reportRefFaults : ModuleCtx -> List RefFault -> Unit
 reportRefFaults mctx faults =

@@ -2,7 +2,7 @@
    `test/shadow_fixtures`.
 
    One fixture per question the lexical ladder answers; every row's `label`
-   names the spec clause (L1-L10) that decides it.
+   names the spec clause (L1-L10, NS1-NS5) that decides it.
    The spec's clause L9 says `check`, `run` and `build` agree on every cell and
    that agreement is not evidence: a name that resolves to the wrong
    declaration resolves the same wrong way on all three paths. Every cell that
@@ -809,6 +809,86 @@ table = [
     "i104_importer_member_reexport_of_method_through_facade/main.mdk"
     "L3, L9: a facade that re-exports the method `size` and the type `Box` of an interface it never names; `import lib.reexp.{size}` binds the method, so `size 5` is the Int impl's 50 on every verb"
     "50\n",
+  accepts
+    "i105_importer_type_explicit_over_wildcard/main.mdk"
+    "NS2: `import a.{T(..)}` binds a's `T` over the wildcard's, so `f (TA 3)` is 3 on every verb"
+    "3\n",
+  accepts
+    "i105_importer_type_explicit_over_wildcard/swapped.mdk"
+    "NS2: import order never decides; with the wildcard written first a's `T` still answers, 3"
+    "3\n",
+  accepts
+    "i106_importer_iface_explicit_over_wildcard/main.mdk"
+    "NS2: `import a.{Sized, size}` binds a's interface over the wildcard's; constraint, impl head and method are a's, so 46 (b's `Int` impl would give 200)"
+    "46\n",
+  accepts
+    "i106_importer_iface_explicit_over_wildcard/swapped.mdk"
+    "NS2: import order never decides; with the wildcard written first a's interface still answers, 46"
+    "46\n",
+  accepts
+    "i107_importer_label_explicit_over_wildcard/main.mdk"
+    "NS2, NS4: `import a.{E, act}` names a's label over the one the wildcard installs, so `<E>` admits a's `act`: 7"
+    "7\n",
+  accepts
+    "i107_importer_label_explicit_over_wildcard/swapped.mdk"
+    "NS2: import order never decides; with the wildcard written first `<E>` is still a's, 7"
+    "7\n",
+  accepts
+    "i107_importer_label_explicit_over_wildcard/installed.mdk"
+    "NS4: a member list that does not name b's label installs it at the wildcard rung, so the label `import a.{E, act}` names answers: 7"
+    "7\n",
+  rejects
+    "i108_importer_ctor_explicit_beside_wildcard_rejected/main.mdk"
+    "NS3: an explicit `A(..)` and a wildcard bring two constructors `Node` at one rung, a located ambiguity at the occurrence on every verb"
+    "ambiguous constructor",
+  rejects
+    "i108_importer_ctor_explicit_beside_wildcard_rejected/swapped.mdk"
+    "NS3: import order never decides; with the wildcard written first `Node` is still ambiguous"
+    "ambiguous constructor",
+  rejects
+    "i109_importer_ctor_import_of_own_rejected/main.mdk"
+    "NS1: a `T(..)` member brings a constructor `Node` the module also declares, an error at the member on every verb"
+    "is imported here and also declared",
+  rejects
+    "i110_importer_type_import_of_own_rejected/main.mdk"
+    "NS1: `import a.{T}` beside an own type `T` is an error at the member on every verb"
+    "is imported here and also declared",
+  rejects
+    "i110_importer_type_import_of_own_rejected/reexport.mdk"
+    "NS1: `export import a.{T}` beside an own `T` is the same error, in the re-exporting module"
+    "is imported here and also declared",
+  rejects
+    "i111_importer_iface_import_of_own_rejected/main.mdk"
+    "NS1: `import a.{I}` beside an own interface `I` is an error at the member on every verb"
+    "is imported here and also declared",
+  rejects
+    "i112_importer_label_import_of_own_rejected/main.mdk"
+    "NS1: `import a.{E}` beside an own label `E` is an error at the member on every verb"
+    "is imported here and also declared",
+  accepts
+    "i112_importer_label_import_of_own_rejected/wildcard.mdk"
+    "NS1: the wildcard twin is silent; the own label answers, so the own `<E>` function's 5"
+    "5\n",
+  rejects
+    "i113_importer_label_bare_imports_ambiguous/main.mdk"
+    "NS4: two bare imports install two labels `E` at the wildcard rung, a located ambiguity at `<E>` on every verb"
+    "ambiguous effect label",
+  accepts
+    "i114_importer_newtype_name_binds_no_ctor/main.mdk"
+    "MedakaLang/medaka#5443: `import a.*` binds a newtype's type `N` but not its constructor, so `N` is b's: N \"b\""
+    "N \"b\"\n",
+  accepts
+    "i114_importer_newtype_name_binds_no_ctor/explicit.mdk"
+    "MedakaLang/medaka#5443: `import a.{N}` binds the type alone, so `N` is b's: N \"b\""
+    "N \"b\"\n",
+  accepts
+    "i115_importer_type_import_beside_own_ctor/main.mdk"
+    "NS1: `import a.{T}` names a's type and binds no constructor, so an own constructor `T` is no collision and answers: x"
+    "x\n",
+  accepts
+    "i115_importer_type_import_beside_own_ctor/dotted.mdk"
+    "NS1: the dotted `import a.T` names a's type and binds no constructor, so an own constructor `T` is no collision and answers: x"
+    "x\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

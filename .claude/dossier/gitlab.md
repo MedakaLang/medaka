@@ -101,6 +101,6 @@ timings into `test/gate_cost_baseline.json`. In full runs the GitLab shards took
   plain API merge gets a 405 unless it passes `auto_merge=true`.
 - **A new branch's first pipeline counts every file as changed.** The image rule compares the Dockerfile to
   `main` for that reason.
-- **`inlang-shard` 2/3 flaked once in about eight runs** (`process_async_test`, a wall-clock deadline).
+- **`inlang-shard` 2/3 flaked on `process_async_test` (a wall-clock deadline).** It reddened six MR pipelines across the names sprints; MR !72 fixed it. MedakaLang/medaka#5425 stays open until five MRs in a row have landed clean.
 - **The PR-poll hook false-positives on a commit message that mentions merge requests or trains**, and on
   some heredocs. Write the message to a file and use `git commit -F`.
