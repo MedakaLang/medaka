@@ -158,6 +158,15 @@ test "drop counts codepoints across multibyte text" =
 
 test "drop of an empty string is empty" = expectEqual "" (drop 3 "")
 
+test "split starts at the first matching codepoint and resumes after the whole separator" = expectAll
+  [
+    expectEqual ["前🐟", "尾", ""] (split "βα" "前🐟βα尾βα"),
+    expectEqual ["", "", "a"] (split "aa" "aaaaa"),
+    expectEqual ["前", "後"] (split "\0" "前\0後"),
+    expectEqual ["前🐟"] (split "" "前🐟"),
+    expectEqual ["前🐟"] (split "β" "前🐟"),
+  ]
+
 test "splitAt 0 gives an empty head" = expectEqual ("", "日本") (splitAt 0 "日本")
 
 test "splitAt a negative count gives an empty head" =

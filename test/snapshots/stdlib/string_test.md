@@ -1,5 +1,5 @@
 # META
-source_lines=1392
+source_lines=1401
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -161,6 +161,15 @@ test "drop counts codepoints across multibyte text" =
   expectEqual "日" (drop 1 "é日")
 
 test "drop of an empty string is empty" = expectEqual "" (drop 3 "")
+
+test "split starts at the first matching codepoint and resumes after the whole separator" = expectAll
+  [
+    expectEqual ["前🐟", "尾", ""] (split "βα" "前🐟βα尾βα"),
+    expectEqual ["", "", "a"] (split "aa" "aaaaa"),
+    expectEqual ["前", "後"] (split "\0" "前\0後"),
+    expectEqual ["前🐟"] (split "" "前🐟"),
+    expectEqual ["前🐟"] (split "β" "前🐟"),
+  ]
 
 test "splitAt 0 gives an empty head" = expectEqual ("", "日本") (splitAt 0 "日本")
 
@@ -1435,6 +1444,7 @@ prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : Stri
 (DTest false "drop past the end is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "drop") (ELit (LInt 99))) (ELit (LString "abc")))))
 (DTest false "drop counts codepoints across multibyte text" (EApp (EApp (EVar "expectEqual") (ELit (LString "日"))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (ELit (LString "é日")))))
 (DTest false "drop of an empty string is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "drop") (ELit (LInt 3))) (ELit (LString "")))))
+(DTest false "split starts at the first matching codepoint and resumes after the whole separator" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")) (ELit (LString "尾")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "βα"))) (ELit (LString "前🐟βα尾βα")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "")) (ELit (LString "")) (ELit (LString "a")))) (EApp (EApp (EVar "split") (ELit (LString "aa"))) (ELit (LString "aaaaa")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前")) (ELit (LString "後")))) (EApp (EApp (EVar "split") (ELit (LString "\0"))) (ELit (LString "前\0後")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")))) (EApp (EApp (EVar "split") (ELit (LString ""))) (ELit (LString "前🐟")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")))) (EApp (EApp (EVar "split") (ELit (LString "β"))) (ELit (LString "前🐟")))))))
 (DTest false "splitAt 0 gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "日本")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 0))) (ELit (LString "日本")))))
 (DTest false "splitAt a negative count gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "ab")))) (EApp (EApp (EVar "splitAt") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (ELit (LString "ab")))))
 (DTest false "splitAt past the end gives an empty tail" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é日")) (ELit (LString "")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 9))) (ELit (LString "é日")))))
@@ -1771,6 +1781,7 @@ prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : Stri
 (DTest false "drop past the end is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "drop") (ELit (LInt 99))) (ELit (LString "abc")))))
 (DTest false "drop counts codepoints across multibyte text" (EApp (EApp (EVar "expectEqual") (ELit (LString "日"))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (ELit (LString "é日")))))
 (DTest false "drop of an empty string is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "drop") (ELit (LInt 3))) (ELit (LString "")))))
+(DTest false "split starts at the first matching codepoint and resumes after the whole separator" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")) (ELit (LString "尾")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "βα"))) (ELit (LString "前🐟βα尾βα")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "")) (ELit (LString "")) (ELit (LString "a")))) (EApp (EApp (EVar "split") (ELit (LString "aa"))) (ELit (LString "aaaaa")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前")) (ELit (LString "後")))) (EApp (EApp (EVar "split") (ELit (LString "\0"))) (ELit (LString "前\0後")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")))) (EApp (EApp (EVar "split") (ELit (LString ""))) (ELit (LString "前🐟")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")))) (EApp (EApp (EVar "split") (ELit (LString "β"))) (ELit (LString "前🐟")))))))
 (DTest false "splitAt 0 gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "日本")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 0))) (ELit (LString "日本")))))
 (DTest false "splitAt a negative count gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "ab")))) (EApp (EApp (EVar "splitAt") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (ELit (LString "ab")))))
 (DTest false "splitAt past the end gives an empty tail" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é日")) (ELit (LString "")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 9))) (ELit (LString "é日")))))
