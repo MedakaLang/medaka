@@ -2245,6 +2245,9 @@ static void mdk_sha256_block(uint32_t h[8], const unsigned char *p) {
   for (int i = 0; i < 16; i++)
     w[i] = ((uint32_t)p[4 * i] << 24) | ((uint32_t)p[4 * i + 1] << 16) |
            ((uint32_t)p[4 * i + 2] << 8) | (uint32_t)p[4 * i + 3];
+#ifdef __clang__
+#pragma clang loop unroll_count(4)
+#endif
   for (int i = 16; i < 64; i++) {
     uint32_t s0 = MDK_ROTR32(w[i - 15], 7) ^ MDK_ROTR32(w[i - 15], 18) ^
                   (w[i - 15] >> 3);
@@ -2254,6 +2257,9 @@ static void mdk_sha256_block(uint32_t h[8], const unsigned char *p) {
   }
   uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
   uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+#ifdef __clang__
+#pragma clang loop unroll_count(8)
+#endif
   for (int i = 0; i < 64; i++) {
     uint32_t t1 = hh +
                   (MDK_ROTR32(e, 6) ^ MDK_ROTR32(e, 11) ^ MDK_ROTR32(e, 25)) +

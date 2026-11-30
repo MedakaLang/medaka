@@ -1,0 +1,13 @@
+arm	fixture	result	steps	peak_frames	peak_words	instructions	instructions_per_step
+operand stack	fib	75025	3034812	26	79	274237069	90.36
+operand stack	tail	8000	120015	2	9	10064795	83.86
+operand stack	depth	8000	104012	8002	32006	10501030	100.96
+operand stack	list	8000	440037	2	17	36599731	83.17
+local cursor	fib	75025	3034812	26	79	270959526	89.28
+local cursor	tail	8000	120015	2	9	9960789	83.0
+local cursor	depth	8000	104012	8002	32006	10397021	99.96
+local cursor	list	8000	440037	2	17	36495717	82.94
+cursor and layout	fib	75025	3034812	26	79	259063058	85.36
+cursor and layout	tail	8000	120015	2	9	9536727	79.46
+cursor and layout	depth	8000	104012	8002	32006	9996969	96.11
+cursor and layout	list	8000	440037	2	17	34975574	79.48

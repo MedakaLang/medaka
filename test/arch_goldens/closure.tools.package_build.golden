@@ -81,6 +81,7 @@ ir.extern_types
 ir.extern_uses
 ir.sexp
 support.char
+support.content_digest
 support.diag_codes
 support.graph
 support.manifest
