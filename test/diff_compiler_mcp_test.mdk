@@ -1453,3 +1453,58 @@ targetFaultRun dir =
 
 test "mcp check and test report an unknown [target] profile as the manifest's located fault" =
   withScratchDir targetFaultRun
+
+-- The server runs in a project with `MEDAKA_ROOT` unset, as an editor starts
+-- it. Positional args: $1 the project, $2 the binary, $3 the request stream.
+projectScript : String
+projectScript =
+  "cd \"$1\" || exit 1; exec env -u MEDAKA_ROOT \"$2\" mcp < \"$3\""
+
+sortByMain : String
+sortByMain =
+  """import list.{sortBy}
+
+main : <IO> Unit
+main = println (debug (sortBy (a b => compare a b) [3, 1, 2]))
+"""
+
+-- `medaka_type_at` names the stdlib's `sortBy` for a server whose cwd is a
+-- project, with no `MEDAKA_ROOT`: the stdlib is the one beside the binary.
+stdlibTypeAtRun : String -> <Exec, IO, FileRead> Expectation
+stdlibTypeAtRun dir =
+  let request = "\{dir}/type_at.jsonl"
+  let main = "\{dir}/app/main.mdk"
+  let call =
+    coordinateCall
+      1
+      "medaka_type_at"
+      (jObject [
+        ("file", JString main),
+        ("line", JInt 3),
+        ("symbol", JString "sortBy"),
+      ])
+  match (
+    mkdirAll "\{dir}/app",
+    writeOk "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n",
+    writeOk main sortByMain,
+    writeOk request (stringConcat [call, "\n"]),
+  )
+    (Ok _, Ok _, Ok _, Ok _) => stdlibTypeAtReply dir request
+    _ => fail "could not stage the project"
+
+-- The reply of one server started in [dir]/app over the request file [request].
+stdlibTypeAtReply : String -> String -> <Exec, IO, FileRead> Expectation
+stdlibTypeAtReply dir request =
+  let args = ["-c", projectScript, "sh", "\{dir}/app", medakaBin (), request]
+  match boundedVerbSeconds 60 "sh" args
+    Err e => fail e
+    Ok (code, out, _) =>
+      if code /= 0 then
+        fail "medaka mcp exited \{intToString code}"
+      else
+        expectTextContainsAll
+          ["sortBy : (a -> a -> <b> Ordering) -> List a -> <b> List a"]
+          (join "\n" (filterMap coordinateResponse (split "\n" out)))
+
+test "mcp medaka_type_at names a stdlib function for a server started in a project" =
+  withScratchDir stdlibTypeAtRun
