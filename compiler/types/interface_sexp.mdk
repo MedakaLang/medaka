@@ -100,7 +100,7 @@
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
-import list.{mapAccumL, sortOn}
+import list.{mapAccumL, reverse, sortOn}
 import string as S
 import map as IdMap
 import map.{Map}
@@ -593,7 +593,13 @@ decList : (String -> SExp -> Result SexpError a) ->
   String ->
   SExp ->
   Result SexpError (List a)
-decList f path node = map snd (decEach (stateless f) emptyZonk path node)
+decList f path (SList items) = go 0 [] items
+  where
+    go _ found [] = Ok (reverse found)
+    go i found (x :: rest) = match f "\{path}/\{i}" x
+      Err e => Err e
+      Ok value => go (i + 1) (value :: found) rest
+decList _ path node = refuse path node "expected a list"
 
 -- A two-element list holding a name and a value; [what] is the refusal's text
 -- for any other shape.
