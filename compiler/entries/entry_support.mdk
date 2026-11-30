@@ -1,4 +1,5 @@
 import frontend.source_sites as SourceSites
+import support.ordmap.{omKeys}
 import types.program_facts.{withSymbolOrigins}
 import driver.main_autoprint.{executedMainInputs, mainEntryKey}
 import types.capability_manifest.{
@@ -88,6 +89,7 @@ import types.typecheck.{
 import support.path.{baseOf, dirOf, joinPath, canonicalOrSelf}
 import list.{last}
 import support.stage_count.{stageExit}
+export import support.stage_count.{failWith}
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
   CheckJson,
@@ -136,38 +138,6 @@ import driver.main_autoprint.{
   factsForExecutedTrees,
   asyncMainShapeError,
 }
-
--- ── failure ──────────────────────────────────────────────────────────────────
-
--- EVERY error path in these probe drivers must exit NON-ZERO (issue #440).
---
--- These probes' output contract is "the artifact on STDOUT" (IR, an S-expr dump,
--- a decl listing).  So an error path that prints to stderr and falls through to a
--- 0 exit hands a redirecting harness `> out.ll` an EMPTY FILE plus SUCCESS —
--- indistinguishable from a real emit, and invisible to the near-universal
--- `2>/dev/null` idiom that hides the only evidence.  `cmd > out.ll || die` never
--- fires.  That is this repo's #1 documented failure class: a step that can
--- silently no-op will, and "green" is not "ran" (empty-vs-empty diffs "identical").
---
--- #440 was filed against ONE path (driveModules' usage/arity error, the one an
--- agent tripped over).  It was under-scoped: this module had ZERO `exit` calls
--- against 21 error paths, and is imported by 22 entry probes — so the bug was
--- every error path in every probe, including a nonexistent input file and a real
--- typecheck diagnostic, which are far likelier in a harness than a wrong arity.
---
--- Route every such path through `failWith` rather than a bare `ePutStrLn`.
---
--- Structurally identical to `driver/medaka_cli.dieMsg`, and deliberately not
--- consolidated with it: this module is `medaka run`-only harness scaffolding
--- and is free to import the whole compiler, while medaka_cli.mdk is compiled
--- into the shipped binary and sits in the emitter seed graph, so the
--- dependency can only ever point one way — and not this way.
-export
-failWith : String -> <IO> Unit
--- lint-disable-next-line rule-duplicate-body
-failWith msg =
-  ePutStrLn msg
-  stageExit 1
 
 -- ── file readers ───────────────────────────────────────────────────────────────
 
@@ -649,7 +619,7 @@ emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
         owned
         d.fdMods
         (resolvedModules d.fdResolved)
-    servingTreeKeys seeded d
+    servingTreeKeys (omKeys seeded) d
   _ => None
 
 refuseBuild : String -> <IO> Unit
