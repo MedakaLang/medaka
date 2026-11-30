@@ -16,7 +16,9 @@ typedef struct {
   uint32_t captures;
   const unsigned char *code;
   uint32_t code_size;
-  unsigned char *starts;
+  /* Zero inside an instruction. At its start, subtract one to get the
+     operand count in the low two bits and the stack inputs above them. */
+  unsigned char *layout;
 } mdk_vm_function;
 
 /* One file of the site table an object carries: the id a native trap's packed
@@ -129,6 +131,15 @@ struct mdk_vm_program {
 static inline uint32_t mdk_vm_u32(const unsigned char *p) {
   return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
          (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* Larger variable-arity instructions get their full count from the bytecode. */
+#define MDK_VM_WIDE_POPS 62u
+
+static inline uint64_t mdk_vm_stack_inputs(const struct mdk_bc_shape *shape,
+                                            const uint32_t args[3]) {
+  uint64_t pops = (unsigned)shape->pops;
+  return shape->count_operand < 0 ? pops : pops + args[shape->count_operand];
 }
 
 static inline int mdk_vm_error(mdk_vm_fault *fault, uint32_t function,

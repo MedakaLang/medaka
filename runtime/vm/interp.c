@@ -128,7 +128,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_CELL_GET] = &&get_cell,
     [MDK_BC_CELL_SET] = &&set_cell, [MDK_BC_SET_REF] = &&set_cell,
     [MDK_BC_CLOSURE] = &&make_closure, [MDK_BC_LOAD_CAPTURE] = &&load_capture,
-    [MDK_BC_CALL_DYNAMIC] = &&dynamic_call, [MDK_BC_TAIL_DYNAMIC] = &&dynamic_call,
+    [MDK_BC_CALL_DYNAMIC] = &&bytecode_dynamic_call, [MDK_BC_TAIL_DYNAMIC] = &&bytecode_dynamic_call,
     [MDK_BC_CALL_PARTIAL] = &&apply_known, [MDK_BC_CALL_OVER] = &&apply_known,
     [MDK_BC_U8_TRUNCATE] = &&integer,
     [MDK_BC_U8_TO_INT] = &&integer,
@@ -183,7 +183,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_INT_MIN] = &&int_bound, [MDK_BC_INT_MAX] = &&int_bound,
   };
   const char *reason = "VM stack limit or allocation failure";
-  uint32_t owner = entry, at = 0, args[3] = {0, 0, 0};
+  uint32_t owner = entry, at = 0, pc, args[3] = {0, 0, 0};
   unsigned opcode = 0;
   mdk_vm_word value = 1;
   mdk_vm_word *result_root = NULL;
@@ -199,7 +199,9 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   stack.words[entry_words - 1] = closure;
 
   /* A call or continuation can replace the frame or grow the frame array.
-     Ordinary bytecode keeps the same frame and function until it transfers. */
+     Ordinary instructions keep their cursor locally. A caller saves its next
+     byte offset before it installs a callee or continuation. Synthetic frames
+     use their pc as continuation state and enter dynamic_call directly. */
 next_frame:
   frame = stack.frames + stack.frame_count - 1;
   owner = frame->function;
@@ -289,22 +291,24 @@ next_frame:
     goto dynamic_call;
   }
   function = program->functions + owner;
+  pc = at;
   goto decode;
 
 next_instruction:
-  at = (uint32_t)frame->pc;
+  at = pc;
   if (!mdk_vm_budget_tick(&budget)) goto exhausted;
 decode:
-  opcode = function->code[frame->pc++];
-  const struct mdk_bc_shape *shape = mdk_bc_shape_at(opcode);
-  if (!shape || !dispatch[opcode]) { reason = "unsupported opcode"; goto failed; }
-  const unsigned char *operands = function->code + frame->pc;
-  if (shape->operands > 0) args[0] = mdk_vm_u32(operands);
-  if (shape->operands > 1) args[1] = mdk_vm_u32(operands + 4);
-  if (shape->operands > 2) args[2] = mdk_vm_u32(operands + 8);
-  frame->pc += (size_t)shape->operands * 4;
-  uint64_t pops = (unsigned)shape->pops;
-  if (shape->count_operand >= 0) pops += args[shape->count_operand];
+  opcode = function->code[pc++];
+  unsigned layout = function->layout[at] - 1u;
+  unsigned count_operands = layout & 3u;
+  if (opcode >= MDK_BC_OPCODE_COUNT || !dispatch[opcode]) { reason = "unsupported opcode"; goto failed; }
+  const unsigned char *operands = function->code + pc;
+  if (count_operands > 0) args[0] = mdk_vm_u32(operands);
+  if (count_operands > 1) args[1] = mdk_vm_u32(operands + 4);
+  if (count_operands > 2) args[2] = mdk_vm_u32(operands + 8);
+  pc += count_operands * 4;
+  uint64_t pops = layout >> 2;
+  if (pops == MDK_VM_WIDE_POPS) pops = mdk_vm_stack_inputs(mdk_bc_shape_at(opcode), args);
   if (stack.word_count < frame->operands || pops > stack.word_count - frame->operands) {
     reason = "VM operand stack underflow"; goto failed;
   }
@@ -367,7 +371,7 @@ test_tag:
       program->references[program->constants[args[0]].reference].constructor) ? 3 : 1;
   goto replace_top;
 switch_header:
-  frame->pc = mdk_vm_switch_target(program->constants[args[0]].table, pop(&stack));
+  pc = mdk_vm_switch_target(program->constants[args[0]].table, pop(&stack));
   goto next_instruction;
 constant:
   value = program->constants[args[0]].value;
@@ -427,12 +431,12 @@ duplicate:
   value = stack.words[stack.word_count - 1];
   goto push;
 jump:
-  frame->pc = args[0];
+  pc = args[0];
   goto next_instruction;
 branch:
   value = pop(&stack);
   if (value != 1 && value != 3) { reason = "branch operand is not Bool"; goto failed; }
-  if (value == 1) frame->pc = args[0];
+  if (value == 1) pc = args[0];
   goto next_instruction;
 test_literal:
   value = stack.words[stack.word_count - 1];
@@ -466,7 +470,7 @@ negate:
   {
     long long a = (value - 1) / 2;
     if (a == INT_LOW) mdk_int_overflow_source(4, a, 0,
-      shape->operands == 2 ? &program->sites[args[1]] : NULL);
+      count_operands == 2 ? &program->sites[args[1]] : NULL);
     value = tag(-a);
   }
   goto replace_top;
@@ -474,7 +478,7 @@ binary:
   {
     mdk_vm_word right = stack.words[stack.word_count - 1];
     mdk_vm_word left = stack.words[stack.word_count - 2];
-    const struct mdk_source_location *source = shape->operands == 2 ? &program->sites[args[1]] : NULL;
+    const struct mdk_source_location *source = count_operands == 2 ? &program->sites[args[1]] : NULL;
     if (args[0] != MDK_BC_KIND_INT && args[0] <= MDK_BC_KIND_I64) {
       if (!mdk_vm_number_binary_source(opcode, args[0], left, right, &value, source)) {
         reason = "invalid numeric operands or allocation failure"; goto failed;
@@ -492,7 +496,7 @@ binary:
   goto replace_pair;
 integer:
   {
-    size_t base = stack.word_count - (size_t)shape->pops;
+    size_t base = stack.word_count - (size_t)pops;
     if (!mdk_vm_integer(opcode, stack.words + base, &value)) {
       reason = "invalid integer primitive operand or allocation failure"; goto failed;
     }
@@ -573,6 +577,7 @@ append:
   }
   goto replace_pair;
 file_bound:
+  frame->pc = pc;
   {
     size_t source = stack.word_count - 2;
     int tail = opcode == MDK_BC_TAIL_FILE_READ || opcode == MDK_BC_TAIL_FILE_WRITE;
@@ -601,6 +606,7 @@ file_bound:
     goto dynamic_call;
   }
 array_make_with:
+  frame->pc = pc;
   {
     size_t base = stack.word_count - 2;
     if (!(stack.words[base] & 1)) { reason = "array length is not Int"; goto failed; }
@@ -663,8 +669,8 @@ dictionary_slot:
   goto replace_top;
 number_conversion:
   {
-    size_t base = stack.word_count - (size_t)shape->pops;
-    if (!mdk_vm_number_conversion(opcode, shape->pops ? stack.words[base] : 1, &value)) {
+    size_t base = stack.word_count - (size_t)pops;
+    if (!mdk_vm_number_conversion(opcode, pops ? stack.words[base] : 1, &value)) {
       reason = "invalid numeric conversion operand or allocation failure"; goto failed;
     }
     if (!mdk_vm_stack_resize(&stack, base)) goto failed;
@@ -684,6 +690,7 @@ int_bound:
   value = tag(opcode == MDK_BC_INT_MIN ? INT_LOW : INT_HIGH);
   goto push;
 call:
+  frame->pc = pc;
   if (program->references[args[0]].kind == 1) goto apply_known;
   {
     uint32_t target = program->references[args[0]].function;
@@ -717,6 +724,7 @@ tail_call:
   }
   goto next_frame;
 apply_known:
+  frame->pc = pc;
   {
     uint32_t count = args[1];
     size_t source = stack.word_count - count;
@@ -730,6 +738,8 @@ apply_known:
     opcode = opcode == MDK_BC_TAIL_EXACT ? MDK_BC_TAIL_DYNAMIC : MDK_BC_CALL_DYNAMIC;
   }
   goto dynamic_call;
+bytecode_dynamic_call:
+  frame->pc = pc;
 dynamic_call:
   {
     size_t source = stack.word_count - args[0] - 1;
