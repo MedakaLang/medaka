@@ -1,5 +1,5 @@
 # META
-source_lines=713
+source_lines=706
 stages=DESUGAR,MARK
 # SOURCE
 -- The prelude's elaborated trees as a value, an on-disk file and a process
@@ -53,7 +53,7 @@ import support.sexp_value.{
   cursorOpen, renderSExp
 }
 import support.util.{splitOnChar}
-import types.evidence_coverage.{EvidenceFault(..), evidenceFaults}
+import types.evidence_coverage.{foldEvidenceSites}
 import types.interface_frame.{
   InterfaceFault(..), KeyGate, bodyOf, checkedFramed, failure, firstLine,
   framedFile, keyFields, noGate, refuse, renderFramedFault, sha256Hex
@@ -111,21 +111,17 @@ binderBase [] = 0
 binderBase (r :: rest) =
   fold (acc row => min acc (binderOrdinal row.brId)) (binderOrdinal r.brId) rest
 
--- A table with no row faults at every site its trees carry, so the faults name
--- exactly the ids the trees reference.
+-- Only rows named by these trees belong in their file, even when the running
+-- compiler already holds an evidence segment covering the same ordinals.
 referencedRows : List Decl -> List EvEntry -> List EvEntry
 referencedRows decls rows =
   let size = evidenceHighWater rows
   let marks = arrayMake size False
-  markReferenced marks (evidenceFaults (Some (decls, [])) [])
+  let mark =
+    id _ _ => match id
+      EvId _ i => if i >= 0 && i < size then arraySetUnsafe i True marks
+  let _ = foldEvidenceSites mark decls ()
   filter (isMarked marks) rows
-
-markReferenced : Array Bool -> List EvidenceFault -> Unit
-markReferenced _ [] = ()
-markReferenced marks ((MissingEntry _ i _) :: rest) =
-  if i >= 0 && i < arrayLength marks then arraySetUnsafe i True marks
-  markReferenced marks rest
-markReferenced marks (_ :: rest) = markReferenced marks rest
 
 isMarked : Array Bool -> EvEntry -> Bool
 isMarked marks (EvEntry (EvId _ i) _) =
@@ -374,19 +370,16 @@ rowsProblem seen counter xs0 = go xs0
 -- Whether a tree site of module `""` names an ordinal at or above the counter.
 treeSitesProblem : PreludeElab -> Option (String, String)
 treeSitesProblem pe =
-  if any
-    (aboveCounter pe.peEvCounter)
-    (evidenceFaults (Some (pe.peDecls, [])) []) then
+  let above =
+    id _ seen => match id
+      EvId m i => seen || m == "" && i >= pe.peEvCounter
+  if foldEvidenceSites above pe.peDecls False then
     Some (
       "counters/evidence",
       "a tree site is at or above the evidence counter",
     )
   else
     None
-
-aboveCounter : Int -> EvidenceFault -> Bool
-aboveCounter counter (MissingEntry "" i _) = i >= counter
-aboveCounter _ _ = False
 
 -- The key a file's header claims, after its version, header and digest are
 -- checked, without decoding the body: what a process that will not take the
@@ -723,7 +716,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "SexpCursor" false) (mem "atomInt" false) (mem "cursorAtEnd" false) (mem "cursorAtom" false) (mem "cursorClose" false) (mem "cursorFail" false) (mem "cursorFailed" false) (mem "cursorList" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "cursorOpen" false) (mem "renderSExp" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitOnChar" false))))
-(DUse false (UseGroup ("types" "evidence_coverage") ((mem "EvidenceFault" true) (mem "evidenceFaults" false))))
+(DUse false (UseGroup ("types" "evidence_coverage") ((mem "foldEvidenceSites" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true) (mem "KeyGate" false) (mem "bodyOf" false) (mem "checkedFramed" false) (mem "failure" false) (mem "firstLine" false) (mem "framedFile" false) (mem "keyFields" false) (mem "noGate" false) (mem "refuse" false) (mem "renderFramedFault" false) (mem "sha256Hex" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true))))
 (DUse false (UseGroup ("types" "route_key") ((mem "setPreludeEvidence" false))))
@@ -739,11 +732,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "binderBase" ((PList)) (ELit (LInt 0)))
 (DFunDef false "binderBase" ((PCons (PVar "r") (PVar "rest"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EVar "min") (EVar "acc")) (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))))) (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "r") "brId"))) (EVar "rest")))
 (DTypeSig false "referencedRows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyApp (TyCon "List") (TyCon "EvEntry")))))
-(DFunDef false "referencedRows" ((PVar "decls") (PVar "rows")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "evidenceHighWater") (EVar "rows"))) (DoLet false false (PVar "marks") (EApp (EApp (EVar "arrayMake") (EVar "size")) (EVar "False"))) (DoExpr (EApp (EApp (EVar "markReferenced") (EVar "marks")) (EApp (EApp (EVar "evidenceFaults") (EApp (EVar "Some") (ETuple (EVar "decls") (EListLit)))) (EListLit)))) (DoExpr (EApp (EApp (EVar "filter") (EApp (EVar "isMarked") (EVar "marks"))) (EVar "rows")))))
-(DTypeSig false "markReferenced" (TyFun (TyApp (TyCon "Array") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "EvidenceFault")) (TyCon "Unit"))))
-(DFunDef false "markReferenced" (PWild (PList)) (ELit LUnit))
-(DFunDef false "markReferenced" ((PVar "marks") (PCons (PCon "MissingEntry" PWild (PVar "i") PWild) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "marks")))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "True")) (EVar "marks")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "markReferenced") (EVar "marks")) (EVar "rest")))))
-(DFunDef false "markReferenced" ((PVar "marks") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "markReferenced") (EVar "marks")) (EVar "rest")))
+(DFunDef false "referencedRows" ((PVar "decls") (PVar "rows")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "evidenceHighWater") (EVar "rows"))) (DoLet false false (PVar "marks") (EApp (EApp (EVar "arrayMake") (EVar "size")) (EVar "False"))) (DoLet false false (PVar "mark") (ELam ((PVar "id") PWild PWild) (EMatch (EVar "id") (arm (PCon "EvId" PWild (PVar "i")) () (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EVar "size"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "True")) (EVar "marks")) (ELit LUnit)))))) (DoLet false false PWild (EApp (EApp (EApp (EVar "foldEvidenceSites") (EVar "mark")) (EVar "decls")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "filter") (EApp (EVar "isMarked") (EVar "marks"))) (EVar "rows")))))
 (DTypeSig false "isMarked" (TyFun (TyApp (TyCon "Array") (TyCon "Bool")) (TyFun (TyCon "EvEntry") (TyCon "Bool"))))
 (DFunDef false "isMarked" ((PVar "marks") (PCon "EvEntry" (PCon "EvId" PWild (PVar "i")) PWild)) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "marks")))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "marks"))))
 (DTypeSig false "localHighWater" (TyFun (TyCon "SExp") (TyCon "Int")))
@@ -796,10 +785,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DTypeSig false "rowsProblem" (TyFun (TyApp (TyCon "Array") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "rowsProblem" ((PVar "seen") (PVar "counter") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PCon "EvEntry" (PCon "EvId" PWild (PVar "i")) PWild) (PVar "rest"))) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LString "an evidence row has a negative ordinal"))) (EIf (EBinOp ">=" (EVar "i") (EVar "counter")) (EApp (EVar "Some") (ELit (LString "an evidence row is at or above the evidence counter"))) (EIf (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "seen")) (EApp (EVar "Some") (ELit (LString "two evidence rows share one ordinal"))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "True")) (EVar "seen"))) (DoExpr (EApp (EVar "go") (EVar "rest")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "treeSitesProblem" (TyFun (TyCon "PreludeElab") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "treeSitesProblem" ((PVar "pe")) (EIf (EApp (EApp (EVar "any") (EApp (EVar "aboveCounter") (EFieldAccess (EVar "pe") "peEvCounter"))) (EApp (EApp (EVar "evidenceFaults") (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "pe") "peDecls") (EListLit)))) (EListLit))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/evidence")) (ELit (LString "a tree site is at or above the evidence counter")))) (EVar "None")))
-(DTypeSig false "aboveCounter" (TyFun (TyCon "Int") (TyFun (TyCon "EvidenceFault") (TyCon "Bool"))))
-(DFunDef false "aboveCounter" ((PVar "counter") (PCon "MissingEntry" (PLit (LString "")) (PVar "i") PWild)) (EBinOp ">=" (EVar "i") (EVar "counter")))
-(DFunDef false "aboveCounter" (PWild PWild) (EVar "False"))
+(DFunDef false "treeSitesProblem" ((PVar "pe")) (EBlock (DoLet false false (PVar "above") (ELam ((PVar "id") PWild (PVar "seen")) (EMatch (EVar "id") (arm (PCon "EvId" (PVar "m") (PVar "i")) () (EBinOp "||" (EVar "seen") (EBinOp "&&" (EBinOp "==" (EVar "m") (ELit (LString ""))) (EBinOp ">=" (EVar "i") (EFieldAccess (EVar "pe") "peEvCounter")))))))) (DoExpr (EIf (EApp (EApp (EApp (EVar "foldEvidenceSites") (EVar "above")) (EFieldAccess (EVar "pe") "peDecls")) (EVar "False")) (EApp (EVar "Some") (ETuple (ELit (LString "counters/evidence")) (ELit (LString "a tree site is at or above the evidence counter")))) (EVar "None")))))
 (DTypeSig true "readElabKey" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "InterfaceKey"))))
 (DFunDef false "readElabKey" () (EApp (EVar "readElabKeyGated") (EVar "noGate")))
 (DTypeSig true "readElabKeyGated" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "InterfaceKey")))))
@@ -950,7 +936,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "SexpCursor" false) (mem "atomInt" false) (mem "cursorAtEnd" false) (mem "cursorAtom" false) (mem "cursorClose" false) (mem "cursorFail" false) (mem "cursorFailed" false) (mem "cursorList" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "cursorOpen" false) (mem "renderSExp" false))))
 (DUse false (UseGroup ("support" "util") ((mem "splitOnChar" false))))
-(DUse false (UseGroup ("types" "evidence_coverage") ((mem "EvidenceFault" true) (mem "evidenceFaults" false))))
+(DUse false (UseGroup ("types" "evidence_coverage") ((mem "foldEvidenceSites" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true) (mem "KeyGate" false) (mem "bodyOf" false) (mem "checkedFramed" false) (mem "failure" false) (mem "firstLine" false) (mem "framedFile" false) (mem "keyFields" false) (mem "noGate" false) (mem "refuse" false) (mem "renderFramedFault" false) (mem "sha256Hex" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true))))
 (DUse false (UseGroup ("types" "route_key") ((mem "setPreludeEvidence" false))))
@@ -966,11 +952,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "binderBase" ((PList)) (ELit (LInt 0)))
 (DFunDef false "binderBase" ((PCons (PVar "r") (PVar "rest"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EMethodRef "min") (EVar "acc")) (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))))) (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "r") "brId"))) (EVar "rest")))
 (DTypeSig false "referencedRows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyApp (TyCon "List") (TyCon "EvEntry")))))
-(DFunDef false "referencedRows" ((PVar "decls") (PVar "rows")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "evidenceHighWater") (EVar "rows"))) (DoLet false false (PVar "marks") (EApp (EApp (EVar "arrayMake") (EVar "size")) (EVar "False"))) (DoExpr (EApp (EApp (EVar "markReferenced") (EVar "marks")) (EApp (EApp (EVar "evidenceFaults") (EApp (EVar "Some") (ETuple (EVar "decls") (EListLit)))) (EListLit)))) (DoExpr (EApp (EApp (EMethodRef "filter") (EApp (EVar "isMarked") (EVar "marks"))) (EVar "rows")))))
-(DTypeSig false "markReferenced" (TyFun (TyApp (TyCon "Array") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "EvidenceFault")) (TyCon "Unit"))))
-(DFunDef false "markReferenced" (PWild (PList)) (ELit LUnit))
-(DFunDef false "markReferenced" ((PVar "marks") (PCons (PCon "MissingEntry" PWild (PVar "i") PWild) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "marks")))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "True")) (EVar "marks")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "markReferenced") (EVar "marks")) (EVar "rest")))))
-(DFunDef false "markReferenced" ((PVar "marks") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "markReferenced") (EVar "marks")) (EVar "rest")))
+(DFunDef false "referencedRows" ((PVar "decls") (PVar "rows")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "evidenceHighWater") (EVar "rows"))) (DoLet false false (PVar "marks") (EApp (EApp (EVar "arrayMake") (EVar "size")) (EVar "False"))) (DoLet false false (PVar "mark") (ELam ((PVar "id") PWild PWild) (EMatch (EVar "id") (arm (PCon "EvId" PWild (PVar "i")) () (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EVar "size"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "True")) (EVar "marks")) (ELit LUnit)))))) (DoLet false false PWild (EApp (EApp (EApp (EVar "foldEvidenceSites") (EVar "mark")) (EVar "decls")) (ELit LUnit))) (DoExpr (EApp (EApp (EMethodRef "filter") (EApp (EVar "isMarked") (EVar "marks"))) (EVar "rows")))))
 (DTypeSig false "isMarked" (TyFun (TyApp (TyCon "Array") (TyCon "Bool")) (TyFun (TyCon "EvEntry") (TyCon "Bool"))))
 (DFunDef false "isMarked" ((PVar "marks") (PCon "EvEntry" (PCon "EvId" PWild (PVar "i")) PWild)) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "marks")))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "marks"))))
 (DTypeSig false "localHighWater" (TyFun (TyCon "SExp") (TyCon "Int")))
@@ -1023,10 +1005,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DTypeSig false "rowsProblem" (TyFun (TyApp (TyCon "Array") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "rowsProblem" ((PVar "seen") (PVar "counter") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PCon "EvEntry" (PCon "EvId" PWild (PVar "i")) PWild) (PVar "rest"))) (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LString "an evidence row has a negative ordinal"))) (EIf (EBinOp ">=" (EVar "i") (EVar "counter")) (EApp (EVar "Some") (ELit (LString "an evidence row is at or above the evidence counter"))) (EIf (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "seen")) (EApp (EVar "Some") (ELit (LString "two evidence rows share one ordinal"))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "True")) (EVar "seen"))) (DoExpr (EApp (EVar "go") (EVar "rest")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "treeSitesProblem" (TyFun (TyCon "PreludeElab") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "treeSitesProblem" ((PVar "pe")) (EIf (EApp (EApp (EDictApp "any") (EApp (EVar "aboveCounter") (EFieldAccess (EVar "pe") "peEvCounter"))) (EApp (EApp (EVar "evidenceFaults") (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "pe") "peDecls") (EListLit)))) (EListLit))) (EApp (EVar "Some") (ETuple (ELit (LString "counters/evidence")) (ELit (LString "a tree site is at or above the evidence counter")))) (EVar "None")))
-(DTypeSig false "aboveCounter" (TyFun (TyCon "Int") (TyFun (TyCon "EvidenceFault") (TyCon "Bool"))))
-(DFunDef false "aboveCounter" ((PVar "counter") (PCon "MissingEntry" (PLit (LString "")) (PVar "i") PWild)) (EBinOp ">=" (EVar "i") (EVar "counter")))
-(DFunDef false "aboveCounter" (PWild PWild) (EVar "False"))
+(DFunDef false "treeSitesProblem" ((PVar "pe")) (EBlock (DoLet false false (PVar "above") (ELam ((PVar "id") PWild (PVar "seen")) (EMatch (EVar "id") (arm (PCon "EvId" (PVar "m") (PVar "i")) () (EBinOp "||" (EVar "seen") (EBinOp "&&" (EBinOp "==" (EVar "m") (ELit (LString ""))) (EBinOp ">=" (EVar "i") (EFieldAccess (EVar "pe") "peEvCounter")))))))) (DoExpr (EIf (EApp (EApp (EApp (EVar "foldEvidenceSites") (EVar "above")) (EFieldAccess (EVar "pe") "peDecls")) (EVar "False")) (EApp (EVar "Some") (ETuple (ELit (LString "counters/evidence")) (ELit (LString "a tree site is at or above the evidence counter")))) (EVar "None")))))
 (DTypeSig true "readElabKey" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "InterfaceKey"))))
 (DFunDef false "readElabKey" () (EApp (EVar "readElabKeyGated") (EVar "noGate")))
 (DTypeSig true "readElabKeyGated" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "InterfaceKey")))))

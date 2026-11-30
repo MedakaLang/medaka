@@ -1,0 +1,6 @@
+-- NS1: `import a.{T}` beside an own type `T` is an error at the member
+import a.{T}
+
+data T = C
+
+main = println "unreached"

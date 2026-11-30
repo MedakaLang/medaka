@@ -4,7 +4,8 @@
 -- a source's declarations register, the interface reference and the monos of the probe module
 -- (`ifaceOf`, `intM`, `boolM`, `varM`), a hand-built pattern (`at`, `pvar`), the literal and
 -- type name of a generated kind (`kindLit`, `kindName`, `genKinds`, `nthInt`, `unitKind`), the
--- triple projections (`fst3`, `snd3`), the reader of a module that declares an interface with
+-- triple projections (`fst3`, `snd3`), the mark sets that name nothing (`noPreludeFacts`,
+-- `placeholderMarkSets`), the reader of a module that declares an interface with
 -- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
 -- `recordShapes`), and a source with an interface and its impl at `Int` (`sizeable`).  Test
@@ -69,13 +70,16 @@ import types.tc_types.{
   Kind(..),
   MarkCtx(..),
   ModuleCtx(..),
+  AliasKeyBinding(..),
   ClassEnv,
   ImplEnv,
+  MarkSets(..),
   ModuleMarking(..),
   OblProjection(..),
   Predicate(..),
   PreludeMarkFacts(..),
   Provenance(..),
+  ScopeClass(..),
   TcEnv,
   UObligation(..),
   ValueScheme(..),
@@ -90,6 +94,23 @@ noPreludeFacts = PreludeMarkFacts {
   pmfArgDispatch = [],
   pmfArgDispatchById = [],
   pmfConstrainedNames = [],
+}
+
+-- Mark sets that name nothing and answer no scope question: a test record-updates the
+-- fields it reads.
+export
+placeholderMarkSets : MarkSets
+placeholderMarkSets = MarkSets {
+  msMarkRpNames = [],
+  msMarkSharedNames = [],
+  msGraphShadowNames = [],
+  msArgNames = [],
+  msBareDictNames = [],
+  msUnits = [],
+  msScopeClass = _ _ => ScopeOther,
+  msAliasKey = _ _ => AliasKeyUnknown,
+  msReference = _ _ => None,
+  msDeclared = _ => True,
 }
 
 -- The tag a route carries, as text: a route has no `Show`, and the tests compare these.

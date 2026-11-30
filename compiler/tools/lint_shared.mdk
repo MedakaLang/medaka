@@ -5,8 +5,10 @@
 import frontend.ast.{
   Loc(..), Expr(..), Decl(..), noBinderId, noDeclLoc, Ty(..), Pat(..),
   UseMember(..), Guard(..), Arm(..), ImplMethod(..), DoStmt(..), Section(..),
-  InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..), FunClause(..)
+  InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..), FunClause(..),
+  Ns(..)
 }
+import frontend.name_scope.{spellingNs}
 import frontend.parser.{Positions(..), DeclPos, positionsDecls, declPosLine}
 import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
@@ -14,7 +16,7 @@ import support.util.{
 }
 import list.{sortBy, last, reverse, findMap, partition}
 import array.{get as arrayGet}
-import string.{split, isUpper, words, unwords, trim, trimLeft}
+import string.{words, unwords, trim, trimLeft}
 import support.path.{stripMdk}
 import regex.{Regex, mustCompile, find as reFind, escape, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText, commentCol}
@@ -877,13 +879,10 @@ replaceNodeFix applicability message ctx e rewritten =
     (exprToString rewritten)
 
 -- A constructor spelling: `Some`, `M.Tip`.  Its application builds data.
+-- `name_scope.spellingNs` is the one copy of the rule.
 export
 isCtorName : String -> Bool
-isCtorName n = match reverse (split "." n)
-  last :: _ => match toList (stringToChars last)
-    c :: _ => isUpper c
-    [] => False
-  [] => False
+isCtorName n = spellingNs n == NsCtor
 
 -- Whether `e` can be passed where a lazily evaluated arm stood without changing
 -- when it is evaluated or whether it is: a literal, a constructor, or a name

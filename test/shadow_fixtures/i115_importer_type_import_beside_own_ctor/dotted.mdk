@@ -1,0 +1,11 @@
+-- NS1: the dotted `import a.T` names a's type and binds no constructor, so the
+-- own constructor `T` of `Local` is no collision and answers: x
+import a.T
+
+data Local = T String
+
+f : Local -> String
+f l = match l
+  T s => s
+
+main = println (f (T "x"))

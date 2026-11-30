@@ -38,6 +38,17 @@ moduleRow : String -> String -> String
 moduleRow mid text =
   "\{mid}\n\{intToString (B.length (B.encodeUtf8 text))}\n\{text}\n"
 
+-- The same source snapshot can supply both the package fingerprint and its
+-- per-module identities.
+export
+fingerprintSources : List (String, String) -> String
+fingerprintSources sources =
+  hash (join "" (map ((mid, text) => moduleRow mid text) sources))
+
+export
+digestSources : List (String, String) -> List (String, String)
+digestSources sources = map ((mid, text) => (mid, hash text)) sources
+
 -- The fingerprint of the stdlib under [root]: the hash of `runtime.mdk` and
 -- `core.mdk` (their texts [rsrc] and [csrc]) and of every other package
 -- module's source in module-id order. A package carries it in its identity, and
@@ -55,9 +66,7 @@ stdlibFingerprint root rsrc csrc = do
     (mid => mapErr hostText (readFile "\{root}/\{replaceAll "." "/" mid}.mdk"))
     others
   Ok
-    (hash
-      (join
-        ""
-        (moduleRow "runtime" rsrc
-          :: moduleRow "core" csrc
-          :: zipWith moduleRow others sources)))
+    (fingerprintSources
+      (("runtime", rsrc)
+        :: ("core", csrc)
+        :: zipWith (a b => (a, b)) others sources))

@@ -1,0 +1,5 @@
+-- NS1: an `export import a.{T}` beside an own `T` is the same error, in the
+-- re-exporting module
+import facade
+
+main = println "unreached"

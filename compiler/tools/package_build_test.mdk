@@ -5,6 +5,7 @@ import tools.package_build.{
 import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
 import driver.build_cmd.{cleanupTempDir, makeTempDir}
 import backend.package_identity.{packageFileBase, packageFileMark}
+import backend.package_identity_sexp.{hash}
 import support.ordmap.{omKeys}
 import map.{values}
 import backend.package_interface.{
@@ -21,7 +22,8 @@ import tools.package_fixture.{libraryModules, elaborateLibraries}
 import test_process.{underRoot}
 import string.{contains, startsWith, lines}
 import bytes as B
-import list.{sort}
+import list.{sort, last}
+import support.sexp_value.{SExp(..), parseSExp, renderSExp}
 import test.{
   expectAll, expectEqual, expectFalse, expectTrue, expectOkThen,
   expectTextContainsAll, expectErrContains, fail, Expectation
@@ -244,16 +246,23 @@ test "a package built from a stdlib root carries that root's fingerprint" = with
     let runtimeP = underRoot "stdlib/runtime.mdk"
     let coreP = underRoot "stdlib/core.mdk"
     expectOkThen
-      ((artifact, fingerprint) => expectAll [
+      ((artifact, fingerprint, sources) => expectAll [
         expectEqual fingerprint artifact.packageInterface.identity.fingerprint,
         expectEqual ["core", "a", "b"] artifact.packageInterface.modules,
+        expectEqual
+          (map ((mid, text) => (mid, hash text)) sources)
+          artifact.packageInterface.sourceDigests,
       ])
       (do
         artifact <- buildPackageAt runtimeP coreP dir
         rsrc <- readFile runtimeP
         csrc <- readFile coreP
         fingerprint <- stdlibFingerprint dir rsrc csrc
-        Ok (artifact, fingerprint)))
+        Ok (
+          artifact,
+          fingerprint,
+          ("runtime", rsrc) :: ("core", csrc) :: libraryModules,
+        )))
 
 test "a package names its files by their path below the root under the package prefix, numbered above the file base" = withLibraryRoot
   (dir =>
@@ -273,3 +282,72 @@ test "a package names its files by their path below the root under the package p
         (underRoot "stdlib/runtime.mdk")
         (underRoot "stdlib/core.mdk")
         dir))
+
+-- A library whose every trivial definition kind occurs once: a literal value,
+-- an identity, a forward to it, an impl entry every call of which the
+-- package's own lowering unfolds, and a function that is not trivial.
+unfoldingLibrary : List (String, String)
+unfoldingLibrary = [
+  (
+    "u",
+    """
+  export
+  interface Conv t where
+    conv : t -> Int
+
+  export
+  impl Conv Int where
+    conv x = x
+
+  export
+  viaConv : Int -> Int
+  viaConv y = conv y
+
+  export
+  seven : Int
+  seven = 7
+
+  export
+  same : Int -> Int
+  same x = x
+
+  export
+  forward : Int -> Int
+  forward x = same x
+
+  export
+  bump : Int -> Int
+  bump x = x + 1
+  """,
+  ),
+]
+
+-- The unfolding rows of [p] as its interface text renders them.
+renderedUnfoldings : PackageInterface -> List String
+renderedUnfoldings p = match parseSExp (encodeInterface p)
+  Ok (SList [_, _, SList fields]) => match last fields
+    Some (SList rows) => map renderSExp rows
+    _ => ["no unfolding rows"]
+  _ => ["an unexpected interface shape"]
+
+-- The entry `conv` at Int has no call left once `viaConv`'s is unfolded, so a
+-- table read after a reach step would hold no row for it.
+test "a package carries the unfolding of each trivial definition its lowering holds, an entry with no call left among them" =
+  expectOkThen
+    (artifact =>
+      let p = artifact.packageInterface
+      let core name = match rowNamed "u" name p.plan
+        [row] => row.coreName
+        _ => "no row for u.\{name}"
+      expectEqual
+        [
+          "(g \{core "viaConv"} id)",
+          "(g \{core "seven"} (lit (int 7)))",
+          "(g \{core "same"} id)",
+          "(g \{core "forward"} id)",
+          "(e conv u::Conv|Int| id)",
+        ]
+        (renderedUnfoldings p))
+    (do
+      (runtime, facts, modules) <- elaborateLibraries unfoldingLibrary
+      buildPackage "test" runtime facts [] modules)

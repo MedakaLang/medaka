@@ -42,7 +42,8 @@ import frontend.ast.{Pat(..), Lit(..), Loc(..)}
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CStmt(..), CField(..),
-  CallSite(..), CallMode(..), originModule, DeclFacts, siteSentinelName
+  CallSite(..), CallMode(..), originModule, DeclFacts, siteSentinelName,
+  LinkedInstance(..)
 }
 import map as M
 import list.{filterMap, reverse, zip}
@@ -734,7 +735,8 @@ emitObject : ManifestRequirement ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitObject = emitObjectWith False [] []
+emitObject requirement moduleName =
+  emitObjectWith False (byName moduleName []) [] requirement moduleName
 
 -- A closed program owns every supplied definition in one artifact. Its local
 -- type names retain canonical source owners; no imported BCO is linked here.
@@ -744,7 +746,8 @@ emitProgramObject : ManifestRequirement ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitProgramObject = emitObjectWith True [] []
+emitProgramObject requirement moduleName =
+  emitObjectWith True (byName moduleName []) [] requirement moduleName
 
 -- `importedKeys` are the instance keys whose dictionaries the native half
 -- owns: they get no impl frames and are linked by reference.
@@ -756,17 +759,55 @@ emitProgramObjectWithNatives : List String ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitProgramObjectWithNatives = emitObjectWith True
+emitProgramObjectWithNatives nativeNames importedKeys requirement moduleName =
+  emitObjectWith
+    True
+    (byName moduleName nativeNames)
+    importedKeys
+    requirement
+    moduleName
 
-emitObjectWith : Bool ->
+-- A closed program that links the library its `DeclFacts.factLinked` rows
+-- describe: [natives] are the library functions and values it calls by
+-- reference (`linkedNativeSelections`), and every linked instance's dictionary
+-- is imported. The program holds no binding or impl entry of the library.
+export
+emitProgramObjectLinked : List NativeSelection ->
+  ManifestRequirement ->
+  String ->
+  CProgram ->
+  EmitPlan ->
+  Result EmitFault BytecodeObject
+emitProgramObjectLinked natives requirement moduleName (cp@(CProgram _ _ _ _ _ facts)) =
+  emitObjectWith
+    True
+    (_ binds => Ok (binds, natives))
+    (map ((i : LinkedInstance) => i.liKey) facts.factLinked.linkedInstances)
+    requirement
+    moduleName
+    cp
+
+-- The natives a program calls by reference, selected by name from its own
+-- top-level bindings (`partitionNativeBindings`).
+byName : String ->
   List String ->
+  DeclFacts ->
+  List CBind ->
+  Result EmitFault (List CBind, List NativeSelection)
+byName moduleName names facts binds =
+  partitionNativeBindings moduleName facts binds names
+
+-- [natives] splits the program's bindings into those the object emits and the
+-- native references it reserves.
+emitObjectWith : Bool ->
+  (DeclFacts -> List CBind -> Result EmitFault (List CBind, List NativeSelection)) ->
   List String ->
   ManifestRequirement ->
   String ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitObjectWith whole nativeNames importedKeys requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
+emitObjectWith whole selectNatives importedKeys requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
   let checked =
     validateForEmission
       VmBackend
@@ -784,11 +825,7 @@ emitObjectWith whole nativeNames importedKeys requirement moduleName (cp@(CProgr
         state.binderTypes :=
           fold (table row => addBinderRow row table) empty facts.factBinders
         do
-          (localBinds, natives) <- partitionNativeBindings
-            moduleName
-            facts
-            binds
-            nativeNames
+          (localBinds, natives) <- selectNatives facts binds
           reserveTop whole state moduleName facts localBinds
           implFrames <- reserveImplFrames
             state

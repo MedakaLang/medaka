@@ -26,7 +26,9 @@ import test.{
   expectTrue, fail
 }
 import list.{last, replicate, sort}
-import frontend.ast_walk.{childExprs}
+import frontend.name_scope_test.{declExprs, declId, declRef, exprsOf, refsOf}
+import types.tc_mark.{scopeAnswersOf}
+import types.tc_types.{ScopeAnswers(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import frontend.name_scope.{
@@ -66,6 +68,7 @@ import frontend.resolve.{
   openWalk,
   sugQueryOf,
   stampDeclWith,
+  stampGraphTyOrigins,
   stampTopScope,
 }
 import frontend.ast.{
@@ -73,7 +76,6 @@ import frontend.ast.{
   BinderId,
   ConPayload(..),
   DoStmt(..),
-  Ident,
   Expr(..),
   Guard(..),
   GuardArm(..),
@@ -82,7 +84,6 @@ import frontend.ast.{
   PropParam(..),
   SiblingPair(..),
   TyConOrigin(..),
-  mkIdent,
   patBinders,
   injectIntoLast,
   Decl(..),
@@ -106,7 +107,7 @@ import frontend.visibility.{
 }
 import ir.sexp.{exprSexp, programToSexp}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omLookup}
-import support.util.{contains, filterList}
+import support.util.{contains, filterList, lookupAssoc}
 import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
 import path.{basename, dirname, stem}
 import fs.{fixtureDirs, fixtureFilesIn}
@@ -806,16 +807,7 @@ stampedWith : String -> String -> List Decl
 stampedWith mid src =
   let decls = desugar (parseLocated src)
   let (top, _) = stampTopScope mid decls
-  map (stampDeclWith top) decls
-
-exprsOf : Expr -> List Expr
-exprsOf e = e :: flatMap exprsOf (childExprs e)
-
-declExprs : Decl -> List Expr
-declExprs (DFunDef _ _ _ body _ _) = exprsOf body
-declExprs (DProp _ _ _ body) = exprsOf body
-declExprs (DAttrib _ d) = declExprs d
-declExprs _ = []
+  map (stampDeclWith (_ => None) top) decls
 
 -- Every local binder a declaration introduces, with the BinderId it carries.
 declBinders : Decl -> List (String, BinderId)
@@ -854,13 +846,10 @@ stmtBinders (DoBind p _) = patBinders p
 stmtBinders (DoLet _ _ p _ _) = patBinders p
 stmtBinders _ = []
 
-refNamed : String -> Expr -> Option NameRef
-refNamed n (ERef m r) = if m == n then Some r else None
-refNamed _ _ = None
-
--- The references to [n] the walk stamped, in source order.
-refsOf : String -> List Decl -> List NameRef
-refsOf n decls = flatMap (d => filterMap (refNamed n) (declExprs d)) decls
+-- Whether a reference holds a local binder.
+isLocalRef : NameRef -> Bool
+isLocalRef (Local _) = True
+isLocalRef (Global _) = False
 
 bareVarsOf : String -> List Decl -> Int
 bareVarsOf n decls =
@@ -987,18 +976,14 @@ f x =
 test "a top-level reference holds the module's own identity, and a local binder shadows it" = expectAll
   [
     expectEqual
-      [map Global (mkIdent NsValue (OriginModule "m") "g")]
-      (map Some (refsOf "g" (stampedWith "m" "g = 1\nf = g + 1\n"))),
+      [declRef NsValue "m" "g"]
+      (refsOf "g" (stampedWith "m" "g = 1\nf = g + 1\n")),
     expectEqual
-      [map Global (mkIdent NsValue (OriginModule "core") "g")]
-      (map Some (refsOf "g" (stampedWith "" "g = 1\nf = g + 1\n"))),
+      [declRef NsValue "core" "g"]
+      (refsOf "g" (stampedWith "" "g = 1\nf = g + 1\n")),
     expectEqual
       [True]
-      (map
-        (r => match r
-          Local _ => True
-          Global _ => False)
-        (refsOf "g" (stampedWith "m" "g = 1\nf g = g\n"))),
+      (map isLocalRef (refsOf "g" (stampedWith "m" "g = 1\nf g = g\n"))),
   ]
 
 ownModuleName : TyConOrigin -> Option String
@@ -1017,6 +1002,264 @@ test "an imported or prelude name stays a bare EVar" =
     expectEqual [] (refsOf "id" decls),
     expectEqual 1 (bareVarsOf "id" decls),
   ]
+
+-- ── stamped references: what the module's scope answers ──────────────────
+
+-- The prelude of the scope cells: a value `optionOr`, the `display` that a string
+-- interpolation is spelled `$core.display` for, and the constructors of `Option`.
+scopeCore : List Decl
+scopeCore =
+  desugar
+    (parse
+      """
+public export data Option a = Some a | None
+
+optionOr : a -> Option a -> a
+optionOr d _ = d
+
+display : a -> String
+display _ = ""
+""")
+
+-- `lib` and `other` each export `shared`.  `main` imports `lib`'s `explicitV` and
+-- `third`'s `Third(..)` by name, all of `lib` and all of `other` by wildcard, and
+-- `lib` under the alias `L`, and declares a constructor of its own.
+scopeGraph : List (String, List Decl)
+scopeGraph = [
+  (
+    "lib",
+    desugar
+      (parse
+        """
+export
+explicitV : Int
+explicitV = 1
+
+export
+wildV : Int
+wildV = 2
+
+export
+shared : Int
+shared = 3
+"""),
+  ),
+  (
+    "other",
+    desugar
+      (parse
+        """
+export
+shared : Int
+shared = 4
+
+public export data Other = Wild Int
+"""),
+  ),
+  ("third", desugar (parse "public export data Third = Exp Int\n")),
+  (
+    "main",
+    desugar
+      (parse
+        ("""
+import lib.{explicitV}
+import third.{Third(..)}
+import lib.*
+import other.*
+import lib as L
+
+data Mine = Own Int
+
+useExplicit = explicitV
+useWild = wildV
+usePrelude = optionOr 0 None
+useQualified = L.wildV
+useAmbiguous = shared
+useShadowed = explicitV => explicitV
+useUnbound = nowhere
+useOwn = useExplicit
+
+interface Shape a where
+  area : a -> Int
+
+useMethod = area
+
+useOwnCtor = Own 1
+useExplicitCtor = Exp 2
+useWildCtor = Wild 3
+useUnboundCtor = Nowhere
+"""
+          ++ "useCore = \"\\{1}\"\n")),
+  ),
+]
+
+-- What the scopes resolve builds for [graph], against `scopeCore`, answer.
+answersOfGraph : List (String, List Decl) -> ScopeAnswers
+answersOfGraph graph =
+  scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] scopeCore) graph))
+
+-- Module [mid] of [scopeGraph] stamped as typecheck's module driver stamps it, with
+-- the scope answers the drive hands it.
+stampedOver : String -> List Decl
+stampedOver mid =
+  let answers = answersOfGraph scopeGraph
+  let decls = optionOr [] (lookupAssoc mid scopeGraph)
+  let (top, _) = stampTopScope mid decls
+  map (stampDeclWith (answers.saReference mid) top) decls
+
+test "an imported, wildcard-imported, prelude, generated and qualified occurrence holds the identity the module's scope binds, its spelling unchanged" =
+  let decls = stampedOver "main"
+  expectEach [
+    (
+      "explicit",
+      expectEqual
+        [declRef NsValue "lib" "explicitV"]
+        (refsOf "explicitV" (filterList (d => declNamed "useExplicit" d) decls)),
+    ),
+    (
+      "wildcard",
+      expectEqual
+        [declRef NsValue "lib" "wildV"]
+        (refsOf "wildV" (filterList (d => declNamed "useWild" d) decls)),
+    ),
+    (
+      "prelude",
+      expectEqual [declRef NsValue "core" "optionOr"] (refsOf "optionOr" decls),
+    ),
+    (
+      "generated $core.n",
+      expectEqual
+        [declRef NsValue "core" "display"]
+        (refsOf "$core.display" decls),
+    ),
+    (
+      "qualified A.n",
+      expectEqual [declRef NsValue "lib" "wildV"] (refsOf "L.wildV" decls),
+    ),
+    (
+      "own interface method",
+      expectEqual [declRef NsMethod "main" "area"] (refsOf "area" decls),
+    ),
+  ]
+
+test "an own top-level value keeps the identity the stamp mints, which the scope's own rung answers alike" =
+  let answers = answersOfGraph scopeGraph
+  let (top, _) =
+    stampTopScope "main" (optionOr [] (lookupAssoc "main" scopeGraph))
+  expectEach [
+    (
+      "useExplicit",
+      expectEqual
+        (omLookup "useExplicit" top)
+        (answers.saReference "main" "useExplicit"),
+    ),
+    (
+      "useOwn",
+      expectEqual (omLookup "useOwn" top) (answers.saReference "main" "useOwn"),
+    ),
+    (
+      "a minted identity",
+      expectEqual
+        (Some (declRef NsValue "main" "useOwn"))
+        (omLookup "useOwn" top),
+    ),
+  ]
+
+test "a local binder shadowing an imported name stays Local, and an ambiguous or unbound spelling stays EVar" =
+  let decls = stampedOver "main"
+  let shadowed = filterList (d => declNamed "useShadowed" d) decls
+  expectEach [
+    (
+      "local",
+      expectEqual [True] (map isLocalRef (refsOf "explicitV" shadowed)),
+    ),
+    ("ambiguous: no reference", expectEqual [] (refsOf "shared" decls)),
+    ("ambiguous: still EVar", expectEqual 1 (bareVarsOf "shared" decls)),
+    ("unbound: no reference", expectEqual [] (refsOf "nowhere" decls)),
+    ("unbound: still EVar", expectEqual 1 (bareVarsOf "nowhere" decls)),
+    (
+      "unbound constructor: no reference",
+      expectEqual [] (refsOf "Nowhere" decls),
+    ),
+    (
+      "unbound constructor: still EVar",
+      expectEqual 1 (bareVarsOf "Nowhere" decls),
+    ),
+  ]
+
+test "an own, explicitly imported, wildcard-imported and prelude constructor holds the identity the module's scope binds" =
+  let decls = stampedOver "main"
+  expectEach [
+    ("own", expectEqual [declRef NsCtor "main" "Own"] (refsOf "Own" decls)),
+    (
+      "explicit",
+      expectEqual [declRef NsCtor "third" "Exp"] (refsOf "Exp" decls),
+    ),
+    (
+      "wildcard",
+      expectEqual [declRef NsCtor "other" "Wild"] (refsOf "Wild" decls),
+    ),
+    (
+      "prelude",
+      expectEqual [declRef NsCtor "core" "None"] (refsOf "None" decls),
+    ),
+  ]
+
+-- `main` reaches `lib`'s constructors only through the alias `L`: nothing binds a bare
+-- `Node`.
+aliasOnlyGraph : List (String, List Decl)
+aliasOnlyGraph = [
+  (
+    "lib",
+    desugar (parse "public export data Tree = Leaf | Node Int\n"),
+  ),
+  (
+    "main",
+    desugar (parse """
+import lib as L
+
+useAlias = L.Node 5
+"""),
+  ),
+]
+
+test "an alias-qualified constructor the strip shortens holds the identity its written spelling names" =
+  let answers = answersOfGraph aliasOnlyGraph
+  let mainOf mods = optionOr [] (lookupAssoc "main" mods)
+  let stamped =
+    mainOf
+      (snd
+        (stampGraphTyOrigins [] answers.saReference scopeCore aliasOnlyGraph))
+  let unanswered =
+    mainOf (snd (stampGraphTyOrigins [] (_ _ => None) scopeCore aliasOnlyGraph))
+  expectEach [
+    (
+      "lib's Node",
+      expectEqual [declRef NsCtor "lib" "Node"] (refsOf "Node" stamped),
+    ),
+    (
+      "no EVar left",
+      expectEqual
+        [0, 0]
+        [bareVarsOf "Node" stamped, bareVarsOf "L.Node" stamped],
+    ),
+    (
+      "no answer: shortened, unstamped",
+      expectEqual 1 (bareVarsOf "Node" unanswered),
+    ),
+  ]
+
+test "a test driver whose module has no scope gets no answer and every imported name stays EVar" =
+  let decls = stampedWith "m" "f = optionOr 0 None\n"
+  expectEach [
+    ("no reference", expectEqual [] (refsOf "optionOr" decls)),
+    ("still EVar", expectEqual 1 (bareVarsOf "optionOr" decls)),
+  ]
+
+declNamed : String -> Decl -> Bool
+declNamed n (DFunDef _ m _ _ _ _) = n == m
+declNamed n (DAttrib _ d) = declNamed n d
+declNamed _ _ = False
 
 -- ── located errors: a qualified occurrence, a duplicate interface method ──
 
@@ -1362,20 +1605,18 @@ export effect E
   ),
 ]
 
--- Expected verdicts are the namespace ladder: `name_scope.importRung` states
--- the import rungs (an explicit and a wildcard import are one rung) and that a
--- bare import installs labels; that an own declaration answers silently, and
--- that a label is reported by its declaring module, are the scope's own.
+-- Expected verdicts are the namespace ladder (SHADOW-SEMANTICS NS1-NS5): an
+-- explicit import answers over a wildcard one but for constructors, which take
+-- one import rung; a bare import installs labels; an own declaration answers
+-- over a wildcard import silently and an explicit import of it is an error;
+-- a label is reported by its declaring module.
 test "a constructor, type, interface or label occurrence is decided by its namespace's ladder" =
   let main src = graphSexps (spaceModules ++ [("main", src)])
   expectEach [
     (
-      "constructor and its type, explicit beside wildcard",
+      "constructor and its type, explicit beside wildcard: the type answers",
       expectEqual
-        [
-          "(AmbiguousType \"T\" \"a\" \"b\")",
-          "(AmbiguousConstructor \"Node\" \"a\" \"b\")",
-        ]
+        ["(AmbiguousConstructor \"Node\" \"a\" \"b\")"]
         (main """import a.{T(..)}
 import b.*
 
@@ -1384,9 +1625,9 @@ f (Node n) = n
 """),
     ),
     (
-      "type, explicit beside wildcard",
+      "type, explicit over wildcard",
       expectEqual
-        ["(AmbiguousType \"T\" \"a\" \"b\")"]
+        []
         (main """import a.{T}
 import b.*
 
@@ -1395,9 +1636,9 @@ g _ = 0
 """),
     ),
     (
-      "interface, explicit beside wildcard",
+      "interface, explicit over wildcard",
       expectEqual
-        ["(AmbiguousInterface \"I\" \"a\" \"b\")"]
+        []
         (main """import a.{I}
 import b.*
 
@@ -1406,9 +1647,9 @@ h _ = 0
 """),
     ),
     (
-      "label, explicit beside wildcard",
+      "label, explicit over wildcard",
       expectEqual
-        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        []
         (main """import a.{E}
 import b.*
 
@@ -1428,11 +1669,11 @@ k x = x
 """),
     ),
     (
-      "own constructor and type over both imports",
+      "own constructor and type over two wildcard imports",
       expectEqual
         []
         (main
-          """import a.{T(..)}
+          """import a.*
 import b.*
 
 data T = Node Int
@@ -1442,17 +1683,36 @@ f (Node n) = n
 """),
     ),
     (
-      "own label over both imports",
+      "own label over two wildcard imports",
       expectEqual
         []
         (main
-          """import a.{E}
+          """import a.*
 import b.*
 
 effect E
 
 k : Int -> <E> Int
 k x = x
+"""),
+    ),
+    (
+      "an explicit import of an own constructor, type and label",
+      expectEqual
+        [
+          "(ImportOwnName \"T\")",
+          "(ImportOwnName \"Node\")",
+          "(ImportOwnName \"E\")",
+        ]
+        (main
+          """import a.{T(..), E}
+
+data T = Node Int
+
+effect E
+
+f : T -> Int
+f (Node n) = n
 """),
     ),
     (
@@ -1693,10 +1953,6 @@ test "the entry resolved again is the appended graph resolved whole" =
     ),
   ]
 
--- The identity of value [n] declared in module [m].
-declIdentOf : String -> String -> Option Ident
-declIdentOf m n = mkIdent NsValue (OriginModule m) n
-
 -- A single file's scope (SHADOW-SEMANTICS L2), as the resolved program keeps it: its
 -- own declaration answers at the own rung under the key its door scoped it by, a
 -- prelude name at the prelude rung.
@@ -1717,13 +1973,13 @@ main = baz
       (
         "own",
         expectEqual
-          (map (Bound RungOwn) (declIdentOf "main" "baz"))
+          (Some (Bound RungOwn (declId NsValue "main" "baz")))
           (bareBinding scope "baz"),
       ),
       (
         "prelude",
         expectEqual
-          (map (Bound RungPrelude) (declIdentOf "core" "optionOr"))
+          (Some (Bound RungPrelude (declId NsValue "core" "optionOr")))
           (bareBinding scope "optionOr"),
       ),
       ("unbound", expectNone (bareBinding scope "nothing")),

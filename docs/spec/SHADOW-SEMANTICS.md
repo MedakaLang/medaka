@@ -8,9 +8,42 @@ implements this ladder, and the older S1-S9 regime is gone. The earlier
 
 **Scope:** what one bare lowercase name `n` written in module `M` denotes, when several
 declarations carry that spelling: a local binder, a top-level function, value or extern,
-an interface method, an imported name, a prelude name. Constructor and type namespaces
-are out of scope (they have their own scoped ladder and ambiguity error,
-`R-AMBIGUOUS-CTOR`; the ladder lives in `name_scope`'s `namespaceBinding`). `A.n` (dotted) is a qualified occurrence: it is outside the ladder and is answered by L10.
+an interface method, an imported name, a prelude name. `A.n` (dotted) is a qualified
+occurrence: it is outside the ladder and is answered by L10.
+
+Constructors, types, interfaces and effect labels have a ladder of their own
+(`name_scope`'s `namespaceBinding`), with their own ambiguity errors (`R-AMBIGUOUS-CTOR`
+and the ambiguous type, interface and effect-label errors). It follows Rust's import
+rule, with two exceptions and one deferral:
+
+- **NS1 (own over imports).** The module's own declaration of a name answers over every
+  import of that name in its namespace. An explicit import of it (a member list, a dotted
+  name, `export import m.{...}`, or a constructor a `T(..)` member brings) is a located
+  error at the import member, `R-IMPORT-OWN-NAME`, as L4 says for values. A wildcard, bare
+  or alias import loses to the own declaration silently.
+- **NS2 (explicit over wildcard).** A type, interface or effect label an explicit import
+  binds answers over one a wildcard import binds, in either order, as L3 says for values.
+  Two declarations at one rung are a located ambiguity error at the occurrence. The
+  type-origin stamp the typechecker reads follows the same rule.
+- **NS3 (constructors: one import rung, deferred).** Every unaliased import binds a
+  constructor at one rung, so an explicit `T(..)` and a wildcard that bring two
+  constructors of one spelling are ambiguous, in either order. Every engine picks a
+  constructor by its spelling, so the explicit one answers only once a constructor's
+  identity reaches them (MedakaLang/medaka#1319).
+- **NS4 (labels are installed; exception).** Every import of a module installs every
+  label it exports, a bare import and a module alias included: an import that names the
+  label (a member list or a dotted name) at the explicit rung, any other import at the
+  wildcard rung. Two installed labels of one spelling at one rung are ambiguous.
+- **NS5 (the prelude is no rung; exception).** An own declaration or an import of a type,
+  interface or label spelled like a prelude one answers over the prelude's, and a
+  program's constructor cannot reuse a prelude constructor's name.
+
+A `newtype`'s constructor is bound by no direct import of its module, whichever
+spelling names it: `import m.{N}`, `import m.N` and `import m.*` bind the type `N` alone
+(MedakaLang/medaka#5443). Through a re-export hub (`export import m.{N}` or
+`export import m.*`) the constructor is still unusable, but an importer of the hub that
+also imports another constructor `N` gets an ambiguity error; MedakaLang/medaka#5443 stays
+open for these hub shapes.
 
 ## 1. The ladder (clauses L1-L10)
 

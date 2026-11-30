@@ -44,6 +44,8 @@ import types.tc_env.{
   lookupRecordByName,
 }
 import types.tc_state.{probeGraphCtx}
+import types.typecheck.{defaultDriveInputs}
+import types.tc_mark_test.{answersOf}
 import types.tc_test_support.{
   codesOf, declsOf, firstSig, fresh, sizeable, withFirstSig
 }
@@ -82,8 +84,10 @@ import frontend.ast.{
   DataVis(..),
   Expr(..),
   Lit(..),
+  Ns(..),
   TyConOrigin(..),
 }
+import frontend.name_scope_test.{declRef, refsOf}
 import types.tc_types.{DeclEnvSeedAcc(..), GraphCtx, Kind(..)}
 import frontend.ast.{
   Field(..), Ident(..), TabKey(..), Variant(..), noBinderId, noDeclLoc,
@@ -92,7 +96,7 @@ import frontend.ast.{
 import support.ordmap.{OrdMap, omFromNames}
 import types.tc_env.{aliasUniverseAt}
 import types.tc_state.{emptyDataEnv}
-import support.util.{joinWith, listLen, reverseL}
+import support.util.{joinWith, listLen, lookupAssoc, reverseL}
 import types.tc_env.{definersIn}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -107,7 +111,11 @@ rowOf ord mid src = declEnvModule (probeGraphCtx ()) ord mid (parse src)
 envsOf : List (String, String) -> DeclEnvs
 envsOf mods =
   let (_, stamped) =
-    stampGraphTyOrigins [] [] (map (m => (fst m, parse (snd m))) mods)
+    stampGraphTyOrigins
+      []
+      (_ _ => None)
+      []
+      (map (m => (fst m, parse (snd m))) mods)
   let g = probeGraphCtx ()
   let rows =
     map
@@ -480,7 +488,7 @@ headName (TyCon { tyConName = c, ... }) = Some c
 headName _ = None
 
 test "an impl head that names an alias is rewritten to the type the alias stands for" =
-  let (_, mods) = stampGraphDecls [] [] [
+  let (_, mods) = stampGraphDecls defaultDriveInputs [] [
     (
       "m",
       declsOf
@@ -496,8 +504,39 @@ impl Sz A where
   ]
   expectEqual [Some "Int"] (implHeads (flatMap snd mods))
 
+-- `main` reaches `lib`'s constructor only through the alias `L`.
+aliasCtorGraph : List (String, List Decl)
+aliasCtorGraph = [
+  ("lib", declsOf "lib" "public export data Tree = Leaf | Node Int\n"),
+  (
+    "main",
+    declsOf "main" """
+import lib as L
+
+useAlias = L.Node 5
+""",
+  ),
+]
+
+test "an alias-qualified constructor is stamped with what the drive's scope answers for its written spelling" =
+  let inputs = { defaultDriveInputs |
+    diScopeAnswers = Some (answersOf [] aliasCtorGraph),
+  }
+  let mainOf mods = optionOr [] (lookupAssoc "main" mods)
+  expectAll [
+    expectEqual
+      [declRef NsCtor "lib" "Node"]
+      (refsOf "Node" (mainOf (snd (stampGraphDecls inputs [] aliasCtorGraph)))),
+    expectEqual
+      []
+      (refsOf
+        "Node"
+        (mainOf (snd (stampGraphDecls defaultDriveInputs [] aliasCtorGraph)))),
+  ]
+
 test "a graph with no alias keeps the heads it came with" =
-  let (core, mods) = stampGraphDecls [] [] [("m", declsOf "m" sizeable)]
+  let (core, mods) =
+    stampGraphDecls defaultDriveInputs [] [("m", declsOf "m" sizeable)]
   expectEqual ([], [Some "Int"]) (implHeads core, implHeads (flatMap snd mods))
 
 -- ── tests ─────────────────────────────────────────────────────────────

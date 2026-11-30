@@ -12,7 +12,7 @@ set of entries (#4141).
 | Module | Owns | Entry points |
 |---|---|---|
 | `check.mdk` | The composed front-end pass parse, desugar, resolve, exhaust, typecheck | `runCheck`, `runCheckFromDecls` |
-| `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list | `analyzeProgram`, `runCheckPolicy` |
+| `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list; the entry analysis of one elaboration, keyed or not, which `run` also reads | `analyzeProgram`, `analyzeKeyedReport`, `runCheckPolicy` |
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
 | `target_parse.mdk` | One parse, desugar and comment scan of a `medaka test` target per process | per-process memo |
 | `printer.mdk` | The comment-free Wadler/Leijen document printer over the AST | AST to source |
@@ -39,9 +39,9 @@ set of entries (#4141).
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
 | `run_args.mdk` | Run prefix flags, engine selection, and program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
-| `run_finish.mdk` | Checked program execution and diagnostic-envelope completion | `finishRun` |
+| `run_finish.mdk` | Selects the typecheck drive for `run`, assembles the executable program from its checked report, and completes execution and diagnostics for the selected engine. | `finishRun`, `checkedRunProgram`, `runDriveFor`, `runLinkVerdict`, `servedFor` |
 | `vm_report.mdk` | Pre-rendered VM runtime diagnostic templates | `VmReportSpec`, `VmReport`, `prepareVmReport` |
-| `vm_run.mdk` | Bytecode compilation and execution of checked run trees, closed or linked against the package in the binary | `PreparedVm`, `compilePreparedVm`, `prepareExecutedVm`, `prepareLinkedVm`, `runPreparedVm`, `runExecutedVm`, `runVmProgram`, `VmLinkPolicy`, `runScalarObject` |
+| `vm_run.mdk` | Compiles and executes checked run trees, closed or linked against the package in the binary. The linker normally lowers only user modules. For stdlib modules served from interfaces, it uses declaration identities from the same typecheck drive. Named whole-program cases request a full drive. | `PreparedVm`, `ClosedVmInput`, `compilePreparedVm`, `prepareExecutedVm`, `prepareExternalVm`, `LinkCounts`, `LinkLowering`, `runPreparedVm`, `runExecutedVm`, `runVmProgram`, `VmLinkPolicy`, `LinkVerdict`, `vmLinkVerdict`, `ServedStdlib`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |
 | `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |
 | `fetch_cmd.mdk` | `medaka fetch`: fills the package cache with the git entries a project's graph lacks; the one module that runs a networked `git` | `runFetch`, `remoteRefs`, `fetchEntry`, `isNotFetched` |
@@ -69,7 +69,7 @@ set of entries (#4141).
 | `gate_registry.mdk` | The `test/gates.toml` schema, reader, selector language and renderers | registry reader |
 | `gate_cost.mdk` | The reader for `test/gate_cost_baseline.json` | cost baseline |
 | `gate_pack.mdk` | The gate scheduler: bin packing and the budget governor | `balance`, `budget` |
-| `interface_cmd.mdk` | `medaka interface`: write, show and verify the prelude interface file and every other stdlib module's | interface verbs |
+| `interface_cmd.mdk` | `medaka interface`: write, show and verify the prelude interface file and every other stdlib module's, named or by `--stdlib` (the module list is `driver.interface_files.stdlibModulePaths`) | interface verbs |
 
 `lint_fix.mdk` applies the span edits of `Fix` values in passes of at most eight, keeping the
 non-overlapping subset that the applicability limit allows, and writes nothing when a pass's output

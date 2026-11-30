@@ -1,0 +1,12 @@
+-- NS1: the wildcard twin is silent; the own label answers, so 5
+import a.*
+
+effect E
+
+own : Unit -> <E> Int
+own () = 5
+
+run1 : Unit -> <E> Int
+run1 () = own ()
+
+main = println (intToString (run1 ()))

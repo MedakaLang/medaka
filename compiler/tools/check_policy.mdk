@@ -58,12 +58,15 @@ import frontend.desugar.{desugar}
 import types.repr.{Scheme(..), Mono(..), normalize}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.publish.{TcReport}
-import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..)}
+import types.tc_types.{
+  ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys, DeclEnvModule(..)
+}
 import frontend.resolve.{
   ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
 }
 import types.typecheck.{
   elaborateModulesWithReport,
+  elaborateModulesKeyed,
   entrySplit,
   pubSchemes,
   bindingGrantArity,
@@ -79,7 +82,7 @@ import support.util.{
 }
 import string.{toLower}
 import list.{replicate}
-import support.ordmap.{omKeys}
+import support.ordmap.{omKeys, omHasKey}
 
 -- ── policy args ──────────────────────────────────────────────────────────
 public export data PolicyArgs = PolicyArgs (Option String) String String
@@ -354,6 +357,7 @@ public export data TargetInputs = TargetInputs {
 
 public export data EntryAnalysis = EntryAnalysis {
   eaElab : ElabResult,
+  eaStdlibDecls : List (String, List Decl),
   eaTarget : TargetInputs,
 }
 
@@ -383,11 +387,25 @@ analyzeProgramReport : DriveInputs ->
   ResolvedProgram ->
   (EntryAnalysis, TcReport, DriveOutputs)
 analyzeProgramReport inputs valueMain executes resolved =
+  analyzeKeyedReport None inputs valueMain executes resolved
+
+-- `analyzeProgramReport` with the read-only module keys in [keyed] (`elaborateModulesKeyed`), or unkeyed.  The chain key
+-- is empty: only a recording drive reads one, and `run` records nothing.
+export
+analyzeKeyedReport : Option StepKeys ->
+  DriveInputs ->
+  Bool ->
+  Option String ->
+  ResolvedProgram ->
+  (EntryAnalysis, TcReport, DriveOutputs)
+analyzeKeyedReport keyed inputs valueMain executes resolved =
   let rtD = resolvedRuntime resolved
   let coreD = resolvedCore resolved
   let modsD = resolvedModules resolved
-  let (elaborated, report, outputs) =
-    elaborateModulesWithReport inputs valueMain executes resolved
+  let ((elaborated, report, outputs), rows) = match keyed
+    Some keys =>
+      elaborateModulesKeyed inputs valueMain executes "" keys resolved
+    None => (elaborateModulesWithReport inputs valueMain executes resolved, [])
   let (preludePub, ownPub, _, _) = entrySplit report
   let preludeSchemes = pubSchemes preludePub
   let autoPrintCall =
@@ -398,6 +416,17 @@ analyzeProgramReport inputs valueMain executes resolved =
   (
     EntryAnalysis {
       eaElab = elaborated,
+      eaStdlibDecls =
+        if outputs.doServedModules == 0 then
+          []
+        else
+          flatMap
+            (row =>
+              if omHasKey row.demId inputs.diStdlibOwned then
+                [(row.demId, row.demDecls)]
+              else
+                [])
+            rows,
       eaTarget = TargetInputs {
         tiSchemes = pubSchemes ownPub ++ preludeSchemes,
         tiEntryDecls = entryModuleDecls modsD,

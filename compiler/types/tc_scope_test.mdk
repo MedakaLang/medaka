@@ -56,6 +56,7 @@ import types.tc_scope.{
   resolveMemberRows,
   sortIfaceRefs,
 }
+import types.tc_test_support.{placeholderMarkSets}
 import types.tc_state.{
   blankModuleCtx,
   probeGraphCtx,
@@ -69,7 +70,6 @@ import types.tc_types.{
   MarkSets(..),
   MethodRow(..),
   ModuleCtx(..),
-  ScopeClass(..),
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -407,19 +407,13 @@ aliasKey (k, _, _, _, _) = k
 -- other key, as a driver's mark sets would (`msAliasKey`).
 withAliasKeys : List (String, AliasKeyBinding) -> ModuleCtx -> ModuleCtx
 withAliasKeys keys m =
-  m.mcGraph.markSetsRef := Some MarkSets {
-    msMarkRpNames = [],
-    msMarkSharedNames = [],
-    msGraphShadowNames = [],
-    msArgNames = [],
-    msBareDictNames = [],
-    msUnits = [],
-    msScopeClass = _ _ => ScopeOther,
+  let marks = { placeholderMarkSets |
     msAliasKey =
       mid k => match mid
         "user" => optionOr AliasKeyUnknown (lookupAssoc k keys)
         _ => AliasKeyUnknown,
   }
+  m.mcGraph.markSetsRef := Some marks
   m
 
 -- The keys the supply gives an entry to, and the spellings the mark context, the

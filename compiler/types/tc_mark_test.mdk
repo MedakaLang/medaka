@@ -10,7 +10,10 @@
 -- the shadow fixtures live in `tc_shadow_test`.
 
 import test.{
+  Expectation,
   expectAll,
+  expectEach,
+  expectNone,
   expectEqual,
   expectTextContainsAll,
   fail,
@@ -30,6 +33,7 @@ import frontend.ast.{
 import frontend.ast_walk.{
   childExprs,
 }
+import frontend.name_scope_test.{declId, declRef}
 import frontend.desugar.{
   desugar,
 }
@@ -59,6 +63,7 @@ import types.tc_mark.{
   markDictNames,
   finishModuleMarking,
   markGroupClauses,
+  markSetsOf,
   markTailDecls,
   rebuildGroupDecls,
   buildStandaloneShadowsGraph,
@@ -78,6 +83,8 @@ import types.tc_state.{
   probeGraphCtx,
 }
 import types.tc_test_support.{
+  noPreludeFacts,
+  placeholderMarkSets,
   scoped,
 }
 import types.tc_types.{
@@ -205,7 +212,7 @@ stampedAs m mm members src =
     mm
     (envFor m)
     members
-    (groupedOfDecls (map (stampDeclWith top) decls))
+    (groupedOfDecls (map (stampDeclWith (_ => None) top) decls))
 
 -- The same clauses, left spelled with `EVar`.
 spelledAs : ModuleCtx ->
@@ -488,15 +495,10 @@ prop "the shadows of a program do not depend on the order its standalones are de
 -- Mark sets over the return-position method names [rp], the constrained names [shared] and the
 -- argument names [args].
 marksOf : List String -> List String -> List String -> MarkSets
-marksOf rp shared args = MarkSets {
+marksOf rp shared args = { placeholderMarkSets |
   msMarkRpNames = rp,
   msMarkSharedNames = shared,
-  msGraphShadowNames = [],
   msArgNames = args,
-  msBareDictNames = [],
-  msUnits = [],
-  msScopeClass = _ _ => ScopeOther,
-  msAliasKey = _ _ => AliasKeyUnknown,
 }
 
 -- A graph whose interface index lists the interface `Sizeable` and its method `size` under core.
@@ -646,6 +648,21 @@ answersOf : List Decl -> List (String, List Decl) -> ScopeAnswers
 answersOf prelude units =
   scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] prelude) units))
 
+-- The mark sets a drive's preamble publishes to [g] for the graph [units], over no
+-- prelude: the sets `markSetsOf` computes from `units` and what their scopes answer.
+export
+installMarkSets : GraphCtx -> List (String, List Decl) -> Unit
+installMarkSets g units =
+  let _ =
+    markSetsOf
+      g
+      noPreludeFacts
+      []
+      units
+      (flatMap snd units)
+      (Some (answersOf [] units))
+  ()
+
 test "L10: an alias key is bound to the declaration its surfaces bind, a method by its identity" =
   let key = (answersOf [] aliasUnits).saAliasKey "user"
   let method = match mkIdent NsMethod (OriginModule "ma") "mth"
@@ -681,6 +698,125 @@ interface Loc a where
   expectEqual
     (AliasKeyMethod method)
     ((answersOf [] units).saAliasKey "own" "loc")
+
+-- ── what a spelling names ─────────────────────────────────────────────────
+
+-- `lib` exports a value; `bit_test` imports it and declares an interface method; `core` is
+-- resolved like any module but answers nothing, since a drive marks core without a scope.
+referenceUnits : List (String, List Decl)
+referenceUnits = [
+  (
+    "lib",
+    parse """
+export
+libV : Int
+libV = 1
+""",
+  ),
+  (
+    "bit_test",
+    parse """
+import lib.{libV}
+
+interface Shape a where
+  area : a -> Int
+""",
+  ),
+  (
+    "core",
+    parse """
+export
+coreV : Int
+coreV = 2
+""",
+  ),
+]
+
+test "a spelling names the declaration the scope of the module id asked binds it to, and a module the scopes do not hold names nothing" =
+  let reference = (answersOf [] referenceUnits).saReference
+  expectEach [
+    (
+      "an import, under the importing module's id",
+      expectEqual
+        (Some (declRef NsValue "lib" "libV"))
+        (reference "bit_test" "libV"),
+    ),
+    (
+      "an own interface method",
+      expectEqual
+        (Some (declRef NsMethod "bit_test" "area"))
+        (reference "bit_test" "area"),
+    ),
+    (
+      "the import's name under the declaring module's id is the own declaration",
+      expectEqual (Some (declRef NsValue "lib" "libV")) (reference "lib" "libV"),
+    ),
+    (
+      "a name the scope does not bind",
+      expectNone (reference "bit_test" "nothing"),
+    ),
+    ("a module id the scopes do not hold", expectNone (reference "" "libV")),
+    ("core, which no scope answers for", expectNone (reference "core" "coreV")),
+  ]
+
+-- `lib` exports a value and a constructor spelled alike but for case; `user` imports all
+-- of `lib`, and `lib` again under the alias `L`, against a prelude declaring `Option`.
+spellingUnits : List (String, List Decl)
+spellingUnits = [
+  (
+    "lib",
+    parse """
+export
+node : Int
+node = 1
+
+public export data Tree = Node Int
+""",
+  ),
+  (
+    "user",
+    parse """
+import lib.*
+import lib as L
+""",
+  ),
+]
+
+test "a spelling names a declaration of the namespace its case says, bare, alias-qualified or from the prelude" =
+  let reference =
+    (answersOf
+      (parse "public export data Option a = Some a | None\n")
+      spellingUnits).saReference
+  expectEach [
+    (
+      "a value",
+      expectEqual
+        (Some (declRef NsValue "lib" "node"))
+        (reference "user" "node"),
+    ),
+    (
+      "a constructor",
+      expectEqual (Some (declRef NsCtor "lib" "Node")) (reference "user" "Node"),
+    ),
+    (
+      "an alias-qualified value",
+      expectEqual
+        (Some (declRef NsValue "lib" "node"))
+        (reference "user" "L.node"),
+    ),
+    (
+      "an alias-qualified constructor",
+      expectEqual
+        (Some (declRef NsCtor "lib" "Node"))
+        (reference "user" "L.Node"),
+    ),
+    (
+      "a prelude constructor",
+      expectEqual
+        (Some (declRef NsCtor "core" "None"))
+        (reference "user" "None"),
+    ),
+  ]
 
 -- ── bare names ────────────────────────────────────────────────────────────
 
@@ -725,3 +861,68 @@ test "the mark sets name the gap when a drive's inputs carry no scope answers" =
   match scopeAnswersIn None
     Ok _ => fail "a drive with no scope answers was answered"
     Err gap => expectTextContainsAll ["no scope answers", "withRejected"] gap
+
+-- ── what the graph declares ───────────────────────────────────────────────
+
+-- `lib` writes a private value, a public constructor and an interface method; the
+-- clause-3 predicate answers each only for its declaring module and namespace.
+declaredUnits : List (String, List Decl)
+declaredUnits = [
+  (
+    "lib",
+    parse
+      """
+hidden : Int
+hidden = 1
+
+interface Shape a where
+  area : a -> Int
+
+public export data Tree = Node Int
+""",
+  ),
+  ("user", parse "import lib.*\n"),
+]
+
+-- [expected] against whether [ms] declares the identity of [n] in module [m] and namespace
+-- [ns]; a failure prints the identity.
+expectDeclared : MarkSets -> Bool -> Ns -> String -> String -> Expectation
+expectDeclared ms expected ns m n =
+  let i = declId ns m n
+  expectEqual (i, expected) (i, ms.msDeclared i)
+
+test "the graph's declarations answer each identity for its module and namespace, private declarations included" =
+  let ms =
+    markSetsOf
+      (probeGraphCtx ())
+      noPreludeFacts
+      []
+      declaredUnits
+      (flatMap snd declaredUnits)
+      (Some (answersOf [] declaredUnits))
+  let declares = expectDeclared ms
+  expectEach [
+    ("a private value", declares True NsValue "lib" "hidden"),
+    ("a method", declares True NsMethod "lib" "area"),
+    ("a constructor", declares True NsCtor "lib" "Node"),
+    (
+      "a value the module does not write",
+      declares False NsValue "lib" "absent",
+    ),
+    (
+      "a value asked as a method",
+      declares False NsMethod "lib" "hidden",
+    ),
+    (
+      "a method asked as a value",
+      declares False NsValue "lib" "area",
+    ),
+    (
+      "a constructor of another module",
+      declares False NsCtor "user" "Node",
+    ),
+    (
+      "a module the graph does not hold",
+      declares False NsValue "nowhere" "hidden",
+    ),
+  ]

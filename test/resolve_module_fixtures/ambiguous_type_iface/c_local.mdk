@@ -7,8 +7,8 @@
 -- Contributes ZERO rows.  Drop the local-declaration exclusion from either namespace and
 -- this module starts reporting, which is what makes the golden a TWO-SIDED
 -- assertion rather than a one-sided "the error fires somewhere".
-import ta.{Widget, Speak}
-import tb.{Widget, Speak}
+import ta.*
+import tb.*
 
 data Widget = MkLocal Int
 

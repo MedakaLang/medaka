@@ -1,0 +1,14 @@
+-- NS2: import order never decides; with the wildcard written first a's
+-- interface still answers, so 46
+import b.*
+import a.{Sized, size}
+
+data W = W
+
+impl Sized W where
+  size _ = 40
+
+twice : Sized x => x -> Int
+twice v = size v + size v
+
+main = println (intToString (size W + twice 3))

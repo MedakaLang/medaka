@@ -90,6 +90,7 @@ program paramRow =
       factSupers = [],
       factEntryOutcome = None,
       factExterns = noDeclFacts.factExterns,
+      factLinked = noDeclFacts.factLinked,
       factManifests = [],
       factBinders =
         [row "f" 1 RTValue (Some RTInt), row "main" 2 RTInt (Some RTInt)]

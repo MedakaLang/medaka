@@ -6,7 +6,8 @@ import backend.emit_plan.{EmitPlan, MethodSlot, SlotCallee, InstanceTable}
 import backend.impl_groups.{ImplClauseGroup}
 import ir.core_ir.{
   CProgram(..), implOwner, CImplEntry(..), CImplBody(..), CClause(..),
-  DeclFacts, entryParts, entryIface, entryKey, entryMethod, leadingDictParams
+  DeclFacts, entryParts, entryIface, entryKey, entryMethod, leadingDictParams,
+  LinkedInstance(..)
 }
 import frontend.ast.{Pat(..), noDeclLoc}
 import support.symbol_encoding.{encodePair}
@@ -273,7 +274,9 @@ fillSlots state groups key iface supers requirements slots fills = start ()
     go _ _ = fault key "method slot does not have one implementation"
 
 -- An imported instance becomes a dictionary reference: the linker supplies the
--- native slot words, so no slot wrapper or template is built here.
+-- native slot words, so no slot wrapper or template is built here.  A linked
+-- library's instance (`DeclFacts.factLinked`) has no impl entry in the program,
+-- so the plan has no table for it: its row gives the dictionary's counts.
 export
 reserveDictionaryTables : EmitState ->
   OrdMap Unit ->
@@ -286,6 +289,32 @@ reserveDictionaryTables state imported facts plan groups = start ()
     start () = do
       slots (M.entries plan.methodTables.slots)
       instances (M.entries plan.methodTables.instances)
+      linkedInstances facts.factLinked.linkedInstances
+    linkedInstances [] = Ok ()
+    linkedInstances (row :: rest) =
+      if M.has (row : LinkedInstance).liKey plan.methodTables.instances then
+        linkedInstances rest
+      else match M.get row.liIface plan.methodTables.slots
+        Some methods if length methods /= row.liSlots =>
+          fault
+            row.liKey
+            "linked instance slot count disagrees with its interface's slots"
+        _ =>
+          let index =
+            reference
+              state
+              (DictionaryReference
+                row.liIface
+                row.liKey
+                row.liSupers
+                row.liRequires
+                row.liSlots)
+          state.dictionaries :=
+            M.set
+              row.liKey
+              (DictionaryLayout index row.liSupers row.liRequires True)
+              !state.dictionaries
+          linkedInstances rest
     superCounts =
       fold (table (key, count) => M.set key count table) empty facts.factSupers
     requireCounts =

@@ -41,6 +41,7 @@ import types.tc_types.{
   PredicateSlot(..),
   SigVars(..),
   DeclEnvModule,
+  DriveInputs(..),
   ExportBinding(..),
   GraphCtx,
   ModuleBindings(..),
@@ -2498,14 +2499,20 @@ implHeadNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DD
 -- coherence, the super-context checks and both engines read the same head, and
 -- none of them expands an alias on it.  The alias table is the whole graph's,
 -- keyed by declaration identity, so a head expands with the aliases of the
--- module that wrote it.
+-- module that wrote it.  [inputs] gives the test siblings and what each module's
+-- scope answers, which an alias-qualified constructor the strip shortens is
+-- stamped with; a record without answers stamps none.
 export
-stampGraphDecls : List SiblingPair ->
+stampGraphDecls : DriveInputs ->
   List Decl ->
   List (String, List Decl) ->
   (List Decl, List (String, List Decl))
-stampGraphDecls sibling coreDecls0 modules0 =
-  let (coreDecls, modules) = stampGraphTyOrigins sibling coreDecls0 modules0
+stampGraphDecls inputs coreDecls0 modules0 =
+  let reference = match inputs.diScopeAnswers
+    Some answers => answers.saReference
+    None => _ _ => None
+  let (coreDecls, modules) =
+    stampGraphTyOrigins inputs.diSibling reference coreDecls0 modules0
   let aliases = flatMap graphAliasRow (coreDecls ++ flatMap snd modules)
   if isEmptyL aliases then
     (coreDecls, modules)
