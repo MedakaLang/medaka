@@ -690,7 +690,10 @@ scope without recomputing frontend addresses. The dormant evaluator address path
 therefore stays separate until the evaluator replacement.
 
 Every clause shares an incoming-argument prefix, including wildcard and structured
-parameters. Pattern binders receive distinct local slots after that prefix.
+parameters. A variable parameter reads its incoming slot directly, including
+under a type annotation. A structured parameter inspects that same incoming
+word and places its bound components in local slots after the prefix.
+[Bytecode step and stack measurements](../../archive/perf/2026-11-30-vm-parameter-slots.qm6gkeyi/REPORT.md)
 Function identities are relative to one `layoutFunction` result. Capture identity
 is the owning function and local slot, not a spelling or a possibly synthetic
 `BinderId`. A child that reads a grandparent binding causes intermediate closures
