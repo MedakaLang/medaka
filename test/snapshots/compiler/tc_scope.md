@@ -1,5 +1,5 @@
 # META
-source_lines=1785
+source_lines=1815
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -38,6 +38,8 @@ import types.tc_types.{
   MethodRow,
   MethodSchemeRow,
   ModuleCtx,
+  ModuleSeed(..),
+  ExportBinding(..),
   RecordInfo,
   TcEnv,
   AliasKeyBinding(..),
@@ -117,7 +119,8 @@ import types.registry.{
   HeadKey(..), Registry, spCollided, SpellingPop, spInsert, spRows
 }
 import support.ordmap.{
-  omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, OrdMap
+  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup,
+  OrdMap
 }
 import types.disposition.{MethodDisposition(..)}
 import types.route_key.{ifaceWordOf}
@@ -252,6 +255,33 @@ importFormRows : UsePath -> List (String, a) -> List (String, a)
 importFormRows path depRows = match importedBindings path
   None => depRows
   Some bindings => flatMap (b => resolveMemberRows b depRows) bindings
+
+-- Each local spelling carries the facts of the binding its import selected.
+export
+seedFromBindings : List (String, Scheme) ->
+  List (String, ExportBinding) ->
+  ModuleSeed
+seedFromBindings base selected = ModuleSeed {
+  msSchemes =
+    base ++ map ((name, binding) => (name, binding.xbScheme)) selected,
+  msImportedValues =
+    omFromPairs
+      (flatMap
+        ((name, binding) => match binding.xbStandalone
+          Some scheme => [(name, scheme)]
+          None => [])
+        selected)
+      omEmpty,
+  msImportedDictNames =
+    map fst (filterList (b => (snd b).xbDictionary) selected),
+  msImportedNames = omFromNames (map fst selected) omEmpty,
+  msImportedExterns =
+    omFromNames
+      (flatMap
+        ((name, binding) => if binding.xbExtern then [name] else [])
+        selected)
+      omEmpty,
+}
 
 -- The declarations of [n] visible at ordinal [cur], in ordinal order.
 methodCandsAt : String -> Int -> MethodEnv -> List MethodRow
@@ -1790,7 +1820,7 @@ nameableIfaceRowsIn idx prog =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "ModuleSeed" true) (mem "ExportBinding" true) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "ctorExportsIndex" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ieImplExistsForHeadOf" false) (mem "ifaceExportsIndex" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "lookupRecordByName" false) (mem "methodExportsIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "qualKey" false) (mem "recordCandInfo" false) (mem "variantNamed" false) (mem "selectIfaceRows" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "ambiguousAliasUseMsg" false) (mem "backticked" false))))
@@ -1799,7 +1829,7 @@ nameableIfaceRowsIn idx prog =
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "Registry" false) (mem "spCollided" false) (mem "SpellingPop" false) (mem "spInsert" false) (mem "spRows" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Wanted" true))))
@@ -1831,6 +1861,8 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "resolveMemberRows" ((PTuple (PVar "origin") (PVar "local")) (PVar "depRows")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "origin")) (EVar "depRows")) (arm (PCon "Some" (PVar "s")) () (EListLit (ETuple (EVar "local") (EVar "s")))) (arm (PCon "None") () (EApp (EApp (EVar "filter") (ELam ((PVar "kv")) (EApp (EApp (EVar "endsWith") (EApp (EVar "memberSuffix") (EVar "origin"))) (EApp (EVar "fst") (EVar "kv"))))) (EVar "depRows")))))
 (DTypeSig true "importFormRows" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "importFormRows" ((PVar "path") (PVar "depRows")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "depRows")) (arm (PCon "Some" (PVar "bindings")) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "resolveMemberRows") (EVar "b")) (EVar "depRows")))) (EVar "bindings")))))
+(DTypeSig true "seedFromBindings" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))) (TyCon "ModuleSeed"))))
+(DFunDef false "seedFromBindings" ((PVar "base") (PVar "selected")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EBinOp "++" (EVar "base") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "binding"))) (ETuple (EVar "name") (EFieldAccess (EVar "binding") "xbScheme")))) (EVar "selected")))) (fa "msImportedValues" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EMatch (EFieldAccess (EVar "binding") "xbStandalone") (arm (PCon "Some" (PVar "scheme")) () (EListLit (ETuple (EVar "name") (EVar "scheme")))) (arm (PCon "None") () (EListLit))))) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedDictNames" (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EFieldAccess (EApp (EVar "snd") (EVar "b")) "xbDictionary"))) (EVar "selected")))) (fa "msImportedNames" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedExterns" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EIf (EFieldAccess (EVar "binding") "xbExtern") (EListLit (EVar "name")) (EListLit)))) (EVar "selected"))) (EVar "omEmpty"))))))
 (DTypeSig false "methodCandsAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "MethodEnv") (TyApp (TyCon "List") (TyCon "MethodRow"))))))
 (DFunDef false "methodCandsAt" ((PVar "n") (PVar "cur") (PVar "env")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "declEnvVisibleAt") (EVar "cur")) (EFieldAccess (EVar "r") "mrOrd")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "meByName")))))
 (DTypeSig false "methodScopeAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvs") (TyCon "MethodScope"))))))))
@@ -2083,7 +2115,7 @@ nameableIfaceRowsIn idx prog =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "ModuleSeed" true) (mem "ExportBinding" true) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "ctorExportsIndex" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ieImplExistsForHeadOf" false) (mem "ifaceExportsIndex" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "lookupRecordByName" false) (mem "methodExportsIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "qualKey" false) (mem "recordCandInfo" false) (mem "variantNamed" false) (mem "selectIfaceRows" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "ambiguousAliasUseMsg" false) (mem "backticked" false))))
@@ -2092,7 +2124,7 @@ nameableIfaceRowsIn idx prog =
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "Registry" false) (mem "spCollided" false) (mem "SpellingPop" false) (mem "spInsert" false) (mem "spRows" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Wanted" true))))
@@ -2124,6 +2156,8 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "resolveMemberRows" ((PTuple (PVar "origin") (PVar "local")) (PVar "depRows")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "origin")) (EVar "depRows")) (arm (PCon "Some" (PVar "s")) () (EListLit (ETuple (EVar "local") (EVar "s")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "filter") (ELam ((PVar "kv")) (EApp (EApp (EVar "endsWith") (EApp (EVar "memberSuffix") (EVar "origin"))) (EApp (EVar "fst") (EVar "kv"))))) (EVar "depRows")))))
 (DTypeSig true "importFormRows" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
 (DFunDef false "importFormRows" ((PVar "path") (PVar "depRows")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "depRows")) (arm (PCon "Some" (PVar "bindings")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "resolveMemberRows") (EVar "b")) (EVar "depRows")))) (EVar "bindings")))))
+(DTypeSig true "seedFromBindings" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))) (TyCon "ModuleSeed"))))
+(DFunDef false "seedFromBindings" ((PVar "base") (PVar "selected")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EBinOp "++" (EVar "base") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "binding"))) (ETuple (EVar "name") (EFieldAccess (EVar "binding") "xbScheme")))) (EVar "selected")))) (fa "msImportedValues" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EMatch (EFieldAccess (EVar "binding") "xbStandalone") (arm (PCon "Some" (PVar "scheme")) () (EListLit (ETuple (EVar "name") (EVar "scheme")))) (arm (PCon "None") () (EListLit))))) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedDictNames" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EFieldAccess (EApp (EVar "snd") (EVar "b")) "xbDictionary"))) (EVar "selected")))) (fa "msImportedNames" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "selected"))) (EVar "omEmpty"))) (fa "msImportedExterns" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "binding"))) (EIf (EFieldAccess (EVar "binding") "xbExtern") (EListLit (EVar "name")) (EListLit)))) (EVar "selected"))) (EVar "omEmpty"))))))
 (DTypeSig false "methodCandsAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "MethodEnv") (TyApp (TyCon "List") (TyCon "MethodRow"))))))
 (DFunDef false "methodCandsAt" ((PVar "n") (PVar "cur") (PVar "env")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "declEnvVisibleAt") (EVar "cur")) (EFieldAccess (EVar "r") "mrOrd")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "meByName")))))
 (DTypeSig false "methodScopeAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvs") (TyCon "MethodScope"))))))))

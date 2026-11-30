@@ -34,6 +34,8 @@ import types.tc_types.{
   MethodRow,
   MethodSchemeRow,
   ModuleCtx,
+  ModuleSeed(..),
+  ExportBinding(..),
   RecordInfo,
   TcEnv,
   AliasKeyBinding(..),
@@ -113,7 +115,8 @@ import types.registry.{
   HeadKey(..), Registry, spCollided, SpellingPop, spInsert, spRows
 }
 import support.ordmap.{
-  omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, OrdMap
+  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup,
+  OrdMap
 }
 import types.disposition.{MethodDisposition(..)}
 import types.route_key.{ifaceWordOf}
@@ -248,6 +251,33 @@ importFormRows : UsePath -> List (String, a) -> List (String, a)
 importFormRows path depRows = match importedBindings path
   None => depRows
   Some bindings => flatMap (b => resolveMemberRows b depRows) bindings
+
+-- Each local spelling carries the facts of the binding its import selected.
+export
+seedFromBindings : List (String, Scheme) ->
+  List (String, ExportBinding) ->
+  ModuleSeed
+seedFromBindings base selected = ModuleSeed {
+  msSchemes =
+    base ++ map ((name, binding) => (name, binding.xbScheme)) selected,
+  msImportedValues =
+    omFromPairs
+      (flatMap
+        ((name, binding) => match binding.xbStandalone
+          Some scheme => [(name, scheme)]
+          None => [])
+        selected)
+      omEmpty,
+  msImportedDictNames =
+    map fst (filterList (b => (snd b).xbDictionary) selected),
+  msImportedNames = omFromNames (map fst selected) omEmpty,
+  msImportedExterns =
+    omFromNames
+      (flatMap
+        ((name, binding) => if binding.xbExtern then [name] else [])
+        selected)
+      omEmpty,
+}
 
 -- The declarations of [n] visible at ordinal [cur], in ordinal order.
 methodCandsAt : String -> Int -> MethodEnv -> List MethodRow

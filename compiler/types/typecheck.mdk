@@ -129,7 +129,7 @@ import types.tc_types.{
   InvocationView(..),
   ModuleBindings(..),
   ExportBinding(..),
-  ModuleSeed(..),
+  ModuleSeed,
   PreludePreamble(..),
   GraphOut(..),
   ModuleServe(..),
@@ -364,6 +364,7 @@ import types.tc_scope.{
   memberAliasSpellings,
   qualifiedAliasSpellings,
   seedExplicitOverWild,
+  seedFromBindings,
 }
 import types.tc_unify.{
   openScope,
@@ -941,35 +942,6 @@ ambiguousImportBinding mctx _ =
     xbDictionary = False,
   }
 
-moduleImportSeed : ModuleCtx ->
-  List (String, Scheme) ->
-  List (String, (Option String, ExportBinding)) ->
-  ModuleSeed
-moduleImportSeed mctx base imported =
-  let selected =
-    importedBindingWinners mctx imported omEmpty (ambiguousImports imported)
-  ModuleSeed {
-    msSchemes =
-      base ++ map ((name, binding) => (name, binding.xbScheme)) selected,
-    msImportedValues =
-      omFromPairs
-        (flatMap
-          ((name, binding) => match binding.xbStandalone
-            Some scheme => [(name, scheme)]
-            None => [])
-          selected)
-        omEmpty,
-    msImportedDictNames =
-      map fst (filterList (b => (snd b).xbDictionary) selected),
-    msImportedNames = omFromNames (map fst selected) omEmpty,
-    msImportedExterns =
-      omFromNames
-        (flatMap
-          ((name, binding) => if binding.xbExtern then [name] else [])
-          selected)
-        omEmpty,
-  }
-
 -- `import m as A` binds EVERY value m exports under `A.name` — so it enumerates the
 -- dependency's schemes rather than a fixed member list.
 --
@@ -1314,7 +1286,7 @@ declMethodNamesOf _ = []
 -- site, which is what #95 measured for six years.
 -- Each row a use-path BINDS carries the declaration it denotes
 -- (`importSupplierKey`), the same identity the resolver's value ambiguity check
--- keys on (`frontend/name_scope.mdk`), so `moduleImportSeed` can refuse to pick a winner
+-- keys on (`frontend/name_scope.mdk`), so `moduleSeedFor` can refuse to pick a winner
 -- by import order for a name the resolver has already rejected, and still
 -- accept one declaration reached through two imports. A row the form admits
 -- without binding its name (a bare method row admitted for dispatch, a mangled
@@ -1557,13 +1529,14 @@ moduleSeedFor : ModuleCtx ->
   List (String, List (String, ExportBinding)) ->
   ModuleSeed
 moduleSeedFor prev baseSeed coreV mid prog depEnv =
-  moduleImportSeed
-    prev
-    baseSeed
-    (seedExplicitOverWild
+  let rows =
+    seedExplicitOverWild
       (importSeed prev.mcGraph mid coreV (admittedIn prev.mcGraph mid))
       prog
-      depEnv)
+      depEnv
+  seedFromBindings
+    baseSeed
+    (importedBindingWinners prev rows omEmpty (ambiguousImports rows))
 
 -- The right fold of `collect` over the payloads [done] (newest first): the last module
 -- first, the only one `collect` sees as last, onto [base].

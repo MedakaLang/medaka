@@ -118,7 +118,6 @@ mainHasObligations : ModuleCtx -> Bool
 methodMembersOf : List String -> Loc -> List UseMember
 methodsPerMidGo : List (String, List String) -> Map String (List (String, List String)) -> List (String, List Decl) -> List (String, List String)
 modDiagErrs : (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List TcDiag
-moduleImportSeed : ModuleCtx -> List (String, Scheme) -> List (String, (Option String, ExportBinding)) -> ModuleSeed
 moduleSeedFor : ModuleCtx -> List (String, Scheme) -> List (String, ExportBinding) -> String -> List Decl -> List (String, List (String, ExportBinding)) -> ModuleSeed
 moduleUserFnNames : List (String, List Decl) -> List String
 noteBuiltinExternNames : GraphCtx -> List Decl -> Unit
