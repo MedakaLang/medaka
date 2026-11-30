@@ -20,7 +20,7 @@ Repeat with `--engine eval`. Arms alternated order. The table uses the median of
 
 The old lookup table built an ordered-map node and a replacement string for each global destination. A binder needs the replacement only when its name would capture a flattened global. The new table stores destination names and computes the same replacement on a match.
 
-The [graph probe](graph-entry.mdk.txt) reads and desugars source files, records collector counters around each pass and serializes every resulting declaration. Copy it to `compiler/entries/rename_graph.mdk` in a disposable checkout and build it with `medaka build`. For the stdlib sample run:
+The [graph probe](graph-entry.mdk.txt) reads and desugars source files, records collector counters around each pass and serializes every resulting declaration. In a disposable checkout, copy it into the compiler's entries directory as `rename_graph.mdk` and build it with `medaka build`. Run the stdlib sample with
 
 ```sh
 ./rename_graph mangle stdlib runtime path io list string map set array bytes temp hash_map hash_set
