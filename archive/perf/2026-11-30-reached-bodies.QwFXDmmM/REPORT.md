@@ -17,7 +17,7 @@ The eval command used fewer instructions and took longer in this run on the shar
 
 ## Route calculation
 
-Copy [probe.mdk.txt](probe.mdk.txt) to `compiler/entries/reached_body_cost.mdk` in each tree. Build both copies using the same compiler and invoke each executable with the root mode (`emitted` or `dispatched`), `stdlib/runtime.mdk`, `stdlib/core.mdk`, the entry file, its directory and the stdlib directory. The probe measures allocator bytes immediately around `reachedExternRoutes`. Instruction counts cover the whole probe, including reading source and printing the routes. These runs used one pinned CPU and a 256 MiB initial GC heap. All three pairs returned byte-identical ordered routes for each mode and workload. Full measurements are in [routes.tsv](routes.tsv).
+Copy [probe.mdk.txt](probe.mdk.txt) into the compiler entries directory of each tree as `reached_body_cost.mdk`. Build both copies using the same compiler and invoke each executable with the root mode (`emitted` or `dispatched`), `stdlib/runtime.mdk`, `stdlib/core.mdk`, the entry file, its directory and the stdlib directory. The probe measures allocator bytes immediately around `reachedExternRoutes`. Instruction counts cover the whole probe, including reading source and printing the routes. These runs used one pinned CPU and a 256 MiB initial GC heap. All three pairs returned byte-identical ordered routes for each mode and workload. Full measurements are in [routes.tsv](routes.tsv).
 
 | Roots | Workload | Parent bytes | Candidate bytes |
 | --- | --- | ---: | ---: |
