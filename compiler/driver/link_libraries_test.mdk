@@ -216,19 +216,53 @@ test "the root's libraries come first, then each dependency's in reach order, ea
         ("app/main.mdk", mainText),
         (
           "app/medaka.toml",
-          "[package]\nname = \"app\"\n\n[dependencies]\np = \"../p\"\nq = \"../q\"\n\n[foreign-libraries]\nz = \"\"\n",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+          q = "../q"
+
+          [foreign-libraries]
+          z = ""
+          """,
         ),
         (
           "p/medaka.toml",
-          "[package]\nname = \"p\"\n\n[dependencies]\nr = \"../r\"\n\n[foreign-libraries]\ny = \"\"\nx = \"\"\n",
+          """
+          [package]
+          name = "p"
+
+          [dependencies]
+          r = "../r"
+
+          [foreign-libraries]
+          y = ""
+          x = ""
+          """,
         ),
         (
           "q/medaka.toml",
-          "[package]\nname = \"q\"\n\n[foreign-libraries]\nx = \"\"\nw = \"\"\n",
+          """
+          [package]
+          name = "q"
+
+          [foreign-libraries]
+          x = ""
+          w = ""
+          """,
         ),
         (
           "r/medaka.toml",
-          "[package]\nname = \"r\"\n\n[foreign-libraries]\nv = \"\"\nz = \"\"\n",
+          """
+          [package]
+          name = "r"
+
+          [foreign-libraries]
+          v = ""
+          z = ""
+          """,
         ),
       ]))
 
@@ -251,17 +285,51 @@ test "the root's line decides a name, and a dependency's directory is never sear
         ("app/main.mdk", mainText),
         (
           "app/medaka.toml",
-          "[package]\nname = \"app\"\n\n[dependencies]\np = \"../p\"\n\n[foreign-libraries]\nt = \"vendor\"\n",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+
+          [foreign-libraries]
+          t = "vendor"
+          """,
         ),
         (
           "p/medaka.toml",
-          "[package]\nname = \"p\"\n\n[foreign-libraries]\nt = \"pv\"\nu = \"uv\"\nn = \"\"\n",
+          """
+          [package]
+          name = "p"
+
+          [foreign-libraries]
+          t = "pv"
+          u = "uv"
+          n = ""
+          """,
         ),
       ]))
 
 test "a dependency's value that cannot name a directory is a fault naming its manifest" = withScratchDir
   (dir =>
-    let deps = "[package]\nname = \"app\"\n\n[dependencies]\np = \"../p\"\n"
+    let deps = """
+      [package]
+      name = "app"
+
+      [dependencies]
+      p = "../p"
+      """
+    let depsAndK =
+      """
+      [package]
+      name = "app"
+
+      [dependencies]
+      p = "../p"
+
+      [foreign-libraries]
+      k = ""
+      """
     expectEach [
       (
         "not a string",
@@ -270,10 +338,16 @@ test "a dependency's value that cannot name a directory is a fault naming its ma
             "cannot read `[foreign-libraries]` in \{dir}/app/../p/medaka.toml: `m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none")
           (planIn dir [
             ("app/main.mdk", mainText),
-            ("app/medaka.toml", deps ++ "\n[foreign-libraries]\nk = \"\"\n"),
+            ("app/medaka.toml", depsAndK),
             (
               "p/medaka.toml",
-              "[package]\nname = \"p\"\n\n[foreign-libraries]\nm = 5\n",
+              """
+              [package]
+              name = "p"
+
+              [foreign-libraries]
+              m = 5
+              """,
             ),
           ]),
       ),
@@ -287,7 +361,13 @@ test "a dependency's value that cannot name a directory is a fault naming its ma
             ("app/medaka.toml", deps),
             (
               "p/medaka.toml",
-              "[package]\nname = \"p\"\n\n[foreign-libraries]\nm = \"v\\u0000\"\n",
+              """
+              [package]
+              name = "p"
+
+              [foreign-libraries]
+              m = "v\\u0000"
+              """,
             ),
           ]),
       ),
@@ -302,11 +382,23 @@ test "a dependency's name that holds a control character is a fault naming its m
         ("app/main.mdk", mainText),
         (
           "app/medaka.toml",
-          "[package]\nname = \"app\"\n\n[dependencies]\np = \"../p\"\n",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+          """,
         ),
         (
           "p/medaka.toml",
-          "[package]\nname = \"p\"\n\n[foreign-libraries]\n\"m\\u0000x\" = \"v\"\n",
+          """
+          [package]
+          name = "p"
+
+          [foreign-libraries]
+          "m\\u0000x" = "v"
+          """,
         ),
       ]))
 
@@ -325,11 +417,23 @@ test "the note and the remedy write a name that needs quotes quoted, and a direc
         ("app/main.mdk", mainText),
         (
           "app/medaka.toml",
-          "[package]\nname = \"app\"\n\n[dependencies]\np = \"../p\"\n",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+          """,
         ),
         (
           "p/medaka.toml",
-          "[package]\nname = \"p\"\n\n[foreign-libraries]\n\"tw+ice\" = \"v\\\"\\\\d\"\n",
+          """
+          [package]
+          name = "p"
+
+          [foreign-libraries]
+          "tw+ice" = "v\\"\\\\d"
+          """,
         ),
       ]))
 
@@ -380,11 +484,30 @@ test "a dependency cycle back to the root reads the root once" = withScratchDir
         ("app/main.mdk", mainText),
         (
           "app/medaka.toml",
-          "[package]\nname = \"app\"\n\n[dependencies]\np = \"../p\"\n\n[foreign-libraries]\na = \"\"\n",
+          """
+          [package]
+          name = "app"
+
+          [dependencies]
+          p = "../p"
+
+          [foreign-libraries]
+          a = ""
+          """,
         ),
         (
           "p/medaka.toml",
-          "[package]\nname = \"p\"\n\n[dependencies]\napp = \"../app\"\n\n[foreign-libraries]\nb = \"\"\na = \"x\"\n",
+          """
+          [package]
+          name = "p"
+
+          [dependencies]
+          app = "../app"
+
+          [foreign-libraries]
+          b = ""
+          a = "x"
+          """,
         ),
       ]))
 
@@ -406,7 +529,16 @@ test "a package with no manifest declares no library" = withScratchDir
         (planIn dir [
           (
             "app/medaka.toml",
-            "[package]\nname = \"app\"\n\n[dependencies]\np = \"../p\"\n\n[foreign-libraries]\na = \"\"\n",
+            """
+            [package]
+            name = "app"
+
+            [dependencies]
+            p = "../p"
+
+            [foreign-libraries]
+            a = ""
+            """,
           ),
           ("p/t.mdk", mainText),
         ]),

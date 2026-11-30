@@ -2792,43 +2792,55 @@ docChecked env app entry text =
     ["check", entry]
     (out => expectTextContainsAll [expected] out)
 
+-- [k] applied to the exit code [code] that a fixture comment names, or a failure
+-- when it is not a number.
+withFixtureExit : String ->
+  (Int -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+withFixtureExit code k = match toInt code
+  None => fail "the exit code `\{code}` of the fixture comment is not a number"
+  Some wanted => k wanted
+
 -- `medaka <verb> <file>` run in the directory of [file] (its path under
 -- `doors/`) exits with [code] and prints the block [text].
 docDoorRow : String -> String -> String -> String -> <Exec, IO> Expectation
-docDoorRow file verb code text = match toInt code
-  None => fail "the exit code `\{code}` of the fixture comment is not a number"
-  Some wanted =>
-    let full = fixtureIn corpus "doors/\{file}"
-    exitsWith
-      wanted
-      (runFrom (dirname full) [])
-      "\{verb} \{file}"
-      [verb, basename full]
-      (out => labelFail verb (expectTextContainsAll [text] out))
+docDoorRow file verb code text = withFixtureExit code (wanted =>
+  let full = fixtureIn corpus "doors/\{file}"
+  exitsWith
+    wanted
+    (runFrom (dirname full) [])
+    "\{verb} \{file}"
+    [verb, basename full]
+    (out => labelFail verb (expectTextContainsAll [text] out)))
 
--- Where the page's `libraries/` trees keep `libtwice.a`: a directory of the tree,
--- and whether the linker's search path (`LIBRARY_PATH`) names it.
-docLibraryArchives : List (String, (String, Bool))
+-- Where a tree keeps `libtwice.a`: a directory of the tree, and whether the
+-- linker's search path (`LIBRARY_PATH`) names it.
+data LibraryArchive = LibraryArchive {
+  archiveDir : String,
+  onLibraryPath : Bool,
+}
+
+-- Where the page's `libraries/` trees keep their archive.
+docLibraryArchives : List (String, LibraryArchive)
 docLibraryArchives = [
-  ("not-found", ("dep/vendor", False)),
-  ("root-line", ("dep/vendor", False)),
-  ("unused-dir", ("libpath", True)),
+  ("not-found", LibraryArchive "dep/vendor" False),
+  ("root-line", LibraryArchive "dep/vendor" False),
+  ("unused-dir", LibraryArchive "libpath" True),
 ]
 
--- `libtwice.a`, made from `libraries/twice.c`, in the directory [rel] of [dir]:
--- the variables that put it on the linker's search path, when [onPath].
+-- `libtwice.a`, made from `libraries/twice.c`, where [archive] says in [dir]:
+-- the variables that put it on the linker's search path, when it is on it.
 docLibraryArchive : String ->
-  String ->
-  Bool ->
+  LibraryArchive ->
   <Exec, IO> Result String (List String)
-docLibraryArchive dir rel onPath =
-  let at = "\{dir}/\{rel}"
+docLibraryArchive dir archive =
+  let at = "\{dir}/\{archive.archiveDir}"
   let source = fixtureIn corpus "libraries/twice.c"
   do
     _ <- spawnOut "mkdir" ["-p", at]
     _ <- spawnOut "clang" ["-O2", "-c", source, "-o", "\{dir}/twice.o"]
     _ <- spawnOut "ar" ["rcs", "\{at}/libtwice.a", "\{dir}/twice.o"]
-    Ok (if onPath then ["LIBRARY_PATH=\{at}"] else [])
+    Ok (if archive.onLibraryPath then ["LIBRARY_PATH=\{at}"] else [])
 
 -- The tree [tree] of `libraries/` copied to [dir], with its archive when the
 -- page says it has one: the variables to build under.
@@ -2839,21 +2851,25 @@ docLibraryTree tree dir =
     _ <- spawnOut "cp" ["-R", "\{source}/.", dir]
     match lookup tree docLibraryArchives
       None => Ok []
-      Some (rel, onPath) => docLibraryArchive dir rel onPath
+      Some archive => docLibraryArchive dir archive
 
 -- The program at [bin] prints `42` when the build exited [wanted] = 0.
 docLibraryRuns : Int -> String -> <Exec, IO> Expectation
 docLibraryRuns 0 bin = match boundedVerb bin []
   Err e => fail "could not run \{bin}: \{e}"
-  Ok (code, out, _) => expectEqual (0, "42") (code, trim out)
+  Ok (code, out, _) =>
+    if code /= 0 then
+      fail "\{bin} exited \{intToString code}, wanted 0"
+    else
+      expectEqual "42" (trim out)
 docLibraryRuns _ _ = pass
 
 -- `medaka build` of the tree [tree] of `libraries/` exits with [code] and prints
 -- the block [text].
 docLibraryRow : String -> String -> String -> <Exec, IO> Expectation
-docLibraryRow tree code text = match toInt code
-  None => fail "the exit code `\{code}` of the fixture comment is not a number"
-  Some wanted => withScratchDir (dir => needs (docLibraryTree
+docLibraryRow tree code text = withFixtureExit
+  code
+  (wanted => withScratchDir (dir => needs (docLibraryTree
     tree
     dir) (env => expectAll [
     exitsWith
@@ -2863,7 +2879,7 @@ docLibraryRow tree code text = match toInt code
       ["build", "main.mdk", "-o", "app.bin"]
       (out => expectTextContainsAll [text] out),
     docLibraryRuns wanted "\{dir}/app/app.bin",
-  ]))
+  ])))
 
 -- The block [text] checked against the tree [fixture] names.
 docBlockRow : String -> String -> <Exec, IO> Expectation
@@ -5450,18 +5466,30 @@ libJson5At dir = do
   commitFiles "\{dir}/json5" [
     (
       "medaka.toml",
-      "[package]\nname = \"json5\"\n\n[foreign-libraries]\ntwice = \"vendor\"\n",
+      """
+      [package]
+      name = "json5"
+
+      [foreign-libraries]
+      twice = "vendor"
+      """,
     ),
     (
       "core.mdk",
-      "extern ffiAddInts : Int -> Int -> <FFI \"c\"> Int\n\nexport\ndbl : Int -> <FFI \"c\"> Int\ndbl x = ffiAddInts x x\n",
+      """
+      extern ffiAddInts : Int -> Int -> <FFI "c"> Int
+
+      export
+      dbl : Int -> <FFI "c"> Int
+      dbl x = ffiAddInts x x
+      """,
     ),
     ("vendor/libtwice.a", "placeholder: the link never reads it\n"),
   ]
 
--- f5: a git dependency whose library is not found in its cache entry. The fault
+-- A git dependency whose library is not found in its cache entry. The fault
 -- names the entry's manifest, and its remedy names no directory in the cache.
-test "graph f5: a git dependency's library is not found in its cache entry, and the remedy names no directory in the cache" = withScratchDir
+test "a git dependency's library is not found in its cache entry, and the remedy names no directory in the cache" = withScratchDir
   (dir =>
     let cache = "\{dir}/cache"
     let env = fetchEnv cache
@@ -5473,7 +5501,12 @@ test "graph f5: a git dependency's library is not found in its cache entry, and 
       ),
       (
         "main.mdk",
-        "import json5.core.{dbl}\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (dbl 21)\n",
+        """
+        import json5.core.{dbl}
+
+        main : <IO, FFI "c*"> Unit
+        main = println (dbl 21)
+        """,
       ),
     ]) (_ => thenAll (fetchGrades
       env
@@ -5483,7 +5516,7 @@ test "graph f5: a git dependency's library is not found in its cache entry, and 
       exitsOne
         env
         "build \{dir}/app/main.mdk"
-        ["build", "\{dir}/app/main.mdk", "-o", "\{dir}/f5.bin"]
+        ["build", "\{dir}/app/main.mdk", "-o", "\{dir}/app.bin"]
         (out => expectAll [
           expectTextContainsAll
             [
