@@ -134,7 +134,6 @@ import driver.loader.{
   OverrideNote(..),
   loadErrorSite,
   loadErrorMessage,
-  loadProgramFilesLocatedCached,
   loadProgramFilesLocatedCachedNotesE,
   loadProgramFilesLocatedCachedSourcesNotesE,
   loadedSourceOf,
@@ -1014,7 +1013,10 @@ public export data FrontPolicy =
 -- (`types/module_interface.mdk`).  A session (the LSP, the playground) analyzes the
 -- graph again and serves from them; a process that checks a graph once would only
 -- pay a drain and a frozen interface per module for interfaces nothing reads.
-public export data ChainSteps = RecordSteps | NoSteps
+public export data ChainSteps =
+  | RecordSteps
+  | RecordFiles (OrdMap String)
+  | NoSteps
 
 -- `fiInputs` is what every drive of the run is given: the verb's profile and the
 -- stdlib ownership its loader computed.  `fiAllowInternal`/`fiTrusted` lift the
@@ -1540,6 +1542,8 @@ loadErrorText stdlibDir tsrc target le =
 public export data ProjectLoad = ProjectLoad {
   plCache : Ref (List (String, String)),
   plParseCache : Ref (OrdMap (List Decl)),
+  plParse : ModuleParser,
+  plFacts : Option (List LoadedDecls -> <IO> (DriveInputs, OrdMap String)),
   plRead : String -> Option String,
   plEntry : String,
   plRoots : List String,
@@ -1566,6 +1570,8 @@ freshLoad : (String -> Option String) ->
 freshLoad read entry roots runtimeSrc coreSrc = ProjectLoad {
   plCache = Ref [],
   plParseCache = Ref omEmpty,
+  plParse = sourceCheckFiles.cfParse,
+  plFacts = None,
   plRead = read,
   plEntry = entry,
   plRoots = roots,
@@ -1682,6 +1688,7 @@ analyzeProjectResolved exportsFor query =
     query
     staleRef
     (loadProgramFilesLocatedCachedNotesE
+      load.plParse
       load.plParseCache
       wread
       load.plEntry
@@ -1697,6 +1704,7 @@ analyzeProjectKeyedSources exportsFor query =
   let wread = wrappedReadFor load staleRef
   let (loaded, sources) =
     loadProgramFilesLocatedCachedSourcesNotesE
+      load.plParse
       load.plParseCache
       wread
       load.plEntry
@@ -1724,17 +1732,20 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let load = query.pqLoad
   let roots = load.plRoots
   let chainKey = chainKeyOf load.plEntry roots
-  let front = frontEnd exportsFor (keptResolved
-    RecordSteps
-    chainKey) FrontInput {
-    fiInputs = { driveInputsFor !selectedProfile False [] |
+  let (inputs, steps) = match load.plFacts
+    None => (driveInputsFor !selectedProfile False [], RecordSteps)
+    Some prepare =>
+      let (config, files) = prepare mods
+      (config, RecordFiles files)
+  let front = frontEnd exportsFor (keptResolved steps chainKey) FrontInput {
+    fiInputs = { inputs |
       diSibling = siblingPairsOf roots mods,
     },
     fiAllowInternal = query.pqAllowInternal,
     fiTrusted = query.pqTrusted,
     fiRuntimeSrc = load.plRuntimeSrc,
     fiCoreSrc = load.plCoreSrc,
-    fiPolicy = DriveUnblocked chainKey RecordSteps,
+    fiPolicy = DriveUnblocked chainKey steps,
     fiProgram = FrontGraph mods (desugaredModPairs mods),
   }
   ProjectAnalysis {
@@ -1828,9 +1839,14 @@ projectEntryAnalysisOr exportsFor kept load =
   let roots = load.plRoots
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
-  match loadProgramFilesLocatedCached load.plParseCache wread load.plEntry roots
+  match (loadProgramFilesLocatedCachedNotesE
+    load.plParse
+    load.plParseCache
+    wread
+    load.plEntry
+    roots)
     Err _ => None
-    Ok mods => match kept (graphIdOf mods)
+    Ok (mods, _) => match kept (graphIdOf mods)
       Some pa => Some pa
       None =>
         let sibling = siblingPairsOf roots mods
@@ -1845,12 +1861,22 @@ projectEntryAnalysisOr exportsFor kept load =
             (chainKeyOf load.plEntry roots)
             mods
             (desugarGraph mods)
-        Some
-          (checkModulesPartialK
-            { driveInputsFor !selectedProfile False [] |
-              diSibling = sibling,
-            }
-            resolved)
+        let (inputs, files) = match load.plFacts
+          None => (driveInputsFor !selectedProfile False [], omEmpty)
+          Some prepare => prepare mods
+        let config = { inputs | diSibling = sibling }
+        if omSize files == 0 then
+          Some (checkModulesPartialK config resolved)
+        else
+          let (report, _) =
+            checkChainReport
+              (RecordFiles files)
+              config
+              False
+              (chainKeyOf load.plEntry roots)
+              mods
+              resolved
+          Some report.trPartial
 
 -- resolve per module (threading exports), bucketing by file.
 
@@ -2069,8 +2095,8 @@ checkChainReport steps inputs valueMain chainKey mods resolved =
 
 -- A recording drive keeps the interfaces of its own graph's modules and no others.
 narrowInterfaces : ChainSteps -> List (String, String, List Decl) -> Unit
-narrowInterfaces RecordSteps mods = retainModuleInterfaces (map modIdOf mods)
 narrowInterfaces NoSteps _ = ()
+narrowInterfaces _ mods = retainModuleInterfaces (map modIdOf mods)
 
 modIdOf : (String, String, List Decl) -> String
 modIdOf (mid, _, _) = mid
@@ -2083,6 +2109,8 @@ stepKeysFor : ChainSteps ->
   List (String, String, List Decl) ->
   StepKeys
 stepKeysFor RecordSteps _ mods = Recording (map moduleStepKey mods)
+stepKeysFor (RecordFiles files) _ mods =
+  RecordingWithFiles (map moduleStepKey mods) files
 stepKeysFor NoSteps owned mods = ReadOnly (fileStepKeys owned mods)
 
 fileStepKeys : OrdMap Unit ->
@@ -2195,8 +2223,8 @@ data RawPasses = RawPasses {
 -- The chain key under which a caller's analyze serves the bucketing fold's
 -- per-module diagnostics: a session's (`RecordSteps`) with a keyed prelude.
 foldServeKey : ChainSteps -> Option (Int, Int) -> String -> Option String
-foldServeKey RecordSteps (Some (rk, ck)) chainKey =
-  Some (chainFullKey rk ck chainKey)
+foldServeKey NoSteps _ _ = None
+foldServeKey _ (Some (rk, ck)) chainKey = Some (chainFullKey rk ck chainKey)
 foldServeKey _ _ _ = None
 
 -- Resolve a graph the caller has already loaded, bucketing each module's errors

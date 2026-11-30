@@ -110,6 +110,7 @@ serveStateOf : ServeOps ->
 serveStateOf ops capture gctx modules (chain, keys) =
   let (records, fileTrees, seeded, steps) = match keys
     Recording ks => (True, False, omEmpty, ks)
+    RecordingWithFiles ks files => (True, False, files, ks)
     RecordingWithTrees ks files => (True, True, files, ks)
     ReadOnly ks => (False, False, omEmpty, ks)
     ReadOnlyTrees ks => (False, True, omEmpty, ks)
