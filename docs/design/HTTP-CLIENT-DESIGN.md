@@ -362,10 +362,13 @@ The pure layer is a codec, an engine and a decision.
   when a response that declared no length has ended.
 - The **redirect decision** of § 2.2.
 
-Two thin drivers feed the engine: one over `stdlib/net.mdk`, one over
-`stdlib/net_async.mdk`. They share every line of protocol logic. The transport
-under a driver is one closed sum, a plain connection today and a TLS session
-as a second arm when `tls/` provides `Session h`.
+Two entry points feed the engine, one blocking and one over `Async`. As built
+(phase 2) the blocking one is `runAsync` of the async one, and both dial with
+`stdlib/net_async.mdk`, because the connect budget needs `connectWithin` and
+`stdlib/net.mdk`'s `connect` has no bound (D21). They share every line of
+protocol logic. The transport under a driver is to be one closed sum, a plain
+connection today and a TLS session as a second arm when `tls/` provides
+`Session h`; phase 2 has the plain connection only, with no sum yet.
 
 ### 5.2 Interface
 
@@ -518,6 +521,42 @@ inherits:
 - `encode` writes `connection: close` and the pure layer has no budgets: both
   belong to phases 2 and 6.
 
+### Phase 2 as built
+
+`httpc/` gains `lib/origin` (`Origin h`, `http`, `httpAt`, `originOf`,
+`hopUrl`), `lib/client` (`Client` and its three budgets and ceiling),
+`shell/exchange` (one request and response on one new connection under the
+budgets), `shell/client_async` and `shell/client` (`send`, `get`, `sendUrl`,
+`getUrl`, and the redirect loop), `testkit/peer` (an in-process scripted
+server and a child-process peer), the refused fixtures and the two checked-in
+manifests. `httpc/README.md` is the current statement of what each guarantee
+rests on, with its claims ledger and its Known holes. What phases 3 and 4
+inherit:
+
+- A pinned call's host is in its row (`Origin h`, `<Clock, Net h>`); an
+  unpinned call names `Net` whole, and an `Origin *` stands for a host known
+  only at run time (D21 does not add an existential). The type pins the host and
+  not the port: the dial uses the origin's own port on every hop, and a redirect
+  to another port is delivered and not followed.
+- A host **name** dials only the first address the runtime starts a connect to
+  (`localhost` on a server that listens on IPv4 only fails with
+  `ConnectFailed` where curl and Node succeed), name resolution is outside
+  every budget, and `stdlib/net.mdk`'s `connect` has no bound. The three are
+  stdlib or runtime limits, drafted as issue files in the sprint directory and
+  not fixed, since phase 2 may change nothing outside `httpc/`.
+- Excess bytes after a complete response are discarded (phase 5 must keep or
+  refuse that, since the PDS refuses them today); a send that fails is
+  `TransportFailed` even when the server had answered; a blocking call made from
+  async code holds the caller's scheduler.
+- `https`, and an unpinned redirect to it, is refused; the transport sum of D18
+  and the TLS arm are phase 4's. Phase 4 begins by merging `feat/tls-client`;
+  the two branches share the base `1a46b2288` and merged without a conflict at
+  the tips of 2026-11-30. `url` and `httpc` then take the boundary checker and
+  the ledger check from `xcrypto/testkit` and delete their local copies.
+- Three claims about a hop and the chunk-count ceiling were observed by hand and
+  are held by no committed test, and three defensive checks are held by no
+  test; `httpc/README.md` lists them under Known holes.
+
 ### Landing while CI is down
 
 None of this touches `compiler/`, `stdlib/` or `pds/` before phase 5. Each
@@ -555,3 +594,4 @@ overturned in one line.
 | D18 | the transport is a closed sum with a TLS arm added in phase 4 | two cases, both known; a record of functions carries no authority index |
 | D19 | no proxy from the environment | a destination chosen by the environment is `Net` at top; the TLS design's D10 |
 | D20 | the PDS keeps its loopback egress | `pds/shell/egress.mdk` states it as containment |
+| D21 | the blocking calls are `runAsync` of the async ones, both dialling through `net_async.connectWithin`; an unpinned call's origin is an `Origin *`, with no existential | the connect budget needs a bounded dial and `net.connect` has none; one loop and one exchange for both; the cost is the first-address-only dial (phase 2 review) |
