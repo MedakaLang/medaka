@@ -508,8 +508,8 @@ path, so only `interface show` verifies it. The VM run takes the full drive when
 does not apply, `MEDAKA_VM_LINK=closed`, or `--json` is selected. If user-only lowering
 cannot handle a program after a served drive, the run retries with the full drive.
 
-Plain `run` with the eval engine reads the matching tree section and its companion facts.
-It moves the saved evidence into a fresh range and matches the saved binders to the declarations
+Plain `run` with the eval engine and the emitter child of a plain native `build` read the matching tree section and its companion facts.
+Each reader moves the saved evidence into a fresh range and matches the saved binders to the declarations
 in this process. This lets one program import libraries written by separate compiler processes.
 A missing tree section falls back to source. A damaged tree file or a missing or mismatched
 facts companion follows the same stale-file reporting and strict-mode rules as `check`.

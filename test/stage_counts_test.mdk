@@ -431,6 +431,9 @@ test "stage_counts: per-verb stage counts match stage_counts.golden" = withScrat
         ["MEDAKA_VM_LINK=require"]
         ["run", "--engine", "vm", fixture "startup4.mdk"],
       probeRows "build_hello" ["build", fixture "hello.mdk", "-o", "\{dir}/h"],
+      probeRows
+        "build_startup4"
+        ["build", fixture "startup4.mdk", "-o", "\{dir}/startup4"],
       -- the native child's probe and runtime dependency are not the parent's modules
       probeRows "test_probe" ["test", fixture "test_probe.mdk"],
       lintProbe dir,

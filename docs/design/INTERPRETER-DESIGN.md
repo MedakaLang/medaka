@@ -571,8 +571,11 @@ module and lowered only user code.
 Plain eval `run` reads the marked stdlib trees and their evidence from each
 `.mdke`, bound to the exact companion `.mdki`. The reader relocates each module's
 evidence block and binder ordinals before the graph's final elaboration.
-The four-import run checks only the entry module. Build and test integration
-and the 100 ms startup target remain open in MedakaLang/medaka#4792.
+Plain native `build` reads the same files in its emitter child using the compiler
+identity passed by the parent. The four-import `check`, `run` and `build` each
+check only the entry module. The native test child's scratch program also uses
+this path. The parent test drives and the 100 ms startup target remain open in
+MedakaLang/medaka#4792.
 
 ## 4. The ABI is a contract (V0)
 
