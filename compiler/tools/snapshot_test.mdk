@@ -1,5 +1,8 @@
-import test.{expectAll, expectEqual}
-import tools.snapshot.{normalizeText}
+import test.{expectAll, expectEach, expectEqual, expectFalse}
+import string as S
+import frontend.desugar.{desugar}
+import frontend.parser.{parse}
+import tools.snapshot.{normalizeText, typesOf}
 
 -- A run-section line with ordinary periods: a range, a decimal, a dotted name.
 runLine : String
@@ -26,3 +29,40 @@ test "a relative or empty root never acts as a replace-all needle" = expectAll [
   expectEqual runLine (normalizeText "a" runLine),
   expectEqual runLine (normalizeText "/" runLine),
 ]
+
+-- A file whose text is core's (`data Ordering` and `interface Foldable`) stamps its own
+-- constructors in the prelude-free `# TYPES` section: it is its own prelude.
+coreShaped : String
+coreShaped =
+  """
+data Ordering = Lt | Eq | Gt
+
+interface Foldable t where
+  foldl : (b -> a -> b) -> b -> t a -> b
+
+f = Lt
+"""
+
+plainShaped : String
+plainShaped = """
+data Opt a = N | S a
+
+f = S 1
+"""
+
+test "the prelude-free TYPES section of a core-shaped file or a plain file reports no internal error" =
+  expectEach
+    (map
+      (c => (
+        fst c,
+        expectFalse
+          (S.contains
+            "internal error"
+            (fst (typesOf [] (desugar (parse (snd c)))))),
+      ))
+      [("core-shaped", coreShaped), ("plain", plainShaped)])
+
+test "the TYPES section of a core-shaped file lists its schemes" =
+  expectEqual
+    "foldl : (a -> b -> a) -> a -> c b -> a\nf : Ordering"
+    (fst (typesOf [] (desugar (parse coreShaped))))

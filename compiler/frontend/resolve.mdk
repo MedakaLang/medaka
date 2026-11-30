@@ -29,7 +29,6 @@ import frontend.ast.{
   identModule,
   mkIdent,
   variantFieldTys,
-  isHint,
   letBindName,
   declBinderNames,
   propParamName,
@@ -1129,10 +1128,8 @@ checkExpr cur env scope (ESection s) = checkSection cur env scope s
 checkExpr _ env scope (ELoc l e) = checkExpr (Some l) env scope e
 checkExpr cur env scope (EDoOrigin _ e) = checkExpr cur env scope e
 
--- an `@Name` impl hint is not a value reference (resolve must not flag it)
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVar cur env scope n
-  | isHint n = []
   -- internal-only extern referenced (and not locally shadowed) from an
   -- untrusted module ⇒ compile error (see internalExterns / Env.internalGuard).
   | not (scopeMem n scope) && omHasKey n env.internalGuard =
@@ -2472,12 +2469,12 @@ filterOutNamesIn : List String ->
   (ResError -> String) ->
   List ResError ->
   List ResError
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-filterOutNamesIn _ _ [] = []
-filterOutNamesIn names nameOf (e :: rest)
-  | contains (nameOf e) names = filterOutNamesIn names nameOf rest
-  | otherwise = e :: filterOutNamesIn names nameOf rest
+filterOutNamesIn names nameOf errs0 = go errs0
+  where
+    go [] = []
+    go (e :: rest)
+      | contains (nameOf e) names = go rest
+      | otherwise = e :: go rest
 
 -- S-2 root check: a top-level name with >=2 of its OWN `DTypeSig` entries
 -- (anywhere in the file, contiguous or not) is unambiguously two definitions,
@@ -2739,12 +2736,12 @@ deleteAllStr (n :: ns) closed = deleteAllStr ns (omDelete n closed)
 -- a bound name that is in the closed set is a non-contiguous re-appearance.
 -- Stage B: carry the offending decl's source span (first ELoc in its body).
 newlyDuplicated : Option Loc -> OrdMap Unit -> List String -> List ResError
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-newlyDuplicated _ _ [] = []
-newlyDuplicated loc closed (n :: ns)
-  | omHasKey n closed = DuplicateBinding n loc :: newlyDuplicated loc closed ns
-  | otherwise = newlyDuplicated loc closed ns
+newlyDuplicated loc closed ns0 = go ns0
+  where
+    go [] = []
+    go (n :: ns)
+      | omHasKey n closed = DuplicateBinding n loc :: go ns
+      | otherwise = go ns
 
 -- declLoc: the first ELoc span found in a pre-order walk of a decl's body
 -- (walks the body via mapExpr to grab the
@@ -2963,13 +2960,12 @@ ifaceMethodErrs : String ->
   OrdMap String ->
   List (String, Option Loc) ->
   List ResError
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-ifaceMethodErrs _ _ [] = []
-ifaceMethodErrs iname seen ((m, loc) :: rest) = match omLookup m seen
-  Some prev =>
-    DuplicateInterfaceMethod m prev iname loc :: ifaceMethodErrs iname seen rest
-  None => ifaceMethodErrs iname seen rest
+ifaceMethodErrs iname seen ms0 = go ms0
+  where
+    go [] = []
+    go ((m, loc) :: rest) = match omLookup m seen
+      Some prev => DuplicateInterfaceMethod m prev iname loc :: go rest
+      None => go rest
 
 -- first declarer wins, so a name colliding three ways names the SAME first
 -- interface in both reports rather than chaining.
@@ -4999,11 +4995,9 @@ topBinderNames (_ :: rest) = topBinderNames rest
 stampExpr : StampEnv -> Expr -> Expr
 stampExpr _ (e@(ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ | EDictAt _ _ | EVarAt _ _ | ERef _ _)) =
   e
-stampExpr env (e@(EVar n))
-  | isHint n = e
-  | otherwise = match stampLookup n env
-    Some r => ERef n r
-    None => e
+stampExpr env (e@(EVar n)) = match stampLookup n env
+  Some r => ERef n r
+  None => e
 stampExpr env (EApp f x) = EApp (stampExpr env f) (stampExpr env x)
 stampExpr env (ELam pats body) =
   ELam pats (stampExpr (insertParams pats env) body)

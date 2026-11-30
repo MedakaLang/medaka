@@ -145,7 +145,7 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
-import frontend.ast.{externDecls, Decl(..), ExternDecl(..)}
+import frontend.ast.{externDecls, programIsCore, Decl(..), ExternDecl(..)}
 import frontend.lexer.{
   tokenize,
   tokenToString,
@@ -505,8 +505,12 @@ typesOf runtimeDecls d =
   let (text, outputs) =
     checkOneToLinesWithRuntime
       (driveInputsFor !selectedProfile False [])
-      (resolveFile (openWalk runtimeDecls []) userModuleId d)
+      (resolveFile (openWalk runtimeDecls (preludeOf d)) userModuleId d)
   (text, hadTypeErrors outputs || hadMatchWarnings outputs)
+
+-- A file whose text is core's is its own prelude; any other file has none.
+preludeOf : List Decl -> List Decl
+preludeOf d = if programIsCore d then d else []
 
 -- `# TYPES_USER` — the PRELUDE-AWARE user-only variant.  `# TYPES` above is
 -- prelude-FREE (`checkOneToLinesWithRuntime runtimeDecls [] d`): correct for the minimal

@@ -22,8 +22,7 @@
 -- Slot order within a frame = `patBindings` order, which is byte-identical to
 -- the order `matchPat` accumulates binds (`b ++ bs` / `x :: binds`).
 -- A name found in no local frame is `AGlobal` (top-level / prelude / extern):
--- eval resolves it by name, so no slot applies.  An `@Impl` hint stays a plain
--- `EVar` (eval short-circuits it to `VUnit`, it is not a variable lookup).
+-- eval resolves it by name, so no slot applies.
 --
 -- NOTE for the consumer: this pass does the PLAIN lexical resolution only.  The
 -- The method shadow-bypass is a CONSUMER concern — for the
@@ -32,7 +31,6 @@
 
 import frontend.ast.{
   patBindings,
-  isHint,
   letBindName,
   propParamName,
   Lit(..),
@@ -99,9 +97,7 @@ annotateExpr _ (EDictApp d) = EDictApp d
 annotateExpr _ (EMethodAt name ev) = EMethodAt name ev
 annotateExpr _ (EDictAt name r) = EDictAt name r
 annotateExpr _ (EVarAt n a) = EVarAt n a
-annotateExpr fr (EVar n)
-  | isHint n = EVar n
-  | otherwise = EVarAt n (addrOf fr n)
+annotateExpr fr (EVar n) = EVarAt n (addrOf fr n)
 annotateExpr fr (EApp f x) = EApp (annotateExpr fr f) (annotateExpr fr x)
 annotateExpr fr (ELam pats body) =
   ELam pats (annotateExpr (paramFrames pats ++ fr) body)

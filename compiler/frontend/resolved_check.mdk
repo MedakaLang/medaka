@@ -15,13 +15,14 @@
 --     of each pattern's first alternative only (`patBinders`);
 --   * a `Global i` whose `i` no declaration of the module graph provides, in
 --     the namespace `i` says (`globalFaults`).  The graph's declarations are
---     the caller's predicate, so this module reads no scope.
---
--- An `EVar` no local binder holds is legal: a hint, a name the module's scope
--- binds to none or to two declarations, and in core's own tree every name but its
--- top-level values (core has no scope) stay `EVar`.  A top-level binder of the
--- module, a constructor, and an imported, prelude, generated, qualified or
--- own-method value is `Global`.
+--     the caller's predicate, so this module reads no scope;
+--   * an `EVar` no local binder holds (clause 1).  In a module resolve accepted
+--     every variable occurrence names a declaration, so the stamp leaves none:
+--     a top-level binder of the module, a constructor, and an imported,
+--     prelude, runtime-catalog, generated, qualified or own-method value is
+--     `Global`, in core's own tree too.  A module resolve rejected keeps the
+--     `EVar` its error names, so the caller drops this fault there
+--     (`clauseOneIn`).
 
 import frontend.ast.{
   Arm(..),
@@ -40,7 +41,6 @@ import frontend.ast.{
   Pat(..),
   PropParam(..),
   identModule,
-  isHint,
   patBinders,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
@@ -54,6 +54,7 @@ public export data RefFault =
   | ShadowedGlobal String (Option Loc)
   | SharedBinder String BinderId (Option Loc)
   | UndeclaredGlobal String Ident (Option Loc)
+  | UnresolvedName String String (Option Loc)
 
 -- The text a diagnostic carries for [f].
 export
@@ -69,6 +70,14 @@ refFaultMessage (SharedBinder n (BinderId _ i) _) =
 refFaultMessage (UndeclaredGlobal n (i@(Ident ns _ m)) _) =
   "internal error: the stamped reference `\{n}` names the \{nsLabel ns} `\{m}` of module `\{identModule i}`, which no declaration of the module graph provides"
 
+refFaultMessage (UnresolvedName n m _) =
+  "internal error: the variable `\{n}` was left unresolved in module `\{moduleLabel m}`, which resolve accepted"
+
+-- The module id `""` is core (the prelude pass and its test drivers).
+moduleLabel : String -> String
+moduleLabel "" = "core"
+moduleLabel m = m
+
 nsLabel : Ns -> String
 nsLabel NsValue = "value"
 nsLabel NsMethod = "interface method"
@@ -83,6 +92,20 @@ refFaultLoc (UnstampedLocal _ l) = l
 refFaultLoc (ShadowedGlobal _ l) = l
 refFaultLoc (SharedBinder _ _ l) = l
 refFaultLoc (UndeclaredGlobal _ _ l) = l
+refFaultLoc (UnresolvedName _ _ l) = l
+
+-- [faults] as module [m] reports them.  Clause 1 holds for a module resolve
+-- accepted: when [accepted] is `False` its faults are dropped, otherwise they
+-- name [m].
+export
+clauseOneIn : String -> Bool -> List RefFault -> List RefFault
+clauseOneIn _ _ [] = []
+clauseOneIn m accepted faults = flatMap (clauseOneFault m accepted) faults
+
+clauseOneFault : String -> Bool -> RefFault -> List RefFault
+clauseOneFault m accepted (UnresolvedName n _ l) =
+  if accepted then [UnresolvedName n m l] else []
+clauseOneFault _ _ f = [f]
 
 -- The faults of every expression body a declaration holds.
 export
@@ -209,9 +232,8 @@ sharedGo ((n, b) :: rest) seen loc acc =
 -- Faults are consed onto [acc], so a caller reverses once at the end.
 walk : Scope -> Option Loc -> Expr -> List RefFault -> List RefFault
 walk sc loc (EVar n) acc
-  | isHint n = acc
   | holdsName n sc = UnstampedLocal n loc :: acc
-  | otherwise = acc
+  | otherwise = UnresolvedName n "" loc :: acc
 walk sc loc (ERef n (Local b)) acc =
   if holdsBinder n b sc then acc else DanglingLocal n b loc :: acc
 walk sc loc (ERef n (Global _)) acc =

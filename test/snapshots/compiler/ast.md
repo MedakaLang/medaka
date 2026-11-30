@@ -1,5 +1,5 @@
 # META
-source_lines=3128
+source_lines=3123
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1114,11 +1114,6 @@ isWildPat : Pat -> Bool
 isWildPat PWild = True
 isWildPat _ = False
 
--- A hint name is one that starts with `@`.
-export
-isHint : String -> Bool
-isHint n = stringStartsWith "@" n
-
 -- An effect declaration as the parser produces it: the resolver stamps its
 -- declaring origin, so before resolve it carries none.
 export
@@ -1868,10 +1863,10 @@ public export data Expr =
   -- `stampExpr` walk with the binder it names: `Local` the BinderId of a local
   -- binder, `Global` the identity of the declaration the module's scope binds the
   -- spelling to, in the namespace the spelling names (a top-level binder of the
-  -- module being checked, an import, a prelude name, a qualified `A.n`, an own
-  -- interface method, a constructor).  A name the scope binds to none or to two
-  -- declarations, a hint, and in core's own tree every name but its top-level
-  -- values (core has no scope) stay a plain `EVar`.
+  -- module being checked, an import, a prelude or runtime-catalog name, a
+  -- qualified `A.n`, an own interface method, a constructor), core's own names
+  -- included.  A name the scope binds to none or to two declarations stays a
+  -- plain `EVar`, which only a module resolve rejected keeps.
   -- Transparent: sexp/printer render as bare `n`, lower/mangle strip it to
   -- `EVar n`.  Only ever lives in the transient tree typecheck infers.
   | ERef String NameRef
@@ -3379,8 +3374,6 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "isWildPat" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "isWildPat" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "isWildPat" (PWild) (EVar "False"))
-(DTypeSig true "isHint" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isHint" ((PVar "n")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "@"))) (EVar "n")))
 (DTypeSig true "effectDeclUnstamped" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Decl")))))))
 (DFunDef false "effectDeclUnstamped" ((PVar "pub") (PVar "name") (PVar "dom") (PVar "axes") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DEffect") (EVar "pub")) (EVar "name")) (EVar "dom")) (EVar "axes")) (EVar "OriginUnresolved")) (EVar "loc")))
 (DTypeSig true "effAtomWith" (TyFun (TyCon "String") (TyFun (TyCon "EffParamTy") (TyCon "EffAtomTy"))))
@@ -4042,8 +4035,6 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "isWildPat" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "isWildPat" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "isWildPat" (PWild) (EVar "False"))
-(DTypeSig true "isHint" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isHint" ((PVar "n")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "@"))) (EVar "n")))
 (DTypeSig true "effectDeclUnstamped" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Decl")))))))
 (DFunDef false "effectDeclUnstamped" ((PVar "pub") (PVar "name") (PVar "dom") (PVar "axes") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DEffect") (EVar "pub")) (EVar "name")) (EVar "dom")) (EVar "axes")) (EVar "OriginUnresolved")) (EVar "loc")))
 (DTypeSig true "effAtomWith" (TyFun (TyCon "String") (TyFun (TyCon "EffParamTy") (TyCon "EffAtomTy"))))

@@ -1656,3 +1656,68 @@ let rec down n = if n == 0 then 0 else down (n - 1)
       expectEqual ["PA", "PB", "MkWrap", "OA"] (declaredNames NsCtor prog),
     ),
   ]
+
+-- A module declaring the catalog's spellings as an imported module does, for
+-- the alias-qualified occurrences below.
+runtimeModule : String
+runtimeModule =
+  """
+export
+extern Ref : a -> Ref a
+
+export
+extern intToString : Int -> String
+
+public export data Box = Box Int
+"""
+
+test "an alias-qualified catalog spelling answers from the surfaces aliased, whether or not it reads as a constructor" =
+  let scope =
+    catalogScopeOf [("rt", runtimeModule)] "import rt as R\nmain = 0\n"
+  expectEach [
+    (
+      "a capitalised extern",
+      expectEqual
+        (Some (Bound RungQualified (valueId "rt" "Ref")))
+        (namespaceBinding scope NsCtor "R.Ref"),
+    ),
+    (
+      "a lower-case extern",
+      expectEqual
+        (Some (Bound RungQualified (valueId "rt" "intToString")))
+        (namespaceBinding scope NsValue "R.intToString"),
+    ),
+    (
+      "a constructor keeps its constructor identity",
+      expectEqual
+        (Some (Bound RungQualified (declId NsCtor "rt" "Box")))
+        (namespaceBinding scope NsCtor "R.Box"),
+    ),
+    (
+      "a name no surface under the alias binds",
+      expectEqual None (namespaceBinding scope NsCtor "R.Missing"),
+    ),
+    (
+      "an alias nothing imports",
+      expectEqual None (namespaceBinding scope NsCtor "Q.Ref"),
+    ),
+  ]
+
+test "a capitalised extern the module declares or imports answers as the value it is, over the catalog's" =
+  let own = catalogScopeOf [] "extern Ref : a -> Ref a\nmain = 0\n"
+  let explicit =
+    catalogScopeOf [("rt", runtimeModule)] "import rt.{Ref}\nmain = 0\n"
+  expectEach [
+    (
+      "declared by the module",
+      expectEqual
+        (Some (Bound RungOwn (valueId mainKey "Ref")))
+        (namespaceBinding own NsCtor "Ref"),
+    ),
+    (
+      "imported by name",
+      expectEqual
+        (Some (Bound RungExplicit (valueId "rt" "Ref")))
+        (namespaceBinding explicit NsCtor "Ref"),
+    ),
+  ]
