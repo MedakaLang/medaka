@@ -58,9 +58,10 @@ import frontend.desugar.{desugar}
 import types.repr.{Scheme(..), Mono(..), normalize}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.publish.{TcReport}
-import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..)}
+import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys}
 import types.typecheck.{
   elaborateModulesWithReport,
+  elaborateModulesChainReport,
   entrySplit,
   pubSchemes,
   bindingGrantArity,
@@ -382,8 +383,34 @@ analyzeProgramReport : DriveInputs ->
   List (String, List Decl) ->
   (EntryAnalysis, TcReport, DriveOutputs)
 analyzeProgramReport inputs valueMain executes rtD coreD modsD =
-  let (elaborated, report, outputs) =
-    elaborateModulesWithReport inputs valueMain executes rtD coreD modsD
+  analyzeKeyedReport None inputs valueMain executes rtD coreD modsD
+
+-- `analyzeProgramReport` over a drive keyed under [keyed]'s prelude generation
+-- pair and step keys (`elaborateModulesChainReport`), or unkeyed.  The chain key
+-- is empty: only a recording drive reads one, and `run` records nothing.
+export
+analyzeKeyedReport : Option ((Int, Int), StepKeys) ->
+  DriveInputs ->
+  Bool ->
+  Option String ->
+  List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  (EntryAnalysis, TcReport, DriveOutputs)
+analyzeKeyedReport keyed inputs valueMain executes rtD coreD modsD =
+  let (elaborated, report, outputs) = match keyed
+    Some (generation, keys) =>
+      elaborateModulesChainReport
+        inputs
+        valueMain
+        executes
+        generation
+        ""
+        keys
+        rtD
+        coreD
+        modsD
+    None => elaborateModulesWithReport inputs valueMain executes rtD coreD modsD
   let (preludePub, ownPub, _, _) = entrySplit report
   let preludeSchemes = pubSchemes preludePub
   let autoPrintCall =

@@ -1,5 +1,8 @@
 import tools.run_args.{RunEngine(..)}
-import tools.vm_run.{RunProgram(..), runVmProgram}
+import tools.vm_run.{
+  RunProgram(..), runVmProgram, LinkVerdict(..), ServedStdlib(..), VmPath(..),
+  vmPathFor, vmLinkVerdict
+}
 import tools.vm_report.{VmReportSpec(..)}
 import eval.eval.{
   evalModulesOutputRunFacts, currentEvalFile, runJsonMode, pendingRunDiags
@@ -14,13 +17,68 @@ import string.{join}
 
 -- What the `run` verb was asked for: the engine, the stdlib root the loader read
 -- the library modules from, the program's own arguments, the entry file and
--- whether `--json` was given.
+-- whether `--json` was given; for the VM, the link verdict read before the drive
+-- (`runLinkVerdict`) and the stdlib modules that drive served, if it did.
 public export data RunOptions = RunOptions {
   engine : RunEngine,
   stdlibRoot : String,
   arguments : List String,
   target : String,
   jsonMode : Bool,
+  link : Result String LinkVerdict,
+  served : Option ServedStdlib,
+}
+
+-- How `run` drives the program: serving its stdlib modules from their
+-- interface files, or checking every module.
+public export data RunDrive = ServeStdlib | CheckAll deriving (Eq, Debug)
+
+-- What `run`'s drive is chosen from, all of it known before the drive: the
+-- engine, the VM's link verdict, whether `--json` was given, whether interface
+-- files are read at all (`MEDAKA_NO_INTERFACE`) and whether the program loads a
+-- stdlib module.
+public export data DriveFacts = DriveFacts {
+  dfEngine : RunEngine,
+  dfLink : Result String LinkVerdict,
+  dfJson : Bool,
+  dfInterfaces : Bool,
+  dfStdlibImport : Bool,
+}
+
+-- The drive serves the stdlib exactly when the program will be linked against
+-- the package (`vmPathFor`): the user-only lowering then reads no library tree.
+-- The eval engine, the closed object and a `--json` report lower the whole
+-- program from its trees, so they check every module.
+export
+runDriveFor : DriveFacts -> RunDrive
+runDriveFor facts = match (facts.dfEngine, facts.dfLink)
+  (VmEngine, Ok verdict) if facts.dfInterfaces
+    && facts.dfStdlibImport
+    && vmPathFor verdict.linkPolicy facts.dfJson verdict.linkApplicable
+      == ViaPackage => ServeStdlib
+  _ => CheckAll
+
+-- The VM's link verdict for the stdlib under [stdlibRoot]; the eval engine
+-- reads no package, and never reads this.
+export
+runLinkVerdict : RunEngine -> String -> <IO, FileRead> Result String LinkVerdict
+runLinkVerdict EvalEngine _ = Err "the eval engine links no package"
+runLinkVerdict VmEngine stdlibRoot = vmLinkVerdict stdlibRoot
+
+-- What the VM is told of a drive that served the stdlib: the load's desugared
+-- prelude [core] and [modules], and [fullDrive], a full drive of the same
+-- program (`ServedStdlib`); None for a drive that checked every module.
+export
+servedFor : RunDrive ->
+  List Decl ->
+  List (String, List Decl) ->
+  (Unit -> <IO> Result String RunProgram) ->
+  Option ServedStdlib
+servedFor CheckAll _ _ _ = None
+servedFor ServeStdlib core modules fullDrive = Some ServedStdlib {
+  loadCore = core,
+  loadModules = modules,
+  fullDrive = fullDrive,
 }
 
 -- The caller supplies the checked program and its accumulated warnings.
@@ -60,6 +118,8 @@ finishRun options program entry cohWarns abort abortJson postPerf =
     VmEngine =>
       match (runVmProgram
         options.stdlibRoot
+        options.link
+        options.served
         program
         (if jsonMode then
           Some (VmReportSpec target !pendingRunDiags (peekRunEnvelopeFields ()))

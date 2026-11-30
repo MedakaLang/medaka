@@ -535,9 +535,12 @@ Expected cost for the regex port: steps 1 to 4 well under 0.1 s, execution withi
 native on interpretation-bound code and at native speed inside the regex engine, which
 is what the target needs.
 
-Today `--engine vm` does none of steps 1, 2 and 4 this way: it typechecks the stdlib from
-source, lowers the whole program, and emits one closed object with nothing to link
-against (§1.1).
+The linked `--engine vm` path serves fresh stdlib module interfaces, typechecks and
+lowers user modules, and links the resulting object against the native package. A
+missing or stale interface makes the affected module and its dependents typecheck
+from source. The closed path and `--json` use the full drive. With the served drive,
+the `startup4` probe typechecks one module, compared with thirteen when interfaces are
+disabled. The loader still reads and parses stdlib sources.
 
 ## 4. The ABI is a contract (V0)
 

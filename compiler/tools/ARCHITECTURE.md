@@ -12,7 +12,7 @@ set of entries (#4141).
 | Module | Owns | Entry points |
 |---|---|---|
 | `check.mdk` | The composed front-end pass parse, desugar, resolve, exhaust, typecheck | `runCheck`, `runCheckFromDecls` |
-| `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list | `analyzeProgram`, `runCheckPolicy` |
+| `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list; the entry analysis of one elaboration, keyed or not, which `run` also reads | `analyzeProgram`, `analyzeKeyedReport`, `runCheckPolicy` |
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
 | `target_parse.mdk` | One parse, desugar and comment scan of a `medaka test` target per process | per-process memo |
 | `printer.mdk` | The comment-free Wadler/Leijen document printer over the AST | AST to source |
@@ -39,9 +39,9 @@ set of entries (#4141).
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
 | `run_args.mdk` | Run prefix flags, engine selection, and program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
-| `run_finish.mdk` | Checked program execution and diagnostic-envelope completion | `finishRun` |
+| `run_finish.mdk` | Checked program execution and diagnostic-envelope completion; the choice, made before `run`'s drive, between serving the stdlib modules from their interface files (a VM run linked against the package) and checking every module | `finishRun`, `runDriveFor`, `runLinkVerdict`, `servedFor` |
 | `vm_report.mdk` | Pre-rendered VM runtime diagnostic templates | `VmReportSpec`, `VmReport`, `prepareVmReport` |
-| `vm_run.mdk` | Bytecode compilation and execution of checked run trees, closed or linked against the package in the binary; a linked program lowers only its user modules unless a named class sends it down the whole-program path | `PreparedVm`, `ClosedVmInput`, `compilePreparedVm`, `prepareExecutedVm`, `prepareLinkedVm`, `LinkCounts`, `LinkLowering`, `runPreparedVm`, `runExecutedVm`, `runVmProgram`, `VmLinkPolicy`, `runScalarObject` |
+| `vm_run.mdk` | Bytecode compilation and execution of checked run trees, closed or linked against the package in the binary; a linked program lowers only its user modules unless a named class sends it down the whole-program path; the link verdict read before the drive, and a served drive's program read from the load's declarations, driven again in full for the whole path | `PreparedVm`, `ClosedVmInput`, `compilePreparedVm`, `prepareExecutedVm`, `prepareLinkedVm`, `LinkCounts`, `LinkLowering`, `runPreparedVm`, `runExecutedVm`, `runVmProgram`, `VmLinkPolicy`, `LinkVerdict`, `vmLinkVerdict`, `ServedStdlib`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |
 | `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |
 | `fetch_cmd.mdk` | `medaka fetch`: fills the package cache with the git entries a project's graph lacks; the one module that runs a networked `git` | `runFetch`, `remoteRefs`, `fetchEntry`, `isNotFetched` |

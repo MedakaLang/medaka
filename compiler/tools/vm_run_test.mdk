@@ -7,6 +7,7 @@ import test.{
   expectOkThen, expectNotEqual, pass, expectErrContains
 }
 import json.{parse}
+import string.{contains, lines, join}
 import frontend.parser as P
 import frontend.desugar.{desugarIn}
 import frontend.ast.{Decl}
@@ -24,7 +25,7 @@ import tools.vm_run.{
   packageApplies, vmPathFor, linkReportLine, LinkReport(..),
   needsInProgramOrder, linkedSiteFiles, writeLinkReportFile, executedUnits,
   LinkedUnits(..), lowerUserVm, linkedConfig, linkUserProgram, driverPins,
-  libraryDeclaration, bodilessIn
+  libraryDeclaration, bodilessIn, ServedStdlib(..), prepareServedVm
 }
 import backend.bc_object.{BytecodeObject, Reference(..), SiteFile(..)}
 import backend.bc_native_exports.{HeldInBytecode(..)}
@@ -1421,6 +1422,119 @@ test "a program naming a library module's main is lowered whole" =
     ((_, counts) => expectEqual (LoweredWhole "kept") counts.lowering)
     (keptLinked untouched "import k as K\n\nmain : Int\nmain = K.main + 1\n")
 
+-- ── a drive that served the stdlib ───────────────────────────────────────────
+
+-- [checked] as a drive that served the library modules [served] hands it: each
+-- of them with an empty tree.
+servedTrees : List String -> RunProgram -> RunProgram
+servedTrees served checked = { checked |
+  modules =
+    map
+      ((mid, decls) => if elem mid served then (mid, []) else (mid, decls))
+      checked.modules,
+}
+
+-- The load a served drive keeps beside its program: the library modules
+-- [loads] of [libraries] and the program [source], desugared.
+loadOf : List (String, String) ->
+  List String ->
+  String ->
+  List (String, List Decl)
+loadOf libraries loads source =
+  map
+    ((m, src) => (m, desugarIn m (P.parse src)))
+    (filter ((m, _) => elem m loads) libraries ++ [("app", source)])
+
+-- The program [source], loading [loads] of [libraries], prepared against their
+-- package from its full drive and as a drive that served those modules would
+-- hand it, with [redrive] as that drive's full drive of the program.
+servedAndFull : List (String, String) ->
+  List String ->
+  String ->
+  List (String, String) ->
+  (RunProgram -> Result String RunProgram) ->
+  <IO, FileRead> Result String ((PreparedVm, LinkCounts), (PreparedVm, LinkCounts))
+servedAndFull libraries loads source paths redrive = do
+  (artifact, checked) <- checkedAgainst libraries loads source paths
+  let pkg = artifact.packageInterface
+  full <- prepareLinkedVm pkg "test" "/lib" checked
+  let stdlib = ServedStdlib {
+    loadCore = [],
+    loadModules = loadOf libraries loads source,
+    fullDrive = _ => redrive checked,
+  }
+  served <- prepareServedVm pkg "test" "/lib" stdlib (servedTrees loads checked)
+  Ok (full, served)
+
+test "a served drive's program links from the load's declarations as from its trees" =
+  expectOkThen
+    (((full, fullCounts), (served, servedCounts)) => expectAll [
+      expectEqual full.bytes served.bytes,
+      expectEqual fullCounts.lowering servedCounts.lowering,
+      expectEqual (LoweredUser, 1) (servedCounts.lowering, servedCounts.drives),
+    ])
+    (servedAndFull
+      libraryModules
+      ["a", "b"]
+      programBoth
+      libraryPaths
+      (_ => Err "a program the user-only lowering takes was driven again"))
+
+test "a served drive's program on the whole path is driven again in full and links" =
+  expectOkThen
+    (((full, _), (served, counts)) => expectAll [
+      expectEqual full.bytes served.bytes,
+      expectEqual (LoweredWhole "kept", 2) (counts.lowering, counts.drives),
+    ])
+    (servedAndFull
+      withKeptMain
+      ["a", "k"]
+      "import k as K\n\nmain : Int\nmain = K.main + 1\n"
+      [("a", "/lib/a.mdk"), ("k", "/lib/k.mdk"), ("app", "/work/app.mdk")]
+      Ok)
+
+-- [source] as `main.mdk` on the linked VM (`require`) with [env] set: its exit
+-- code, stdout and stderr, and the `typecheck.module` stage count of a second run.
+linkedRun : String ->
+  List String ->
+  String ->
+  <IO, Exec, FileRead, FileWrite> Result String ((Int, String, String), String)
+linkedRun dir env source = do
+  let path = dir ++ "/main.mdk"
+  _ <- writeFile path source
+  let argv =
+    ["MEDAKA_VM_LINK=require"]
+      ++ env
+      ++ [underRoot "medaka", "run", "--engine", "vm", path]
+  ran <- boundedVerb "env" argv
+  (_, _, counts) <- boundedVerb "env" (["MEDAKA_STAGE_COUNTS=1"] ++ argv)
+  Ok (
+    ran,
+    join "" (filter (contains "typecheck.module") (lines counts)),
+  )
+
+-- A program loading several stdlib modules, whose value `main` is printed.
+severalStdlib : String
+severalStdlib =
+  "import map as M\nimport json.{Json(..), stringify}\nimport string.{toUpper}\nimport list.{sortBy}\n\nmain = (M.size (M.fromList [(1, \"a\"), (2, \"b\")]), stringify (JString \"q\"), toUpper \"hi\", sortBy (a b => compare b a) [1, 3, 2])\n"
+
+test "a served run prints what the full drive prints" = withScratchDir
+  (dir => match (
+    linkedRun dir [] severalStdlib,
+    linkedRun dir ["MEDAKA_NO_INTERFACE=1"] severalStdlib,
+  )
+    (Ok (served, servedCount), Ok (full, fullCount)) => expectAll [
+      expectEqual full served,
+      expectEqual 0 (fst3 served),
+      expectEqual "[stage]\ttypecheck.module\t1" servedCount,
+      expectNotEqual servedCount fullCount,
+    ]
+    (Err reason, _) => fail reason
+    (_, Err reason) => fail reason)
+
+fst3 : (a, b, c) -> a
+fst3 (x, _, _) = x
+
 -- Runs [source] as `main.mdk` under eval and on the linked VM (`require`), and
 -- holds the VM to eval's exit code, stdout and stderr and its link report to
 -- the lowering [lowering].
@@ -1589,6 +1703,7 @@ test "the report line carries the path, the counts and a one-line reason" = expe
           libraryFrames = 0,
           held = noneHeld,
           lowering = LoweredUser,
+          drives = 1,
         })),
     expectEqual
       "path=linked linked=2 instances=0 libraryFrames=0 lowered=whole:kept"
@@ -1599,6 +1714,18 @@ test "the report line carries the path, the counts and a one-line reason" = expe
           libraryFrames = 0,
           held = noneHeld,
           lowering = LoweredWhole "kept",
+          drives = 1,
+        })),
+    expectEqual
+      "path=linked linked=2 instances=0 libraryFrames=0 lowered=whole:kept drives=2"
+      (linkReportLine
+        (ReportLinked LinkCounts {
+          linked = 2,
+          instances = 0,
+          libraryFrames = 0,
+          held = noneHeld,
+          lowering = LoweredWhole "kept",
+          drives = 2,
         })),
     expectEqual
       "path=closed linked=0 instances=0 libraryFrames=0 reason=stale"

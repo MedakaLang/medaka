@@ -515,6 +515,7 @@ inlang-driver-build-cmd-test:
 	./medaka test compiler/tools/stdlib_fingerprint_test.mdk
 	./medaka test compiler/backend/llvm_emit_sitefiles_test.mdk
 	./medaka test compiler/tools/vm_run_test.mdk
+	./medaka test compiler/tools/run_finish_test.mdk
 	./medaka test compiler/tools/vm_report_test.mdk
 
 inlang-tools-test-cmd-test:

@@ -59,7 +59,8 @@ import bytes as B
 import set as Elems
 import string as S
 import string.{join, replaceAll, stripPrefix}
-import list.{partitionResults, nub}
+import list.{partitionResults, nub, lookup}
+import types.tc_decls.{stampGraphDecls}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -316,14 +317,17 @@ executedUnits paths outputs facts core unstamped =
 
 -- What a program linked against a package holds: the library rows it calls by
 -- native reference, the library instances it imports, the library impl frames
--- left in its object (always 0 for an accepted program) and the library
--- bindings that stay in bytecode, by class (`LibraryLinks`).
+-- left in its object (always 0 for an accepted program), the library
+-- bindings that stay in bytecode, by class (`LibraryLinks`), how it was lowered
+-- and how many drives its trees took (2 when a served drive's program went down
+-- the whole path, `prepareServedVm`).
 public export data LinkCounts = LinkCounts {
   linked : Int,
   instances : Int,
   libraryFrames : Int,
   held : HeldInBytecode,
   lowering : LinkLowering,
+  drives : Int,
 }
 
 -- How a linked program was lowered: its user modules only (`lowerUserVm`), or
@@ -357,6 +361,76 @@ prepareLinkedVm : PackageInterface ->
   Result String (PreparedVm, LinkCounts)
 prepareLinkedVm pkg fingerprint stdlibRoot checked = do
   _ <- refuseOtherSources pkg fingerprint
+  match lowerUserOnly pkg checked
+    Ok lowered => linkLowered pkg stdlibRoot lowered
+    Err reason => linkWhole reason pkg stdlibRoot checked
+
+-- The stdlib modules of a program whose drive served them from their interface
+-- files (`tools.run_finish.runDriveFor`): the load's desugared prelude and
+-- modules, whose declarations stand in for the trees a served module does not
+-- contribute, and a full drive of the same program, for a lowering that reads
+-- every module's elaborated tree.
+public export data ServedStdlib = ServedStdlib {
+  loadCore : List Decl,
+  loadModules : List (String, List Decl),
+  fullDrive : Unit -> <IO> Result String RunProgram,
+}
+
+-- `prepareLinkedVm` for a program whose drive served its stdlib modules. Only
+-- the user-only lowering can take it, as it reads no library body; a program
+-- `wholeLoweringClass` sends down the whole path is driven again in full first,
+-- and its counts say so (`drives`).
+prepareServedVm : PackageInterface ->
+  String ->
+  String ->
+  ServedStdlib ->
+  RunProgram ->
+  <IO> Result String (PreparedVm, LinkCounts)
+prepareServedVm pkg fingerprint stdlibRoot served checked = do
+  _ <- refuseOtherSources pkg fingerprint
+  match lowerUserOnly pkg (withServedDeclarations served checked)
+    Ok lowered => linkLowered pkg stdlibRoot lowered
+    Err reason => do
+      full <- served.fullDrive ()
+      (prepared, counts) <- linkWhole reason pkg stdlibRoot full
+      Ok (prepared, { counts | drives = 2 })
+
+-- [checked] with each module its drive served, whose tree is empty, given the
+-- load's declarations of it, stamped as the drive stamped the graph
+-- (`stampGraphDecls`).
+withServedDeclarations : ServedStdlib -> RunProgram -> RunProgram
+withServedDeclarations served checked =
+  let (_, stamped) =
+    stampGraphDecls checked.facts.pfSibling served.loadCore served.loadModules
+  let declared (mid, decls) = match decls
+    [] => (mid, optionOr [] (lookup mid stamped))
+    _ => (mid, decls)
+  { checked | modules = map declared checked.modules }
+
+-- A program lowered user-only: what its object is prepared from beside the
+-- lowered program, and the driver pins it holds in bytecode.
+data UserLowered = UserLowered {
+  loweredUnit : LinkedUnits,
+  loweredPins : List String,
+  loweredProgram : CProgram,
+}
+
+linkLowered : PackageInterface ->
+  String ->
+  UserLowered ->
+  Result String (PreparedVm, LinkCounts)
+linkLowered pkg stdlibRoot lowered =
+  linkUserProgram
+    pkg
+    stdlibRoot
+    lowered.loweredUnit
+    lowered.loweredPins
+    lowered.loweredProgram
+
+-- [checked]'s user modules lowered alone (`lowerUserVm`), or the class
+-- `wholeLoweringClass` names when the program cannot be linked so.
+lowerUserOnly : PackageInterface -> RunProgram -> Result String UserLowered
+lowerUserOnly pkg checked =
   let (modules, executedFacts, owner) =
     executedUnits
       checked.paths
@@ -386,14 +460,37 @@ prepareLinkedVm pkg fingerprint stdlibRoot checked = do
     unitOwner = owner,
   }
   match wholeLoweringClass pkg units origins program
-    None => linkUserProgram pkg stdlibRoot unit (driverPins libs units) program
-    Some reason =>
-      linkWholeProgram
-        reason
-        pkg
-        stdlibRoot
-        unit
-        (lowerPreparedVm linkedConfig owner executedFacts checked.core modules)
+    None => Ok UserLowered {
+      loweredUnit = unit,
+      loweredPins = driverPins libs units,
+      loweredProgram = program,
+    }
+    Some reason => Err reason
+
+-- The object of the whole [checked] program for the whole-path class [reason].
+linkWhole : String ->
+  PackageInterface ->
+  String ->
+  RunProgram ->
+  Result String (PreparedVm, LinkCounts)
+linkWhole reason pkg stdlibRoot checked =
+  let (modules, executedFacts, owner) =
+    executedUnits
+      checked.paths
+      checked.outputs
+      checked.facts
+      checked.core
+      checked.modules
+  linkWholeProgram
+    reason
+    pkg
+    stdlibRoot
+    LinkedUnits {
+      unitRuntime = checked.runtime,
+      unitModules = modules,
+      unitOwner = owner,
+    }
+    (lowerPreparedVm linkedConfig owner executedFacts checked.core modules)
 
 -- What a linked object is prepared from beside its lowered program: the
 -- desugared prelude, the stamped modules and the id of the entry module.
@@ -506,6 +603,7 @@ linkUserProgram pkg stdlibRoot unit pins lowered = do
         kept = 0,
       },
       lowering = LoweredUser,
+      drives = 1,
     },
   )
 
@@ -581,6 +679,7 @@ linkWholeProgram reason pkg stdlibRoot unit program = do
       libraryFrames = frames,
       held = links.held,
       lowering = LoweredWhole reason,
+      drives = 1,
     },
   )
 
@@ -820,12 +919,14 @@ public export data LinkReport =
   | ReportRefused String
 
 -- The one line `MEDAKA_VM_LINK_REPORT` receives. A linked line ends with how
--- the program was lowered: `lowered=user`, or `lowered=whole:<class>`.
+-- the program was lowered: `lowered=user`, or `lowered=whole:<class>`, and
+-- then `drives=2` when the program was driven a second time.
 export
 linkReportLine : LinkReport -> String
 linkReportLine (ReportLinked counts) =
   linkReportCounts "linked" counts.linked counts.instances counts.libraryFrames
     ++ " lowered=\{display counts.lowering}"
+    ++ (if counts.drives > 1 then " drives=\{counts.drives}" else "")
 linkReportLine (ReportClosed reason) =
   linkReportCounts "closed" 0 0 0 ++ linkReportReason reason
 linkReportLine (ReportRefused reason) =
@@ -878,18 +979,22 @@ sourcesFingerprint stdlibRoot = do
   csrc <- mapErr hostText (readFile "\{stdlibRoot}/core.mdk")
   stdlibFingerprint stdlibRoot rsrc csrc
 
--- Runs the checked program on the VM against the package in this binary when it
--- applies, as the closed object when it does not (unless
--- `MEDAKA_VM_LINK=require`), and refuses when it applies but disagrees with the
--- program. [stdlibRoot] is the directory the loader read the library modules
--- from.
+-- What `run --engine vm` knows of the package before it drives the program:
+-- the link policy, the package in this binary (None under `closed` or when it
+-- carries none), the fingerprint of the stdlib sources and whether the package
+-- applies to them (`packageApplies`).
+public export data LinkVerdict = LinkVerdict {
+  linkPolicy : VmLinkPolicy,
+  linkPackage : Option PackageInterface,
+  linkFingerprint : Result String String,
+  linkApplicable : Result String Unit,
+}
+
+-- The link verdict for the stdlib under [stdlibRoot]. `Err` is a policy that
+-- does not parse or a package that does not decode, which refuses the run.
 export
-runVmProgram : String ->
-  RunProgram ->
-  Option VmReportSpec ->
-  List String ->
-  <IO, FileRead> Result String Unit
-runVmProgram stdlibRoot checked reporting arguments = do
+vmLinkVerdict : String -> <IO, FileRead> Result String LinkVerdict
+vmLinkVerdict stdlibRoot = do
   policy <- vmLinkPolicy ()
   package <- if policy == LinkClosed then Ok None else binaryPackage ()
   let fingerprint = match package
@@ -900,13 +1005,42 @@ runVmProgram stdlibRoot checked reporting arguments = do
       Err "cannot fingerprint the stdlib under \{stdlibRoot}: \{reason}"
     (_, Ok sources) => packageApplies package sources
     (None, _) => packageApplies None ""
-  match (vmPathFor policy (isSome reporting) applicable, package, fingerprint)
+  Ok LinkVerdict {
+    linkPolicy = policy,
+    linkPackage = package,
+    linkFingerprint = fingerprint,
+    linkApplicable = applicable,
+  }
+
+-- Runs the checked program on the VM against the package in this binary when
+-- [link] says it applies, as the closed object when it does not (unless
+-- `MEDAKA_VM_LINK=require`), and refuses when it applies but disagrees with the
+-- program. [stdlibRoot] is the directory the loader read the library modules
+-- from; [served] is set when the drive served them (`ServedStdlib`).
+export
+runVmProgram : String ->
+  Result String LinkVerdict ->
+  Option ServedStdlib ->
+  RunProgram ->
+  Option VmReportSpec ->
+  List String ->
+  <IO, FileRead> Result String Unit
+runVmProgram stdlibRoot link served checked reporting arguments = do
+  verdict <- link
+  match (
+    vmPathFor verdict.linkPolicy (isSome reporting) verdict.linkApplicable,
+    verdict.linkPackage,
+    verdict.linkFingerprint,
+  )
     (Refused reason, _, _) => refuseWith reason
     (ViaClosed reason, _, _) => do
       _ <- writeLinkReport (ReportClosed reason)
       runExecutedVm checked reporting arguments
     (ViaPackage, Some pkg, Ok sources) =>
-      match prepareLinkedVm pkg sources stdlibRoot checked
+      let prepared = match served
+        Some stdlib => prepareServedVm pkg sources stdlibRoot stdlib checked
+        None => prepareLinkedVm pkg sources stdlibRoot checked
+      match prepared
         Err reason => refuseWith reason
         Ok (prepared, counts) => do
           _ <- writeLinkReport (ReportLinked counts)

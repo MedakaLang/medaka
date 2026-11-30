@@ -132,6 +132,7 @@ faultComponent (Malformed _) = "file"
 faultComponent (StaleKey component) = component
 
 -- Whether `MEDAKA_NO_INTERFACE` is set to anything: no interface file is read.
+export
 interfacesDisabled : Unit -> <IO> Bool
 interfacesDisabled _ = envOr "MEDAKA_NO_INTERFACE" "" /= ""
 
@@ -643,12 +644,12 @@ verdictAmong keys root path = match moduleIdUnder root path
     None => FileStale "source"
     Some key => moduleFileVerdict key path
 
--- ---- serving a check's stdlib modules ----
--- A `check` seeds the process module cache from the fresh file of each stdlib
--- module its program loads, and its read-only drive serves them
--- (`types.serve_policy`).  A seeded interface is read under the key that drive
--- gives the module: its source key, the identity each direct import was seeded
--- with, and the drive's IO join, rendered.  Only the section whose joins hold that
+-- ---- serving a program's stdlib modules ----
+-- A `check`, and a `run --engine vm` that links the package, seed the process
+-- module cache from the fresh file of each stdlib module the program loads, and
+-- their read-only drive serves them (`types.serve_policy`).  A seeded interface is
+-- read under the key that drive gives the module: its source key, the identity
+-- each direct import was seeded with, and the drive's IO join, rendered.  Only the section whose joins hold that
 -- join is decoded; a file with none is a miss.  A module one of whose stdlib
 -- imports was not seeded is not seeded either, as its key could never match:
 -- its file's header alone is read, for the stale line.
@@ -665,18 +666,18 @@ driveJoin _ =
     gctx.effectDomains.value
     (driveInputsFor !selectedProfile False [])).tcIoJoin
 
--- The check family's stdlib module files, once [loaded] are: seed the module
--- cache from each fresh one and report the stale ones in one line, through
--- [stop] under MEDAKA_STRICT (`reportStaleLine`).  Only `check` and `check
--- --json` call this: the LSP, the MCP server and every other verb seed no module
--- file.
+-- The stdlib module files of a drive that serves them, once [loaded] are: seed
+-- the module cache from each fresh one and report the stale ones in one line,
+-- through [stop] under MEDAKA_STRICT (`reportStaleLine`).  `check`, `check --json`
+-- and a `run` whose drive serves the stdlib (`tools.run_finish.runDriveFor`) call
+-- this: the LSP, the MCP server and every other verb seed no module file.
 export
-seedCheckFiles : (String -> <IO> Unit) ->
+seedStdlibFiles : (String -> <IO> Unit) ->
   PreludeInputs ->
   List String ->
   List LoadedDecls ->
   <IO> Unit
-seedCheckFiles stop inputs owned loaded =
+seedStdlibFiles stop inputs owned loaded =
   reportStaleLine
     stop
     None
@@ -705,6 +706,13 @@ seedModuleFiles inputs owned loaded
       raiseHighWaterTo done.sdHigh
       reverse done.sdVerdicts
 
+-- Whether a load holds a stdlib module before its entry, one a seed reads the
+-- file of (`stdlibModulesOf`).
+export
+loadsStdlibModule : String -> List String -> List LoadedDecls -> Bool
+loadsStdlibModule stdlibDir owned loaded =
+  any (isStdlibModule stdlibDir (omFromNames owned omEmpty)) (initList loaded)
+
 -- The stdlib modules of a load before its entry: owned by the stdlib and read
 -- from the file their id names below [stdlibDir], so a user module that shares a
 -- stdlib module's id is not one of them.
@@ -716,7 +724,7 @@ stdlibModulesOf stdlibDir owned loaded =
   let ownedSet = omFromNames owned omEmpty
   filterMap
     ((mid, path, decls) =>
-      if omHasKey mid ownedSet && moduleIdUnder stdlibDir path == Some mid then
+      if isStdlibModule stdlibDir ownedSet (mid, path, decls) then
         map
           (src => LoadedModule {
             lmId = mid,
@@ -728,6 +736,10 @@ stdlibModulesOf stdlibDir owned loaded =
       else
         None)
     (initList loaded)
+
+isStdlibModule : String -> OrdMap Unit -> LoadedDecls -> Bool
+isStdlibModule stdlibDir owned (mid, path, _) =
+  omHasKey mid owned && moduleIdUnder stdlibDir path == Some mid
 
 -- The seed so far: the identity each seeded module was given, the largest
 -- high-water of the files read, and each module's verdict, newest first.

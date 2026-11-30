@@ -161,6 +161,8 @@ diagsServe st = ModuleServe {
 -- module's trees (`ModuleTrees`).  The key's graph part also names the drive's
 -- selection and the promotion harvest of the modules before this one, which its
 -- marking reads.  A served module contributes its own promotions to the harvest.
+-- A read-only tree drive serves what interface files hold, which carry no trees:
+-- a module it serves contributes no tree, nor its binder rows (`fileServed`).
 export
 treeServe : ServeState -> ModuleServe DiagsPayload
 treeServe st = diagsServe { st | ssTrees = True }
@@ -189,7 +191,7 @@ serveStep st mid prog prev =
       match servable st (moduleCacheHit key)
         Some mi =>
           let ((_, (schemes, errs, warns)), own) =
-            applyModuleInterface prev.mcGraph mi
+            applyModuleInterface prev.mcGraph (fileServed st mi)
           ServeHit
             own
             (if isSubject prev mid then privateBindingsOf mi else [])
@@ -266,11 +268,20 @@ graphPart st prev
     else
       graph
 
--- A tree drive serves only an interface that carries trees.
+-- A recording tree drive serves only an interface that carries trees.
 servable : ServeState -> Option ModuleInterface -> Option ModuleInterface
 servable st (Some mi)
-  | st.ssTrees && isNone mi.miTrees = None
+  | st.ssTrees && st.ssRecords && isNone mi.miTrees = None
 servable _ hit = hit
+
+-- What a read-only tree drive applies of an interface it serves: every row but
+-- the binder rows.  A file's binder ordinals are its writer's, so they would
+-- alias this process's in the table the run's lowering reads by ordinal; that
+-- lowering reads no library binder row.
+fileServed : ServeState -> ModuleInterface -> ModuleInterface
+fileServed st mi
+  | st.ssTrees && not st.ssRecords = { mi | miBinders = [] }
+  | otherwise = mi
 
 servedTrees : ServeState -> ModuleCtx -> ModuleInterface -> List Decl
 servedTrees st prev mi = match mi.miTrees

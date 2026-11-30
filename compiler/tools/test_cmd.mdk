@@ -1368,6 +1368,7 @@ keyedElab sibling rsrc csrc chainKey mods valueMain pairs =
   elaborateModulesChainReport
     (testDriveInputs sibling coreDecls)
     valueMain
+    None
     (preludeGeneration rsrc csrc)
     chainKey
     (Recording (graphIdOf mods).giSteps)

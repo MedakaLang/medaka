@@ -493,7 +493,7 @@ both CI binary setups call `interface write --stdlib` and `interface verify --st
 is 10: the index line repeats the header's high-water, which the header's digest covers, and a
 header whose `(high n)` is not the index's is refused (`stale: file`) before any section is read.
 
-`check` and `check --json` serve a stdlib module from its `.mdki` when the file is fresh (its key
+`check`, `check --json` and a linked `run --engine vm` serve a stdlib module from its `.mdki` when the file is fresh (its key
 matches the module's import closure now) and holds a section for the drive's IO join; every other
 module is checked, and so is every module that imports one that was. A file that is missing, or has
 no section for the join (`--target wasmgc/edge`), is checked silently. A file that is stale or does
@@ -504,7 +504,9 @@ on stderr too, not in the envelope. When the prelude's text moved, core's own li
 (`prelude interface stale: ...`) comes first. `MEDAKA_NO_INTERFACE=1` turns every module's file off
 with core's, silently. `MEDAKA_STRICT` (any non-empty value) stops the verb on the stale line with
 exit 1, as it does for core's. A section other than the one the join selects is not read on this
-path, so only `interface show` verifies it. No other verb reads a module's file.
+path, so only `interface show` verifies it. The VM run takes the full drive when the package
+does not apply, `MEDAKA_VM_LINK=closed`, or `--json` is selected. If user-only lowering
+cannot handle a program after a served drive, the run retries with the full drive.
 
 ✅ **DRAINED by S-5.** `check --types` under `--json` used to be a silent drop: `medaka check
 --types ok.mdk` printed `main : Unit`; `medaka check --json --types ok.mdk` printed the same
