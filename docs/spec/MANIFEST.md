@@ -1546,7 +1546,7 @@ What the language server shows, whether or not the open file imports anything:
 
 Not covered: re-analysing the other open documents of a project when one analysis sees
 the manifest change (a document keeps the copy it was last analysed with), and
-retracting a document's diagnostics when it is closed.
+clearing a closed document's own diagnostics at the close (they are cleared the next time the file is published).
 
 ### Not enforced
 

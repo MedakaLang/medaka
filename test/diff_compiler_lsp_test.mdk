@@ -2047,7 +2047,7 @@ driveEditing : String ->
   <Exec, IO> (List String, String)
 driveEditing outFile first published edit rest =
   driveWith
-    "o=\"$4\"; { printf '%s' \"$1\"; n=0; until [ \"$(grep -o publishDiagnostics \"$o\" | wc -l)\" -ge \"$5\" ] || [ $n -ge 600 ]; do sleep 0.1; n=$((n+1)); done; sh -c \"$6\"; printf '%s' \"$3\"; } | \"$2\" lsp > \"$o\"; s=$?; cat \"$o\"; exit $s"
+    "o=\"$4\"; : > \"$o\"; { printf '%s' \"$1\"; n=0; until [ \"$(grep -o publishDiagnostics \"$o\" | wc -l)\" -ge \"$5\" ] || [ $n -ge 600 ]; do sleep 0.1; n=$((n+1)); done; sh -c \"$6\"; printf '%s' \"$3\"; } | \"$2\" lsp > \"$o\"; s=$?; cat \"$o\"; exit $s"
     [join "" (map frame rest), outFile, intToString published, edit]
     first
 
