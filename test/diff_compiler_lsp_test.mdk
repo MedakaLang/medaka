@@ -2080,6 +2080,123 @@ test "a package fault the disk repairs is cleared on the manifest" = withScratch
           ("no URI through ..", expectEqual [] (dotDotUris objs)),
         ])
 
+-- A project whose manifest has [manifestText] and whose only file imports nothing.
+soloProject : String -> String -> <FileWrite, IO> Result String Unit
+soloProject dir manifestText = layOut "\{dir}/app" [
+  ("medaka.toml", manifestText),
+  ("main.mdk", soloMain),
+]
+
+soloMain : String
+soloMain = "main = println \"hi\"\n"
+
+refusedManifest : String
+refusedManifest = "[package]\nname = \"app\"\nx = junk\n"
+
+missingDepManifest : String
+missingDepManifest =
+  "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+
+-- The checks of a buffer that imports nothing in a project whose manifest is
+-- refused: one fault on the manifest and the same one at the start of the
+-- buffer, in `check`'s code, and no URI through `..`.
+expectGraphFaultOnBoth : String ->
+  String ->
+  List String ->
+  List Json ->
+  String ->
+  Expectation
+expectGraphFaultOnBoth uri manifestUri errors objs wording = expectEach [
+  ("process", expectEqual [] errors),
+  ("manifest count", expectEqual 1 (length (onUri objs manifestUri))),
+  ("buffer count", expectEqual 1 (length (onUri objs uri))),
+  (
+    "buffer at the start",
+    expectEqual [Some (coordRange 0 0 0)] (map (get "range") (onUri objs uri)),
+  ),
+  (
+    "codes",
+    expectEqual
+      [Some (JString "R-PACKAGE-MANIFEST"), Some (JString "R-PACKAGE-MANIFEST")]
+      (map (get "code") (onUri objs manifestUri ++ onUri objs uri)),
+  ),
+  (
+    "same message on both",
+    expectEqual
+      (map (strField "message") (onUri objs manifestUri))
+      (map (strField "message") (onUri objs uri)),
+  ),
+  (
+    "check's wording",
+    expectEqual
+      [True]
+      (map (d => contains wording (strField "message" d)) (onUri objs uri)),
+  ),
+  ("no URI through ..", expectEqual [] (dotDotUris objs)),
+]
+
+test "a refused manifest line is published on the manifest and on a buffer that imports nothing" = withScratchDir
+  (dir => match soloProject dir refusedManifest
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/app/medaka.toml"
+      let (errors, out) = drive [didOpenMsg uri soloMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          expectGraphFaultOnBoth
+            uri
+            manifestUri
+            errors
+            objs
+            "medaka.toml:3: the line `x = junk` is not read")
+
+test "a missing path dependency is published on the manifest and on a buffer that imports nothing" = withScratchDir
+  (dir => match soloProject dir missingDepManifest
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/app/medaka.toml"
+      let (errors, out) = drive [didOpenMsg uri soloMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          expectGraphFaultOnBoth
+            uri
+            manifestUri
+            errors
+            objs
+            "dependency `x` names a directory that does not exist")
+
+test "a manifest the disk repairs is cleared on a buffer that imports nothing" = withScratchDir
+  (dir => match soloProject dir refusedManifest
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/app/medaka.toml"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri soloMain]
+          2
+          "printf '[package]\\nname = \"app\"\\n' > '\{dir}/app/medaka.toml'"
+          [didChangeMsg uri soloMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "manifest faulted, then cleared",
+            expectEqual [1, 0] (countsOn objs manifestUri),
+          ),
+          (
+            "buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri),
+          ),
+          ("no URI through ..", expectEqual [] (dotDotUris objs)),
+        ])
+
 -- `app` depends on `dep`, whose module imports a module nobody has.
 brokenDepProject : String -> <FileWrite, IO> Result String Unit
 brokenDepProject dir = do

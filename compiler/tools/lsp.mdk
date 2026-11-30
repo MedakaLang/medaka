@@ -73,6 +73,7 @@ import driver.diagnostics.{
   fileFront,
   FrontOutput(..),
   analyzeProjectKeyedSources,
+  loadErrorDiag,
   projectEntryAnalysisOr,
   ProjectLoad(..),
   openQuery,
@@ -84,7 +85,7 @@ import driver.diagnostics.{
 }
 import driver.loader.{
   entryFileOf, findProjectRootOrSelf, parseCachedLocated, retainParsed,
-  clearLoadedSourceRecords
+  clearLoadedSourceRecords, packageFaultsOf, targetSearchRoots
 }
 import driver.package_graph.{entryDirOf}
 import support.ordmap.{
@@ -1933,7 +1934,26 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
             Some (KeptOne text (reportEnv report))
           else
             None
-        Analysis (own diags) omEmpty kept
+        let (project, atDoc) = graphJudgement stdlibDir uri text
+        Analysis (project ++ own (diags ++ atDoc)) omEmpty kept
+
+-- The judgement of the package graph of the project holding a document that
+-- imports nothing, which is what the project path states for one that does: the
+-- project's own owner holds the manifest the faults name, and the document is
+-- given the same faults at the start of its first line. A valid graph states
+-- the project's manifests clean.
+graphJudgement : String ->
+  String ->
+  String ->
+  <IO> (List (Owner, List (String, List Diag)), List Diag)
+graphJudgement stdlibDir uri text =
+  let rootFile = pathOfUri uri
+  let owner = OwnerProject (canonicalOrSelf (lspProjectDir stdlibDir rootFile))
+  match packageFaultsOf rootFile (targetSearchRoots stdlibDir rootFile)
+    None => ([(owner, [])], [])
+    Some fault =>
+      let (file, _, d) = loadErrorDiag (Some stdlibDir) text rootFile fault
+      ([(owner, [(file, [d])])], atEntry rootFile False d)
 
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the
