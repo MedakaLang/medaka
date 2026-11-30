@@ -62,12 +62,9 @@ coreAliasSchemes : UsePath -> List (String, a) -> List (String, a)
 coreOwnContexts : ModuleCtx -> Map String (List VecObl)
 coreQualScheme : String -> (String, a) -> (String, a)
 coreRenameScheme : List (String, a) -> UseMember -> List (String, a)
-deAliasMethodImports : List (String, List String) -> Decl -> List Decl
 deAliasMethodMembers : List (String, String) -> Decl -> Decl
 declBodyVars : String -> List Decl -> List String
 declBodyVarsOf : String -> Decl -> List String
-declMethodNames : List Decl -> List String
-declMethodNamesOf : Decl -> List String
 defaultDriveInputs : DriveInputs
 dispositionRowsOfImpl : ImplEnv -> ImplRow -> ClassEnv -> List (InstanceShape, String, MethodDisposition)
 dispositionRowsOfImpls : ImplEnv -> List ImplRow -> ClassEnv -> List (InstanceShape, String, MethodDisposition)
@@ -114,8 +111,6 @@ judgeMainUse : ModuleCtx -> (Mono -> Unit) -> Scheme -> Mono
 keepsMember : List (String, String) -> UseMember -> Bool
 lastInvocationOps : DriveOutputs -> InvocationOps
 mainHasObligations : ModuleCtx -> Bool
-methodMembersOf : List String -> Loc -> List UseMember
-methodsPerMidGo : List (String, List String) -> Map String (List (String, List String)) -> List (String, List Decl) -> List (String, List String)
 modDiagErrs : (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List TcDiag
 moduleImportSeed : ModuleCtx -> List (String, Scheme) -> List (String, (Option String, ExportBinding)) -> ModuleSeed
 moduleSeedFor : ModuleCtx -> List (String, Scheme) -> List (String, ExportBinding) -> String -> List Decl -> List (String, List (String, ExportBinding)) -> ModuleSeed
@@ -132,8 +127,6 @@ preludeReturnPosDictNames : List Decl -> List Decl -> List String
 publishOwn : ModuleCtx -> List (String, Scheme) -> List (String, PubScheme)
 reexportSeed : GraphCtx -> List (String, a) -> List Decl -> List (String, List (String, a)) -> (List Decl -> List UsePath) -> List (String, a)
 reexportSeedOf : GraphCtx -> List (String, a) -> List (String, List (String, a)) -> UsePath -> List (String, a)
-renameAliasedMethods : List Decl -> List (String, List Decl) -> (Map String (List (String, String)), List (String, List Decl))
-renameAliasedMethodsIn : List (String, List String) -> (String, List Decl) -> (String, List Decl)
 renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 resolveAliasMethodSpellings : GraphCtx -> (String, List Decl) -> (String, List Decl)
 schemeLines : List (String, PubScheme) -> List String
@@ -145,7 +138,6 @@ setDictEligible : GraphCtx -> List String -> Unit
 setMainSchemeIfEntry : GraphCtx -> ModulePlace -> List (String, PubScheme) -> Unit
 stampedGraph : DriveInputs -> ResolvedProgram -> (List Decl, List (String, List Decl))
 suppliedBy : Option String -> (String, a) -> (String, (Option String, a))
-synthesizedAdmissions : List (String, List String) -> List Decl -> List (String, String)
 tcConfigOf : List (String, Param) -> DriveInputs -> TcConfig
 treeArmElab : DriveInputs -> List Decl -> Option PreludeElab
 treeArmHit : DriveInputs -> List Decl -> GraphCtx -> Option (PreludeElab, PreludeInterface)
