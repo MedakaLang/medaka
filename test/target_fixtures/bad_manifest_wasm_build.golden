@@ -1,0 +1,6 @@
+exit=0
+--- stdout
+[perf] total
+<fixtures>/bad_manifest_wasm/medaka.toml:7: the line `[dependencies` is not read (expected '=' in: [dependencies). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.
+build=1
+--- stderr

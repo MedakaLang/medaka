@@ -24,10 +24,11 @@ import toml.{Toml(..), TomlValue(..), parse}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
-  toChars
+  toChars, toUpper
 }
 import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.util.{escOneHex2}
 
 -- ── the lines of a manifest ─────────────────────────────────────────────────
 
@@ -45,8 +46,9 @@ public export data Opener =
 -- carries the section it opens, named as `toml.parse` qualifies the keys under
 -- it (`gate.1` under the second `[[gate]]`), and whether it opens an element
 -- of an array of tables.  A key carries its section (`""` before any header),
--- the key as `toml.parse` returns it, quotes kept, and its value.  A refused
--- line carries `toml.parse`'s reason and the value it opens, if it opens one.
+-- the key as `toml.parse` returns it (a quoted key decoded, so `"m"` is `m`),
+-- and its value.  A refused line carries `toml.parse`'s reason and the value
+-- it opens, if it opens one.
 -- A blank or comment line is no line of the list.
 public export data ManifestLine =
   | HeaderLine Int String Bool String
@@ -165,13 +167,17 @@ openerOf line = do
   else
     None
 
--- [line] cut at the `=` that ends its key, the key and the value each
--- trimmed, or `None` when it has none.  A TOML key may quote a segment, and a
--- quoted segment may hold a `=`, so the cut is at the first `=` outside quotes.
+-- [line] cut at the `=` that ends its key: the key as `toml.parse` reads it
+-- and the value trimmed, or `None` when the line has no `=` outside quotes or
+-- its text before that `=` is no TOML key.  A TOML key may be quoted, and a
+-- quoted key may hold a `=`, so the cut is at the first `=` outside quotes;
+-- the text before it is read by `toml.parse` as a key, never by a key reader
+-- of this module.
 keyAndValue : String -> Option (String, String)
 keyAndValue line = do
-  (key, value) <- cutAtKeyEnd [] (charsOf line)
-  Some (trimAscii (fromChars key), trimAscii (fromChars value))
+  (keyText, value) <- cutAtKeyEnd [] (charsOf line)
+  key <- probedKey "\{trimAscii (fromChars keyText)} = 0"
+  Some (key, trimAscii (fromChars value))
 
 -- [cs] cut at its first `=` outside quotes, with [seen] the characters before
 -- [cs], last first.
@@ -185,14 +191,21 @@ cutAtKeyEnd seen (c :: rest)
     cutAtKeyEnd (L.reverse quoted ++ (c :: seen)) after
   | otherwise = cutAtKeyEnd (c :: seen) rest
 
-{- | The key of a line as TOML splits the line: the text before its first `=`
-   outside quotes, trimmed, with its quotes.  `None` when it has no such `=`.
+{- | The key of a line as `toml.parse` reads the text before the line's first
+   `=` outside quotes: a quoted key decoded.  `None` when the line has no such
+   `=`, or that text is no TOML key.
 
    > lineKey "allow-internal = True"
    Some "allow-internal"
 
    > lineKey "\"a=b\" = \"\"\""
-   Some "\"a=b\""
+   Some "a=b"
+
+   > lineKey "'m' = vendor"
+   Some "m"
+
+   > lineKey "k # = \"\"\""
+   None
 
    > lineKey "[dependencies"
    None -}
@@ -235,7 +248,9 @@ afterQuote quote (c :: rest)
 -- The characters after the three quotes that close a multi-line string, its
 -- text [cs] after the three that open it, or `None` when it does not close on
 -- the line.  In a [basic] string (`"""`) a backslash escapes the character
--- after it; a literal one (`'''`) has no escapes.
+-- after it; a literal one (`'''`) has no escapes.  A run of three to five
+-- quotes closes the string at its last three, so the others are the string's
+-- text.
 afterTriple : Bool -> List Char -> Option (List Char)
 afterTriple basic cs = go cs
   where
@@ -243,7 +258,9 @@ afterTriple basic cs = go cs
     go [] = None
     go (c :: rest)
       | basic && c == '\\' = go (L.drop 1 rest)
-      | c == quote && L.take 2 rest == [quote, quote] = Some (L.drop 2 rest)
+      | c == quote =
+        let more = length (L.takeWhile (== quote) rest)
+        if more >= 2 then Some (L.drop more rest) else go (L.drop more rest)
       | otherwise = go rest
 
 {- | The code point of the first control character of [value] (U+0000 to
@@ -281,6 +298,58 @@ readManifestAt dir =
 export
 notAString : String -> String -> String
 notAString key remedy = "`\{key}` is not a string; write \{remedy}"
+
+{- | The fault of the key [key] whose path value holds the control character
+   [code] (`controlIn`).
+
+   > controlCharText "m" 10
+   "`m` holds a control character (U+000A), which a path cannot hold; write the path without the escape" -}
+export
+controlCharText : String -> Int -> String
+controlCharText key code =
+  "`\{key}` holds a control character (\{codePointText code}), which a path cannot hold; write the path without the escape"
+
+{- | The fault of the library name [name] that holds the control character
+   [code] (`controlIn`).  The name is printed as TOML writes it, so the text
+   holds no raw control character.
+
+   > controlNameText "a\nb" 10
+   "`\"a\\nb\"` holds a control character (U+000A), which a library name cannot hold; write the name without the escape" -}
+export
+controlNameText : String -> Int -> String
+controlNameText name code =
+  "`\{display (TString name)}` holds a control character (\{codePointText code}), which a library name cannot hold; write the name without the escape"
+
+{- | The line that writes [value] under [key], as the reader reads it back: the
+   key bare when it is a bare key and a basic string otherwise, the value a
+   basic string.
+
+   > keyValueLine "twice" "../dep/vendor"
+   "twice = \"../dep/vendor\""
+
+   > keyValueLine "stdc++" "vendor/lib"
+   "\"stdc++\" = \"vendor/lib\""
+
+   > keyValueLine "a\"b" "d\\e"
+   "\"a\\\"b\" = \"d\\\\e\"" -}
+export
+keyValueLine : String -> String -> String
+keyValueLine key value = "\{keyText key} = \{display (TString value)}"
+
+-- [key] as a line writes it: bare when `toml.parse` reads the bare text as the
+-- key itself, a basic string otherwise.
+keyText : String -> String
+keyText key = match parse "\{key} = \"\""
+  Ok (Toml [(k, TString "")]) if k == key => key
+  _ => display (TString key)
+
+{- | A code point below U+0100 as `U+` and four uppercase hex digits.
+
+   > codePointText 31
+   "U+001F" -}
+export
+codePointText : Int -> String
+codePointText code = "U+00\{toUpper (escOneHex2 code)}"
 
 {- | `profile` from the `[target]` section of a manifest's lines, `Ok None`
    when the manifest states no `[target]` key at all, and `Err` with the reason

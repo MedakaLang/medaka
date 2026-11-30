@@ -78,10 +78,16 @@ handle that outlives one function. Build it as below, from inside this project
 
 ## Using it from another project
 
-`medaka build` reads `[foreign-libraries]` from the manifest of the program
-being built only, so a project that depends on `sqlite3` declares the library
-itself; a dependency's own line is not passed on, and without it the link
-fails with `undefined symbol: sqlite3_…`.
+`medaka build` links the libraries that every package of the build declares, so
+the name `sqlite3` reaches the link line of a project that depends on `sqlite3`
+through `sqlite3/medaka.toml`. The directory does not: a dependency's directory
+is never searched, and the consumer's own `[foreign-libraries]` line says where
+the consumer's copy of the library is. Without that line the build stops, naming
+`sqlite3`'s manifest and the line to write:
+
+```
+error [B-FFI-LIB-NOT-FOUND]: foreign library `sqlite3` not found in the linker's default search path; it is declared at ./../sqlite3/medaka.toml:6, whose directory is not searched; write `sqlite3 = "../sqlite3/vendor"` under [foreign-libraries] in ./medaka.toml
+```
 
 ```toml
 [package]
@@ -97,7 +103,10 @@ sqlite3 = "../sqlite3/vendor"
 
 The modules are then `sqlite3.lib.db`, `sqlite3.lib.value` and
 `sqlite3.lib.error` (`lib.raw` and `lib.cmem` are the unchecked layer under
-them). With the `-dev` package installed, `sqlite3 = ""` works as well.
+them). With the `-dev` package installed, `sqlite3 = ""` works as well. Where
+the linker already finds `libsqlite3.so`, the line can be left out: the build
+links, and prints one note that the `vendor` directory of `sqlite3` is not
+searched and the line that would search it.
 
 ## The API
 

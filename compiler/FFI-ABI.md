@@ -29,10 +29,13 @@ this doc specifies is still NOT done, deliberately:
   goes back to naming NO shape — never leave it recommending one that silently
   drops the data ([W-QUIETER]).**
 * **Linkage** — landed (S-ffi-linkage, #2075). A `[foreign-libraries]` table in
-  `medaka.toml` (`readForeignLibs`/`libLinkFlags`, `compiler/driver/build_cmd.mdk`)
+  `medaka.toml` (`linkPlanOf`, `readForeignLibs`, `compiler/driver/link_libraries.mdk`; `libLinkFlags`, `compiler/driver/build_cmd.mdk`)
   links a named library by searching its declared directory, falling back to the
-  linker's default search path; a missing library is a located
-  `B-FFI-LIB-NOT-FOUND` diagnostic naming the library, key, and manifest path —
+  linker's default search path. The tables of every package of the build declare
+  libraries, and only the root manifest's values are search directories
+  (`docs/spec/MANIFEST.md`, `[foreign-libraries]`). A missing library is a located
+  `B-FFI-LIB-NOT-FOUND` diagnostic naming the library, the manifest and line that
+  declared it, and the root line to write —
   not a raw `clang`/`ld` wall. No `[foreign-libraries]` table: the link line is
   byte-identical to a project with none (verified by argv capture, not by
   inspection).

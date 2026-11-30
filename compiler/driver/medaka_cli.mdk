@@ -1605,8 +1605,11 @@ runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
               stageExit 1
           Err rep => match rep.diagEnvelope
             -- The front end refused the program.
-            Some (_, envelope) =>
-              println (withPreludeFields notices envelope)
+            Some (entry, envelope) =>
+              println
+                (withPreludeFields
+                  notices
+                  (envelopeWithNotes entry rep.notes envelope))
               stageExit 1
             -- A build-stage FAILURE already carried its notes: they are
             -- part of the rendered message, exactly as the plain CLI

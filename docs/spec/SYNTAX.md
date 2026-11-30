@@ -1490,7 +1490,9 @@ curl = ""
 ```
 
 `mylib = "vendor/lib"` becomes `-Lvendor/lib -lmylib`. Directories are resolved
-relative to the project root. Blank lines and lines whose first non-whitespace
+relative to the project root. A package the project depends on may declare libraries
+too: their names are linked and their directories are not searched
+(`docs/spec/MANIFEST.md`, `[foreign-libraries]`). Blank lines and lines whose first non-whitespace
 character is `#` are comments and declare no library. A declared library that
 does not resolve is a `B-FFI-LIB-NOT-FOUND` diagnostic naming the library, the
 manifest key, and the manifest path — not a raw linker wall. A project with no

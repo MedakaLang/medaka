@@ -1,5 +1,5 @@
 # META
-source_lines=78
+source_lines=80
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/profile_select.mdk — which target profile a verb typechecks
@@ -8,9 +8,11 @@ stages=DESUGAR,MARK
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
 import support.path.{hostText, canonicalOrSelf}
-import support.manifest.{controlIn, targetProfile, readManifestText}
+import support.manifest.{
+  codePointText, controlIn, targetProfile, readManifestText
+}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
-import driver.loader.{findProjectRoot, codePointText}
+import driver.loader.{findProjectRoot}
 import driver.package_graph.{entryDirOf}
 
 -- The `medaka.toml` of the project holding `entry`, whose package is found from
@@ -83,9 +85,9 @@ carryProjectProfile flagValue stdlibDir entry =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "controlIn" false) (mem "targetProfile" false) (mem "readManifestText" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "codePointText" false) (mem "controlIn" false) (mem "targetProfile" false) (mem "readManifestText" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "codePointText" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "manifestPathOf" ((PVar "stdlibDir") (PVar "entry")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry")) (EVar "canonicalOrSelf")) (EVar "findProjectRoot")) (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (ELit (LString "/medaka.toml")))))))
@@ -101,9 +103,9 @@ carryProjectProfile flagValue stdlibDir entry =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "controlIn" false) (mem "targetProfile" false) (mem "readManifestText" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "codePointText" false) (mem "controlIn" false) (mem "targetProfile" false) (mem "readManifestText" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "codePointText" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "manifestPathOf" ((PVar "stdlibDir") (PVar "entry")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry")) (EVar "canonicalOrSelf")) (EVar "findProjectRoot")) (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (ELit (LString "/medaka.toml")))))))

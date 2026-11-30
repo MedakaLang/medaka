@@ -86,10 +86,11 @@ bound vacuous; the library's own signatures never say `IO`, and its demo's manif
   vendor` links `vendor/libsqlite3.so` to the installed runtime library (`libsqlite3.so.0`), so no
   `-dev` package and no header are needed; the binary records the soname and loads the system copy
   at run time. With the `-dev` package installed, `sqlite3 = ""` works as well.
-- **Consumers declare the library themselves.** `medaka build` reads `[foreign-libraries]` from the
-  entry project only (`compiler/driver/build_cmd.mdk`), so a project that depends on
-  `sqlite3` adds `sqlite3 = "<path>/sqlite3/vendor"` (or `""`) to its own manifest; without it the
-  link fails with `undefined symbol: sqlite3_…`.
+- **Consumers name the directory themselves.** `medaka build` links the libraries every package of
+  the build declares, so the name `sqlite3` reaches a consumer's link line from
+  `sqlite3/medaka.toml`; a search directory is the root manifest's alone, so a project that depends
+  on `sqlite3` adds `sqlite3 = "<path>/sqlite3/vendor"` (or `""`) to its own manifest; without it
+  the build stops with `B-FFI-LIB-NOT-FOUND`, naming `sqlite3`'s manifest and the line to write.
 - **Bundled (later).** An amalgamation built to `vendor/libsqlite3.a` by the project Makefile
   (measured: 23 s, 1.9 MB, static). Whether its source is committed is a decision for Val.
 - **Floor and platforms.** SQLite 3.37.0 or newer (`sqlite3_changes64`); tested with 3.46.1. Linux
