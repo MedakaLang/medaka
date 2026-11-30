@@ -65,6 +65,10 @@ Val, 2026-10-18: follow Rust's decisions, and deviate only with a good reason.
 | Gate-tests under `test/`, and a `*_test.mdk` with no subject beside it | Exported names only, as today | Integration tests under `tests/` |
 | What a module interface records | `ModuleInterface` (`compiler/ARCHITECTURE.md` A7, D6) carries the private surface too, so a sibling can be checked against an interface | `.rmeta` |
 
+An interface the subject imports comes with its methods: the sibling's `A.empty` (through
+`import subject as A`) or `wt` (through `import subject.{weight as wt}`) is that interface's
+method, dispatched at its type as if the sibling had imported the interface itself.
+
 ### 3.2 Deviations
 
 1. **The subject does not declare its tests.** Rust needs the parent to write `mod tests;`.

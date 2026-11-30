@@ -1523,6 +1523,9 @@ siblingCases = [
   ("pchain", "2\n"),
   ("pduo", "200\n"),
   ("pshadow", "6\n"),
+  ("pcarry", "7\n5\n40\n[]\n3\n"),
+  ("pdup", "40\n"),
+  ("pladder", "30\n"),
 ]
 
 siblingVerb : String -> String -> <Exec, IO> Result String (Int, String, String)
@@ -1610,7 +1613,8 @@ test "a test sibling's rows pass under medaka test eval and native" =
 -- subject's sibling: check, run and build reject it alike.  `other_5` is the
 -- one acceptance: an impl is not a name, so importing the type is enough.
 -- `xduo_test` is another subject's sibling, and `rename_test` names a renamed
--- import its subject's full view does not carry.
+-- import its subject's full view does not carry.  `other_9` names, through an
+-- alias, an interface method its subject only imports.
 siblingTwins : List (String, String)
 siblingTwins = [
   ("other_1", "has no export `step`"),
@@ -1622,6 +1626,7 @@ siblingTwins = [
   ("other_8", "has no export `last`"),
   ("xduo_test", "has no export `step`"),
   ("rename_test", "has no export `lst`"),
+  ("other_9", "does not define `empty`"),
 ]
 
 test "the non-sibling twin of each case is rejected alike by check, run and build" = withScratchDir

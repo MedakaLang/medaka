@@ -996,8 +996,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
       envSeed
       (filterList
         methodBound
-        (importedMethodBindingNames gctx prog0 aliasSpellings))
-      (nameableIfaceMethodSet gctx prog0)
+        (importedMethodBindingNames gctx mid prog0 aliasSpellings))
+      (nameableIfaceMethodSet gctx mid prog0)
       visibleMethodRowIndex
   let envGlobal =
     extendVars (extendMethodRows envImported currentMethodRows) externS
@@ -2157,11 +2157,12 @@ publicDataScopeDecls prog0 =
 -- names, and module-alias-qualified names.  `lookupBinding` below remains the final
 -- no-new-name gate, while this bounded list avoids walking every ordinary seed binding.
 importedMethodBindingNames : GraphCtx ->
+  String ->
   List Decl ->
   List (String, String) ->
   List String
-importedMethodBindingNames gctx prog aliases =
-  flatMap snd (nameableIfaceRows gctx prog)
+importedMethodBindingNames gctx mid prog aliases =
+  flatMap snd (nameableIfaceRows gctx mid prog)
     ++ importedMemberBindingNames prog
     ++ map fst aliases
 
@@ -3127,7 +3128,7 @@ attributeModuleEntries mid prog entries =
 --
 -- A module's contribution is what it declares *plus what it re-exports*, and the second
 -- half is not optional — it is the recurrence `.claude/workstreams/TYPECHECK.md` records for
--- #1283 and `renameAliasedMethods` (`types/typecheck.mdk`) already learned for the METHOD
+-- #1283 and `renameAliasedMethods` (`types/tc_scope.mdk`) already learned for the METHOD
 -- tables: "the decl's origin names the DECLARING module and the import path names the
 -- RE-EXPORTER, so the identity test misses."  Attributing only `declTopFnNames prog` means
 -- a pure re-exporter (`export import lib.def.{f}`, whose `prog` has no function definitions at
