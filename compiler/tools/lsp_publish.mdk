@@ -1,0 +1,175 @@
+{- Which URI names a file, and what each URI shows.
+
+   A file is named by its real path as a percent-encoded `file:` URI, except an
+   open document, which keeps the URI the client opened it under. A diagnostic
+   belongs to the owner whose judgement produced it, and an owner's latest
+   judgement replaces its previous one. An open document shows its own
+   analysis's diagnostics; any other file shows the union of its owners'. A URI
+   is published when what it shows changes, `[]` once it is empty, and whenever
+   an owner restates its file. Real paths are the caller's: nothing here reads
+   the file system. -}
+
+import driver.diagnostic_value.{Diag(..), Fix(..), Severity(..)}
+import map as M
+import set as S
+import list.{sortBy}
+import percent.{decodeString, encodeString}
+import string.{join, split, stripPrefix}
+
+-- An open document by the URI the client opened it under; a project's package
+-- graph judgement and its `[target]` judgement by the project's real root
+-- directory. The two project judgements are separate owners because an
+-- analysis can make one without the other.
+public export data Owner =
+  | OwnerDoc String
+  | OwnerProject String
+  | OwnerTarget String
+  deriving (Eq, Ord, Debug)
+
+-- Every owner's latest judgement by real path, stamped with the turn that
+-- stated it: a file an owner restated after an earlier ledger's turn is
+-- published even when what it shows did not change.
+export data Ledger = Ledger Int (M.Map Owner (Int, List (String, List Diag)))
+
+export
+emptyLedger : Ledger
+emptyLedger = Ledger 0 (M.fromList [])
+
+-- [owner]'s new diagnostics by real path, replacing everything it stated before.
+export
+withOwned : Owner -> List (String, List Diag) -> Ledger -> Ledger
+withOwned owner files (Ledger turn owners) =
+  Ledger (turn + 1) (M.set owner (turn + 1, mergePaths files) owners)
+
+-- One entry per path, in first-seen order, holding every diagnostic stated for it.
+mergePaths : List (String, List Diag) -> List (String, List Diag)
+mergePaths files =
+  let byPath = M.groupByKey fst files
+  map
+    (path => (path, flatMap snd (M.getOr [] path byPath)))
+    (distinct (map fst files))
+
+distinct : List String -> List String
+distinct xs0 = go (S.fromList []) xs0
+  where
+    go _ [] = []
+    go seen (x :: rest)
+      | S.has x seen = go seen rest
+      | otherwise = x :: go (S.insert x seen) rest
+
+-- The URIs to publish, and what each shows, going from [before] to [after]
+-- with [opens] the open documents as (real path, client URI). Restated files
+-- come first, in the order their owners stated them.
+export
+publications : Ledger ->
+  Ledger ->
+  List (String, String) ->
+  List (String, List Diag)
+publications (Ledger turn before) (Ledger _ after) opens =
+  let open = M.groupByKey fst opens
+  let shownBefore = byPath before
+  let shownAfter = byPath after
+  let restated = restatedPaths turn after
+  let restatedSet = S.fromList restated
+  let others =
+    filter
+      (path => not (S.has path restatedSet))
+      (M.keys (M.union shownBefore shownAfter))
+  let published =
+    path =>
+      flatMap
+        ((uri, old, new) =>
+          if S.has path restatedSet || not (sameDiags old new) then
+            [(uri, new)]
+          else
+            [])
+        (shownAt open shownBefore shownAfter path)
+  flatMap published (restated ++ others)
+
+-- What [path] shows before and after, under each URI that names it.
+shownAt : M.Map String (List (String, String)) ->
+  M.Map String (List (Owner, List Diag)) ->
+  M.Map String (List (Owner, List Diag)) ->
+  String ->
+  List (String, List Diag, List Diag)
+shownAt open before after path = match M.get path open
+  Some docs =>
+    map ((_, uri) => (uri, ownAt uri before path, ownAt uri after path)) docs
+  None => [(fileUri path, unionAt before path, unionAt after path)]
+
+ownAt : String -> M.Map String (List (Owner, List Diag)) -> String -> List Diag
+ownAt uri shown path =
+  flatMap
+    ((owner, ds) => if owner == OwnerDoc uri then ds else [])
+    (M.getOr [] path shown)
+
+-- Each owner's diagnostics that no earlier owner states; one owner's own list
+-- is kept as it stated it.
+unionAt : M.Map String (List (Owner, List Diag)) -> String -> List Diag
+unionAt shown path = go [] (M.getOr [] path shown)
+  where
+    go _ [] = []
+    go earlier ((_, ds) :: rest) =
+      filter (d => not (any (sameDiag d) earlier)) ds ++ go (ds ++ earlier) rest
+
+byPath : M.Map Owner (Int, List (String, List Diag)) ->
+  M.Map String (List (Owner, List Diag))
+byPath owners =
+  M.foldrWithKey
+    (owner (_, files) acc =>
+      foldRight
+        ((path, ds) m => M.insertWith (++) path [(owner, ds)] m)
+        acc
+        files)
+    (M.fromList [])
+    owners
+
+restatedPaths : Int ->
+  M.Map Owner (Int, List (String, List Diag)) ->
+  List String
+restatedPaths turn owners =
+  M.values owners
+    |> filter (stated => fst stated > turn)
+    |> sortBy (a b => compare (fst a) (fst b))
+    |> flatMap (stated => map fst (snd stated))
+    |> distinct
+
+sameDiags : List Diag -> List Diag -> Bool
+sameDiags [] [] = True
+sameDiags (x :: xs) (y :: ys) = sameDiag x y && sameDiags xs ys
+sameDiags _ _ = False
+
+sameDiag : Diag -> Diag -> Bool
+sameDiag (Diag s1 id1 m1 l1 h1 f1) (Diag s2 id2 m2 l2 h2 f2) =
+  sameSeverity s1 s2
+    && id1 == id2
+    && m1 == m2
+    && l1 == l2
+    && h1 == h2
+    && sameFix f1 f2
+
+sameSeverity : Severity -> Severity -> Bool
+sameSeverity SevError SevError = True
+sameSeverity SevWarning SevWarning = True
+sameSeverity _ _ = False
+
+sameFix : Option Fix -> Option Fix -> Bool
+sameFix None None = True
+sameFix (Some (Fix l1 r1)) (Some (Fix l2 r2)) = l1 == l2 && r1 == r2
+sameFix (Some (FixEdits a1 e1)) (Some (FixEdits a2 e2)) = a1 == a2 && e1 == e2
+sameFix _ _ = False
+
+-- [path] as a `file:` URI: each segment percent-encoded (RFC 3986), every byte
+-- but an unreserved one escaped, as editors spell the URIs they send.
+export
+fileUri : String -> String
+fileUri path = "file://" ++ join "/" (map encodeString (split "/" path))
+
+-- The path a `file:` URI names, its escapes decoded. A URI whose escapes are
+-- malformed is a client's raw spelling and keeps its text; a string without the
+-- scheme is already a path.
+export
+uriPath : String -> String
+uriPath uri = match stripPrefix "file://" uri
+  None => uri
+  Some rest => resultOr rest (decodeString rest)
