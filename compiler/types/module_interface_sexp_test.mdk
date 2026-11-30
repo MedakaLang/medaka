@@ -13,7 +13,7 @@ import frontend.ast.{BinderId(..)}
 import list.{zip}
 import string as S
 import support.sexp_value.{SExp(..), SexpError(..), parseSExp, renderSExp}
-import support.util.{joinNl, initList}
+import support.util.{joinNl, initList, lookupAssoc}
 import types.framed_test_support.{withDigestOf}
 import types.interface_frame.{InterfaceFault(..), sha256Hex}
 import types.module_interface_test.{
@@ -94,6 +94,10 @@ verdict (Ok _) = "ok"
 verdict (Err (WrongFormat v)) = "format \{v}"
 verdict (Err (StaleKey component)) = "stale \{component}"
 verdict (Err (Malformed e)) = "malformed \{e.sePath}: \{e.seWhat}"
+
+-- The opening of a file's header line as the writer writes it.
+tagAndVersion : String
+tagAndVersion = "(medaka-module \{intToString moduleFormatVersion}"
 
 -- The variable high-water the writer in these tests claims.
 writerHigh : Int
@@ -189,6 +193,11 @@ roundTripRows mi seed = match readAny mi.miKey (fileOf mi)
         "the bindings print alike"
         (expectEqual (map renderBinding exports1) (map renderBinding exports2)),
       labelFail
+        "the same exported bindings take dictionaries"
+        (expectEqual
+          (map ((n, b) => (n, b.xbDictionary)) exports1)
+          (map ((n, b) => (n, b.xbDictionary)) exports2)),
+      labelFail
         "the frozen exports print alike"
         (expectEqual
           (map renderFrozenBinding mi.miExports)
@@ -274,6 +283,16 @@ test "an interface with constructors, a record, an interface and an impl round-t
         "dispatch rows"
         (expectGreaterThan 0 (length lib.miDispatchIdx)),
       labelFail "exports" (expectGreaterThan 2 (length lib.miExports)),
+      labelFail
+        "the constrained export takes a dictionary"
+        (expectEqual
+          (Some True)
+          (map (e => e.feDictionary) (lookupAssoc "total" lib.miExports))),
+      labelFail
+        "the plain export takes none"
+        (expectEqual
+          (Some False)
+          (map (e => e.feDictionary) (lookupAssoc "birthday" lib.miExports))),
       labelFail
         "existentials"
         (expectGreaterThan 0 (length lib.miExistentials)),
@@ -476,10 +495,10 @@ withIndexText good index = withDigestOf good index ++ sectionsText good
 -- the section is wrong.
 withSectionText : String -> String -> String
 withSectionText good text = match parseSExp (indexText good)
-  Ok (SList [i, n, SList [e, js, _, _]]) =>
+  Ok (SList [i, n, h, SList [e, js, _, _]]) =>
     withDigestOf
         good
-        "\{renderSExp (SList [i, n, SList [e, js, SAtom (intToString (S.byteLength text)), SAtom (sha256Hex text)]])}\n"
+        "\{renderSExp (SList [i, n, h, SList [e, js, SAtom (intToString (S.byteLength text)), SAtom (sha256Hex text)]])}\n"
       ++ text
   _ => good
 
@@ -511,14 +530,14 @@ test "a reader refuses every file that is not whole and true" =
         expectEqual
           "format 7"
           (verdict
-            (readFor mi (S.replace "(medaka-module 9" "(medaka-module 7" good))),
+            (readFor mi (S.replace tagAndVersion "(medaka-module 7" good))),
       ),
       (
         "another foreign format version",
         expectEqual
           "format 2"
           (verdict
-            (readFor mi (S.replace "(medaka-module 9" "(medaka-module 2" good))),
+            (readFor mi (S.replace tagAndVersion "(medaka-module 2" good))),
       ),
       (
         "an unknown section tag",
@@ -573,6 +592,76 @@ test "a reader refuses every file that is not whole and true" =
               (S.replace "(high \{intToString writerHigh}) " "" good))),
       ),
     ]
+
+-- The header's high-water edited to [other], the rest of the file as written.
+withHeaderHigh : Int -> String -> String
+withHeaderHigh other good =
+  S.replace
+    "(high \{intToString writerHigh})"
+    "(high \{intToString other})"
+    good
+
+-- The index's high-water edited to [other] and the header's digest recomputed
+-- over the index, the rest of the file as written.
+withIndexHigh : Int -> String -> String
+withIndexHigh other good =
+  withIndexText
+    good
+    (S.replace
+      " \{intToString writerHigh} "
+      " \{intToString other} "
+      (indexText good))
+
+test "a high-water the digest does not cover is refused before any section is decoded" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, good) =>
+      let mismatch =
+        "malformed header/high.1: header high-water \{intToString (writerHigh + 1)}, the index (which the digest covers) says \{intToString writerHigh}"
+      let served =
+        text =>
+          verdict (decodeModuleSectionGated noGate (_ => True) mi.miKey text)
+      expectEach [
+        (
+          "the header's high-water edited",
+          expectEqual
+            mismatch
+            (verdict (readFor mi (withHeaderHigh (writerHigh + 1) good))),
+        ),
+        (
+          "the header's high-water edited, on the served reader",
+          expectEqual mismatch (served (withHeaderHigh (writerHigh + 1) good)),
+        ),
+        (
+          "the header's high-water edited and a section torn: the index is read first",
+          expectEqual
+            mismatch
+            (served
+              (withHeaderHigh (writerHigh + 1) (withLastByteChanged good))),
+        ),
+        (
+          "the index's high-water edited with the digest recomputed",
+          expectEqual
+            "malformed header/high.1: header high-water \{intToString writerHigh}, the index (which the digest covers) says \{intToString (writerHigh + 1)}"
+            (verdict (readFor mi (withIndexHigh (writerHigh + 1) good))),
+        ),
+        (
+          "the index's high-water edited with the digest left",
+          expectEqual
+            "malformed header/digest: the body does not match the digest"
+            (verdict
+              (readFor
+                mi
+                (S.replace
+                  " \{intToString writerHigh} "
+                  " \{intToString (writerHigh + 1)} "
+                  good))),
+        ),
+        (
+          "the file as written reads its high-water",
+          expectEqual (Some writerHigh) (map fst (fromResult (readFor mi good))),
+        ),
+      ]
 
 -- Why a reader refuses [good] cut to its first [cut] bytes, or lengthened to
 -- that many: the header line comes first, then the index line, then the sections
@@ -795,8 +884,8 @@ fullVerdict mi text = verdict (decodeModuleFileGated noGate mi.miKey text)
 -- recomputed over the index: only the entries are wrong.
 withEntries : (List SExp -> List SExp) -> String -> String
 withEntries f good = match parseSExp (indexText good)
-  Ok (SList (i :: n :: entries)) =>
-    withIndexText good "\{renderSExp (SList (i :: n :: f entries))}\n"
+  Ok (SList (i :: n :: h :: entries)) =>
+    withIndexText good "\{renderSExp (SList (i :: n :: h :: f entries))}\n"
   _ => good
 
 -- The entries with the digest of the [k]th one changed to another.
@@ -982,8 +1071,12 @@ test "a foreign version, an unknown tag and joins the index misstates are refuse
   match twoSections ()
     None => fail "the chain recorded no interface"
     Some (mid, good) =>
-      let version8 = S.replace "(medaka-module 9" "(medaka-module 8" good
-      let wrongTag = S.replace "(medaka-module 9" "(medaka-modulx 9" good
+      let version8 = S.replace tagAndVersion "(medaka-module 8" good
+      let wrongTag =
+        S.replace
+          tagAndVersion
+          "(medaka-modulx \{intToString moduleFormatVersion}"
+          good
       let wrongJoins =
         withIndexText good (S.replace "Clock" "Env" (indexText good))
       expectEach [

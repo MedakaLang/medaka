@@ -18,7 +18,7 @@ localAbsCandidateClause : FunClause -> Bool
 localAbsCtorSpine : Expr -> Bool
 mapGroupClauses : ((List Pat, Expr) -> (List Pat, Expr)) -> List String -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 markClauseWith : ModuleCtx -> ArgRw -> (List Pat, Expr) -> (List Pat, Expr)
-markDictNames : GraphCtx -> List String -> List Decl -> List (String, List Decl) -> List String
+markDictNames : GraphCtx -> String -> List Decl -> List String
 markGroupClauses : ModuleMarking -> TcEnv -> List String -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 markRecursiveOccurrences : ModuleCtx -> ModuleMarking -> List (String, Mono) -> List ScopedMember -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 markSetsOf : GraphCtx -> PreludeMarkFacts -> List Decl -> List (String, List Decl) -> List Decl -> Option ScopeAnswers -> MarkSets
@@ -34,7 +34,6 @@ mintMethodCell : ModuleCtx -> EvId
 mintOpSite : ModuleCtx -> Unit -> EvId
 mintSite : ModuleCtx -> SiteCell -> EvId
 mintedOr : (Unit -> EvId) -> EvId -> EvId
-moduleDictNames : List String -> List (String, List Decl) -> List String
 moduleMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
 noDictHook : String -> EvId -> Unit
 placeholderMonoOf : String -> List (String, Mono) -> Mono

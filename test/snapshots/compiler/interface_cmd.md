@@ -1,5 +1,5 @@
 # META
-source_lines=959
+source_lines=981
 stages=DESUGAR,MARK
 # SOURCE
 {- interface_cmd.mdk: `medaka interface write|show|verify`, the driver for the
@@ -30,11 +30,12 @@ import io.{runCommandOk}
 import list.{zip, nub}
 import map.{entries}
 import string as S
-import driver.build_cmd.{readPreludeFile}
+import driver.build_cmd.{readPreludeFile, defaultMedakaRoot}
 import driver.interface_files.{
   PreludeInputs(..), preludeInterfaceKey, faultComponent, FileVerdict(..),
   LoadedModule(..), Probe(..), moduleInterfacePath, stdlibRootOf, moduleIdUnder,
-  withProbe, loadModuleClosure, moduleFileKeys, moduleFileVerdicts
+  withProbe, loadModuleClosure, moduleFileKeys, moduleFileVerdicts,
+  stdlibModulePaths
 }
 import driver.diagnostic_value.{Diag}
 import driver.diagnostics.{
@@ -47,7 +48,7 @@ import frontend.resolve.{openWalk, resolveGraph}
 import frontend.parser.{parseLocated}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
 import support.stage_count.{stageExit}
-import support.util.{joinNl, joinWith, lookupAssoc}
+import support.util.{joinNl, joinWith, lookupAssoc, envOr}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_frame.{KeyGate}
 import types.module_interface.{
@@ -86,9 +87,13 @@ interfaceHelpText = stringConcat [
   "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n",
   "\n",
   "Usage:\n",
-  "  medaka interface write  <module.mdk>... [--target <profile>]...\n",
+  "  medaka interface write  (<module.mdk>... | --stdlib) [--target <profile>]...\n",
   "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n",
-  "  medaka interface verify <module.mdk>...\n",
+  "  medaka interface verify (<module.mdk>... | --stdlib)\n",
+  "\n",
+  "  --stdlib  names, in place of modules, every stdlib module below the stdlib\n",
+  "          directory this binary resolves (MEDAKA_ROOT, else the binary's own\n",
+  "          directory): core, runtime and every other module that is not a test.\n",
   "\n",
   "  write   type-checks each module under each --target profile and writes\n",
   "          <module>.mdki beside it.  Without --target the profiles are the full\n",
@@ -124,6 +129,7 @@ writeSpec =
   withStrictDash
     (spec "interface write" [
       helpSwitch,
+      stdlibSwitch,
       valueList
         ["--target"]
         "PROFILE"
@@ -132,6 +138,13 @@ writeSpec =
 
 plainSpec : String -> ArgSpec
 plainSpec verb = withStrictDash (spec verb [helpSwitch])
+
+verifySpec : ArgSpec
+verifySpec = withStrictDash (spec "interface verify" [helpSwitch, stdlibSwitch])
+
+stdlibSwitch : FlagSpec
+stdlibSwitch =
+  switch ["--stdlib"] "every stdlib module below the stdlib directory in use"
 
 helpSwitch : FlagSpec
 helpSwitch = switch ["--help", "-h"] "print this help"
@@ -928,20 +941,29 @@ oneModule sp argv run = withArgs sp argv (a => match a.positionals
   _ :: extra :: _ => failWith (unknownFlagMessage sp extra))
 
 verifyArgs : List String -> <IO> Unit
-verifyArgs argv =
-  let sp = plainSpec "interface verify"
-  withArgs sp argv (a => match a.positionals
-    [] => failWith "usage: medaka interface verify <module.mdk>..."
-    paths => verifyCmd paths)
+verifyArgs argv = withArgs verifySpec argv (a => match askedModules verifySpec a
+  Err e => failWith e
+  Ok paths => verifyCmd paths)
+
+-- The module sources [a] asks [sp]'s verb for: those named, or with `--stdlib`
+-- every stdlib module below the stdlib directory this binary resolves.
+askedModules : ArgSpec -> Args -> <IO> Result String (List String)
+askedModules sp a = match (flag "--stdlib" a, a.positionals)
+  (True, []) =>
+    Ok
+      (stdlibModulePaths
+        (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"))
+  (True, extra :: _) =>
+    Err "medaka \{sp.verb}: `--stdlib` takes no module, got `\{extra}`"
+  (False, []) => Err "usage: medaka \{sp.verb} (<module.mdk>... | --stdlib)"
+  (False, paths) => Ok paths
 
 -- The prelude's core is written first, as the process's first drive, whatever
 -- the order of the arguments; the other modules follow in one drive per profile.
 writeArgs : List String -> <IO> Unit
-writeArgs argv = withArgs writeSpec argv (a => match a.positionals
-  [] =>
-    failWith
-      "usage: medaka interface write <module.mdk>... [--target <profile>]..."
-  paths =>
+writeArgs argv = withArgs writeSpec argv (a => match askedModules writeSpec a
+  Err e => failWith e
+  Ok paths =>
     let targets = flagValues "--target" a
     each (p => writeCmd p targets) (filter isCore paths)
     match filter (p => not (isCore p)) paths
@@ -953,7 +975,7 @@ export
 runInterfaceCmd : List String -> <IO> Unit
 runInterfaceCmd [] =
   failWith
-    "usage: medaka interface write|verify <module.mdk>..., medaka interface show <file.mdki>"
+    "usage: medaka interface write|verify (<module.mdk>... | --stdlib), medaka interface show <file.mdki>"
 runInterfaceCmd ("write" :: rest) = writeArgs rest
 runInterfaceCmd ("show" :: rest) =
   oneModule (plainSpec "interface show") rest showCmd
@@ -969,8 +991,8 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("list") ((mem "zip" false) (mem "nub" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false) (mem "stdlibModulePaths" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "cliStdlibExports" false))))
@@ -979,7 +1001,7 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "envOr" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "renderAtom" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "KeyGate" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleInterface" true) (mem "ModuleKey" true) (mem "currentModuleInterfaces" false) (mem "retainModuleInterfaces" false))))
@@ -993,11 +1015,15 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "elaborateModulesWithReport" false))))
 (DTypeSig true "interfaceHelpText" (TyCon "String"))
-(DFunDef false "interfaceHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka interface write  <module.mdk>... [--target <profile>]...\n")) (ELit (LString "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n")) (ELit (LString "  medaka interface verify <module.mdk>...\n")) (ELit (LString "\n")) (ELit (LString "  write   type-checks each module under each --target profile and writes\n")) (ELit (LString "          <module>.mdki beside it.  Without --target the profiles are the full\n")) (ELit (LString "          IO join and wasmgc/browser-worker.\n")) (ELit (LString "          The prelude's core.mdk is checked with runtime.mdk beside it; it\n")) (ELit (LString "          also gets <module>.mdke, the module elaborated once with no user\n")) (ELit (LString "          module, and <module>.mdkd, the desugared declarations of\n")) (ELit (LString "          runtime.mdk and the module.  A core with a type error leaves no\n")) (ELit (LString "          file.\n")) (ELit (LString "          Any other module is checked with the others of the same command, one\n")) (ELit (LString "          drive per profile, below the stdlib directory that holds runtime.mdk\n")) (ELit (LString "          and core.mdk.  Its file holds one section per distinct interface,\n")) (ELit (LString "          each listing the joins it is valid under, and is keyed by the\n")) (ELit (LString "          module's import closure.  A module that does not check under a\n")) (ELit (LString "          profile leaves no section for it; a module that checks under none,\n")) (ELit (LString "          or whose import does not, leaves no file, its diagnostics are\n")) (ELit (LString "          printed and the command exits 1; the other modules named are\n")) (ELit (LString "          still written.  A module that does not load (an import that\n")) (ELit (LString "          names no module) fails the whole command: nothing is written.\n")) (ELit (LString "  show    prints the header and every published row of a prelude .mdki, the\n")) (ELit (LString "          header and counts of a module's .mdki, or of a .mdke or .mdkd.\n")) (ELit (LString "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n")) (ELit (LString "          `fresh`.  The prelude needs all three files fresh; any other module\n")) (ELit (LString "          one file, whose header names the component that differs (module,\n")) (ELit (LString "          source, imports, prelude, compiler or format).  With several\n")) (ELit (LString "          modules each line is `<module.mdk>: <verdict>`.\n")) (ELit (LString "\n")) (ELit (LString "  -h, --help  prints this help.\n")))))
+(DFunDef false "interfaceHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka interface write  (<module.mdk>... | --stdlib) [--target <profile>]...\n")) (ELit (LString "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n")) (ELit (LString "  medaka interface verify (<module.mdk>... | --stdlib)\n")) (ELit (LString "\n")) (ELit (LString "  --stdlib  names, in place of modules, every stdlib module below the stdlib\n")) (ELit (LString "          directory this binary resolves (MEDAKA_ROOT, else the binary's own\n")) (ELit (LString "          directory): core, runtime and every other module that is not a test.\n")) (ELit (LString "\n")) (ELit (LString "  write   type-checks each module under each --target profile and writes\n")) (ELit (LString "          <module>.mdki beside it.  Without --target the profiles are the full\n")) (ELit (LString "          IO join and wasmgc/browser-worker.\n")) (ELit (LString "          The prelude's core.mdk is checked with runtime.mdk beside it; it\n")) (ELit (LString "          also gets <module>.mdke, the module elaborated once with no user\n")) (ELit (LString "          module, and <module>.mdkd, the desugared declarations of\n")) (ELit (LString "          runtime.mdk and the module.  A core with a type error leaves no\n")) (ELit (LString "          file.\n")) (ELit (LString "          Any other module is checked with the others of the same command, one\n")) (ELit (LString "          drive per profile, below the stdlib directory that holds runtime.mdk\n")) (ELit (LString "          and core.mdk.  Its file holds one section per distinct interface,\n")) (ELit (LString "          each listing the joins it is valid under, and is keyed by the\n")) (ELit (LString "          module's import closure.  A module that does not check under a\n")) (ELit (LString "          profile leaves no section for it; a module that checks under none,\n")) (ELit (LString "          or whose import does not, leaves no file, its diagnostics are\n")) (ELit (LString "          printed and the command exits 1; the other modules named are\n")) (ELit (LString "          still written.  A module that does not load (an import that\n")) (ELit (LString "          names no module) fails the whole command: nothing is written.\n")) (ELit (LString "  show    prints the header and every published row of a prelude .mdki, the\n")) (ELit (LString "          header and counts of a module's .mdki, or of a .mdke or .mdkd.\n")) (ELit (LString "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n")) (ELit (LString "          `fresh`.  The prelude needs all three files fresh; any other module\n")) (ELit (LString "          one file, whose header names the component that differs (module,\n")) (ELit (LString "          source, imports, prelude, compiler or format).  With several\n")) (ELit (LString "          modules each line is `<module.mdk>: <verdict>`.\n")) (ELit (LString "\n")) (ELit (LString "  -h, --help  prints this help.\n")))))
 (DTypeSig false "writeSpec" (TyCon "ArgSpec"))
-(DFunDef false "writeSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "interface write"))) (EListLit (EVar "helpSwitch") (EApp (EApp (EApp (EVar "valueList") (EListLit (ELit (LString "--target")))) (ELit (LString "PROFILE"))) (ELit (LString "a target profile whose IO join gets a section (repeatable)")))))))
+(DFunDef false "writeSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "interface write"))) (EListLit (EVar "helpSwitch") (EVar "stdlibSwitch") (EApp (EApp (EApp (EVar "valueList") (EListLit (ELit (LString "--target")))) (ELit (LString "PROFILE"))) (ELit (LString "a target profile whose IO join gets a section (repeatable)")))))))
 (DTypeSig false "plainSpec" (TyFun (TyCon "String") (TyCon "ArgSpec")))
 (DFunDef false "plainSpec" ((PVar "verb")) (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (EVar "verb")) (EListLit (EVar "helpSwitch")))))
+(DTypeSig false "verifySpec" (TyCon "ArgSpec"))
+(DFunDef false "verifySpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "interface verify"))) (EListLit (EVar "helpSwitch") (EVar "stdlibSwitch")))))
+(DTypeSig false "stdlibSwitch" (TyCon "FlagSpec"))
+(DFunDef false "stdlibSwitch" () (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--stdlib")))) (ELit (LString "every stdlib module below the stdlib directory in use"))))
 (DTypeSig false "helpSwitch" (TyCon "FlagSpec"))
 (DFunDef false "helpSwitch" () (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--help")) (ELit (LString "-h")))) (ELit (LString "print this help"))))
 (DTypeSig false "inputsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "PreludeInputs")))))
@@ -1149,11 +1175,13 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "oneModule" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "oneModule" ((PVar "sp") (PVar "argv") (PVar "run")) (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EVar "run") (EVar "path"))) (arm (PList) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " <path>"))))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "extra"))))))))
 (DTypeSig false "verifyArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "verifyArgs" ((PVar "argv")) (EBlock (DoLet false false (PVar "sp") (EApp (EVar "plainSpec") (ELit (LString "interface verify")))) (DoExpr (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface verify <module.mdk>...")))) (arm (PVar "paths") () (EApp (EVar "verifyCmd") (EVar "paths")))))))))
+(DFunDef false "verifyArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "verifySpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EApp (EApp (EVar "askedModules") (EVar "verifySpec")) (EVar "a")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PVar "paths")) () (EApp (EVar "verifyCmd") (EVar "paths")))))))
+(DTypeSig false "askedModules" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "askedModules" ((PVar "sp") (PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--stdlib"))) (EVar "a")) (EFieldAccess (EVar "a") "positionals")) (arm (PTuple (PCon "True") (PList)) () (EApp (EVar "Ok") (EApp (EVar "stdlibModulePaths") (EBinOp "++" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))) (ELit (LString "/stdlib")))))) (arm (PTuple (PCon "True") (PCons (PVar "extra") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString ": `--stdlib` takes no module, got `"))) (EApp (EVar "$core.display") (EVar "extra"))) (ELit (LString "`"))))) (arm (PTuple (PCon "False") (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " (<module.mdk>... | --stdlib)"))))) (arm (PTuple (PCon "False") (PVar "paths")) () (EApp (EVar "Ok") (EVar "paths")))))
 (DTypeSig false "writeArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "writeArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "writeSpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write <module.mdk>... [--target <profile>]...")))) (arm (PVar "paths") () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "p")) (EApp (EApp (EVar "writeCmd") (EVar "p")) (EVar "targets")))) (EApp (EApp (EVar "filter") (EVar "isCore")) (EVar "paths")))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths")) (arm (PList) () (ELit LUnit)) (arm (PVar "others") () (EApp (EApp (EVar "writeModules") (EVar "others")) (EVar "targets")))))))))))
+(DFunDef false "writeArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "writeSpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EApp (EApp (EVar "askedModules") (EVar "writeSpec")) (EVar "a")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PVar "paths")) () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "p")) (EApp (EApp (EVar "writeCmd") (EVar "p")) (EVar "targets")))) (EApp (EApp (EVar "filter") (EVar "isCore")) (EVar "paths")))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths")) (arm (PList) () (ELit LUnit)) (arm (PVar "others") () (EApp (EApp (EVar "writeModules") (EVar "others")) (EVar "targets")))))))))))
 (DTypeSig true "runInterfaceCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runInterfaceCmd" ((PList)) (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write|verify <module.mdk>..., medaka interface show <file.mdki>"))))
+(DFunDef false "runInterfaceCmd" ((PList)) (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write|verify (<module.mdk>... | --stdlib), medaka interface show <file.mdki>"))))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "write")) (PVar "rest"))) (EApp (EVar "writeArgs") (EVar "rest")))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "show")) (PVar "rest"))) (EApp (EApp (EApp (EVar "oneModule") (EApp (EVar "plainSpec") (ELit (LString "interface show")))) (EVar "rest")) (EVar "showCmd")))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "verify")) (PVar "rest"))) (EApp (EVar "verifyArgs") (EVar "rest")))
@@ -1166,8 +1194,8 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("list") ((mem "zip" false) (mem "nub" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false) (mem "stdlibModulePaths" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "cliStdlibExports" false))))
@@ -1176,7 +1204,7 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "envOr" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "renderAtom" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "KeyGate" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleInterface" true) (mem "ModuleKey" true) (mem "currentModuleInterfaces" false) (mem "retainModuleInterfaces" false))))
@@ -1190,11 +1218,15 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "elaborateModulesWithReport" false))))
 (DTypeSig true "interfaceHelpText" (TyCon "String"))
-(DFunDef false "interfaceHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka interface write  <module.mdk>... [--target <profile>]...\n")) (ELit (LString "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n")) (ELit (LString "  medaka interface verify <module.mdk>...\n")) (ELit (LString "\n")) (ELit (LString "  write   type-checks each module under each --target profile and writes\n")) (ELit (LString "          <module>.mdki beside it.  Without --target the profiles are the full\n")) (ELit (LString "          IO join and wasmgc/browser-worker.\n")) (ELit (LString "          The prelude's core.mdk is checked with runtime.mdk beside it; it\n")) (ELit (LString "          also gets <module>.mdke, the module elaborated once with no user\n")) (ELit (LString "          module, and <module>.mdkd, the desugared declarations of\n")) (ELit (LString "          runtime.mdk and the module.  A core with a type error leaves no\n")) (ELit (LString "          file.\n")) (ELit (LString "          Any other module is checked with the others of the same command, one\n")) (ELit (LString "          drive per profile, below the stdlib directory that holds runtime.mdk\n")) (ELit (LString "          and core.mdk.  Its file holds one section per distinct interface,\n")) (ELit (LString "          each listing the joins it is valid under, and is keyed by the\n")) (ELit (LString "          module's import closure.  A module that does not check under a\n")) (ELit (LString "          profile leaves no section for it; a module that checks under none,\n")) (ELit (LString "          or whose import does not, leaves no file, its diagnostics are\n")) (ELit (LString "          printed and the command exits 1; the other modules named are\n")) (ELit (LString "          still written.  A module that does not load (an import that\n")) (ELit (LString "          names no module) fails the whole command: nothing is written.\n")) (ELit (LString "  show    prints the header and every published row of a prelude .mdki, the\n")) (ELit (LString "          header and counts of a module's .mdki, or of a .mdke or .mdkd.\n")) (ELit (LString "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n")) (ELit (LString "          `fresh`.  The prelude needs all three files fresh; any other module\n")) (ELit (LString "          one file, whose header names the component that differs (module,\n")) (ELit (LString "          source, imports, prelude, compiler or format).  With several\n")) (ELit (LString "          modules each line is `<module.mdk>: <verdict>`.\n")) (ELit (LString "\n")) (ELit (LString "  -h, --help  prints this help.\n")))))
+(DFunDef false "interfaceHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka interface write  (<module.mdk>... | --stdlib) [--target <profile>]...\n")) (ELit (LString "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n")) (ELit (LString "  medaka interface verify (<module.mdk>... | --stdlib)\n")) (ELit (LString "\n")) (ELit (LString "  --stdlib  names, in place of modules, every stdlib module below the stdlib\n")) (ELit (LString "          directory this binary resolves (MEDAKA_ROOT, else the binary's own\n")) (ELit (LString "          directory): core, runtime and every other module that is not a test.\n")) (ELit (LString "\n")) (ELit (LString "  write   type-checks each module under each --target profile and writes\n")) (ELit (LString "          <module>.mdki beside it.  Without --target the profiles are the full\n")) (ELit (LString "          IO join and wasmgc/browser-worker.\n")) (ELit (LString "          The prelude's core.mdk is checked with runtime.mdk beside it; it\n")) (ELit (LString "          also gets <module>.mdke, the module elaborated once with no user\n")) (ELit (LString "          module, and <module>.mdkd, the desugared declarations of\n")) (ELit (LString "          runtime.mdk and the module.  A core with a type error leaves no\n")) (ELit (LString "          file.\n")) (ELit (LString "          Any other module is checked with the others of the same command, one\n")) (ELit (LString "          drive per profile, below the stdlib directory that holds runtime.mdk\n")) (ELit (LString "          and core.mdk.  Its file holds one section per distinct interface,\n")) (ELit (LString "          each listing the joins it is valid under, and is keyed by the\n")) (ELit (LString "          module's import closure.  A module that does not check under a\n")) (ELit (LString "          profile leaves no section for it; a module that checks under none,\n")) (ELit (LString "          or whose import does not, leaves no file, its diagnostics are\n")) (ELit (LString "          printed and the command exits 1; the other modules named are\n")) (ELit (LString "          still written.  A module that does not load (an import that\n")) (ELit (LString "          names no module) fails the whole command: nothing is written.\n")) (ELit (LString "  show    prints the header and every published row of a prelude .mdki, the\n")) (ELit (LString "          header and counts of a module's .mdki, or of a .mdke or .mdkd.\n")) (ELit (LString "  verify  prints `fresh`, `stale: <component>` or `missing`; exit 0 only on\n")) (ELit (LString "          `fresh`.  The prelude needs all three files fresh; any other module\n")) (ELit (LString "          one file, whose header names the component that differs (module,\n")) (ELit (LString "          source, imports, prelude, compiler or format).  With several\n")) (ELit (LString "          modules each line is `<module.mdk>: <verdict>`.\n")) (ELit (LString "\n")) (ELit (LString "  -h, --help  prints this help.\n")))))
 (DTypeSig false "writeSpec" (TyCon "ArgSpec"))
-(DFunDef false "writeSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "interface write"))) (EListLit (EVar "helpSwitch") (EApp (EApp (EApp (EVar "valueList") (EListLit (ELit (LString "--target")))) (ELit (LString "PROFILE"))) (ELit (LString "a target profile whose IO join gets a section (repeatable)")))))))
+(DFunDef false "writeSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "interface write"))) (EListLit (EVar "helpSwitch") (EVar "stdlibSwitch") (EApp (EApp (EApp (EVar "valueList") (EListLit (ELit (LString "--target")))) (ELit (LString "PROFILE"))) (ELit (LString "a target profile whose IO join gets a section (repeatable)")))))))
 (DTypeSig false "plainSpec" (TyFun (TyCon "String") (TyCon "ArgSpec")))
 (DFunDef false "plainSpec" ((PVar "verb")) (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (EVar "verb")) (EListLit (EVar "helpSwitch")))))
+(DTypeSig false "verifySpec" (TyCon "ArgSpec"))
+(DFunDef false "verifySpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "interface verify"))) (EListLit (EVar "helpSwitch") (EVar "stdlibSwitch")))))
+(DTypeSig false "stdlibSwitch" (TyCon "FlagSpec"))
+(DFunDef false "stdlibSwitch" () (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--stdlib")))) (ELit (LString "every stdlib module below the stdlib directory in use"))))
 (DTypeSig false "helpSwitch" (TyCon "FlagSpec"))
 (DFunDef false "helpSwitch" () (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--help")) (ELit (LString "-h")))) (ELit (LString "print this help"))))
 (DTypeSig false "inputsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "PreludeInputs")))))
@@ -1346,11 +1378,13 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "oneModule" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "oneModule" ((PVar "sp") (PVar "argv") (PVar "run")) (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList (PVar "path")) () (EApp (EVar "run") (EVar "path"))) (arm (PList) () (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " <path>"))))) (arm (PCons PWild (PCons (PVar "extra") PWild)) () (EApp (EVar "failWith") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "extra"))))))))
 (DTypeSig false "verifyArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "verifyArgs" ((PVar "argv")) (EBlock (DoLet false false (PVar "sp") (EApp (EVar "plainSpec") (ELit (LString "interface verify")))) (DoExpr (EApp (EApp (EApp (EVar "withArgs") (EVar "sp")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface verify <module.mdk>...")))) (arm (PVar "paths") () (EApp (EVar "verifyCmd") (EVar "paths")))))))))
+(DFunDef false "verifyArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "verifySpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EApp (EApp (EVar "askedModules") (EVar "verifySpec")) (EVar "a")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PVar "paths")) () (EApp (EVar "verifyCmd") (EVar "paths")))))))
+(DTypeSig false "askedModules" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "askedModules" ((PVar "sp") (PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--stdlib"))) (EVar "a")) (EFieldAccess (EVar "a") "positionals")) (arm (PTuple (PCon "True") (PList)) () (EApp (EVar "Ok") (EApp (EVar "stdlibModulePaths") (EBinOp "++" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))) (ELit (LString "/stdlib")))))) (arm (PTuple (PCon "True") (PCons (PVar "extra") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString ": `--stdlib` takes no module, got `"))) (EApp (EVar "$core.display") (EVar "extra"))) (ELit (LString "`"))))) (arm (PTuple (PCon "False") (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " (<module.mdk>... | --stdlib)"))))) (arm (PTuple (PCon "False") (PVar "paths")) () (EApp (EVar "Ok") (EVar "paths")))))
 (DTypeSig false "writeArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "writeArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "writeSpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write <module.mdk>... [--target <profile>]...")))) (arm (PVar "paths") () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "p")) (EApp (EApp (EVar "writeCmd") (EVar "p")) (EVar "targets")))) (EApp (EApp (EMethodRef "filter") (EVar "isCore")) (EVar "paths")))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths")) (arm (PList) () (ELit LUnit)) (arm (PVar "others") () (EApp (EApp (EVar "writeModules") (EVar "others")) (EVar "targets")))))))))))
+(DFunDef false "writeArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "writeSpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EApp (EApp (EVar "askedModules") (EVar "writeSpec")) (EVar "a")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PVar "paths")) () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "p")) (EApp (EApp (EVar "writeCmd") (EVar "p")) (EVar "targets")))) (EApp (EApp (EMethodRef "filter") (EVar "isCore")) (EVar "paths")))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths")) (arm (PList) () (ELit LUnit)) (arm (PVar "others") () (EApp (EApp (EVar "writeModules") (EVar "others")) (EVar "targets")))))))))))
 (DTypeSig true "runInterfaceCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runInterfaceCmd" ((PList)) (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write|verify <module.mdk>..., medaka interface show <file.mdki>"))))
+(DFunDef false "runInterfaceCmd" ((PList)) (EApp (EVar "failWith") (ELit (LString "usage: medaka interface write|verify (<module.mdk>... | --stdlib), medaka interface show <file.mdki>"))))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "write")) (PVar "rest"))) (EApp (EVar "writeArgs") (EVar "rest")))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "show")) (PVar "rest"))) (EApp (EApp (EApp (EVar "oneModule") (EApp (EVar "plainSpec") (ELit (LString "interface show")))) (EVar "rest")) (EVar "showCmd")))
 (DFunDef false "runInterfaceCmd" ((PCons (PLit (LString "verify")) (PVar "rest"))) (EApp (EVar "verifyArgs") (EVar "rest")))

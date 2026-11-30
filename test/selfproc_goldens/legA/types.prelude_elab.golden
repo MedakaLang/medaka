@@ -1,4 +1,3 @@
-aboveCounter : Int -> EvidenceFault -> Bool
 binderBase : List BinderRow -> Int
 binderLine : List BinderRow -> String
 binderRunIs : BinderRun -> List Decl -> Bool
@@ -23,7 +22,6 @@ isMarked : Array Bool -> EvEntry -> Bool
 localHighWater : SExp -> Int
 localSuffix : String -> Int
 mapBinders : (BinderId -> BinderId) -> List Decl -> List Decl
-markReferenced : Array Bool -> List EvidenceFault -> Unit
 maxBinderRun : Int
 maxEvidenceCounter : Int
 preludeElabCacheRef : Ref (Option ((Int, Int), PreludeElab, Bool))

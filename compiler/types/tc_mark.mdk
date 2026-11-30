@@ -43,13 +43,9 @@ import types.tc_env.{
   allIfaceMethodNames,
 }
 import types.tc_scope.{
-  aliasDictNames,
   aliasMethodSpellings,
   nameableIfaceMethodSet,
   withAliasMethodNames,
-}
-import types.tc_decls.{
-  importerDefiners,
 }
 import types.tc_solve.{
   isLocalAbsName,
@@ -92,6 +88,7 @@ import support.ordmap.{
   omFromNames,
   omHasKey,
   omInsert,
+  omKeys,
   omLookup,
   OrdMap,
   omSize,
@@ -613,17 +610,6 @@ rewriteArgStmts mctx rw bound0 stmts0 = go bound0 stmts0
     go bound ((DoFieldAssign x fs e) :: rest) =
       DoFieldAssign x fs (rewriteArgScoped mctx rw bound e) :: go bound rest
 
--- The `=>`-constrained-function dict-name set `elaborateModules` hands to prePass and
--- dictPass, which must see the same set: the prelude's constrained names, then the
--- full `constrainedSigNames` of every module (not the return-position subset:
--- dictPass gives a leading dict parameter to every function whose signature is
--- constrained, so a mark set that omitted `quad : Monoid a => a -> a` would leave
--- its call sites unmarked).  The prelude's names are the one prelude-only input, so
--- a driver with a prelude key derives them once per process.
-moduleDictNames : List String -> List (String, List Decl) -> List String
-moduleDictNames preludeNames modules =
-  preludeNames ++ constrainedSigNames (flatMap snd modules)
-
 argRwOf : MarkCtx ->
   OrdMap Unit ->
   (String -> EvId -> Unit) ->
@@ -690,8 +676,7 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msMarkSharedNames = markSharedNames,
     msGraphShadowNames = graphShadowNames,
     msArgNames = map fst (pmf.pmfArgDispatch ++ argDispatchIndices userDecls),
-    msBareDictNames = dedup (moduleDictNames pmf.pmfConstrainedNames modules),
-    msUnits = units,
+    msPreludeDictNames = omFromNames pmf.pmfConstrainedNames omEmpty,
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
     msReference = scopes.saReference,
@@ -820,31 +805,13 @@ scopeClassIn gctx mid n = match gctx.markSetsRef.value
   Some ms => ms.msScopeClass mid n
   None => ScopeOther
 
--- The dict-name set `dictPass` consumes: [names] (the bare set plus every promotion
--- the graph made) and its import aliases across every module.  The same names, per
--- module, are what `beginModuleMarking` marked with — the def side and the call side
--- must agree on this set or the callee is under-applied (`unbound identifier:
--- $dict_…`, the Phase-134 shape).
---
--- IMPORT ALIASING: the marker rewrites a call site `EVar n` into a dict application
--- only when `n` is in the dict-name set — a set of DEFINITION names.  An aliased call
--- site writes the LOCAL name, so unless the alias locals are added the call is never
--- marked, receives no dict arguments, and silently UNDER-APPLIES: `check` stays
--- green and `run` dies downstream with a type-confused value.
+-- Dictionary parameters belong to definitions in this module. An alias is a
+-- spelling at a call site and cannot contribute a parameter to another definition.
 export
-markDictNames : GraphCtx ->
-  List String ->
-  List Decl ->
-  List (String, List Decl) ->
-  List String
-markDictNames gctx names coreDecls modules =
-  dedup
-    (names
-      ++ aliasDictNames
-        (importerDefiners gctx)
-        names
-        (("core", coreDecls) :: modules)
-        modules)
+markDictNames : GraphCtx -> String -> List Decl -> List String
+markDictNames gctx mid prog =
+  constrainedSigNames prog
+    ++ optionOr [] (omLookup mid gctx.promotionHarvestRef.value)
 
 -- Mark one binding group's clauses (in the stored, newest-first order the map keeps)
 -- with the dict-name set as it stands when the schedule reaches the group.  A use
@@ -899,10 +866,8 @@ markRecursiveOccurrences : ModuleCtx ->
   OrdMap (List (List Pat, Expr)) ->
   OrdMap (List (List Pat, Expr))
 markRecursiveOccurrences mctx mm placeholders scopedMembers grouped =
-  -- `promotedRef` is this module's promoted names so far (cumulative within the
-  -- module); a member already in the dict-name set — a bare-name collision with a
-  -- signatured graph name or an earlier module's promotion — was marked before
-  -- inference and needs nothing here.
+  -- The promotion list accumulates across groups. Only newly promoted members
+  -- need their recursive uses rewritten.
   let promoted = omFromNames mctx.mcCells.promotedRef.value omEmpty
   let fresh =
     filterList
@@ -1175,23 +1140,26 @@ beginModuleMarking mctx mid prog top seed =
     optionOrPanic
       "checkBodyImpl: Module arm entered with no mark sets (no driver preamble ran)"
       mctx.mcGraph.markSetsRef.value
-  -- Core imports nothing, so the dict names nameable in it are its own `=>`
-  -- signatures, the set its `dictPass` gives parameters to.  A user definition that
-  -- shares a bare name with a core one is a different definition.
-  let known = match mid
-    "" => constrainedSigNames prog
-    _ => dedup (ms.msBareDictNames ++ mctx.mcGraph.promotionHarvestRef.value)
-  let aliases = aliasDictNames (importerDefiners
-    mctx.mcGraph) known ms.msUnits [
-    (mid, prog),
-  ]
+  -- A name in the module's own top scope shadows every imported spelling. Its
+  -- signature can require dictionaries now, or its group can infer them later.
+  let inherited = match mid
+    "" => []
+    _ =>
+      let prelude =
+        filterList
+          (n => not (omHasKey n seed.msImportedNames))
+          (omKeys ms.msPreludeDictNames)
+      filterList
+        (n => not (omHasKey n top))
+        (prelude ++ seed.msImportedDictNames)
   mctx.mcGraph.graphRun.localAbs.lasNext := (mid, 0)
   mctx.mcGraph.graphRun.localAbs.lasMinted := []
   let candidates = moduleMarkCtx mctx.mcGraph ms mid prog
   mctx.mcCells.markingRef := Some ModuleMarking {
     mmCtx = ladderMarkCtx (ms.msScopeClass mid) candidates,
     mmTop = top,
-    mmDictSet = Ref (omFromNames (known ++ aliases) omEmpty),
+    mmDictSet =
+      Ref (omFromNames (constrainedSigNames prog ++ inherited) omEmpty),
     mmUserNames = omFromNames (declTopFnNames prog) seed.msImportedNames,
     mmExterns = omFromNames (declExternNames prog) seed.msImportedExterns,
   }

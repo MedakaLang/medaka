@@ -7,12 +7,14 @@ import test.{
   expectOkThen, expectNotEqual, pass, expectErrContains
 }
 import json.{parse}
+import string.{contains, lines, join}
 import frontend.parser as P
 import frontend.desugar.{desugarIn}
 import frontend.ast.{Decl}
 import types.program_facts.{factsOfElab}
 import frontend.resolve.{openWalk, resolveGraph}
-import types.typecheck.{driveInputsFor, elaborateModulesWithReport}
+import types.typecheck.{driveInputsFor, elaborateModulesKeyed}
+import types.tc_types.{StepKeys(..), DeclEnvModule(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
@@ -20,14 +22,21 @@ import driver.main_autoprint.{
 import tools.package_build.{PackageArtifact(..), buildPackage}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
 import tools.vm_run.{
-  prepareLinkedVm, RunProgram(..), PreparedVm(..), LinkCounts(..),
-  VmLinkPolicy(..), VmPath(..), parseVmLinkPolicy, packageApplies, vmPathFor,
+  prepareFullVm, prepareExternalVm, RunProgram(..), PreparedVm(..),
+  LinkCounts(..), LinkLowering(..), VmLinkPolicy(..), VmPath(..),
+  parseVmLinkPolicy, packageApplies, checkPackageSources, vmPathFor,
   linkReportLine, LinkReport(..), needsInProgramOrder, linkedSiteFiles,
-  writeLinkReportFile
+  writeLinkReportFile, executedUnits, LinkedUnits(..), lowerUserVm,
+  linkedConfig, linkUserProgram, driverPins, libraryDeclaration, bodilessIn,
+  ServedStdlib(..), prepareServedVm
 }
-import backend.bc_object.{SiteFile(..)}
+import backend.bc_object.{BytecodeObject, Reference(..), SiteFile(..)}
 import backend.bc_native_exports.{HeldInBytecode(..)}
-import backend.package_interface.{PackageInterface(..), interfaceDigest}
+import backend.package_interface.{
+  PackageInterface(..), interfaceDigest, linkedRowsOfPackage
+}
+import types.private_mangle.{mangleUnitsEvFor, mangledName}
+import types.program_facts.{withSymbolOrigins}
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
   PackageInstance(..)
@@ -1140,31 +1149,49 @@ linkedFrom : String ->
   List (String, String) ->
   <IO, FileRead> Result String (PreparedVm, LinkCounts)
 linkedFrom fingerprint tweak loads source paths = do
-  (runtime, artifact) <- libraryBuilt ()
-  let sources =
-    filter ((m, _) => elem m loads) libraryModules ++ [("app", source)]
+  (artifact, checked, _) <- checkedAgainst libraryModules loads source paths
+  let pkg = tweak artifact.packageInterface
+  prepareExternalVm (interfaceDigest pkg, pkg) fingerprint "/lib" checked
+
+-- The package of the library modules [libraries] and the program [source],
+-- loading the library modules [loads], checked as `run` hands it to the VM,
+-- with [paths] as the files the loader read the modules from.
+checkedAgainst : List (String, String) ->
+  List String ->
+  String ->
+  List (String, String) ->
+  <IO, FileRead> Result String (PackageArtifact, RunProgram, List (String, List Decl))
+checkedAgainst libraries loads source paths = do
+  (runtime, facts, trees) <- elaborateLibraries libraries
+  artifact <- buildPackage "test" runtime facts [] trees
+  let sources = filter ((m, _) => elem m loads) libraries ++ [("app", source)]
   let desugared = map ((m, src) => (m, desugarIn m (P.parse src))) sources
   let driver = EntryKey "async" "runAsyncMain"
-  let (elab, _, outputs) =
-    elaborateModulesWithReport
+  let ((elab, _, outputs), rows) =
+    elaborateModulesKeyed
       (executedMainInputs (driveInputsFor None False []) driver desugared)
       (valueMainCandidate [] desugared)
       (Some "runAsyncMain")
+      ""
+      (ReadOnly [])
       (resolveGraph (openWalk runtime []) desugared)
   (core, modules) <- executedTrees
     outputs.doEntryOutcome
     driver
     ([], desugared)
     (elab.erCore, elab.erModules)
-  prepareLinkedVm (tweak
-    artifact.packageInterface) fingerprint "/lib" RunProgram {
-    paths = paths,
-    outputs = outputs,
-    runtime = runtime,
-    facts = factsOfElab elab,
-    core = core,
-    modules = modules,
-  }
+  Ok (
+    artifact,
+    RunProgram {
+      paths = paths,
+      outputs = outputs,
+      runtime = runtime,
+      facts = factsOfElab elab,
+      core = core,
+      modules = modules,
+    },
+    map (row => (row.demId, row.demDecls)) rows,
+  )
 
 -- Only whether it was prepared: a refusal is judged by its message.
 prepared : (PackageInterface -> PackageInterface) ->
@@ -1241,7 +1268,38 @@ test "a library row the package lacks that the program calls is refused before e
     expectErrContains
       "a.unbox: exported as a function of arity 2, wanted a function of arity 1"
       (prepared (withArity "a" "unbox" 2) programBoth libraryPaths),
+    -- Naming `k.main` sends the program down the whole path, which holds every
+    -- library binding it lowers to the package's arity.
+    expectErrContains
+      "a.unbox: exported as a function of arity 2, wanted a function of arity 1"
+      (map
+        (_ => ())
+        (keptLinked
+          (withArity "a" "unbox" 2)
+          "import a.{Box(..), unbox}\nimport k as K\n\nmain : Int\nmain = unbox (Box K.main)\n")),
   ]
+
+-- A library module `k` with a `main` value, which no package row serves.
+withKeptMain : List (String, String)
+withKeptMain = libraryModules ++ [("k", "export\nmain : Int\nmain = 5\n")]
+
+-- The program [source], which loads `a` and `k`, prepared against the package
+-- of `withKeptMain`, `tweak`ed.
+keptLinked : (PackageInterface -> PackageInterface) ->
+  String ->
+  <IO, FileRead> Result String (PreparedVm, LinkCounts)
+keptLinked tweak source = do
+  (artifact, checked, _) <- checkedAgainst
+    withKeptMain
+    ["a", "k"]
+    source
+    [
+      ("a", "/lib/a.mdk"),
+      ("k", "/lib/k.mdk"),
+      ("app", "/work/app.mdk"),
+    ]
+  let pkg = tweak artifact.packageInterface
+  prepareFullVm (interfaceDigest pkg) pkg "/lib" checked
 
 test "a library type the package never numbered is refused" =
   expectErrContains
@@ -1255,7 +1313,7 @@ test "a library type the package never numbered is refused" =
 
 test "a library instance the package holds otherwise is refused" =
   expectErrContains
-    "impl "
+    "the package's instance has other supers, requirements or slots"
     (prepared
       ((package : PackageInterface) => { package |
         plan = { package.plan |
@@ -1267,6 +1325,283 @@ test "a library instance the package holds otherwise is refused" =
       })
       programBoth
       libraryPaths)
+
+-- ── the user-only lowering ───────────────────────────────────────────────────
+
+-- The objects of `programBoth` lowered user-only from three forms of the
+-- library trees: whole, with their bodies dropped before the mangle
+-- (`bodilessIn`, as `prepareFullVm` has them) and with only their
+-- declarations kept after it.
+userObjects : Unit -> <IO, FileRead> Result String (List BytecodeObject)
+userObjects () = do
+  (artifact, checked, _) <- checkedAgainst
+    libraryModules
+    ["a", "b"]
+    programBoth
+    libraryPaths
+  let pkg = artifact.packageInterface
+  let libs = pkg.modules
+  let (modules, facts, owner) =
+    executedUnits
+      checked.paths
+      checked.outputs
+      checked.facts
+      checked.core
+      checked.modules
+  let unit = LinkedUnits {
+    unitRuntime = checked.runtime,
+    unitModules = modules,
+    unitOwner = owner,
+  }
+  let objectOf =
+    (coreD, modulesD, origins) => do
+      let units = ("core", coreD) :: modulesD
+      let pins = driverPins libs units
+      let program =
+        lowerUserVm
+          (linkedRowsOfPackage pkg)
+          libs
+          linkedConfig
+          owner
+          (withSymbolOrigins origins facts)
+          pins
+          units
+      (prepared, _) <- linkUserProgram
+        (interfaceDigest pkg)
+        pkg
+        "/lib"
+        unit
+        pins
+        program
+      Ok prepared.object
+  let (coreW, modulesW, originsW) =
+    mangleUnitsEvFor facts.pfSibling checked.core modules
+  let declarationsOnly =
+    (mid, decls) =>
+      if elem mid libs then
+        (mid, filter (libraryDeclaration []) decls)
+      else
+        (mid, decls)
+  traverse objectOf [
+    (coreW, modulesW, originsW),
+    mangleUnitsEvFor
+      facts.pfSibling
+      (bodilessIn libs "core" checked.core)
+      (map ((mid, decls) => (mid, bodilessIn libs mid decls)) modules),
+    (
+      snd (declarationsOnly ("core", coreW)),
+      map declarationsOnly modulesW,
+      originsW,
+    ),
+  ]
+
+test "the user-only lowering reads no library body" =
+  expectOkThen
+    (objects => match objects
+      whole :: rest => expectEqual [whole, whole] rest
+      [] => fail "no object")
+    (userObjects ())
+
+-- A library global that is no literal (a literal one unfolds into user code).
+withBoxedGlobal : List (String, String)
+withBoxedGlobal =
+  libraryModules
+    ++ [("g", "import a.{Box(..)}\n\nexport\nboxed : Box\nboxed = Box 9\n")]
+
+test "a library global the program reads is imported from the package row" =
+  expectOkThen
+    ((program, counts) => expectAll [
+      expectEqual LoweredUser counts.lowering,
+      expectEqual
+        [GlobalImport "g" (mangledName "g" "boxed")]
+        (filter isGlobalImport program.object.references),
+    ])
+    (do
+      (artifact, checked, _) <- checkedAgainst
+        withBoxedGlobal
+        ["a", "g"]
+        "import a.{unbox}\nimport g.{boxed}\n\nmain : Int\nmain = unbox boxed\n"
+        [("a", "/lib/a.mdk"), ("g", "/lib/g.mdk"), ("app", "/work/app.mdk")]
+      prepareFullVm
+        (interfaceDigest artifact.packageInterface)
+        artifact.packageInterface
+        "/lib"
+        checked)
+
+isGlobalImport : Reference -> Bool
+isGlobalImport (GlobalImport _ _) = True
+isGlobalImport _ = False
+
+test "a program naming a library module's main is lowered whole" =
+  expectOkThen
+    ((_, counts) => expectEqual (LoweredWhole "kept") counts.lowering)
+    (keptLinked untouched "import k as K\n\nmain : Int\nmain = K.main + 1\n")
+
+-- ── a drive that served the stdlib ───────────────────────────────────────────
+
+-- [checked] as a drive that served the library modules [served] hands it: each
+-- of them with an empty tree.
+servedTrees : List String -> RunProgram -> RunProgram
+servedTrees served checked = { checked |
+  modules =
+    map
+      ((mid, decls) => if elem mid served then (mid, []) else (mid, decls))
+      checked.modules,
+}
+
+-- The program [source], loading [loads] of [libraries], prepared against their
+-- package from its full drive and as a drive that served those modules would
+-- hand it, with [redrive] as that drive's full drive of the program.
+servedAndFull : List (String, String) ->
+  List String ->
+  String ->
+  List (String, String) ->
+  (RunProgram -> Result String RunProgram) ->
+  <IO, FileRead> Result String ((PreparedVm, LinkCounts), (PreparedVm, LinkCounts))
+servedAndFull libraries loads source paths redrive = do
+  (artifact, checked, stamped) <- checkedAgainst libraries loads source paths
+  let pkg = artifact.packageInterface
+  full <- prepareFullVm (interfaceDigest pkg) pkg "/lib" checked
+  let stdlib = ServedStdlib {
+    stampedModules = filter ((mid, _) => elem mid loads) stamped,
+    fullDrive = _ => redrive checked,
+  }
+  served <- prepareServedVm
+    (interfaceDigest pkg)
+    pkg
+    "/lib"
+    stdlib
+    (servedTrees loads checked)
+  Ok (full, served)
+
+test "a served drive's program links from the load's declarations as from its trees" =
+  expectOkThen
+    (((full, fullCounts), (served, servedCounts)) => expectAll [
+      expectEqual full.bytes served.bytes,
+      expectEqual fullCounts.lowering servedCounts.lowering,
+      expectEqual (LoweredUser, 1) (servedCounts.lowering, servedCounts.drives),
+    ])
+    (servedAndFull
+      libraryModules
+      ["a", "b"]
+      programBoth
+      libraryPaths
+      (_ => Err "a program the user-only lowering takes was driven again"))
+
+test "a served drive's program on the whole path is driven again in full and links" =
+  expectOkThen
+    (((full, _), (served, counts)) => expectAll [
+      expectEqual full.bytes served.bytes,
+      expectEqual (LoweredWhole "kept", 2) (counts.lowering, counts.drives),
+    ])
+    (servedAndFull
+      withKeptMain
+      ["a", "k"]
+      "import k as K\n\nmain : Int\nmain = K.main + 1\n"
+      [("a", "/lib/a.mdk"), ("k", "/lib/k.mdk"), ("app", "/work/app.mdk")]
+      Ok)
+
+-- [source] as `main.mdk` on the linked VM (`require`) with [env] set: its exit
+-- code, stdout and stderr, and the `typecheck.module` stage count of a second run.
+linkedRun : String ->
+  List String ->
+  String ->
+  <IO, Exec, FileRead, FileWrite> Result String ((Int, String, String), String)
+linkedRun dir env source = do
+  let path = dir ++ "/main.mdk"
+  _ <- writeFile path source
+  let argv =
+    ["MEDAKA_VM_LINK=require"]
+      ++ env
+      ++ [underRoot "medaka", "run", "--engine", "vm", path]
+  ran <- boundedVerb "env" argv
+  (_, _, counts) <- boundedVerb "env" (["MEDAKA_STAGE_COUNTS=1"] ++ argv)
+  Ok (
+    ran,
+    join "" (filter (contains "typecheck.module") (lines counts)),
+  )
+
+-- A program loading several stdlib modules, whose value `main` is printed.
+severalStdlib : String
+severalStdlib =
+  "import map as M\nimport json.{Json(..), stringify}\nimport string.{toUpper}\nimport list.{sortBy}\n\nmain = (M.size (M.fromList [(1, \"a\"), (2, \"b\")]), stringify (JString \"q\"), toUpper \"hi\", sortBy (a b => compare b a) [1, 3, 2])\n"
+
+test "a served run prints what the full drive prints" = withScratchDir
+  (dir => match (
+    linkedRun dir [] severalStdlib,
+    linkedRun dir ["MEDAKA_NO_INTERFACE=1"] severalStdlib,
+  )
+    (Ok (served, servedCount), Ok (full, fullCount)) => expectAll [
+      expectEqual full served,
+      expectEqual 0 (fst3 served),
+      expectEqual "[stage]\ttypecheck.module\t1" servedCount,
+      expectNotEqual servedCount fullCount,
+    ]
+    (Err reason, _) => fail reason
+    (_, Err reason) => fail reason)
+
+fst3 : (a, b, c) -> a
+fst3 (x, _, _) = x
+
+-- Runs [source] as `main.mdk` under eval and on the linked VM (`require`), and
+-- holds the VM to eval's exit code, stdout and stderr and its link report to
+-- the lowering [lowering].
+linkedLikeEval : String -> String -> <IO, Exec, FileRead, FileWrite> Expectation
+linkedLikeEval lowering source = withScratchDir (dir =>
+  let path = dir ++ "/main.mdk"
+  let report = dir ++ "/report"
+  let runs = do
+    _ <- writeFile path source
+    eval <- boundedVerb (underRoot "medaka") ["run", path]
+    vm <- boundedVerb "env" [
+      "MEDAKA_VM_LINK=require",
+      "MEDAKA_VM_LINK_REPORT=\{report}",
+      underRoot "medaka",
+      "run",
+      "--engine",
+      "vm",
+      path,
+    ]
+    line <- readFile report
+    Ok (eval, vm, line)
+  match runs
+    Err reason => fail reason
+    Ok (eval, vm, line) => expectAll [
+      expectEqual eval vm,
+      expectTextContainsAll ["path=linked ", " lowered=\{lowering}\n"] line,
+    ])
+
+test "a value main's driver pin is lowered with the user modules" =
+  linkedLikeEval "user" "main = 1 + 2\n"
+
+test "a library function forwarding to an extern unfolds into user code and links" =
+  linkedLikeEval
+    "user"
+    "import string.{isAlpha}\n\nmain = println (isAlpha 'q', isAlpha '7')\n"
+
+test "alias-qualified library constructors keep their owner beside an unrelated constructor" = withScratchDir
+  (dir =>
+    let bystander =
+      "data Local = Success Int\nvalue (Success n) = n\n\nexport\nnumber : Int\nnumber = value (Success 2)\n"
+    let source =
+      "import bystander.{number}\nimport validation as V\n\nmain = println (number, V.toResult (V.Success 3 : V.Validation String Int))\n"
+    let runs = do
+      _ <- writeFile (dir ++ "/bystander.mdk") bystander
+      (served, stages) <- linkedRun dir [] source
+      (full, _) <- linkedRun dir ["MEDAKA_NO_INTERFACE=1"] source
+      Ok (served, stages, full)
+    match runs
+      Err reason => fail reason
+      Ok (served, stages, full) => expectAll [
+        expectEqual (0, "(2, Ok 3)\n", "") served,
+        expectEqual full served,
+        expectEqual "[stage]\ttypecheck.module\t2" stages,
+      ])
+
+test "an index site reaches the package's twin on the user-only path" =
+  linkedLikeEval
+    "user"
+    "main =\n  let xs = [10, 20, 30]\n  println xs[2]\n  println xs[5]\n"
 
 test "a package built from other stdlib sources than the program is lowered against is refused" =
   expectErrContains
@@ -1289,6 +1624,39 @@ test "the package applies when the sources agree" =
   expectOkThen
     (package => expectEqual (Ok ()) (appliesTo "test" package))
     (libraryInterface ())
+
+test "a stamped source tree links only when the package agrees with the loaded source texts" =
+  match libraryInterface ()
+    Err reason => fail reason
+    Ok pkg =>
+      let rows = [("runtime", "r"), ("core", "c"), ("deque", "original")]
+      let package = { pkg | sourceDigests = rows }
+      expectAll [
+        expectEqual
+          (Ok ())
+          (checkPackageSources package "/no-stdlib" (Some rows)),
+        expectErrContains
+          "source digest of deque differs"
+          (checkPackageSources
+            package
+            "/no-stdlib"
+            (Some [("deque", "edited")])),
+        expectErrContains
+          "source digest of core differs"
+          (checkPackageSources
+            package
+            "/no-stdlib"
+            (Some [("core", "edited")])),
+        expectErrContains
+          "source digest of runtime differs"
+          (checkPackageSources
+            package
+            "/no-stdlib"
+            (Some [("runtime", "edited")])),
+        expectErrContains
+          "cannot fingerprint the stdlib"
+          (checkPackageSources package "/no-stdlib" None),
+      ]
 
 test "the package does not apply to a binary that carries none" =
   expectErrContains
@@ -1387,13 +1755,37 @@ noneHeld = HeldInBytecode {
 test "the report line carries the path, the counts and a one-line reason" = expectAll
   [
     expectEqual
-      "path=linked linked=12 instances=3 libraryFrames=0"
+      "path=linked linked=12 instances=3 libraryFrames=0 lowered=user"
       (linkReportLine
         (ReportLinked LinkCounts {
           linked = 12,
           instances = 3,
           libraryFrames = 0,
           held = noneHeld,
+          lowering = LoweredUser,
+          drives = 1,
+        })),
+    expectEqual
+      "path=linked linked=2 instances=0 libraryFrames=0 lowered=whole:kept"
+      (linkReportLine
+        (ReportLinked LinkCounts {
+          linked = 2,
+          instances = 0,
+          libraryFrames = 0,
+          held = noneHeld,
+          lowering = LoweredWhole "kept",
+          drives = 1,
+        })),
+    expectEqual
+      "path=linked linked=2 instances=0 libraryFrames=0 lowered=whole:kept drives=2"
+      (linkReportLine
+        (ReportLinked LinkCounts {
+          linked = 2,
+          instances = 0,
+          libraryFrames = 0,
+          held = noneHeld,
+          lowering = LoweredWhole "kept",
+          drives = 2,
         })),
     expectEqual
       "path=closed linked=0 instances=0 libraryFrames=0 reason=stale"

@@ -6,12 +6,12 @@
 import types.tc_types.{StepKeys(..)}
 import test.{
   expectAtMost, expectEach, expectEqual, expectGreaterThan, expectNotEqual,
-  expectSatisfies, expectTrue, fail
+  expectSatisfies, expectFalse, expectTrue, fail
 }
 import types.route_key.{
   EvIndex, entriesAboveSegment, evidenceLookup, evIndexOf, evIndexSlotCount
 }
-import frontend.ast.{Decl, EvEntry(..), EvId(..)}
+import frontend.ast.{Decl, EvEntry(..), EvId(..), EvVal(..)}
 import frontend.ast.{SiblingPair(..)}
 import frontend.ast_codec.{declsSExp, evEntriesSExp}
 import eval.eval.{evalModulesOutputFacts}
@@ -43,10 +43,11 @@ import types.repr.{Mono(..), Tyvar(..)}
 import frontend.ast.{TyConOrigin(..)}
 extern allocBytes : Unit -> <IO> Float
 import string as S
+import map as M
 import types.repr.{ppSchemeCon, Scheme(..)}
 import types.tc_types.{
   DriveOutputs(..), DriveInputs(..), ExportBinding(..), GraphCtx(..),
-  CrossRun(..), InvocationView(..), PublishedInvocationView(..)
+  CrossRun(..), GrantOcc(..), InvocationView(..), PublishedInvocationView(..)
 }
 import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{
@@ -824,7 +825,96 @@ test "a served module's grant-taking method occurrences publish the cold drive's
       ]
     None => fail "could not read the prelude pair"
 
+test "a local helper acquires no dictionary evidence from a same-named function in another module" =
+  match preludePair ()
+    Some (runtime, core) =>
+      let mods = [
+        ("dict_plain", "export wrapValue x = x\nexport answer = wrapValue 17"),
+        ("dict_reexport", "export import dict_plain.{wrapValue}"),
+        (
+          "dict_consumer",
+          joinNl [
+            "import dict_plain.{answer, wrapValue as viaMember}",
+            "import dict_reexport as R",
+            "export answer2 = R.wrapValue (viaMember answer)",
+          ],
+        ),
+        ("dict_entry", "import dict_consumer.{answer2}\nmain = println answer2"),
+      ]
+      let other = (
+        "dict_other",
+        "export\nwrapValue : Eq a => a -> Bool\nwrapValue x = x == x",
+      )
+      let readEvidence seed graph =
+        let (_, output, _) =
+          treeDrive seed ("dict-owner-" ++ intToString seed) runtime core graph
+        let countRows mid =
+          map (mi => count emptyDictEntry mi.miEvTable) (interfaceOf mid)
+        (output, (countRows "dict_plain", countRows "dict_consumer"))
+      let plain = readEvidence 4711 mods
+      let (_, reusedOutput, reused) =
+        treeDrive 4711 "dict-owner-4711" runtime core (other :: mods)
+      let alongside = readEvidence 4713 (other :: mods)
+      expectEach [
+        ("the plain helper runs", expectEqual "17\n" (fst plain)),
+        ("the original three libraries are reused", expectEqual 3 reused),
+        ("the served program runs", expectEqual "17\n" reusedOutput),
+        (
+          "both interfaces were recorded",
+          expectTrue (isSome (fst (snd plain)) && isSome (snd (snd plain))),
+        ),
+        (
+          "the unrelated declaration changes neither output nor evidence",
+          expectEqual plain alongside,
+        ),
+      ]
+    None => fail "could not read the prelude pair"
+
+emptyDictEntry : EvEntry -> Bool
+emptyDictEntry (EvEntry _ (EvMany [])) = True
+emptyDictEntry _ = False
+
 -- ── a frozen tree record is a fixpoint of applying it ───────────────────────
+
+test "a fresh drive retains only the grant occurrences of the tree it restores" =
+  match preludePair ()
+    Some (runtime, core) =>
+      let _ = treeDrive 4721 "grant-replay" runtime core grantTreeMods
+      match interfaceOf "gt_any"
+        Some mi => match mi.miTrees
+          Some t =>
+            let g = freshGraph "fresh_grants" 4722
+            let grants = g.graphRun.grants
+            let before =
+              (M.size grants.gsOccs.value, M.size grants.gsGrantOnly.value)
+            let _ = applyModuleTrees g t
+            let callees =
+              map (occ => occ.goCallee) (M.values grants.gsOccs.value)
+            expectEach [
+              (
+                "the new drive starts with no old occurrence rows",
+                expectEqual (0, 0) before,
+              ),
+              (
+                "the restored extern receives its grant",
+                expectTrue (contains "readFile" callees),
+              ),
+              (
+                "the restored helper receives its grant",
+                expectTrue (contains "readIt" callees),
+              ),
+              (
+                "a sibling's method stays out",
+                expectFalse (contains "load" callees),
+              ),
+              (
+                "the restored module has grant-only uses",
+                expectGreaterThan 0 (M.size grants.gsGrantOnly.value),
+              ),
+            ]
+          None => fail "the reader recorded no trees"
+        None => fail "the reader recorded no interface"
+    None => fail "could not read the prelude pair"
 
 -- The rows applying a tree record to [g] leaves behind that the trees' readers
 -- consult.
@@ -836,7 +926,7 @@ treeRows g = [
       (k =>
         "\{k}=\{debug (optionOr [] (omLookup k g.graphRun.grants.gsTopIds.value))}")
       (omKeys g.graphRun.grants.gsTopIds.value)),
-  joinNl (sort g.promotionHarvestRef.value),
+  debug g.promotionHarvestRef.value,
 ]
 
 test "applying a frozen tree record twice yields the recorded trees and the same rows" =

@@ -51,8 +51,10 @@ int mdk_vm_stack_resize(mdk_vm_stack *stack, size_t words) {
 
 int mdk_vm_stack_push(mdk_vm_stack *stack, mdk_vm_word word) {
   size_t at = stack->word_count;
-  if (at == stack->word_limit || !mdk_vm_stack_resize(stack, at + 1)) return 0;
+  if (at == stack->word_limit || !reserve_words(stack, at + 1)) return 0;
   stack->words[at] = word;
+  stack->word_count = at + 1;
+  if (stack->word_count > stack->peak_words) stack->peak_words = stack->word_count;
   return 1;
 }
 

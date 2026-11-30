@@ -19,6 +19,7 @@ import frontend.ast_codec.{declsSExp}
 import frontend.desugar_cache.{desugaredPrelude}
 import string as S
 import support.sexp_value.{SexpError(..), renderSExp}
+import types.route_key.{setPreludeEvidence}
 import types.framed_test_support.{testKeyAt, withDigestOf}
 import types.interface_frame as Framing
 import types.interface_frame.{InterfaceFault(..)}
@@ -319,6 +320,25 @@ test "a counter lowered under a recomputed digest passes the header read and fai
             "counters/evidence: an evidence row is at or above the evidence counter"
             (why (readElabFile lied))),
       ]
+
+test "a saved tree retains its evidence and validates its counters when the process already holds the same ordinal" =
+  let row = EvEntry (EvId "" 2) (EvHead "Point")
+  let trees = [bodyOf (EFieldAccess var "x" (EvId "" 2))]
+  setPreludeEvidence 3 [row]
+  let pe = preludeElabOf trees [row] []
+  let bad = { pe | peEvCounter = 0, peEvidence = [] }
+  let rejected = why (readElabFile (encodeElabFile testKey bad))
+  setPreludeEvidence 0 []
+  expectAll [
+    labelFail
+      "the file owns the referenced row"
+      (expectEqual 1 (length pe.peEvidence)),
+    labelFail
+      "a held row cannot make an undersized file valid"
+      (expectEqual
+        "counters/evidence: a tree site is at or above the evidence counter"
+        rejected),
+  ]
 
 -- The held value's evidence counter is 0, so the prelude segment it installs
 -- covers no ordinal any later drive of this process mints.

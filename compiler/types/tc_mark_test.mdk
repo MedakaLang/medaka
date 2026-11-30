@@ -400,11 +400,13 @@ g n = b
       map (c => varName (snd c)) (clausesOf "g" marked),
     )
 
-test "the dict-name set keeps the bare names once and adds the local name an alias import binds" =
-  let gctx = probeGraphCtx ()
+test "definition dictionaries come from the module's own signatures and promotions" =
+  let g = probeGraphCtx ()
+  g.promotionHarvestRef :=
+    omInsert "m" ["inferred"] (omInsert "other" ["foreign"] omEmpty)
   expectEqual
-    ["f", "g"]
-    (markDictNames gctx ["f", "f"] [] [("m", parse "import lib.{f as g}")])
+    ["signed", "inferred"]
+    (markDictNames g "m" (parse "signed : Eq a => a -> Bool"))
 
 -- ── the write-back of marked clauses ──────────────────────────────────────
 

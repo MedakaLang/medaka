@@ -422,6 +422,14 @@ test "stage_counts: per-verb stage counts match stage_counts.golden" = withScrat
       -- (the tree arm) checks them all
       probeRows "check_startup4" ["check", fixture "startup4.mdk"],
       probeRows "run_startup4" ["run", fixture "startup4.mdk"],
+      -- the linked VM serves them as `check` does; its second `typecheck.drive`
+      -- stamps the load the served modules' declarations are read from
+      -- (`tools.vm_run.withServedDeclarations`), and checks no module
+      probeRowsExitEnv
+        "runvm_startup4"
+        0
+        ["MEDAKA_VM_LINK=require"]
+        ["run", "--engine", "vm", fixture "startup4.mdk"],
       probeRows "build_hello" ["build", fixture "hello.mdk", "-o", "\{dir}/h"],
       -- the native child's probe and runtime dependency are not the parent's modules
       probeRows "test_probe" ["test", fixture "test_probe.mdk"],

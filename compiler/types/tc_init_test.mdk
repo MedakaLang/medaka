@@ -21,8 +21,7 @@ import frontend.resolve.{stampGraphTyOrigins}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
 import support.util.{isEmptyL, joinWith, sortUniqS}
 import test.{expectAll, expectEqual, expectTrue}
-import types.repr.{Scheme}
-import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom}
+import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom, publicModuleExports}
 import types.tc_env.{declEnvModule, emptyDeclEnvAcc}
 import types.tc_init.{
   InitEdgeKind(..),
@@ -45,9 +44,10 @@ import types.tc_init.{
 import types.tc_mark_test.{installMarkSets}
 import types.tc_module.{checkModuleFullDiags}
 import types.tc_occurrence.{binopDispatchMethod, unopMethod}
-import types.tc_state.{plainModuleSeed}
+import types.tc_scope.{seedFromBindings}
+import types.tc_mark.{constrainedSigNames}
 import types.tc_test_support.{fresh}
-import types.tc_types.{GraphCtx}
+import types.tc_types.{ExportBinding(..), GraphCtx}
 
 -- ── the harness ──────────────────────────────────────────────────────────────
 
@@ -82,7 +82,7 @@ graphOne : String -> InitGraph
 graphOne src = graphOf [("m", src)] []
 
 subjectInputs : GraphCtx ->
-  List (String, Scheme) ->
+  List (String, ExportBinding) ->
   List String ->
   List (String, List Decl) ->
   InitInputs
@@ -90,11 +90,9 @@ subjectInputs g seed0 imported xs0 = go seed0 xs0
   where
     go _ [] = panic "subjectInputs: no module"
     go seed ((mid, ds) :: rest) =
-      let plain = plainModuleSeed seed
-      let ms = { plain |
-        msImportedNames =
-          omFromNames (if isEmptyL rest then imported else []) omEmpty,
-      }
+      let names = omFromNames (if isEmptyL rest then imported else []) omEmpty
+      let selected = filter (row => omHasKey (fst row) names) seed
+      let ms = { seedFromBindings [] selected | msImportedNames = names }
       let (b, marked, _, _, mctx) =
         checkModuleFullDiags g mid ms oracleAccEmpty [] ds
       match rest
@@ -108,9 +106,12 @@ subjectInputs g seed0 imported xs0 = go seed0 xs0
             g.declEnvsRef.value
             binopDispatchMethod
             unopMethod
-        -- Bound: one step per module of a test program, at most two.
-        -- lint-disable-next-line rule-accumulator-append
-        _ => go (seed ++ b.mbSchemes) rest
+        _ =>
+          let dictionaries =
+            omFromNames
+              (constrainedSigNames ds ++ mctx.mcCells.promotedRef.value)
+              omEmpty
+          go (publicModuleExports dictionaries ds b ++ seed) rest
 
 kindTag : InitEdgeKind -> String
 kindTag ByName = "name"

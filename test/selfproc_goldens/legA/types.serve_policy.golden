@@ -1,5 +1,6 @@
 diagsPayload : List Decl -> List (String, PubScheme) -> List TcDiag -> List TcDiag -> Option InvocationView -> DiagsPayload
 diagsServe : ServeState -> ModuleServe DiagsPayload
+fileServed : ServeState -> ModuleInterface -> ModuleInterface
 generationLine : String -> String
 graphPart : ServeState -> ModuleCtx -> String
 importIdentities : ServeState -> List String -> List (String, String)

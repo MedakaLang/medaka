@@ -1147,14 +1147,15 @@ readReport report =
     Ok None
 
 -- A VM link report (`MEDAKA_VM_LINK_REPORT`): `path=<linked|closed|refused>
--- linked=<n> instances=<n> libraryFrames=<n>` and, off the linked path,
--- ` reason=<why>`.
+-- linked=<n> instances=<n> libraryFrames=<n>`, then on the linked path
+-- ` lowered=<how>` and off it ` reason=<why>`.
 public export data LinkReport = LinkReport {
   reportPath : String,
   reportLinked : Int,
   reportInstances : Int,
   reportFrames : Int,
   reportReason : Option String,
+  reportLowered : Option String,
 }
 
 -- The report in [text]; None when the path or any of the three counts is
@@ -1169,13 +1170,20 @@ parseLinkReport text = do
   linked <- lookup "linked" counts
   instances <- lookup "instances" counts
   frames <- lookup "libraryFrames" counts
+  let reason = indexOf " reason=" report
   Some
-    (LinkReport
-      reported
-      linked
-      instances
-      frames
-      (map (at => drop (at + 8) report) (indexOf " reason=" report)))
+    (LinkReport reported linked instances frames (map
+      (at => drop (at + 8) report)
+      reason) (if isSome reason then
+      None
+    else
+      head (flatMap loweredField fields)))
+
+-- The value of `lowered=<value>` as a one-entry list, `[]` for any other word.
+loweredField : String -> List String
+loweredField word = match stripPrefix "lowered=" word
+  Some value => [value]
+  None => []
 
 -- Whether a ledger line is a row: not blank and not a comment.
 export

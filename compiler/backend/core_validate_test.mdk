@@ -1436,6 +1436,7 @@ evidenceProg body =
       factBinders = [],
       factEntryOutcome = None,
       factExterns = noDeclFacts.factExterns,
+      factLinked = noDeclFacts.factLinked,
       factManifests = [],
     }
 
@@ -1908,6 +1909,7 @@ intLetProg ty =
       factSupers = [],
       factEntryOutcome = None,
       factExterns = noDeclFacts.factExterns,
+      factLinked = noDeclFacts.factLinked,
       factManifests = [],
       factBinders = [
         BinderRow {
