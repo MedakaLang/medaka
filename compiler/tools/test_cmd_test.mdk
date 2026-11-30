@@ -59,14 +59,23 @@ test "a compiled engine's rows name the engine that ran them" = expectAll [
     (erroredText (noSelectedResult "wasm"))
     "wasm test runner returned no selected result",
   expectEqual
-    (skipEngineClause [EngNative])
+    (skipEngineClause [EngNative] None)
     "the native build typechecks it strictly and reports a type error below as a build error",
   expectEqual
-    (skipEngineClause [EngWasm])
+    (skipEngineClause [EngWasm] None)
     "the wasm build typechecks it strictly and reports a type error below as a build error",
   expectEqual
-    (skipEngineClause [EngInterp, EngWasm])
+    (skipEngineClause [EngInterp, EngWasm] None)
     "`medaka test` runs it untyped under `--engines eval`, and the wasm build typechecks it strictly, so a runtime error below may be an uncaught type error",
+  expectEqual
+    (skipEngineClause [EngInterp] (Some "f"))
+    "`medaka test` runs it untyped and a runtime error below may be an uncaught type error",
+  expectEqual
+    (skipEngineClause [EngNative] (Some "f"))
+    "under `--filter` the native run typechecks the whole file before it selects tests, and reports a type error as that file's failure",
+  expectEqual
+    (skipEngineClause [EngInterp, EngWasm] (Some "f"))
+    "under `--filter` the wasm run typechecks the whole file before it selects tests, and reports a type error as that file's failure",
 ]
 
 test "a native-only run with no props leaves the trees unread" =
@@ -378,6 +387,61 @@ test "a directory run still names an unparseable file beside a filter miss" = fi
     expectFalse (contains "a_miss_test.mdk: test runner died" e),
     expectFalse (contains "c_hit_test.mdk: test runner died" e),
   ])
+
+dirIllTypedTestSrc : String
+dirIllTypedTestSrc =
+  "import test.{expectEqual}\n\ntest \"zzte\" = expectEqual 1 \"s\"\n"
+
+dirIllTypedHelperSrc : String
+dirIllTypedHelperSrc =
+  "import test.{expectEqual}\n\nhelper : Int\nhelper = \"s\"\n\ntest \"zzhelper\" = expectEqual helper 1\n"
+
+dirWithIllTyped : String -> <FileWrite> Result String Unit
+dirWithIllTyped dir = do
+  _ <- writeFile "\{dir}/a_typeerror_test.mdk" dirIllTypedTestSrc
+  _ <- writeFile "\{dir}/b_pass_test.mdk" dirPassingSrc
+  writeFile "\{dir}/c_badhelper_test.mdk" dirIllTypedHelperSrc
+
+-- Under `--filter` on a compiled engine an exempt file is typechecked whole
+-- before tests are selected, so an ill-typed file fails whatever the filter
+-- matched, with `medaka check`'s located message.
+test "a filtered native directory run reports a test-only file's type errors" = filteredDirRows
+  dirWithIllTyped
+  "fine"
+  (c o e => expectAll [
+    expectEqual c 1,
+    expectTextContainsAll ["b_pass_test.mdk: 1/1 passed"] o,
+    expectTextContainsAll
+      [
+        "a_typeerror_test.mdk:3:26: type mismatch: Int literal vs String",
+        "c_badhelper_test.mdk:4:9: type mismatch: Int vs String",
+      ]
+      e,
+    expectFalse (contains "--filter matched no doctests" e),
+  ])
+
+evalFilteredDirRun : String -> <Exec, IO> Result String (Int, String, String)
+evalFilteredDirRun dir =
+  runVerb (medakaBin ()) ["test", dir, "--engines", "eval", "--filter", "fine"]
+
+-- The interpreter keeps the exemption: the same directory under `--engines
+-- eval` still reads each ill-typed file as a filter miss.
+test "a filtered eval directory run still reads an ill-typed test-only file as a miss" = withScratchDir
+  (dir => match dirWithIllTyped dir
+    Err e => fail e
+    Ok () => match evalFilteredDirRun dir
+      Err _ => fail "could not spawn medaka test"
+      Ok (c, o, e) => expectAll [
+        expectEqual c 0,
+        expectTextContainsAll ["b_pass_test.mdk: 1/1 passed"] o,
+        expectTextContainsAll
+          [
+            "a_typeerror_test.mdk: --filter matched no doctests, props, or `test",
+            "c_badhelper_test.mdk: --filter matched no doctests, props, or `test",
+          ]
+          e,
+        expectFalse (contains "type mismatch" e),
+      ])
 
 -- A directory target prints each file's output in input order and names only
 -- the children that did not finish their report, whatever MEDAKA_TEST_JOBS is.

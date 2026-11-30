@@ -416,7 +416,7 @@ runTestUnderProfile engines runtimeP target roots cases filterOpt =
         Ok _ =>
           let userDecls = targetDesugared tsrc
           let exempt = typecheckExempt target userDecls tsrc
-          exemptNotice engines exempt target userDecls
+          exemptNotice engines filterOpt exempt target userDecls
           match pinIndexForTarget target userDecls
             Err err =>
               ePutStrLn err
@@ -438,7 +438,7 @@ runTestUnderProfile engines runtimeP target roots cases filterOpt =
                 cases
                 filterOpt
                 userDecls
-                exempt
+                (exempt && not (typecheckFirst engines filterOpt))
                 file
                 index
 
@@ -684,10 +684,24 @@ underMedakaRepoTestDir target =
 -- The exemption ANNOUNCEMENT, on the printing arm only (#1680).  The silent
 -- twin (`runTestReport`, for MCP/`--json`) has no stderr channel of its own and
 -- makes the same decision without it.
-exemptNotice : List Engine -> Bool -> String -> List Decl -> <IO> Unit
-exemptNotice _ False _ _ = ()
-exemptNotice engines True target userDecls =
-  ePutStrLn (typecheckSkipNotice engines target userDecls)
+exemptNotice : List Engine ->
+  Option String ->
+  Bool ->
+  String ->
+  List Decl ->
+  <IO> Unit
+exemptNotice _ _ False _ _ = ()
+exemptNotice engines filterOpt True target userDecls =
+  ePutStrLn (typecheckSkipNotice engines filterOpt target userDecls)
+
+-- Does the run typecheck an exempt file whole before it selects tests?  A
+-- compiled engine builds only the selected tests, so under `--filter` an
+-- unselected ill-typed file would never meet a typechecker; the printing arm
+-- gates it as `medaka check` does (`gateFail`).  The interpreter's exemption
+-- is unchanged, and a mixed run takes the compiled engine's rule.
+typecheckFirst : List Engine -> Option String -> Bool
+typecheckFirst engines filterOpt =
+  isSome filterOpt && isSome (compiledBuildName engines)
 
 -- Setup failures have no structured location; diagnostic failures retain per-file source.
 -- lint-disable-next-line rule-clone-type
@@ -1096,14 +1110,20 @@ resErrorText e = "name error: \{ppResError e}"
 -- depends on the engine: the eval arm runs it untyped, so an ensuing panic may
 -- be an uncaught type error; the native arm builds the probe with the emitter's
 -- strict gate armed, so a type error comes back as a build error instead.
-typecheckSkipNotice : List Engine -> String -> List Decl -> String
-typecheckSkipNotice engines target userDecls =
-  "note: typechecking was skipped for \{target}: it declares \{skipReasonDecls userDecls} and no doctests, so an unresolved name is still refused as a name error, but \{skipEngineClause engines}; to type-check it, run `medaka check \{target}`"
+typecheckSkipNotice : List Engine ->
+  Option String ->
+  String ->
+  List Decl ->
+  String
+typecheckSkipNotice engines filterOpt target userDecls =
+  "note: typechecking was skipped for \{target}: it declares \{skipReasonDecls userDecls} and no doctests, so an unresolved name is still refused as a name error, but \{skipEngineClause engines filterOpt}; to type-check it, run `medaka check \{target}`"
 
 -- The engine-dependent clause of `typecheckSkipNotice`.  Only the interpreter arm
 -- runs the file untyped, so only that clause may say so.
-skipEngineClause : List Engine -> String
-skipEngineClause engines
+skipEngineClause : List Engine -> Option String -> String
+skipEngineClause engines filterOpt
+  | typecheckFirst engines filterOpt =
+    "under `--filter` the \{builtName} run typechecks the whole file before it selects tests, and reports a type error as that file's failure"
   | hasInterpEngine engines && isSome built =
     "`medaka test` runs it untyped under `--engines eval`, and the \{builtName} build typechecks it strictly, so a runtime error below may be an uncaught type error"
   | hasInterpEngine engines =
