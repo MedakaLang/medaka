@@ -170,9 +170,7 @@ in doubt, serial.
    `REVIEW_BENCH_CACHE=/var/tmp/medaka-review-cache python3 -I scripts/review_bench/review.py --rev <merge-base>..<SHA> --json > findings.json 2> review.log`.
    It reads committed objects, so nothing gets checked out. Run `--dry-run`
    first and set `--max-usd` from its estimate, because a sprint diff can pass
-   the $1 default. A sprint diff of about 70 units costs about $0.40 and takes
-   about 15 minutes on an idle box, longer on a loaded one; unit cutting alone
-   is minutes. The shared cache path makes a rerun in any worktree free. Its
+   the $1 default. The shared cache path makes a rerun in any worktree free. Its
    findings are leads that the style pass verifies against the rubric; the
    comments it dropped as pre-existing are already listed in its output and
    need no ledger line each. Its DECLINED register is what stops it demanding churn;
