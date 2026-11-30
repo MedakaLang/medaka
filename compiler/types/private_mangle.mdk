@@ -161,6 +161,7 @@ import frontend.visibility.{
 import u64 as U64
 import list.{head, last, zip}
 import map.{insertWith, union, values}
+import hash_set as Targets
 import support.util.{
   lookupAssoc,
   contains,
@@ -1448,22 +1449,22 @@ posMod : Int -> Int -> Int
 posMod n m = (n % m + m) % m
 
 -- ── decl rewrite (rename both the DEFINITION name and all references) ─────────
-data RenamePlan = RenamePlan { globals : OrdMap String, locals : OrdMap String }
+data RenamePlan = RenamePlan {
+  globals : OrdMap String,
+  targets : Targets.HashSet String,
+}
 
 makeRenamePlan : OrdMap String -> RenamePlan
 makeRenamePlan globals = RenamePlan {
   globals = globals,
-  locals =
-    fold
-      (names target => omInsert target "\{target}$pm" names)
-      omEmpty
-      (values globals),
+  targets = Targets.fromList (values globals),
 }
 
--- `$pm` is reserved to this pass and cannot occur in a source identifier.
--- Bindings retain their ids; only names that could capture a flattened global move.
+-- A local can capture a flattened global only when it has that global's
+-- destination spelling. The suffix is reserved to this pass.
 renameLocalName : RenamePlan -> String -> String
-renameLocalName plan name = optionOr name (omLookup name plan.locals)
+renameLocalName plan name =
+  if Targets.has name plan.targets then name ++ "$pm" else name
 
 renameUseName : RenamePlan -> OrdMap Unit -> String -> String
 renameUseName plan bound name =

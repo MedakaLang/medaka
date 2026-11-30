@@ -838,6 +838,7 @@ data Emit = Emit {
   superCountGlobals : Ref (OrdMap Unit),
   -- Slot and vector adapters are shared by arity within each emission.
   sharedCallHelpers : Ref (OrdMap Unit),
+  vectorArities : Ref (List Int),
   -- constant dict / closure cells already emitted, keyed by `constCellKey`
   -- (scope word + initializer text), so a cell is deduped only WITHIN the scope
   -- that minted it — see `constCellKey`.
@@ -7263,8 +7264,76 @@ emitApplyAnyRet e cw argOps =
   let rf = emitNativeClosureCall e MustTailCall cw argOps
   emit e ("  ret i64 " ++ rf)
   emit e (slowL ++ ":")
-  let rs = emitApplyRuntime e cw argOps
-  emit e ("  ret i64 " ++ rs)
+  let arity = lengthS argOps
+  let sym = LN.llvmName (LN.LTailApply arity)
+  if not (omHasKey sym !e.sharedCallHelpers) then
+    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
+    withProgramScope e (_ => emitTailApplyHelper e sym arity)
+  let r = freshReg e
+  let call =
+    checkedDirectCall
+      e
+      MustTailCall
+      TailCC
+      (Generated sym)
+      "i64"
+      (i64Ops (cw :: argOps))
+  emit e "  \{r} = \{call}"
+  emit e "  ret i64 \{r}"
+
+-- The slow arm owns its argument slots until C returns a value or an adapter
+-- and a heap argument vector. Each outgoing native call retires this frame.
+emitTailApplyHelper : Emit -> String -> Int -> Unit
+emitTailApplyHelper e sym arity =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  let args = wordNames "%arg" arity 0
+  let params = map (name => LlvmParam "i64" name) ("%clos" :: args)
+  defineHeaderAs
+    e
+    "define internal"
+    LiftedDefine
+    sym
+    (FuncProto TailCC "i64" params " noinline")
+  emit e "entry:"
+  let n = intToString arity
+  emit e "  %argv = alloca i64, i64 \{n}"
+  emit e "  %transfer = alloca { ptr, i64, ptr }"
+  storeArgv e "%argv" args 0
+  emit
+    e
+    (rtLine e "%value" "i64" "mdk_apply_tail" [
+      ("i64", "%clos"),
+      ("i64", n),
+      ("ptr", "%argv"),
+      ("ptr", "%transfer"),
+    ])
+  emit e "  %adapter = load ptr, ptr %transfer"
+  emit e "  %ready = icmp ne ptr %adapter, null"
+  emit e "  br i1 %ready, label %invoke, label %done"
+  emit e "done:"
+  emit e "  ret i64 %value"
+  emit e "invoke:"
+  emit
+    e
+    "  %cw.slot = getelementptr { ptr, i64, ptr }, ptr %transfer, i32 0, i32 1"
+  emit e "  %cw = load i64, ptr %cw.slot"
+  emit
+    e
+    "  %args.slot = getelementptr { ptr, i64, ptr }, ptr %transfer, i32 0, i32 2"
+  emit e "  %args = load ptr, ptr %args.slot"
+  let call = nativeIndirectCall e MustTailCall "%adapter" "i64" [
+    ("i64", "%cw"),
+    ("ptr", "%args"),
+  ]
+  emit e "  %result = \{call}"
+  emit e "  ret i64 %result"
+  closeDefine e
+  emit e ""
+  lamsRef e := (bufRef e).value ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
 
 -- PAP headers never match an argument count, and a zero native entry selects
 -- the vector ABI without interpreting the PAP's saved closure as code.
@@ -7781,11 +7850,24 @@ vectorCallPtr e arity =
     ()
   else
     e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
-    withProgramScope e (_ => emitVectorCallHelper e sym arity)
+    e.vectorArities := arity :: !e.vectorArities
+    withProgramScope e (_ =>
+      emitVectorCallHelper e sym arity CCall NoTailCall
+      emitVectorCallHelper
+        e
+        (LN.llvmName (LN.LVectorTail arity))
+        arity
+        TailCC
+        MustTailCall)
   "ptrtoint (ptr @\{symRef e sym} to i64)"
 
-emitVectorCallHelper : Emit -> String -> Int -> Unit
-emitVectorCallHelper e sym arity =
+emitVectorCallHelper : Emit ->
+  String ->
+  Int ->
+  CallConvention ->
+  CallModifier ->
+  Unit
+emitVectorCallHelper e sym arity convention modifier =
   let saved = (bufRef e).value
   bufRef e := []
   let scope = beginDefine e
@@ -7794,13 +7876,17 @@ emitVectorCallHelper e sym arity =
     "define internal"
     LiftedDefine
     sym
-    (FuncProto CCall "i64" [closParam, LlvmParam "ptr" "%argv"] " noinline")
+    (FuncProto
+      convention
+      "i64"
+      [closParam, LlvmParam "ptr" "%argv"]
+      " noinline")
   emit e "entry:"
   let args = vectorCallArgs e arity 0
   let code = loadField e "%clos" (closureCodeSlot - 1)
   emit e "  %callee = inttoptr i64 \{code} to ptr"
   let call =
-    nativeIndirectCall e NoTailCall "%callee" "i64" (i64Ops ("%clos" :: args))
+    nativeIndirectCall e modifier "%callee" "i64" (i64Ops ("%clos" :: args))
   emit e ("  %result = " ++ call)
   emit e "  ret i64 %result"
   closeDefine e
@@ -14038,30 +14124,59 @@ noteStaticCell e name words = match e.staticCells
   None => ()
   Some cells => cells := (name, words) :: !cells
 
-emitStaticCellRegistration : Emit -> Unit
-emitStaticCellRegistration e = match e.staticCells
-  None => ()
-  Some cells => match !cells
-    [] => ()
-    rows => withProgramScope e (_ => emitStaticCellTable e (reverseL rows))
+emitImageRegistration : Emit -> Unit
+emitImageRegistration e =
+  let cells = match e.staticCells
+    Some rows => reverseL !rows
+    None => []
+  let vectors = map (tailVectorRow e) (reverseL !e.vectorArities)
+  withProgramScope e (_ =>
+    if isSome e.staticCells || libraryHalf e.input then
+      if not (isEmptyL cells && isEmptyL vectors) then
+        emitRegistrationThunk e cells vectors
+    else match vectors
+      [] => ()
+      _ =>
+        let rows = emitImageRows e "{ ptr, ptr, i64 }" vectors
+        let count = intToString (lengthS vectors)
+        registerGlobal e False "mdk_program_tail_vectors" "{ ptr, ptr, i64 }"
+        emitGlobal
+          e
+          "@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @\{rows}, i64 \{count} }")
 
-emitStaticCellTable : Emit -> List (String, Int) -> Unit
-emitStaticCellTable e rows =
-  let count = intToString (lengthS rows)
+tailVectorRow : Emit -> Int -> String
+tailVectorRow e n =
+  let ordinary = symRef e (LN.llvmName (LN.LVectorCall n))
+  let tail = symRef e (LN.llvmName (LN.LVectorTail n))
+  "{ ptr, ptr, i64 } { ptr @\{ordinary}, ptr @\{tail}, i64 \{intToString n} }"
+
+emitImageRows : Emit -> String -> List String -> String
+emitImageRows e rowTy entries =
   let table = generatedName e LN.GenDictCell ""
+  let ty = "[\{intToString (lengthS entries)} x \{rowTy}]"
+  registerGlobal e False table ty
+  emitGlobal e "@\{table} = internal constant \{ty} [\{joinWith ", " entries}]"
+  symRef e table
+
+emitRegistrationRows : Emit -> String -> String -> List String -> Unit
+emitRegistrationRows _ _ _ [] = ()
+emitRegistrationRows e register rowTy entries =
+  let table = emitImageRows e rowTy entries
+  emit
+    e
+    (rtLine e "" "void" register [
+      ("ptr", "@" ++ table),
+      ("i64", intToString (lengthS entries)),
+    ])
+
+emitRegistrationThunk : Emit -> List (String, Int) -> List String -> Unit
+emitRegistrationThunk e cells vectors =
   let thunk = generatedName e LN.GenDictCell ""
-  let ty = "[\{count} x { ptr, i64 }]"
   let entries =
     map
       ((name, words) =>
         "{ ptr, i64 } { ptr @\{symRef e name}, i64 \{intToString words} }")
-      rows
-  registerGlobal e False table ty
-  emitGlobal e "@\{table} = internal constant \{ty} [\{joinWith ", " entries}]"
-  let declarations =
-    [RuntimeDecl "" "void" "mdk_register_static_cells" ["ptr", "i64"] ""]
-  registerL e (declareRuntime moduleOrigin declarations)
-  emitLines e (map declareLine declarations)
+      cells
   let scope = beginDefine e
   defineHeaderAs
     e
@@ -14070,12 +14185,8 @@ emitStaticCellTable e rows =
     thunk
     (FuncProto CCall "void" [] "")
   emit e "entry:"
-  emit
-    e
-    (rtLine e "" "void" "mdk_register_static_cells" [
-      ("ptr", "@" ++ symRef e table),
-      ("i64", count),
-    ])
+  emitRegistrationRows e "mdk_register_static_cells" "{ ptr, i64 }" entries
+  emitRegistrationRows e "mdk_register_tail_vectors" "{ ptr, ptr, i64 }" vectors
   emit e "  ret void"
   closeDefine e
   endDefine e scope
@@ -14201,7 +14312,7 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   emitImpls e implEntries
   emitVmBridges e bridges
   extra e
-  emitStaticCellRegistration e
+  emitImageRegistration e
   preludeIdSpaceGuard e
   -- every call has met its symbol, or the module is refused before it is text
   let siteFiles = siteFileTable e
@@ -14614,6 +14725,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     defaultReceiver = Ref None,
     superCountGlobals = Ref omEmpty,
     sharedCallHelpers = Ref omEmpty,
+    vectorArities = Ref [],
     dictConstCache = Ref [],
     staticCells = None,
     strLitCache = Ref omEmpty,

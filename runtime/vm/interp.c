@@ -109,7 +109,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   }
   struct mdk_file_bound *file_checkpoint = mdk_file_bound_checkpoint();
 
-  static void *const dispatch[MDK_BC_OPCODE_COUNT] = {
+  static void *const dispatch[MDK_VM_DISPATCH_COUNT] = {
+    [MDK_VM_SLOT_CONST_INT] = &&slot_const_int,
     [MDK_BC_CONST] = &&constant,
     [MDK_BC_WITH_FILE_READ] = &&file_bound,
     [MDK_BC_WITH_FILE_WRITE] = &&file_bound,
@@ -303,7 +304,7 @@ next_instruction:
   opcode = function->code[pc++];
   unsigned layout = function->layout[at] - 1u;
   unsigned count_operands = layout & 3u;
-  if (opcode >= MDK_BC_OPCODE_COUNT || !dispatch[opcode]) { reason = "unsupported opcode"; goto failed; }
+  if (opcode >= MDK_VM_DISPATCH_COUNT || !dispatch[opcode]) { reason = "unsupported opcode"; goto failed; }
   /* Each handler reads only the operands validated for its opcode. */
   const unsigned char *operands = function->code + pc;
 #define OPERAND(i) mdk_vm_u32(operands + 4 * (i))
@@ -424,6 +425,24 @@ load_capture:
   goto push;
 load_slot:
   value = stack.words[frame->base + OPERAND(0)];
+  goto push;
+slot_const_int:
+  value = stack.words[frame->base + OPERAND(0)];
+  /* A tight budget, a stack growth or a non-scalar local follows the
+     ordinary path so limits and faults retain their original location. */
+  if ((value & 1) && stack.word_capacity - stack.word_count >= 2 &&
+      budget.deadline - budget.root->steps >= 2) {
+    mdk_vm_word right = program->constants[mdk_vm_u32(function->code + pc + 1)].value;
+    at = pc + 5;
+    opcode = function->code[at];
+    unsigned words = (function->layout[at] - 1u) & 3u;
+    const struct mdk_source_location *source =
+      words == 2 ? &program->sites[mdk_vm_u32(function->code + at + 5)] : NULL;
+    budget.root->steps += 2;
+    if (stack.word_count + 2 > stack.peak_words) stack.peak_words = stack.word_count + 2;
+    pc = at + 1 + 4 * words;
+    value = arithmetic(opcode, value, right, source);
+  }
   goto push;
 store_slot:
   stack.words[frame->base + OPERAND(0)] = pop(&stack);
