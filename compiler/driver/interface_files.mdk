@@ -17,7 +17,8 @@ import frontend.visibility.{useModuleIds}
 import types.effect_rows.{Atom}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..), fileKeysOf,
-  moduleInterfaceIdentity, moduleSourceKey, seedModuleInterfaces
+  moduleInterfaceIdentity, moduleSourceKey, seedModuleInterfaces,
+  forgetModuleInterfaces, moduleKeyText
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
@@ -505,14 +506,14 @@ stdlibModuleParser : Bool ->
   (String -> <IO> Unit) ->
   PreludeInputs ->
   <IO> ModuleParser
-stdlibModuleParser enabled stop inputs =
+stdlibModuleParser enabled notice inputs =
   let source = _ src => parseLocatedResult src
   if not enabled || inputs.pnCompiler == "" || interfacesDisabled () then
     source
   else match canonicalizePath inputs.pnStdlibDir
     Err _ => source
     Ok root =>
-      path src => match savedSyntax stop root inputs.pnCompiler path src
+      path src => match savedSyntax notice root inputs.pnCompiler path src
         Some decls => Ok decls
         None => parseLocatedResult src
 
@@ -522,7 +523,7 @@ savedSyntax : (String -> <IO> Unit) ->
   String ->
   String ->
   <IO> Option (List Decl)
-savedSyntax stop root compiler path src = do
+savedSyntax notice root compiler path src = do
   file <- fromResult (canonicalizePath path)
   mid <- moduleIdUnder root file
   if mid == "core" then
@@ -533,11 +534,8 @@ savedSyntax stop root compiler path src = do
       Ok (_, decls) => Some decls
       Err (StaleKey "sources") => None
       Err fault =>
-        reportStaleLine
-          stop
-          None
-          (Some
-            "stdlib/\{S.replace "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source")
+        notice
+          "stdlib/\{S.replace "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"
         None
 
 -- One module of a load: its id, path and source text, and the ids it imports
@@ -754,7 +752,7 @@ driveJoin _ =
 -- the module cache from each fresh one and report the stale ones in one line,
 -- through [stop] under MEDAKA_STRICT (`reportStaleLine`).  `check`, `check --json`
 -- and a `run` whose drive serves the stdlib (`tools.run_drive.runDriveFor`) call
--- this: the LSP, the MCP server and every other verb seed no module file.
+-- this. The MCP file check delivers its notice on the individual request.
 export
 seedStdlibFiles : (String -> <IO> Unit) ->
   PreludeInputs ->
@@ -762,10 +760,16 @@ seedStdlibFiles : (String -> <IO> Unit) ->
   List LoadedDecls ->
   <IO> Unit
 seedStdlibFiles stop inputs owned loaded =
-  reportStaleLine
-    stop
-    None
-    (moduleStaleLine (seedModuleFiles inputs owned loaded))
+  reportStaleLine stop None (seedStdlibNotice inputs owned loaded)
+
+-- A server returns this notice to the request whose source graph it seeded.
+export
+seedStdlibNotice : PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> Option String
+seedStdlibNotice inputs owned loaded =
+  moduleStaleLine (seedModuleFiles inputs owned loaded)
 
 -- Seed the module cache from the files of the stdlib modules among [loaded] (the
 -- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),
@@ -778,9 +782,57 @@ seedModuleFiles : PreludeInputs ->
   List LoadedDecls ->
   <IO> List (String, FileVerdict)
 seedModuleFiles inputs owned loaded =
-  reverse (seedFilesFrom FactFiles inputs owned loaded).sdVerdicts
+  let done = seedFilesFrom (FactFiles None) inputs owned loaded
+  -- Even a fresh header is insufficient when an import could not be seeded.
+  forgetModuleInterfaces
+    (filterMap
+      ((mid, _) => if omHasKey mid done.sdSeeded then None else Some mid)
+      done.sdVerdicts)
+  reverse done.sdVerdicts
 
-data SeedFiles = FactFiles | TreeFiles Int (OrdMap (List Decl))
+-- Reusing a verified fact keeps its serial stable across edits, so a project
+-- module importing it can serve its own recording. A receipt belongs to one
+-- session and survives only while the next graph still reads that file.
+-- The exact verified bytes avoid hashing an unchanged file on each edit.
+export data FactReceipt = FactReceipt String FileKey Int ModuleInterface
+
+data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
+
+data SeedFiles =
+  | FactFiles (Option FactMemo)
+  | TreeFiles Int (OrdMap (List Decl))
+
+export
+seedSessionFacts : Ref (OrdMap FactReceipt) ->
+  (String -> <IO> Unit) ->
+  PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> OrdMap String
+seedSessionFacts cache notice inputs owned loaded =
+  if inputs.pnCompiler == "" then
+    cache := omEmpty
+    omEmpty
+  else
+    let kept = Ref omEmpty
+    let done =
+      seedFilesFrom
+        (FactFiles (Some (FactMemo !cache kept)))
+        inputs
+        owned
+        loaded
+    cache := !kept
+    match moduleStaleLine (filter editorFileNotice (reverse done.sdVerdicts))
+      Some msg => notice msg
+      None => ()
+    done.sdSeeded
+
+-- An editor can change any import in memory. Source and import mismatches
+-- select the live graph silently, as a source mismatch does for saved syntax.
+editorFileNotice : (String, FileVerdict) -> Bool
+editorFileNotice (_, FileStale "source") = False
+editorFileNotice (_, FileStale "imports") = False
+editorFileNotice _ = True
 
 -- Each module id names the exact recording relocated onto this drive's binders.
 -- A missing dependency prevents a dependent's complete read.
@@ -895,33 +947,19 @@ seedOne : SeedFiles ->
   <IO> SeedState
 seedOne source join ids st (m, key) =
   let path = match source
-    FactFiles => moduleInterfacePath m.lmPath
+    FactFiles _ => moduleInterfacePath m.lmPath
     TreeFiles _ _ => m.lmPath ++ "e"
   if not
     (all (i => omHasKey i st.sdSeeded || not (omHasKey i ids)) m.lmImports) then
     let header = match source
-      FactFiles => factsFileCodec
+      FactFiles _ => factsFileCodec
       TreeFiles _ _ => treeFileCodec ""
     withVerdict st m (headerVerdict header key path)
   else match readFile path
     Err _ => withVerdict st m FileMissing
     Ok text =>
-      let codec = match source
-        FactFiles => Ok factsFileCodec
-        TreeFiles _ _ =>
-          map
-            treeFileCodec
-            (mapErr
-              (_ => StaleKey "interface (.mdki) missing")
-              (readFile (moduleInterfacePath m.lmPath)))
-      let decoded = do
-        chosen <- codec
-        decodeModuleSectionGatedWith
-          chosen
-          (keyDifference key)
-          (joins => any (j => joinKey j == joinKey join) joins)
-          (receiverKey join st m)
-          text
+      let receiver = receiverKey join st m
+      let decoded = readSeedSection source m.lmPath key join receiver text
       match decoded
         Err fault => withVerdict st m (FileStale (faultComponent fault))
         Ok (_, None) => withVerdict st m FileMissing
@@ -938,11 +976,46 @@ seedOne source join ids st (m, key) =
               m
               FileLoaded
 
+readSeedSection : SeedFiles ->
+  String ->
+  FileKey ->
+  List Atom ->
+  ModuleKey ->
+  String ->
+  <IO> Result InterfaceFault (Int, Option ModuleInterface)
+readSeedSection source path key join receiver text =
+  let decode =
+    codec =>
+      decodeModuleSectionGatedWith
+        codec
+        (keyDifference key)
+        (joins => any (j => joinKey j == joinKey join) joins)
+        receiver
+        text
+  match source
+    FactFiles None => decode factsFileCodec
+    FactFiles (Some (FactMemo old kept)) =>
+      let decoded = match omLookup key.fkModule old
+        Some (FactReceipt bytes valid high mi) if bytes == text
+          && isNone (keyDifference key valid)
+          && mi.miKeyText == moduleKeyText receiver => Ok (high, Some mi)
+        _ => decode factsFileCodec
+      match decoded
+        Ok (high, Some mi) =>
+          kept := omInsert key.fkModule (FactReceipt text key high mi) !kept
+          decoded
+        _ => decoded
+    TreeFiles _ _ => do
+      facts <- mapErr
+        (_ => StaleKey "interface (.mdki) missing")
+        (readFile (moduleInterfacePath path))
+      decode (treeFileCodec facts)
+
 seedValue : SeedFiles ->
   LoadedModule ->
   ModuleInterface ->
   Option ModuleInterface
-seedValue FactFiles _ mi = Some mi
+seedValue (FactFiles _) _ mi = Some mi
 seedValue (TreeFiles floor declarations) m mi = do
   trees <- mi.miTrees
   decls <- omLookup m.lmId declarations

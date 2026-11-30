@@ -2087,6 +2087,38 @@ test "formatting edits end at EOF" =
       ),
     ]
 
+test "an unsaved stdlib dependency shadows the saved syntax on an entry edit" = withScratchDir
+  (dir =>
+    let src = "import u8.{editorValue}\nmain = editorValue\n"
+    let path = dir ++ "/main.mdk"
+    match writeFile path src
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{path}"
+        let (errors, out) = drive [
+          didOpenMsg uri src,
+          didOpenMsg
+            "file://\{medakaRoot ()}/stdlib/u8.mdk"
+            "export editorValue = 7\n",
+          didChangeMsg uri (src ++ "-- edit\n"),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs =>
+            match map diagsOf (filter (p => uriOf p == uri) (publishes objs))
+              [before, after] => expectEach [
+                ("server", expectEqual [] errors),
+                (
+                  "on disk",
+                  expectTextContainsAll
+                    ["editorValue"]
+                    (stringify (jArray before)),
+                ),
+                ("unsaved", expectEqual [] after),
+              ]
+              _ => fail "expected two publishes for the importing entry")
+
 test "cross-file coordinates use unsaved destination source" = withScratchDir
   (dir => match layOut dir [
     ("medaka.toml", """[project]

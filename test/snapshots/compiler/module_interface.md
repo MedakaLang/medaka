@@ -1,5 +1,5 @@
 # META
-source_lines=794
+source_lines=804
 stages=DESUGAR,MARK
 # SOURCE
 -- One module's checked diagnostics-arm contribution as a value, the key it is
@@ -780,6 +780,16 @@ retainModuleInterfaces mids =
   let cache = moduleCacheRef.value
   moduleCacheRef := { cache | mcEntries = omRestrict mids cache.mcEntries }
 
+-- A server's next drive must miss any file its current load could not seed.
+export
+forgetModuleInterfaces : List String -> Unit
+forgetModuleInterfaces [] = ()
+forgetModuleInterfaces mids =
+  let cache = moduleCacheRef.value
+  moduleCacheRef := { cache |
+    mcEntries = fold (acc mid => omDelete mid acc) cache.mcEntries mids,
+  }
+
 -- Adds interfaces read from elsewhere.  The serials handed out afterwards start
 -- above theirs.
 export
@@ -903,6 +913,9 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DFunDef false "recordModuleInterface" ((PVar "mi")) (EApp (EApp (EVar "setRef") (EVar "moduleCacheRef")) (EApp (EApp (EVar "withInterface") (EFieldAccess (EVar "moduleCacheRef") "value")) (EVar "mi"))))
 (DTypeSig true "retainModuleInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))
 (DFunDef false "retainModuleInterfaces" ((PVar "mids")) (EBlock (DoLet false false (PVar "cache") (EFieldAccess (EVar "moduleCacheRef") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "moduleCacheRef")) (ERecordUpdate (EVar "cache") ((fa "mcEntries" (EApp (EApp (EVar "omRestrict") (EVar "mids")) (EFieldAccess (EVar "cache") "mcEntries")))))))))
+(DTypeSig true "forgetModuleInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))
+(DFunDef false "forgetModuleInterfaces" ((PList)) (ELit LUnit))
+(DFunDef false "forgetModuleInterfaces" ((PVar "mids")) (EBlock (DoLet false false (PVar "cache") (EFieldAccess (EVar "moduleCacheRef") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "moduleCacheRef")) (ERecordUpdate (EVar "cache") ((fa "mcEntries" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "mid")) (EApp (EApp (EVar "omDelete") (EVar "mid")) (EVar "acc")))) (EFieldAccess (EVar "cache") "mcEntries")) (EVar "mids")))))))))
 (DTypeSig true "seedModuleInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "ModuleInterface")) (TyCon "Unit")))
 (DFunDef false "seedModuleInterfaces" ((PVar "mis")) (EApp (EApp (EVar "setRef") (EVar "moduleCacheRef")) (EApp (EApp (EApp (EVar "fold") (EVar "withInterface")) (EFieldAccess (EVar "moduleCacheRef") "value")) (EVar "mis"))))
 (DTypeSig false "withInterface" (TyFun (TyCon "ModuleCache") (TyFun (TyCon "ModuleInterface") (TyCon "ModuleCache"))))
@@ -1016,6 +1029,9 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DFunDef false "recordModuleInterface" ((PVar "mi")) (EApp (EApp (EVar "setRef") (EVar "moduleCacheRef")) (EApp (EApp (EVar "withInterface") (EFieldAccess (EVar "moduleCacheRef") "value")) (EVar "mi"))))
 (DTypeSig true "retainModuleInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))
 (DFunDef false "retainModuleInterfaces" ((PVar "mids")) (EBlock (DoLet false false (PVar "cache") (EFieldAccess (EVar "moduleCacheRef") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "moduleCacheRef")) (ERecordUpdate (EVar "cache") ((fa "mcEntries" (EApp (EApp (EVar "omRestrict") (EVar "mids")) (EFieldAccess (EVar "cache") "mcEntries")))))))))
+(DTypeSig true "forgetModuleInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))
+(DFunDef false "forgetModuleInterfaces" ((PList)) (ELit LUnit))
+(DFunDef false "forgetModuleInterfaces" ((PVar "mids")) (EBlock (DoLet false false (PVar "cache") (EFieldAccess (EVar "moduleCacheRef") "value")) (DoExpr (EApp (EApp (EVar "setRef") (EVar "moduleCacheRef")) (ERecordUpdate (EVar "cache") ((fa "mcEntries" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "mid")) (EApp (EApp (EVar "omDelete") (EVar "mid")) (EVar "acc")))) (EFieldAccess (EVar "cache") "mcEntries")) (EVar "mids")))))))))
 (DTypeSig true "seedModuleInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "ModuleInterface")) (TyCon "Unit")))
 (DFunDef false "seedModuleInterfaces" ((PVar "mis")) (EApp (EApp (EVar "setRef") (EVar "moduleCacheRef")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "withInterface")) (EFieldAccess (EVar "moduleCacheRef") "value")) (EVar "mis"))))
 (DTypeSig false "withInterface" (TyFun (TyCon "ModuleCache") (TyFun (TyCon "ModuleInterface") (TyCon "ModuleCache"))))

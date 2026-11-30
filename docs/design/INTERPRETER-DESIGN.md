@@ -96,6 +96,10 @@ and writing pushed words once reduced the tail-recursion workload from 175 to
 `fib 35` fell from 3.70 s to 2.98 s, about 63 times native. The ten-times-native
 criterion for the default switch remains open. [Measurements and method](../../archive/perf/2026-11-30-vm-dispatch.03GJJk/REPORT.md)
 
+A second measurement reduced the linked VM's `fib 35` time from 2.79 s to
+2.58 s by reusing operand slots and inlining the push and budget checks. The
+native control took 0.0449 s. [Measurements and method](../../archive/perf/2026-11-30-vm-operand-stack.i2dxx5j6/REPORT.md)
+
 ## 2. The decision
 
 **`medaka run` becomes a bytecode VM that executes on the native value layout, in the
@@ -686,7 +690,10 @@ scope without recomputing frontend addresses. The dormant evaluator address path
 therefore stays separate until the evaluator replacement.
 
 Every clause shares an incoming-argument prefix, including wildcard and structured
-parameters. Pattern binders receive distinct local slots after that prefix.
+parameters. A variable parameter reads its incoming slot directly, including
+under a type annotation. A structured parameter inspects that same incoming
+word and places its bound components in local slots after the prefix.
+[Bytecode step and stack measurements](../../archive/perf/2026-11-30-vm-parameter-slots.qm6gkeyi/REPORT.md)
 Function identities are relative to one `layoutFunction` result. Capture identity
 is the owning function and local slot, not a spelling or a possibly synthetic
 `BinderId`. A child that reads a grandparent binding causes intermediate closures
