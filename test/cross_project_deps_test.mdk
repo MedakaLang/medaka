@@ -3286,12 +3286,12 @@ svAlphaManifest =
   "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\n"
 
 svStdlibMain : String
-svStdlibMain =
-  """import list.{reverse}
-import alpha.api as A
-
-main = println (A.describe ++ intToString (length (reverse [1, 2])))
-"""
+svStdlibMain = unlines [
+  "import list.{reverse}",
+  "import alpha.api as A",
+  "",
+  "main = println (A.describe ++ intToString (length (reverse [1, 2])))",
+]
 
 svNoImportMain : String
 svNoImportMain = "main = println \"hi\"\n"
@@ -3304,12 +3304,12 @@ svConflictManifest =
   "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\nbeta = \"../beta\"\n"
 
 svConflictMain : String
-svConflictMain =
-  """import alpha.a as A
-import beta.b as B
-
-main = println (A.x ++ B.y)
-"""
+svConflictMain = unlines [
+  "import alpha.a as A",
+  "import beta.b as B",
+  "",
+  "main = println (A.x ++ B.y)",
+]
 
 svAlphaApi : String
 svAlphaApi = """export
