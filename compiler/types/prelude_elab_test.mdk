@@ -25,8 +25,9 @@ import types.interface_frame as Framing
 import types.interface_frame.{InterfaceFault(..)}
 import types.prelude_elab.{
   PreludeElab(..), preludeElabOf, encodeElabFile, readElabFile, elabKeyOf,
-  seedPreludeElab, preludeElabCacheRef, formatVersion, binderSpan, binderRunIs,
-  relocDecls, readElabKey, readElabFileGated, readElabKeyGated, BinderRun(..)
+  seedPreludeElab, preludeElabCacheRef, formatVersion, binderSpan,
+  ownedBinderSpan, binderRunIs, relocDecls, readElabKey, readElabFileGated,
+  readElabKeyGated, BinderRun(..)
 }
 import types.interface_frame.{noGate}
 import types.prelude_interface.{InterfaceKey(..), keysMatch}
@@ -665,6 +666,17 @@ test "trees holding occurrence references have the run of their binders" =
     labelFail
       "the census accepts that run"
       (expectTrue (binderRunIs BinderRun { brFirst = 0, brCount = 2 } [d])),
+  ]
+
+test "a restored binder uses the owner of the reader's desugaring" =
+  let shape =
+    mid => ownedBinderSpan [
+      DFunDef False "id" [] (EVar "x") noDeclLoc (BinderId mid 7),
+    ]
+  let span = BinderRun { brFirst = 7, brCount = 1 }
+  expectAll [
+    expectEqual (Some ("", span)) (shape ""),
+    expectEqual (Some ("reader", span)) (shape "reader"),
   ]
 
 test "a duplicated binder id is refused with occurrence references present" =

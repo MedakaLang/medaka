@@ -50,7 +50,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{openWalk, resolveGraph}
 import frontend.parser.{parseLocated}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
-import support.stage_count.{stageExit}
+import support.stage_count.{failWith, stageExit}
 import support.util.{joinNl, joinWith, lookupAssoc, envOr}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_frame.{KeyGate, sha256Hex}
@@ -359,13 +359,6 @@ moveFile st = match rename st.stStaging st.stTarget
   Ok _ => Ok ()
   Err e =>
     Err "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{hostText e}"
-
-failWith : String -> <IO> Unit
--- The same two lines as `entries/entry_support.mdk`'s `failWith`; a tool cannot import an entry.
--- lint-disable-next-line rule-duplicate-body
-failWith msg =
-  ePutStrLn msg
-  stageExit 1
 
 -- The `show` failure for a file that could not be read.
 cannotReadInterface : String -> String -> <IO> Unit

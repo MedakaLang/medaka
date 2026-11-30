@@ -1,10 +1,12 @@
 diagsPayload : List Decl -> List (String, PubScheme) -> List TcDiag -> List TcDiag -> Option InvocationView -> DiagsPayload
 diagsServe : ServeState -> ModuleServe DiagsPayload
+fileEligible : ServeState -> ModuleCtx -> String -> Bool
 fileServed : ServeState -> ModuleInterface -> ModuleInterface
 generationLine : String -> String
 graphPart : ServeState -> ModuleCtx -> String
 importIdentities : ServeState -> List String -> List (String, String)
 isSubject : ModuleCtx -> String -> Bool
+lookupStep : ServeState -> ModuleCtx -> String -> String -> List String -> (ModuleKey, Option ModuleInterface)
 ownRootsOpen : ServeOps -> GraphCtx -> QueueMark -> Bool
 payloadRow : (String, DiagsPayload) -> (String, (List (String, PubScheme), List TcDiag, List TcDiag))
 queueMarkOf : GraphCtx -> QueueMark
