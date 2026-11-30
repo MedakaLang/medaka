@@ -17,7 +17,7 @@ import backend.package_identity.{emptyPackage, packSite}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
-import types.program_facts.{emptyFacts}
+import types.program_facts.{ProgramFacts, emptyFacts}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 import types.annotate.{annotateProgram}
 import frontend.resolve.{openWalk, resolveFile}
@@ -1207,14 +1207,17 @@ test "declared Cons and Nil remain constructors rather than builtin list values"
 compileTyped : String -> Result EmitFault BytecodeObject
 compileTyped = compileTypedWith (cp => cp)
 
+elaborateSample : List Decl -> String -> (List Decl, ProgramFacts)
+elaborateSample prelude source =
+  elaborateOneFacts
+    defaultDriveInputs
+    (resolveFile (openWalk [] prelude) "sample" (desugar (parse source)))
+
 compileTypedWith : (CProgram -> CProgram) ->
   String ->
   Result EmitFault BytecodeObject
 compileTypedWith transform source =
-  let (decls, facts) =
-    elaborateOneFacts
-      defaultDriveInputs
-      (resolveFile (openWalk [] []) "sample" (desugar (parse source)))
+  let (decls, facts) = elaborateSample [] source
   let cp =
     transform (lowerProgramEmitWith { facts | pfInitOrders = None } decls)
   emitObject
@@ -1717,10 +1720,7 @@ libraryBody _ = False
 -- with every library body dropped. The user's own type is `Box`.
 linkedProgram : LinkedRows -> String -> CProgram
 linkedProgram rows user =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] [] (
-    "sample",
-    desugar (parse (linkedLibrary ++ user)),
-  )
+  let (decls, facts) = elaborateSample [] (linkedLibrary ++ user)
   lowerProgramEmitLinked
     rows
     defaultPassConfig
@@ -1843,11 +1843,7 @@ isImpl _ = False
 -- dropped.
 numProgram : LinkedRows -> String -> CProgram
 numProgram rows user =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] (desugar
-    (parse numPrelude)) (
-    "sample",
-    desugar (parse user),
-  )
+  let (decls, facts) = elaborateSample (desugar (parse numPrelude)) user
   lowerProgramEmitLinked
     rows
     defaultPassConfig
