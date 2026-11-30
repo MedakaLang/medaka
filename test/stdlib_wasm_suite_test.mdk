@@ -103,7 +103,7 @@ ledger input = LedgerRow Doctest input nodeErrorText
 roster : List (String, Expect)
 roster = [
   ("args", Runs 44),
-  ("array", Runs 58),
+  ("array", Runs 66),
   ("async", Runs 10),
   ("async_test", Runs 2),
   ("base32", Runs 28),

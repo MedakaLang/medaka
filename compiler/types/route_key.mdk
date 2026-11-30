@@ -59,7 +59,7 @@ import frontend.ast.{
   authTermsSurface,
 }
 import support.util.{joinWith, escStr, reverseL}
-import array.{sort}
+import array.{partitionPoint, sort}
 
 -- ── the evidence table ─────────────────────────────────────────
 -- `EDictAt` carries an `EvId`, not a route cell, so a reader answers "what did
@@ -197,23 +197,15 @@ emptyRun lo hi = EvRun lo (arrayMake (hi - lo) None)
 entryOrdinal : EvEntry -> Int
 entryOrdinal (EvEntry (EvId _ i) _) = i
 
--- The position of the last of [runs] starting at or below ordinal [i], searched
--- in positions [a] up to [b]; one less than [a] when none there does.
-runAt : Array EvRun -> Int -> Int -> Int -> Int
-runAt runs i lo0 hi0 = go lo0 hi0
-  where
-    go a b =
-      if a >= b then
-        a - 1
-      else
-        let mid = (a + b) / 2
-        match arrayGetUnsafe mid runs
-          EvRun lo _ => if lo <= i then go (mid + 1) b else go a mid
+-- The position of the last of [runs] starting at or below ordinal [i]; -1 when
+-- none does.
+runAt : Array EvRun -> Int -> Int
+runAt runs i = partitionPoint ((EvRun lo _) => lo <= i) runs - 1
 
 -- The run of [idx] holding ordinal [i]'s slot; panics when none does.
 runFor : EvIndex -> String -> Int -> EvRun
 runFor (EvIndex runs) m i =
-  let k = runAt runs i 0 (arrayLength runs)
+  let k = runAt runs i
   if k < 0 then
     noSlot m i
   else match arrayGetUnsafe k runs
@@ -332,7 +324,7 @@ evidenceLookup None what (EvId m i) =
 evidenceLookup (Some (EvIndex runs)) what (EvId m i) = match !preludeEvidenceRef
   Some seg if i >= 0 && i < arrayLength seg => slotAnswer seg what m i i
   _ =>
-    let k = runAt runs i 0 (arrayLength runs)
+    let k = runAt runs i
     if k < 0 then
       Err
         "evidence table: \{what} \{m}#\{intToString i} is from an earlier graph"

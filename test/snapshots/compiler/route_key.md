@@ -1,5 +1,5 @@
 # META
-source_lines=819
+source_lines=811
 stages=DESUGAR,MARK
 # SOURCE
 -- The SHARED ROUTE-WORD MINT (ARCH B-2, #1113) — the only mint of an impl route
@@ -63,7 +63,7 @@ import frontend.ast.{
   authTermsSurface,
 }
 import support.util.{joinWith, escStr, reverseL}
-import array.{sort}
+import array.{partitionPoint, sort}
 
 -- ── the evidence table ─────────────────────────────────────────
 -- `EDictAt` carries an `EvId`, not a route cell, so a reader answers "what did
@@ -201,23 +201,15 @@ emptyRun lo hi = EvRun lo (arrayMake (hi - lo) None)
 entryOrdinal : EvEntry -> Int
 entryOrdinal (EvEntry (EvId _ i) _) = i
 
--- The position of the last of [runs] starting at or below ordinal [i], searched
--- in positions [a] up to [b]; one less than [a] when none there does.
-runAt : Array EvRun -> Int -> Int -> Int -> Int
-runAt runs i lo0 hi0 = go lo0 hi0
-  where
-    go a b =
-      if a >= b then
-        a - 1
-      else
-        let mid = (a + b) / 2
-        match arrayGetUnsafe mid runs
-          EvRun lo _ => if lo <= i then go (mid + 1) b else go a mid
+-- The position of the last of [runs] starting at or below ordinal [i]; -1 when
+-- none does.
+runAt : Array EvRun -> Int -> Int
+runAt runs i = partitionPoint ((EvRun lo _) => lo <= i) runs - 1
 
 -- The run of [idx] holding ordinal [i]'s slot; panics when none does.
 runFor : EvIndex -> String -> Int -> EvRun
 runFor (EvIndex runs) m i =
-  let k = runAt runs i 0 (arrayLength runs)
+  let k = runAt runs i
   if k < 0 then
     noSlot m i
   else match arrayGetUnsafe k runs
@@ -336,7 +328,7 @@ evidenceLookup None what (EvId m i) =
 evidenceLookup (Some (EvIndex runs)) what (EvId m i) = match !preludeEvidenceRef
   Some seg if i >= 0 && i < arrayLength seg => slotAnswer seg what m i i
   _ =>
-    let k = runAt runs i 0 (arrayLength runs)
+    let k = runAt runs i
     if k < 0 then
       Err
         "evidence table: \{what} \{m}#\{intToString i} is from an earlier graph"
@@ -825,7 +817,7 @@ rkTyList =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "EffParamTy" true) (mem "effAtomSurface" false) (mem "effAtomBare" false) (mem "effAtomWith" false) (mem "Route" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false) (mem "constraintUnresolved" false) (mem "tyConBuiltin" false) (mem "ifaceIdentity" false) (mem "authTermsSurface" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "escStr" false) (mem "reverseL" false))))
-(DUse false (UseGroup ("array") ((mem "sort" false))))
+(DUse false (UseGroup ("array") ((mem "partitionPoint" false) (mem "sort" false))))
 (DData Abstract "EvIndex" () ((variant "EvIndex" (ConPos (TyApp (TyCon "Array") (TyCon "EvRun"))))) ())
 (DData Private "EvRun" () ((variant "EvRun" (ConPos (TyCon "Int") (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "EvEntry")))))) ())
 (DTypeSig false "runGap" (TyCon "Int"))
@@ -848,10 +840,10 @@ rkTyList =
 (DFunDef false "emptyRun" ((PVar "lo") (PVar "hi")) (EApp (EApp (EVar "EvRun") (EVar "lo")) (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EVar "None"))))
 (DTypeSig false "entryOrdinal" (TyFun (TyCon "EvEntry") (TyCon "Int")))
 (DFunDef false "entryOrdinal" ((PCon "EvEntry" (PCon "EvId" PWild (PVar "i")) PWild)) (EVar "i"))
-(DTypeSig false "runAt" (TyFun (TyApp (TyCon "Array") (TyCon "EvRun")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "runAt" ((PVar "runs") (PVar "i") (PVar "lo0") (PVar "hi0")) (ELetGroup ((lgb "go" (clause ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (EBinOp "-" (EVar "a") (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "a") (EVar "b")) (ELit (LInt 2)))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "runs")) (arm (PCon "EvRun" (PVar "lo") PWild) () (EIf (EBinOp "<=" (EVar "lo") (EVar "i")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "b")) (EApp (EApp (EVar "go") (EVar "a")) (EVar "mid"))))))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
+(DTypeSig false "runAt" (TyFun (TyApp (TyCon "Array") (TyCon "EvRun")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "runAt" ((PVar "runs") (PVar "i")) (EBinOp "-" (EApp (EApp (EVar "partitionPoint") (ELam ((PCon "EvRun" (PVar "lo") PWild)) (EBinOp "<=" (EVar "lo") (EVar "i")))) (EVar "runs")) (ELit (LInt 1))))
 (DTypeSig false "runFor" (TyFun (TyCon "EvIndex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "EvRun")))))
-(DFunDef false "runFor" ((PCon "EvIndex" (PVar "runs")) (PVar "m") (PVar "i")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EVar "runAt") (EVar "runs")) (EVar "i")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "runs")))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EApp (EApp (EVar "noSlot") (EVar "m")) (EVar "i")) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "runs")) (arm (PAs "run" (PCon "EvRun" (PVar "lo") (PVar "arr"))) () (EIf (EBinOp "<" (EBinOp "-" (EVar "i") (EVar "lo")) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "run") (EApp (EApp (EVar "noSlot") (EVar "m")) (EVar "i")))))))))
+(DFunDef false "runFor" ((PCon "EvIndex" (PVar "runs")) (PVar "m") (PVar "i")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "runAt") (EVar "runs")) (EVar "i"))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EApp (EApp (EVar "noSlot") (EVar "m")) (EVar "i")) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "runs")) (arm (PAs "run" (PCon "EvRun" (PVar "lo") (PVar "arr"))) () (EIf (EBinOp "<" (EBinOp "-" (EVar "i") (EVar "lo")) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "run") (EApp (EApp (EVar "noSlot") (EVar "m")) (EVar "i")))))))))
 (DTypeSig false "noSlot" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyVar "a"))))
 (DFunDef false "noSlot" ((PVar "m") (PVar "i")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " has no slot in the index")))))
 (DTypeSig true "claimSlot" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvEntry") (TyCon "Bool"))))
@@ -888,7 +880,7 @@ rkTyList =
 (DFunDef false "answerIn" ((PVar "idx") (PVar "what") (PVar "ev")) (EMatch (EApp (EApp (EApp (EVar "evidenceLookup") (EApp (EVar "Some") (EVar "idx"))) (EVar "what")) (EVar "ev")) (arm (PCon "Ok" (PVar "v")) () (EVar "v")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "panic") (EVar "message")))))
 (DTypeSig true "evidenceLookup" (TyFun (TyApp (TyCon "Option") (TyCon "EvIndex")) (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EvVal"))))))
 (DFunDef false "evidenceLookup" ((PCon "None") (PVar "what") (PCon "EvId" (PVar "m") (PVar "i"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: no elaboration has published one (looking up ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ")")))))
-(DFunDef false "evidenceLookup" ((PCon "Some" (PCon "EvIndex" (PVar "runs"))) (PVar "what") (PCon "EvId" (PVar "m") (PVar "i"))) (EMatch (EUnOp "!" (EVar "preludeEvidenceRef")) (arm (PCon "Some" (PVar "seg")) ((GBool (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "seg")))))) (EApp (EApp (EApp (EApp (EApp (EVar "slotAnswer") (EVar "seg")) (EVar "what")) (EVar "m")) (EVar "i")) (EVar "i"))) (arm PWild () (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EVar "runAt") (EVar "runs")) (EVar "i")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "runs")))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " is from an earlier graph")))) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "runs")) (arm (PCon "EvRun" (PVar "lo") (PVar "arr")) () (EApp (EApp (EApp (EApp (EApp (EVar "slotAnswer") (EVar "arr")) (EVar "what")) (EVar "m")) (EVar "i")) (EBinOp "-" (EVar "i") (EVar "lo")))))))))))
+(DFunDef false "evidenceLookup" ((PCon "Some" (PCon "EvIndex" (PVar "runs"))) (PVar "what") (PCon "EvId" (PVar "m") (PVar "i"))) (EMatch (EUnOp "!" (EVar "preludeEvidenceRef")) (arm (PCon "Some" (PVar "seg")) ((GBool (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "seg")))))) (EApp (EApp (EApp (EApp (EApp (EVar "slotAnswer") (EVar "seg")) (EVar "what")) (EVar "m")) (EVar "i")) (EVar "i"))) (arm PWild () (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "runAt") (EVar "runs")) (EVar "i"))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " is from an earlier graph")))) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "runs")) (arm (PCon "EvRun" (PVar "lo") (PVar "arr")) () (EApp (EApp (EApp (EApp (EApp (EVar "slotAnswer") (EVar "arr")) (EVar "what")) (EVar "m")) (EVar "i")) (EBinOp "-" (EVar "i") (EVar "lo")))))))))))
 (DTypeSig false "slotAnswer" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "EvEntry"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EvVal"))))))))
 (DFunDef false "slotAnswer" ((PVar "arr") (PVar "what") (PVar "m") (PVar "i") (PVar "slot")) (EIf (EBinOp ">=" (EVar "slot") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EApp (EApp (EVar "neverPublished") (EVar "what")) (EVar "m")) (EVar "i")) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "slot")) (EVar "arr")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "neverPublished") (EVar "what")) (EVar "m")) (EVar "i"))) (arm (PCon "Some" (PCon "EvEntry" (PCon "EvId" (PVar "m2") PWild) (PVar "v"))) () (EIf (EBinOp "==" (EVar "m2") (EVar "m")) (EApp (EVar "Ok") (EVar "v")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " answered by module "))) (EApp (EVar "$core.display") (EVar "m2"))) (ELit (LString "")))))))))
 (DTypeSig true "evDictRoutesIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyApp (TyCon "List") (TyCon "Route")))))
@@ -977,7 +969,7 @@ rkTyList =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "EffParamTy" true) (mem "effAtomSurface" false) (mem "effAtomBare" false) (mem "effAtomWith" false) (mem "Route" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false) (mem "constraintUnresolved" false) (mem "tyConBuiltin" false) (mem "ifaceIdentity" false) (mem "authTermsSurface" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "escStr" false) (mem "reverseL" false))))
-(DUse false (UseGroup ("array") ((mem "sort" false))))
+(DUse false (UseGroup ("array") ((mem "partitionPoint" false) (mem "sort" false))))
 (DData Abstract "EvIndex" () ((variant "EvIndex" (ConPos (TyApp (TyCon "Array") (TyCon "EvRun"))))) ())
 (DData Private "EvRun" () ((variant "EvRun" (ConPos (TyCon "Int") (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "EvEntry")))))) ())
 (DTypeSig false "runGap" (TyCon "Int"))
@@ -1000,10 +992,10 @@ rkTyList =
 (DFunDef false "emptyRun" ((PVar "lo") (PVar "hi")) (EApp (EApp (EVar "EvRun") (EVar "lo")) (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EVar "None"))))
 (DTypeSig false "entryOrdinal" (TyFun (TyCon "EvEntry") (TyCon "Int")))
 (DFunDef false "entryOrdinal" ((PCon "EvEntry" (PCon "EvId" PWild (PVar "i")) PWild)) (EVar "i"))
-(DTypeSig false "runAt" (TyFun (TyApp (TyCon "Array") (TyCon "EvRun")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "runAt" ((PVar "runs") (PVar "i") (PVar "lo0") (PVar "hi0")) (ELetGroup ((lgb "go" (clause ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (EBinOp "-" (EVar "a") (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "a") (EVar "b")) (ELit (LInt 2)))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "runs")) (arm (PCon "EvRun" (PVar "lo") PWild) () (EIf (EBinOp "<=" (EVar "lo") (EVar "i")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "b")) (EApp (EApp (EVar "go") (EVar "a")) (EVar "mid"))))))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
+(DTypeSig false "runAt" (TyFun (TyApp (TyCon "Array") (TyCon "EvRun")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "runAt" ((PVar "runs") (PVar "i")) (EBinOp "-" (EApp (EApp (EVar "partitionPoint") (ELam ((PCon "EvRun" (PVar "lo") PWild)) (EBinOp "<=" (EVar "lo") (EVar "i")))) (EVar "runs")) (ELit (LInt 1))))
 (DTypeSig false "runFor" (TyFun (TyCon "EvIndex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "EvRun")))))
-(DFunDef false "runFor" ((PCon "EvIndex" (PVar "runs")) (PVar "m") (PVar "i")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EVar "runAt") (EVar "runs")) (EVar "i")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "runs")))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EApp (EApp (EVar "noSlot") (EVar "m")) (EVar "i")) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "runs")) (arm (PAs "run" (PCon "EvRun" (PVar "lo") (PVar "arr"))) () (EIf (EBinOp "<" (EBinOp "-" (EVar "i") (EVar "lo")) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "run") (EApp (EApp (EVar "noSlot") (EVar "m")) (EVar "i")))))))))
+(DFunDef false "runFor" ((PCon "EvIndex" (PVar "runs")) (PVar "m") (PVar "i")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "runAt") (EVar "runs")) (EVar "i"))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EApp (EApp (EVar "noSlot") (EVar "m")) (EVar "i")) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "runs")) (arm (PAs "run" (PCon "EvRun" (PVar "lo") (PVar "arr"))) () (EIf (EBinOp "<" (EBinOp "-" (EVar "i") (EVar "lo")) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "run") (EApp (EApp (EVar "noSlot") (EVar "m")) (EVar "i")))))))))
 (DTypeSig false "noSlot" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyVar "a"))))
 (DFunDef false "noSlot" ((PVar "m") (PVar "i")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " has no slot in the index")))))
 (DTypeSig true "claimSlot" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvEntry") (TyCon "Bool"))))
@@ -1040,7 +1032,7 @@ rkTyList =
 (DFunDef false "answerIn" ((PVar "idx") (PVar "what") (PVar "ev")) (EMatch (EApp (EApp (EApp (EVar "evidenceLookup") (EApp (EVar "Some") (EVar "idx"))) (EVar "what")) (EVar "ev")) (arm (PCon "Ok" (PVar "v")) () (EVar "v")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "panic") (EVar "message")))))
 (DTypeSig true "evidenceLookup" (TyFun (TyApp (TyCon "Option") (TyCon "EvIndex")) (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EvVal"))))))
 (DFunDef false "evidenceLookup" ((PCon "None") (PVar "what") (PCon "EvId" (PVar "m") (PVar "i"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: no elaboration has published one (looking up ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ")")))))
-(DFunDef false "evidenceLookup" ((PCon "Some" (PCon "EvIndex" (PVar "runs"))) (PVar "what") (PCon "EvId" (PVar "m") (PVar "i"))) (EMatch (EUnOp "!" (EVar "preludeEvidenceRef")) (arm (PCon "Some" (PVar "seg")) ((GBool (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "seg")))))) (EApp (EApp (EApp (EApp (EApp (EVar "slotAnswer") (EVar "seg")) (EVar "what")) (EVar "m")) (EVar "i")) (EVar "i"))) (arm PWild () (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EVar "runAt") (EVar "runs")) (EVar "i")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "runs")))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " is from an earlier graph")))) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "runs")) (arm (PCon "EvRun" (PVar "lo") (PVar "arr")) () (EApp (EApp (EApp (EApp (EApp (EVar "slotAnswer") (EVar "arr")) (EVar "what")) (EVar "m")) (EVar "i")) (EBinOp "-" (EVar "i") (EVar "lo")))))))))))
+(DFunDef false "evidenceLookup" ((PCon "Some" (PCon "EvIndex" (PVar "runs"))) (PVar "what") (PCon "EvId" (PVar "m") (PVar "i"))) (EMatch (EUnOp "!" (EVar "preludeEvidenceRef")) (arm (PCon "Some" (PVar "seg")) ((GBool (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "seg")))))) (EApp (EApp (EApp (EApp (EApp (EVar "slotAnswer") (EVar "seg")) (EVar "what")) (EVar "m")) (EVar "i")) (EVar "i"))) (arm PWild () (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "runAt") (EVar "runs")) (EVar "i"))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " is from an earlier graph")))) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "runs")) (arm (PCon "EvRun" (PVar "lo") (PVar "arr")) () (EApp (EApp (EApp (EApp (EApp (EVar "slotAnswer") (EVar "arr")) (EVar "what")) (EVar "m")) (EVar "i")) (EBinOp "-" (EVar "i") (EVar "lo")))))))))))
 (DTypeSig false "slotAnswer" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "EvEntry"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EvVal"))))))))
 (DFunDef false "slotAnswer" ((PVar "arr") (PVar "what") (PVar "m") (PVar "i") (PVar "slot")) (EIf (EBinOp ">=" (EVar "slot") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EApp (EApp (EVar "neverPublished") (EVar "what")) (EVar "m")) (EVar "i")) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "slot")) (EVar "arr")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "neverPublished") (EVar "what")) (EVar "m")) (EVar "i"))) (arm (PCon "Some" (PCon "EvEntry" (PCon "EvId" (PVar "m2") PWild) (PVar "v"))) () (EIf (EBinOp "==" (EVar "m2") (EVar "m")) (EApp (EVar "Ok") (EVar "v")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence table: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString " answered by module "))) (EApp (EVar "$core.display") (EVar "m2"))) (ELit (LString "")))))))))
 (DTypeSig true "evDictRoutesIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyApp (TyCon "List") (TyCon "Route")))))

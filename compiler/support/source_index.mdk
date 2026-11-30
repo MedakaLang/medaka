@@ -1,4 +1,4 @@
-import array.{fromList}
+import array.{fromList, partitionPoint}
 import list.{reverse}
 import string.{toChars, StrCursor, startCursor, nextChar}
 
@@ -94,7 +94,7 @@ upperBound values target lo0 hi0 = go lo0 hi0
 export
 offsetToSourcePosition : SourceIndex -> Int -> Option (Int, Int)
 offsetToSourcePosition (SourceIndex starts ends _) offset =
-  let upper = upperBound starts offset 0 (arrayLength starts)
+  let upper = partitionPoint (<= offset) starts
   let line = upper - 1
   if upper == 0 || offset > arrayGetUnsafe line ends then
     None
