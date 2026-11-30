@@ -789,4 +789,25 @@ VMCLOSED=$(env MEDAKA_VM_LINK=closed MEDAKA_STAGE_COUNTS=1 timeout 120 "$M" run 
 [ "$VMCLOSED" = 12 ] || fail "VM closed fallback: startup4 typecheck.module='$VMCLOSED', want 12"
 
 echo "module file rows: fresh, chosen section, truncated, version, removed, disabled, stale import, prelude text, target edge, module, compiler ok"
+# The plain build reports its own parse fallback. A native test's supervisor
+# reports it once even though the probe forces emitter provenance to be strict.
+syntax_root="$FB/root.mfresh"
+syntax_file="$syntax_root/stdlib/list.mdkd"
+head -c $(( $(wc -c < "$ROOT/stdlib/list.mdkd") / 2 )) "$ROOT/stdlib/list.mdkd" > "$syntax_file"
+printf '%s\n' 'stdlib/list.mdkd stale (file): parsing source' > "$FB/syntax.notice"
+syntax_fallback() {
+  verb=$1
+  env MEDAKA_ROOT="$syntax_root" MEDAKA_NO_INTERFACE=1 MEDAKA_SEED=1 timeout 120 "$M" "$@" > "$FB/syntax.off" 2> "$FB/syntax.err" || fail "$verb: source control failed"
+  [ ! -s "$FB/syntax.err" ] || fail "$verb: source control wrote stderr"
+  env MEDAKA_ROOT="$syntax_root" MEDAKA_SEED=1 timeout 120 "$M" "$@" > "$FB/syntax.on" 2> "$FB/syntax.err" || fail "$verb: syntax fallback failed"
+  cmp -s "$FB/syntax.off" "$FB/syntax.on" || fail "$verb: syntax fallback changed stdout"
+  cmp -s "$FB/syntax.notice" "$FB/syntax.err" || fail "$verb: expected one syntax notice"
+  env MEDAKA_ROOT="$syntax_root" MEDAKA_STRICT=1 MEDAKA_SEED=1 timeout 120 "$M" "$@" > "$FB/syntax.strict" 2> "$FB/syntax.err"
+  want "$?" 1 "$verb strict syntax exit"
+  [ ! -s "$FB/syntax.strict" ] || fail "$verb: strict syntax refusal wrote stdout"
+  cmp -s "$FB/syntax.notice" "$FB/syntax.err" || fail "$verb: wrong strict syntax refusal"
+}
+syntax_fallback build "$FB/modprog.mdk" -o "$FB/syntax.bin"
+syntax_fallback test "$FIX/docimp.mdk"
+echo "module syntax fallback: build and native test agree with source and refuse under strict mode"
 echo PASS

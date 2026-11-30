@@ -190,7 +190,9 @@ Named exceptions:
   of `test/arch_goldens/stage_counts.golden`. With fresh stdlib files the parent and its
   native child together check 2, 2, 1 and 2 modules respectively. Each checks its own
   entry when it elaborates. A sibling's subject is also checked when its private bindings
-  are needed. The native child builds its scratch program independently.
+  are needed. The native child builds its scratch program independently. Reading
+  verified stdlib syntax brings the combined parse counts on those rows to
+  3, 3, 3 and 78 respectively.
 - **C3b-2** (the module store and the `medaka test` parent/child reuse) was measured, not built,
   and ruled out 2026-10-25. The store saves at most 4.1% of the gate sample's CPU across its
   three key variants, and the handoff is CPU-negative today. #3902, #4279 and #2732 close on
