@@ -48,12 +48,6 @@ int mdk_vm_budget_borrows(const mdk_vm_word *arguments) {
   return 0;
 }
 
-int mdk_vm_budget_tick(mdk_vm_budget *scope) {
-  if (scope->root->steps >= scope->deadline) return 0;
-  ++scope->root->steps;
-  return 1;
-}
-
 void mdk_vm_budget_leave(mdk_vm_budget *scope, mdk_vm_result *result) {
   size_t words = scope->word_base + scope->stack->peak_words;
   size_t frames = scope->frame_base + scope->stack->peak_frames;

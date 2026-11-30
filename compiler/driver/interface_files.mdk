@@ -5,8 +5,7 @@ import list.{take, zip, reverse}
 import string as S
 import support.path.{joinPath, dirOf, stripMdk, hostText}
 import support.ordmap.{
-  OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames, omFromPairs,
-  omKeys
+  OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames, omFromPairs
 }
 import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith, initList}
 import driver.loader.{
@@ -46,7 +45,8 @@ import types.prelude_interface.{
 }
 import types.prelude_elab.{
   PreludeElab, elabKeyOf, readElabFileGated, readElabKeyGated, relocDecls,
-  seedPreludeElab, heldPreludeEvCounter, binderSpan, BinderRun(..)
+  seedPreludeElab, heldPreludeEvCounter, binderSpan, ownedBinderSpan,
+  BinderRun(..)
 }
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), acceptedDeclsBody, declsKeyOf,
@@ -728,18 +728,18 @@ seedModuleFiles inputs owned loaded =
 
 data SeedFiles = FactFiles | TreeFiles Int (OrdMap (List Decl))
 
--- The returned module ids are the only tree files relocated onto this drive's
--- binders. A missing dependency prevents a dependent's complete read.
+-- Each module id names the exact recording relocated onto this drive's binders.
+-- A missing dependency prevents a dependent's complete read.
 export
 seedStdlibTreeFiles : (String -> <IO> Unit) ->
   PreludeInputs ->
   List String ->
   List LoadedDecls ->
   List (String, List Decl) ->
-  <IO> List String
+  <IO> OrdMap String
 seedStdlibTreeFiles stop inputs owned loaded desugared =
   match heldPreludeEvCounter ()
-    None => []
+    None => omEmpty
     Some floor =>
       let done =
         seedFilesFrom
@@ -748,7 +748,7 @@ seedStdlibTreeFiles stop inputs owned loaded desugared =
           owned
           loaded
       reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
-      omKeys done.sdSeeded
+      done.sdSeeded
 
 seedFilesFrom : SeedFiles ->
   PreludeInputs ->
@@ -893,12 +893,12 @@ seedValue (TreeFiles floor declarations) m mi = do
   trees <- mi.miTrees
   decls <- omLookup m.lmId declarations
   source <- binderSpan trees.mtMarked
-  target <- binderSpan decls
+  (owner, target) <- ownedBinderSpan decls
   if source.brCount /= target.brCount then
     None
   else
     let first = reserveModuleEvidence floor trees.mtEvCount
-    Some (relocateTreeInterface m.lmId source target first mi trees)
+    Some (relocateTreeInterface owner source target first mi trees)
 
 withVerdict : SeedState -> LoadedModule -> FileVerdict -> SeedState
 withVerdict st m verdict =

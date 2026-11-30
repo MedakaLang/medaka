@@ -980,6 +980,7 @@ public export data ScopeAnswers = ScopeAnswers {
 -- lint-disable-next-line rule-clone-type
 public export data StepKeys =
   | Recording (List (Option String))
+  | RecordingWithTrees (List (Option String)) (OrdMap String)
   | ReadOnly (List (Option String))
   | ReadOnlyTrees (List (Option String))
 

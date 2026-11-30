@@ -604,22 +604,31 @@ public export data BinderRun = BinderRun {
 -- ordinals of its binder sites are not one contiguous run.
 export
 binderSpan : List Decl -> Option BinderRun
-binderSpan decls =
+binderSpan decls = map snd (ownedBinderSpan decls)
+
+-- Desugaring either names the module or uses the anonymous binder owner.
+-- A file restored onto this tree must use the same owner in its binder table.
+export
+ownedBinderSpan : List Decl -> Option (String, BinderRun)
+ownedBinderSpan decls =
   let lo = Ref (0 - 1)
+  let owner = Ref ""
   let hi = Ref (0 - 1)
   let count = Ref 0
   let note =
     bid => match bid
-      BinderId _ i if i >= 0 =>
-        if lo.value < 0 || i < lo.value then lo := i
+      BinderId mid i if i >= 0 =>
+        if lo.value < 0 || i < lo.value then
+          lo := i
+          owner := mid
         if i > hi.value then hi := i
         count := count.value + 1
       _ => ()
   eachBinderSite note decls
   if count.value == 0 then
-    Some BinderRun { brFirst = 0, brCount = 0 }
+    Some ("", BinderRun { brFirst = 0, brCount = 0 })
   else if hi.value - lo.value + 1 == count.value then
-    Some BinderRun { brFirst = lo.value, brCount = count.value }
+    Some (owner.value, BinderRun { brFirst = lo.value, brCount = count.value })
   else
     None
 

@@ -197,6 +197,41 @@ test "a recording drive serves no interface seeded for a read-only one" = afterS
         (driveOver 7831 "sw-b" Recording defaultDriveInputs (chainOf "sw"))
     expectEqual 0 count)
 
+test "a recording drive reuses its relocated leaf and records its source importer" = afterSeeding
+  "mixed"
+  7881
+  joinOf
+  (_ => match interfaceOf "mixed_leaf"
+    None => fail "missing seeded leaf"
+    Some leaf =>
+      let files = omInsert "mixed_leaf" (moduleInterfaceIdentity leaf) omEmpty
+      let run =
+        _ =>
+          summary
+            (driveOver
+              7881
+              "mixed-drive"
+              (steps => RecordingWithTrees steps files)
+              defaultDriveInputs
+              (chainOf "mixed"))
+      let (first, checked) = run ()
+      let (second, served) = run ()
+      seedModuleInterfaces [seededAs leaf.miKey leaf]
+      let (replaced, afterReplacement) = run ()
+      expectEach [
+        ("only the file on the first drive", expectEqual 1 checked),
+        (
+          "the file and its recorded importer on the second",
+          expectEqual 2 served,
+        ),
+        (
+          "a different relocation invalidates both",
+          expectEqual 0 afterReplacement,
+        ),
+        ("same diagnostics after replay", expectEqual first second),
+        ("same diagnostics after checking", expectEqual first replaced),
+      ])
+
 -- The subject of a test sibling needs its private bindings, which no interface file
 -- holds: a read-only drive checks it, and serves the rest.
 test "a read-only drive checks the subject of a test sibling even when the cache holds it" = afterSeeding

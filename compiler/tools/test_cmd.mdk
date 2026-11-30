@@ -78,6 +78,8 @@ import frontend.resolve.{
 }
 import driver.loader.{
   loadProgramFilesLocatedCachedSourcesE,
+  stdlibOwnership,
+  dropPathTriple,
   modIdToPath,
   loadErrorMessage,
   LoadError(..),
@@ -94,6 +96,8 @@ import driver.interface_files.{
   loadPreludeInterface,
   loadPreludeElab,
   treesLoaded,
+  seedStdlibTreeFiles,
+  shippedInputs,
   withHeldPrelude,
   FileVerdict,
   SideFile(..),
@@ -263,6 +267,7 @@ import driver.diagnostics.{
   siblingPairsOf,
   chainKeyOf,
   graphIdOf,
+  savedTreeKeys,
   GraphId(..),
   desugaredModPairs,
   mkDiag,
@@ -302,7 +307,7 @@ import support.util.{
   anyList,
 }
 import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf}
-import support.stage_count.{forwardStageLines, stageExit}
+import support.stage_count.{forwardStageLines, stageExit, failWith}
 import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
 }
@@ -462,12 +467,7 @@ reportTestTrees : FileVerdict -> <IO> Unit
 reportTestTrees verdict = reportTestLine (staleLine TreesFile verdict)
 
 reportTestLine : Option String -> <IO> Unit
-reportTestLine =
-  reportStaleLine
-    (msg =>
-      ePutStrLn msg
-      stageExit 1)
-    None
+reportTestLine = reportStaleLine failWith None
 
 -- A drive's inputs: keyed for the shipped trees when [coreDecls] are core's.
 testDriveInputs : List SiblingPair -> List Decl -> DriveInputs
@@ -900,7 +900,7 @@ gatedDrive : List SiblingPair ->
   OrdMap String ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
-  (ResolvedProgram -> (ElabResult, TcReport, DriveOutputs)) ->
+  (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
   <IO> (Option TestReportError, Option ElabResult)
 gatedDrive sibling rsrc csrc chainKey sources mods written drive =
   let front =
@@ -1209,24 +1209,10 @@ data DoctestTrees =
   | DtPair TestPair
   | DtSingle (List Decl) (List Decl) String (List String) (List Decl) (Option ResolvedProgram)
 
--- What `prepareMulti` hands back beside the gate verdict. Without injection,
--- and on a load failure, the trees are already in hand: the elaboration
--- that produced the gate is the phases' input. When doctests need injection the gate is a
--- separate pass, so the phases' elaboration has not happened yet and this
--- carries what it needs: the caller forces it only once it knows a phase will
--- run, which is what keeps a `--filter` typo from paying for a whole-graph
--- elaboration.
---
--- Forcing is the ONLY thing the filter may influence.  Which constructor this is
--- depends on the engine and doctest presence, measured on unfiltered examples,
--- never on the filtered synth decls.  The constructor decides whether the
--- gate's elaboration is also the phases' input (`PreparedPair`) or an injected
--- elaboration is still to come (`PreparedInject`).  Both arms gate the graph as
--- written (through `gatedDrive`, or through resolve alone when the module is
--- exempt), so the filter cannot move a module's verdict.
-data Prepared =
-  | PreparedPair TestPair
-  | PreparedInject (List SiblingPair) String (List (String, String, List Decl)) (List Decl) ResolvedProgram (Option ResolvedProgram)
+-- The gate judges the graph as written. Only a phase that runs can force
+-- its prepared trees. Interpreter doctests elaborate their injected entry then;
+-- every other phase receives the pair already computed by the gate.
+type Prepared = Unit -> <IO> TestPair
 
 -- One import-bearing target as `prepareMulti` is asked to prepare it: the
 -- stdlib directory and the prelude sources, the target and its search roots,
@@ -1234,6 +1220,7 @@ data Prepared =
 -- their synth bindings.
 data MultiRequest = MultiRequest {
   mrStdlibDir : String,
+  mrShipped : Option PreludeInputs,
   mrRuntimeSrc : String,
   mrCoreSrc : String,
   mrTarget : String,
@@ -1256,6 +1243,7 @@ multiRequestOf : String ->
   MultiRequest
 multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
   mrStdlibDir = stdlibDir,
+  mrShipped = None,
   mrRuntimeSrc = rsrc,
   mrCoreSrc = csrc,
   mrTarget = target,
@@ -1286,9 +1274,9 @@ multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
 --                 it, so the two cannot be one pass.  The gate is the same
 --                 elaboration of the graph as written, and the phases' injected
 --                 elaboration comes after it.  Both are keyed under the target's
---                 chain (`keyedElab`): the first records the trees of every module
---                 before the entry, and the injected one, whose examples are
---                 spliced into the entry alone, serves them.
+--                 chain: the first serves or records the trees of the imports. The
+--                 injected drive shares those recordings with the verbatim drive
+--                 because only the entry gained example bindings.
 --
 -- On either arm a graph resolve rejects is never elaborated (`gatedDrive`,
 -- `exemptResolveGate`); an exempt module's gate is resolve alone.
@@ -1318,7 +1306,7 @@ prepareMultiParts request =
   match loaded
     Err le => (
       loadGate stdlibDir target le,
-      PreparedPair (TestPairErr (loadErrorMessage le)),
+      preparedPair (TestPairErr (loadErrorMessage le)),
       request.mrSynthResults,
     )
     Ok mods =>
@@ -1338,7 +1326,7 @@ prepareMultiParts request =
       if exempt && request.mrTreesUnread && not injectDoctests then
         (
           exemptResolveGate stdlibDir sources mods written,
-          PreparedPair unreadTrees,
+          preparedPair unreadTrees,
           resolved,
         )
       else
@@ -1378,34 +1366,49 @@ elaborateFor request sources mods written synthDecls injectedProgram =
   let exempt = request.mrExempt
   let sibling = siblingPairsOf roots mods
   if request.mrInjectDoctests then
+    let chainKey = chainKeyOf target roots
+    let drive = recordingTestDrive request sibling chainKey mods
+    let gate =
+      if exempt then
+        None
+      else
+        fst
+          (gatedDrive
+            sibling
+            rsrc
+            csrc
+            chainKey
+            sources
+            mods
+            written
+            (drive
+              (valueMainCandidate
+                (desugaredPrelude csrc)
+                (desugaredModPairs mods))))
     (
-      gateOfVerbatim
-        sibling
-        exempt
-        rsrc
-        csrc
-        (chainKeyOf target roots)
-        sources
-        mods
-        written,
-      PreparedInject
-        sibling
-        (chainKeyOf target roots)
-        mods
-        synthDecls
-        written
-        injectedProgram,
+      gate,
+      _ => perfRow "test-elab" "injected" (_ =>
+        forceInjected
+          sibling
+          rsrc
+          csrc
+          drive
+          mods
+          synthDecls
+          written
+          injectedProgram),
     )
   else
     let rawModules = desugaredModPairs mods
+    let drive = oneShotElab request mods sibling
     if exempt then match exemptResolveGate stdlibDir sources mods written
       None =>
-        let (elaborated, _, _) = oneShotElab sibling written
+        let (elaborated, _, _) = drive written
         (
           None,
-          PreparedPair (pairOfElab sibling rsrc csrc rawModules elaborated),
+          preparedPair (pairOfElab sibling rsrc csrc rawModules elaborated),
         )
-      refused => (refused, PreparedPair unelaboratedTrees)
+      refused => (refused, preparedPair unelaboratedTrees)
     else
       let (gate, elaborated) =
         gatedDrive
@@ -1416,28 +1419,47 @@ elaborateFor request sources mods written synthDecls injectedProgram =
           sources
           mods
           written
-          (oneShotElab sibling)
+          drive
       (
         gate,
-        PreparedPair
+        preparedPair
           (option
             unelaboratedTrees
             (pairOfElab sibling rsrc csrc rawModules)
             elaborated),
       )
 
--- The no-doctest arm's drive of [pairs].  It is the only drive of its
--- invocation, so it is unkeyed and records nothing.
-oneShotElab : List SiblingPair ->
+-- The graph as written supplies both the gate and the test phases. Its subject
+-- remains a fresh check so a test sibling sees the subject's private bindings.
+oneShotElab : MultiRequest ->
+  List (String, String, List Decl) ->
+  List SiblingPair ->
   ResolvedProgram ->
-  (ElabResult, TcReport, DriveOutputs)
-oneShotElab sibling resolved =
+  <IO> (ElabResult, TcReport, DriveOutputs)
+oneShotElab request mods sibling resolved =
   let coreDecls = resolvedCore resolved
-  elaborateModulesWithReport
-    (testDriveInputs sibling coreDecls)
-    (valueMainCandidate coreDecls (resolvedModules resolved))
-    None
-    resolved
+  let decls = resolvedModules resolved
+  let valueMain = valueMainCandidate coreDecls decls
+  let inputs = testDriveInputs sibling coreDecls
+  let seeded = seedTestTrees request mods resolved
+  match savedTreeKeys (omKeys seeded) mods resolved
+    None => elaborateModulesWithReport inputs valueMain None resolved
+    Some keys => elaborateModulesChainReport inputs valueMain "" keys resolved
+
+seedTestTrees : MultiRequest ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  <IO> OrdMap String
+seedTestTrees request mods resolved = match request.mrShipped
+  None => omEmpty
+  Some prelude =>
+    let (_, owned) =
+      stdlibOwnership
+        request.mrTarget
+        request.mrRoots
+        prelude.pnStdlibDir
+        (map dropPathTriple mods)
+    seedStdlibTreeFiles failWith prelude owned mods (resolvedModules resolved)
 
 -- The phases' trees: [modules] paired with their elaboration.
 pairOfElab : List SiblingPair ->
@@ -1462,45 +1484,38 @@ unelaboratedTrees =
   TestPairErr
     "medaka test: internal error: a graph resolve rejected has no elaborated trees"
 
--- The tree drive of [pairs], desugared from the loaded [mods], keyed under the
--- prelude generation and [chainKey]: a module before the entry that an earlier
--- drive of the same graph recorded is served (`elaborateModulesChainReport`).  The
--- cache keeps the interfaces of this graph's modules and no others.
-keyedElab : List SiblingPair ->
+type TestTreeDrive = Bool -> ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)
+
+-- The verbatim and injected drives share the same imports and their binders.
+-- Relocate their files once so an in-process recording keeps its imports' identities.
+recordingTestDrive : MultiRequest ->
+  List SiblingPair ->
   String ->
   List (String, String, List Decl) ->
-  Bool ->
-  ResolvedProgram ->
-  (ElabResult, TcReport, DriveOutputs)
-keyedElab sibling chainKey mods valueMain resolved =
-  retainModuleInterfaces (map ((mid, _, _) => mid) mods)
-  elaborateModulesChainReport
-    (testDriveInputs sibling (resolvedCore resolved))
-    valueMain
-    chainKey
-    (Recording (graphIdOf mods).giSteps)
-    resolved
-
--- Build the phases' trees.  The injected elaboration runs AFTER the gate, so it
--- is still the last writer of the typechecker's whole-graph state — the position
--- a phase elaboration has always held.
-forcePrepared : String -> String -> Prepared -> <IO> TestPair
-forcePrepared _ _ (PreparedPair pair) =
-  injectedExampleDiags := omEmpty
-  pair
-forcePrepared rsrc csrc (PreparedInject sibling chainKey mods synthDecls written injectedProgram) = perfRow
-  "test-elab"
-  "injected"
-  (_ =>
-    forceInjected
-      sibling
-      rsrc
-      csrc
+  TestTreeDrive
+recordingTestDrive request sibling chainKey mods =
+  let held = Ref None
+  valueMain resolved =>
+    let keys = match held.value
+      Some before => before
+      None =>
+        retainModuleInterfaces (map ((mid, _, _) => mid) mods)
+        let seeded = seedTestTrees request mods resolved
+        let first = RecordingWithTrees (graphIdOf mods).giSteps seeded
+        held := Some first
+        first
+    elaborateModulesChainReport
+      (testDriveInputs sibling (resolvedCore resolved))
+      valueMain
       chainKey
-      mods
-      synthDecls
-      written
-      injectedProgram)
+      keys
+      resolved
+
+preparedPair : TestPair -> Prepared
+preparedPair pair =
+  _ =>
+    injectedExampleDiags := omEmpty
+    pair
 
 -- The doctest-injected elaboration's own errors on the examples, by doctest line
 -- (`exampleDiagLines`), written by the elaboration that built the trees the
@@ -1544,69 +1559,29 @@ firstMessagePerLine lineMsgs =
 forceInjected : List SiblingPair ->
   String ->
   String ->
-  String ->
+  TestTreeDrive ->
   List (String, String, List Decl) ->
   List Decl ->
   ResolvedProgram ->
   Option ResolvedProgram ->
   <IO> TestPair
-forceInjected sibling rsrc csrc chainKey mods synthDecls written injectedProgram =
+forceInjected sibling rsrc csrc drive mods synthDecls written injectedProgram =
   let injected = injectIntoLast synthDecls (desugaredModPairs mods)
   let resolved = match injectedProgram
     Some program => program
     None =>
       injectedResolved (internalFrontWalk sibling rsrc csrc) written synthDecls
-  let (elab, _, _) = keyedElab sibling chainKey mods False resolved
+  let (elab, _, _) = drive False resolved
   match elab
     ElabResult { erPerModule = perModule, ... } =>
       injectedExampleDiags := exampleDiagLines perModule
       pairOfElab sibling rsrc csrc injected elab
 
--- The doctest-bearing gate: the no-doctest arm's, over the graph as written,
--- which this invocation already loaded.  Its drive records what the injected
--- elaboration serves.
-gateOfVerbatim : List SiblingPair ->
-  Bool ->
-  String ->
-  String ->
-  String ->
-  OrdMap String ->
-  List (String, String, List Decl) ->
-  ResolvedProgram ->
-  <IO> Option TestReportError
-gateOfVerbatim _ True _ _ _ _ _ _ = None
-gateOfVerbatim sibling False rsrc csrc chainKey sources mods written =
-  let coreDecls = desugaredPrelude csrc
-  let rawModules = desugaredModPairs mods
-  let (gate, _) =
-    gatedDrive
-      sibling
-      rsrc
-      csrc
-      chainKey
-      sources
-      mods
-      written
-      (keyedElab
-        sibling
-        chainKey
-        mods
-        (valueMainCandidate coreDecls rawModules))
-  gate
-
 -- The phases' trees, or `unreadTrees` when no phase under `engines` reads
 -- them.  The gate is decided before this and does not depend on it.
-phaseTrees : List Engine ->
-  List Decl ->
-  String ->
-  String ->
-  Prepared ->
-  <IO> TestPair
-phaseTrees engines userDecls rsrc csrc prepared =
-  if treesUnread engines userDecls then
-    unreadTrees
-  else
-    forcePrepared rsrc csrc prepared
+phaseTrees : List Engine -> List Decl -> Prepared -> <IO> TestPair
+phaseTrees engines userDecls prepared =
+  if treesUnread engines userDecls then unreadTrees else prepared ()
 
 -- Only the prop planner (`planModules`) and the interpreter arms read the
 -- elaborated trees.  The native doctest and `test "…"` arms compile the
@@ -1769,6 +1744,7 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
   let examples = filterExamplesByName filterOpt allExamples
   let gated = prepareMulti
     { multiRequestOf stdlibDir rsrc csrc target roots exempt |
+      mrShipped = Some (shippedInputs stdlibDir rsrc csrc),
       mrTreesUnread = treesUnread engines userDecls,
       mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
       mrExamples = examples,
@@ -1783,7 +1759,7 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
         filterMatchedNothingNotice target
         False
       else
-        let pair = phaseTrees engines userDecls rsrc csrc prepared
+        let pair = phaseTrees engines userDecls prepared
         let native =
           multiNativeRuns
             engines
@@ -3312,7 +3288,7 @@ reportMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases fil
   match prepared
     (Some errText, _, _) => (Some errText, [], [], [], False)
     (None, prepared, synthResults) =>
-      let pair = phaseTrees engines userDecls rsrc csrc prepared
+      let pair = phaseTrees engines userDecls prepared
       let native =
         multiNativeRuns
           engines
@@ -3905,14 +3881,7 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
     match prepared
       (Some message, _, _) => evalWorkerDie (gateFail exempt target message)
       (None, work, _) =>
-        runEvalRequestRows
-          nonce
-          (forcePrepared runtimeSrc coreSrc work)
-          None
-          target
-          tsrc
-          userDecls
-          requests
+        runEvalRequestRows nonce (work ()) None target tsrc userDecls requests
         emitEvalPropEnd nonce
   else
     -- No gate here: the parent refused an ill-typed target before spawning

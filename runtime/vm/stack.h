@@ -34,7 +34,16 @@ typedef struct {
 int mdk_vm_stack_init(mdk_vm_stack *, size_t word_limit, size_t frame_limit);
 void mdk_vm_stack_destroy(mdk_vm_stack *);
 int mdk_vm_stack_resize(mdk_vm_stack *, size_t words);
-int mdk_vm_stack_push(mdk_vm_stack *, mdk_vm_word);
+int mdk_vm_stack_reserve(mdk_vm_stack *, size_t words);
+static inline int mdk_vm_stack_push(mdk_vm_stack *stack, mdk_vm_word word) {
+  size_t at = stack->word_count;
+  if (at == stack->word_limit) return 0;
+  if (at == stack->word_capacity && !mdk_vm_stack_reserve(stack, at + 1)) return 0;
+  stack->words[at] = word;
+  stack->word_count = at + 1;
+  if (stack->word_count > stack->peak_words) stack->peak_words = stack->word_count;
+  return 1;
+}
 int mdk_vm_stack_frame(mdk_vm_stack *, mdk_vm_frame);
 
 #endif
