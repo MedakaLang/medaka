@@ -469,7 +469,7 @@ line with exit 1, as it does for the trees line.
 **The other stdlib modules' interfaces (`stdlib/<module>.mdki`).** `medaka interface write
 <module.mdk>...` (or `--stdlib`, below) checks every module named in one drive per profile (the full IO join and
 `wasmgc/browser-worker`, or each `--target`) below the stdlib directory that holds `runtime.mdk`
-and `core.mdk`, and writes `<module>.mdki` and `<module>.mdke` beside each checked module. A module's file holds one section per
+and `core.mdk`, and writes `<module>.mdki`, `<module>.mdke` and `<module>.mdkd` beside each checked module. A module's file holds one section per
 distinct interface, each listing the joins it is valid under, and is keyed by the module's import
 closure (its id, its source digest, its imports' key digests, the two prelude digests and the
 compiler), not by a path or a process. A module that does not check under a profile has no section
@@ -492,6 +492,13 @@ both CI binary setups call `interface write --stdlib` and `interface verify --st
 `runtime.mdki` is written too and a module that imports `stdio_async` is served. The format version
 is 11. The index line repeats the header's high-water, which the header's digest covers, and a
 header whose `(high n)` is not the index's is refused (`stale: file`) before any section is read.
+
+Each module's `.mdkd` holds the located declarations returned by the parser before the loader
+resolves imports. Plain `run` on either engine reads this file for sources in the physical stdlib
+directory. Its header identifies the module, exact source bytes, format and compiler. A missing
+file or a different source text falls back to parsing. A misplaced or damaged file produces a
+diagnostic and falls back, or exits 1 under `MEDAKA_STRICT`. `MEDAKA_NO_INTERFACE` disables this
+reader as well. `interface verify` checks the syntax body and its digest alongside the other files.
 
 `check`, `check --json` and a linked `run --engine vm` serve a stdlib module from its `.mdki` when the file is fresh (its key
 matches the module's import closure now) and holds a section for the drive's IO join; every other

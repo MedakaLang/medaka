@@ -69,6 +69,7 @@ import driver.interface_files.{
   reportStaleLine,
   seedStdlibFiles,
   interfacesDisabled,
+  stdlibModuleParser,
   loadsStdlibModule,
   packageSourceDigests,
 }
@@ -155,6 +156,7 @@ import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE,
   loadProgramFilesLocatedNotesE,
+  loadProgramFilesUsing,
   stdinEntry,
   readStdinProgram,
   stdinReadOverride,
@@ -2844,8 +2846,9 @@ runRunCmd sources argv =
       -- match rather than composing through `orExit`/`mapErr` (both fixed to
       -- a pure error-rendering function).
       let readEntry = stdinReadOverride stdinText
+      let parseModule = stdlibModuleParser (not jsonMode) runAbort prelude
       let modsWithPath =
-        match loadProgramFilesLocatedNotesE readEntry target roots
+        match loadProgramFilesUsing parseModule readEntry target roots
           Err lerr =>
             reportShippedHeaders (deferredInto jsonMode) prelude
             let _ =

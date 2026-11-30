@@ -1,5 +1,5 @@
 # META
-source_lines=2179
+source_lines=2184
 stages=DESUGAR,MARK
 # SOURCE
 -- A faithful, fail-closed codec for the elaborated AST and the evidence rows.
@@ -48,6 +48,11 @@ readDecls cur = checked "decls" cur (cursorList readDecl cur)
 export
 readEvEntries : SexpCursor -> Result SexpError (List EvEntry)
 readEvEntries cur = checked "evidence" cur (cursorList readEvEntry cur)
+
+-- Read exactly one list of declarations from a complete file payload.
+export
+decodeDecls : String -> Result SexpError (List Decl)
+decodeDecls = decodeAll readDecls
 
 -- The whole of `text` is one list of evidence rows.
 export
@@ -2195,6 +2200,8 @@ readDeclTagged t cur
 (DFunDef false "readDecls" ((PVar "cur")) (EApp (EApp (EApp (EVar "checked") (ELit (LString "decls"))) (EVar "cur")) (EApp (EApp (EVar "cursorList") (EVar "readDecl")) (EVar "cur"))))
 (DTypeSig true "readEvEntries" (TyFun (TyCon "SexpCursor") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyCon "EvEntry")))))
 (DFunDef false "readEvEntries" ((PVar "cur")) (EApp (EApp (EApp (EVar "checked") (ELit (LString "evidence"))) (EVar "cur")) (EApp (EApp (EVar "cursorList") (EVar "readEvEntry")) (EVar "cur"))))
+(DTypeSig true "decodeDecls" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "decodeDecls" () (EApp (EVar "decodeAll") (EVar "readDecls")))
 (DTypeSig true "decodeEvEntries" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyCon "EvEntry")))))
 (DFunDef false "decodeEvEntries" ((PVar "text")) (EApp (EApp (EVar "decodeAll") (EVar "readEvEntries")) (EVar "text")))
 (DTypeSig false "decodeAll" (TyFun (TyFun (TyCon "SexpCursor") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
@@ -2949,6 +2956,8 @@ readDeclTagged t cur
 (DFunDef false "readDecls" ((PVar "cur")) (EApp (EApp (EApp (EVar "checked") (ELit (LString "decls"))) (EVar "cur")) (EApp (EApp (EVar "cursorList") (EVar "readDecl")) (EVar "cur"))))
 (DTypeSig true "readEvEntries" (TyFun (TyCon "SexpCursor") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyCon "EvEntry")))))
 (DFunDef false "readEvEntries" ((PVar "cur")) (EApp (EApp (EApp (EVar "checked") (ELit (LString "evidence"))) (EVar "cur")) (EApp (EApp (EVar "cursorList") (EVar "readEvEntry")) (EVar "cur"))))
+(DTypeSig true "decodeDecls" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "decodeDecls" () (EApp (EVar "decodeAll") (EVar "readDecls")))
 (DTypeSig true "decodeEvEntries" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyCon "EvEntry")))))
 (DFunDef false "decodeEvEntries" ((PVar "text")) (EApp (EApp (EVar "decodeAll") (EVar "readEvEntries")) (EVar "text")))
 (DTypeSig false "decodeAll" (TyFun (TyFun (TyCon "SexpCursor") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))

@@ -1028,6 +1028,7 @@ test "the verb writes the modules that check, prints the broken one's diagnostic
       verbOf "verify" ["\{dir}/a.mdk", "\{dir}/b.mdk"],
       verbOf "show" ["\{dir}/b.mdki"],
       verbOf "show" ["\{dir}/b.mdke"],
+      verbOf "show" ["\{dir}/b.mdkd"],
     ]
     match stageModules dir files
       Err e => fail e
@@ -1036,7 +1037,7 @@ test "the verb writes the modules that check, prints the broken one's diagnostic
 verbExpectations : String ->
   List (Result String (Int, String, String)) ->
   Expectation
-verbExpectations dir [Ok (wcode, wout, werr), Ok (acode, aout, _), Ok (ccode, cout, _), Ok (_, manyOut, _), Ok (scode, sout, _), Ok (tcode, tout, _)] = expectAll
+verbExpectations dir [Ok (wcode, wout, werr), Ok (acode, aout, _), Ok (ccode, cout, _), Ok (_, manyOut, _), Ok (scode, sout, _), Ok (tcode, tout, _), Ok (dcode, dout, _)] = expectAll
   [
     labelFail "write exits 1" (expectEqual 1 wcode),
     labelFail
@@ -1045,8 +1046,10 @@ verbExpectations dir [Ok (wcode, wout, werr), Ok (acode, aout, _), Ok (ccode, co
         [
           "wrote \{dir}/a.mdki",
           "wrote \{dir}/a.mdke",
+          "wrote \{dir}/a.mdkd",
           "wrote \{dir}/b.mdki",
           "wrote \{dir}/b.mdke",
+          "wrote \{dir}/b.mdkd",
         ]
         (S.lines (S.trim wout))),
     labelFail
@@ -1062,6 +1065,8 @@ verbExpectations dir [Ok (wcode, wout, werr), Ok (acode, aout, _), Ok (ccode, co
         ["\{dir}/a.mdk: fresh", "\{dir}/b.mdk: fresh"]
         (S.lines (S.trim manyOut))),
     labelFail "show exits 0" (expectEqual 0 scode),
+    labelFail "show syntax exits 0" (expectEqual 0 dcode),
+    labelFail "show syntax" (expectTextContainsAll ["decls ", "digest "] dout),
     labelFail "show trees exits 0" (expectEqual 0 tcode),
     labelFail
       "show trees"
@@ -1151,6 +1156,9 @@ test "--stdlib writes every stdlib module's interface file and verifies each fre
           labelFail
             "trees written for each module"
             (expectEqual want (linesEndingIn ".mdke" wout)),
+          labelFail
+            "syntax written for each module"
+            (expectEqual want (linesEndingIn ".mdkd" wout)),
           labelFail
             "one file per module is on disk"
             (expectEqual want (length (S.lines (S.trim mdkis)))),
@@ -1245,8 +1253,59 @@ test "a fresh interpreter serves marked trees from independent writers with over
                 target
                 "[2]False(\"y\", 1)False\n",
               expectTrue (elem "[stage]\ttypecheck.module\t1" (S.lines counts)),
+              expectTrue (elem "[stage]\tparse.prescan\t1" (S.lines counts)),
             ]
           _ => fail (debug results))
+
+-- Serving a parsed import must preserve its source locations and the ordinary
+-- search order even with a damaged file beside the installed module.
+test "run reparses a torn syntax file and resolves a shadowing source from its own directory" = withScratchDir
+  (dir =>
+    let root = "\{dir}/root"
+    let stdlib = "\{root}/stdlib"
+    let target = "\{dir}/entry.mdk"
+    let lib = "\{stdlib}/a.mdk"
+    let staged = do
+      _ <- stageRoot root None
+      _ <- traverse (copyInto stdlib) ["core.mdki", "core.mdke", "core.mdkd"]
+      _ <- writeFile lib twiceSrc
+      writeFile target "import a.{twice}\nmain = println (debug (twice 3))\n"
+    let arg = underCheckRoot root
+    match staged
+      Err e => fail e
+      Ok _ =>
+        let wrote = runCommandBatch "env" 1 [arg [] ["interface", "write", lib]]
+        match (wrote, writeFile (lib ++ "d") "(")
+          ([Ok (0, _, "")], Ok _) =>
+            let cases = runCommandBatch "env" 1 [
+              arg [] ["interface", "verify", lib],
+              arg [] ["run", target],
+              arg ["MEDAKA_STRICT=1"] ["run", target],
+              arg ["MEDAKA_NO_INTERFACE=1"] ["run", target],
+            ]
+            let stale = "stdlib/a.mdkd stale (file): parsing source\n"
+            let shadow = do
+              _ <- writeFile
+                "\{dir}/a.mdk"
+                "export\ntwice : Int -> Int\ntwice x = 7 * x\n"
+              writeFile "\{dir}/a.mdkd" "("
+            expectAll [
+              expectEqual
+                [
+                  Ok (1, "stale: parsed declarations (.mdkd) file\n", ""),
+                  Ok (0, "6\n", stale),
+                  Ok (1, "", stale),
+                  Ok (0, "6\n", ""),
+                ]
+                cases,
+              expectEqual (Ok ()) shadow,
+              expectEqual
+                [Ok (0, "21\n", "")]
+                (runCommandBatch "env" 1 [
+                  arg ["MEDAKA_STRICT=1"] ["run", target],
+                ]),
+            ]
+          _ => fail "could not write and damage the module syntax file")
 
 -- The key of pairs.mdk is the same in both recordings. Writing doubles
 -- first changes the ids in the facts that the saved tree refers to.
