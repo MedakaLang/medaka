@@ -340,15 +340,16 @@ listedAndScannedShell dir = do
   report <- scanShell dir
   Ok (length paths, report)
 
--- The scan reads every module listed under `httpc/shell`, and at least one;
--- the count is the listing's, so a module added there is scanned without
--- raising a pin.
+-- The scan reads every module listed under `httpc/shell`; the count is the
+-- listing's, so a module added there is scanned without raising a pin. The
+-- floor is typed because the listing is also what the scan reads: a listing
+-- that dropped a module would agree with itself.
 test "real tree: every shell module is scanned and none imports a test kit or names a label beyond Clock and Net" =
   match listedAndScannedShell (shellDir ())
     Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
     Ok (listed, report) => expectAll [
       expectEqual listed report.scanned,
-      expectTrue (report.scanned > 0),
+      expectTrue (report.scanned >= 3),
       expectTrue (report.rows > 0),
       expectEqual [] report.findings,
     ]
@@ -745,9 +746,10 @@ test "controls: a quoted index does not hide a label beyond Clock and Net from t
 
 -- `check` prints a joined authority as `(h | k)` only in a qualifier, outside
 -- any row, and a row names one atom per operand, so no `|` of a join sits
--- inside a row. The control holds that form: a printer that wrote a join into
--- a row would cut the scan short here.
-test "controls: a joined authority does not hide a label beyond Clock and Net from the shell fence" =
+-- inside a row and the scan never meets one. The control holds the finding
+-- line as printed today; it cannot tell a scan that cuts at a bar from the
+-- current one.
+test "controls: a binding with a joined authority in its qualifier is exactly one finding on the shell fence" =
   withShell
     [("y.mdk", joinedAuthorityModule)]
     (exactly 1 (shell => [

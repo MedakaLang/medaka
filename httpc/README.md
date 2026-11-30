@@ -11,7 +11,7 @@ design the package follows. The package depends on `url/` by path and on
 nothing else outside the stdlib.
 
 It has three layers. `httpc/lib` is pure: no top-level binding has an effect
-in its type, so none of it can fail for a reason outside its inputs.
+in its checked type (the blind spots of that check are under Known holes).
 `httpc/shell` holds every binding that touches the host, and the rows of its
 bindings name `Clock` and `Net` and nothing else. `httpc/testkit` and
 `httpc/test` hold what the tests share and the tests that need more than one
@@ -21,13 +21,13 @@ module.
 |---|---|
 | `httpc/medaka.toml` | the package manifest |
 | `httpc/lib/error.mdk` | `HttpError`, the one sum for every way a call fails to produce a response, with `Budget`, `Ceiling` and `RedirectRefusal` |
-| `httpc/lib/request.mdk` | `Request`, `Method`, the checked constructors, `Destination`, `destination`, `encode`; it holds the request serializer, a copy (see "The copy") |
+| `httpc/lib/request.mdk` | `Request`, `Method`, the checked constructors, `Destination`, `destination`, `encode`, `refuseUnless`, `defaultPortOf`; it holds the request serializer, a copy (see "The copy") |
 | `httpc/lib/response.mdk` | `Response`, a wrapper over the stdlib parser's result, and its accessors |
 | `httpc/lib/engine.mdk` | `Engine`, `Step`, `start`, `feed`, `peerClosed`, `maxWireBytes`, `maxInterimResponses` |
 | `httpc/lib/redirect.mdk` | `Pinning`, `Decision`, `decide`, `sameOrigin`, `maxHops` |
 | `httpc/lib/origin.mdk` | `Origin`, `http`, `httpAt`, `originHost`, `originPort`, `originOf`, `hopUrl` |
 | `httpc/lib/client.mdk` | `Client`, `defaultClient`, the setters `withConnectBudget`, `withSilenceBudget`, `withDeadline`, `withWireCeiling` and the accessors beside them |
-| `httpc/shell/exchange.mdk` | `exchange`: one request and its response on one new connection, under the budgets |
+| `httpc/shell/exchange.mdk` | `exchange`: one request and its response on one new connection, under the budgets; `readSize` |
 | `httpc/shell/client_async.mdk` | `send`, `get`, `sendUrl` and `getUrl` over `Async`, and the redirect loop |
 | `httpc/shell/client.mdk` | the same four names, blocking |
 | `httpc/lib/error_test.mdk`, `httpc/lib/request_test.mdk`, `httpc/lib/response_test.mdk`, `httpc/lib/engine_test.mdk`, `httpc/lib/redirect_test.mdk`, `httpc/lib/origin_test.mdk`, `httpc/lib/client_test.mdk` | the tests of the modules beside them |
@@ -89,7 +89,8 @@ pinnedGet () = get defaultClient (http "example.com") "/"
 
 A blocking call runs a scheduler of its own. Made from inside async code it
 holds the caller's scheduler until it returns, and it cannot serve a peer in
-its own process (L9). Async code calls the async module.
+its own process (L9; by construction, `runAsync` of the async call: not
+measured). Async code calls the async module.
 
 ## Trying it by hand
 
@@ -140,19 +141,19 @@ which change that value alone. A tighter budget fails loudly, as `BudgetSpent`.
 - **Silence** bounds each wait for the peer's next bytes. Any byte restarts
   it, and it restarts on each hop. It does not bound the write.
 - **Deadline** bounds the whole call, from before the first hop to the last
-  byte of the last one: every redirect hop and the write of each request. One
-  deadline spans every hop, so a chain of redirects each answered in time can
-  still spend it.
+  byte of the last one: every redirect hop and the write of each request,
+  except name resolution (L5). One deadline spans every hop, so a chain of
+  redirects each answered in time can still spend it.
 - **Each wait is the smaller of its own budget and what remains of the
-  deadline.** No wait runs past the deadline, and a call with nothing left of
-  it fails before it waits again. The write has no budget of its own, only the
+  deadline.** No wait runs past the deadline, except name resolution (L5), and
+  a call with nothing left of it fails before it waits again. The write has no budget of its own, only the
   deadline's remainder.
 - **The wire ceiling** is the most a response may hold on the wire. A `Client`
   can lower it and never raise it: `withWireCeiling` clamps to the range from
   0 to `maxWireBytes`. The memory a call holds is bounded, and it scales with
-  the ceiling, a constant factor above it: not the ceiling plus one read (the
-  read size is `readSize` in `httpc/shell/exchange.mdk`). Known holes says
-  what was measured.
+  the ceiling, a constant factor above it plus a base: not the ceiling plus
+  one read (the read size is `readSize` in `httpc/shell/exchange.mdk`). Known
+  holes says what was measured.
 
 A failed wait is classified by the clock and never by the stdlib's text. A
 wait that fails after at least its own length is a spent budget, and the
@@ -182,7 +183,8 @@ port. An origin written `evil.com/x` or `a@b` is therefore refused when it is
 used, and not when it is made. An IPv6 origin is written without brackets, in
 the canonical spelling the parser gives (`httpAt "::1" 8080`); another
 spelling of the same address is refused. An origin for a host known only at
-run time is an `Origin *`, and only an unpinned call makes one.
+run time is an `Origin *` (made by `originOf`, or by an unpinned call), and a
+call on it names `Net` whole.
 
 Each program below is refused with a twin that differs by one line and is
 accepted, so a refusal is not an unrelated error. The compiler refuses:
@@ -205,8 +207,9 @@ accepted, so a refusal is not an unrelated error. The compiler refuses:
 What the type does not guarantee:
 
 - **The port.** `Net` knows names, so the type pins the host and not the port.
-  A pinned call's port is held at run time, by the URL check of every pinned
-  call and by the re-check of every redirect (L6).
+  A pinned call dials the origin's own host and port on every hop, and a
+  redirect to another port is delivered and not followed (L6). The URL check's
+  port comparison and the loop's re-check are defences that no test turns red.
 - **Anything about an unpinned call.** Its row is the whole domain.
 - **Time and resolution.** A row says nothing about how long a call waits or
   whether a name resolves (L5).
@@ -214,7 +217,8 @@ What the type does not guarantee:
 ## What it refuses
 
 A refusal is an `Err` or a `Failed` that names the constructor. A test
-matches the constructor and never the diagnostic text. The reasons are of two
+matches the constructor, except `httpc/lib/origin_test.mdk`, which also
+matches the reason text of `hopUrl`'s three checks. The reasons are of two
 kinds: a rule that makes a request unable to carry what a peer would read as
 framing, and a rule that stops a peer from making the client hold unbounded
 memory or go where its caller did not mean.
@@ -257,10 +261,11 @@ A response (`ResponseMalformed`, `CeilingExceeded`, `NoResponse`):
   it, such as a `content-length` over `maxHttpBodyBytes` in
   `stdlib/http.mdk`. A head with no blank line within the longest head the
   stdlib admits is the same refusal, decided by its size alone.
-- **A chunked body of more than 65536 chunks** (`CeilingExceeded
-  ParserCeiling`; `maxHttpChunks` in `stdlib/http.mdk`), whatever its size. A
-  legitimate response of 200 000 one-byte chunks is refused, where curl and
-  Node deliver it. Known holes says what holds this.
+- **A chunked body of more than `maxHttpChunks` chunks** (65536 today;
+  `CeilingExceeded ParserCeiling`; `stdlib/http.mdk`), whatever its size, once
+  the stream's end has arrived: an unfinished endless stream is cut by the wire
+  ceiling first. A legitimate response of 200 000 one-byte chunks is refused,
+  where curl and Node deliver it. No test holds the count: Known holes.
 - **A framing form the stdlib refuses beyond its numbered rules.** Each is
   `NeedMore` until the close and `ResponseMalformed` there (L1): a status
   line with no space after the code (`HTTP/1.1 200`; RFC 9112 section 4
@@ -291,7 +296,8 @@ refusal is:
 
 A call of either kind, before it dials: an `https` URL given to `sendUrl` or
 `getUrl` is `RequestRefused`, and a request is refused before it dials, by the
-URL parser or the serializer. Nothing is sent in plain text to an `https` URL.
+URL parser or the serializer (the serializer's own refusal arm is held by no
+test: Known holes). Nothing is sent in plain text to an `https` URL.
 
 A call once it is under way:
 
@@ -385,9 +391,10 @@ refuses what a browser would repair.
 - A target with no fragment takes the hop URL's fragment (RFC 9110 section
   10.2.2).
 - Each hop is a new connection, closed before its result is returned, whatever
-  the result is. Reading stops at the first complete response and never waits
-  for the close. Known holes lists two more claims about a hop that no test
-  holds.
+  the result is (held by a test for four failure kinds; the other results were
+  observed by hand). Reading stops at the first complete response and never
+  waits for the close. Known holes lists three more claims about a hop that no
+  test holds.
 - The call's clock starts once, before the first hop. A hop's connect and
   silence budgets start again with the hop, and its deadline is what remains
   of the call's.
@@ -423,8 +430,9 @@ the calls".
   bytes allocate at most 30x", and the quadratic one at the bound in
   "one-byte chunks fed in 1 KiB pieces: 10x the chunks allocate at most
   150x". Nothing here bounds it except the call's deadline. The cost of a
-  one-byte chunk drip is CPU for the whole deadline, more than one core, and
-  the deadline still fires on time (Known holes).
+  one-byte chunk drip is CPU, more than one core while it lasts, and the
+  deadline still fires on time: measured at deadlines of 3 s and 6 s, not at
+  the default deadline (Known holes).
 - **L3: the serializer is a copy.** See "The copy".
 - **L4: a `1xx`, `204` or `304` response is framed by the stdlib through its
   `content-length` or `transfer-encoding` field**, where RFC 9112 section
@@ -460,9 +468,10 @@ stated as one.
   stdlib. The tests dial IP literals, except one row that resolves
   `localhost` (L12).
 - **L6: the type pins the host and not the port.** `Net` knows names. The port
-  of a pinned call is held at run time, by the URL check of every pinned call
-  and by the re-check of every redirect, and by the test that a redirect to
-  another port is delivered and not followed.
+  of a pinned call is the origin's own on every hop (the dial uses it, whatever
+  a hop's URL says), and a redirect to another port is delivered and not
+  followed, which a test holds. The URL check's port comparison and the loop's
+  re-check are defences that no test turns red (Known holes).
 - **L7: bytes past a complete response are discarded**, and the connection is
   closed. The PDS client refuses them today, so moving it onto this package
   makes it quieter unless its contract keeps the refusal. A driver that reuses
@@ -483,12 +492,14 @@ stated as one.
   or starts". A connect that starts and then fails is not followed by a try of
   the next address. Where the resolver gives `::1` first, `localhost` on a
   server that listens on IPv4 only fails with `ConnectFailed`, where `curl`
-  reaches it. What a black-holed first address of a dual-stack public name
-  does has not been measured.
+  reaches it (measured on 2026-11-29: `fetch http://localhost:8765/` printed
+  `error ConnectFailed` against `python3 -m http.server --bind 127.0.0.1`,
+  where `curl` printed the file). What a black-holed first address of a
+  dual-stack public name does has not been measured.
   Both drivers do this: `httpc/shell/client_async.mdk` calls `exchange`, and
   `httpc/shell/client.mdk` runs those calls to completion. The blocking
-  `net.connect` does walk the list, and has no bound (L5). The examples in
-  this file use IP literals.
+  `net.connect` does walk the list, and has no bound (L5). The by-hand
+  examples in this file use IP literals.
 
 ## The copy
 
@@ -552,7 +563,8 @@ One row per claim that holds now. The test is where it is checked, by file
 and name. The control is a change made to a copy of the code or to the test
 and reverted, that turned the named test red, and the cell says what the
 change was. Where no control was run the cell says "none run", and such a row
-is a review item. A claim with no row below is not made.
+is unproven by a control. A claim with no row below is made only where Known
+holes says that no test holds it.
 
 | Claim | Test (file, name) | Control seen red |
 |---|---|---|
@@ -597,7 +609,7 @@ is a review item. A claim with no row below is not made.
 | No top-level binding of `httpc/lib` has a host effect in its checked type: `medaka check` prints no `<` row for any binding of any module of `httpc/lib`; no `lib` module imports a test kit, however the line is spaced; a re-export is of `lib.*` or `url.lib.*` only. The test scans every `lib` module, and a pin names how many. | `httpc/test/boundary_test.mdk`, "real tree: every module is scanned, binding lines are read, and there are no findings", "controls: each leak is exactly one finding, a pure module none", "vacuity: the scan of a copy of the real lib names an added <Clock> binding" | The row filter made to match nothing; the controls and the vacuity test went red. Removing the `url.testkit` clause from the test-kit check turned control j red, removing `url.lib.` from the allowed prefixes turned control k red, and `isLibPath` accepting any `url.` prefix turned control n red. Each scratch control gives exactly one finding, or none for a pure module. The scan made to skip its first module (`traverse scanModule (drop 1 paths)`); the real-tree test went red (`member 1 of 3: expected 7 but got 6`), and the controls and the vacuity test with it. |
 | A pinned call's URL is the origin's host and port with the target after it: the port is written only when it is not the default, an IPv6 host is bracketed, an upper-case host is accepted and the URL's host is lower case, and a target that starts with two slashes is a path that does not move the host. | `httpc/lib/origin_test.mdk`, "a default-port origin gives a URL without a port", "another port is written, with the target's path and query", "an IPv6 origin is bracketed in the URL", "an origin written in upper case is accepted, and the URL's host is lower case", "a target that starts with two slashes is a path and does not move the host" | none run |
 | A pinned target is refused by the check that fires, each row naming it: one that does not start with `/` as not origin-form, one with a fragment as carrying a fragment, and an origin host the URL parser reads as another host (`evil.com/x`, `a@b`, `0:0::1`) as another host. | `httpc/lib/origin_test.mdk`, "a target that does not start with a slash is refused as not origin-form", "a target with a fragment is refused for its fragment", "an origin host the URL parser reads as another host is refused as another host" | The leading-slash check removed from `hopUrl`; the first test went red (`: expected Err "the target is not origin-form" but got Ok "http://h"`, on the target `""`). The fragment check removed; the second went red (`/a#f: expected Err "the target carries a fragment" but got Ok "http://h/a#f"`). The host comparison removed; the third went red (`evil.com/x: expected Err "the URL names another host than the origin" but got Ok "http://evil.com/x/"`). |
-| A target, an origin host or a port that the URL parser itself refuses (a space, a bad escape, a backslash; the hosts `h:1` and `""`; the ports 70000 and -1) is `RequestRefused` with a text other than `hopUrl`'s three; the row does not tell the parser's refusal from any other `RequestRefused` text. `hopUrl`'s own port comparison has no row, since no input reaches it: removing it left the file green, and no control for it can be made. | `httpc/lib/origin_test.mdk`, "a target, an origin host or a port the URL parser refuses is refused by the parser" | none run |
+| A target, an origin host or a port that the URL parser itself refuses (a space, a bad escape, a backslash; the hosts `h:1` and `""`; the ports 70000 and -1) is `RequestRefused` with a text other than `hopUrl`'s three; the row does not tell the parser's refusal from any other `RequestRefused` text. `hopUrl`'s own port comparison has no row, since no input was found that reaches it: removing it left the file green, and no control for it was made. | `httpc/lib/origin_test.mdk`, "a target, an origin host or a port the URL parser refuses is refused by the parser" | none run |
 | The origin of an unpinned hop holds the destination's host and port. | `httpc/lib/origin_test.mdk`, "the origin of an unpinned hop holds the destination's host and port" | none run |
 | `defaultClient` holds the budgets and the ceiling its binding names, each setter changes its own value and no other, and setters compose in any order. | `httpc/lib/client_test.mdk`, "the default client connects within 10 seconds, waits 30 for silence and 120 in all", "each setter changes its own value and no other", "setters compose in any order" | none run |
 | The wire ceiling of a `Client` is clamped to the range from 0 to `maxWireBytes`. | `httpc/lib/client_test.mdk`, "the wire ceiling is clamped to zero and to the engine's ceiling" | The clamp removed (`ceilingLimit = n`); the test went red (`member 1 of 4`: the ceiling one past `maxWireBytes` came back unclamped). |
@@ -607,7 +619,7 @@ is a review item. A claim with no row below is not made.
 | A complete response is delivered at once: reading stops at the first complete response and does not wait for the peer's close. | `httpc/shell/exchange_test.mdk`, "a complete response is delivered without waiting for the peer's close" | After `Done`, the read loop made to read on until the close; the test went red (`expected Ok (200, Some "hi") but got Err "BudgetSpent SilenceBudget"`). |
 | A response with no length is read to the peer's close, a body cut short by the close is `ResponseMalformed`, and a peer that closes without a byte gives `NoResponse`. | `httpc/shell/exchange_test.mdk`, "a response with no length is read to the peer's close", "a body cut short by the peer's close is malformed", "a peer that closes without a byte gives no response" | none run |
 | A peer that reads the request and sends nothing spends the silence budget, after at least its length and no later than the slack past it. | `httpc/shell/exchange_test.mdk`, "a peer that reads the request and sends nothing spends the silence budget" | The classification inverted, so that the deadline was named where the silence bound set the wait; the test went red (`expected Err "BudgetSpent SilenceBudget" but got Err "BudgetSpent Deadline"`). |
-| The deadline caps each wait: a body that drips without end spends the deadline and not the silence budget, and so does a body that stops less than one silence budget before the deadline. | `httpc/shell/exchange_test.mdk`, "a body that drips without end spends the deadline, not the silence budget", "a body that stops less than one silence budget before the deadline spends the deadline" | The silence wait left uncapped, so that every read waited its whole silence budget and the deadline was checked between reads. The second test went red (`expected Err "BudgetSpent Deadline" but got Err "BudgetSpent SilenceBudget"`). The first stayed green over 20 runs, because a drip never lets a wait reach the deadline: it holds the deadline and not the cap. |
+| The deadline caps each wait: a body that drips without end spends the deadline and not the silence budget, and so does a body that stops less than one silence budget before the deadline. | `httpc/shell/exchange_test.mdk`, "a body that drips without end spends the deadline, not the silence budget", "a body that stops less than one silence budget before the deadline spends the deadline" | The silence wait left uncapped, so that every read waited its whole silence budget and the deadline was checked between reads. The second test went red (`expected Err "BudgetSpent Deadline" but got Err "BudgetSpent SilenceBudget"`). The first stayed green under that change, and a probe of 20 runs under it ended at 1003 to 1008 ms, inside its window, because a drip never lets a wait reach the deadline: it holds the deadline and not the cap. |
 | A dial to a listener whose accept queue is full spends the connect budget, and a dial to a closed port is `ConnectFailed` before any budget. | `httpc/shell/exchange_test.mdk`, "a dial to a listener whose accept queue is full spends the connect budget", "a dial to a closed port fails before any budget" | none run |
 | Bytes after a complete response are discarded, and the call is delivered. | `httpc/shell/exchange_test.mdk`, "bytes after a complete response are discarded" | Excess bytes turned into `ResponseMalformed`; the test went red (`expected Ok (200, Some "hi") but got Err "ResponseMalformed"`). |
 | A body past the wire ceiling fails the call as `CeilingExceeded WireCeiling`, and the peer's next write fails. | `httpc/shell/exchange_test.mdk`, "a body past the wire ceiling fails the call, and the peer's next write fails" | none run |
@@ -633,7 +645,7 @@ is a review item. A claim with no row below is not made.
 | `medaka manifest` of the pinned example's function is the checked-in `httpc/capabilities/pinned.toml`, and of the fetch example is `httpc/capabilities/fetch.toml`. | `httpc/test/refused_test.mdk`, "the pinned example's manifest is the checked-in one", "the fetch example's manifest is the checked-in one" | The pinned example's host changed from `example.com` to `example.org`; the first row went red (`line 3: expected "Net = \"example.com\"" but got "Net = \"example.org\""`). The fetch row: none run. Each row compares the rows an example declares in its signatures, so a change to a body that keeps its signatures is not seen: the arm `Ok u => getUrl defaultClient u` of `httpc/examples/fetch.mdk` replaced by `Ok u => Err (RequestRefused "off")` left both rows green. |
 | No module of `httpc/shell` imports a test kit or names a label other than `Clock` and `Net` in a binding's row; a `lib` module that imports a `shell` module, a `shell` module that imports a test kit or `url.testkit`, and a `shell` binding with a `<Stdout>` row are each exactly one finding, and a `shell` binding with `<Clock, Net "x">` and one with an open async row are none. | `httpc/test/boundary_test.mdk`, "real tree: every shell module is scanned and none imports a test kit or names a label beyond Clock and Net", "controls: the shell fence names an import of a shell module from lib, a test kit in shell and a label beyond Clock and Net, and lets Clock and Net through" | The shell row filter made to accept every label (`foreignLabel line = False`); the controls test went red (a shell binding with a `<Stdout>` row gave no finding where one was expected). The scan made to skip its first module (`traverse scanModule (drop 1 paths)`); the real-tree shell test went red (`member 1 of 4: expected 3 but got 2`, the 3 being the listing's count). |
 | A `<`, `>`, `,` or bar inside a quoted index, an escaped quote included, does not hide a label beyond `Clock` and `Net` from the shell fence: each of four such bindings with a `<Stdout>` row is exactly one finding. | `httpc/test/boundary_test.mdk`, "controls: a quoted index does not hide a label beyond Clock and Net from the shell fence" | The text of each string literal left in the line before the split (`(unquoted line)` made `line`); the member whose index holds a bar went red (`expected [...names a label other than Clock or Net in say ...] but got []`). The escape rule turned off (`q.inLiteral && c == '\\'` made `False`); the member whose index holds an escaped quote and a bar went red. |
-| A joined authority does not hide a label beyond `Clock` and `Net` from the shell fence: `medaka check` prints a join as `(h \| k)` in a qualifier, outside any row, and writes a row one atom per operand, so no bar of a join sits inside a row. The binding `say : (h : String) -> (k : String) -> String @(h \| k) -> <Net h, Net k, Stdout> Unit` is exactly one finding. A row written with a join inside it, `<Net ("a.com/*" \| "b.com/*"), Stdout>`, does not parse. | `httpc/test/boundary_test.mdk`, "controls: a joined authority does not hide a label beyond Clock and Net from the shell fence" | The row read to its first comma (`before ","` added ahead of the bar cut in `groupLabels`); the test went red (`expected [...names a label other than Clock or Net in say ...] but got []`), with the quoted-index test. A scan that cuts at a bar, as before, is not red here, because the printer writes no bar into a row: the row holds the form, so that a printer that wrote one would be noticed. |
+| A joined authority does not hide a label beyond `Clock` and `Net` from the shell fence: `medaka check` prints a join as `(h \| k)` in a qualifier, outside any row, and writes a row one atom per operand, so no bar of a join sits inside a row. The binding `say : (h : String) -> (k : String) -> String @(h \| k) -> <Net h, Net k, Stdout> Unit` is exactly one finding. A row written with a join inside it, `<Net ("a.com/*" \| "b.com/*"), Stdout>`, does not parse. | `httpc/test/boundary_test.mdk`, "controls: a binding with a joined authority in its qualifier is exactly one finding on the shell fence" | The row read to its first comma (`before ","` added ahead of the bar cut in `groupLabels`); the test went red (`expected [...names a label other than Clock or Net in say ...] but got []`), with the quoted-index test. A scan that cuts at a bar, as before, is not red here, because the printer writes no bar into a row: this row cannot tell a bar-cutting scan from the current one, and holds the form as printed today. |
 
 ## Known holes
 
@@ -699,22 +711,22 @@ limits", and the calls' limits, L5 to L12, under "Limits of the calls".
   delivered when pinned; unpinned it is followed without credentials", in its
   `https` row of `httpc/lib/redirect_test.mdk`.
 - **The memory a call holds is bounded, scales with the ceiling and is a
-  constant factor above it.** Peak resident size was measured by hand in review
-  on 2026-11-30 and is held by no committed test. The base is 3.3 to 3.4 MB for
+  constant factor above it.** Peak resident size was measured by hand on
+  2026-11-30 and is held by no committed test. The base is 3.3 to 3.4 MB for
   a `204`. At the default wire ceiling an endless body peaked at 20.3 MB,
   endless one-byte chunks at 29.9 MB, an endless head at 3.7 to 4.0 MB, an
   interim flood at 4.1 MB, and a delivered 5 MiB body at 45 MB (the probe also
   decodes and prints it). At a 1 MiB ceiling the endless body peaked at 7.7 MB
-  and the one-byte chunks at 13.8 MB. That is up to about four times the
-  ceiling for a refused response, and about ten times a small ceiling for
-  chunked framing.
-- **A one-byte chunk drip costs CPU for the whole deadline, and the deadline
-  still fires on time.** Observed by hand in review on 2026-11-30, held by no
-  committed test: a peer sending one-byte chunks, each in its own segment every
+  and the one-byte chunks at 13.8 MB. That is within the base plus about four
+  times the default ceiling for a refused response, and within the base plus
+  about ten times a small ceiling for chunked framing.
+- **A one-byte chunk drip costs CPU, and the deadline still fires on time.**
+  Observed by hand on 2026-11-30 at deadlines of 3 s and 6 s, not at the
+  default deadline, held by no committed test: a peer sending one-byte chunks, each in its own segment every
   0.1 to 0.5 ms, held the client at 3.4 CPU-seconds in 3 s of wall time and
   8.1 to 9.6 CPU-seconds in 6 s, more than one core, and the call ended at its
   deadline (3000 to 6005 ms).
-- **The chunk-count ceiling is held by no test.** Observed by hand in review on
+- **The chunk-count ceiling is held by no test.** Observed by hand on
   2026-11-30: 200 000 one-byte chunks gave `CeilingExceeded ParserCeiling`
   with the stdlib's "chunk count exceeds 65536 resource limit", where curl and
   Node deliver the response; an endless chunk stream ended as `WireCeiling`.
@@ -726,9 +738,14 @@ limits", and the calls' limits, L5 to L12, under "Limits of the calls".
   of L1 hold the engine's `NeedMore`, and the short-body row of
   `httpc/test/loopback_test.mdk` shows the silence budget cutting a response
   that stops, but no row joins the two.
-- **A timed row can fail on a slow box.** Each asserts that a call took at
+- **Three defensive checks are held by no test and may be unreachable.** The
+  serializer's refusal arm in `exchange` (the URL parser refuses every target
+  that was tried first), the port comparison in `hopUrl`, and the pinned
+  loop's re-check of each redirect (`decide`'s pinned arm already delivers).
+  Replacing each by a constant or a panic left every test green.
+- **A timed row can fail on a slow box.** Most assert that a call took at
   least its budget and at most `budgetSlack` more, with the times derived from
-  `testClient`. The descriptor rows read the process's descriptor table and
+  `testClient`; the rest assert an upper bound only. The descriptor rows read the process's descriptor table and
   are skipped, with the reason printed, where it cannot be listed.
 
 ## Status

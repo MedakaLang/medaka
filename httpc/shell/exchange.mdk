@@ -17,8 +17,8 @@
    timer uses (`async.deadlineAfter`, `async.expiredNow`), so a wait that
    gave up at its timer always reads as spent, with no margin.
 
-   Memory: the engine holds at most the client's wire ceiling, and one read
-   adds at most `readSize` bytes past it. -}
+   Memory: bounded by the client's wire ceiling, at a constant factor above it
+   (`httpc/README.md`, Known holes, has the measurements). -}
 
 import async.{Async, liftIO}
 import bytes as B
