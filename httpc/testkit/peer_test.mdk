@@ -6,11 +6,12 @@
 
    Runs natively: the interpreter binds no socket extern. -}
 
-import async.{Async, await, runAsync, sleep, spawnTask}
+import async.{Async, await, liftIO, runAsync, sleep, spawnTask}
 import bytes as B
 import bytes.{Bytes, concat, encodeUtf8}
 import http as H
 import lib.client.{silenceBudget}
+import net as N
 import net.{Connection, Listener}
 import net_async as A
 import list.{replicate, reverse}
@@ -74,7 +75,8 @@ dialed port use = defer
     Err e => deferPure (Err e)
     Ok conn => defer
       result <- use conn
-      _ <- A.close conn
+      liftIO (u =>
+        bestEffort "a test connection is gone with its process" (N.close conn))
       deferPure (Ok result)
 
 -- What `client` gave against a peer serving `scripts`, the requests each

@@ -125,7 +125,10 @@ serveOne lis script = defer
         t0
         (PeerState (newBuilder ()) [])
         script
-      _ <- A.close conn
+      liftIO (u =>
+        bestEffort
+          "a script's connection is gone with its process"
+          (N.close conn))
       deferPure (reverse seen)
 
 -- The acts in order, until one ends the script or the hold limit is spent.

@@ -30,6 +30,7 @@ import lib.origin.{Origin, originHost, originPort}
 import lib.request.{Destination, Request, encode}
 import lib.response.{Response}
 import math.{ceilInt}
+import net as N
 import net.{Connection}
 import net_async as A
 import time.{Duration, millis, monotonic, toMillis}
@@ -68,7 +69,10 @@ exchange client started origin dest req = match encode dest req
 closing : Connection h -> Async <Net h | e> a -> Async <Net h | e> a
 closing conn talk = defer
   result <- talk
-  _ <- A.close conn
+  liftIO (u =>
+    bestEffort
+      "the call's result is in hand, and a failed close leaves the caller nothing to undo"
+      (N.close conn))
   deferPure result
 
 -- The request written, then the response read.
