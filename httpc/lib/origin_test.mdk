@@ -1,6 +1,9 @@
 -- Tests for `lib/origin.mdk`: the URL a pinned call requests, built from an
--- origin and a target, and what it refuses. Every refusal is held by its
--- constructor, never its text.
+-- origin and a target, and what it refuses. A refusal is held by the check
+-- that fired: `hopUrl`'s own reason, which is the package's text, or the URL
+-- parser's refusal, whose text is `url`'s and is never compared. The port
+-- comparison has no row: once the host compares equal, the URL holds the
+-- port as `hopUrl` wrote it, so no origin reaches that check.
 
 import lib.origin.{
   http,
@@ -12,7 +15,7 @@ import lib.origin.{
 }
 import lib.request.{destination}
 import lib.error.{HttpError(..)}
-import test.{expectAll, expectEach, expectEqual}
+import test.{Expectation, expectAll, expectEach, expectEqual}
 import testkit.script.{errorName}
 import url.lib.url as U
 import url.lib.url.{Url, host, hostText, path, toString}
@@ -28,8 +31,42 @@ printed r = mapErr errorName (map toString r)
 hostOf : Url -> Option String
 hostOf u = map hostText (host u)
 
-refused : Result String String
-refused = Err "RequestRefused"
+-- The reasons `hopUrl` gives for its own checks.
+notOriginForm : String
+notOriginForm = "the target is not origin-form"
+
+carriesFragment : String
+carriesFragment = "the target carries a fragment"
+
+otherHost : String
+otherHost = "the URL names another host than the origin"
+
+-- The name a row gives a refusal of `url.parse`.
+byTheParser : String
+byTheParser = "refused by the URL parser"
+
+-- What a call to `hopUrl` gives: the URL as text, or the check that refused
+-- it, named by `hopUrl`'s reason or as the URL parser's.
+refusedBy : Result HttpError Url -> Result String String
+refusedBy (Ok u) = Ok (toString u)
+refusedBy (Err (RequestRefused why)) = Err (if elem why [
+  notOriginForm, carriesFragment, otherHost
+] then
+  why
+else
+  byTheParser)
+refusedBy (Err e) = Err (errorName e)
+
+-- One row per target of `hopUrl (http "h")`, each refused by `check`.
+targetsRefusedBy : String -> List String -> Expectation
+targetsRefusedBy check targets =
+  expectEach
+    (map
+      (target => (
+        target,
+        expectEqual (Err check) (refusedBy (hopUrl (http "h") target)),
+      ))
+      targets)
 
 test "a default-port origin gives a URL without a port" =
   expectEqual (Ok "http://h/") (printed (hopUrl (http "h") "/"))
@@ -57,27 +94,41 @@ test "a target that starts with two slashes is a path and does not move the host
       expectEqual "//x/" (path u),
     ]
 
-test "a target that is not an origin-form path, or that the URL parser refuses, is refused" =
-  expectEach
-    (map
-      (target =>
-        (target, expectEqual refused (printed (hopUrl (http "h") target))))
-      ["", "a", "http://h/", "/a#f", "/a b", "/a%zz", "/a\\b", "?x", ":80"])
+test "a target that does not start with a slash is refused as not origin-form" =
+  targetsRefusedBy notOriginForm ["", "a", "http://h/", "?x", ":80"]
 
-test "an origin host the URL parser reads as something else is refused" =
-  expectEach
-    (map
-      (name => (name, expectEqual refused (printed (hopUrl (http name) "/"))))
-      ["evil.com/x", "a@b", "h:1", "0:0::1", ""])
+test "a target with a fragment is refused for its fragment" =
+  targetsRefusedBy carriesFragment ["/a#f"]
 
-test "a port outside 0 to 65535 is refused" =
+test "an origin host the URL parser reads as another host is refused as another host" =
   expectEach
     (map
-      (port => (
-        intToString port,
-        expectEqual refused (printed (hopUrl (httpAt "h" port) "/")),
+      (name => (
+        name,
+        expectEqual (Err otherHost) (refusedBy (hopUrl (http name) "/")),
       ))
-      [70000, -1])
+      ["evil.com/x", "a@b", "0:0::1"])
+
+test "a target, an origin host or a port the URL parser refuses is refused by the parser" = expectAll
+  [
+    targetsRefusedBy byTheParser ["/a b", "/a%zz", "/a\\b"],
+    expectEach
+      (map
+        (name => (
+          name,
+          expectEqual (Err byTheParser) (refusedBy (hopUrl (http name) "/")),
+        ))
+        ["h:1", ""]),
+    expectEach
+      (map
+        (port => (
+          intToString port,
+          expectEqual
+            (Err byTheParser)
+            (refusedBy (hopUrl (httpAt "h" port) "/")),
+        ))
+        [70000, -1]),
+  ]
 
 test "the origin of an unpinned hop holds the destination's host and port" =
   let origin =
