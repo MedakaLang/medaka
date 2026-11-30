@@ -5,7 +5,9 @@
    corpus. -}
 
 import fs.{expectUnitCount, fixtureFiles, mkdirAll}
+import array as A
 import io.{getEnvOr, runVerb}
+import json.{Json(..), get, parse}
 import list.{
   chunks, dropWhile, group, head, lookup, reverse, somes, sort, splitAt,
   takeWhile
@@ -1189,3 +1191,139 @@ loweredField word = match stripPrefix "lowered=" word
 export
 isLedgerRow : String -> Bool
 isLedgerRow line = trim line /= "" && not (startsWith "#" (trim line))
+
+-- # Decoding a framed language-server stream
+
+headerBytes : Array Int
+headerBytes = stringToUtf8Bytes "Content-Length: "
+
+separatorBytes : Array Int
+separatorBytes = stringToUtf8Bytes "\r\n\r\n"
+
+{- | The JSON objects of a framed JSON-RPC response stream, or an `Err`
+   naming the byte offset where the framing stopped making sense.
+
+   Strict by construction: each frame's declared count is consumed exactly,
+   and the bytes that follow must begin the next header or end the stream.
+   A declared count that does not match the body therefore fails here rather
+   than being re-synchronized. -}
+export
+decodeFrames : String -> Result String (List Json)
+decodeFrames out = framesFrom (stringToUtf8Bytes out) 0 []
+
+framesFrom : Array Int -> Int -> List Json -> Result String (List Json)
+framesFrom bs i acc
+  | i >= arrayLength bs = Ok (reverse acc)
+  | not (matchesAt bs i headerBytes) =
+    Err
+      "byte \{intToString i}: expected a Content-Length header, found \{debug (peek bs i)}"
+  | otherwise = match digitsAt bs (i + arrayLength headerBytes)
+    None => Err "byte \{intToString i}: Content-Length carries no digits"
+    Some (declared, afterDigits) =>
+      if not (matchesAt bs afterDigits separatorBytes) then
+        Err
+          "byte \{intToString afterDigits}: Content-Length is not followed by a blank line"
+      else
+        bodyFrom bs declared (afterDigits + arrayLength separatorBytes) acc
+
+bodyFrom : Array Int -> Int -> Int -> List Json -> Result String (List Json)
+bodyFrom bs declared start acc =
+  let stop = start + declared
+  if stop > arrayLength bs then
+    Err
+      "byte \{intToString start}: the frame declares \{intToString declared} bytes but only \{intToString (arrayLength bs - start)} remain"
+  else match parse (stringFromUtf8Bytes (A.sliceClamped start stop bs))
+    Err e =>
+      Err
+        "byte \{intToString start}: the \{intToString declared} bytes the frame declares are not one JSON value: \{e}"
+    Ok j => framesFrom bs stop (j :: acc)
+
+-- | The byte at `i`, or `-1` past either end, so a scan never has to bound
+-- itself twice.
+byteAt : Array Int -> Int -> Int
+byteAt bs i = match A.get i bs
+  Some b => b
+  None => -1
+
+matchesAt : Array Int -> Int -> Array Int -> Bool
+matchesAt bs i pat = matchesFrom bs i pat 0
+
+matchesFrom : Array Int -> Int -> Array Int -> Int -> Bool
+matchesFrom bs i pat j
+  | j >= arrayLength pat = True
+  | byteAt bs (i + j) /= byteAt pat j = False
+  | otherwise = matchesFrom bs i pat (j + 1)
+
+-- | The decimal run at `i` and the index just past it, or `None` when `i`
+-- is not a digit.
+digitsAt : Array Int -> Int -> Option (Int, Int)
+digitsAt bs i =
+  if isDigitByte (byteAt bs i) then Some (digitsFrom bs i 0) else None
+
+digitsFrom : Array Int -> Int -> Int -> (Int, Int)
+digitsFrom bs i acc =
+  let b = byteAt bs i
+  if isDigitByte b then
+    digitsFrom bs (i + 1) (acc * 10 + (b - 48))
+  else
+    (acc, i)
+
+isDigitByte : Int -> Bool
+isDigitByte b = b >= 48 && b <= 57
+
+-- | A short excerpt for a framing failure's message.
+peek : Array Int -> Int -> String
+peek bs i = stringFromUtf8Bytes (A.sliceClamped i (i + 48) bs)
+
+-- # Reading a response apart
+
+-- | The value at a path of object keys, or `None` at the first key that is
+-- absent or whose parent is not an object.
+export
+dig : List String -> Json -> Option Json
+dig [] j = Some j
+dig (k :: rest) j = match get k j
+  None => None
+  Some v => dig rest v
+
+-- | The response object carrying `id`, or `None` when the server never
+-- answered that request.
+export
+replyTo : Int -> List Json -> Option Json
+replyTo idn objs = match filter (o => get "id" o == Some (JInt idn)) objs
+  o :: _ => Some o
+  [] => None
+
+{- | The `result` of the reply to `id`.
+
+   `Some JNull` (the server answered `null`) and `None` (the server did not
+   answer at all) are different outcomes, and `textDocument/hover` off an
+   identifier is specified to produce the first. -}
+export
+resultTo : Int -> List Json -> Option Json
+resultTo idn objs = match replyTo idn objs
+  None => None
+  Some o => get "result" o
+
+export
+publishes : List Json -> List Json
+publishes objs =
+  filter
+    (o => get "method" o == Some (JString "textDocument/publishDiagnostics"))
+    objs
+
+-- | The elements of a JSON array, or `[]` for anything else.
+export
+elems : Option Json -> List Json
+elems (Some (JArray a)) = toList a
+elems _ = []
+
+export
+diagsOf : Json -> List Json
+diagsOf pub = elems (dig ["params", "diagnostics"] pub)
+
+export
+uriOf : Json -> String
+uriOf pub = match dig ["params", "uri"] pub
+  Some (JString u) => u
+  _ => ""

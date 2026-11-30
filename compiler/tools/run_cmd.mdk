@@ -21,7 +21,7 @@ import support.timer.{
   emitAbortTotal, perfSinkOn
 }
 import list.{last}
-import driver.profile_select.{carryProjectProfile}
+import driver.profile_select.{carryVerbProfile}
 import types.target_profile.{runProfile, selectedProfile}
 import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
@@ -230,9 +230,7 @@ runRunCmd sourcesMatch argv =
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      let _ = match carryProjectProfile (runTargetFlag argv) stdlibDir target
-        Ok _ => ()
-        Err msg => dieMsg ("error: " ++ msg)
+      carryVerbProfile dieMsg False (runTargetFlag argv) stdlibDir target
       let roots = targetSearchRoots stdlibDir target
       let allowInternal = runFlagGiven "--allow-internal" argv
       progArgsRef := progArgs

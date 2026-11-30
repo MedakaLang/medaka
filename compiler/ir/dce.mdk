@@ -32,7 +32,6 @@ import frontend.ast.{
   Expr(..),
   ExternDecl(..),
   FieldAssign(..),
-  LetBind,
   UsePath(..),
   ifaceMethodName,
   implMethodName,
@@ -208,9 +207,9 @@ definedFnNamesInto (_ :: rest) s = definedFnNamesInto rest s
 reachableNames : List Decl -> HashMap String String
 reachableNames decls =
   let defined = definedFnNames decls
-  let graph = funGraph defined decls
+  let bodies = functionBodies decls
   let seen = new ()
-  closure graph seen [
+  closure defined bodies seen [
     (
       "",
       map (canonRef defined) ("main" :: valueRoots decls ++ emittingRoots decls),
@@ -301,35 +300,23 @@ appSpine (EApp f a) args = appSpine f (a :: args)
 appSpine (ELoc _ f) args = appSpine f args
 appSpine f args = (f, args)
 
--- name -> refs(body) as a HashMap (multi-clause defs merged). O(1)
--- setInPlace/get, where an assoc list would be O(N²). Ref-list order
--- decides only which first reach a name records, never whether it is reached.
--- Each ref is canonicalized against the defined set so a post-mangle bare
--- prelude reference resolves to `core__<name>`.
-funGraph : HashMap String Unit -> List Decl -> HashMap String (List String)
-funGraph defined decls =
-  let g = new ()
-  funGraphInto defined decls g
-  g
+-- Clauses are indexed newest first, the order in which their references
+-- compete to supply the first route to a name. Only reached bodies are read.
+type BodyIndex = HashMap String (List Decl)
 
-funGraphInto : HashMap String Unit ->
-  List Decl ->
-  HashMap String (List String) ->
-  Unit
-funGraphInto defined xs0 g = go xs0
-  where
-    go [] = ()
-    -- #1037: see definedFnNamesInto — an attributed definition must still contribute
-    -- its call-graph edges.
-    go ((DAttrib _ d) :: rest) = go (d :: rest)
-    go ((DFunDef _ n ps body site bid) :: rest) =
-      setInPlace
-        n
-        (map (canonRef defined) (declRefs (DFunDef False n ps body site bid))
-          ++ getOr [] n g)
-        g
-      go rest
-    go (_ :: rest) = go rest
+functionBodies : List Decl -> BodyIndex
+functionBodies decls =
+  let bodies = new ()
+  addFunctions decls bodies
+  bodies
+
+addFunctions : List Decl -> BodyIndex -> Unit
+addFunctions [] _ = ()
+addFunctions ((DAttrib _ d) :: rest) bodies = addFunctions (d :: rest) bodies
+addFunctions ((d@(DFunDef _ n _ _ _ _)) :: rest) bodies =
+  setInPlace n (d :: getOr [] n bodies) bodies
+  addFunctions rest bodies
+addFunctions (_ :: rest) bodies = addFunctions rest bodies
 
 -- roots from emitting non-DFunDef decls: impl-method + interface-default bodies.
 -- (declRefs walks an impl's method bodies / an interface's default bodies; it is
@@ -378,8 +365,8 @@ dispatchedNames : List Decl -> List Decl -> HashMap String String
 dispatchedNames core modules =
   let decls = core ++ modules
   let defined = definedFnNames decls
-  let graph = funGraph defined decls
-  letGroupGraphInto defined decls graph
+  let bodies = functionBodies decls
+  indexLetGroups decls bodies
   let classify =
     dispatchOf
       (ifaceMethodTable core)
@@ -389,7 +376,7 @@ dispatchedNames core modules =
   let moduleEntries = filterMap classify modules
   let moduleRoots = flatMap rootRefs moduleEntries
   let seen = new ()
-  closure graph seen [
+  closure defined bodies seen [
     (
       "",
       map
@@ -399,7 +386,7 @@ dispatchedNames core modules =
   ]
   dispatchUntilStable
     defined
-    graph
+    bodies
     seen
     modules
     moduleRoots
@@ -479,13 +466,13 @@ bareIfaceName iface = match stringLastIndexOf "." iface
 -- fired or root impl of a module, names, from that spelling, until a round
 -- fires none.  `named` holds the references of the impls fired so far.
 dispatchUntilStable : HashMap String Unit ->
-  HashMap String (List String) ->
+  BodyIndex ->
   HashMap String String ->
   List Decl ->
   List String ->
   List (List String, List String) ->
   Unit
-dispatchUntilStable defined graph seen modules named0 queue0 = go named0 queue0
+dispatchUntilStable defined bodies seen modules named0 queue0 = go named0 queue0
   where
     go named pending =
       let names = nameSet (flatMap (reachedRefs seen) modules ++ named)
@@ -493,7 +480,8 @@ dispatchUntilStable defined graph seen modules named0 queue0 = go named0 queue0
         [] => ()
         fired =>
           closure
-            graph
+            defined
+            bodies
             seen
             (map ((n, refs) => (n, map (canonRef defined) refs)) fired)
           go
@@ -573,46 +561,31 @@ memberAliasesOf (DUse _ (UseGroup _ members) _) =
     members
 memberAliasesOf _ = []
 
--- Each binder of a top-level let group as a node of `funGraph`'s graph.
-letGroupGraphInto : HashMap String Unit ->
-  List Decl ->
-  HashMap String (List String) ->
-  Unit
-letGroupGraphInto defined xs0 g = go xs0
-  where
-    go [] = ()
-    go ((DAttrib _ d) :: rest) = go (d :: rest)
-    go ((DLetGroup pub binds) :: rest) =
-      letBindsInto defined pub binds g
-      go rest
-    go (_ :: rest) = go rest
-
-letBindsInto : HashMap String Unit ->
-  Bool ->
-  List LetBind ->
-  HashMap String (List String) ->
-  Unit
-letBindsInto defined pub xs0 g = go xs0
-  where
-    go [] = ()
-    go (b :: rest) =
+-- In the interpreter each binder in a top-level let group has its own reach.
+indexLetGroups : List Decl -> BodyIndex -> Unit
+indexLetGroups [] _ = ()
+indexLetGroups ((DAttrib _ d) :: rest) bodies =
+  indexLetGroups (d :: rest) bodies
+indexLetGroups ((DLetGroup pub binds) :: rest) bodies =
+  each
+    (b =>
       let n = letBindName b
-      setInPlace
-        n
-        (map (canonRef defined) (declRefs (DLetGroup pub [b])) ++ getOr [] n g)
-        g
-      go rest
+      setInPlace n (DLetGroup pub [b] :: getOr [] n bodies) bodies)
+    binds
+  indexLetGroups rest bodies
+indexLetGroups (_ :: rest) bodies = indexLetGroups rest bodies
 
 -- ── worklist closure ───────────────────────────────────────────────────────
 -- Depth-first over the call graph.  The stack holds, per name being expanded,
 -- that name and its refs still to visit.  Each unseen name is inserted into
 -- `seen` with the name that reached it, so every name is inserted once →
 -- O(reachable + edges) with O(1)-average membership and O(1) graph lookup.
-closure : HashMap String (List String) ->
+closure : HashMap String Unit ->
+  BodyIndex ->
   HashMap String String ->
   List (String, List String) ->
   Unit
-closure graph seen xs0 = go xs0
+closure defined bodies seen xs0 = go xs0
   where
     go [] = ()
     go ((_, []) :: stack) = go stack
@@ -620,7 +593,5 @@ closure graph seen xs0 = go xs0
       | has w seen = go ((from, ws) :: stack)
       | otherwise =
         setInPlace w from seen
-        go ((w, refsOf graph w) :: (from, ws) :: stack)
-
-refsOf : HashMap String (List String) -> String -> List String
-refsOf graph n = getOr [] n graph
+        let refs = map (canonRef defined) (flatMap declRefs (getOr [] w bodies))
+        go ((w, refs) :: (from, ws) :: stack)

@@ -116,23 +116,23 @@ running doctests in stdlib/string.mdk
   ok   stdlib/string.mdk:968: splitAt 2 "hello"
   ok   stdlib/string.mdk:979: split "," "a,b,c"
   ok   stdlib/string.mdk:981: split "," "abc"
-  ok   stdlib/string.mdk:1032: lines "a\nb\nc"
-  ok   stdlib/string.mdk:1034: lines "a\n"
-  ok   stdlib/string.mdk:1036: lines ""
-  ok   stdlib/string.mdk:1074: stripCR "ab\r"
-  ok   stdlib/string.mdk:1076: stripCR "ab"
-  ok   stdlib/string.mdk:1090: words "  hello   world "
-  ok   stdlib/string.mdk:1093: words "a\u{00A0}b c"
-  ok   stdlib/string.mdk:1112: unlines ["a", "b"]
-  ok   stdlib/string.mdk:1129: unwords ["a", "b", "c"]
-  ok   stdlib/string.mdk:1152: dedent "\n    foo = 1\n    bar = 2\n"
-  ok   stdlib/string.mdk:1171: indent "> " "a\n\n  \nb"
-  ok   stdlib/string.mdk:1173: indent "> " "a\r\n\r\nb\r\n"
-  ok   stdlib/string.mdk:1175: indent "> " "a\rb"
-  ok   stdlib/string.mdk:1291: padLeft 5 '.' "ab"
-  ok   stdlib/string.mdk:1305: padRight 5 '.' "ab"
-  ok   stdlib/string.mdk:1320: center 5 '.' "ab"
-  ok   stdlib/string.mdk:1349: isNone (nextChar (startCursor ""))
-  ok   stdlib/string.mdk:1376: sliceBetween (startCursor "héllo") (startCursor "héllo")
+  ok   stdlib/string.mdk:1036: lines "a\nb\nc"
+  ok   stdlib/string.mdk:1038: lines "a\n"
+  ok   stdlib/string.mdk:1040: lines ""
+  ok   stdlib/string.mdk:1078: stripCR "ab\r"
+  ok   stdlib/string.mdk:1080: stripCR "ab"
+  ok   stdlib/string.mdk:1094: words "  hello   world "
+  ok   stdlib/string.mdk:1097: words "a\u{00A0}b c"
+  ok   stdlib/string.mdk:1116: unlines ["a", "b"]
+  ok   stdlib/string.mdk:1133: unwords ["a", "b", "c"]
+  ok   stdlib/string.mdk:1156: dedent "\n    foo = 1\n    bar = 2\n"
+  ok   stdlib/string.mdk:1175: indent "> " "a\n\n  \nb"
+  ok   stdlib/string.mdk:1177: indent "> " "a\r\n\r\nb\r\n"
+  ok   stdlib/string.mdk:1179: indent "> " "a\rb"
+  ok   stdlib/string.mdk:1295: padLeft 5 '.' "ab"
+  ok   stdlib/string.mdk:1309: padRight 5 '.' "ab"
+  ok   stdlib/string.mdk:1324: center 5 '.' "ab"
+  ok   stdlib/string.mdk:1353: isNone (nextChar (startCursor ""))
+  ok   stdlib/string.mdk:1380: sliceBetween (startCursor "héllo") (startCursor "héllo")
 
 stdlib/string.mdk: 135/135 passed

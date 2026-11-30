@@ -2,6 +2,7 @@
 #define MEDAKA_VM_STACK_H
 
 #include <stddef.h>
+#include <string.h>
 #include <stdint.h>
 
 #define MDK_VM_APPLY_FRAME UINT32_MAX
@@ -35,9 +36,22 @@ int mdk_vm_stack_init(mdk_vm_stack *, size_t word_limit, size_t frame_limit);
 void mdk_vm_stack_destroy(mdk_vm_stack *);
 int mdk_vm_stack_resize(mdk_vm_stack *, size_t words);
 int mdk_vm_stack_reserve(mdk_vm_stack *, size_t words);
+/* A frame leaving the stack releases the scanned roots in its vacated words. */
+static inline void mdk_vm_stack_shrink(mdk_vm_stack *stack, size_t words) {
+  memset(stack->words + words, 0, (stack->word_count - words) * sizeof(*stack->words));
+  stack->word_count = words;
+}
+
+/* Growth exposes already-cleared slots, including those in a new GC block. */
+static inline int mdk_vm_stack_grow(mdk_vm_stack *stack, size_t words) {
+  if (words > stack->word_capacity && !mdk_vm_stack_reserve(stack, words)) return 0;
+  stack->word_count = words;
+  if (words > stack->peak_words) stack->peak_words = words;
+  return 1;
+}
+
 static inline int mdk_vm_stack_push(mdk_vm_stack *stack, mdk_vm_word word) {
   size_t at = stack->word_count;
-  if (at == stack->word_limit) return 0;
   if (at == stack->word_capacity && !mdk_vm_stack_reserve(stack, at + 1)) return 0;
   stack->words[at] = word;
   stack->word_count = at + 1;

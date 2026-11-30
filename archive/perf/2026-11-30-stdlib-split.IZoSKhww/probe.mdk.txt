@@ -1,0 +1,26 @@
+import string as S
+
+inputs shape = match shape
+  "unqualified" => (".", ["fold", "map", "longIdentifier", "αβδ", "変数", ""])
+  "qualified" => (".", ["M.fold", "Map.size", "S.前", "🐟.名", ".x", "a."])
+  "dense" => (",", [S.repeat 60 "a,", S.repeat 65 "名,", S.repeat 130 ","])
+  "absent-long" => ("xxxy", [S.repeat 120 "x", S.repeat 100 "🐟", S.repeat 110 "名a"])
+  _ => ("🐟β", ["a🐟βb🐟βc", "🐟β🐟β", "β🐟β", "a🐟xβ"])
+
+score sep text =
+  let xs = S.split sep text
+  fold (acc x => acc + S.byteLength x + 1) 0 xs
+
+walk : Int -> String -> List String -> Int -> Int
+walk 0 _ _ total = total
+walk n sep rows total =
+  walk (n - 1) sep rows (fold (acc row => acc + score sep row) total rows)
+
+main = match args ()
+  [shape] =>
+    let (sep, rows) = inputs shape
+    let before = allocBytes ()
+    let total = walk 1200 sep rows 0
+    let after = allocBytes ()
+    println (intToString total ++ " " ++ floatToString (after - before))
+  _ => panic "expected a workload name"

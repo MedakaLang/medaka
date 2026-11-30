@@ -1771,6 +1771,7 @@ overrideDiag n =
 
 -- [buckets] with the notes of the replaced requirements added, each to the
 -- bucket of its manifest.
+export
 withOverrideNotes : List OverrideNote ->
   List (String, List Diag) ->
   List (String, List Diag)
@@ -3670,6 +3671,7 @@ lastDecls (_ :: rest) = lastDecls rest
 -- module serializes exactly like one in the entry — same `P-*`/`L-*` code, same
 -- real range — only attributed to the MODULE's file and rendered against the
 -- module's OWN source.
+export
 checkJsonLoadErr : String ->
   String ->
   String ->

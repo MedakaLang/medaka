@@ -1,5 +1,5 @@
 # META
-source_lines=320
+source_lines=311
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-dead-code: a private top-level binding that nothing reachable from the file's exports, `main` or doctests uses.
@@ -141,16 +141,7 @@ isOrdinaryIdent s
   | stringLength s == 0 = False
   | otherwise = isIdentStart (arrayGetUnsafe 0 (stringToChars s))
 
--- the set of names reachable from the file's roots (fixpoint closure).
---
--- HashMap-backed, mirroring ir/dce.mdk's `reachableNames`/`funGraph`/`closure`
--- (the SAME algorithm, whose assoc-list version was retired there for being
--- O(N^2)).  This copy kept the list version and so kept the quadratics: the ref
--- map was an assoc list rebuilt per clause (`acc ++ [(n, rs)]` copies a GROWING
--- list every element) with an O(names) assoc lookup/replace on each, and
--- the BFS tested membership with `contains` over a `visited` LIST.  Now: O(1)-
--- average membership + O(1) graph lookup -> ~O(names + edges).  Consumed only by
--- `deadPair`'s membership test, so order and duplicates are irrelevant.
+-- Only membership matters to the dead-binding check; roots and edges may repeat.
 reachableNames : FileFacts -> List Decl -> HashMap String Unit
 reachableNames facts prog =
   let refMap = mergeRefs (flatMap defRefPair prog)
