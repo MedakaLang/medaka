@@ -548,7 +548,9 @@ lowers user modules, and links the resulting object against the native package. 
 missing or stale interface makes the affected module and its dependents typecheck
 from source. The closed path and `--json` use the full drive. With the served drive,
 the `startup4` probe typechecks one module, compared with thirteen when interfaces are
-disabled. The loader still reads and parses stdlib sources. When an interface
+disabled. Plain runs read the stdlib source bytes to check their identities and load
+verified located declarations from the module’s `.mdkd` before import resolution. On
+`startup4` both engines parse one module with those files present and twelve without them. When an interface
 supplies the types for a module, the linker uses the declarations stamped by the
 same typecheck drive so that qualified constructors keep their resolved identities.
 

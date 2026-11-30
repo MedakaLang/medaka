@@ -67,3 +67,4 @@ __pycache__/
 /stdlib/**/*.mdke
 # And the desugared declarations those trees were elaborated from.
 /stdlib/*.mdkd
+/stdlib/**/*.mdkd
