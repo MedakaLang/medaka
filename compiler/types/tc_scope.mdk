@@ -172,7 +172,7 @@ ownMethodIdent ((DInterface { methods, ifaceOrigin, ... }) :: rest) n =
     ownMethodIdent rest n
 ownMethodIdent (_ :: rest) n = ownMethodIdent rest n
 
--- The MEMBER filter combined with the `depRowCarriesMethodIdent` identity conjunct
+-- The MEMBER filter combined with the `depExportsMethodIdent` identity conjunct
 -- prevents #1275 bystander cases: a same-named interface in another module is refused
 -- because its spelling passes the member filter but its `Ident` does not appear in
 -- `dep`'s export row. [reach] is `MethodNameOnly` at `methodScopeAt`'s rung 1
@@ -312,7 +312,7 @@ methodCandsAt n cur env =
 -- which L2 and L3 leave to the ladder's rungs.
 --
 -- [me] is the reading module's id: a rung's witness reads each dependency's row as
--- [me] sees it (`depRowCarriesMethodIdent`), so a test sibling's import of its subject
+-- [me] sees it (`depExportsMethodIdent`), so a test sibling's import of its subject
 -- witnesses what the subject's plain imports carry.
 methodScopeAt : GraphCtx ->
   String ->
@@ -626,7 +626,7 @@ aliasWitnessesMethod gctx me sites n ident =
   anyList
     (s =>
       let dep = joinDot s.asQuals
-      dep /= "core" && depRowCarriesMethodIdent gctx me dep n ident)
+      dep /= "core" && depExportsMethodIdent gctx me dep n ident)
     sites
 
 -- THIS module's answer for [n]: the reading module's declarations and ordinal are
@@ -1231,7 +1231,7 @@ anyUsePathBinds gctx me xs0 reach n c = go xs0
 --
 -- CONVERGENCE UNDER #1280 (identity SUPPLY), stated because the direction is not
 -- obvious: a declaration with no module id mints no `Ident` and so contributes NO row
--- (`ifaceMethodIdentPair`).  Every such gap today makes `depRowCarriesMethodIdent` answer
+-- (`ifaceMethodIdentPair`).  Every such gap today makes `depExportsMethodIdent` answer
 -- False, i.e. the index is an UNDER-approximation and the overlay declines more often
 -- than it should.  When #1280 makes supply total, rows appear that are missing now, so
 -- the overlay STRENGTHENS — strictly more candidates witnessed, never fewer.  A shape
@@ -1249,7 +1249,7 @@ usePathWitnesses gctx me path reach n (ident, (iface, _, _, _)) =
   let dep = useModId path
   dep /= "core"
     && usePathAdmitsDecl path reach n iface
-    && depRowCarriesMethodIdent gctx me dep n ident
+    && depExportsMethodIdent gctx me dep n ident
 
 -- Does [dep]'s row, as module [me] reads it (`importerMethodRows`), carry a method
 -- spelled [n] whose DECLARATION is [ident]?
@@ -1263,13 +1263,9 @@ usePathWitnesses gctx me path reach n (ident, (iface, _, _, _)) =
 -- "1 → that one".  A wholesale miss — the index absent — is a programming error;
 -- `meExports` lives on `DeclEnvs`, which the one Module-mode driver entry
 -- (`graphPreamble`) overwrites whole and nothing resets in between.
-depRowCarriesMethodIdent : GraphCtx ->
-  String ->
-  String ->
-  String ->
-  Ident ->
-  Bool
-depRowCarriesMethodIdent gctx me dep n ident =
+-- Reads [dep]'s method row as [me] sees it: private methods included, despite the name.
+depExportsMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
+depExportsMethodIdent gctx me dep n ident =
   exportsIdentFor n ident (importerMethodRows gctx me dep)
 
 -- Grow the constructor population by THIS module's PUBLIC data decls.

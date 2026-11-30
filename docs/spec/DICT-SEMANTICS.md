@@ -2917,7 +2917,7 @@ module-qualified identity.
   which fell through to a bare-name last-write-wins floor decided by module-processing
   order. Widening the FIRST conjunct (the member filter, inherently a spelling
   question — an import member list is a list of spellings) is safe only because the
-  SECOND, identity, conjunct (`depRowCarriesMethodIdent`) is unchanged and still pins
+  SECOND, identity, conjunct (`depExportsMethodIdent`) is unchanged and still pins
   which declaration is witnessed: a same-named interface in another module still fails
   it, because its `Ident` does not appear in the importing module's export row.
   Deciding a declaration by a bare interface-name compare IN the identity conjunct
