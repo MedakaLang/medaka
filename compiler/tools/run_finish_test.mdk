@@ -1,0 +1,148 @@
+import test.{expectEqual, expectEach}
+import driver.diagnostics.{fileFront}
+import frontend.parser.{parse}
+import types.capability_manifest.{EntryKey(..)}
+import tools.run_args.{RunEngine(..)}
+import tools.vm_run.{LinkVerdict(..), VmLinkPolicy(..), ServedStdlib(..)}
+import tools.run_finish.{
+  RunDrive(..), DriveFacts(..), runDriveFor, runLinkVerdict, checkedRunProgram,
+  servedFor
+}
+
+-- A link verdict under [policy] whose package applies when [applies] says so.
+verdictOf : VmLinkPolicy -> Bool -> LinkVerdict
+verdictOf policy applies = LinkVerdict {
+  linkPolicy = policy,
+  linkPackage = None,
+  linkApplicable = if applies then Ok () else Err "other sources",
+}
+
+-- The drive chosen for one combination of the inputs.
+driveOf : RunEngine -> VmLinkPolicy -> Bool -> Bool -> Bool -> Bool -> RunDrive
+driveOf engine policy json applies interfaces stdlibImport = runDriveFor
+  DriveFacts {
+    dfEngine = engine,
+    dfLink = Ok (verdictOf policy applies),
+    dfJson = json,
+    dfInterfaces = interfaces,
+    dfStdlibImport = stdlibImport,
+  }
+
+-- Every combination of the inputs, each with a label naming it.
+combinations : List (String, RunDrive)
+combinations =
+  let bools = [False, True]
+  flatMap
+    (e =>
+      flatMap
+        (p =>
+          flatMap
+            (j =>
+              flatMap
+                (a =>
+                  flatMap
+                    (i =>
+                      map
+                        (s => (
+                          "\{engineName e} \{policyName p} json=\{j} applies=\{a} interfaces=\{i} stdlib=\{s}",
+                          driveOf e p j a i s,
+                        ))
+                        bools)
+                    bools)
+                bools)
+            bools)
+        [LinkAuto, LinkRequire, LinkClosed])
+    [EvalEngine, VmEngine]
+
+engineName : RunEngine -> String
+engineName EvalEngine = "eval"
+engineName VmEngine = "vm"
+
+policyName : VmLinkPolicy -> String
+policyName LinkAuto = "auto"
+policyName LinkRequire = "require"
+policyName LinkClosed = "closed"
+
+test "the drive serves the stdlib for a linked VM run and for no other combination" =
+  expectEqual
+    [
+      "vm auto json=False applies=True interfaces=True stdlib=True",
+      "vm require json=False applies=True interfaces=True stdlib=True",
+    ]
+    (map fst (filter ((_, drive) => drive == ServeStdlib) combinations))
+
+test "each input alone sends the drive back to checking every module" = expectEach
+  [
+    (
+      "linked VM run",
+      expectEqual ServeStdlib (driveOf VmEngine LinkAuto False True True True),
+    ),
+    (
+      "eval engine",
+      expectEqual CheckAll (driveOf EvalEngine LinkAuto False True True True),
+    ),
+    (
+      "MEDAKA_VM_LINK=closed",
+      expectEqual CheckAll (driveOf VmEngine LinkClosed False True True True),
+    ),
+    (
+      "--json",
+      expectEqual CheckAll (driveOf VmEngine LinkAuto True True True True),
+    ),
+    (
+      "package does not apply",
+      expectEqual CheckAll (driveOf VmEngine LinkAuto False False True True),
+    ),
+    (
+      "MEDAKA_NO_INTERFACE",
+      expectEqual CheckAll (driveOf VmEngine LinkAuto False True False True),
+    ),
+    (
+      "no stdlib import",
+      expectEqual CheckAll (driveOf VmEngine LinkAuto False True True False),
+    ),
+    (
+      "link verdict refused",
+      expectEqual
+        CheckAll
+        (runDriveFor DriveFacts {
+          dfEngine = VmEngine,
+          dfLink =
+            Err "MEDAKA_VM_LINK=sometimes: expected auto, require or closed",
+          dfJson = False,
+          dfInterfaces = True,
+          dfStdlibImport = True,
+        }),
+    ),
+  ]
+
+test "the eval engine reads no link verdict" =
+  expectEqual
+    (Err "the eval engine links no package")
+    (map
+      (_ => ())
+      (runLinkVerdict EvalEngine "/nonexistent" (_ =>
+        panic "eval read package sources")))
+
+test "a rejected entry cannot become an executable run program" =
+  let decls = parse "main = missingBinding\n"
+  let front = fileFront (_ => []) "app" False "" "" decls
+  let program =
+    checkedRunProgram
+      [("app", "app.mdk")]
+      []
+      []
+      (EntryKey "async" "runAsyncMain")
+      ([], [("app", decls)])
+      front
+  expectEqual
+    (Err "internal error: the typecheck published no checked program to run")
+    (map (_ => ()) program)
+
+test "only the served drive supplies stamped modules to the linker" =
+  let modules = [("library", parse "data Box = Box Int\n")]
+  let names drive =
+    map
+      (served => map fst served.stampedModules)
+      (servedFor drive modules (_ => panic "unexpected full drive"))
+  expectEqual (None, Some ["library"]) (names CheckAll, names ServeStdlib)

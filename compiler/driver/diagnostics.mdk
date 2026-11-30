@@ -2086,6 +2086,18 @@ stepKeysFor NoSteps owned mods =
       (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
       mods)
 
+-- The keys of a drive of [d]'s graph that serves the stdlib modules a seed read
+-- (`interface_files.seedStdlibFiles`) and records nothing, as `check`'s does; None
+-- for a single file, which loads no stdlib module.
+export
+servingKeys : FrontDriveIn -> Option StepKeys
+servingKeys d = match d.fdMods
+  [] => None
+  mods =>
+    map
+      (_ => stepKeysFor NoSteps d.fdInputs.diStdlibOwned mods)
+      (resolvedPreludeKey d.fdResolved)
+
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a
 -- driver already produced: fold in each module's guard-exhaustiveness, `deriving`
 -- and prelude-standalone-shadow diagnostics and bucket the lot by file path.

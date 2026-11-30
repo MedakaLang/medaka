@@ -1,8 +1,10 @@
 import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
 }
-import tools.run_finish.{finishRun, RunOptions(..)}
-import tools.vm_run.{RunProgram(..)}
+import tools.run_finish.{
+  finishRun, RunOptions(..), RunDrive(..), DriveFacts(..), runDriveFor,
+  runLinkVerdict, servedFor, checkedRunProgram
+}
 import support.diag_codes.{DiagCode(..), codeText}
 import driver.main_autoprint.{executedMainInputs}
 import fs.{errCode, isDir}
@@ -65,7 +67,10 @@ import driver.interface_files.{
   loadPreludeElab,
   preludeDeclsVerdict,
   reportStaleLine,
-  seedCheckFiles,
+  seedStdlibFiles,
+  interfacesDisabled,
+  loadsStdlibModule,
+  packageSourceDigests,
 }
 import support.util.{
   envOr,
@@ -141,7 +146,7 @@ import frontend.parser.{
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
-import frontend.resolve.{ResolvedProgram, resolvedCore, resolvedModules}
+import frontend.resolve.{resolvedCore, resolvedModules}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
@@ -183,6 +188,7 @@ import driver.diagnostics.{
   FrontInput(..),
   FrontPolicy(..),
   FrontOutput(..),
+  FrontDriveIn(..),
   ppDiagCliSrc,
   parseErrDiag,
   ppDiagCliLines,
@@ -220,6 +226,7 @@ import driver.diagnostics.{
   isCoherenceWarn,
   mainShapeWarnings,
   mainEntryError,
+  servingKeys,
 }
 import json.{
   Json(..),
@@ -230,7 +237,6 @@ import json.{
   asString,
 }
 import types.publish.{TcReport(..), tcCode}
-import types.program_facts.{ProgramFacts, factsOfChecked, withSibling}
 import types.typecheck.{
   TcDiag,
   driveInputsFor,
@@ -240,7 +246,6 @@ import driver.main_autoprint.{
   asyncMainShapeError,
   shouldAutoPrintMain,
   valueMainCandidate,
-  executedFromReport,
 }
 import eval.eval.{
   modulePathMap,
@@ -335,6 +340,7 @@ import tools.check_policy.{
   runManifest,
   ManifestArgs(..),
   analyzeProgramReport,
+  analyzeKeyedReport,
   EntryAnalysis(..),
   TargetInputs(..),
 }
@@ -417,28 +423,31 @@ liveSourceFingerprint root =
       if h == "" then None else Some h
     _ => None
 
--- The staleness VERDICT, factored out of `checkSourceStaleness` (#846) so the
--- MCP layer (compiler/tools/mcp.mdk) can surface the SAME fingerprint check
--- per tool call, not just once as a CLI-startup stderr warning a tool-calling
--- agent never sees. `mcp.mdk` cannot import this module directly (medaka_cli
--- is the top of the dependency graph — it is the one that imports mcp.mdk),
--- so this is threaded down as a closure instead (`runMcpServer`'s 4th
--- argument): `Some compilerDir` on a mismatch, `None` when fresh, unknown
--- (no baked stamp — a dev build or a shipped binary), or the `compiler/`
--- directory itself is missing.
-sourceStalenessVerdict : Unit -> <IO> Option String
-sourceStalenessVerdict _ =
+-- An absent stamp or source tree leaves the identity unknown. Only a positive
+-- match lets the VM reuse the source check made at startup.
+data BuildSources =
+  | UnknownSources
+  | MatchingSources
+  | StaleSources String
+  deriving (Eq)
+
+buildSources : Unit -> <IO> BuildSources
+buildSources _ =
   let baked = buildFingerprint ()
-  if baked == "" then
-    None
-  else
-    let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-    let compilerDir = joinPath root "compiler"
-    if not (fileExists compilerDir) then
-      None
-    else do
-      live <- liveSourceFingerprint root
-      if live == baked then None else Some compilerDir
+  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let compilerDir = joinPath root "compiler"
+  if baked == "" || not (fileExists compilerDir) then
+    UnknownSources
+  else match liveSourceFingerprint root
+    None => UnknownSources
+    Some live =>
+      if live == baked then MatchingSources else StaleSources compilerDir
+
+-- The MCP repeats the source check per request.
+sourceStalenessVerdict : Unit -> <IO> Option String
+sourceStalenessVerdict _ = match buildSources ()
+  StaleSources dir => Some dir
+  _ => None
 
 -- C4 (docs/ops/CLI-CONFORMANCE.md §4): `run --json` and `test --json` are the
 -- invocations whose aborted run writes its envelope to stderr — `run`'s stdout
@@ -454,21 +463,20 @@ sourceStalenessVerdict _ =
 --
 -- MEDAKA_STRICT keeps its hard stop and keeps printing prose: it exits before
 -- any envelope can exist, so prose is the only channel there is.
-checkSourceStaleness : List String -> <IO> Unit
-checkSourceStaleness argv = match sourceStalenessVerdict ()
-  None => ()
-  Some compilerDir =>
-    let msg =
-      "warning: this ./medaka was built from compiler source that differs from "
-        ++ compilerDir
-        ++ "; rebuild with `make medaka`"
-    if envOr "MEDAKA_STRICT" "" /= "" then
-      dieMsg msg
-    else if envelopeOnStderrInvocation argv then
-      pendingStaleNotice := Some msg
-      registerEarlyNotice argv msg
-    else
-      ePutStrLn msg
+checkSourceStaleness : BuildSources -> List String -> <IO> Unit
+checkSourceStaleness (StaleSources compilerDir) argv =
+  let msg =
+    "warning: this ./medaka was built from compiler source that differs from "
+      ++ compilerDir
+      ++ "; rebuild with `make medaka`"
+  if envOr "MEDAKA_STRICT" "" /= "" then
+    dieMsg msg
+  else if envelopeOnStderrInvocation argv then
+    pendingStaleNotice := Some msg
+    registerEarlyNotice argv msg
+  else
+    ePutStrLn msg
+checkSourceStaleness _ _ = ()
 
 -- The check family's prelude: load `<stdlibDir>/core.mdki` into the prelude
 -- cache, and report a stale file on stderr, once per process: the interface,
@@ -658,12 +666,13 @@ orExit (Err msg) =
 main : <IO> Unit
 main =
   stageCountInit ()
-  checkSourceStaleness (args ())
-  runCli ()
+  let sources = buildSources ()
+  checkSourceStaleness sources (args ())
+  runCli sources
   stageDump ()
 
-runCli : Unit -> <IO> Unit
-runCli _ = match args ()
+runCli : BuildSources -> <IO> Unit
+runCli sources = match args ()
   [] => usage ()
   "help" :: _ => usage ()
   "--help" :: _ => usage ()
@@ -677,7 +686,7 @@ runCli _ = match args ()
   "fetch" :: rest => dispatchSub fetchHelpText runFetchCmd rest
   "add" :: rest => dispatchSub addHelpText runAddCmd rest
   "build" :: rest => runBuildCmd rest
-  "run" :: rest => dispatchSub runHelpText runRunCmd rest
+  "run" :: rest => dispatchSub runHelpText (runRunCmd sources) rest
   "test" :: rest => dispatchSub testHelpText runTestCmd rest
   "snapshot" :: rest => dispatchSub snapshotHelpText runSnapshotCmd rest
   "doc" :: rest => dispatchSub docHelpText runDocCmd rest
@@ -861,7 +870,7 @@ runCheckCmd argv =
                 ePutStrLn
                   "medaka check: --types has no effect under --json; the envelope carries no scheme dump"
             runCheckJsonCmd
-              (seedCheckFiles dieMsg prelude)
+              (seedStdlibFiles dieMsg prelude)
               perfOn
               perfT0
               allowInternal
@@ -893,7 +902,7 @@ runCheckCmd argv =
                   -- one is stdlib-root ownership with no `allow-internal` opt-out.
                   let (flatStdlib, ownedStdlib) =
                     stdlibOwnership target roots stdlibDir mods
-                  seedCheckFiles dieMsg prelude ownedStdlib modsWithPath
+                  seedStdlibFiles dieMsg prelude ownedStdlib modsWithPath
                   let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
                     diOwnershipKnown = True,
                     diSibling = siblingPairsOf roots modsWithPath,
@@ -1479,7 +1488,7 @@ requireArgs sp argv = match parseArgs sp argv
 -- swallows the error as `""`). This guard only validates readability; the
 -- content it reads is discarded and `checkJsonFile` re-reads `target` for the
 -- real run with full import resolution.  [seed] is handed the loaded modules
--- before the drive (`seedCheckFiles`).
+-- before the drive (`seedStdlibFiles`).
 runCheckJsonCmd : CheckSeed ->
   Bool ->
   Float ->
@@ -2755,8 +2764,8 @@ runEvalPerf perfOn target marks _ =
     (opSnap () - marks.marksOps)
   emitTotal perfOn (perfTEval - marks.marksStart)
 
-runRunCmd : List String -> <IO> Unit
-runRunCmd argv =
+runRunCmd : BuildSources -> List String -> <IO> Unit
+runRunCmd sources argv =
   let perfOn = perfEnabled ()
   setOpCounting perfOn
   let perfT0 = now ()
@@ -2878,6 +2887,20 @@ runRunCmd argv =
           flatStdlib
           ownedStdlib
           (siblingPairsOf roots modsWithPath)
+      let link = runLinkVerdict engine stdlibDir (_ =>
+        if sources == MatchingSources && not (interfacesDisabled ()) then
+          packageSourceDigests prelude modsWithPath
+        else
+          None)
+      let drive = runDriveFor DriveFacts {
+        dfEngine = engine,
+        dfLink = link,
+        dfJson = jsonMode,
+        dfInterfaces = not (interfacesDisabled ()),
+        dfStdlibImport = loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
+      }
+      if drive == ServeStdlib then
+        seedStdlibFiles runAbort prelude ownedStdlib modsWithPath
       let perfTLoad = now ()
       emitPhase perfOn "load" (perfTLoad - perfT0) target
       -- One front-end run (`frontEnd`), the same raw-tree passes and resolve
@@ -2898,10 +2921,10 @@ runRunCmd argv =
         _ => FrontGraph modsWithPath modsD
       let executionDriver =
         EntryKey { moduleId = "async", binding = "runAsyncMain" }
-      let front =
+      let frontOf drove =
         frontEnd
           cliStdlibExportsEnv
-          (d => elaborateRun d.fdInputs executionDriver d.fdResolved)
+          (d => elaborateRun drove d executionDriver)
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
@@ -2911,22 +2934,25 @@ runRunCmd argv =
             fiPolicy = NeverDriveRejected,
             fiProgram = program,
           }
+      let front = frontOf drive
       let report = front.foReport
+      let programFrom = checkedRunProgram
+        pathMap
+        rtD
+        inputs.diSibling
+        executionDriver
+        (coreD, modsD)
       let options = RunOptions {
         engine = engine,
         stdlibRoot = stdlibDir,
         arguments = !progArgsRef,
         target = target,
         jsonMode = jsonMode,
-      }
-      let programOf core modules = RunProgram {
-        paths = pathMap,
-        outputs = front.foOutputs,
-        runtime = rtD,
-        facts =
-          withSibling inputs.diSibling (checkedFacts front.foOutputs report),
-        core = core,
-        modules = modules,
+        link = link,
+        served = servedFor drive (optionOr
+          []
+          (map (a => a.eaStdlibDecls) front.foDriven)) (_ =>
+          programFrom (frontOf CheckAll)),
       }
       match mods
         [_] =>
@@ -2960,14 +2986,12 @@ runRunCmd argv =
                   -- so widening here widens both in lockstep.  The
                   -- multi-module arm below keeps `projWarns` on the
                   -- coherence allowlist.
-                  let executed =
-                    executedFromReport report executionDriver (coreD, modsD)
-                  match executed
+                  match programFrom front
                     Err msg => runAbort msg
-                    Ok (executedCore, executedModules) =>
+                    Ok executed =>
                       finishRun
                         options
-                        (programOf executedCore executedModules)
+                        executed
                         (last mods)
                         (allWarnTriples tsrc target diags)
                         runAbort
@@ -3044,14 +3068,12 @@ runRunCmd argv =
                   let allocCheck = allocSnap ()
                   let opCheck = opSnap ()
                   emitPhase perfOn "check" (perfTCheck - perfTLoad) target
-                  let executed =
-                    executedFromReport report executionDriver (coreD, modsD)
-                  match executed
+                  match programFrom front
                     Err msg => runAbort msg
-                    Ok (executedCore, executedModules) =>
+                    Ok executed =>
                       finishRun
                         options
-                        (programOf executedCore executedModules)
+                        executed
                         (last mods)
                         projWarns
                         runAbort
@@ -3073,16 +3095,19 @@ desugarPair (mid, p) = (mid, desugarIn mid p)
 
 -- (modId, path, decls) → (modId, path): the per-module file map threaded into the
 -- `run`'s one elaboration: the analysis its gate reads, and the auto-print
--- evidence `executedTrees` wraps the elaborated trees with.
-elaborateRun : DriveInputs ->
+-- evidence `executedTrees` wraps the elaborated trees with.  A drive that serves
+-- the stdlib serves the modules the seed read (`servingKeys`).
+elaborateRun : RunDrive ->
+  FrontDriveIn ->
   EntryKey ->
-  ResolvedProgram ->
   <IO> (EntryAnalysis, TcReport, DriveOutputs)
-elaborateRun inputs executionDriver resolved =
+elaborateRun drive d executionDriver =
+  let resolved = d.fdResolved
   let modsD = resolvedModules resolved
   let (analysis, report, outputs) =
-    analyzeProgramReport
-      (executedMainInputs inputs executionDriver modsD)
+    analyzeKeyedReport
+      (if drive == ServeStdlib then servingKeys d else None)
+      (executedMainInputs d.fdInputs executionDriver modsD)
       (valueMainCandidate (resolvedCore resolved) modsD)
       (Some executionDriver.binding)
       resolved
@@ -3090,15 +3115,6 @@ elaborateRun inputs executionDriver resolved =
     Some msg => runAbort msg
     None => ()
   (analysis, report, outputs)
-
--- The facts of the checked program [report] judged, published by the drive whose
--- outputs are [outputs].  `executedFromReport` has already refused a report
--- without one, so the absent arm is unreachable.
-checkedFacts : DriveOutputs -> TcReport -> ProgramFacts
-checkedFacts outputs report = match report.trChecked
-  Some checked => factsOfChecked outputs checked
-  None =>
-    panic "internal error: the typecheck published no checked program to run"
 
 -- ── test ──────────────────────────────────────────────────────────────────
 -- Mirrors bin/main.ml's `test` arm + test_main.mdk: read <MEDAKA_ROOT>/stdlib/

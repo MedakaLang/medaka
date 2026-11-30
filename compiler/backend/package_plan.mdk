@@ -1,10 +1,11 @@
 import backend.emit_plan.{EmitPlan, InstanceTable(..)}
 import backend.emit_target.{Backend(..)}
 import backend.global_plan.{initialisedModules, validateGlobalInit}
-import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
+import backend.impl_groups.{validateImplGroups}
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), DeclFacts, implOwner, entryKey
+  CProgram(..), CBind(..), CClause(..), CImplEntry, DeclFacts, implOwner,
+  entryKey, entryMethod, entryValueArity, leadingDictParams
 }
 import types.symbol_origins.{SymbolOrigin(..)}
 import support.ordmap.{omLookup, omHasKey, omFromNames, omKeys, omEmpty}
@@ -23,6 +24,7 @@ public export data PackageBinding = PackageBinding {
   name : String,
   coreName : String,
   kind : PackageBindingKind,
+  dicts : Int,
 } deriving (Eq, Debug)
 
 -- One dictionary instance: the module that owns its impl, its instance key,
@@ -37,11 +39,19 @@ public export data PackageInstance = PackageInstance {
   slots : Int,
 } deriving (Eq, Debug)
 
--- Method pairs reference EmitPlan.implGroups; initializer names reference
+-- One impl group the package defines: its method, its instance key, and the
+-- value parameters its entries take after their leading dictionaries.
+public export data PackageMethod = PackageMethod {
+  pmMethod : String,
+  pmKey : String,
+  pmArity : Int,
+} deriving (Eq, Debug)
+
+-- Method rows reference EmitPlan.implGroups; initializer names reference
 -- EmitPlan.globalInit. Identity assignments remain owned by EmitPlan.identity.
 public export data PackagePlan = PackagePlan {
   bindings : List PackageBinding,
-  methods : List (String, String),
+  methods : List PackageMethod,
   initializers : List String,
   instances : List PackageInstance,
 } deriving (Eq, Debug)
@@ -66,19 +76,38 @@ planPackage emission program =
     Err defects
   else do
     bindings <- bindingRows facts binds M.Tip
-    let methods =
-      M.keys
-        (M.fromList
-          (map
-            (group => (((group : ImplClauseGroup).method, group.key), ()))
-            emission.implGroups))
     Ok PackagePlan {
       bindings = map snd (M.entries bindings),
-      methods = methods,
+      methods = methodRows impls,
       initializers =
         map (row => row.module) (initialisedModules emission.globalInit),
       instances = instanceRows emission facts,
     }
+
+-- One row per impl group (the entries of one method and instance key, which
+-- `validateImplGroups` holds the plan's groups to), in (method, key) order,
+-- with the value arity of the group's first entry (`entryValueArity`, the arity
+-- the call stamp reads; `core_validate.validateCalls` holds every entry of a
+-- group to it).
+methodRows : List CImplEntry -> List PackageMethod
+methodRows impls =
+  M.values
+    (fold
+      (rows entry =>
+        let at = (entryMethod entry, entryKey entry)
+        if M.has at rows then
+          rows
+        else
+          M.set
+            at
+            PackageMethod {
+              pmMethod = entryMethod entry,
+              pmKey = entryKey entry,
+              pmArity = entryValueArity entry,
+            }
+            rows)
+      M.Tip
+      impls)
 
 -- One row per instance of `EmitPlan.methodTables` whose impl has a recorded
 -- owner, in key order. An instance with no owner (untyped Core) has no row.
@@ -132,7 +161,16 @@ bindingRows facts ((CBind coreName clauses _ _) :: rest) rows =
           bindingRows
             facts
             rest
-            (M.set key (PackageBinding owner name coreName kind) rows)
+            (M.set
+              key
+              (PackageBinding owner name coreName kind (bindingDicts clauses))
+              rows)
+
+-- The leading `$dict` parameters of a binding's first clause: the dictionaries
+-- a caller supplies before the value arguments. A value has none.
+bindingDicts : List CClause -> Int
+bindingDicts ((CClause parameters _) :: _) = leadingDictParams parameters
+bindingDicts [] = 0
 
 bindingIdentity : String ->
   PackageBindingKind ->

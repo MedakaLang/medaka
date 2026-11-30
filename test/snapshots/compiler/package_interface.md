@@ -1,33 +1,44 @@
 # META
-source_lines=183
+source_lines=398
 stages=DESUGAR,MARK
 # SOURCE
 -- A package's facts as one value with one digest that survives the process
--- that built it: its identity, its modules in initialisation order, and the
--- export plan. The identity travels through its own codec as one quoted atom,
--- so its integrity check and ABI gate stay where they are.
+-- that built it: its identity, its modules in initialisation order, the export
+-- plan, and the unfolding of each trivial definition its lowering holds. The
+-- identity travels through its own codec as one quoted atom, so its integrity
+-- check and ABI gate stay where they are.
 
 import backend.package_identity.{PackageIdentity(..)}
 import backend.package_identity_sexp.{
-  encodePackageIdentity, decodePackageIdentity, renderPackageIdentityError, hash
+  encodePackageIdentity, decodeEmbeddedIdentity, renderPackageIdentityError,
+  hash
 }
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
-  PackageInstance(..)
+  PackageInstance(..), PackageMethod(..)
 }
+import ir.core_ir.{
+  LinkedRows, LinkedBinding(..), LinkedInstance(..), LinkedMethod(..),
+  LinkedUnfolding(..), MethodEvidence(..), UnfoldHead(..), UnfoldTarget(..),
+  Unfolding(..), linkedRowsOf
+}
+import frontend.ast.{Addr(..), Lit(..), Route(..)}
 import support.sexp_value.{
   SExp(..), SexpError, parseSExp, renderSExp, expectAtom, atomInt
 }
 import map as M
+import list.{reverse}
 
 public export data PackageInterface = PackageInterface {
   identity : PackageIdentity,
   modules : List String,
   plan : PackagePlan,
+  sourceDigests : List (String, String),
+  unfoldings : List LinkedUnfolding,
 }
 
 formatVersion : String
-formatVersion = "1"
+formatVersion = "5"
 
 atoms : List String -> SExp
 atoms xs = SList (map SAtom xs)
@@ -36,12 +47,20 @@ int : Int -> SExp
 int n = SAtom (intToString n)
 
 bindingRow : PackageBinding -> SExp
-bindingRow b =
-  SList [SAtom b.owner, SAtom b.name, SAtom b.coreName, kindNode b.kind]
+bindingRow b = SList [
+  SAtom b.owner,
+  SAtom b.name,
+  SAtom b.coreName,
+  kindNode b.kind,
+  int b.dicts,
+]
 
 kindNode : PackageBindingKind -> SExp
 kindNode (PackageFunction n) = SList [SAtom "fn", int n]
 kindNode PackageGlobal = SAtom "global"
+
+methodRow : PackageMethod -> SExp
+methodRow m = SList [SAtom m.pmMethod, SAtom m.pmKey, int m.pmArity]
 
 instanceRow : PackageInstance -> SExp
 instanceRow i = SList [
@@ -60,10 +79,71 @@ body p = SList [
   SAtom (encodePackageIdentity p.identity),
   atoms p.modules,
   SList (map bindingRow p.plan.bindings),
-  SList (map ((m, k) => atoms [m, k]) p.plan.methods),
+  SList (map methodRow p.plan.methods),
   atoms p.plan.initializers,
   SList (map instanceRow p.plan.instances),
+  SList
+    (map ((mid, digest) => SList [SAtom mid, SAtom digest]) p.sourceDigests),
+  SList (map unfoldingRow p.unfoldings),
 ]
+
+-- An unfolding row: `(g name shape)` for a top-level binding, `(e method word
+-- shape)` for an impl entry.
+unfoldingRow : LinkedUnfolding -> SExp
+unfoldingRow row = match row.luTarget
+  TopLevel name => SList [SAtom "g", SAtom name, shapeNode row.luUnfolding]
+  ImplEntry method word =>
+    SList [SAtom "e", SAtom method, SAtom word, shapeNode row.luUnfolding]
+
+shapeNode : Unfolding -> SExp
+shapeNode (Literal l) = SList [SAtom "lit", litNode l]
+shapeNode Identity = SAtom "id"
+shapeNode (Forward n head) = SList [SAtom "fwd", int n, headNode head]
+
+-- A Float is written as `floatToString` prints it, the shortest text that reads
+-- back to the same bits.
+litNode : Lit -> SExp
+litNode (LInt n) = SList [SAtom "int", int n]
+litNode (LFloat f) = SList [SAtom "float", SAtom (floatToString f)]
+litNode (LU64 hi lo) = SList [SAtom "u64", int hi, int lo]
+litNode (LI64 hi lo) = SList [SAtom "i64", int hi, int lo]
+litNode (LString t) = SList [SAtom "string", SAtom t]
+litNode (LChar t) = SList [SAtom "char", SAtom t]
+litNode (LByte n) = SList [SAtom "byte", int n]
+litNode (LBool b) = SList [SAtom "bool", SAtom (if b then "true" else "false")]
+litNode LUnit = SAtom "unit"
+
+headNode : UnfoldHead -> SExp
+headNode (HeadVar name addr) = SList [SAtom "var", SAtom name, addrNode addr]
+headNode (HeadMethod name ev) = SList [
+  SAtom "method",
+  SAtom name,
+  SAtom ev.meIface,
+  int ev.meArity,
+  routeNode ev.meDispatch,
+  SList (map routeNode ev.mePrereqs),
+  SList (map routeNode ev.meContext),
+]
+headNode (HeadDict name routes) =
+  SList [SAtom "dict", SAtom name, SList (map routeNode routes)]
+
+addrNode : Addr -> SExp
+addrNode AGlobal = SAtom "global"
+addrNode (ALocal frame slot) = SList [SAtom "local", int frame, int slot]
+
+routeNode : Route -> SExp
+routeNode RNone = SAtom "none"
+routeNode (RKey word reqs sups) = SList [
+  SAtom "key",
+  SAtom word,
+  SList (map routeNode reqs),
+  SList (map routeNode sups),
+]
+routeNode (RDict d) = SList [SAtom "given", SAtom d]
+routeNode (RDictFwd d) = SList [SAtom "forward", SAtom d]
+routeNode (RScalar t) = SList [SAtom "scalar", SAtom t]
+routeNode (RProj r path) =
+  SList [SAtom "proj", routeNode r, SList (map int path)]
 
 -- The hash of the rendered body: equal digests mean equal interfaces,
 -- whichever process rendered them.
@@ -74,12 +154,8 @@ interfaceDigest p = hash (renderSExp (body p))
 export
 encodeInterface : PackageInterface -> String
 encodeInterface p =
-  renderSExp
-    (SList [
-      SAtom "medaka-package-interface",
-      SAtom (interfaceDigest p),
-      body p,
-    ])
+  let encoded = renderSExp (body p)
+  "(medaka-package-interface \{hash encoded} \{encoded})"
 
 shapeErr : String -> Result String a
 shapeErr what = Err "interface: \{what}"
@@ -98,13 +174,16 @@ readKind (SList [SAtom "fn", n]) =
 readKind _ = shapeErr "invalid binding kind"
 
 readBinding : SExp -> Result String PackageBinding
-readBinding (SList [SAtom owner, SAtom name, SAtom coreName, kind]) = do
+readBinding (SList [SAtom owner, SAtom name, SAtom coreName, kind, dicts]) = do
   k <- readKind kind
-  Ok (PackageBinding owner name coreName k)
+  d <- sexpErr (atomInt "dicts" dicts)
+  Ok (PackageBinding owner name coreName k d)
 readBinding _ = shapeErr "invalid binding row"
 
-readMethod : SExp -> Result String (String, String)
-readMethod (SList [SAtom method, SAtom key]) = Ok (method, key)
+readMethod : SExp -> Result String PackageMethod
+readMethod (SList [SAtom method, SAtom key, arity]) = do
+  n <- sexpErr (atomInt "arity" arity)
+  Ok (PackageMethod method key n)
 readMethod _ = shapeErr "invalid method row"
 
 readInstance : SExp -> Result String PackageInstance
@@ -116,45 +195,181 @@ readInstance (SList [SAtom owner, SAtom key, SAtom iface, supers, requirements, 
     Ok (PackageInstance owner key iface s r n)
 readInstance _ = shapeErr "invalid instance row"
 
+readUnfolding : SExp -> Result String LinkedUnfolding
+readUnfolding (SList [SAtom "g", SAtom name, shape]) =
+  map (u => LinkedUnfolding (TopLevel name) u) (readShape shape)
+readUnfolding (SList [SAtom "e", SAtom method, SAtom word, shape]) =
+  map (u => LinkedUnfolding (ImplEntry method word) u) (readShape shape)
+readUnfolding _ = shapeErr "invalid unfolding row"
+
+readShape : SExp -> Result String Unfolding
+readShape (SList [SAtom "lit", l]) = map Literal (readLit l)
+readShape (SAtom "id") = Ok Identity
+readShape (SList [SAtom "fwd", n, head]) = do
+  arity <- sexpErr (atomInt "arity" n)
+  h <- readHead head
+  Ok (Forward arity h)
+readShape _ = shapeErr "invalid unfolding row"
+
+readLit : SExp -> Result String Lit
+readLit (SList [SAtom "int", n]) = map LInt (sexpErr (atomInt "int" n))
+readLit (SList [SAtom "float", SAtom f]) = match stringToFloat f
+  Some x => Ok (LFloat x)
+  None => shapeErr "invalid unfolding row"
+readLit (SList [SAtom "u64", hi, lo]) = do
+  h <- sexpErr (atomInt "u64" hi)
+  l <- sexpErr (atomInt "u64" lo)
+  Ok (LU64 h l)
+readLit (SList [SAtom "i64", hi, lo]) = do
+  h <- sexpErr (atomInt "i64" hi)
+  l <- sexpErr (atomInt "i64" lo)
+  Ok (LI64 h l)
+readLit (SList [SAtom "string", SAtom t]) = Ok (LString t)
+readLit (SList [SAtom "char", SAtom t]) = Ok (LChar t)
+readLit (SList [SAtom "byte", n]) = map LByte (sexpErr (atomInt "byte" n))
+readLit (SList [SAtom "bool", SAtom "true"]) = Ok (LBool True)
+readLit (SList [SAtom "bool", SAtom "false"]) = Ok (LBool False)
+readLit (SAtom "unit") = Ok LUnit
+readLit _ = shapeErr "invalid unfolding row"
+
+readHead : SExp -> Result String UnfoldHead
+readHead (SList [SAtom "var", SAtom name, addr]) =
+  map (a => HeadVar name a) (readAddr addr)
+readHead (SList [SAtom "method", SAtom name, SAtom iface, arity, dispatch, prereqs, context]) =
+  do
+    n <- sexpErr (atomInt "arity" arity)
+    d <- readRoute dispatch
+    ps <- readList readRoute prereqs
+    cs <- readList readRoute context
+    Ok
+      (HeadMethod name MethodEvidence {
+        meIface = iface,
+        meArity = n,
+        meDispatch = d,
+        mePrereqs = ps,
+        meContext = cs,
+      })
+readHead (SList [SAtom "dict", SAtom name, routes]) =
+  map (rs => HeadDict name rs) (readList readRoute routes)
+readHead _ = shapeErr "invalid unfolding row"
+
+readAddr : SExp -> Result String Addr
+readAddr (SAtom "global") = Ok AGlobal
+readAddr (SList [SAtom "local", frame, slot]) = do
+  f <- sexpErr (atomInt "frame" frame)
+  s <- sexpErr (atomInt "slot" slot)
+  Ok (ALocal f s)
+readAddr _ = shapeErr "invalid unfolding row"
+
+readRoute : SExp -> Result String Route
+readRoute (SAtom "none") = Ok RNone
+readRoute (SList [SAtom "key", SAtom word, reqs, sups]) = do
+  rs <- readList readRoute reqs
+  ss <- readList readRoute sups
+  Ok (RKey word rs ss)
+readRoute (SList [SAtom "given", SAtom d]) = Ok (RDict d)
+readRoute (SList [SAtom "forward", SAtom d]) = Ok (RDictFwd d)
+readRoute (SList [SAtom "scalar", SAtom t]) = Ok (RScalar t)
+readRoute (SList [SAtom "proj", r, path]) = do
+  root <- readRoute r
+  steps <- readList (n => sexpErr (atomInt "projection" n)) path
+  Ok (RProj root steps)
+readRoute _ = shapeErr "invalid unfolding row"
+
 readList : (SExp -> Result String a) -> SExp -> Result String (List a)
 readList f (SList xs) = traverse f xs
 readList _ _ = shapeErr "expected a list of rows"
 
--- The package carries its own identity, so the fingerprint it records is the
--- one its codec is asked to expect; staleness against a compiler is the
--- caller's, by `interfaceDigest`.
-readIdentity : String -> Result String PackageIdentity
-readIdentity text = do
-  node <- sexpErr (parseSExp text)
-  fingerprint <- match node
-    SList [_, _, SList (_ :: _ :: _ :: (SAtom fp) :: _)] => Ok fp
-    _ => shapeErr "malformed identity"
-  mapErr renderPackageIdentityError (decodePackageIdentity fingerprint text)
-
 readBody : SExp -> Result String PackageInterface
-readBody (SList [SAtom "package-interface", SAtom version, SAtom identityText, mods, bindings, methods, inits, instances]) =
+readBody (SList ((SAtom "package-interface") :: (SAtom version) :: fields)) =
+  if version /= formatVersion then
+    shapeErr "incompatible format"
+  else
+    readFields fields
+readBody _ = shapeErr "malformed body"
+
+readFields : List SExp -> Result String PackageInterface
+readFields [SAtom identityText, mods, bindings, methods, inits, instances, sources, unfolds] =
   do
-    if version /= formatVersion then shapeErr "incompatible format" else Ok ()
-    identity <- readIdentity identityText
+    identity <- mapErr
+      renderPackageIdentityError
+      (decodeEmbeddedIdentity identityText)
     modules <- readAtoms "modules" mods
     bs <- readList readBinding bindings
     ms <- readList readMethod methods
     is <- readAtoms "initializers" inits
     insts <- readList readInstance instances
-    Ok (PackageInterface identity modules (PackagePlan bs ms is insts))
-readBody _ = shapeErr "malformed body"
+    digests <- readList readSourceDigest sources
+    us <- readList readUnfolding unfolds
+    Ok
+      (PackageInterface
+        identity
+        modules
+        (PackagePlan bs ms is insts)
+        digests
+        us)
+readFields _ = shapeErr "malformed body"
+
+readSourceDigest : SExp -> Result String (String, String)
+readSourceDigest (SList [SAtom mid, SAtom digest]) = Ok (mid, digest)
+readSourceDigest _ = shapeErr "invalid source digest row"
 
 export
-decodeInterface : String -> Result String PackageInterface
-decodeInterface text = do
+decodeInterfaceWithDigest : String -> Result String (String, PackageInterface)
+decodeInterfaceWithDigest text = do
   node <- sexpErr (parseSExp text)
   match node
     SList [SAtom "medaka-package-interface", SAtom digest, b] =>
       if digest /= hash (renderSExp b) then
         shapeErr "integrity failure"
-      else
-        readBody b
+      else do
+        decoded <- readBody b
+        Ok (digest, decoded)
     _ => shapeErr "malformed envelope"
+
+export
+decodeInterface : String -> Result String PackageInterface
+decodeInterface text = map snd (decodeInterfaceWithDigest text)
+
+-- The rows a program that links [p] instead of lowering its modules reads: each
+-- binding's Core name, owner, physical arity and leading dictionaries, each
+-- instance's counts with the value arity of every method row of its key, and
+-- each trivial definition's unfolding.
+export
+linkedRowsOfPackage : PackageInterface -> LinkedRows
+linkedRowsOfPackage p =
+  let byKey =
+    fold
+      (acc (m : PackageMethod) =>
+        M.set
+          m.pmKey
+          (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
+            :: optionOr [] (M.get m.pmKey acc))
+          acc)
+      M.Tip
+      p.plan.methods
+  linkedRowsOf
+    (map
+      ((b : PackageBinding) => LinkedBinding {
+        lbName = b.coreName,
+        lbOwner = b.owner,
+        lbArity = match b.kind
+          PackageFunction n => n
+          PackageGlobal => 0,
+        lbDicts = b.dicts,
+      })
+      p.plan.bindings)
+    (map
+      ((i : PackageInstance) => LinkedInstance {
+        liKey = i.key,
+        liIface = i.iface,
+        liSupers = i.supers,
+        liRequires = i.requirements,
+        liSlots = i.slots,
+        liMethods = reverse (optionOr [] (M.get i.key byKey)),
+      })
+      p.plan.instances)
+    p.unfoldings
 
 -- One message per wanted row (owner, name, physical arity, 0 for a value)
 -- the interface does not export as asked.
@@ -188,30 +403,65 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageIdentity" true))))
-(DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "encodePackageIdentity" false) (mem "decodePackageIdentity" false) (mem "renderPackageIdentityError" false) (mem "hash" false))))
-(DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true) (mem "PackageBinding" true) (mem "PackageBindingKind" true) (mem "PackageInstance" true))))
+(DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "encodePackageIdentity" false) (mem "decodeEmbeddedIdentity" false) (mem "renderPackageIdentityError" false) (mem "hash" false))))
+(DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true) (mem "PackageBinding" true) (mem "PackageBindingKind" true) (mem "PackageInstance" true) (mem "PackageMethod" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "LinkedRows" false) (mem "LinkedBinding" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "linkedRowsOf" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" false) (mem "parseSExp" false) (mem "renderSExp" false) (mem "expectAtom" false) (mem "atomInt" false))))
 (DUse false (UseAlias ("map") "M"))
-(DData Public "PackageInterface" () ((variant "PackageInterface" (ConNamed (field "identity" (TyCon "PackageIdentity")) (field "modules" (TyApp (TyCon "List") (TyCon "String"))) (field "plan" (TyCon "PackagePlan"))))) ())
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DData Public "PackageInterface" () ((variant "PackageInterface" (ConNamed (field "identity" (TyCon "PackageIdentity")) (field "modules" (TyApp (TyCon "List") (TyCon "String"))) (field "plan" (TyCon "PackagePlan")) (field "sourceDigests" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "unfoldings" (TyApp (TyCon "List") (TyCon "LinkedUnfolding")))))) ())
 (DTypeSig false "formatVersion" (TyCon "String"))
-(DFunDef false "formatVersion" () (ELit (LString "1")))
+(DFunDef false "formatVersion" () (ELit (LString "5")))
 (DTypeSig false "atoms" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SExp")))
 (DFunDef false "atoms" ((PVar "xs")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "SAtom")) (EVar "xs"))))
 (DTypeSig false "int" (TyFun (TyCon "Int") (TyCon "SExp")))
 (DFunDef false "int" ((PVar "n")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "bindingRow" (TyFun (TyCon "PackageBinding") (TyCon "SExp")))
-(DFunDef false "bindingRow" ((PVar "b")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "coreName")) (EApp (EVar "kindNode") (EFieldAccess (EVar "b") "kind")))))
+(DFunDef false "bindingRow" ((PVar "b")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "coreName")) (EApp (EVar "kindNode") (EFieldAccess (EVar "b") "kind")) (EApp (EVar "int") (EFieldAccess (EVar "b") "dicts")))))
 (DTypeSig false "kindNode" (TyFun (TyCon "PackageBindingKind") (TyCon "SExp")))
 (DFunDef false "kindNode" ((PCon "PackageFunction" (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fn"))) (EApp (EVar "int") (EVar "n")))))
 (DFunDef false "kindNode" ((PCon "PackageGlobal")) (EApp (EVar "SAtom") (ELit (LString "global"))))
+(DTypeSig false "methodRow" (TyFun (TyCon "PackageMethod") (TyCon "SExp")))
+(DFunDef false "methodRow" ((PVar "m")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "m") "pmMethod")) (EApp (EVar "SAtom") (EFieldAccess (EVar "m") "pmKey")) (EApp (EVar "int") (EFieldAccess (EVar "m") "pmArity")))))
 (DTypeSig false "instanceRow" (TyFun (TyCon "PackageInstance") (TyCon "SExp")))
 (DFunDef false "instanceRow" ((PVar "i")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "i") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "i") "key")) (EApp (EVar "SAtom") (EFieldAccess (EVar "i") "iface")) (EApp (EVar "int") (EFieldAccess (EVar "i") "supers")) (EApp (EVar "int") (EFieldAccess (EVar "i") "requirements")) (EApp (EVar "int") (EFieldAccess (EVar "i") "slots")))))
 (DTypeSig false "body" (TyFun (TyCon "PackageInterface") (TyCon "SExp")))
-(DFunDef false "body" ((PVar "p")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "package-interface"))) (EApp (EVar "SAtom") (EVar "formatVersion")) (EApp (EVar "SAtom") (EApp (EVar "encodePackageIdentity") (EFieldAccess (EVar "p") "identity"))) (EApp (EVar "atoms") (EFieldAccess (EVar "p") "modules")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "bindingRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EVar "SList") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "k"))) (EApp (EVar "atoms") (EListLit (EVar "m") (EVar "k"))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (EApp (EVar "atoms") (EFieldAccess (EFieldAccess (EVar "p") "plan") "initializers")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "instanceRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances"))))))
+(DFunDef false "body" ((PVar "p")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "package-interface"))) (EApp (EVar "SAtom") (EVar "formatVersion")) (EApp (EVar "SAtom") (EApp (EVar "encodePackageIdentity") (EFieldAccess (EVar "p") "identity"))) (EApp (EVar "atoms") (EFieldAccess (EVar "p") "modules")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "bindingRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "methodRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (EApp (EVar "atoms") (EFieldAccess (EFieldAccess (EVar "p") "plan") "initializers")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "instanceRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances"))) (EApp (EVar "SList") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "digest"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "mid")) (EApp (EVar "SAtom") (EVar "digest")))))) (EFieldAccess (EVar "p") "sourceDigests"))) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "unfoldingRow")) (EFieldAccess (EVar "p") "unfoldings"))))))
+(DTypeSig false "unfoldingRow" (TyFun (TyCon "LinkedUnfolding") (TyCon "SExp")))
+(DFunDef false "unfoldingRow" ((PVar "row")) (EMatch (EFieldAccess (EVar "row") "luTarget") (arm (PCon "TopLevel" (PVar "name")) () (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "g"))) (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "shapeNode") (EFieldAccess (EVar "row") "luUnfolding"))))) (arm (PCon "ImplEntry" (PVar "method") (PVar "word")) () (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "e"))) (EApp (EVar "SAtom") (EVar "method")) (EApp (EVar "SAtom") (EVar "word")) (EApp (EVar "shapeNode") (EFieldAccess (EVar "row") "luUnfolding")))))))
+(DTypeSig false "shapeNode" (TyFun (TyCon "Unfolding") (TyCon "SExp")))
+(DFunDef false "shapeNode" ((PCon "Literal" (PVar "l"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "lit"))) (EApp (EVar "litNode") (EVar "l")))))
+(DFunDef false "shapeNode" ((PCon "Identity")) (EApp (EVar "SAtom") (ELit (LString "id"))))
+(DFunDef false "shapeNode" ((PCon "Forward" (PVar "n") (PVar "head"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fwd"))) (EApp (EVar "int") (EVar "n")) (EApp (EVar "headNode") (EVar "head")))))
+(DTypeSig false "litNode" (TyFun (TyCon "Lit") (TyCon "SExp")))
+(DFunDef false "litNode" ((PCon "LInt" (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "int"))) (EApp (EVar "int") (EVar "n")))))
+(DFunDef false "litNode" ((PCon "LFloat" (PVar "f"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "float"))) (EApp (EVar "SAtom") (EApp (EVar "floatToString") (EVar "f"))))))
+(DFunDef false "litNode" ((PCon "LU64" (PVar "hi") (PVar "lo"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "u64"))) (EApp (EVar "int") (EVar "hi")) (EApp (EVar "int") (EVar "lo")))))
+(DFunDef false "litNode" ((PCon "LI64" (PVar "hi") (PVar "lo"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "i64"))) (EApp (EVar "int") (EVar "hi")) (EApp (EVar "int") (EVar "lo")))))
+(DFunDef false "litNode" ((PCon "LString" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "string"))) (EApp (EVar "SAtom") (EVar "t")))))
+(DFunDef false "litNode" ((PCon "LChar" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "char"))) (EApp (EVar "SAtom") (EVar "t")))))
+(DFunDef false "litNode" ((PCon "LByte" (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "byte"))) (EApp (EVar "int") (EVar "n")))))
+(DFunDef false "litNode" ((PCon "LBool" (PVar "b"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "bool"))) (EApp (EVar "SAtom") (EIf (EVar "b") (ELit (LString "true")) (ELit (LString "false")))))))
+(DFunDef false "litNode" ((PCon "LUnit")) (EApp (EVar "SAtom") (ELit (LString "unit"))))
+(DTypeSig false "headNode" (TyFun (TyCon "UnfoldHead") (TyCon "SExp")))
+(DFunDef false "headNode" ((PCon "HeadVar" (PVar "name") (PVar "addr"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "var"))) (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "addrNode") (EVar "addr")))))
+(DFunDef false "headNode" ((PCon "HeadMethod" (PVar "name") (PVar "ev"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "method"))) (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "ev") "meIface")) (EApp (EVar "int") (EFieldAccess (EVar "ev") "meArity")) (EApp (EVar "routeNode") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "routeNode")) (EFieldAccess (EVar "ev") "mePrereqs"))) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "routeNode")) (EFieldAccess (EVar "ev") "meContext"))))))
+(DFunDef false "headNode" ((PCon "HeadDict" (PVar "name") (PVar "routes"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "dict"))) (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "routeNode")) (EVar "routes"))))))
+(DTypeSig false "addrNode" (TyFun (TyCon "Addr") (TyCon "SExp")))
+(DFunDef false "addrNode" ((PCon "AGlobal")) (EApp (EVar "SAtom") (ELit (LString "global"))))
+(DFunDef false "addrNode" ((PCon "ALocal" (PVar "frame") (PVar "slot"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "local"))) (EApp (EVar "int") (EVar "frame")) (EApp (EVar "int") (EVar "slot")))))
+(DTypeSig false "routeNode" (TyFun (TyCon "Route") (TyCon "SExp")))
+(DFunDef false "routeNode" ((PCon "RNone")) (EApp (EVar "SAtom") (ELit (LString "none"))))
+(DFunDef false "routeNode" ((PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "key"))) (EApp (EVar "SAtom") (EVar "word")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "routeNode")) (EVar "reqs"))) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "routeNode")) (EVar "sups"))))))
+(DFunDef false "routeNode" ((PCon "RDict" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "given"))) (EApp (EVar "SAtom") (EVar "d")))))
+(DFunDef false "routeNode" ((PCon "RDictFwd" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "forward"))) (EApp (EVar "SAtom") (EVar "d")))))
+(DFunDef false "routeNode" ((PCon "RScalar" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "scalar"))) (EApp (EVar "SAtom") (EVar "t")))))
+(DFunDef false "routeNode" ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "proj"))) (EApp (EVar "routeNode") (EVar "r")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "int")) (EVar "path"))))))
 (DTypeSig true "interfaceDigest" (TyFun (TyCon "PackageInterface") (TyCon "String")))
 (DFunDef false "interfaceDigest" ((PVar "p")) (EApp (EVar "hash") (EApp (EVar "renderSExp") (EApp (EVar "body") (EVar "p")))))
 (DTypeSig true "encodeInterface" (TyFun (TyCon "PackageInterface") (TyCon "String")))
-(DFunDef false "encodeInterface" ((PVar "p")) (EApp (EVar "renderSExp") (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "medaka-package-interface"))) (EApp (EVar "SAtom") (EApp (EVar "interfaceDigest") (EVar "p"))) (EApp (EVar "body") (EVar "p"))))))
+(DFunDef false "encodeInterface" ((PVar "p")) (EBlock (DoLet false false (PVar "encoded") (EApp (EVar "renderSExp") (EApp (EVar "body") (EVar "p")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(medaka-package-interface ")) (EApp (EVar "$core.display") (EApp (EVar "hash") (EVar "encoded")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "encoded"))) (ELit (LString ")"))))))
 (DTypeSig false "shapeErr" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))
 (DFunDef false "shapeErr" ((PVar "what")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "interface: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString "")))))
 (DTypeSig false "sexpErr" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))
@@ -224,24 +474,70 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DFunDef false "readKind" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "fn"))) (PVar "n")))) (EApp (EApp (EVar "map") (EVar "PackageFunction")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "n")))))
 (DFunDef false "readKind" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid binding kind"))))
 (DTypeSig false "readBinding" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageBinding"))))
-(DFunDef false "readBinding" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "coreName")) (PVar "kind")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readKind") (EVar "kind"))) (ELam ((PVar "k")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "k"))))))
+(DFunDef false "readBinding" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "coreName")) (PVar "kind") (PVar "dicts")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readKind") (EVar "kind"))) (ELam ((PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "dicts"))) (EVar "dicts")))) (ELam ((PVar "d")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "k")) (EVar "d"))))))))
 (DFunDef false "readBinding" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid binding row"))))
-(DTypeSig false "readMethod" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "readMethod" ((PCon "SList" (PList (PCon "SAtom" (PVar "method")) (PCon "SAtom" (PVar "key"))))) (EApp (EVar "Ok") (ETuple (EVar "method") (EVar "key"))))
+(DTypeSig false "readMethod" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageMethod"))))
+(DFunDef false "readMethod" ((PCon "SList" (PList (PCon "SAtom" (PVar "method")) (PCon "SAtom" (PVar "key")) (PVar "arity")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "arity")))) (ELam ((PVar "n")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "PackageMethod") (EVar "method")) (EVar "key")) (EVar "n"))))))
 (DFunDef false "readMethod" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid method row"))))
 (DTypeSig false "readInstance" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInstance"))))
 (DFunDef false "readInstance" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "key")) (PCon "SAtom" (PVar "iface")) (PVar "supers") (PVar "requirements") (PVar "slots")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "supers"))) (EVar "supers")))) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "requirements"))) (EVar "requirements")))) (ELam ((PVar "r")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "slots"))) (EVar "slots")))) (ELam ((PVar "n")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PackageInstance") (EVar "owner")) (EVar "key")) (EVar "iface")) (EVar "s")) (EVar "r")) (EVar "n"))))))))))
 (DFunDef false "readInstance" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid instance row"))))
+(DTypeSig false "readUnfolding" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkedUnfolding"))))
+(DFunDef false "readUnfolding" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "g"))) (PCon "SAtom" (PVar "name")) (PVar "shape")))) (EApp (EApp (EVar "map") (ELam ((PVar "u")) (EApp (EApp (EVar "LinkedUnfolding") (EApp (EVar "TopLevel") (EVar "name"))) (EVar "u")))) (EApp (EVar "readShape") (EVar "shape"))))
+(DFunDef false "readUnfolding" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "e"))) (PCon "SAtom" (PVar "method")) (PCon "SAtom" (PVar "word")) (PVar "shape")))) (EApp (EApp (EVar "map") (ELam ((PVar "u")) (EApp (EApp (EVar "LinkedUnfolding") (EApp (EApp (EVar "ImplEntry") (EVar "method")) (EVar "word"))) (EVar "u")))) (EApp (EVar "readShape") (EVar "shape"))))
+(DFunDef false "readUnfolding" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readShape" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unfolding"))))
+(DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "lit"))) (PVar "l")))) (EApp (EApp (EVar "map") (EVar "Literal")) (EApp (EVar "readLit") (EVar "l"))))
+(DFunDef false "readShape" ((PCon "SAtom" (PLit (LString "id")))) (EApp (EVar "Ok") (EVar "Identity")))
+(DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "fwd"))) (PVar "n") (PVar "head")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "n")))) (ELam ((PVar "arity")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readHead") (EVar "head"))) (ELam ((PVar "h")) (EApp (EVar "Ok") (EApp (EApp (EVar "Forward") (EVar "arity")) (EVar "h"))))))))
+(DFunDef false "readShape" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readLit" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Lit"))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "int"))) (PVar "n")))) (EApp (EApp (EVar "map") (EVar "LInt")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "int"))) (EVar "n")))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "float"))) (PCon "SAtom" (PVar "f"))))) (EMatch (EApp (EVar "stringToFloat") (EVar "f")) (arm (PCon "Some" (PVar "x")) () (EApp (EVar "Ok") (EApp (EVar "LFloat") (EVar "x")))) (arm (PCon "None") () (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "u64"))) (PVar "hi") (PVar "lo")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "u64"))) (EVar "hi")))) (ELam ((PVar "h")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "u64"))) (EVar "lo")))) (ELam ((PVar "l")) (EApp (EVar "Ok") (EApp (EApp (EVar "LU64") (EVar "h")) (EVar "l"))))))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "i64"))) (PVar "hi") (PVar "lo")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "i64"))) (EVar "hi")))) (ELam ((PVar "h")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "i64"))) (EVar "lo")))) (ELam ((PVar "l")) (EApp (EVar "Ok") (EApp (EApp (EVar "LI64") (EVar "h")) (EVar "l"))))))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "string"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "LString") (EVar "t"))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "char"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "LChar") (EVar "t"))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "byte"))) (PVar "n")))) (EApp (EApp (EVar "map") (EVar "LByte")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "byte"))) (EVar "n")))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "bool"))) (PCon "SAtom" (PLit (LString "true")))))) (EApp (EVar "Ok") (EApp (EVar "LBool") (EVar "True"))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "bool"))) (PCon "SAtom" (PLit (LString "false")))))) (EApp (EVar "Ok") (EApp (EVar "LBool") (EVar "False"))))
+(DFunDef false "readLit" ((PCon "SAtom" (PLit (LString "unit")))) (EApp (EVar "Ok") (EVar "LUnit")))
+(DFunDef false "readLit" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readHead" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "UnfoldHead"))))
+(DFunDef false "readHead" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "var"))) (PCon "SAtom" (PVar "name")) (PVar "addr")))) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EApp (EApp (EVar "HeadVar") (EVar "name")) (EVar "a")))) (EApp (EVar "readAddr") (EVar "addr"))))
+(DFunDef false "readHead" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "method"))) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "iface")) (PVar "arity") (PVar "dispatch") (PVar "prereqs") (PVar "context")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "arity")))) (ELam ((PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readRoute") (EVar "dispatch"))) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "prereqs"))) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "context"))) (ELam ((PVar "cs")) (EApp (EVar "Ok") (EApp (EApp (EVar "HeadMethod") (EVar "name")) (ERecordCreate "MethodEvidence" ((fa "meIface" (EVar "iface")) (fa "meArity" (EVar "n")) (fa "meDispatch" (EVar "d")) (fa "mePrereqs" (EVar "ps")) (fa "meContext" (EVar "cs")))))))))))))))
+(DFunDef false "readHead" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "dict"))) (PCon "SAtom" (PVar "name")) (PVar "routes")))) (EApp (EApp (EVar "map") (ELam ((PVar "rs")) (EApp (EApp (EVar "HeadDict") (EVar "name")) (EVar "rs")))) (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "routes"))))
+(DFunDef false "readHead" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readAddr" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Addr"))))
+(DFunDef false "readAddr" ((PCon "SAtom" (PLit (LString "global")))) (EApp (EVar "Ok") (EVar "AGlobal")))
+(DFunDef false "readAddr" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "local"))) (PVar "frame") (PVar "slot")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "frame"))) (EVar "frame")))) (ELam ((PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "slot"))) (EVar "slot")))) (ELam ((PVar "s")) (EApp (EVar "Ok") (EApp (EApp (EVar "ALocal") (EVar "f")) (EVar "s"))))))))
+(DFunDef false "readAddr" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readRoute" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Route"))))
+(DFunDef false "readRoute" ((PCon "SAtom" (PLit (LString "none")))) (EApp (EVar "Ok") (EVar "RNone")))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "key"))) (PCon "SAtom" (PVar "word")) (PVar "reqs") (PVar "sups")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "reqs"))) (ELam ((PVar "rs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "sups"))) (ELam ((PVar "ss")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "rs")) (EVar "ss"))))))))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "given"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDict") (EVar "d"))))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "forward"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDictFwd") (EVar "d"))))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "scalar"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "RScalar") (EVar "t"))))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "proj"))) (PVar "r") (PVar "path")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readRoute") (EVar "r"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (ELam ((PVar "n")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "projection"))) (EVar "n"))))) (EVar "path"))) (ELam ((PVar "steps")) (EApp (EVar "Ok") (EApp (EApp (EVar "RProj") (EVar "root")) (EVar "steps"))))))))
+(DFunDef false "readRoute" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
 (DTypeSig false "readList" (TyFun (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "readList" ((PVar "f") (PCon "SList" (PVar "xs"))) (EApp (EApp (EVar "traverse") (EVar "f")) (EVar "xs")))
 (DFunDef false "readList" (PWild PWild) (EApp (EVar "shapeErr") (ELit (LString "expected a list of rows"))))
-(DTypeSig false "readIdentity" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageIdentity"))))
-(DFunDef false "readIdentity" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EVar "parseSExp") (EVar "text")))) (ELam ((PVar "node")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "node") (arm (PCon "SList" (PList PWild PWild (PCon "SList" (PCons PWild (PCons PWild (PCons PWild (PCons (PCon "SAtom" (PVar "fp")) PWild))))))) () (EApp (EVar "Ok") (EVar "fp"))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "malformed identity")))))) (ELam ((PVar "fingerprint")) (EApp (EApp (EVar "mapErr") (EVar "renderPackageIdentityError")) (EApp (EApp (EVar "decodePackageIdentity") (EVar "fingerprint")) (EVar "text"))))))))
 (DTypeSig false "readBody" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInterface"))))
-(DFunDef false "readBody" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "package-interface"))) (PCon "SAtom" (PVar "version")) (PCon "SAtom" (PVar "identityText")) (PVar "mods") (PVar "bindings") (PVar "methods") (PVar "inits") (PVar "instances")))) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "/=" (EVar "version") (EVar "formatVersion")) (EApp (EVar "shapeErr") (ELit (LString "incompatible format"))) (EApp (EVar "Ok") (ELit LUnit)))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readIdentity") (EVar "identityText"))) (ELam ((PVar "identity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readAtoms") (ELit (LString "modules"))) (EVar "mods"))) (ELam ((PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readBinding")) (EVar "bindings"))) (ELam ((PVar "bs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readMethod")) (EVar "methods"))) (ELam ((PVar "ms")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readAtoms") (ELit (LString "initializers"))) (EVar "inits"))) (ELam ((PVar "is")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readInstance")) (EVar "instances"))) (ELam ((PVar "insts")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "PackageInterface") (EVar "identity")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "PackagePlan") (EVar "bs")) (EVar "ms")) (EVar "is")) (EVar "insts")))))))))))))))))))
+(DFunDef false "readBody" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "package-interface"))) (PCons (PCon "SAtom" (PVar "version")) (PVar "fields"))))) (EIf (EBinOp "/=" (EVar "version") (EVar "formatVersion")) (EApp (EVar "shapeErr") (ELit (LString "incompatible format"))) (EApp (EVar "readFields") (EVar "fields"))))
 (DFunDef false "readBody" (PWild) (EApp (EVar "shapeErr") (ELit (LString "malformed body"))))
+(DTypeSig false "readFields" (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInterface"))))
+(DFunDef false "readFields" ((PList (PCon "SAtom" (PVar "identityText")) (PVar "mods") (PVar "bindings") (PVar "methods") (PVar "inits") (PVar "instances") (PVar "sources") (PVar "unfolds"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "renderPackageIdentityError")) (EApp (EVar "decodeEmbeddedIdentity") (EVar "identityText")))) (ELam ((PVar "identity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readAtoms") (ELit (LString "modules"))) (EVar "mods"))) (ELam ((PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readBinding")) (EVar "bindings"))) (ELam ((PVar "bs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readMethod")) (EVar "methods"))) (ELam ((PVar "ms")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readAtoms") (ELit (LString "initializers"))) (EVar "inits"))) (ELam ((PVar "is")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readInstance")) (EVar "instances"))) (ELam ((PVar "insts")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readSourceDigest")) (EVar "sources"))) (ELam ((PVar "digests")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readUnfolding")) (EVar "unfolds"))) (ELam ((PVar "us")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "PackageInterface") (EVar "identity")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "PackagePlan") (EVar "bs")) (EVar "ms")) (EVar "is")) (EVar "insts"))) (EVar "digests")) (EVar "us"))))))))))))))))))))
+(DFunDef false "readFields" (PWild) (EApp (EVar "shapeErr") (ELit (LString "malformed body"))))
+(DTypeSig false "readSourceDigest" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "readSourceDigest" ((PCon "SList" (PList (PCon "SAtom" (PVar "mid")) (PCon "SAtom" (PVar "digest"))))) (EApp (EVar "Ok") (ETuple (EVar "mid") (EVar "digest"))))
+(DFunDef false "readSourceDigest" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid source digest row"))))
+(DTypeSig true "decodeInterfaceWithDigest" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "PackageInterface")))))
+(DFunDef false "decodeInterfaceWithDigest" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EVar "parseSExp") (EVar "text")))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PList (PCon "SAtom" (PLit (LString "medaka-package-interface"))) (PCon "SAtom" (PVar "digest")) (PVar "b"))) () (EIf (EBinOp "/=" (EVar "digest") (EApp (EVar "hash") (EApp (EVar "renderSExp") (EVar "b")))) (EApp (EVar "shapeErr") (ELit (LString "integrity failure"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readBody") (EVar "b"))) (ELam ((PVar "decoded")) (EApp (EVar "Ok") (ETuple (EVar "digest") (EVar "decoded"))))))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "malformed envelope"))))))))
 (DTypeSig true "decodeInterface" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInterface"))))
-(DFunDef false "decodeInterface" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EVar "parseSExp") (EVar "text")))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PList (PCon "SAtom" (PLit (LString "medaka-package-interface"))) (PCon "SAtom" (PVar "digest")) (PVar "b"))) () (EIf (EBinOp "/=" (EVar "digest") (EApp (EVar "hash") (EApp (EVar "renderSExp") (EVar "b")))) (EApp (EVar "shapeErr") (ELit (LString "integrity failure"))) (EApp (EVar "readBody") (EVar "b")))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "malformed envelope"))))))))
+(DFunDef false "decodeInterface" ((PVar "text")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "decodeInterfaceWithDigest") (EVar "text"))))
+(DTypeSig true "linkedRowsOfPackage" (TyFun (TyCon "PackageInterface") (TyCon "LinkedRows")))
+(DFunDef false "linkedRowsOfPackage" ((PVar "p")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "PackageMethod")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "m") "pmKey")) (EBinOp "::" (ERecordCreate "LinkedMethod" ((fa "lmMethod" (EFieldAccess (EVar "m") "pmMethod")) (fa "lmArity" (EFieldAccess (EVar "m") "pmArity")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "m") "pmKey")) (EVar "acc"))))) (EVar "acc"))))) (EVar "M.Tip")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (DoExpr (EApp (EApp (EApp (EVar "linkedRowsOf") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ERecordCreate "LinkedBinding" ((fa "lbName" (EFieldAccess (EVar "b") "coreName")) (fa "lbOwner" (EFieldAccess (EVar "b") "owner")) (fa "lbArity" (EMatch (EFieldAccess (EVar "b") "kind") (arm (PCon "PackageFunction" (PVar "n")) () (EVar "n")) (arm (PCon "PackageGlobal") () (ELit (LInt 0))))) (fa "lbDicts" (EFieldAccess (EVar "b") "dicts"))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ELet false PWild (EAnnot (EVar "i") (TyCon "PackageInstance")) (ERecordCreate "LinkedInstance" ((fa "liKey" (EFieldAccess (EVar "i") "key")) (fa "liIface" (EFieldAccess (EVar "i") "iface")) (fa "liSupers" (EFieldAccess (EVar "i") "supers")) (fa "liRequires" (EFieldAccess (EVar "i") "requirements")) (fa "liSlots" (EFieldAccess (EVar "i") "slots")) (fa "liMethods" (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "i") "key")) (EVar "byKey")))))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances"))) (EFieldAccess (EVar "p") "unfoldings")))))
 (DTypeSig true "missingExports" (TyFun (TyCon "PackageInterface") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "missingExports" ((PVar "p") (PVar "wanted")) (EBlock (DoLet false false (PVar "have") (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ETuple (ETuple (EFieldAccess (EVar "b") "owner") (EFieldAccess (EVar "b") "name")) (EFieldAccess (EVar "b") "kind"))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings")))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "w")) (EApp (EApp (EVar "wantedDefect") (EVar "have")) (EVar "w")))) (EVar "wanted")))))
 (DTypeSig false "wantedDefect" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "PackageBindingKind")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -252,30 +548,65 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageIdentity" true))))
-(DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "encodePackageIdentity" false) (mem "decodePackageIdentity" false) (mem "renderPackageIdentityError" false) (mem "hash" false))))
-(DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true) (mem "PackageBinding" true) (mem "PackageBindingKind" true) (mem "PackageInstance" true))))
+(DUse false (UseGroup ("backend" "package_identity_sexp") ((mem "encodePackageIdentity" false) (mem "decodeEmbeddedIdentity" false) (mem "renderPackageIdentityError" false) (mem "hash" false))))
+(DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true) (mem "PackageBinding" true) (mem "PackageBindingKind" true) (mem "PackageInstance" true) (mem "PackageMethod" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "LinkedRows" false) (mem "LinkedBinding" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "linkedRowsOf" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" false) (mem "parseSExp" false) (mem "renderSExp" false) (mem "expectAtom" false) (mem "atomInt" false))))
 (DUse false (UseAlias ("map") "M"))
-(DData Public "PackageInterface" () ((variant "PackageInterface" (ConNamed (field "identity" (TyCon "PackageIdentity")) (field "modules" (TyApp (TyCon "List") (TyCon "String"))) (field "plan" (TyCon "PackagePlan"))))) ())
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DData Public "PackageInterface" () ((variant "PackageInterface" (ConNamed (field "identity" (TyCon "PackageIdentity")) (field "modules" (TyApp (TyCon "List") (TyCon "String"))) (field "plan" (TyCon "PackagePlan")) (field "sourceDigests" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "unfoldings" (TyApp (TyCon "List") (TyCon "LinkedUnfolding")))))) ())
 (DTypeSig false "formatVersion" (TyCon "String"))
-(DFunDef false "formatVersion" () (ELit (LString "1")))
+(DFunDef false "formatVersion" () (ELit (LString "5")))
 (DTypeSig false "atoms" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SExp")))
 (DFunDef false "atoms" ((PVar "xs")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "SAtom")) (EVar "xs"))))
 (DTypeSig false "int" (TyFun (TyCon "Int") (TyCon "SExp")))
 (DFunDef false "int" ((PVar "n")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "bindingRow" (TyFun (TyCon "PackageBinding") (TyCon "SExp")))
-(DFunDef false "bindingRow" ((PVar "b")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "coreName")) (EApp (EVar "kindNode") (EFieldAccess (EVar "b") "kind")))))
+(DFunDef false "bindingRow" ((PVar "b")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "b") "coreName")) (EApp (EVar "kindNode") (EFieldAccess (EVar "b") "kind")) (EApp (EVar "int") (EFieldAccess (EVar "b") "dicts")))))
 (DTypeSig false "kindNode" (TyFun (TyCon "PackageBindingKind") (TyCon "SExp")))
 (DFunDef false "kindNode" ((PCon "PackageFunction" (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fn"))) (EApp (EVar "int") (EVar "n")))))
 (DFunDef false "kindNode" ((PCon "PackageGlobal")) (EApp (EVar "SAtom") (ELit (LString "global"))))
+(DTypeSig false "methodRow" (TyFun (TyCon "PackageMethod") (TyCon "SExp")))
+(DFunDef false "methodRow" ((PVar "m")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "m") "pmMethod")) (EApp (EVar "SAtom") (EFieldAccess (EVar "m") "pmKey")) (EApp (EVar "int") (EFieldAccess (EVar "m") "pmArity")))))
 (DTypeSig false "instanceRow" (TyFun (TyCon "PackageInstance") (TyCon "SExp")))
 (DFunDef false "instanceRow" ((PVar "i")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "i") "owner")) (EApp (EVar "SAtom") (EFieldAccess (EVar "i") "key")) (EApp (EVar "SAtom") (EFieldAccess (EVar "i") "iface")) (EApp (EVar "int") (EFieldAccess (EVar "i") "supers")) (EApp (EVar "int") (EFieldAccess (EVar "i") "requirements")) (EApp (EVar "int") (EFieldAccess (EVar "i") "slots")))))
 (DTypeSig false "body" (TyFun (TyCon "PackageInterface") (TyCon "SExp")))
-(DFunDef false "body" ((PVar "p")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "package-interface"))) (EApp (EVar "SAtom") (EVar "formatVersion")) (EApp (EVar "SAtom") (EApp (EVar "encodePackageIdentity") (EFieldAccess (EVar "p") "identity"))) (EApp (EVar "atoms") (EFieldAccess (EVar "p") "modules")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "bindingRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "k"))) (EApp (EVar "atoms") (EListLit (EVar "m") (EVar "k"))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (EApp (EVar "atoms") (EFieldAccess (EFieldAccess (EVar "p") "plan") "initializers")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "instanceRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances"))))))
+(DFunDef false "body" ((PVar "p")) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "package-interface"))) (EApp (EVar "SAtom") (EVar "formatVersion")) (EApp (EVar "SAtom") (EApp (EVar "encodePackageIdentity") (EFieldAccess (EVar "p") "identity"))) (EApp (EVar "atoms") (EFieldAccess (EVar "p") "modules")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "bindingRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "methodRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (EApp (EVar "atoms") (EFieldAccess (EFieldAccess (EVar "p") "plan") "initializers")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "instanceRow")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances"))) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "digest"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "mid")) (EApp (EVar "SAtom") (EVar "digest")))))) (EFieldAccess (EVar "p") "sourceDigests"))) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "unfoldingRow")) (EFieldAccess (EVar "p") "unfoldings"))))))
+(DTypeSig false "unfoldingRow" (TyFun (TyCon "LinkedUnfolding") (TyCon "SExp")))
+(DFunDef false "unfoldingRow" ((PVar "row")) (EMatch (EFieldAccess (EVar "row") "luTarget") (arm (PCon "TopLevel" (PVar "name")) () (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "g"))) (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "shapeNode") (EFieldAccess (EVar "row") "luUnfolding"))))) (arm (PCon "ImplEntry" (PVar "method") (PVar "word")) () (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "e"))) (EApp (EVar "SAtom") (EVar "method")) (EApp (EVar "SAtom") (EVar "word")) (EApp (EVar "shapeNode") (EFieldAccess (EVar "row") "luUnfolding")))))))
+(DTypeSig false "shapeNode" (TyFun (TyCon "Unfolding") (TyCon "SExp")))
+(DFunDef false "shapeNode" ((PCon "Literal" (PVar "l"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "lit"))) (EApp (EVar "litNode") (EVar "l")))))
+(DFunDef false "shapeNode" ((PCon "Identity")) (EApp (EVar "SAtom") (ELit (LString "id"))))
+(DFunDef false "shapeNode" ((PCon "Forward" (PVar "n") (PVar "head"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "fwd"))) (EApp (EVar "int") (EVar "n")) (EApp (EVar "headNode") (EVar "head")))))
+(DTypeSig false "litNode" (TyFun (TyCon "Lit") (TyCon "SExp")))
+(DFunDef false "litNode" ((PCon "LInt" (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "int"))) (EApp (EVar "int") (EVar "n")))))
+(DFunDef false "litNode" ((PCon "LFloat" (PVar "f"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "float"))) (EApp (EVar "SAtom") (EApp (EVar "floatToString") (EVar "f"))))))
+(DFunDef false "litNode" ((PCon "LU64" (PVar "hi") (PVar "lo"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "u64"))) (EApp (EVar "int") (EVar "hi")) (EApp (EVar "int") (EVar "lo")))))
+(DFunDef false "litNode" ((PCon "LI64" (PVar "hi") (PVar "lo"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "i64"))) (EApp (EVar "int") (EVar "hi")) (EApp (EVar "int") (EVar "lo")))))
+(DFunDef false "litNode" ((PCon "LString" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "string"))) (EApp (EVar "SAtom") (EVar "t")))))
+(DFunDef false "litNode" ((PCon "LChar" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "char"))) (EApp (EVar "SAtom") (EVar "t")))))
+(DFunDef false "litNode" ((PCon "LByte" (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "byte"))) (EApp (EVar "int") (EVar "n")))))
+(DFunDef false "litNode" ((PCon "LBool" (PVar "b"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "bool"))) (EApp (EVar "SAtom") (EIf (EVar "b") (ELit (LString "true")) (ELit (LString "false")))))))
+(DFunDef false "litNode" ((PCon "LUnit")) (EApp (EVar "SAtom") (ELit (LString "unit"))))
+(DTypeSig false "headNode" (TyFun (TyCon "UnfoldHead") (TyCon "SExp")))
+(DFunDef false "headNode" ((PCon "HeadVar" (PVar "name") (PVar "addr"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "var"))) (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "addrNode") (EVar "addr")))))
+(DFunDef false "headNode" ((PCon "HeadMethod" (PVar "name") (PVar "ev"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "method"))) (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SAtom") (EFieldAccess (EVar "ev") "meIface")) (EApp (EVar "int") (EFieldAccess (EVar "ev") "meArity")) (EApp (EVar "routeNode") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "routeNode")) (EFieldAccess (EVar "ev") "mePrereqs"))) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "routeNode")) (EFieldAccess (EVar "ev") "meContext"))))))
+(DFunDef false "headNode" ((PCon "HeadDict" (PVar "name") (PVar "routes"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "dict"))) (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "routeNode")) (EVar "routes"))))))
+(DTypeSig false "addrNode" (TyFun (TyCon "Addr") (TyCon "SExp")))
+(DFunDef false "addrNode" ((PCon "AGlobal")) (EApp (EVar "SAtom") (ELit (LString "global"))))
+(DFunDef false "addrNode" ((PCon "ALocal" (PVar "frame") (PVar "slot"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "local"))) (EApp (EVar "int") (EVar "frame")) (EApp (EVar "int") (EVar "slot")))))
+(DTypeSig false "routeNode" (TyFun (TyCon "Route") (TyCon "SExp")))
+(DFunDef false "routeNode" ((PCon "RNone")) (EApp (EVar "SAtom") (ELit (LString "none"))))
+(DFunDef false "routeNode" ((PCon "RKey" (PVar "word") (PVar "reqs") (PVar "sups"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "key"))) (EApp (EVar "SAtom") (EVar "word")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "routeNode")) (EVar "reqs"))) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "routeNode")) (EVar "sups"))))))
+(DFunDef false "routeNode" ((PCon "RDict" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "given"))) (EApp (EVar "SAtom") (EVar "d")))))
+(DFunDef false "routeNode" ((PCon "RDictFwd" (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "forward"))) (EApp (EVar "SAtom") (EVar "d")))))
+(DFunDef false "routeNode" ((PCon "RScalar" (PVar "t"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "scalar"))) (EApp (EVar "SAtom") (EVar "t")))))
+(DFunDef false "routeNode" ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "proj"))) (EApp (EVar "routeNode") (EVar "r")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "int")) (EVar "path"))))))
 (DTypeSig true "interfaceDigest" (TyFun (TyCon "PackageInterface") (TyCon "String")))
 (DFunDef false "interfaceDigest" ((PVar "p")) (EApp (EMethodRef "hash") (EApp (EVar "renderSExp") (EApp (EVar "body") (EVar "p")))))
 (DTypeSig true "encodeInterface" (TyFun (TyCon "PackageInterface") (TyCon "String")))
-(DFunDef false "encodeInterface" ((PVar "p")) (EApp (EVar "renderSExp") (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (ELit (LString "medaka-package-interface"))) (EApp (EVar "SAtom") (EApp (EVar "interfaceDigest") (EVar "p"))) (EApp (EVar "body") (EVar "p"))))))
+(DFunDef false "encodeInterface" ((PVar "p")) (EBlock (DoLet false false (PVar "encoded") (EApp (EVar "renderSExp") (EApp (EVar "body") (EVar "p")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(medaka-package-interface ")) (EApp (EVar "$core.display") (EApp (EMethodRef "hash") (EVar "encoded")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "encoded"))) (ELit (LString ")"))))))
 (DTypeSig false "shapeErr" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))
 (DFunDef false "shapeErr" ((PVar "what")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "interface: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString "")))))
 (DTypeSig false "sexpErr" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))
@@ -288,24 +619,70 @@ describe (PackageFunction n) = "a function of arity \{intToString n}"
 (DFunDef false "readKind" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "fn"))) (PVar "n")))) (EApp (EApp (EMethodRef "map") (EVar "PackageFunction")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "n")))))
 (DFunDef false "readKind" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid binding kind"))))
 (DTypeSig false "readBinding" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageBinding"))))
-(DFunDef false "readBinding" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "coreName")) (PVar "kind")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readKind") (EVar "kind"))) (ELam ((PVar "k")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "k"))))))
+(DFunDef false "readBinding" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "coreName")) (PVar "kind") (PVar "dicts")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readKind") (EVar "kind"))) (ELam ((PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "dicts"))) (EVar "dicts")))) (ELam ((PVar "d")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "PackageBinding") (EVar "owner")) (EVar "name")) (EVar "coreName")) (EVar "k")) (EVar "d"))))))))
 (DFunDef false "readBinding" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid binding row"))))
-(DTypeSig false "readMethod" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "readMethod" ((PCon "SList" (PList (PCon "SAtom" (PVar "method")) (PCon "SAtom" (PVar "key"))))) (EApp (EVar "Ok") (ETuple (EVar "method") (EVar "key"))))
+(DTypeSig false "readMethod" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageMethod"))))
+(DFunDef false "readMethod" ((PCon "SList" (PList (PCon "SAtom" (PVar "method")) (PCon "SAtom" (PVar "key")) (PVar "arity")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "arity")))) (ELam ((PVar "n")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "PackageMethod") (EVar "method")) (EVar "key")) (EVar "n"))))))
 (DFunDef false "readMethod" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid method row"))))
 (DTypeSig false "readInstance" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInstance"))))
 (DFunDef false "readInstance" ((PCon "SList" (PList (PCon "SAtom" (PVar "owner")) (PCon "SAtom" (PVar "key")) (PCon "SAtom" (PVar "iface")) (PVar "supers") (PVar "requirements") (PVar "slots")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "supers"))) (EVar "supers")))) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "requirements"))) (EVar "requirements")))) (ELam ((PVar "r")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "slots"))) (EVar "slots")))) (ELam ((PVar "n")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PackageInstance") (EVar "owner")) (EVar "key")) (EVar "iface")) (EVar "s")) (EVar "r")) (EVar "n"))))))))))
 (DFunDef false "readInstance" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid instance row"))))
+(DTypeSig false "readUnfolding" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkedUnfolding"))))
+(DFunDef false "readUnfolding" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "g"))) (PCon "SAtom" (PVar "name")) (PVar "shape")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (EApp (EApp (EVar "LinkedUnfolding") (EApp (EVar "TopLevel") (EVar "name"))) (EVar "u")))) (EApp (EVar "readShape") (EVar "shape"))))
+(DFunDef false "readUnfolding" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "e"))) (PCon "SAtom" (PVar "method")) (PCon "SAtom" (PVar "word")) (PVar "shape")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (EApp (EApp (EVar "LinkedUnfolding") (EApp (EApp (EVar "ImplEntry") (EVar "method")) (EVar "word"))) (EVar "u")))) (EApp (EVar "readShape") (EVar "shape"))))
+(DFunDef false "readUnfolding" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readShape" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unfolding"))))
+(DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "lit"))) (PVar "l")))) (EApp (EApp (EMethodRef "map") (EVar "Literal")) (EApp (EVar "readLit") (EVar "l"))))
+(DFunDef false "readShape" ((PCon "SAtom" (PLit (LString "id")))) (EApp (EVar "Ok") (EVar "Identity")))
+(DFunDef false "readShape" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "fwd"))) (PVar "n") (PVar "head")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "n")))) (ELam ((PVar "arity")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readHead") (EVar "head"))) (ELam ((PVar "h")) (EApp (EVar "Ok") (EApp (EApp (EVar "Forward") (EVar "arity")) (EVar "h"))))))))
+(DFunDef false "readShape" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readLit" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Lit"))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "int"))) (PVar "n")))) (EApp (EApp (EMethodRef "map") (EVar "LInt")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "int"))) (EVar "n")))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "float"))) (PCon "SAtom" (PVar "f"))))) (EMatch (EApp (EVar "stringToFloat") (EVar "f")) (arm (PCon "Some" (PVar "x")) () (EApp (EVar "Ok") (EApp (EVar "LFloat") (EVar "x")))) (arm (PCon "None") () (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "u64"))) (PVar "hi") (PVar "lo")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "u64"))) (EVar "hi")))) (ELam ((PVar "h")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "u64"))) (EVar "lo")))) (ELam ((PVar "l")) (EApp (EVar "Ok") (EApp (EApp (EVar "LU64") (EVar "h")) (EVar "l"))))))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "i64"))) (PVar "hi") (PVar "lo")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "i64"))) (EVar "hi")))) (ELam ((PVar "h")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "i64"))) (EVar "lo")))) (ELam ((PVar "l")) (EApp (EVar "Ok") (EApp (EApp (EVar "LI64") (EVar "h")) (EVar "l"))))))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "string"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "LString") (EVar "t"))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "char"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "LChar") (EVar "t"))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "byte"))) (PVar "n")))) (EApp (EApp (EMethodRef "map") (EVar "LByte")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "byte"))) (EVar "n")))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "bool"))) (PCon "SAtom" (PLit (LString "true")))))) (EApp (EVar "Ok") (EApp (EVar "LBool") (EVar "True"))))
+(DFunDef false "readLit" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "bool"))) (PCon "SAtom" (PLit (LString "false")))))) (EApp (EVar "Ok") (EApp (EVar "LBool") (EVar "False"))))
+(DFunDef false "readLit" ((PCon "SAtom" (PLit (LString "unit")))) (EApp (EVar "Ok") (EVar "LUnit")))
+(DFunDef false "readLit" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readHead" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "UnfoldHead"))))
+(DFunDef false "readHead" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "var"))) (PCon "SAtom" (PVar "name")) (PVar "addr")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EApp (EApp (EVar "HeadVar") (EVar "name")) (EVar "a")))) (EApp (EVar "readAddr") (EVar "addr"))))
+(DFunDef false "readHead" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "method"))) (PCon "SAtom" (PVar "name")) (PCon "SAtom" (PVar "iface")) (PVar "arity") (PVar "dispatch") (PVar "prereqs") (PVar "context")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "arity"))) (EVar "arity")))) (ELam ((PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readRoute") (EVar "dispatch"))) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "prereqs"))) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "context"))) (ELam ((PVar "cs")) (EApp (EVar "Ok") (EApp (EApp (EVar "HeadMethod") (EVar "name")) (ERecordCreate "MethodEvidence" ((fa "meIface" (EVar "iface")) (fa "meArity" (EVar "n")) (fa "meDispatch" (EVar "d")) (fa "mePrereqs" (EVar "ps")) (fa "meContext" (EVar "cs")))))))))))))))
+(DFunDef false "readHead" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "dict"))) (PCon "SAtom" (PVar "name")) (PVar "routes")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "rs")) (EApp (EApp (EVar "HeadDict") (EVar "name")) (EVar "rs")))) (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "routes"))))
+(DFunDef false "readHead" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readAddr" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Addr"))))
+(DFunDef false "readAddr" ((PCon "SAtom" (PLit (LString "global")))) (EApp (EVar "Ok") (EVar "AGlobal")))
+(DFunDef false "readAddr" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "local"))) (PVar "frame") (PVar "slot")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "frame"))) (EVar "frame")))) (ELam ((PVar "f")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "slot"))) (EVar "slot")))) (ELam ((PVar "s")) (EApp (EVar "Ok") (EApp (EApp (EVar "ALocal") (EVar "f")) (EVar "s"))))))))
+(DFunDef false "readAddr" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
+(DTypeSig false "readRoute" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Route"))))
+(DFunDef false "readRoute" ((PCon "SAtom" (PLit (LString "none")))) (EApp (EVar "Ok") (EVar "RNone")))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "key"))) (PCon "SAtom" (PVar "word")) (PVar "reqs") (PVar "sups")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "reqs"))) (ELam ((PVar "rs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readRoute")) (EVar "sups"))) (ELam ((PVar "ss")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "rs")) (EVar "ss"))))))))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "given"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDict") (EVar "d"))))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "forward"))) (PCon "SAtom" (PVar "d"))))) (EApp (EVar "Ok") (EApp (EVar "RDictFwd") (EVar "d"))))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "scalar"))) (PCon "SAtom" (PVar "t"))))) (EApp (EVar "Ok") (EApp (EVar "RScalar") (EVar "t"))))
+(DFunDef false "readRoute" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "proj"))) (PVar "r") (PVar "path")))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readRoute") (EVar "r"))) (ELam ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (ELam ((PVar "n")) (EApp (EVar "sexpErr") (EApp (EApp (EVar "atomInt") (ELit (LString "projection"))) (EVar "n"))))) (EVar "path"))) (ELam ((PVar "steps")) (EApp (EVar "Ok") (EApp (EApp (EVar "RProj") (EVar "root")) (EVar "steps"))))))))
+(DFunDef false "readRoute" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid unfolding row"))))
 (DTypeSig false "readList" (TyFun (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "readList" ((PVar "f") (PCon "SList" (PVar "xs"))) (EApp (EApp (EMethodRef "traverse") (EVar "f")) (EVar "xs")))
 (DFunDef false "readList" (PWild PWild) (EApp (EVar "shapeErr") (ELit (LString "expected a list of rows"))))
-(DTypeSig false "readIdentity" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageIdentity"))))
-(DFunDef false "readIdentity" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EVar "parseSExp") (EVar "text")))) (ELam ((PVar "node")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "node") (arm (PCon "SList" (PList PWild PWild (PCon "SList" (PCons PWild (PCons PWild (PCons PWild (PCons (PCon "SAtom" (PVar "fp")) PWild))))))) () (EApp (EVar "Ok") (EVar "fp"))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "malformed identity")))))) (ELam ((PVar "fingerprint")) (EApp (EApp (EVar "mapErr") (EVar "renderPackageIdentityError")) (EApp (EApp (EVar "decodePackageIdentity") (EVar "fingerprint")) (EVar "text"))))))))
 (DTypeSig false "readBody" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInterface"))))
-(DFunDef false "readBody" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "package-interface"))) (PCon "SAtom" (PVar "version")) (PCon "SAtom" (PVar "identityText")) (PVar "mods") (PVar "bindings") (PVar "methods") (PVar "inits") (PVar "instances")))) (EApp (EApp (EVar "$core.andThen") (EIf (EBinOp "/=" (EVar "version") (EVar "formatVersion")) (EApp (EVar "shapeErr") (ELit (LString "incompatible format"))) (EApp (EVar "Ok") (ELit LUnit)))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readIdentity") (EVar "identityText"))) (ELam ((PVar "identity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readAtoms") (ELit (LString "modules"))) (EVar "mods"))) (ELam ((PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readBinding")) (EVar "bindings"))) (ELam ((PVar "bs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readMethod")) (EVar "methods"))) (ELam ((PVar "ms")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readAtoms") (ELit (LString "initializers"))) (EVar "inits"))) (ELam ((PVar "is")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readInstance")) (EVar "instances"))) (ELam ((PVar "insts")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "PackageInterface") (EVar "identity")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "PackagePlan") (EVar "bs")) (EVar "ms")) (EVar "is")) (EVar "insts")))))))))))))))))))
+(DFunDef false "readBody" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "package-interface"))) (PCons (PCon "SAtom" (PVar "version")) (PVar "fields"))))) (EIf (EBinOp "/=" (EVar "version") (EVar "formatVersion")) (EApp (EVar "shapeErr") (ELit (LString "incompatible format"))) (EApp (EVar "readFields") (EVar "fields"))))
 (DFunDef false "readBody" (PWild) (EApp (EVar "shapeErr") (ELit (LString "malformed body"))))
+(DTypeSig false "readFields" (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInterface"))))
+(DFunDef false "readFields" ((PList (PCon "SAtom" (PVar "identityText")) (PVar "mods") (PVar "bindings") (PVar "methods") (PVar "inits") (PVar "instances") (PVar "sources") (PVar "unfolds"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "renderPackageIdentityError")) (EApp (EVar "decodeEmbeddedIdentity") (EVar "identityText")))) (ELam ((PVar "identity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readAtoms") (ELit (LString "modules"))) (EVar "mods"))) (ELam ((PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readBinding")) (EVar "bindings"))) (ELam ((PVar "bs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readMethod")) (EVar "methods"))) (ELam ((PVar "ms")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readAtoms") (ELit (LString "initializers"))) (EVar "inits"))) (ELam ((PVar "is")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readInstance")) (EVar "instances"))) (ELam ((PVar "insts")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readSourceDigest")) (EVar "sources"))) (ELam ((PVar "digests")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readList") (EVar "readUnfolding")) (EVar "unfolds"))) (ELam ((PVar "us")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "PackageInterface") (EVar "identity")) (EVar "modules")) (EApp (EApp (EApp (EApp (EVar "PackagePlan") (EVar "bs")) (EVar "ms")) (EVar "is")) (EVar "insts"))) (EVar "digests")) (EVar "us"))))))))))))))))))))
+(DFunDef false "readFields" (PWild) (EApp (EVar "shapeErr") (ELit (LString "malformed body"))))
+(DTypeSig false "readSourceDigest" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "readSourceDigest" ((PCon "SList" (PList (PCon "SAtom" (PVar "mid")) (PCon "SAtom" (PVar "digest"))))) (EApp (EVar "Ok") (ETuple (EVar "mid") (EVar "digest"))))
+(DFunDef false "readSourceDigest" (PWild) (EApp (EVar "shapeErr") (ELit (LString "invalid source digest row"))))
+(DTypeSig true "decodeInterfaceWithDigest" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "PackageInterface")))))
+(DFunDef false "decodeInterfaceWithDigest" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EVar "parseSExp") (EVar "text")))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PList (PCon "SAtom" (PLit (LString "medaka-package-interface"))) (PCon "SAtom" (PVar "digest")) (PVar "b"))) () (EIf (EBinOp "/=" (EVar "digest") (EApp (EMethodRef "hash") (EApp (EVar "renderSExp") (EVar "b")))) (EApp (EVar "shapeErr") (ELit (LString "integrity failure"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readBody") (EVar "b"))) (ELam ((PVar "decoded")) (EApp (EVar "Ok") (ETuple (EVar "digest") (EVar "decoded"))))))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "malformed envelope"))))))))
 (DTypeSig true "decodeInterface" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageInterface"))))
-(DFunDef false "decodeInterface" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "sexpErr") (EApp (EVar "parseSExp") (EVar "text")))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PList (PCon "SAtom" (PLit (LString "medaka-package-interface"))) (PCon "SAtom" (PVar "digest")) (PVar "b"))) () (EIf (EBinOp "/=" (EVar "digest") (EApp (EMethodRef "hash") (EApp (EVar "renderSExp") (EVar "b")))) (EApp (EVar "shapeErr") (ELit (LString "integrity failure"))) (EApp (EVar "readBody") (EVar "b")))) (arm PWild () (EApp (EVar "shapeErr") (ELit (LString "malformed envelope"))))))))
+(DFunDef false "decodeInterface" ((PVar "text")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "decodeInterfaceWithDigest") (EVar "text"))))
+(DTypeSig true "linkedRowsOfPackage" (TyFun (TyCon "PackageInterface") (TyCon "LinkedRows")))
+(DFunDef false "linkedRowsOfPackage" ((PVar "p")) (EBlock (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "m")) (ELet false PWild (EAnnot (EVar "m") (TyCon "PackageMethod")) (EApp (EApp (EApp (EVar "M.set") (EFieldAccess (EVar "m") "pmKey")) (EBinOp "::" (ERecordCreate "LinkedMethod" ((fa "lmMethod" (EFieldAccess (EVar "m") "pmMethod")) (fa "lmArity" (EFieldAccess (EVar "m") "pmArity")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "m") "pmKey")) (EVar "acc"))))) (EVar "acc"))))) (EVar "M.Tip")) (EFieldAccess (EFieldAccess (EVar "p") "plan") "methods"))) (DoExpr (EApp (EApp (EApp (EVar "linkedRowsOf") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ERecordCreate "LinkedBinding" ((fa "lbName" (EFieldAccess (EVar "b") "coreName")) (fa "lbOwner" (EFieldAccess (EVar "b") "owner")) (fa "lbArity" (EMatch (EFieldAccess (EVar "b") "kind") (arm (PCon "PackageFunction" (PVar "n")) () (EVar "n")) (arm (PCon "PackageGlobal") () (ELit (LInt 0))))) (fa "lbDicts" (EFieldAccess (EVar "b") "dicts"))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ELet false PWild (EAnnot (EVar "i") (TyCon "PackageInstance")) (ERecordCreate "LinkedInstance" ((fa "liKey" (EFieldAccess (EVar "i") "key")) (fa "liIface" (EFieldAccess (EVar "i") "iface")) (fa "liSupers" (EFieldAccess (EVar "i") "supers")) (fa "liRequires" (EFieldAccess (EVar "i") "requirements")) (fa "liSlots" (EFieldAccess (EVar "i") "slots")) (fa "liMethods" (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EFieldAccess (EVar "i") "key")) (EVar "byKey")))))))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "instances"))) (EFieldAccess (EVar "p") "unfoldings")))))
 (DTypeSig true "missingExports" (TyFun (TyCon "PackageInterface") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "missingExports" ((PVar "p") (PVar "wanted")) (EBlock (DoLet false false (PVar "have") (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "PackageBinding")) (ETuple (ETuple (EFieldAccess (EVar "b") "owner") (EFieldAccess (EVar "b") "name")) (EFieldAccess (EVar "b") "kind"))))) (EFieldAccess (EFieldAccess (EVar "p") "plan") "bindings")))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "w")) (EApp (EApp (EVar "wantedDefect") (EVar "have")) (EVar "w")))) (EVar "wanted")))))
 (DTypeSig false "wantedDefect" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "PackageBindingKind")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))

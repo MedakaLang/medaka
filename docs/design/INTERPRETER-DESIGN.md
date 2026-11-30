@@ -543,9 +543,31 @@ Expected cost for the regex port: steps 1 to 4 well under 0.1 s, execution withi
 native on interpretation-bound code and at native speed inside the regex engine, which
 is what the target needs.
 
-Today `--engine vm` does none of steps 1, 2 and 4 this way: it typechecks the stdlib from
-source, lowers the whole program, and emits one closed object with nothing to link
-against (§1.1).
+The linked `--engine vm` path serves fresh stdlib module interfaces, typechecks and
+lowers user modules, and links the resulting object against the native package. A
+missing or stale interface makes the affected module and its dependents typecheck
+from source. The closed path and `--json` use the full drive. With the served drive,
+the `startup4` probe typechecks one module, compared with thirteen when interfaces are
+disabled. The loader still reads and parses stdlib sources. When an interface
+supplies the types for a module, the linker uses the declarations stamped by the
+same typecheck drive so that qualified constructors keep their resolved identities.
+
+The native package records the SHA-256 of each stdlib source, including `core`
+and `runtime`. When the startup fingerprint confirms the whole source tree matches
+the binary, the linker checks the texts the loader consumed against those rows.
+An unstamped binary, an unverified or changed tree, or disabled interfaces use the
+full stdlib fingerprint. The bytecode object carries the interface digest verified
+during package decoding.
+
+On the Linux build box, whole-process user instructions for linked VM hello
+fell from 567 million on GitLab main `b4b25b593` to 333 million at `cce4e4e2e`. The four-import
+probe fell from 3,208 million to 1,381 million, with 12 modules typechecked on
+the baseline and one on the served drive. Each figure is the minimum of three
+fresh `perf stat -e instructions:u` processes with `MEDAKA_VM_LINK=require`.
+After integrating the resolver at `5d1dc16fd`, the same probes measured 334
+million and 1,383 million instructions. Each printed `hi`, typechecked one
+module and lowered only user code. Eval, build and test still need the elaborated
+stdlib trees tracked by MedakaLang/medaka#4792.
 
 ## 4. The ABI is a contract (V0)
 

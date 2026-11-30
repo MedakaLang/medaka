@@ -26,11 +26,12 @@ import io.{runCommandOk}
 import list.{zip, nub}
 import map.{entries}
 import string as S
-import driver.build_cmd.{readPreludeFile}
+import driver.build_cmd.{readPreludeFile, defaultMedakaRoot}
 import driver.interface_files.{
   PreludeInputs(..), preludeInterfaceKey, faultComponent, FileVerdict(..),
   LoadedModule(..), Probe(..), moduleInterfacePath, stdlibRootOf, moduleIdUnder,
-  withProbe, loadModuleClosure, moduleFileKeys, moduleFileVerdicts
+  withProbe, loadModuleClosure, moduleFileKeys, moduleFileVerdicts,
+  stdlibModulePaths
 }
 import driver.diagnostic_value.{Diag}
 import driver.diagnostics.{
@@ -43,7 +44,7 @@ import frontend.resolve.{openWalk, resolveGraph}
 import frontend.parser.{parseLocated}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
 import support.stage_count.{stageExit}
-import support.util.{joinNl, joinWith, lookupAssoc}
+import support.util.{joinNl, joinWith, lookupAssoc, envOr}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_frame.{KeyGate}
 import types.module_interface.{
@@ -82,9 +83,13 @@ interfaceHelpText = stringConcat [
   "medaka interface — Write, show and verify the interface file of the prelude and of every other stdlib module\n",
   "\n",
   "Usage:\n",
-  "  medaka interface write  <module.mdk>... [--target <profile>]...\n",
+  "  medaka interface write  (<module.mdk>... | --stdlib) [--target <profile>]...\n",
   "  medaka interface show   <file.mdki|file.mdke|file.mdkd>\n",
-  "  medaka interface verify <module.mdk>...\n",
+  "  medaka interface verify (<module.mdk>... | --stdlib)\n",
+  "\n",
+  "  --stdlib  names, in place of modules, every stdlib module below the stdlib\n",
+  "          directory this binary resolves (MEDAKA_ROOT, else the binary's own\n",
+  "          directory): core, runtime and every other module that is not a test.\n",
   "\n",
   "  write   type-checks each module under each --target profile and writes\n",
   "          <module>.mdki beside it.  Without --target the profiles are the full\n",
@@ -120,6 +125,7 @@ writeSpec =
   withStrictDash
     (spec "interface write" [
       helpSwitch,
+      stdlibSwitch,
       valueList
         ["--target"]
         "PROFILE"
@@ -128,6 +134,13 @@ writeSpec =
 
 plainSpec : String -> ArgSpec
 plainSpec verb = withStrictDash (spec verb [helpSwitch])
+
+verifySpec : ArgSpec
+verifySpec = withStrictDash (spec "interface verify" [helpSwitch, stdlibSwitch])
+
+stdlibSwitch : FlagSpec
+stdlibSwitch =
+  switch ["--stdlib"] "every stdlib module below the stdlib directory in use"
 
 helpSwitch : FlagSpec
 helpSwitch = switch ["--help", "-h"] "print this help"
@@ -924,20 +937,29 @@ oneModule sp argv run = withArgs sp argv (a => match a.positionals
   _ :: extra :: _ => failWith (unknownFlagMessage sp extra))
 
 verifyArgs : List String -> <IO> Unit
-verifyArgs argv =
-  let sp = plainSpec "interface verify"
-  withArgs sp argv (a => match a.positionals
-    [] => failWith "usage: medaka interface verify <module.mdk>..."
-    paths => verifyCmd paths)
+verifyArgs argv = withArgs verifySpec argv (a => match askedModules verifySpec a
+  Err e => failWith e
+  Ok paths => verifyCmd paths)
+
+-- The module sources [a] asks [sp]'s verb for: those named, or with `--stdlib`
+-- every stdlib module below the stdlib directory this binary resolves.
+askedModules : ArgSpec -> Args -> <IO> Result String (List String)
+askedModules sp a = match (flag "--stdlib" a, a.positionals)
+  (True, []) =>
+    Ok
+      (stdlibModulePaths
+        (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"))
+  (True, extra :: _) =>
+    Err "medaka \{sp.verb}: `--stdlib` takes no module, got `\{extra}`"
+  (False, []) => Err "usage: medaka \{sp.verb} (<module.mdk>... | --stdlib)"
+  (False, paths) => Ok paths
 
 -- The prelude's core is written first, as the process's first drive, whatever
 -- the order of the arguments; the other modules follow in one drive per profile.
 writeArgs : List String -> <IO> Unit
-writeArgs argv = withArgs writeSpec argv (a => match a.positionals
-  [] =>
-    failWith
-      "usage: medaka interface write <module.mdk>... [--target <profile>]..."
-  paths =>
+writeArgs argv = withArgs writeSpec argv (a => match askedModules writeSpec a
+  Err e => failWith e
+  Ok paths =>
     let targets = flagValues "--target" a
     each (p => writeCmd p targets) (filter isCore paths)
     match filter (p => not (isCore p)) paths
@@ -949,7 +971,7 @@ export
 runInterfaceCmd : List String -> <IO> Unit
 runInterfaceCmd [] =
   failWith
-    "usage: medaka interface write|verify <module.mdk>..., medaka interface show <file.mdki>"
+    "usage: medaka interface write|verify (<module.mdk>... | --stdlib), medaka interface show <file.mdki>"
 runInterfaceCmd ("write" :: rest) = writeArgs rest
 runInterfaceCmd ("show" :: rest) =
   oneModule (plainSpec "interface show") rest showCmd
