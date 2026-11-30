@@ -102,12 +102,15 @@ import support.timer.{
   flushPerfSinkProse,
 }
 import list.{sortOn, head, last}
-import driver.profile_select.{manifestProfileOf, carryProjectProfile}
+import driver.profile_select.{
+  ProfileFault(..), carryProjectProfile, profileFaultText, selectProjectProfile
+}
 import types.target_profile.{
   Backend(..),
   buildableNames,
   lookupProfile,
   profileBackend,
+  profileName,
   runProfile,
   selectedProfile,
 }
@@ -145,6 +148,7 @@ import frontend.resolve.{ResolvedProgram, resolvedCore, resolvedModules}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
+  LoadError,
   loadProgramFilesLocatedE,
   loadProgramFilesLocatedNotesE,
   stdinEntry,
@@ -207,6 +211,7 @@ import driver.diagnostics.{
   emitOverrideNotes,
   siblingPairsOf,
   CheckJson(..),
+  checkJsonLoadErr,
   ppCheckJson,
   readFileSafe,
   diagIsError,
@@ -841,7 +846,7 @@ runCheckCmd argv =
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      carryTargetProfile (lastValue "--target" a) stdlibDir target
+      carryVerbProfile jsonMode (lastValue "--target" a) stdlibDir target
       let roots = targetSearchRoots stdlibDir target
       match readPreludeSources stdlibDir
         Err msg => dieMsg msg
@@ -1395,9 +1400,26 @@ runTargetGate jsonMode rel target pathMap mods analysis =
 -- table does not know aborts.
 carryTargetProfile : Option String -> String -> String -> <IO> Unit
 carryTargetProfile flagValue stdlibDir entry =
+  carryVerbProfile False flagValue stdlibDir entry
+
+-- `carryTargetProfile` for a verb that may print JSON: under [json] a manifest
+-- whose `[target]` cannot be read aborts with the one document `check --json`
+-- prints for a failed load.  A `--target` value stays a usage error on stderr.
+carryVerbProfile : Bool -> Option String -> String -> String -> <IO> Unit
+carryVerbProfile json flagValue stdlibDir entry =
   match carryProjectProfile flagValue stdlibDir entry
     Ok _ => ()
-    Err m => dieMsg ("error: " ++ m)
+    Err (ManifestFault le) if json => dieManifestJson stdlibDir entry le
+    Err fault => dieMsg (profileFaultText fault)
+
+-- Print a manifest's fault as the `{"files":[…]}` document of a failed load,
+-- and exit 1.
+dieManifestJson : String -> String -> LoadError -> <IO> Unit
+dieManifestJson stdlibDir entry le =
+  let (cj, _) = checkJsonLoadErr entry "" stdlibDir le
+  emitAbortTotal ()
+  println (ppCheckJson cj)
+  stageExit 1
 
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
@@ -2513,7 +2535,8 @@ runBuildJsonEntry a = match parseBuildArgs a
     println (cjBuildFailedJson "" msg)
     stageExit 1
   Ok (input, outOpt, _) => match selectBuildProfile a input
-    Err msg =>
+    Err (ManifestFault le) => dieManifestJson (buildStdlibDir ()) input le
+    Err (ProfileUsage msg) =>
       println (cjBuildFailedJson "" msg)
       stageExit 1
     Ok target =>
@@ -2624,27 +2647,24 @@ parseTarget name = match lookupProfile name
 -- `build`'s profile: `--target`, else the manifest's `[target] profile`, else
 -- `llvm/native-posix`.  Its backend picks the emitter, and it is carried to the
 -- emitter child, which checks the program against it before lowering.
-selectBuildProfile : Args -> String -> <IO> Result String BuildTarget
-selectBuildProfile a input =
-  let named = match lastValue "--target" a
-    Some v => Ok v
-    None =>
-      let stdlibDir = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
-      map (optionOr "llvm/native-posix") (manifestProfileOf stdlibDir input)
-  match named
-    Err m => Err ("error: " ++ m)
-    Ok name => match lookupProfile name
-      Err m => Err ("error: " ++ m)
-      Ok p => do
-        target <- parseTarget name
-        let _ = selectedProfile := Some p
-        Ok target
+selectBuildProfile : Args -> String -> <IO> Result ProfileFault BuildTarget
+selectBuildProfile a input = do
+  let flag = lastValue "--target" a
+  selected <- selectProjectProfile flag (buildStdlibDir ()) input
+  let name = optionOr "llvm/native-posix" (map profileName selected)
+  p <- mapErr (m => ProfileUsage ("error: " ++ m)) (lookupProfile name)
+  target <- mapErr ProfileUsage (parseTarget name)
+  let _ = selectedProfile := Some p
+  Ok target
+
+buildStdlibDir : Unit -> <IO> String
+buildStdlibDir () = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
 
 buildTargetOrDie : Args -> String -> <IO> BuildTarget
 buildTargetOrDie a input = match selectBuildProfile a input
   Ok target => target
-  Err msg =>
-    dieMsg msg
+  Err fault =>
+    dieMsg (profileFaultText fault)
     TNative
 
 finishBuildArgs : List String ->

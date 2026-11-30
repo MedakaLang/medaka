@@ -84,10 +84,10 @@ import driver.diagnostics.{
   internalFrontWalk,
 }
 import driver.loader.{
-  entryFileOf, findProjectRootOrSelf, parseCachedLocated, retainParsed,
-  clearLoadedSourceRecords, packageFaultsOf, targetSearchRoots
+  LoadError(..), entryFileOf, findProjectRootOrSelf, parseCachedLocated,
+  retainParsed, clearLoadedSourceRecords, packageFaultsOf, targetSearchRoots
 }
-import driver.package_graph.{entryDirOf}
+import driver.package_graph.{entryDirOf, faultSites}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
@@ -101,7 +101,7 @@ import support.source_index.{
   offsetToUtf16Position
 }
 import tools.lsp_positions.{locToLspRange, lspPositionToOffset, jRangeOfLoc}
-import driver.profile_select.{carryProjectProfile, manifestPathOf}
+import driver.profile_select.{carryManifestProfile, manifestPathOf}
 import frontend.parser.{
   parseResult,
   parseLocatedResult,
@@ -137,7 +137,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{partition, sortBy, zipWith}
+import list.{head, partition, sortBy, zipWith}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -1880,28 +1880,62 @@ bufferPath rootFile entryFile path =
 -- what changed: the `[target]` judgement first, then the analysis's.
 publishFor : String -> String -> String -> String -> String -> Docs -> <IO> Docs
 publishFor runtimeSrc coreSrc stdlibDir uri text docs =
-  let target = targetJudgement stdlibDir (pathOfUri uri)
+  let (target, atDoc) = targetJudgement stdlibDir (pathOfUri uri)
   let (Analysis judged sources kept) =
     analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs
-  publishJudged (docsKeep uri kept docs) sources (target ++ judged)
+  publishJudged
+    (docsKeep uri kept docs)
+    sources
+    (target ++ withDocFaults uri atDoc judged)
 
 -- The profile this analysis typechecks under is the one of the project holding
 -- `file`, chosen afresh per analysis because one server serves many projects.
--- A manifest whose `[target]` cannot be read is a diagnostic on the manifest,
--- owned by its project, and the file is analyzed under no profile.
+-- A manifest whose `[target]` cannot be read is the manifest's fault, published
+-- at its line and owned by its project; the document is given the same fault
+-- at the start of its first line, as a package fault is.  The file is analyzed
+-- under no profile.
 targetJudgement : String ->
   String ->
-  <IO> List (Owner, List (String, List Diag))
+  <IO> (List (Owner, List (String, List Diag)), List Diag)
 targetJudgement stdlibDir file =
-  let selected = carryProjectProfile None stdlibDir file
+  let selected = carryManifestProfile stdlibDir file
   match manifestPathOf stdlibDir file
-    None => []
+    None => ([], [])
     Some path =>
-      let faults = match selected
-        Ok _ => []
-        Err msg =>
-          [(path, [mkDiag SevError RModuleLoad msg (Some (Loc path 1 1 1 1))])]
-      [(OwnerTarget (dirOf path), faults)]
+      let owner = OwnerTarget (dirOf path)
+      match selected
+        Ok _ => ([(owner, [])], [])
+        Err le =>
+          let (_, _, d) = loadErrorDiag (Some stdlibDir) "" file le
+          let fault = withLoc (targetFaultLoc path le) d
+          ([(owner, [(path, [fault])])], atEntry file False fault)
+
+-- Where a `[target]` fault is published on its manifest [path]: at its line, or
+-- at the start of the file when the manifest cannot be read.
+targetFaultLoc : String -> LoadError -> Option Loc
+targetFaultLoc path (LoadPackages errs _) = do
+  err <- head errs
+  (_, line) <- head (faultSites err)
+  Some (Loc path line 0 line 0)
+targetFaultLoc _ _ = None
+
+withLoc : Option Loc -> Diag -> Diag
+withLoc loc (Diag sev code msg _ help fix) = Diag sev code msg loc help fix
+
+-- [judged] with [faults] added to what the open document [uri] states.
+withDocFaults : String ->
+  List Diag ->
+  List (Owner, List (String, List Diag)) ->
+  List (Owner, List (String, List Diag))
+withDocFaults _ [] judged = judged
+withDocFaults uri faults judged =
+  map
+    ((owner, files) =>
+      if owner == OwnerDoc uri then
+        (owner, files ++ [(pathOfUri uri, faults)])
+      else
+        (owner, files))
+    judged
 
 -- The single-document or project analysis of a freshly-edited buffer.  A
 -- buffer that does not parse is its parse error alone.

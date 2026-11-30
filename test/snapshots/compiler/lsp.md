@@ -1,5 +1,5 @@
 # META
-source_lines=2787
+source_lines=2821
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -88,10 +88,10 @@ import driver.diagnostics.{
   internalFrontWalk,
 }
 import driver.loader.{
-  entryFileOf, findProjectRootOrSelf, parseCachedLocated, retainParsed,
-  clearLoadedSourceRecords, packageFaultsOf, targetSearchRoots
+  LoadError(..), entryFileOf, findProjectRootOrSelf, parseCachedLocated,
+  retainParsed, clearLoadedSourceRecords, packageFaultsOf, targetSearchRoots
 }
-import driver.package_graph.{entryDirOf}
+import driver.package_graph.{entryDirOf, faultSites}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
@@ -105,7 +105,7 @@ import support.source_index.{
   offsetToUtf16Position
 }
 import tools.lsp_positions.{locToLspRange, lspPositionToOffset, jRangeOfLoc}
-import driver.profile_select.{carryProjectProfile, manifestPathOf}
+import driver.profile_select.{carryManifestProfile, manifestPathOf}
 import frontend.parser.{
   parseResult,
   parseLocatedResult,
@@ -141,7 +141,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{partition, sortBy, zipWith}
+import list.{head, partition, sortBy, zipWith}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -1884,28 +1884,62 @@ bufferPath rootFile entryFile path =
 -- what changed: the `[target]` judgement first, then the analysis's.
 publishFor : String -> String -> String -> String -> String -> Docs -> <IO> Docs
 publishFor runtimeSrc coreSrc stdlibDir uri text docs =
-  let target = targetJudgement stdlibDir (pathOfUri uri)
+  let (target, atDoc) = targetJudgement stdlibDir (pathOfUri uri)
   let (Analysis judged sources kept) =
     analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs
-  publishJudged (docsKeep uri kept docs) sources (target ++ judged)
+  publishJudged
+    (docsKeep uri kept docs)
+    sources
+    (target ++ withDocFaults uri atDoc judged)
 
 -- The profile this analysis typechecks under is the one of the project holding
 -- `file`, chosen afresh per analysis because one server serves many projects.
--- A manifest whose `[target]` cannot be read is a diagnostic on the manifest,
--- owned by its project, and the file is analyzed under no profile.
+-- A manifest whose `[target]` cannot be read is the manifest's fault, published
+-- at its line and owned by its project; the document is given the same fault
+-- at the start of its first line, as a package fault is.  The file is analyzed
+-- under no profile.
 targetJudgement : String ->
   String ->
-  <IO> List (Owner, List (String, List Diag))
+  <IO> (List (Owner, List (String, List Diag)), List Diag)
 targetJudgement stdlibDir file =
-  let selected = carryProjectProfile None stdlibDir file
+  let selected = carryManifestProfile stdlibDir file
   match manifestPathOf stdlibDir file
-    None => []
+    None => ([], [])
     Some path =>
-      let faults = match selected
-        Ok _ => []
-        Err msg =>
-          [(path, [mkDiag SevError RModuleLoad msg (Some (Loc path 1 1 1 1))])]
-      [(OwnerTarget (dirOf path), faults)]
+      let owner = OwnerTarget (dirOf path)
+      match selected
+        Ok _ => ([(owner, [])], [])
+        Err le =>
+          let (_, _, d) = loadErrorDiag (Some stdlibDir) "" file le
+          let fault = withLoc (targetFaultLoc path le) d
+          ([(owner, [(path, [fault])])], atEntry file False fault)
+
+-- Where a `[target]` fault is published on its manifest [path]: at its line, or
+-- at the start of the file when the manifest cannot be read.
+targetFaultLoc : String -> LoadError -> Option Loc
+targetFaultLoc path (LoadPackages errs _) = do
+  err <- head errs
+  (_, line) <- head (faultSites err)
+  Some (Loc path line 0 line 0)
+targetFaultLoc _ _ = None
+
+withLoc : Option Loc -> Diag -> Diag
+withLoc loc (Diag sev code msg _ help fix) = Diag sev code msg loc help fix
+
+-- [judged] with [faults] added to what the open document [uri] states.
+withDocFaults : String ->
+  List Diag ->
+  List (Owner, List (String, List Diag)) ->
+  List (Owner, List (String, List Diag))
+withDocFaults _ [] judged = judged
+withDocFaults uri faults judged =
+  map
+    ((owner, files) =>
+      if owner == OwnerDoc uri then
+        (owner, files ++ [(pathOfUri uri, faults)])
+      else
+        (owner, files))
+    judged
 
 -- The single-document or project analysis of a freshly-edited buffer.  A
 -- buffer that does not parse is its parse error alone.
@@ -2804,15 +2838,15 @@ unit = ()
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false) (mem "asArray" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "mkDiag" false) (mem "fileFront" false) (mem "FrontOutput" true) (mem "analyzeProjectKeyedSources" false) (mem "loadErrorDiag" false) (mem "projectEntryAnalysisOr" false) (mem "ProjectLoad" true) (mem "openQuery" false) (mem "GraphId" false) (mem "graphIdSame" false) (mem "stdlibExportsReader" false) (mem "clearProjectPassEntries" false) (mem "internalFrontWalk" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entryFileOf" false) (mem "findProjectRootOrSelf" false) (mem "parseCachedLocated" false) (mem "retainParsed" false) (mem "clearLoadedSourceRecords" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "entryFileOf" false) (mem "findProjectRootOrSelf" false) (mem "parseCachedLocated" false) (mem "retainParsed" false) (mem "clearLoadedSourceRecords" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "faultSites" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "baseName" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("tools" "lsp_publish") ((mem "Owner" true) (mem "Ledger" false) (mem "emptyLedger" false) (mem "withOwned" false) (mem "publications" false) (mem "fileUri" false) (mem "uriPath" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "lspPositionToOffset" false) (mem "jRangeOfLoc" false))))
-(DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false) (mem "manifestPathOf" false))))
+(DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false) (mem "manifestPathOf" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseLocatedResult" false) (mem "parseErrorDiagnostic" false) (mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "Positions" false) (mem "DeclPos" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveFile" false))))
@@ -2828,7 +2862,7 @@ unit = ()
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "RefIndex" false) (mem "buildRefIndexProjectWithParsed" false) (mem "binderAt" false) (mem "usesOf" false) (mem "defsOf" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "sortBy" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "partition" false) (mem "sortBy" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "fieldName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "Loc" true) (mem "Variant" false) (mem "ConPayload" true) (mem "LetBind" false) (mem "UsePath" true))))
 (DData Public "Docs" () ((variant "Docs" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Ledger") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kept"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int") (TyCon "SyntaxCache")))) ())
 (DData Abstract "Kept" () ((variant "KeptOne" (ConPos (TyCon "String") (TyCon "HoverEnv"))) (variant "KeptGraph" (ConPos (TyCon "String") (TyCon "GraphId") (TyCon "PartialAnalysis")))) ())
@@ -3203,9 +3237,17 @@ unit = ()
 (DTypeSig false "bufferPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "bufferPath" ((PVar "rootFile") (PVar "entryFile") (PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "entryFile")) (EVar "rootFile") (EVar "path")))
 (DTypeSig false "publishFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Docs")))))))))
-(DFunDef false "publishFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "docs")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "targetJudgement") (EVar "stdlibDir")) (EApp (EVar "pathOfUri") (EVar "uri")))) (DoLet false false (PCon "Analysis" (PVar "judged") (PVar "sources") (PVar "kept")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeDocument") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "text")) (EVar "docs"))) (DoExpr (EApp (EApp (EApp (EVar "publishJudged") (EApp (EApp (EApp (EVar "docsKeep") (EVar "uri")) (EVar "kept")) (EVar "docs"))) (EVar "sources")) (EBinOp "++" (EVar "target") (EVar "judged"))))))
-(DTypeSig false "targetJudgement" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
-(DFunDef false "targetJudgement" ((PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EApp (EVar "carryProjectProfile") (EVar "None")) (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "file")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "faults") (EMatch (EVar "selected") (arm (PCon "Ok" PWild) () (EListLit)) (arm (PCon "Err" (PVar "msg")) () (EListLit (ETuple (EVar "path") (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RModuleLoad")) (EVar "msg")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "path")) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))))))))))) (DoExpr (EListLit (ETuple (EApp (EVar "OwnerTarget") (EApp (EVar "dirOf") (EVar "path"))) (EVar "faults"))))))))))
+(DFunDef false "publishFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "docs")) (EBlock (DoLet false false (PTuple (PVar "target") (PVar "atDoc")) (EApp (EApp (EVar "targetJudgement") (EVar "stdlibDir")) (EApp (EVar "pathOfUri") (EVar "uri")))) (DoLet false false (PCon "Analysis" (PVar "judged") (PVar "sources") (PVar "kept")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeDocument") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "text")) (EVar "docs"))) (DoExpr (EApp (EApp (EApp (EVar "publishJudged") (EApp (EApp (EApp (EVar "docsKeep") (EVar "uri")) (EVar "kept")) (EVar "docs"))) (EVar "sources")) (EBinOp "++" (EVar "target") (EApp (EApp (EApp (EVar "withDocFaults") (EVar "uri")) (EVar "atDoc")) (EVar "judged")))))))
+(DTypeSig false "targetJudgement" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyCon "Diag")))))))
+(DFunDef false "targetJudgement" ((PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "file")) (arm (PCon "None") () (ETuple (EListLit) (EListLit))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "owner") (EApp (EVar "OwnerTarget") (EApp (EVar "dirOf") (EVar "path")))) (DoExpr (EMatch (EVar "selected") (arm (PCon "Ok" PWild) () (ETuple (EListLit (ETuple (EVar "owner") (EListLit))) (EListLit))) (arm (PCon "Err" (PVar "le")) () (EBlock (DoLet false false (PTuple PWild PWild (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "Some") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "file")) (EVar "le"))) (DoLet false false (PVar "fault") (EApp (EApp (EVar "withLoc") (EApp (EApp (EVar "targetFaultLoc") (EVar "path")) (EVar "le"))) (EVar "d"))) (DoExpr (ETuple (EListLit (ETuple (EVar "owner") (EListLit (ETuple (EVar "path") (EListLit (EVar "fault")))))) (EApp (EApp (EApp (EVar "atEntry") (EVar "file")) (EVar "False")) (EVar "fault"))))))))))))))
+(DTypeSig false "targetFaultLoc" (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DFunDef false "targetFaultLoc" ((PVar "path") (PCon "LoadPackages" (PVar "errs") PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EVar "errs"))) (ELam ((PVar "err")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EApp (EVar "faultSites") (EVar "err")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "line")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "path")) (EVar "line")) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0)))))))))))
+(DFunDef false "targetFaultLoc" (PWild PWild) (EVar "None"))
+(DTypeSig false "withLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Diag") (TyCon "Diag"))))
+(DFunDef false "withLoc" ((PVar "loc") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")))
+(DTypeSig false "withDocFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
+(DFunDef false "withDocFaults" (PWild (PList) (PVar "judged")) (EVar "judged"))
+(DFunDef false "withDocFaults" ((PVar "uri") (PVar "faults") (PVar "judged")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "owner") (PVar "files"))) (EIf (EBinOp "==" (EVar "owner") (EApp (EVar "OwnerDoc") (EVar "uri"))) (ETuple (EVar "owner") (EBinOp "++" (EVar "files") (EListLit (ETuple (EApp (EVar "pathOfUri") (EVar "uri")) (EVar "faults"))))) (ETuple (EVar "owner") (EVar "files"))))) (EVar "judged")))
 (DTypeSig false "analyzeDocument" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Analysis")))))))))
 (DFunDef false "analyzeDocument" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "docs")) (EBlock (DoLet false false (PVar "own") (ELam ((PVar "ds")) (EListLit (ETuple (EApp (EVar "OwnerDoc") (EVar "uri")) (EListLit (ETuple (EApp (EVar "pathOfUri") (EVar "uri")) (EVar "ds"))))))) (DoExpr (EMatch (EApp (EApp (EVar "parseCachedLocated") (EVar "projectParseCache")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "Analysis") (EApp (EVar "own") (EListLit (EApp (EApp (EVar "parseDiagnosticToDiag") (ELit (LString ""))) (EApp (EVar "parseErrorDiagnostic") (EVar "e")))))) (EVar "omEmpty")) (EVar "None"))) (arm (PCon "Ok" (PVar "decls")) () (EIf (EApp (EVar "anyImport") (EVar "decls")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "projectAnalysis") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "text")) (EVar "docs")) (EBlock (DoExpr (EApp (EApp (EVar "retainParsed") (EVar "projectParseCache")) (EListLit (EVar "text")))) (DoLet false false (PTuple (PVar "diags") (PVar "driven")) (EApp (EApp (EApp (EApp (EVar "singleDocumentDiagnostics") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "decls"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "$core.andThen") (EVar "driven")) (ELam ((PVar "report")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "report") "trPartial") "paModule") (EVar "userModuleId")) (EApp (EVar "Some") (EApp (EApp (EVar "KeptOne") (EVar "text")) (EApp (EVar "reportEnv") (EVar "report")))) (EVar "None"))))) (DoLet false false (PTuple (PVar "project") (PVar "atDoc")) (EApp (EApp (EApp (EVar "graphJudgement") (EVar "stdlibDir")) (EVar "uri")) (EVar "text"))) (DoExpr (EApp (EApp (EApp (EVar "Analysis") (EBinOp "++" (EVar "project") (EApp (EVar "own") (EBinOp "++" (EVar "diags") (EVar "atDoc"))))) (EVar "omEmpty")) (EVar "kept"))))))))))
 (DTypeSig false "graphJudgement" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyCon "Diag"))))))))
@@ -3318,15 +3360,15 @@ unit = ()
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false) (mem "asArray" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "mkDiag" false) (mem "fileFront" false) (mem "FrontOutput" true) (mem "analyzeProjectKeyedSources" false) (mem "loadErrorDiag" false) (mem "projectEntryAnalysisOr" false) (mem "ProjectLoad" true) (mem "openQuery" false) (mem "GraphId" false) (mem "graphIdSame" false) (mem "stdlibExportsReader" false) (mem "clearProjectPassEntries" false) (mem "internalFrontWalk" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entryFileOf" false) (mem "findProjectRootOrSelf" false) (mem "parseCachedLocated" false) (mem "retainParsed" false) (mem "clearLoadedSourceRecords" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "entryFileOf" false) (mem "findProjectRootOrSelf" false) (mem "parseCachedLocated" false) (mem "retainParsed" false) (mem "clearLoadedSourceRecords" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "faultSites" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "baseName" false) (mem "dirOf" false))))
 (DUse false (UseGroup ("tools" "lsp_publish") ((mem "Owner" true) (mem "Ledger" false) (mem "emptyLedger" false) (mem "withOwned" false) (mem "publications" false) (mem "fileUri" false) (mem "uriPath" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "lspPositionToOffset" false) (mem "jRangeOfLoc" false))))
-(DUse false (UseGroup ("driver" "profile_select") ((mem "carryProjectProfile" false) (mem "manifestPathOf" false))))
+(DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false) (mem "manifestPathOf" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseLocatedResult" false) (mem "parseErrorDiagnostic" false) (mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "Positions" false) (mem "DeclPos" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveFile" false))))
@@ -3342,7 +3384,7 @@ unit = ()
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "RefIndex" false) (mem "buildRefIndexProjectWithParsed" false) (mem "binderAt" false) (mem "usesOf" false) (mem "defsOf" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "sortBy" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "partition" false) (mem "sortBy" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "fieldName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "Loc" true) (mem "Variant" false) (mem "ConPayload" true) (mem "LetBind" false) (mem "UsePath" true))))
 (DData Public "Docs" () ((variant "Docs" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Ledger") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kept"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int") (TyCon "SyntaxCache")))) ())
 (DData Abstract "Kept" () ((variant "KeptOne" (ConPos (TyCon "String") (TyCon "HoverEnv"))) (variant "KeptGraph" (ConPos (TyCon "String") (TyCon "GraphId") (TyCon "PartialAnalysis")))) ())
@@ -3717,9 +3759,17 @@ unit = ()
 (DTypeSig false "bufferPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "bufferPath" ((PVar "rootFile") (PVar "entryFile") (PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "entryFile")) (EVar "rootFile") (EVar "path")))
 (DTypeSig false "publishFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Docs")))))))))
-(DFunDef false "publishFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "docs")) (EBlock (DoLet false false (PVar "target") (EApp (EApp (EVar "targetJudgement") (EVar "stdlibDir")) (EApp (EVar "pathOfUri") (EVar "uri")))) (DoLet false false (PCon "Analysis" (PVar "judged") (PVar "sources") (PVar "kept")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeDocument") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "text")) (EVar "docs"))) (DoExpr (EApp (EApp (EApp (EVar "publishJudged") (EApp (EApp (EApp (EVar "docsKeep") (EVar "uri")) (EVar "kept")) (EVar "docs"))) (EVar "sources")) (EBinOp "++" (EVar "target") (EVar "judged"))))))
-(DTypeSig false "targetJudgement" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
-(DFunDef false "targetJudgement" ((PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EApp (EVar "carryProjectProfile") (EVar "None")) (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "file")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "faults") (EMatch (EVar "selected") (arm (PCon "Ok" PWild) () (EListLit)) (arm (PCon "Err" (PVar "msg")) () (EListLit (ETuple (EVar "path") (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RModuleLoad")) (EVar "msg")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "path")) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))))))))))) (DoExpr (EListLit (ETuple (EApp (EVar "OwnerTarget") (EApp (EVar "dirOf") (EVar "path"))) (EVar "faults"))))))))))
+(DFunDef false "publishFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "docs")) (EBlock (DoLet false false (PTuple (PVar "target") (PVar "atDoc")) (EApp (EApp (EVar "targetJudgement") (EVar "stdlibDir")) (EApp (EVar "pathOfUri") (EVar "uri")))) (DoLet false false (PCon "Analysis" (PVar "judged") (PVar "sources") (PVar "kept")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeDocument") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "text")) (EVar "docs"))) (DoExpr (EApp (EApp (EApp (EVar "publishJudged") (EApp (EApp (EApp (EVar "docsKeep") (EVar "uri")) (EVar "kept")) (EVar "docs"))) (EVar "sources")) (EBinOp "++" (EVar "target") (EApp (EApp (EApp (EVar "withDocFaults") (EVar "uri")) (EVar "atDoc")) (EVar "judged")))))))
+(DTypeSig false "targetJudgement" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyCon "Diag")))))))
+(DFunDef false "targetJudgement" ((PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "file")) (arm (PCon "None") () (ETuple (EListLit) (EListLit))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "owner") (EApp (EVar "OwnerTarget") (EApp (EVar "dirOf") (EVar "path")))) (DoExpr (EMatch (EVar "selected") (arm (PCon "Ok" PWild) () (ETuple (EListLit (ETuple (EVar "owner") (EListLit))) (EListLit))) (arm (PCon "Err" (PVar "le")) () (EBlock (DoLet false false (PTuple PWild PWild (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "Some") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "file")) (EVar "le"))) (DoLet false false (PVar "fault") (EApp (EApp (EVar "withLoc") (EApp (EApp (EVar "targetFaultLoc") (EVar "path")) (EVar "le"))) (EVar "d"))) (DoExpr (ETuple (EListLit (ETuple (EVar "owner") (EListLit (ETuple (EVar "path") (EListLit (EVar "fault")))))) (EApp (EApp (EApp (EVar "atEntry") (EVar "file")) (EVar "False")) (EVar "fault"))))))))))))))
+(DTypeSig false "targetFaultLoc" (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DFunDef false "targetFaultLoc" ((PVar "path") (PCon "LoadPackages" (PVar "errs") PWild)) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EVar "errs"))) (ELam ((PVar "err")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "head") (EApp (EVar "faultSites") (EVar "err")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "line")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "path")) (EVar "line")) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0)))))))))))
+(DFunDef false "targetFaultLoc" (PWild PWild) (EVar "None"))
+(DTypeSig false "withLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Diag") (TyCon "Diag"))))
+(DFunDef false "withLoc" ((PVar "loc") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")))
+(DTypeSig false "withDocFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
+(DFunDef false "withDocFaults" (PWild (PList) (PVar "judged")) (EVar "judged"))
+(DFunDef false "withDocFaults" ((PVar "uri") (PVar "faults") (PVar "judged")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "owner") (PVar "files"))) (EIf (EBinOp "==" (EVar "owner") (EApp (EVar "OwnerDoc") (EVar "uri"))) (ETuple (EVar "owner") (EBinOp "++" (EVar "files") (EListLit (ETuple (EApp (EVar "pathOfUri") (EVar "uri")) (EVar "faults"))))) (ETuple (EVar "owner") (EVar "files"))))) (EVar "judged")))
 (DTypeSig false "analyzeDocument" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Analysis")))))))))
 (DFunDef false "analyzeDocument" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "docs")) (EBlock (DoLet false false (PVar "own") (ELam ((PVar "ds")) (EListLit (ETuple (EApp (EVar "OwnerDoc") (EVar "uri")) (EListLit (ETuple (EApp (EVar "pathOfUri") (EVar "uri")) (EVar "ds"))))))) (DoExpr (EMatch (EApp (EApp (EVar "parseCachedLocated") (EVar "projectParseCache")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "Analysis") (EApp (EVar "own") (EListLit (EApp (EApp (EVar "parseDiagnosticToDiag") (ELit (LString ""))) (EApp (EVar "parseErrorDiagnostic") (EVar "e")))))) (EVar "omEmpty")) (EVar "None"))) (arm (PCon "Ok" (PVar "decls")) () (EIf (EApp (EVar "anyImport") (EVar "decls")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "projectAnalysis") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "text")) (EVar "docs")) (EBlock (DoExpr (EApp (EApp (EVar "retainParsed") (EVar "projectParseCache")) (EListLit (EVar "text")))) (DoLet false false (PTuple (PVar "diags") (PVar "driven")) (EApp (EApp (EApp (EApp (EVar "singleDocumentDiagnostics") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "decls"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "$core.andThen") (EVar "driven")) (ELam ((PVar "report")) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "report") "trPartial") "paModule") (EVar "userModuleId")) (EApp (EVar "Some") (EApp (EApp (EVar "KeptOne") (EVar "text")) (EApp (EVar "reportEnv") (EVar "report")))) (EVar "None"))))) (DoLet false false (PTuple (PVar "project") (PVar "atDoc")) (EApp (EApp (EApp (EVar "graphJudgement") (EVar "stdlibDir")) (EVar "uri")) (EVar "text"))) (DoExpr (EApp (EApp (EApp (EVar "Analysis") (EBinOp "++" (EVar "project") (EApp (EVar "own") (EBinOp "++" (EVar "diags") (EVar "atDoc"))))) (EVar "omEmpty")) (EVar "kept"))))))))))
 (DTypeSig false "graphJudgement" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyCon "Diag"))))))))

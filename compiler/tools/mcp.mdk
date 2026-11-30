@@ -65,6 +65,8 @@ import driver.diagnostics.{
   stdlibExportsReader,
   checkJsonSingle,
   checkJsonFile,
+  checkJsonLoadErr,
+  ppCheckJson,
   cjAllToJson,
   cjFileEntry,
   parseErrDiag,
@@ -123,7 +125,7 @@ import tools.lint.{
 }
 import tools.test_cmd.{runTestGradedReportParts, TestReportError(..)}
 import driver.interface_files.{lastPreludeStaleLine}
-import driver.profile_select.{carryProjectProfile}
+import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import tools.doctest.{
   Example,
@@ -570,8 +572,10 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
       "medaka_check: missing argument — provide exactly one of 'file' or 'source'"
   (Some path, None) => match readFile path
     Err e => cannotReadFile "medaka_check" path e
-    Ok _ => match carryProjectProfile None stdlibDir path
-      Err m => toolArgError ("medaka_check: error: " ++ m)
+    Ok _ => match carryManifestProfile stdlibDir path
+      Err le =>
+        let (cj, _) = checkJsonLoadErr path "" stdlibDir le
+        toolTextResult (ppCheckJson cj) True
       Ok _ =>
         let (json, hasErr) =
           checkJsonFile False runtimeSrc coreSrc path stdlibDir
@@ -2029,7 +2033,7 @@ selectToolProfile stdlibDir args = match fieldStr "file" args
   Some path =>
     bestEffort
       "an unreadable [target] leaves no profile selected, and medaka_check reports it"
-      (carryProjectProfile None stdlibDir path)
+      (carryManifestProfile stdlibDir path)
   None => selectedProfile := None
 
 -- ── request dispatch ─────────────────────────────────────────────────────────
