@@ -2678,8 +2678,8 @@ methodGrantKey ifaceWord method = "\{ifaceWord}#\{method}"
 
 -- The binder-name and grant state belong to the lineage (`Lineage`), so a row
 -- outlives the drive that wrote it, and each table is kept by what its key is:
---   * an evidence ordinal (`gsOccs`, `gsGrantOnly`) never repeats in a lineage, so
---     the rows stay;
+--   * each drive starts empty occurrence tables (`gsOccs`, `gsGrantOnly`).
+--     A saved module restores the rows under its evidence ordinals;
 --   * a variable id or scope ordinal the drive mints afresh (`lasQuantified`,
 --     `gsSourceless`, `gsBodies`) and a module's file-bound site (`gsBounds`,
 --     `gsValueBounds`) are cleared when the lineage starts (`graphLineageRun`); a
