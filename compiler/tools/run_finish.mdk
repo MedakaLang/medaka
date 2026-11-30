@@ -1,8 +1,5 @@
 import tools.run_args.{RunEngine(..)}
-import tools.vm_run.{
-  RunProgram(..), runVmProgram, LinkVerdict(..), ServedStdlib(..), VmPath(..),
-  vmPathFor, vmLinkVerdict
-}
+import tools.vm_run.{RunProgram(..), runVmProgram, LinkVerdict, ServedStdlib}
 import tools.vm_report.{VmReportSpec(..)}
 import eval.eval.{
   evalModulesOutputRunFacts, currentEvalFile, runJsonMode, pendingRunDiags
@@ -32,65 +29,6 @@ public export data RunOptions = RunOptions {
   jsonMode : Bool,
   link : Result String LinkVerdict,
   served : Option ServedStdlib,
-}
-
--- How `run` drives the program: serving its stdlib modules from their
--- interface files, or checking every module.
-public export data RunDrive =
-  | ServeStdlib
-  | ServeTrees
-  | CheckAll
-  deriving (Eq, Debug)
-
--- What `run`'s drive is chosen from, all of it known before the drive: the
--- engine, the VM's link verdict, whether `--json` was given, whether interface
--- files are read at all (`MEDAKA_NO_INTERFACE`) and whether the program loads a
--- stdlib module.
-public export data DriveFacts = DriveFacts {
-  dfEngine : RunEngine,
-  dfLink : Result String LinkVerdict,
-  dfJson : Bool,
-  dfInterfaces : Bool,
-  dfStdlibImport : Bool,
-}
-
--- A linked VM lowers only the user modules. A plain evaluator run can
--- instead take the marked library trees from the files its loader verified.
-export
-runDriveFor : DriveFacts -> RunDrive
-runDriveFor facts = match (facts.dfEngine, facts.dfLink)
-  (VmEngine, Ok verdict) if facts.dfInterfaces
-    && facts.dfStdlibImport
-    && vmPathFor verdict.linkPolicy facts.dfJson verdict.linkApplicable
-      == ViaPackage => ServeStdlib
-  (EvalEngine, _) if facts.dfInterfaces
-    && facts.dfStdlibImport
-    && not facts.dfJson => ServeTrees
-  _ => CheckAll
-
--- The VM's link verdict for the stdlib under [stdlibRoot]; the eval engine
--- reads no package, and never reads this.
-export
-runLinkVerdict : RunEngine ->
-  String ->
-  (Unit -> <IO> Option (List (String, String))) ->
-  <IO, FileRead> Result String LinkVerdict
-runLinkVerdict EvalEngine _ _ = Err "the eval engine links no package"
-runLinkVerdict VmEngine root loaded = vmLinkVerdict root loaded
-
--- What the VM is told of a drive that served the stdlib: the drive's stamped
--- stdlib declarations [modules], and [fullDrive], a full drive of the same
--- program (`ServedStdlib`); None for a drive that checked every module.
-export
-servedFor : RunDrive ->
-  List (String, List Decl) ->
-  (Unit -> <IO> Result String RunProgram) ->
-  Option ServedStdlib
-servedFor ServeTrees _ _ = None
-servedFor CheckAll _ _ = None
-servedFor ServeStdlib modules fullDrive = Some ServedStdlib {
-  stampedModules = modules,
-  fullDrive = fullDrive,
 }
 
 -- A full redrive and a served drive both execute the trees and use the facts
