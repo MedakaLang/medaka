@@ -1,5 +1,5 @@
 # META
-source_lines=513
+source_lines=531
 stages=DESUGAR,MARK
 # SOURCE
 -- S-expression values with one canonical rendering and a fail-closed reader.
@@ -182,66 +182,84 @@ quotedText b i j esc
 
 -- ── the tree reader ─────────────────────────────────────────────────────────
 
--- Reads the node at or after `p0`; returns it with the index after it.
-readNode : String -> ByteBlock -> Int -> Int -> Result SexpError (SExp, Int)
-readNode text b n p0 =
-  let p = skipWsAt b n p0
+data SexpInput = SexpInput { text : String, bytes : ByteBlock, size : Int }
+
+-- Each open list keeps its opening byte and its children in reverse order.
+-- The root has opening offset -1. Nested lists retain their parent on the stack.
+readNodes : SexpInput ->
+  Int ->
+  Int ->
+  List SExp ->
+  List (Int, List SExp) ->
+  Result SexpError SExp
+readNodes input pos open items parents =
+  let bytes = input.bytes
+  let n = input.size
+  let p = skipWsAt bytes n pos
   if p >= n then
-    failAt p "unexpected end of input"
+    if open < 0 then
+      failAt p "empty input"
+    else
+      failAt open "unbalanced open paren"
   else
-    let c = byteBlockGetUnsafe p b
+    let c = byteBlockGetUnsafe p bytes
     if isOpenByte c then
-      readItems text b n p (p + 1) []
-    else if isQuoteByte c then match scanQuote b n (p + 1) False
+      readNodes input (p + 1) p [] ((open, items) :: parents)
+    else if isCloseByte c then match parents
+      [] => failAt p "unbalanced close paren"
+      (outer, before) :: rest =>
+        keepNode input (p + 1) outer before rest (SList (reverse items))
+    else if isQuoteByte c then match scanQuote bytes n (p + 1) False
       (e, esc) =>
         if e >= 0 then
-          Ok (SAtom (quotedText b (p + 1) e esc), e + 1)
+          keepNode
+            input
+            (e + 1)
+            open
+            items
+            parents
+            (SAtom (quotedText bytes (p + 1) e esc))
         else if e == -1 then
           failAt p "unterminated string"
         else
           failAt (-2 - e) "bad escape"
-    else if isCloseByte c then
-      failAt p "unbalanced close paren"
     else if isSemiByte c || isBackslashByte c then
       failAt p "unexpected character outside a quoted atom"
     else
-      let e = bareEnd b n p
-      if e < n && isStrayByte (byteBlockGetUnsafe e b) then
+      let e = bareEnd bytes n p
+      if e < n && isStrayByte (byteBlockGetUnsafe e bytes) then
         failAt e "unexpected character inside a bare atom"
       else
-        Ok (SAtom (stringSliceBytes p e text), e)
+        keepNode
+          input
+          e
+          open
+          items
+          parents
+          (SAtom (stringSliceBytes p e input.text))
 
-readItems : String ->
-  ByteBlock ->
-  Int ->
+keepNode : SexpInput ->
   Int ->
   Int ->
   List SExp ->
-  Result SexpError (SExp, Int)
-readItems text b n open p1 acc0 = go p1 acc0
-  where
-    go p0 acc =
-      let p = skipWsAt b n p0
-      if p >= n then
-        failAt open "unbalanced open paren"
-      else if isCloseByte (byteBlockGetUnsafe p b) then
-        Ok (SList (reverse acc), p + 1)
-      else match readNode text b n p
-        Err e => Err e
-        Ok (item, q) => go q (item :: acc)
+  List (Int, List SExp) ->
+  SExp ->
+  Result SexpError SExp
+keepNode input pos open items parents item =
+  if open >= 0 then
+    readNodes input pos open (item :: items) parents
+  else
+    let next = skipWsAt input.bytes input.size pos
+    if next >= input.size then
+      Ok item
+    else
+      failAt next "trailing text after the first node"
 
 export
 parseSExp : String -> Result SexpError SExp
 parseSExp text =
-  let b = byteBlockFromString text
-  let n = byteBlockLength b
-  let p = skipWsAt b n 0
-  if p >= n then
-    failAt p "empty input"
-  else do
-    (node, q) <- readNode text b n p
-    let r = skipWsAt b n q
-    if r >= n then Ok node else failAt r "trailing text after the first node"
+  let bytes = byteBlockFromString text
+  readNodes (SexpInput text bytes (byteBlockLength bytes)) 0 (-1) [] []
 
 -- ── the cursor ──────────────────────────────────────────────────────────────
 -- A decoder reads values straight off the bytes, with no `SExp` in between.
@@ -570,12 +588,13 @@ skipNodeAt b n p depth inQ
 (DFunDef false "unescapeGo" ((PVar "b") (PVar "i0") (PVar "j") (PVar "out") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "j")) (EVar "k") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isBackslashByte") (EVar "c")) (EBlock (DoLet false false (PVar "letter") (EApp (EApp (EVar "byteBlockGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EVar "k")) (EApp (EApp (EVar "optionOr") (EVar "letter")) (EApp (EVar "unescapeByte") (EVar "letter")))) (EVar "out"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EVar "k")) (EVar "c")) (EVar "out"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "k") (ELit (LInt 1))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "k0"))))
 (DTypeSig false "quotedText" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "String"))))))
 (DFunDef false "quotedText" ((PVar "b") (PVar "i") (PVar "j") (PVar "esc")) (EIf (EVar "esc") (EBlock (DoLet false false (PVar "out") (EApp (EVar "byteBlockMake") (EBinOp "-" (EVar "j") (EVar "i")))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EApp (EVar "unescapeGo") (EVar "b")) (EVar "i")) (EVar "j")) (EVar "out")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "byteBlockToString") (EApp (EApp (EVar "byteBlockCopyUnsafe") (EVar "k")) (EVar "out"))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "sliceText") (EVar "b")) (EVar "i")) (EVar "j")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "readNode" (TyFun (TyCon "String") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "SExp") (TyCon "Int"))))))))
-(DFunDef false "readNode" ((PVar "text") (PVar "b") (PVar "n") (PVar "p0")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "b")) (EVar "n")) (EVar "p0"))) (DoExpr (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unexpected end of input"))) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isOpenByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "readItems") (EVar "text")) (EVar "b")) (EVar "n")) (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EListLit)) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EMatch (EApp (EApp (EApp (EApp (EVar "scanQuote") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "False")) (arm (PTuple (PVar "e") (PVar "esc")) () (EIf (EBinOp ">=" (EVar "e") (ELit (LInt 0))) (EApp (EVar "Ok") (ETuple (EApp (EVar "SAtom") (EApp (EApp (EApp (EApp (EVar "quotedText") (EVar "b")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "e")) (EVar "esc"))) (EBinOp "+" (EVar "e") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "e") (EUnOp "-" (ELit (LInt 1)))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unterminated string"))) (EApp (EApp (EVar "failAt") (EBinOp "-" (EUnOp "-" (ELit (LInt 2))) (EVar "e"))) (ELit (LString "bad escape"))))))) (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unbalanced close paren"))) (EIf (EBinOp "||" (EApp (EVar "isSemiByte") (EVar "c")) (EApp (EVar "isBackslashByte") (EVar "c"))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unexpected character outside a quoted atom"))) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "bareEnd") (EVar "b")) (EVar "n")) (EVar "p"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "e") (EVar "n")) (EApp (EVar "isStrayByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "e")) (EVar "b")))) (EApp (EApp (EVar "failAt") (EVar "e")) (ELit (LString "unexpected character inside a bare atom"))) (EApp (EVar "Ok") (ETuple (EApp (EVar "SAtom") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "p")) (EVar "e")) (EVar "text"))) (EVar "e"))))))))))))))))
-(DTypeSig false "readItems" (TyFun (TyCon "String") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "SExp") (TyCon "Int"))))))))))
-(DFunDef false "readItems" ((PVar "text") (PVar "b") (PVar "n") (PVar "open") (PVar "p1") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "p0") (PVar "acc")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "b")) (EVar "n")) (EVar "p0"))) (DoExpr (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EApp (EApp (EVar "failAt") (EVar "open")) (ELit (LString "unbalanced open paren"))) (EIf (EApp (EVar "isCloseByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (EApp (EVar "Ok") (ETuple (EApp (EVar "SList") (EApp (EVar "reverse") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (EMatch (EApp (EApp (EApp (EApp (EVar "readNode") (EVar "text")) (EVar "b")) (EVar "n")) (EVar "p")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PVar "item") (PVar "q"))) () (EApp (EApp (EVar "go") (EVar "q")) (EBinOp "::" (EVar "item") (EVar "acc")))))))))))) (EApp (EApp (EVar "go") (EVar "p1")) (EVar "acc0"))))
+(DData Private "SexpInput" () ((variant "SexpInput" (ConNamed (field "text" (TyCon "String")) (field "bytes" (TyCon "ByteBlock")) (field "size" (TyCon "Int"))))) ())
+(DTypeSig false "readNodes" (TyFun (TyCon "SexpInput") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "SExp")))) (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "SExp"))))))))
+(DFunDef false "readNodes" ((PVar "input") (PVar "pos") (PVar "open") (PVar "items") (PVar "parents")) (EBlock (DoLet false false (PVar "bytes") (EFieldAccess (EVar "input") "bytes")) (DoLet false false (PVar "n") (EFieldAccess (EVar "input") "size")) (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "bytes")) (EVar "n")) (EVar "pos"))) (DoExpr (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EIf (EBinOp "<" (EVar "open") (ELit (LInt 0))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "empty input"))) (EApp (EApp (EVar "failAt") (EVar "open")) (ELit (LString "unbalanced open paren")))) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "bytes"))) (DoExpr (EIf (EApp (EVar "isOpenByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "readNodes") (EVar "input")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "p")) (EListLit)) (EBinOp "::" (ETuple (EVar "open") (EVar "items")) (EVar "parents"))) (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EMatch (EVar "parents") (arm (PList) () (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unbalanced close paren")))) (arm (PCons (PTuple (PVar "outer") (PVar "before")) (PVar "rest")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepNode") (EVar "input")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "outer")) (EVar "before")) (EVar "rest")) (EApp (EVar "SList") (EApp (EVar "reverse") (EVar "items")))))) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EMatch (EApp (EApp (EApp (EApp (EVar "scanQuote") (EVar "bytes")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "False")) (arm (PTuple (PVar "e") (PVar "esc")) () (EIf (EBinOp ">=" (EVar "e") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepNode") (EVar "input")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))) (EVar "open")) (EVar "items")) (EVar "parents")) (EApp (EVar "SAtom") (EApp (EApp (EApp (EApp (EVar "quotedText") (EVar "bytes")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "e")) (EVar "esc")))) (EIf (EBinOp "==" (EVar "e") (EUnOp "-" (ELit (LInt 1)))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unterminated string"))) (EApp (EApp (EVar "failAt") (EBinOp "-" (EUnOp "-" (ELit (LInt 2))) (EVar "e"))) (ELit (LString "bad escape"))))))) (EIf (EBinOp "||" (EApp (EVar "isSemiByte") (EVar "c")) (EApp (EVar "isBackslashByte") (EVar "c"))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unexpected character outside a quoted atom"))) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "bareEnd") (EVar "bytes")) (EVar "n")) (EVar "p"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "e") (EVar "n")) (EApp (EVar "isStrayByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "e")) (EVar "bytes")))) (EApp (EApp (EVar "failAt") (EVar "e")) (ELit (LString "unexpected character inside a bare atom"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepNode") (EVar "input")) (EVar "e")) (EVar "open")) (EVar "items")) (EVar "parents")) (EApp (EVar "SAtom") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "p")) (EVar "e")) (EFieldAccess (EVar "input") "text")))))))))))))))))
+(DTypeSig false "keepNode" (TyFun (TyCon "SexpInput") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "SExp")))) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "SExp")))))))))
+(DFunDef false "keepNode" ((PVar "input") (PVar "pos") (PVar "open") (PVar "items") (PVar "parents") (PVar "item")) (EIf (EBinOp ">=" (EVar "open") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EVar "readNodes") (EVar "input")) (EVar "pos")) (EVar "open")) (EBinOp "::" (EVar "item") (EVar "items"))) (EVar "parents")) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EApp (EVar "skipWsAt") (EFieldAccess (EVar "input") "bytes")) (EFieldAccess (EVar "input") "size")) (EVar "pos"))) (DoExpr (EIf (EBinOp ">=" (EVar "next") (EFieldAccess (EVar "input") "size")) (EApp (EVar "Ok") (EVar "item")) (EApp (EApp (EVar "failAt") (EVar "next")) (ELit (LString "trailing text after the first node"))))))))
 (DTypeSig true "parseSExp" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "SExp"))))
-(DFunDef false "parseSExp" ((PVar "text")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "b"))) (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "b")) (EVar "n")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "empty input"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readNode") (EVar "text")) (EVar "b")) (EVar "n")) (EVar "p"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "node") (PVar "q")) () (ELet false (PVar "r") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "b")) (EVar "n")) (EVar "q")) (EIf (EBinOp ">=" (EVar "r") (EVar "n")) (EApp (EVar "Ok") (EVar "node")) (EApp (EApp (EVar "failAt") (EVar "r")) (ELit (LString "trailing text after the first node")))))))))))))
+(DFunDef false "parseSExp" ((PVar "text")) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "readNodes") (EApp (EApp (EApp (EVar "SexpInput") (EVar "text")) (EVar "bytes")) (EApp (EVar "byteBlockLength") (EVar "bytes")))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)) (EListLit)))))
 (DData Abstract "SexpCursor" () ((variant "SexpCursor" (ConNamed (field "scBytes" (TyCon "ByteBlock")) (field "scLen" (TyCon "Int")) (field "scPos" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "scFailAt" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DTypeSig true "cursorOf" (TyFun (TyCon "String") (TyCon "SexpCursor")))
 (DFunDef false "cursorOf" ((PVar "text")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoExpr (ERecordCreate "SexpCursor" ((fa "scBytes" (EVar "b")) (fa "scLen" (EApp (EVar "byteBlockLength") (EVar "b"))) (fa "scPos" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "scFailAt" (EApp (EVar "Ref") (EUnOp "-" (ELit (LInt 1))))))))))
@@ -683,12 +702,13 @@ skipNodeAt b n p depth inQ
 (DFunDef false "unescapeGo" ((PVar "b") (PVar "i0") (PVar "j") (PVar "out") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "j")) (EVar "k") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isBackslashByte") (EVar "c")) (EBlock (DoLet false false (PVar "letter") (EApp (EApp (EVar "byteBlockGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EVar "k")) (EApp (EApp (EVar "optionOr") (EVar "letter")) (EApp (EVar "unescapeByte") (EVar "letter")))) (EVar "out"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EVar "k")) (EVar "c")) (EVar "out"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "k") (ELit (LInt 1))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "k0"))))
 (DTypeSig false "quotedText" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "String"))))))
 (DFunDef false "quotedText" ((PVar "b") (PVar "i") (PVar "j") (PVar "esc")) (EIf (EVar "esc") (EBlock (DoLet false false (PVar "out") (EApp (EVar "byteBlockMake") (EBinOp "-" (EVar "j") (EVar "i")))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EApp (EVar "unescapeGo") (EVar "b")) (EVar "i")) (EVar "j")) (EVar "out")) (ELit (LInt 0)))) (DoExpr (EApp (EVar "byteBlockToString") (EApp (EApp (EVar "byteBlockCopyUnsafe") (EVar "k")) (EVar "out"))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "sliceText") (EVar "b")) (EVar "i")) (EVar "j")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "readNode" (TyFun (TyCon "String") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "SExp") (TyCon "Int"))))))))
-(DFunDef false "readNode" ((PVar "text") (PVar "b") (PVar "n") (PVar "p0")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "b")) (EVar "n")) (EVar "p0"))) (DoExpr (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unexpected end of input"))) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (DoExpr (EIf (EApp (EVar "isOpenByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "readItems") (EVar "text")) (EVar "b")) (EVar "n")) (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EListLit)) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EMatch (EApp (EApp (EApp (EApp (EVar "scanQuote") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "False")) (arm (PTuple (PVar "e") (PVar "esc")) () (EIf (EBinOp ">=" (EVar "e") (ELit (LInt 0))) (EApp (EVar "Ok") (ETuple (EApp (EVar "SAtom") (EApp (EApp (EApp (EApp (EVar "quotedText") (EVar "b")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "e")) (EVar "esc"))) (EBinOp "+" (EVar "e") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "e") (EUnOp "-" (ELit (LInt 1)))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unterminated string"))) (EApp (EApp (EVar "failAt") (EBinOp "-" (EUnOp "-" (ELit (LInt 2))) (EVar "e"))) (ELit (LString "bad escape"))))))) (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unbalanced close paren"))) (EIf (EBinOp "||" (EApp (EVar "isSemiByte") (EVar "c")) (EApp (EVar "isBackslashByte") (EVar "c"))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unexpected character outside a quoted atom"))) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "bareEnd") (EVar "b")) (EVar "n")) (EVar "p"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "e") (EVar "n")) (EApp (EVar "isStrayByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "e")) (EVar "b")))) (EApp (EApp (EVar "failAt") (EVar "e")) (ELit (LString "unexpected character inside a bare atom"))) (EApp (EVar "Ok") (ETuple (EApp (EVar "SAtom") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "p")) (EVar "e")) (EVar "text"))) (EVar "e"))))))))))))))))
-(DTypeSig false "readItems" (TyFun (TyCon "String") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "SExp") (TyCon "Int"))))))))))
-(DFunDef false "readItems" ((PVar "text") (PVar "b") (PVar "n") (PVar "open") (PVar "p1") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "p0") (PVar "acc")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "b")) (EVar "n")) (EVar "p0"))) (DoExpr (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EApp (EApp (EVar "failAt") (EVar "open")) (ELit (LString "unbalanced open paren"))) (EIf (EApp (EVar "isCloseByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))) (EApp (EVar "Ok") (ETuple (EApp (EVar "SList") (EApp (EVar "reverse") (EVar "acc"))) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (EMatch (EApp (EApp (EApp (EApp (EVar "readNode") (EVar "text")) (EVar "b")) (EVar "n")) (EVar "p")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PVar "item") (PVar "q"))) () (EApp (EApp (EVar "go") (EVar "q")) (EBinOp "::" (EVar "item") (EVar "acc")))))))))))) (EApp (EApp (EVar "go") (EVar "p1")) (EVar "acc0"))))
+(DData Private "SexpInput" () ((variant "SexpInput" (ConNamed (field "text" (TyCon "String")) (field "bytes" (TyCon "ByteBlock")) (field "size" (TyCon "Int"))))) ())
+(DTypeSig false "readNodes" (TyFun (TyCon "SexpInput") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "SExp")))) (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "SExp"))))))))
+(DFunDef false "readNodes" ((PVar "input") (PVar "pos") (PVar "open") (PVar "items") (PVar "parents")) (EBlock (DoLet false false (PVar "bytes") (EFieldAccess (EVar "input") "bytes")) (DoLet false false (PVar "n") (EFieldAccess (EVar "input") "size")) (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "bytes")) (EVar "n")) (EVar "pos"))) (DoExpr (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EIf (EBinOp "<" (EVar "open") (ELit (LInt 0))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "empty input"))) (EApp (EApp (EVar "failAt") (EVar "open")) (ELit (LString "unbalanced open paren")))) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "bytes"))) (DoExpr (EIf (EApp (EVar "isOpenByte") (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "readNodes") (EVar "input")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "p")) (EListLit)) (EBinOp "::" (ETuple (EVar "open") (EVar "items")) (EVar "parents"))) (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EMatch (EVar "parents") (arm (PList) () (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unbalanced close paren")))) (arm (PCons (PTuple (PVar "outer") (PVar "before")) (PVar "rest")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepNode") (EVar "input")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "outer")) (EVar "before")) (EVar "rest")) (EApp (EVar "SList") (EApp (EVar "reverse") (EVar "items")))))) (EIf (EApp (EVar "isQuoteByte") (EVar "c")) (EMatch (EApp (EApp (EApp (EApp (EVar "scanQuote") (EVar "bytes")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "False")) (arm (PTuple (PVar "e") (PVar "esc")) () (EIf (EBinOp ">=" (EVar "e") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepNode") (EVar "input")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))) (EVar "open")) (EVar "items")) (EVar "parents")) (EApp (EVar "SAtom") (EApp (EApp (EApp (EApp (EVar "quotedText") (EVar "bytes")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "e")) (EVar "esc")))) (EIf (EBinOp "==" (EVar "e") (EUnOp "-" (ELit (LInt 1)))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unterminated string"))) (EApp (EApp (EVar "failAt") (EBinOp "-" (EUnOp "-" (ELit (LInt 2))) (EVar "e"))) (ELit (LString "bad escape"))))))) (EIf (EBinOp "||" (EApp (EVar "isSemiByte") (EVar "c")) (EApp (EVar "isBackslashByte") (EVar "c"))) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "unexpected character outside a quoted atom"))) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "bareEnd") (EVar "bytes")) (EVar "n")) (EVar "p"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "e") (EVar "n")) (EApp (EVar "isStrayByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "e")) (EVar "bytes")))) (EApp (EApp (EVar "failAt") (EVar "e")) (ELit (LString "unexpected character inside a bare atom"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "keepNode") (EVar "input")) (EVar "e")) (EVar "open")) (EVar "items")) (EVar "parents")) (EApp (EVar "SAtom") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "p")) (EVar "e")) (EFieldAccess (EVar "input") "text")))))))))))))))))
+(DTypeSig false "keepNode" (TyFun (TyCon "SexpInput") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "SExp")))) (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "SExp")))))))))
+(DFunDef false "keepNode" ((PVar "input") (PVar "pos") (PVar "open") (PVar "items") (PVar "parents") (PVar "item")) (EIf (EBinOp ">=" (EVar "open") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EVar "readNodes") (EVar "input")) (EVar "pos")) (EVar "open")) (EBinOp "::" (EVar "item") (EVar "items"))) (EVar "parents")) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EApp (EVar "skipWsAt") (EFieldAccess (EVar "input") "bytes")) (EFieldAccess (EVar "input") "size")) (EVar "pos"))) (DoExpr (EIf (EBinOp ">=" (EVar "next") (EFieldAccess (EVar "input") "size")) (EApp (EVar "Ok") (EVar "item")) (EApp (EApp (EVar "failAt") (EVar "next")) (ELit (LString "trailing text after the first node"))))))))
 (DTypeSig true "parseSExp" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "SExp"))))
-(DFunDef false "parseSExp" ((PVar "text")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoLet false false (PVar "n") (EApp (EVar "byteBlockLength") (EVar "b"))) (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "b")) (EVar "n")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "p") (EVar "n")) (EApp (EApp (EVar "failAt") (EVar "p")) (ELit (LString "empty input"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readNode") (EVar "text")) (EVar "b")) (EVar "n")) (EVar "p"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "node") (PVar "q")) () (ELet false (PVar "r") (EApp (EApp (EApp (EVar "skipWsAt") (EVar "b")) (EVar "n")) (EVar "q")) (EIf (EBinOp ">=" (EVar "r") (EVar "n")) (EApp (EVar "Ok") (EVar "node")) (EApp (EApp (EVar "failAt") (EVar "r")) (ELit (LString "trailing text after the first node")))))))))))))
+(DFunDef false "parseSExp" ((PVar "text")) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "readNodes") (EApp (EApp (EApp (EVar "SexpInput") (EVar "text")) (EVar "bytes")) (EApp (EVar "byteBlockLength") (EVar "bytes")))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)) (EListLit)))))
 (DData Abstract "SexpCursor" () ((variant "SexpCursor" (ConNamed (field "scBytes" (TyCon "ByteBlock")) (field "scLen" (TyCon "Int")) (field "scPos" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "scFailAt" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DTypeSig true "cursorOf" (TyFun (TyCon "String") (TyCon "SexpCursor")))
 (DFunDef false "cursorOf" ((PVar "text")) (EBlock (DoLet false false (PVar "b") (EApp (EVar "byteBlockFromString") (EVar "text"))) (DoExpr (ERecordCreate "SexpCursor" ((fa "scBytes" (EVar "b")) (fa "scLen" (EApp (EVar "byteBlockLength") (EVar "b"))) (fa "scPos" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "scFailAt" (EApp (EVar "Ref") (EUnOp "-" (ELit (LInt 1))))))))))
