@@ -976,7 +976,10 @@ public export data ScopeAnswers = ScopeAnswers {
 -- lint-disable-next-line rule-clone-type
 public export data StepKeys =
   | Recording (List (Option String))
+  | RecordingWithFiles (List (Option String)) (OrdMap String)
+  | RecordingWithTrees (List (Option String)) (OrdMap String)
   | ReadOnly (List (Option String))
+  | ReadOnlyTrees (List (Option String))
 
 -- What one graph drive is handed besides its output selection: [daValueMain] is the
 -- caller's value-main candidate (`autoPrintWanted`), [daExecutes] names the `async`

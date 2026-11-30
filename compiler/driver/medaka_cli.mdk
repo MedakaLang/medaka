@@ -1,12 +1,12 @@
 import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
 }
-import tools.run_finish.{
-  finishRun, RunOptions(..), RunDrive(..), DriveFacts(..), runDriveFor,
-  runLinkVerdict, servedFor, checkedRunProgram
+import tools.run_finish.{finishRun, RunOptions(..), checkedRunProgram}
+import tools.run_drive.{
+  RunDrive(..), DriveFacts(..), runDriveFor, runLinkVerdict, servedFor, seedRun,
+  elaborateRun
 }
 import support.diag_codes.{DiagCode(..), codeText}
-import driver.main_autoprint.{executedMainInputs}
 import fs.{errCode, isDir}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), InvocationProtocol(..)
@@ -69,6 +69,7 @@ import driver.interface_files.{
   reportStaleLine,
   seedStdlibFiles,
   interfacesDisabled,
+  stdlibModuleParser,
   loadsStdlibModule,
   packageSourceDigests,
 }
@@ -107,12 +108,16 @@ import support.timer.{
   flushPerfSinkProse,
 }
 import list.{sortOn, head, last}
-import driver.profile_select.{manifestProfileOf, carryProjectProfile}
+import driver.profile_select.{
+  ProfileFault(..), carryVerbProfile, dieManifestJson, profileFaultText,
+  selectProjectProfile
+}
 import types.target_profile.{
   Backend(..),
   buildableNames,
   lookupProfile,
   profileBackend,
+  profileName,
   runProfile,
   selectedProfile,
 }
@@ -146,12 +151,11 @@ import frontend.parser.{
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
-import frontend.resolve.{resolvedCore, resolvedModules}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE,
-  loadProgramFilesLocatedNotesE,
+  loadProgramFilesUsing,
   stdinEntry,
   readStdinProgram,
   stdinReadOverride,
@@ -174,7 +178,7 @@ import driver.front_gate.{
 }
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
-  CheckSeed,
+  CheckFiles(..),
   ppDiagOrBare,
   loadErrorText,
   desugaredModPairs,
@@ -226,7 +230,6 @@ import driver.diagnostics.{
   isCoherenceWarn,
   mainShapeWarnings,
   mainEntryError,
-  servingKeys,
 }
 import json.{
   Json(..),
@@ -243,7 +246,6 @@ import types.typecheck.{
 }
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import driver.main_autoprint.{
-  asyncMainShapeError,
   shouldAutoPrintMain,
   valueMainCandidate,
 }
@@ -340,7 +342,6 @@ import tools.check_policy.{
   runManifest,
   ManifestArgs(..),
   analyzeProgramReport,
-  analyzeKeyedReport,
   EntryAnalysis(..),
   TargetInputs(..),
 }
@@ -850,7 +851,7 @@ runCheckCmd argv =
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      carryTargetProfile (lastValue "--target" a) stdlibDir target
+      carryVerbProfile dieMsg jsonMode (lastValue "--target" a) stdlibDir target
       let roots = targetSearchRoots stdlibDir target
       match readPreludeSources stdlibDir
         Err msg => dieMsg msg
@@ -858,6 +859,11 @@ runCheckCmd argv =
           let rsrc = prelude.pnRuntimeSrc
           let csrc = prelude.pnCoreSrc
           loadCheckPrelude prelude
+          let parseModule =
+            stdlibModuleParser
+              True
+              (msg => reportStaleLine dieMsg None (Some msg))
+              prelude
           if jsonMode then
             -- E: `--types` requests a human-text scheme dump; the `--json`
             -- envelope has no field for one (structured diagnostics only), so
@@ -870,7 +876,10 @@ runCheckCmd argv =
                 ePutStrLn
                   "medaka check: --types has no effect under --json; the envelope carries no scheme dump"
             runCheckJsonCmd
-              (seedStdlibFiles dieMsg prelude)
+              CheckFiles {
+                cfParse = parseModule,
+                cfSeed = seedStdlibFiles dieMsg prelude,
+              }
               perfOn
               perfT0
               allowInternal
@@ -886,7 +895,7 @@ runCheckCmd argv =
             -- file's Unbound-variable diagnostic pointed at the import
             -- line instead of the actual use site.
             Ok tsrc =>
-              match loadProgramFilesLocatedNotesE (_ => None) target roots
+              match loadProgramFilesUsing parseModule (_ => None) target roots
                 Err lerr => match parseResult tsrc
                   Err e => dieMsg (ppParseError tsrc target e)
                   Ok _ =>
@@ -1404,9 +1413,7 @@ runTargetGate jsonMode rel target pathMap mods analysis =
 -- table does not know aborts.
 carryTargetProfile : Option String -> String -> String -> <IO> Unit
 carryTargetProfile flagValue stdlibDir entry =
-  match carryProjectProfile flagValue stdlibDir entry
-    Ok _ => ()
-    Err m => dieMsg ("error: " ++ m)
+  carryVerbProfile dieMsg False flagValue stdlibDir entry
 
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
@@ -1487,9 +1494,8 @@ requireArgs sp argv = match parseArgs sp argv
 -- diagnostic (`checkJsonFile` reads the path itself via `readFileSafe`, which
 -- swallows the error as `""`). This guard only validates readability; the
 -- content it reads is discarded and `checkJsonFile` re-reads `target` for the
--- real run with full import resolution.  [seed] is handed the loaded modules
--- before the drive (`seedStdlibFiles`).
-runCheckJsonCmd : CheckSeed ->
+-- real run with full import resolution and the CLI's stdlib file readers.
+runCheckJsonCmd : CheckFiles ->
   Bool ->
   Float ->
   Bool ->
@@ -1498,7 +1504,7 @@ runCheckJsonCmd : CheckSeed ->
   String ->
   String ->
   <IO> Unit
-runCheckJsonCmd seed perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
+runCheckJsonCmd files perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
   match readSourceE target
     Err e =>
       emitAbortTotal ()
@@ -1506,7 +1512,7 @@ runCheckJsonCmd seed perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
       stageExit 1
     Ok _ =>
       let (cj, hasErr, drive) =
-        checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir
+        checkJsonFileParts files allowInternal rsrc csrc target stdlibDir
       let refused =
         if hasErr then
           None
@@ -2522,7 +2528,8 @@ runBuildJsonEntry a = match parseBuildArgs a
     println (cjBuildFailedJson "" msg)
     stageExit 1
   Ok (input, outOpt, _) => match selectBuildProfile a input
-    Err msg =>
+    Err (ManifestFault le) => dieManifestJson (buildStdlibDir ()) input le
+    Err (ProfileUsage msg) =>
       println (cjBuildFailedJson "" msg)
       stageExit 1
     Ok target =>
@@ -2633,27 +2640,24 @@ parseTarget name = match lookupProfile name
 -- `build`'s profile: `--target`, else the manifest's `[target] profile`, else
 -- `llvm/native-posix`.  Its backend picks the emitter, and it is carried to the
 -- emitter child, which checks the program against it before lowering.
-selectBuildProfile : Args -> String -> <IO> Result String BuildTarget
-selectBuildProfile a input =
-  let named = match lastValue "--target" a
-    Some v => Ok v
-    None =>
-      let stdlibDir = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
-      map (optionOr "llvm/native-posix") (manifestProfileOf stdlibDir input)
-  match named
-    Err m => Err ("error: " ++ m)
-    Ok name => match lookupProfile name
-      Err m => Err ("error: " ++ m)
-      Ok p => do
-        target <- parseTarget name
-        let _ = selectedProfile := Some p
-        Ok target
+selectBuildProfile : Args -> String -> <IO> Result ProfileFault BuildTarget
+selectBuildProfile a input = do
+  let flag = lastValue "--target" a
+  selected <- selectProjectProfile flag (buildStdlibDir ()) input
+  let name = optionOr "llvm/native-posix" (map profileName selected)
+  p <- mapErr (m => ProfileUsage ("error: " ++ m)) (lookupProfile name)
+  target <- mapErr ProfileUsage (parseTarget name)
+  let _ = selectedProfile := Some p
+  Ok target
+
+buildStdlibDir : Unit -> <IO> String
+buildStdlibDir () = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
 
 buildTargetOrDie : Args -> String -> <IO> BuildTarget
 buildTargetOrDie a input = match selectBuildProfile a input
   Ok target => target
-  Err msg =>
-    dieMsg msg
+  Err fault =>
+    dieMsg (profileFaultText fault)
     TNative
 
 finishBuildArgs : List String ->
@@ -2848,8 +2852,13 @@ runRunCmd sources argv =
       -- match rather than composing through `orExit`/`mapErr` (both fixed to
       -- a pure error-rendering function).
       let readEntry = stdinReadOverride stdinText
+      let parseModule =
+        stdlibModuleParser
+          (not jsonMode)
+          (msg => reportStaleLine runAbort None (Some msg))
+          prelude
       let modsWithPath =
-        match loadProgramFilesLocatedNotesE readEntry target roots
+        match loadProgramFilesUsing parseModule readEntry target roots
           Err lerr =>
             reportShippedHeaders (deferredInto jsonMode) prelude
             let _ =
@@ -2899,8 +2908,8 @@ runRunCmd sources argv =
         dfInterfaces = not (interfacesDisabled ()),
         dfStdlibImport = loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
       }
-      if drive == ServeStdlib then
-        seedStdlibFiles runAbort prelude ownedStdlib modsWithPath
+      let seededTrees =
+        seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
       let perfTLoad = now ()
       emitPhase perfOn "load" (perfTLoad - perfT0) target
       -- One front-end run (`frontEnd`), the same raw-tree passes and resolve
@@ -2924,7 +2933,7 @@ runRunCmd sources argv =
       let frontOf drove =
         frontEnd
           cliStdlibExportsEnv
-          (d => elaborateRun drove d executionDriver)
+          (d => elaborateRun runAbort drove seededTrees d executionDriver)
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
@@ -3092,29 +3101,6 @@ runRunCmd sources argv =
 
 desugarPair : (String, List Decl) -> (String, List Decl)
 desugarPair (mid, p) = (mid, desugarIn mid p)
-
--- (modId, path, decls) → (modId, path): the per-module file map threaded into the
--- `run`'s one elaboration: the analysis its gate reads, and the auto-print
--- evidence `executedTrees` wraps the elaborated trees with.  A drive that serves
--- the stdlib serves the modules the seed read (`servingKeys`).
-elaborateRun : RunDrive ->
-  FrontDriveIn ->
-  EntryKey ->
-  <IO> (EntryAnalysis, TcReport, DriveOutputs)
-elaborateRun drive d executionDriver =
-  let resolved = d.fdResolved
-  let modsD = resolvedModules resolved
-  let (analysis, report, outputs) =
-    analyzeKeyedReport
-      (if drive == ServeStdlib then servingKeys d else None)
-      (executedMainInputs d.fdInputs executionDriver modsD)
-      (valueMainCandidate (resolvedCore resolved) modsD)
-      (Some executionDriver.binding)
-      resolved
-  let _ = match asyncMainShapeError outputs.doEntryOutcome modsD
-    Some msg => runAbort msg
-    None => ()
-  (analysis, report, outputs)
 
 -- ── test ──────────────────────────────────────────────────────────────────
 -- Mirrors bin/main.ml's `test` arm + test_main.mdk: read <MEDAKA_ROOT>/stdlib/
@@ -4598,10 +4584,12 @@ runLspCmd (bad :: _) =
 runLspServerFromEnv : Unit -> <IO> Unit
 runLspServerFromEnv _ =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let stdlibDir = root ++ "/stdlib"
   let r = do
-    prelude <- readPreludeSources (root ++ "/stdlib")
+    prelude <- readPreludeSources stdlibDir
     let _ = loadCheckPrelude prelude
-    Ok (runServer prelude.pnRuntimeSrc prelude.pnCoreSrc medakaVersion)
+    Ok
+      (runServer prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir medakaVersion)
   match r
     Err msg => dieMsg msg
     Ok v => v

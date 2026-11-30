@@ -100,7 +100,7 @@
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
-import list.{mapAccumL, sortOn}
+import list.{mapAccumL, reverse, sortOn}
 import string as S
 import map as IdMap
 import map.{Map}
@@ -253,6 +253,10 @@ schemeNode (Forall ids effIds authIds residuals row t) = tagged "forall" [
 pubNode : PubScheme -> SExp
 pubNode p =
   tagged "pub" [schemeNode p.psScheme, SList (map oblNode p.psContext)]
+
+export
+monoSExp : Mono -> SExp
+monoSExp m = monoNode (snd (zonkMono emptyZonk m))
 
 export
 effRowSExp : EffRow -> SExp
@@ -589,7 +593,13 @@ decList : (String -> SExp -> Result SexpError a) ->
   String ->
   SExp ->
   Result SexpError (List a)
-decList f path node = map snd (decEach (stateless f) emptyZonk path node)
+decList f path (SList items) = go 0 [] items
+  where
+    go _ found [] = Ok (reverse found)
+    go i found (x :: rest) = match f "\{path}/\{i}" x
+      Err e => Err e
+      Ok value => go (i + 1) (value :: found) rest
+decList _ path node = refuse path node "expected a list"
 
 -- A two-element list holding a name and a value; [what] is the refusal's text
 -- for any other shape.
@@ -848,6 +858,14 @@ atomOfSExp = rooted decAtom "atom"
 export
 effLabelOfSExp : SExp -> Result SexpError EffLabel
 effLabelOfSExp = decLabel "label"
+
+export
+monoOfSExp : SExp -> Result SexpError Mono
+monoOfSExp = rooted decMono "mono"
+
+export
+effRowOfSExp : SExp -> Result SexpError EffRow
+effRowOfSExp = rooted decRow "row"
 
 export
 authorityOfSExp : SExp -> Result SexpError Authority

@@ -65,6 +65,9 @@ import driver.diagnostics.{
   stdlibExportsReader,
   checkJsonSingle,
   checkJsonFile,
+  checkJsonLoadErr,
+  ppCheckJson,
+  CheckFiles(..),
   cjAllToJson,
   cjFileEntry,
   parseErrDiag,
@@ -122,8 +125,10 @@ import tools.lint.{
   StdlibIndex,
 }
 import tools.test_cmd.{runTestGradedReportParts, TestReportError(..)}
-import driver.interface_files.{lastPreludeStaleLine}
-import driver.profile_select.{carryProjectProfile}
+import driver.interface_files.{
+  lastPreludeStaleLine, seedStdlibNotice, shippedInputs, stdlibModuleParser
+}
+import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import tools.doctest.{
   Example,
@@ -159,8 +164,8 @@ import tools.test_pins_report.{
   gradedPropPinDetail,
   knownRedCountProps,
 }
-import support.util.{joinWith}
-import list.{zipWith, take, lookup}
+import support.util.{joinWith, envOr}
+import list.{zipWith, take, lookup, reverse}
 import regex.{Regex, Match, mustCompile, findAll}
 
 -- ── protocol / server identity ──────────────────────────────────────────────
@@ -570,12 +575,34 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
       "medaka_check: missing argument — provide exactly one of 'file' or 'source'"
   (Some path, None) => match readFile path
     Err e => cannotReadFile "medaka_check" path e
-    Ok _ => match carryProjectProfile None stdlibDir path
-      Err m => toolArgError ("medaka_check: error: " ++ m)
+    Ok _ => match carryManifestProfile stdlibDir path
+      Err le =>
+        let (cj, _) = checkJsonLoadErr path "" stdlibDir le
+        toolTextResult (ppCheckJson cj) True
       Ok _ =>
+        let notices = Ref []
+        let note = msg => notices := msg :: !notices
+        let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
+        let files = CheckFiles {
+          cfParse = stdlibModuleParser True note prelude,
+          cfSeed =
+            owned loaded => match seedStdlibNotice prelude owned loaded
+              None => ()
+              Some msg => note msg,
+        }
         let (json, hasErr) =
-          checkJsonFile False runtimeSrc coreSrc path stdlibDir
-        toolTextResult json hasErr
+          checkJsonFile files False runtimeSrc coreSrc path stdlibDir
+        match !notices
+          [] => toolTextResult json hasErr
+          messages =>
+            let reason = joinWith "\n" (reverse messages)
+            if envOr "MEDAKA_STRICT" "" /= "" then
+              toolArgError reason
+            else
+              jsonObjectAppend
+                "staleStdlibInterfaces"
+                (JString reason)
+                (toolTextResult json hasErr)
   (None, Some src) =>
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
@@ -755,7 +782,7 @@ medakaTypeAtSchema = jObject [
 -- arguments ⇒ an isError result (the arguments were malformed, not the
 -- call).
 runTypeAtTool : String -> String -> String -> Json -> <IO> Json
-runTypeAtTool runtimeSrc coreSrc _stdlibDir args = match (
+runTypeAtTool runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   fieldInt "line" args,
 )
@@ -768,7 +795,8 @@ runTypeAtTool runtimeSrc coreSrc _stdlibDir args = match (
       (None, None) =>
         toolArgError
           "medaka_type_at: missing argument — provide 'col' (integer) or 'symbol' (string)"
-      (Some col, None) => typeAtOneCol runtimeSrc coreSrc path src line col
+      (Some col, None) =>
+        typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
       (None, Some symbol) =>
         let index = indexSource src
         match lineTextAtIndexed index src line
@@ -796,9 +824,18 @@ runTypeAtTool runtimeSrc coreSrc _stdlibDir args = match (
                   describeIdentifiers (identifiersInLine lineText),
                 ])
                 False
-            [col] => typeAtOneCol runtimeSrc coreSrc path src line col
+            [col] => typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
             cols =>
-              typeAtManyCols index runtimeSrc coreSrc path src line symbol cols
+              typeAtManyCols
+                index
+                runtimeSrc
+                coreSrc
+                stdlibDir
+                path
+                src
+                line
+                symbol
+                cols
   _ =>
     toolArgError
       "medaka_type_at: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
@@ -807,9 +844,16 @@ runTypeAtTool runtimeSrc coreSrc _stdlibDir args = match (
 -- (tools.lsp.typeAtPoint).  A miss is enriched with the identifiers actually
 -- on that line (#849) — applies to BOTH addressing modes, since a col-mode
 -- miss is exactly the ambiguity #849 reports.
-typeAtOneCol : String -> String -> String -> String -> Int -> Int -> <IO> Json
-typeAtOneCol runtimeSrc coreSrc path src line col =
-  match typeAtPoint runtimeSrc coreSrc path src line col
+typeAtOneCol : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  Int ->
+  <IO> Json
+typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col =
+  match typeAtPoint runtimeSrc coreSrc stdlibDir path src line col
     Some ty => toolTextResult ty False
     None => toolTextResult (typeAtMissNote src line col) False
 
@@ -838,11 +882,12 @@ typeAtManyCols : SourceIndex ->
   String ->
   String ->
   String ->
+  String ->
   Int ->
   String ->
   List Int ->
   <IO> Json
-typeAtManyCols index runtimeSrc coreSrc path src line symbol cols =
+typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
   let header = stringConcat
     [
       "'",
@@ -855,7 +900,7 @@ typeAtManyCols index runtimeSrc coreSrc path src line symbol cols =
     ]
   -- Every match is answered from one analysis of the file.
   let answers =
-    typeAtPointsWithIndex index runtimeSrc coreSrc path src line cols
+    typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir path src line cols
   let bodies = zipWith typeAtColLine cols answers
   toolTextResult (joinWith "\n" (header :: bodies)) False
 
@@ -1241,7 +1286,7 @@ referencesParams line col includeDecl = jObject [
 -- nothing indexed, returns an empty `[]` result — never a crash, never a
 -- wrong hit.
 runReferencesTool : String -> String -> String -> Json -> <IO> Json
-runReferencesTool runtimeSrc coreSrc _stdlibDir args = match (
+runReferencesTool runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   fieldInt "line" args,
   fieldInt "col" args,
@@ -1256,6 +1301,7 @@ runReferencesTool runtimeSrc coreSrc _stdlibDir args = match (
         referencesResult
           runtimeSrc
           coreSrc
+          stdlibDir
           uri
           src
           (referencesParams line col includeDecl)
@@ -2010,7 +2056,7 @@ selectToolProfile stdlibDir args = match fieldStr "file" args
   Some path =>
     bestEffort
       "an unreadable [target] leaves no profile selected, and medaka_check reports it"
-      (carryProjectProfile None stdlibDir path)
+      (carryManifestProfile stdlibDir path)
   None => selectedProfile := None
 
 -- ── request dispatch ─────────────────────────────────────────────────────────

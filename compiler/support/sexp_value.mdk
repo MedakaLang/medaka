@@ -104,12 +104,6 @@ skipWsAt b n p0 = go p0
       | p < n && isWsByte (byteBlockGetUnsafe p b) = go (p + 1)
       | otherwise = p
 
-sliceText : ByteBlock -> Int -> Int -> String
-sliceText b i j =
-  let blk = byteBlockMake (j - i)
-  byteBlockBlit b i blk 0 (j - i)
-  byteBlockToString blk
-
 bareEnd : ByteBlock -> Int -> Int -> Int
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
@@ -168,76 +162,94 @@ unescapeGo b i0 j out k0 = go i0 k0
           go (i + 1) (k + 1)
 
 -- The text of the quoted atom whose body is the bytes `i` up to `j`.
-quotedText : ByteBlock -> Int -> Int -> Bool -> String
-quotedText b i j esc
+quotedText : String -> ByteBlock -> Int -> Int -> Bool -> String
+quotedText text b i j esc
   | esc =
     let out = byteBlockMake (j - i)
     let k = unescapeGo b i j out 0
     byteBlockToString (byteBlockCopyUnsafe k out)
-  | otherwise = sliceText b i j
+  | otherwise = stringSliceBytes i j text
 
 -- ── the tree reader ─────────────────────────────────────────────────────────
 
--- Reads the node at or after `p0`; returns it with the index after it.
-readNode : String -> ByteBlock -> Int -> Int -> Result SexpError (SExp, Int)
-readNode text b n p0 =
-  let p = skipWsAt b n p0
+data SexpInput = SexpInput { text : String, bytes : ByteBlock, size : Int }
+
+-- Each open list keeps its opening byte and its children in reverse order.
+-- The root has opening offset -1. Nested lists retain their parent on the stack.
+readNodes : SexpInput ->
+  Int ->
+  Int ->
+  List SExp ->
+  List (Int, List SExp) ->
+  Result SexpError SExp
+readNodes input pos open items parents =
+  let bytes = input.bytes
+  let n = input.size
+  let p = skipWsAt bytes n pos
   if p >= n then
-    failAt p "unexpected end of input"
+    if open < 0 then
+      failAt p "empty input"
+    else
+      failAt open "unbalanced open paren"
   else
-    let c = byteBlockGetUnsafe p b
+    let c = byteBlockGetUnsafe p bytes
     if isOpenByte c then
-      readItems text b n p (p + 1) []
-    else if isQuoteByte c then match scanQuote b n (p + 1) False
+      readNodes input (p + 1) p [] ((open, items) :: parents)
+    else if isCloseByte c then match parents
+      [] => failAt p "unbalanced close paren"
+      (outer, before) :: rest =>
+        keepNode input (p + 1) outer before rest (SList (reverse items))
+    else if isQuoteByte c then match scanQuote bytes n (p + 1) False
       (e, esc) =>
         if e >= 0 then
-          Ok (SAtom (quotedText b (p + 1) e esc), e + 1)
+          keepNode
+            input
+            (e + 1)
+            open
+            items
+            parents
+            (SAtom (quotedText input.text bytes (p + 1) e esc))
         else if e == -1 then
           failAt p "unterminated string"
         else
           failAt (-2 - e) "bad escape"
-    else if isCloseByte c then
-      failAt p "unbalanced close paren"
     else if isSemiByte c || isBackslashByte c then
       failAt p "unexpected character outside a quoted atom"
     else
-      let e = bareEnd b n p
-      if e < n && isStrayByte (byteBlockGetUnsafe e b) then
+      let e = bareEnd bytes n p
+      if e < n && isStrayByte (byteBlockGetUnsafe e bytes) then
         failAt e "unexpected character inside a bare atom"
       else
-        Ok (SAtom (stringSliceBytes p e text), e)
+        keepNode
+          input
+          e
+          open
+          items
+          parents
+          (SAtom (stringSliceBytes p e input.text))
 
-readItems : String ->
-  ByteBlock ->
-  Int ->
+keepNode : SexpInput ->
   Int ->
   Int ->
   List SExp ->
-  Result SexpError (SExp, Int)
-readItems text b n open p1 acc0 = go p1 acc0
-  where
-    go p0 acc =
-      let p = skipWsAt b n p0
-      if p >= n then
-        failAt open "unbalanced open paren"
-      else if isCloseByte (byteBlockGetUnsafe p b) then
-        Ok (SList (reverse acc), p + 1)
-      else match readNode text b n p
-        Err e => Err e
-        Ok (item, q) => go q (item :: acc)
+  List (Int, List SExp) ->
+  SExp ->
+  Result SexpError SExp
+keepNode input pos open items parents item =
+  if open >= 0 then
+    readNodes input pos open (item :: items) parents
+  else
+    let next = skipWsAt input.bytes input.size pos
+    if next >= input.size then
+      Ok item
+    else
+      failAt next "trailing text after the first node"
 
 export
 parseSExp : String -> Result SexpError SExp
 parseSExp text =
-  let b = byteBlockFromString text
-  let n = byteBlockLength b
-  let p = skipWsAt b n 0
-  if p >= n then
-    failAt p "empty input"
-  else do
-    (node, q) <- readNode text b n p
-    let r = skipWsAt b n q
-    if r >= n then Ok node else failAt r "trailing text after the first node"
+  let bytes = byteBlockFromString text
+  readNodes (SexpInput text bytes (byteBlockLength bytes)) 0 (-1) [] []
 
 -- ── the cursor ──────────────────────────────────────────────────────────────
 -- A decoder reads values straight off the bytes, with no `SExp` in between.
@@ -247,6 +259,7 @@ parseSExp text =
 -- half-read value.
 
 export data SexpCursor = SexpCursor {
+  scText : String,
   scBytes : ByteBlock,
   scLen : Int,
   scPos : Ref Int,
@@ -258,6 +271,7 @@ cursorOf : String -> SexpCursor
 cursorOf text =
   let b = byteBlockFromString text
   SexpCursor {
+    scText = text,
     scBytes = b,
     scLen = byteBlockLength b,
     scPos = Ref 0,
@@ -335,45 +349,53 @@ stopAt cur p v =
   cursorStep cur p
   v
 
--- The negated value of the decimal digits from `p`; the cursor is left after
--- them.  The sum is carried below zero because the least `Int`'s magnitude is
--- not an `Int`; a digit that would pass the least `Int` fails the cursor.
-digitsInto : SexpCursor -> Int -> Int -> Int
-digitsInto cur p acc
-  | p >= cur.scLen = stopAt cur p acc
-  | otherwise =
-    let d = byteBlockGetUnsafe p cur.scBytes - 48
-    if d >= 0 && d <= 9 then
-      if acc < (intMinBound + d) / 10 then
-        cursorFail cur 0
-      else
-        digitsInto cur (p + 1) (acc * 10 - d)
+-- Accumulate below zero so the least Int is representable. At its quotient
+-- by ten, the final digit may be at most the magnitude of its remainder.
+digitsInto : SexpCursor -> Int -> Int -> Bool -> Int
+-- Bound: the top-level loop keeps the cursor and sign out of per-digit closures.
+-- lint-disable-next-line rule-threaded-invariant
+digitsInto cur p acc neg =
+  let b = if p < cur.scLen then byteBlockGetUnsafe p cur.scBytes else -1
+  if b >= 48 && b <= 57 then
+    let d = b - 48
+    if acc < intMinBound / 10
+      || acc == intMinBound / 10 && d > 0 - intMinBound % 10 then
+      cursorFail cur 0
     else
-      stopAt cur p acc
+      digitsInto cur (p + 1) (acc * 10 - d) neg
+  else
+    cursorStep cur p
+    if b >= 0 && not (isSpecialByte b) || not neg && acc == intMinBound then
+      cursorFail cur 0
+    else if neg then
+      acc
+    else
+      0 - acc
 
 -- An optionally negative decimal integer atom.
 export
 cursorInt : SexpCursor -> Int
 cursorInt cur =
   let c = cursorPeek cur
-  if c < 0 then
+  let neg = c == 45
+  let p = if neg then cur.scPos.value + 1 else cur.scPos.value
+  let first =
+    if neg && p < cur.scLen then byteBlockGetUnsafe p cur.scBytes else c
+  if first < 48 || first > 57 then
+    cursorStep cur p
     cursorFail cur 0
   else
-    let neg = c == 45
-    let start = if neg then cur.scPos.value + 1 else cur.scPos.value
-    let v = digitsInto cur start 0
-    let p = cur.scPos.value
-    if cursorFailed cur
-      || p == start
-      || p < cur.scLen
-        && not (isSpecialByte (byteBlockGetUnsafe p cur.scBytes)) then
-      cursorFail cur 0
-    else if neg then
-      v
-    else if v == intMinBound then
-      cursorFail cur 0
-    else
-      0 - v
+    digitsInto cur (p + 1) (48 - first) neg
+
+-- A grammar delimiter ends the slice on a codepoint boundary. An explicit
+-- byte advance can start it inside a codepoint, where decoding is lossy.
+cursorSlice : SexpCursor -> Int -> Int -> Int -> String
+cursorSlice cur first start end
+  | first >= 128 && first < 192 =
+    let bytes = byteBlockMake (end - start)
+    byteBlockBlit cur.scBytes start bytes 0 (end - start)
+    byteBlockToString bytes
+  | otherwise = stringSliceBytes start end cur.scText
 
 -- A bare or quoted atom, escapes resolved.
 export
@@ -387,7 +409,7 @@ cursorAtom cur =
         cursorFail cur ""
       else
         cursorStep cur (e + 1)
-        quotedText cur.scBytes (p + 1) e esc
+        quotedText cur.scText cur.scBytes (p + 1) e esc
   else if c < 0 || isSpecialByte c then
     cursorFail cur ""
   else
@@ -396,7 +418,7 @@ cursorAtom cur =
       cursorFail cur ""
     else
       cursorStep cur e
-      sliceText cur.scBytes p e
+      cursorSlice cur c p e
 
 -- A bare atom of exactly one byte, as that byte: the compact tag a codec can
 -- read without building a string.
@@ -479,7 +501,7 @@ cursorSkipText cur =
   if p >= cur.scLen || e <= p then
     cursorFail cur ""
   else
-    sliceText cur.scBytes p e
+    cursorSlice cur (byteBlockGetUnsafe p cur.scBytes) p e
 
 skipNodeAt : ByteBlock -> Int -> Int -> Int -> Bool -> Int
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.

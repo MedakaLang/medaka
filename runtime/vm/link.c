@@ -645,7 +645,7 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
 static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
                 uint32_t *heights, uint32_t *queue, size_t *tail,
                 uint32_t owner, uint32_t at, mdk_vm_fault *fault) {
-  if (target >= f->code_size || !f->starts[target])
+  if (target >= f->code_size || !f->layout[target])
     return mdk_vm_error(fault, owner, at, "target is not an instruction start");
   if (heights[target] == UINT32_MAX) {
     heights[target] = height;
@@ -655,12 +655,29 @@ static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
   return 1;
 }
 
+/* Keep every byte offset and instruction entry point. Branches into the
+   middle of a sequence still execute the original constant or binary op. */
+static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f) {
+  unsigned char *code = p->image + (f->code - p->image);
+  for (uint32_t at = 0; f->code_size - at >= 15;) {
+    unsigned operands = (f->layout[at] - 1u) & 3u;
+    if (code[at] == MDK_BC_LOAD_SLOT && code[at + 5] == MDK_BC_CONST) {
+      const unsigned char *binary = code + at + 10;
+      if (*binary >= MDK_BC_ADD && *binary <= MDK_BC_GE &&
+          mdk_vm_u32(binary + 1) == MDK_BC_KIND_INT &&
+          (p->constants[mdk_vm_u32(code + at + 6)].value & 1))
+        code[at] = MDK_VM_SLOT_CONST_INT;
+    }
+    at += 1 + 4 * operands;
+  }
+}
+
 static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_budget, mdk_vm_fault *fault) {
   mdk_vm_function *f = p->functions + owner;
   uint32_t instructions = 0;
-  f->starts = GC_malloc_atomic(f->code_size);
-  if (!f->starts) return mdk_vm_error(fault, owner, 0, "out of memory validating code");
-  memset(f->starts, 0, f->code_size);
+  f->layout = GC_malloc_atomic(f->code_size);
+  if (!f->layout) return mdk_vm_error(fault, owner, 0, "out of memory validating code");
+  memset(f->layout, 0, f->code_size);
   for (uint32_t at = 0; at < f->code_size;) {
     unsigned op = f->code[at];
     const struct mdk_bc_shape *shape = mdk_bc_shape_at(op);
@@ -671,7 +688,9 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     uint32_t args[3] = {0, 0, 0};
     for (int i = 0; i < shape->operands; ++i) args[i] = mdk_vm_u32(f->code + at + 1 + 4 * i);
     if (!operands(p, owner, at, op, args, fault)) return 0;
-    f->starts[at] = 1;
+    uint64_t pops = mdk_vm_stack_inputs(shape, f->code + at + 1);
+    unsigned compact = pops < MDK_VM_WIDE_POPS ? (unsigned)pops : MDK_VM_WIDE_POPS;
+    f->layout[at] = (unsigned char)(1 + (compact << 2) + (unsigned)shape->operands);
     ++instructions;
     at += 1 + 4 * (uint32_t)shape->operands;
   }
@@ -679,7 +698,7 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
     if (shape->flow == MDK_BC_FLOW_JUMP || shape->flow == MDK_BC_FLOW_BRANCH) {
       uint32_t target = mdk_vm_u32(f->code + at + 1);
-      if (target >= f->code_size || !f->starts[target])
+      if (target >= f->code_size || !f->layout[target])
         return mdk_vm_error(fault, owner, at, "target is not an instruction start");
     }
     if (shape->flow == MDK_BC_FLOW_DISPATCH) {
@@ -688,7 +707,7 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
         return mdk_vm_error(fault, owner, at, "switch validation work limit exceeded");
       *switch_budget -= table->target_count;
       for (size_t j = 0; j < table->target_count; ++j)
-        if (table->targets[j] >= f->code_size || !f->starts[table->targets[j]])
+        if (table->targets[j] >= f->code_size || !f->layout[table->targets[j]])
           return mdk_vm_error(fault, owner, at, "target is not an instruction start");
     }
     at += 1 + 4 * (uint32_t)shape->operands;
@@ -707,9 +726,7 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     uint32_t at = queue[head++], height = heights[at];
     const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
     uint32_t next = at + 1 + 4 * (uint32_t)shape->operands;
-    uint64_t pops = (unsigned)shape->pops;
-    if (shape->count_operand >= 0)
-      pops += mdk_vm_u32(f->code + at + 1 + 4 * shape->count_operand);
+    uint64_t pops = mdk_vm_stack_inputs(shape, f->code + at + 1);
     if (pops > height) {
       ok = mdk_vm_error(fault, owner, at, "operand stack underflow"); break;
     }
@@ -881,6 +898,8 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
     if (!validate_function(p, i, &switch_budget, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
+  for (uint32_t i = 0; i < p->function_count; ++i)
+    specialize_int_sequences(p, &p->functions[i]);
   p->init_state = p->initializer == UINT32_MAX && !p->needed_count ? MDK_VM_READY : MDK_VM_LOADED;
   return p;
 }

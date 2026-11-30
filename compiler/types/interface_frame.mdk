@@ -11,10 +11,8 @@
 -- its body looked at.  A kind whose body is several independently read parts
 -- frames it with `framedFilePrefix`: the digest covers the body's first line
 -- only, and that line carries a digest per part.
-import crypto.sha256_fast.{sha256Fast}
-import hex as Hex
+export import support.content_digest.{sha256Hex}
 import list.{take, drop}
-import bytes.{encodeUtf8}
 import string as S
 import support.sexp_value.{
   SExp(..), SexpError(..), atomInt, expectAtom, parseSExp, renderSExp
@@ -37,11 +35,6 @@ export type KeyGate = InterfaceKey -> Option String
 export
 noGate : KeyGate
 noGate _ = None
-
--- The SHA-256 of a text, in lower-case hex.
-export
-sha256Hex : String -> String
-sha256Hex text = Hex.encode (sha256Fast (encodeUtf8 text))
 
 -- What the digest covers: the file's text after its first line.
 export
@@ -229,6 +222,7 @@ headerFields tag version count node = match declaredVersion tag node
 
 -- The text through the first newline, and the bytes after it: cut by byte
 -- offset, so the cost does not grow with the length of the rest.
+export
 splitAfterLine : String -> Option (String, String)
 splitAfterLine text = do
   i <- S.indexOf "\n" text

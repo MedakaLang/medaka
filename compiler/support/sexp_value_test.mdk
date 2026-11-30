@@ -13,6 +13,8 @@ import support.sexp_value.{
   cursorAtEnd,
   cursorOffset,
   cursorPeek,
+  cursorAdvance,
+  cursorSkipText,
   cursorOpen,
   cursorClose,
   cursorInt,
@@ -152,6 +154,32 @@ test "the cursor reads values off the bytes" =
     expectFalse (cursorFailed cur),
   ]
 
+test "cursor slices preserve Unicode atoms, nested text and byte offsets" =
+  let cur = cursorOf "猫 \"é 🐟\" (λ (猫))"
+  let bare = cursorAtom cur
+  let quoted = cursorAtom cur
+  let at = cursorOffset cur
+  let nested = cursorSkipText cur
+  expectAll [
+    expectEqual "猫" bare,
+    expectEqual "é 🐟" quoted,
+    expectEqual 13 at,
+    expectEqual "(λ (猫))" nested,
+    expectTrue (cursorAtEnd cur),
+  ]
+
+test "a cursor advanced inside a codepoint decodes the remaining bytes" =
+  let atom = cursorOf "éx"
+  let skipped = cursorOf "éx"
+  cursorAdvance atom
+  cursorAdvance skipped
+  expectAll [
+    expectEqual "�x" (cursorAtom atom),
+    expectEqual "�x" (cursorSkipText skipped),
+    expectTrue (cursorAtEnd atom),
+    expectTrue (cursorAtEnd skipped),
+  ]
+
 -- After the first refusal every primitive is a no-op, so a decoder checks the
 -- flag once and never acts on a half-read value.
 test "the cursor fails closed and stays put" =
@@ -191,6 +219,20 @@ test "the cursor reads the whole Int range and refuses past it" =
     expectTrue (cursorFailed pastMost),
     expectEqual 0 (cursorInt huge),
     expectTrue (cursorFailed huge),
+  ]
+
+test "decimal failures leave the cursor at the first uncommitted byte" =
+  let read text =
+    let cur = cursorOf text
+    let value = cursorInt cur
+    (value, cursorOffset cur, cursorFailed cur)
+  expectAll [
+    expectEqual (0, 1, True) (read "-"),
+    expectEqual (0, 1, True) (read "--1"),
+    expectEqual (0, 2, True) (read "12x"),
+    expectEqual (0, 19, True) (read "4611686018427387904"),
+    expectEqual (0, 0, True) (read "-4611686018427387905"),
+    expectEqual (-12, 3, False) (read "-12)"),
   ]
 
 test "a one-byte atom reads as its byte and a longer one is refused" =

@@ -22,7 +22,19 @@ BCO linking and additional host-I/O operations remain to be connected.
 The loader checks table bounds, symbolic identities, instruction boundaries,
 call arities and control-flow stack heights. Opcode sizes and stack effects come
 from the generated `opcodes.h`, whose authority is `compiler/backend/bc_isa.mdk`.
+The instruction-start table retains the encoded operand count and the number of
+stack inputs in one byte per code byte. Large argument lists use the count in
+the instruction itself. The dispatcher checks the live stack height before it
+executes the instruction. Each handler reads its operands directly from the
+validated bytecode. A bytecode frame saves its next byte offset when it
+suspends to run a callee or continuation.
 Validation is structural; it does not replace the language typechecker.
+
+After validation, the loader marks slot-load, constant, integer-operation
+sequences in its private copy. Their first instruction can compute the result
+in one dispatch. The other two keep their original byte offsets and can still
+be branch targets. The VM counts all three instructions and the intermediate
+stack height. At a step or capacity boundary it executes them individually.
 
 List construction loops keep a private builder in a frame slot. Append links only
 fresh cells owned by that builder; finish attaches the final tail, invalidates the
@@ -45,9 +57,12 @@ changes. Frames contain indices into the movable word buffer. Boehm scans that
 buffer through `GC_malloc_uncollectable`; resizing clears dead words and freeing
 the stack releases it explicitly. Each frame has a hidden scanned closure word
 after its local slots. Metadata frames contain no language values.
+Returning from a bytecode call writes the result at the callee's base and
+clears the surplus words before the caller resumes.
+[Frame return measurements](../../archive/perf/2026-11-30-vm-frame-return.8bbgt5u1/REPORT.md)
 
 Word and frame limits must be positive. A zero instruction limit means unlimited;
-nonzero limits count dispatched instructions. Loader and resource failures return
+nonzero limits count bytecode instructions and synthetic frame dispatches. Loader and resource failures return
 a fault without exiting. Language traps use the existing runtime diagnostics and
 exit behavior. Located checked arithmetic and pattern failures report their object source site.
 

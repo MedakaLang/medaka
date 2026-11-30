@@ -1424,7 +1424,7 @@ else
   [ -n "$CLI_KEY" ] && cache_put "$CLI_KEY" "$OUT"
 fi
 
-# Re-derive stdlib/core.mdki, core.mdke and core.mdkd, and the <module>.mdki of every other
+# Re-derive the .mdki, .mdke and .mdkd files of every
 # stdlib module, on every stage-B path (skip, cache hit, real link): all are functions of
 # their sources, so a stale file must not survive a build. Runs before the stamps so a
 # failed write leaves no stamp vouching for the build. Only the binary at $ROOT/medaka
@@ -1434,7 +1434,7 @@ fi
 # fails the build, its diagnostic naming it.
 if [ "$CLI_STAMP_APPLIES" = "1" ]; then
   if ! MEDAKA_ROOT="$ROOT" "$OUT" interface write --stdlib >"$WORK/iface.out" 2>&1; then
-    echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (core.mdki, core.mdke, core.mdkd, <module>.mdki) are not fresh:"
+    echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (.mdki, .mdke, .mdkd) are not fresh:"
     cat "$WORK/iface.out"; exit 1
   fi
 fi

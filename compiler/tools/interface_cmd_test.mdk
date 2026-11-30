@@ -41,7 +41,6 @@ import types.module_interface_test_support.{
   stagePrelude, twiceSrc, quadSrcOver, underCheckRoot
 }
 import types.module_interface_sexp.{ModuleSection(..), decodeModuleFileGated}
-import driver.interface_files.{moduleFileKeys, LoadedModule(..)}
 
 corePath : Unit -> <Env {"MEDAKA_ROOT"}> String
 corePath () = underRoot "stdlib/core.mdk"
@@ -1001,10 +1000,10 @@ test "the sections of a module that encode alike are one section listing every j
     Err e => fail e
     Ok _ => match buildRuns ["\{dir}/a.mdk"] []
       Err e => fail e
-      Ok (inputs, mods, runs, _) => match (mods, moduleFileKeys inputs mods)
-        ([m], [key]) => match cleanSections mods runs m
+      Ok (_, mods, runs, _) => match mods
+        [m] => match cleanSections mods runs m
           [(j1, mi), (j2, _)] =>
-            let merged = mergedSections key [(j1, mi), (j2, mi)]
+            let merged = mergedSections [(j1, mi), (j2, mi)]
             expectEqual
               [map joinView (j1 ++ j2)]
               (map (s => map joinView s.msJoins) merged)
@@ -1028,6 +1027,8 @@ test "the verb writes the modules that check, prints the broken one's diagnostic
       verbOf "verify" ["\{dir}/c.mdk"],
       verbOf "verify" ["\{dir}/a.mdk", "\{dir}/b.mdk"],
       verbOf "show" ["\{dir}/b.mdki"],
+      verbOf "show" ["\{dir}/b.mdke"],
+      verbOf "show" ["\{dir}/b.mdkd"],
     ]
     match stageModules dir files
       Err e => fail e
@@ -1036,13 +1037,20 @@ test "the verb writes the modules that check, prints the broken one's diagnostic
 verbExpectations : String ->
   List (Result String (Int, String, String)) ->
   Expectation
-verbExpectations dir [Ok (wcode, wout, werr), Ok (acode, aout, _), Ok (ccode, cout, _), Ok (_, manyOut, _), Ok (scode, sout, _)] = expectAll
+verbExpectations dir [Ok (wcode, wout, werr), Ok (acode, aout, _), Ok (ccode, cout, _), Ok (_, manyOut, _), Ok (scode, sout, _), Ok (tcode, tout, _), Ok (dcode, dout, _)] = expectAll
   [
     labelFail "write exits 1" (expectEqual 1 wcode),
     labelFail
       "the two that check are written"
       (expectEqual
-        ["wrote \{dir}/a.mdki", "wrote \{dir}/b.mdki"]
+        [
+          "wrote \{dir}/a.mdki",
+          "wrote \{dir}/a.mdke",
+          "wrote \{dir}/a.mdkd",
+          "wrote \{dir}/b.mdki",
+          "wrote \{dir}/b.mdke",
+          "wrote \{dir}/b.mdkd",
+        ]
         (S.lines (S.trim wout))),
     labelFail
       "the broken module's diagnostic is printed"
@@ -1057,6 +1065,14 @@ verbExpectations dir [Ok (wcode, wout, werr), Ok (acode, aout, _), Ok (ccode, co
         ["\{dir}/a.mdk: fresh", "\{dir}/b.mdk: fresh"]
         (S.lines (S.trim manyOut))),
     labelFail "show exits 0" (expectEqual 0 scode),
+    labelFail "show syntax exits 0" (expectEqual 0 dcode),
+    labelFail "show syntax" (expectTextContainsAll ["decls ", "digest "] dout),
+    labelFail "show trees exits 0" (expectEqual 0 tcode),
+    labelFail
+      "show trees"
+      (expectTextContainsAll
+        ["module b", "marked declarations ", "evidence cells "]
+        tout),
     labelFail
       "show prints the header"
       (expectTextContainsAll
@@ -1138,6 +1154,12 @@ test "--stdlib writes every stdlib module's interface file and verifies each fre
             "write names one file per module"
             (expectEqual want (linesEndingIn ".mdki" wout)),
           labelFail
+            "trees written for each module"
+            (expectEqual want (linesEndingIn ".mdke" wout)),
+          labelFail
+            "syntax written for each module"
+            (expectEqual want (linesEndingIn ".mdkd" wout)),
+          labelFail
             "one file per module is on disk"
             (expectEqual want (length (S.lines (S.trim mdkis)))),
           labelFail "verify exits 0" (expectEqual 0 vcode),
@@ -1187,3 +1209,169 @@ exitOfRun : List String -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Option Int
 exitOfRun argv = match runCommandBatch "env" 1 [argv]
   [r] => exitOf r
   _ => None
+
+test "a fresh interpreter serves marked trees from independent writers with overlapping evidence ordinals" = withScratchDir
+  (dir =>
+    let root = "\{dir}/root"
+    let stdlib = "\{root}/stdlib"
+    let target = "\{dir}/entry.mdk"
+    let staged = do
+      _ <- stageRoot root None
+      _ <- traverse (copyInto stdlib) ["core.mdki", "core.mdke", "core.mdkd"]
+      _ <- stageModules stdlib [
+        (
+          "doubles",
+          "export\nshowList : List Int -> String\nshowList xs = debug (map (x => x * 2) xs) ++ debug (xs == [1, 2])",
+        ),
+        (
+          "pairs",
+          "export\nshowPair : String -> String\nshowPair s = debug (s, stringLength s) ++ debug (s == \"x\")",
+        ),
+      ]
+      writeFile
+        target
+        "import doubles.{showList}\nimport pairs.{showPair}\nmain = println (showList [1] ++ showPair \"y\")\n"
+    let arg = underCheckRoot root
+    match staged
+      Err e => fail e
+      Ok _ =>
+        let results = runCommandBatch "env" 1 [
+          arg [] ["interface", "write", "\{stdlib}/doubles.mdk"],
+          arg [] ["interface", "write", "\{stdlib}/pairs.mdk"],
+          arg [] ["run", target],
+          arg ["MEDAKA_NO_INTERFACE=1"] ["run", target],
+          arg ["MEDAKA_STAGE_COUNTS=1"] ["run", target],
+        ]
+        match results
+          [Ok (0, _, ""), Ok (0, _, ""), Ok served, Ok cold, Ok (0, _, counts)] => expectAll
+            [
+              expectEqual (0, "[2]False(\"y\", 1)False\n", "") cold,
+              expectEqual cold served,
+              mismatchedCompanion
+                root
+                stdlib
+                target
+                "[2]False(\"y\", 1)False\n",
+              expectTrue (elem "[stage]\ttypecheck.module\t1" (S.lines counts)),
+              expectTrue (elem "[stage]\tparse.prescan\t1" (S.lines counts)),
+            ]
+          _ => fail (debug results))
+
+-- Serving a parsed import must preserve its source locations and the ordinary
+-- search order even with a damaged file beside the installed module.
+-- The structured check keeps its diagnostic envelope on stdout during fallback.
+checkSyntaxFallback : String -> String -> String -> <IO> Expectation
+checkSyntaxFallback root target stale =
+  let arg = underCheckRoot root
+  expectAll
+    (map
+      (flags =>
+        let cmd = ["check"] ++ flags ++ [target]
+        match runCommandBatch "env" 1 [
+          arg ["MEDAKA_NO_INTERFACE=1"] cmd,
+          arg [] cmd,
+          arg ["MEDAKA_STRICT=1"] cmd,
+        ]
+          [Ok (0, want, ""), Ok normal, Ok strict] => expectAll [
+            expectEqual (0, want, stale) normal,
+            expectEqual (1, "", stale) strict,
+          ]
+          other => fail (debug other))
+      [[], ["--json"]])
+
+test "check and run reparse a torn syntax file and run resolves a shadowing source from its own directory" = withScratchDir
+  (dir =>
+    let root = "\{dir}/root"
+    let stdlib = "\{root}/stdlib"
+    let target = "\{dir}/entry.mdk"
+    let lib = "\{stdlib}/a.mdk"
+    let staged = do
+      _ <- stageRoot root None
+      _ <- traverse (copyInto stdlib) ["core.mdki", "core.mdke", "core.mdkd"]
+      _ <- writeFile lib twiceSrc
+      writeFile target "import a.{twice}\nmain = println (debug (twice 3))\n"
+    let arg = underCheckRoot root
+    match staged
+      Err e => fail e
+      Ok _ =>
+        let wrote = runCommandBatch "env" 1 [arg [] ["interface", "write", lib]]
+        match (wrote, writeFile (lib ++ "d") "(")
+          ([Ok (0, _, "")], Ok _) =>
+            let cases = runCommandBatch "env" 1 [
+              arg [] ["interface", "verify", lib],
+              arg [] ["run", target],
+              arg ["MEDAKA_STRICT=1"] ["run", target],
+              arg ["MEDAKA_NO_INTERFACE=1"] ["run", target],
+            ]
+            let stale = "stdlib/a.mdkd stale (file): parsing source\n"
+            let checks = checkSyntaxFallback root target stale
+            let shadow = do
+              _ <- writeFile
+                "\{dir}/a.mdk"
+                "export\ntwice : Int -> Int\ntwice x = 7 * x\n"
+              writeFile "\{dir}/a.mdkd" "("
+            expectAll [
+              checks,
+              expectEqual
+                [
+                  Ok (1, "stale: parsed declarations (.mdkd) file\n", ""),
+                  Ok (0, "6\n", stale),
+                  Ok (1, "", stale),
+                  Ok (0, "6\n", ""),
+                ]
+                cases,
+              expectEqual (Ok ()) shadow,
+              expectEqual
+                [Ok (0, "21\n", "")]
+                (runCommandBatch "env" 1 [
+                  arg ["MEDAKA_STRICT=1"] ["run", target],
+                ]),
+            ]
+          _ => fail "could not write and damage the module syntax file")
+
+-- The key of pairs.mdk is the same in both recordings. Writing doubles
+-- first changes the ids in the facts that the saved tree refers to.
+mismatchedCompanion : String -> String -> String -> String -> <IO> Expectation
+mismatchedCompanion root stdlib target output =
+  let arg = underCheckRoot root
+  let pairs = "\{stdlib}/pairs.mdk"
+  let saved = "\{root}/pairs.saved"
+  let stale =
+    "stdlib module interfaces stale: checking stdlib/pairs.mdk (interface (.mdki))\n"
+  let results = runCommandBatch "env" 1 [
+    ["cp", pairs ++ "e", saved],
+    arg [] ["interface", "write", "\{stdlib}/doubles.mdk", pairs],
+    ["cp", saved, pairs ++ "e"],
+    arg [] ["interface", "verify", pairs],
+    arg [] ["run", target],
+    arg ["MEDAKA_STRICT=1"] ["run", target],
+  ]
+  match results
+    [Ok (0, _, ""), Ok (0, _, ""), Ok (0, _, ""), Ok verdict, Ok fallback, Ok strict] => expectAll
+      [
+        expectEqual
+          (1, "stale: marked trees (.mdke) interface (.mdki)\n", "")
+          verdict,
+        expectEqual (0, output, stale) fallback,
+        expectEqual (1, "", stale) strict,
+      ]
+    _ => fail (debug results)
+
+test "resolve failure in an importer still writes the clean module's trees" = withStagedStdlib
+  (dir => match stageModules dir [
+    ("good", twiceSrc),
+    ("bad", "import good.{absent}\nwrong = absent 1\n"),
+  ]
+    Err e => fail e
+    Ok _ => match runCommandBatch "env" 1 [
+      writeArgvOf ["\{dir}/good.mdk", "\{dir}/bad.mdk"],
+      verbOf "verify" ["\{dir}/good.mdk"],
+      verbOf "verify" ["\{dir}/bad.mdk"],
+    ]
+      [Ok (1, out, err), Ok (0, good, _), Ok (1, bad, _)] => expectAll [
+        expectTextContainsAll ["good.mdki", "good.mdke"] out,
+        expectTextContainsAll ["absent"] err,
+        expectEqual "fresh" (S.trim good),
+        expectEqual "missing" (S.trim bad),
+      ]
+      other => fail (debug other))

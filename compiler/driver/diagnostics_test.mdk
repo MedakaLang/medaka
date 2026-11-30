@@ -21,10 +21,10 @@ import driver.diagnostics.{
   graphIdSame, noStdlibExports, graphCheckDrive, CheckDrive(..), CheckDump(..),
   analyzeFrom, frontEnd, checkFrontDrive, FrontInput(..), FrontPolicy(..),
   FrontProgram(..), FrontOutput(..), Diag(..), diagIdText, passCacheRef,
-  PassCaches(..), PassEntry(..), checkJsonFileParts, ppCheckJson,
-  stdlibExportsReader, desugaredModPairs, checkedGuardLines, ChainSteps(..),
-  ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
-  internalFrontWalk, guardedFrontWalk
+  PassCaches(..), PassEntry(..), checkJsonFileParts, sourceCheckFiles,
+  ppCheckJson, stdlibExportsReader, desugaredModPairs, checkedGuardLines,
+  ChainSteps(..), ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry,
+  cjDiagnostic, internalFrontWalk, guardedFrontWalk
 }
 import frontend.resolve.{
   ResolvedModule, ResolveWalk(..), assembleResolved, ppResError,
@@ -951,6 +951,8 @@ main = 1
           (openQuery ProjectLoad {
             plCache = cache,
             plParseCache = parseCache,
+            plParse = sourceCheckFiles.cfParse,
+            plFacts = None,
             plRead = _ => None,
             plEntry = entry,
             plRoots = [dir, "stdlib"],
@@ -964,6 +966,8 @@ main = 1
           (openQuery ProjectLoad {
             plCache = cache,
             plParseCache = parseCache,
+            plParse = sourceCheckFiles.cfParse,
+            plFacts = None,
             plRead = _ => None,
             plEntry = entry,
             plRoots = [dir, "stdlib"],
@@ -1237,7 +1241,7 @@ siblingFixture file =
     (rsrc csrc =>
       let (cj, rejected, _) =
         checkJsonFileParts
-          (_ _ => ())
+          sourceCheckFiles
           False
           rsrc
           csrc
@@ -1489,7 +1493,7 @@ siblingMessages target = withPreludeOr
   "the prelude pair could not be read"
   (rsrc csrc =>
     let (cj, _, _) =
-      checkJsonFileParts (_ _ => ()) False rsrc csrc target "stdlib"
+      checkJsonFileParts sourceCheckFiles False rsrc csrc target "stdlib"
     ppCheckJson cj)
 
 test "a name private to the subject is not reported as a public ambiguity" =

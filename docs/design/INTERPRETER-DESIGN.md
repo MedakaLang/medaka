@@ -96,6 +96,10 @@ and writing pushed words once reduced the tail-recursion workload from 175 to
 `fib 35` fell from 3.70 s to 2.98 s, about 63 times native. The ten-times-native
 criterion for the default switch remains open. [Measurements and method](../../archive/perf/2026-11-30-vm-dispatch.03GJJk/REPORT.md)
 
+A second measurement reduced the linked VM's `fib 35` time from 2.79 s to
+2.58 s by reusing operand slots and inlining the push and budget checks. The
+native control took 0.0449 s. [Measurements and method](../../archive/perf/2026-11-30-vm-operand-stack.i2dxx5j6/REPORT.md)
+
 ## 2. The decision
 
 **`medaka run` becomes a bytecode VM that executes on the native value layout, in the
@@ -548,7 +552,9 @@ lowers user modules, and links the resulting object against the native package. 
 missing or stale interface makes the affected module and its dependents typecheck
 from source. The closed path and `--json` use the full drive. With the served drive,
 the `startup4` probe typechecks one module, compared with thirteen when interfaces are
-disabled. The loader still reads and parses stdlib sources. When an interface
+disabled. Plain runs read the stdlib source bytes to check their identities and load
+verified located declarations from the module’s `.mdkd` before import resolution. On
+`startup4` both engines parse one module with those files present and twelve without them. When an interface
 supplies the types for a module, the linker uses the declarations stamped by the
 same typecheck drive so that qualified constructors keep their resolved identities.
 
@@ -566,8 +572,20 @@ the baseline and one on the served drive. Each figure is the minimum of three
 fresh `perf stat -e instructions:u` processes with `MEDAKA_VM_LINK=require`.
 After integrating the resolver at `5d1dc16fd`, the same probes measured 334
 million and 1,383 million instructions. Each printed `hi`, typechecked one
-module and lowered only user code. Eval, build and test still need the elaborated
-stdlib trees tracked by MedakaLang/medaka#4792.
+module and lowered only user code.
+
+Plain eval `run` reads the marked stdlib trees and their evidence from each
+`.mdke`, bound to the exact companion `.mdki`. The reader relocates each module's
+evidence block and binder ordinals before the graph's final elaboration.
+Plain native `build` reads the same files in its emitter child using the compiler
+identity passed by the parent. The four-import plain `check`, `run` and `build`
+each parse and typecheck only the entry module. Native test probes also load
+verified syntax for their imports. The test supervisor reports damaged files
+once and chooses source fallback or strict refusal. The parent of a plain multi-module test reads the files once. A
+sibling's subject is checked from source so its private bindings are available.
+When interpreter doctests add examples to the entry, both elaborations share
+the relocated stdlib trees and the first drive's source-import recordings.
+The 100 ms startup target remains open in MedakaLang/medaka#4792.
 
 ## 4. The ABI is a contract (V0)
 
@@ -673,7 +691,10 @@ scope without recomputing frontend addresses. The dormant evaluator address path
 therefore stays separate until the evaluator replacement.
 
 Every clause shares an incoming-argument prefix, including wildcard and structured
-parameters. Pattern binders receive distinct local slots after that prefix.
+parameters. A variable parameter reads its incoming slot directly, including
+under a type annotation. A structured parameter inspects that same incoming
+word and places its bound components in local slots after the prefix.
+[Bytecode step and stack measurements](../../archive/perf/2026-11-30-vm-parameter-slots.qm6gkeyi/REPORT.md)
 Function identities are relative to one `layoutFunction` result. Capture identity
 is the owning function and local slot, not a spelling or a possibly synthetic
 `BinderId`. A child that reads a grandparent binding causes intermediate closures
@@ -828,10 +849,11 @@ decision in §11 (D10 to D13); each changes `docs/spec/` and is filed as its own
 - **L2. Proper tail calls are a language guarantee.** The VM replaces its current
   frame on every Core-marked tail call (§3.2). Native ABI v3 uses `tailcc` and
   `musttail` for exact boxed calls, including differing arities and closure/dictionary
-  forwarding. SysV C calling conventions cannot provide that guarantee across
-  different prototypes. The remaining runtime-apply slow paths and representation
-  conversions are still tracked by #4789; this is not a claim that the full
-  cross-engine guarantee has shipped. The wasm implementation must use `return_call` to meet the same guarantee.
+  forwarding. A tail call that saturates a partial application of a runtime-selected
+  native function can also jump to its registered tail adapter. The engine
+  boundaries and pending representation conversions are recorded in
+  [the native space laws](../spec/EMITTER-SEMANTICS.md#6-space-and-tail-call-laws).
+  The cross-engine guarantee remains tracked by MedakaLang/medaka#4789.
 - **L3. A session module may shadow an import.** The REPL's "each input is a module that
   imports every earlier one" needs a definition in input N to shadow the same name
   imported from input N-1, which the selective-import shadow rule (#4624) refuses in an
@@ -911,7 +933,7 @@ named so overturning is cheap.
 
 | milestone | delivers | done when | issues | state 2026-11-11 |
 |---|---|---|---|---|
-| Interp: V0 (the ABI is a contract) | the layout header, the conformance test, the ABI version, method-table dictionaries, stable type and site ids, strict ordered initialisation with per-module initialisers (L1), `RUNTIME-DESIGN.md` §8 re-derived | both physical backends emit the new layout; every engines gate green; the header is the only definition of the layout | #4783 #4784 #4785 #4786 #4787 #4788 #4789; #4790 found by the census | done except #4789: a dynamic partial-application path still grows the native stack |
+| Interp: V0 (the ABI is a contract) | the layout header, the conformance test, the ABI version, method-table dictionaries, stable type and site ids, strict ordered initialisation with per-module initialisers (L1), `RUNTIME-DESIGN.md` §8 re-derived | both physical backends emit the new layout; every engines gate green; the header is the only definition of the layout | #4783 #4784 #4785 #4786 #4787 #4788 #4789; #4790 found by the census | done except #4789: representation-changing calls and engine boundaries remain |
 | Interp: V1 (the stdlib is a package) | per-module interface files (D6 completed), the package emission mode, the symbol table, `make medaka` links the package | no stdlib module is typechecked in a `check`, `run` or `build` process (`stage_counts.golden`); the four-import probe starts under 0.1 s | #4791 #4792 #4793 #4794 | not started; `package_plan` exists with no production caller |
 | Interp: V2 (the VM runs pure programs) | `bc_isa`, `bc_frames`, `bc_emit`, `bc_object`, the generated opcode header, `interp`, `stack`, the probes | the pure fixture corpora agree with `eval` through `vm_main`; a million-element reverse and a million-deep non-tail recursion complete | #4795 #4796 #4797 #4798 #4799 | done; one closed object per program rather than one per module |
 | Interp: V3 (the VM and native code call each other) | `link`, `enter`, the extern table, method tables for user impls, VM globals | every `run`-capable corpus agrees across all four engines; `run --engine vm` runs the survey ports | #4800 #4801 #4802 #4803 #5209 | native code calls VM closures; the VM cannot yet call compiled closures, read native globals or share dictionaries with native code; nothing links against a package |

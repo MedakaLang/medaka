@@ -981,7 +981,9 @@ public export data Shadowed = Shadowed {
 -- directory; `NoCacheDirectory` a git line when no cache directory
 -- applies; `LeavesEntry` a path line of a package inside a cache entry (the
 -- one carried) whose directory is outside it; `UnreadLine` a line the reader
--- refuses outside `[dependencies]`.
+-- refuses outside `[dependencies]`; `TargetUnread manifest line reason` a
+-- manifest whose `[target]` selects no profile, at the line of the fault, which
+-- a manifest that cannot be read has none of.
 public export data PackageError =
   | TwoRoots DepLine DepLine
   | ShadowingName DepLine Shadowed
@@ -992,6 +994,7 @@ public export data PackageError =
   | NoCacheDirectory DepLine
   | LeavesEntry DepLine String
   | UnreadLine Unread
+  | TargetUnread String (Option Int) String
   deriving (Eq, Debug)
 
 -- The (manifest, line) of each line [err] is at.
@@ -1006,6 +1009,15 @@ faultSites (NotFetched l) = [siteOf l]
 faultSites (NoCacheDirectory l) = [siteOf l]
 faultSites (LeavesEntry l _) = [siteOf l]
 faultSites (UnreadLine u) = [(u.urManifest, u.urLine)]
+faultSites (TargetUnread manifest (Some n) _) = [(manifest, n)]
+faultSites (TargetUnread _ None _) = []
+
+-- The manifests [err] is in, one for each line it is at; a `[target]` fault
+-- is in its manifest whether or not it has a line.
+export
+faultManifests : PackageError -> List String
+faultManifests (TargetUnread manifest _ _) = [manifest]
+faultManifests err = map fst (faultSites err)
 
 siteOf : DepLine -> (String, Int)
 siteOf l = (l.dlManifest, l.dlLine)

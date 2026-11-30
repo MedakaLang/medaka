@@ -27,7 +27,7 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
   expectTextContainsAll, expectFalse, fail, pass
 }
-import fs.{fixtureFiles, mkdirAll}
+import fs.{fixtureFiles, mkdirAll, copyFile}
 import path.{stem}
 import json.{Json(..), jObject, jArray, stringify, parse, get, asString}
 import string.{split, endsWith, join, contains, repeat}
@@ -247,6 +247,97 @@ coordinateResponse line = do
     Err _ => None
   result <- get "result" obj
   firstTextContent result
+
+interfaceRequest : String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead> Result String (String, String)
+interfaceRequest root request flags = do
+  (code, out, err) <- boundedVerbSeconds
+    60
+    "env"
+    (["MEDAKA_STAGE_COUNTS=1", "MEDAKA_STRICT=", "MEDAKA_NO_INTERFACE="]
+      ++ flags
+      ++ ["sh", "-c", mcpScript, "sh", root, medakaBin (), request, ""])
+  if code == 0 then Ok (out, err) else Err "MCP exited \{code}: \{err}"
+
+test "MCP file checks serve stdlib interfaces and scope a stale verdict to its request" = withScratchDir
+  (dir =>
+    let stdlib = "\{dir}/stdlib"
+    let target = "\{dir}/main.mdk"
+    let request = "\{dir}/check.jsonl"
+    let call = coordinateCall 1 "medaka_check" (coordinateFile target) ++ "\n"
+    let inline =
+      coordinateCall 2 "medaka_check" (jObject [("source", JString "main = 1")])
+        ++ "\n"
+    let staged = do
+      _ <- mkdirAll stdlib
+      _ <- traverse
+        (name => copyFile "\{medakaRoot ()}/stdlib/\{name}" "\{stdlib}/\{name}")
+        [
+          "core.mdk", "runtime.mdk", "core.mdki", "core.mdkd", "u8.mdk",
+          "u8.mdki", "u8.mdkd"
+        ]
+      _ <- writeFile
+        target
+        "import u8 as U8\nmain = U8.toInt (U8.truncate 257)\n"
+      writeFile request call
+    match staged
+      Err e => fail e
+      Ok _ => match (
+        interfaceRequest dir request [],
+        interfaceRequest dir request ["MEDAKA_NO_INTERFACE=1"],
+      )
+        (Ok (on, hit), Ok (off, cold)) =>
+          let setup = do
+            _ <- writeFile "\{stdlib}/u8.mdki" "torn"
+            _ <- writeFile "\{stdlib}/u8.mdkd" "torn"
+            writeFile request (call ++ inline)
+          match setup
+            Err e => fail e
+            Ok _ => expectAll [
+              expectEqual off on,
+              expectFalse (contains "\"isError\":true" on),
+              expectTextContainsAll ["[stage]\ttypecheck.module\t1\n"] hit,
+              expectTextContainsAll ["[stage]\tparse.prescan\t1\n"] hit,
+              expectTextContainsAll ["[stage]\ttypecheck.module\t3\n"] cold,
+              staleRequest dir request (coordinateResponse on),
+            ]
+        other => fail (debug other))
+
+staleRequest : String ->
+  String ->
+  Option String ->
+  <Exec, IO, FileRead> Expectation
+staleRequest root request reference = match (
+  interfaceRequest root request [],
+  interfaceRequest root request ["MEDAKA_STRICT=1"],
+)
+  (Ok (soft, softLog), Ok (strict, strictLog)) => match (
+    split "\n" soft,
+    split "\n" strict,
+  )
+    (first :: clean :: _, refused :: next :: _) => expectAll [
+      expectTextContainsAll
+        [
+          "staleStdlibInterfaces", "stdlib/u8.mdkd stale (file)",
+          "stdlib/u8.mdk (file)"
+        ]
+        first,
+      expectEqual reference (coordinateResponse first),
+      expectTextContainsAll
+        [
+          "\"isError\":true", "stdlib/u8.mdkd stale (file)",
+          "stdlib/u8.mdk (file)"
+        ]
+        refused,
+      expectEqual clean next,
+      expectFalse (contains "stdlib/u8.mdk" (softLog ++ strictLog)),
+      expectFalse (contains "staleStdlibInterfaces" next),
+      expectFalse (contains "\"isError\":true" next),
+    ]
+    _ => fail "expected a file response followed by an inline response"
+  other => fail (debug other)
 
 coordinateRun : String -> <Exec, IO, FileRead> Expectation
 coordinateRun dir =
@@ -1348,3 +1439,163 @@ lintFaultRun dir =
 
 test "mcp medaka_lint files each faulty project's fault under its own manifest" =
   withScratchDir lintFaultRun
+
+-- The `file`, code, range and message of each diagnostic of a `{"files":[…]}`
+-- document.
+documentDiagnostics : Json -> List (String, Option Json, Option Json, String)
+documentDiagnostics doc = match get "files" doc
+  Some (JArray items) => flatMap fileDiagnostics (toList items)
+  _ => []
+
+fileDiagnostics : Json -> List (String, Option Json, Option Json, String)
+fileDiagnostics item =
+  let file = optionOr "" (andThen (get "file" item) asString)
+  match get "diagnostics" item
+    Some (JArray ds) =>
+      map
+        (d => (
+          file,
+          get "code" d,
+          get "range" d,
+          optionOr "" (andThen (get "message" d) asString),
+        ))
+        (toList ds)
+    _ => []
+
+-- A project whose manifest names, at its line 5, a profile the profile table
+-- does not know: `medaka_check` answers with the manifest's located fault as the
+-- package graph's faults are answered, and `medaka_test` gives it as its
+-- `typeError` and its `typeDiagnostics`.
+targetFaultRun : String -> <Exec, IO, FileRead> Expectation
+targetFaultRun dir =
+  let request = "\{dir}/target_fault.jsonl"
+  let main = "\{dir}/app/main.mdk"
+  let calls = [
+    coordinateCall 1 "medaka_check" (coordinateFile main),
+    coordinateCall
+      2
+      "medaka_test"
+      (jObject [("file", JString main), ("engine", JString "eval")]),
+  ]
+  match (
+    mkdirAll "\{dir}/app",
+    writeOk
+      "\{dir}/app/medaka.toml"
+      "[package]\nname = \"app\"\n\n[target]\nprofile = \"nope\"\n",
+    writeOk main "main = println \"hi\"\n",
+    writeOk request (stringConcat [join "\n" calls, "\n"]),
+  )
+    (Ok _, Ok _, Ok _, Ok _) => match mcpRun 60 request "" []
+      Err e => fail e
+      Ok (code, out, _) => match map coordinateResponse (split "\n" out)
+        (Some checked) :: (Some tested) :: _ =>
+          let located = "medaka.toml:5: unknown target `nope` (known: "
+          match (parse checked, parse tested)
+            (Ok checkDoc, Ok testDoc) =>
+              let checkDiags = documentDiagnostics checkDoc
+              let testDiags =
+                optionOr
+                  []
+                  (map
+                    (ds => documentDiagnostics (jObject [("files", ds)]))
+                    (get "typeDiagnostics" testDoc))
+              expectEach [
+                ("exit", expectEqual 0 code),
+                (
+                  "two error results",
+                  expectEqual 2 (length (split "\"isError\":true" out) - 1),
+                ),
+                (
+                  "check code and range",
+                  expectEqual
+                    [(Some (JString "R-PACKAGE-MANIFEST"), Some JNull)]
+                    (map ((_, c, r, _) => (c, r)) checkDiags),
+                ),
+                (
+                  "check names the manifest",
+                  expectEqual
+                    [True]
+                    (map
+                      ((f, _, _, _) => endsWith "/app/medaka.toml" f)
+                      checkDiags),
+                ),
+                (
+                  "check text",
+                  expectTextContainsAll
+                    [located]
+                    (join "\n" (map ((_, _, _, m) => m) checkDiags)),
+                ),
+                (
+                  "test diagnostics",
+                  expectEqual
+                    (map ((_, c, r, m) => (c, r, m)) checkDiags)
+                    (map ((_, c, r, m) => (c, r, m)) testDiags),
+                ),
+                (
+                  "test typeError",
+                  expectEqual
+                    (map ((_, _, _, m) => JString m) checkDiags)
+                    (optionOr [] (map (e => [e]) (get "typeError" testDoc))),
+                ),
+              ]
+            _ => fail "unparsable responses: \{checked}\n\{tested}"
+        _ => fail "missing responses: \{out}"
+    _ => fail "could not stage the project"
+
+test "mcp check and test report an unknown [target] profile as the manifest's located fault" =
+  withScratchDir targetFaultRun
+
+-- The server runs in a project with `MEDAKA_ROOT` unset, as an editor starts
+-- it. Positional args: $1 the project, $2 the binary, $3 the request stream.
+projectScript : String
+projectScript =
+  "cd \"$1\" || exit 1; exec env -u MEDAKA_ROOT \"$2\" mcp < \"$3\""
+
+sortByMain : String
+sortByMain =
+  """import list.{sortBy}
+
+main : <IO> Unit
+main = println (debug (sortBy (a b => compare a b) [3, 1, 2]))
+"""
+
+-- `medaka_type_at` names the stdlib's `sortBy` for a server whose cwd is a
+-- project, with no `MEDAKA_ROOT`: the stdlib is the one beside the binary.
+stdlibTypeAtRun : String -> <Exec, IO, FileRead> Expectation
+stdlibTypeAtRun dir =
+  let request = "\{dir}/type_at.jsonl"
+  let main = "\{dir}/app/main.mdk"
+  let call =
+    coordinateCall
+      1
+      "medaka_type_at"
+      (jObject [
+        ("file", JString main),
+        ("line", JInt 3),
+        ("symbol", JString "sortBy"),
+      ])
+  match (
+    mkdirAll "\{dir}/app",
+    writeOk "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n",
+    writeOk main sortByMain,
+    writeOk request (stringConcat [call, "\n"]),
+  )
+    (Ok _, Ok _, Ok _, Ok _) => stdlibTypeAtReply dir request
+    _ => fail "could not stage the project"
+
+-- The reply of one server started in [dir]/app over the request file [request].
+stdlibTypeAtReply : String -> String -> <Exec, IO, FileRead> Expectation
+stdlibTypeAtReply dir request =
+  let args = ["-c", projectScript, "sh", "\{dir}/app", medakaBin (), request]
+  match boundedVerbSeconds 60 "sh" args
+    Err e => fail e
+    Ok (code, out, _) =>
+      if code /= 0 then
+        fail "medaka mcp exited \{intToString code}"
+      else
+        expectTextContainsAll
+          ["sortBy : (a -> a -> <b> Ordering) -> List a -> <b> List a"]
+          (join "\n" (filterMap coordinateResponse (split "\n" out)))
+
+test "mcp medaka_type_at names a stdlib function for a server started in a project" =
+  withScratchDir stdlibTypeAtRun

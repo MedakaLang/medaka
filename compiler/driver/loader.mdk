@@ -11,6 +11,7 @@
 --   * Cycles ARE detected (an in-progress stack) and reported as an Err.
 
 import support.stage_count.{stageBump}
+import support.content_digest.{sha256Hex}
 import support.path.{
   hostText, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf
 }
@@ -59,7 +60,7 @@ import driver.package_graph.{
   declaredNamesOf,
   entryDirOf,
   entryDirOfRoots,
-  faultSites,
+  faultManifests,
   findManifestDir,
   inDependency,
   isDependenciesSection,
@@ -611,6 +612,9 @@ packageErrorText _ (UnreadLine u) =
       "\{at}: the line `\{Str.trimAscii u.urText}` is not read (\{u.urReason}). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
     Some opens =>
       "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
+packageErrorText _ (TargetUnread manifest (Some line) why) =
+  "\{manifest}:\{intToString line}: \{why}"
+packageErrorText _ (TargetUnread manifest None why) = "\{manifest}: \{why}"
 
 openedKey : Opener -> String
 openedKey (OpensString key) = key
@@ -874,8 +878,7 @@ loadErrorSite _ _ = None
 faultManifest : List PackageError -> Option String
 faultManifest errs = do
   err <- head errs
-  (manifest, _) <- head (faultSites err)
-  Some manifest
+  head (faultManifests err)
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -892,13 +895,17 @@ siteFile target _ None = target
 -- topo-sort, so there is no second graph-walk to keep in sync).  `loadProgram` is
 -- now a projection of this walk too (see below) — there is exactly ONE DFS.
 
+-- The path selects a parser or a saved tree. Both must describe the supplied
+-- bytes, including when the source comes from an unsaved buffer.
+export type ModuleParser = String -> String -> <IO> Result ParseError (List Decl)
+
 -- The decls of the module at [path], consulting the override callback first (so
 -- an unsaved buffer wins), then disk.  `read` is the path-keyed override;
 -- `parseFn` is the non-panicking parser to apply (so the located variant can carry
 -- real ELoc spans via parseLocatedResult while the plain variant uses
 -- placeholder-loc parseResult).  A parse failure becomes a `LoadParseFailed`
 -- tagged with this module's path and the exact source `parseFn` saw.
-readModuleAt : (String -> String -> Result ParseError (List Decl)) ->
+readModuleAt : ModuleParser ->
   (String -> Option String) ->
   String ->
   <IO> Result LoadError (List Decl)
@@ -912,10 +919,10 @@ readModuleAt parseFn read path = match read path
 -- Parse one module's source, tagging a failure with the module it came from.
 -- The single place a `ParseError` is promoted to a `LoadError`, so both the
 -- buffer-override and the on-disk arm attribute identically.
-parsedModule : (String -> String -> Result ParseError (List Decl)) ->
+parsedModule : ModuleParser ->
   String ->
   String ->
-  Result LoadError (List Decl)
+  <IO> Result LoadError (List Decl)
 parsedModule parseFn path src =
   noteLoadedSource path src
   mapErr (LoadParseFailed path src) (parseFn path src)
@@ -934,7 +941,12 @@ parsedModule parseFn path src =
 --     resolves to.  Keys are injective over a load, so each key has one row.
 -- A load that returns narrows both to that graph (`settleLoad`), so they are
 -- bounded by the graph and no graph size evicts a module mid-load.
-data LoadRecords = { sources : OrdMap String, homes : OrdMap (String, String) }
+data LoadedText = { source : String, digest : Ref (Option String) }
+
+data LoadRecords = {
+  sources : OrdMap LoadedText,
+  homes : OrdMap (String, String),
+}
 
 loadedSourcesRef : Ref LoadRecords
 loadedSourcesRef = Ref LoadRecords { sources = omEmpty, homes = omEmpty }
@@ -947,7 +959,12 @@ clearLoadedSourceRecords () =
 noteLoadedSource : String -> String -> Unit
 noteLoadedSource path src =
   let records = !loadedSourcesRef
-  loadedSourcesRef := { records | sources = omInsert path src records.sources }
+  match omLookup path records.sources
+    Some old if old.source == src => ()
+    _ =>
+      let row = LoadedText { source = src, digest = Ref None }
+      loadedSourcesRef :=
+        { records | sources = omInsert path row records.sources }
 
 noteLoadedHome : String -> String -> String -> Unit
 noteLoadedHome key path homeRoot =
@@ -958,7 +975,21 @@ noteLoadedHome key path homeRoot =
 -- The source the loader last parsed for `path` (None if it never did).
 export
 loadedSourceOf : String -> Option String
-loadedSourceOf path = omLookup path (!loadedSourcesRef).sources
+loadedSourceOf path =
+  map (row => row.source) (omLookup path (!loadedSourcesRef).sources)
+
+-- The saved syntax, interface and package readers verify the same input bytes.
+-- A caller holding an older load may still ask for its digest after an edit.
+export
+loadedSourceDigest : String -> String -> String
+loadedSourceDigest path src = match omLookup path (!loadedSourcesRef).sources
+  Some row if row.source == src => match !row.digest
+    Some digest => digest
+    None =>
+      let digest = sha256Hex src
+      row.digest := Some digest
+      digest
+  _ => sha256Hex src
 
 loadedHomeOf : String -> Option (String, String)
 loadedHomeOf key = omLookup key (!loadedSourcesRef).homes
@@ -977,12 +1008,13 @@ settleLoad acc =
     sources = omFromPairs kept omEmpty,
     homes = omFromPairs (loadedHomes acc) omEmpty,
   }
-  map snd kept
+  map ((_, row) => row.source) kept
 
-loadedPairs : List (String, String, List Decl) -> List (String, String)
+loadedPairs : List (String, String, List Decl) -> List (String, LoadedText)
 loadedPairs mods =
-  flatMap
-    ((_, path, _) => toList (map (src => (path, src)) (loadedSourceOf path)))
+  let sources = (!loadedSourcesRef).sources
+  filterMap
+    ((_, path, _) => map (row => (path, row)) (omLookup path sources))
     mods
 
 loadedHomes : List (String, String, List Decl) ->
@@ -1947,7 +1979,7 @@ isTestFile path = endsWith testFileSuffix (canonicalOrSelf path)
 -- Visit one import edge of [importer].  The import was resolved, and is judged
 -- here, before the walk asks whether its target is already loaded: an import
 -- that does not resolve fails even when another module of the same id is.
-visitModF : (String -> String -> Result ParseError (List Decl)) ->
+visitModF : ModuleParser ->
   (String -> Option String) ->
   MintScope ->
   PackageGraph ->
@@ -2173,7 +2205,7 @@ packageNotes entry errs = PackageNotes {
 
 citedManifests : PackageError -> List String
 citedManifests err =
-  let atFaults = map fst (faultSites err)
+  let atFaults = faultManifests err
   match err
     ShadowingName _ what => match what.shOwner
       RootPackage => atFaults ++ [shadowedManifest what.shPath]
@@ -2191,6 +2223,7 @@ public export data OverrideNote = OverrideNote {
 
 -- The notes of the requirements the root manifest of [graph] replaced.  The
 -- package's name is read from its manifest, as the wording of a fault reads it.
+export
 overrideNotesOf : PackageGraph -> <IO> List OverrideNote
 overrideNotesOf graph = map overrideNote (rootOverrides graph)
 
@@ -2205,7 +2238,7 @@ overrideNote (replaced, chosen) = OverrideNote {
 -- `visitModF` after the test-import check, which runs on every import edge,
 -- including edges to an already-visited module.  The module's own imports
 -- resolve from the context of the package that owns the edge's context root.
-visitModChecked : (String -> String -> Result ParseError (List Decl)) ->
+visitModChecked : ModuleParser ->
   (String -> Option String) ->
   MintScope ->
   PackageGraph ->
@@ -2322,7 +2355,7 @@ notImportableMessage m file =
   let name = find (Str.contains ".") (splitOnChar "/" (stripMdk file))
   "unknown module `\{m}`: `\{file}` cannot be imported because `\{optionOr m name}` is not an identifier; move it to `\{joinSlash (splitDot m)}.mdk`"
 
-visitModsF : (String -> String -> Result ParseError (List Decl)) ->
+visitModsF : ModuleParser ->
   (String -> Option String) ->
   MintScope ->
   PackageGraph ->
@@ -2357,7 +2390,7 @@ visitModsF parseFn read scope graph roots stack seen0 a0 importer xs0 = go seen0
 -- read from that path when it lies under a root, even when its id reads as
 -- another file (`probe.perm.mdk` is not `probe/perm.mdk`); otherwise its id is
 -- resolved like an import from the entry's package.
-walkFromEntry : (String -> String -> Result ParseError (List Decl)) ->
+walkFromEntry : ModuleParser ->
   (String -> Option String) ->
   String ->
   List String ->
@@ -2457,8 +2490,17 @@ loadProgramFilesLocatedNotesE : (String -> Option String) ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
 loadProgramFilesLocatedNotesE read entry roots =
+  loadProgramFilesUsing (_ src => parseLocatedResult src) read entry roots
+
+export
+loadProgramFilesUsing : ModuleParser ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesUsing parseModule read entry roots =
   stageBump "load.located"
-  finishLoad (walkFromEntry (_ src => parseLocatedResult src) read entry roots)
+  finishLoad (walkFromEntry parseModule read entry roots)
 
 -- ── LSP latency: source-keyed parse memoization (per-keystroke dep reuse) ────
 --
@@ -2485,10 +2527,17 @@ export
 parseCachedLocated : Ref (OrdMap (List Decl)) ->
   String ->
   Result ParseError (List Decl)
-parseCachedLocated cacheRef src = match omLookup src !cacheRef
+parseCachedLocated = parseCachedWith parseLocatedResult
+
+-- The memo is keyed by exact source. Only a miss consults the caller's parser.
+parseCachedWith : (String -> <e> Result ParseError (List Decl)) ->
+  Ref (OrdMap (List Decl)) ->
+  String ->
+  <e> Result ParseError (List Decl)
+parseCachedWith parseSource cacheRef src = match omLookup src !cacheRef
   Some decls => Ok decls
   None => do
-    decls <- parseLocatedResult src
+    decls <- parseSource src
     let _ = cacheRef := omInsert src decls !cacheRef
     Ok decls
 
@@ -2540,22 +2589,28 @@ loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedCachedE parseCacheRef read entry roots =
   withoutNotes
-    (loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots)
+    (loadProgramFilesLocatedCachedNotesE
+      (_ src => parseLocatedResult src)
+      parseCacheRef
+      read
+      entry
+      roots)
 
 -- `loadProgramFilesLocatedCachedE` also handing back the requirements the root
 -- manifest replaced.
 export
-loadProgramFilesLocatedCachedNotesE : Ref (OrdMap (List Decl)) ->
+loadProgramFilesLocatedCachedNotesE : ModuleParser ->
+  Ref (OrdMap (List Decl)) ->
   (String -> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
-loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots =
+loadProgramFilesLocatedCachedNotesE parser parseCacheRef read entry roots =
   stageBump "load.cached"
   finishCachedLoad
     parseCacheRef
     (walkFromEntry
-      (_ src => parseCachedLocated parseCacheRef src)
+      (path src => parseCachedWith (parser path) parseCacheRef src)
       read
       entry
       roots)
@@ -2568,23 +2623,29 @@ loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
   <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
 loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
   let (result, sources) =
-    loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots
+    loadProgramFilesLocatedCachedSourcesNotesE
+      (_ src => parseLocatedResult src)
+      parseCacheRef
+      read
+      entry
+      roots
   (withoutNotes result, sources)
 
 -- `loadProgramFilesLocatedCachedSourcesE` also handing back the requirements
 -- the root manifest replaced.
 export
-loadProgramFilesLocatedCachedSourcesNotesE : Ref (OrdMap (List Decl)) ->
+loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
+  Ref (OrdMap (List Decl)) ->
   (String -> Option String) ->
   String ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
-loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
+loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots =
   let sources = Ref omEmpty
   let parse =
     path src =>
       sources := omInsert path src !sources
-      parseCachedLocated parseCacheRef src
+      parseCachedWith (parser path) parseCacheRef src
   stageBump "load.cached"
   let result =
     finishCachedLoad parseCacheRef (walkFromEntry parse read entry roots)

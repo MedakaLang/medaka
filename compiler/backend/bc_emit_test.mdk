@@ -95,23 +95,19 @@ renameSentinel : Expr -> Expr
 renameSentinel (EVar "__fallthrough__") = EVar fallthroughName
 renameSentinel e = e
 
-test "bytecode emission copies argument slots and emits exact tail calls" = withObject
+test "bytecode reads parameters from incoming slots and emits exact tail calls" = withObject
   "id x = x\nforward y = id y\nmain = forward 42\n"
   (object => expectAll [
     expectEqual (Ok ()) (validateObject object),
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 35 [],
       ]
       (instructions object 0),
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 33 [0, 1],
         Instruction 35 [],
       ]
@@ -145,28 +141,22 @@ test "nested closures capture lexical slots and tail overapplication stays dynam
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
         Instruction 7 [1, 1],
         Instruction 35 [],
       ]
       (instructions object 0),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 96 [0],
-        Instruction 1 [1],
+        Instruction 1 [0],
         Instruction 12 [2],
         Instruction 35 [],
       ]
       (instructions object 1),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 7 [0, 0],
-        Instruction 1 [1],
+        Instruction 1 [0],
         Instruction 0 [0],
         Instruction 34 [2],
         Instruction 35 [],
@@ -181,8 +171,6 @@ test "frame identities from separate top-level functions stay distinct" = withOb
     expectEqual 5 (length (object : BytecodeObject).functions),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 7 [3, 0],
         Instruction 35 [],
       ]
@@ -218,16 +206,27 @@ test "conditional arms relocate correctly across calls" = withObject
     expectEqual
       [
         Instruction 0 [0],
-        Instruction 20 [29],
+        Instruction 20 [25],
         Instruction 0 [1],
         Instruction 29 [0, 1],
-        Instruction 19 [43],
+        Instruction 35 [],
         Instruction 0 [2],
         Instruction 29 [0, 1],
         Instruction 35 [],
       ]
       (instructions object 1),
   ])
+
+test "a nested branch inside an argument keeps its continuation" = withObject
+  "id x = x\nmain = id (if True then (if False then 7 else 9) else 3)\n"
+  (object =>
+    let code = instructions object 1
+    expectAll [
+      expectEqual 1 (count ((Instruction op _) => op == 35) code),
+      expectTrue (any ((Instruction op _) => op == 19) code),
+      expectTrue (elem (Instruction 29 [0, 1]) code),
+      expectEqual (Ok ()) (validateObject object),
+    ])
 
 test "constant interning preserves literal representations and deterministic bytes" =
   let source = "main = (1, 1, True, \"a\", 1.0)\n"
@@ -312,8 +311,6 @@ test "nested capture forwarding uses the immediate parent's capture vector" = wi
   (object => expectAll [
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 96 [0],
         Instruction 7 [2, 1],
         Instruction 35 [],
@@ -321,8 +318,6 @@ test "nested capture forwarding uses the immediate parent's capture vector" = wi
       (instructions object 1),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 2 [1],
         Instruction 96 [0],
         Instruction 35 [],
       ]
@@ -537,7 +532,7 @@ test "variant updates test the receiver before evaluating replacements" = withOb
         Instruction 2 [3],
         Instruction 1 [3],
         Instruction 21 [0],
-        Instruction 20 [177],
+        Instruction 20 [173],
         Instruction 1 [3],
         Instruction 16 [0],
         Instruction 2 [4],
@@ -554,7 +549,7 @@ test "variant updates test the receiver before evaluating replacements" = withOb
         Instruction 3 [],
         Instruction 1 [6],
         Instruction 11 [0, 1],
-        Instruction 19 [182],
+        Instruction 35 [],
         Instruction 27 [0],
         Instruction 35 [],
       ]
@@ -658,7 +653,7 @@ test "tuple parameter patterns check shape before reading fields" = withObject
   "first (x, _) = x\nmain = first (1, 2)\n"
   (object => expectAll [
     expectEqual
-      [1, 2, 1, 23, 20, 1, 16, 2, 1, 2, 1, 16, 2, 1, 35, 27]
+      [1, 23, 20, 1, 16, 2, 1, 2, 1, 16, 2, 1, 35, 27]
       (map ((Instruction opcode _) => opcode) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -705,14 +700,14 @@ test "alias parameters bind the original value alongside destructured fields" = 
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "decision trees emit nested shape tests and shared result joins" = withObject
+test "decision trees emit nested shape tests and direct returns from their arms" = withObject
   "pick x = match x\n  (0, [a]) => a\n  (_, _) => 9\nmain = pick (0, [42])\n"
   (object => expectAll [
     expectTrue (any ((Instruction op _) => op == 23) (instructions object 0)),
     expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
     expectTrue (any ((Instruction op _) => op == 25) (instructions object 0)),
     expectEqual
-      1
+      3
       (count ((Instruction op _) => op == 35) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -951,15 +946,11 @@ test "boolean clause guards branch to the next clause on failure" = withObject
     expectEqual
       [
         Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 1 [1],
-        Instruction 20 [30],
+        Instruction 20 [16],
         Instruction 0 [0],
-        Instruction 19 [35],
-        Instruction 19 [36],
         Instruction 35 [],
-        Instruction 1 [0],
-        Instruction 2 [2],
+        Instruction 19 [22],
+        Instruction 35 [],
         Instruction 0 [1],
         Instruction 35 [],
       ]
@@ -982,7 +973,7 @@ test "refutable clause guards preserve their next-clause continuation" = withObj
       0
       (count ((Instruction op _) => op == 59) (instructions object 0)),
     expectEqual
-      2
+      4
       (count ((Instruction op _) => op == 35) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -992,7 +983,7 @@ test "ordinary match failures remain traps inside guarded clauses" = withObject
   (object => expectAll [
     expectTrue (any ((Instruction op _) => op == 27) (instructions object 0)),
     expectEqual
-      2
+      4
       (count ((Instruction op _) => op == 35) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])

@@ -65,14 +65,16 @@ loadProgramE : String -> List String -> <IO> Result LoadError (List (String, Lis
 loadProgramFilesE : (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedCached : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result String (List (String, String, List Decl))
 loadProgramFilesLocatedCachedE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
-loadProgramFilesLocatedCachedNotesE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesLocatedCachedNotesE : (String -> String -> <IO> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
 loadProgramFilesLocatedCachedSourcesE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> (Result LoadError (List (String, String, List Decl)), Map String String)
-loadProgramFilesLocatedCachedSourcesNotesE : Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), Map String String)
+loadProgramFilesLocatedCachedSourcesNotesE : (String -> String -> <IO> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), Map String String)
 loadProgramFilesLocatedE : (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedNotesE : (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+loadProgramFilesUsing : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
 loadedHomeOf : String -> Option (String, String)
 loadedHomes : List (String, String, List Decl) -> List (String, (String, String))
-loadedPairs : List (String, String, List Decl) -> List (String, String)
+loadedPairs : List (String, String, List Decl) -> List (String, LoadedText)
+loadedSourceDigest : String -> String -> String
 loadedSourceOf : String -> Option String
 loadedSourcesRef : Ref LoadRecords
 manifestAllowsInternal : String -> <IO> Bool
@@ -123,11 +125,12 @@ packageOf : PackageNotes -> DepLine -> String
 packageWins : String -> Option String -> Bool
 parentDir : String -> String
 parseCachedLocated : Ref (Map String (List Decl)) -> String -> Result ParseError (List Decl)
-parsedModule : (String -> String -> Result ParseError (List Decl)) -> String -> String -> Result LoadError (List Decl)
+parseCachedWith : (String -> <a> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> String -> <a> Result ParseError (List Decl)
+parsedModule : (String -> String -> <IO> Result ParseError (List Decl)) -> String -> String -> <IO> Result LoadError (List Decl)
 pathFromManifest : String -> DepLine -> <IO> String
 projectTrustedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 readDeps : String -> <IO> List (String, String)
-readModuleAt : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> String -> <IO> Result LoadError (List Decl)
+readModuleAt : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> String -> <IO> Result LoadError (List Decl)
 readSource : String -> <FileRead> Result String String
 readSourceE : String -> <FileRead> Result (Option String) String
 readStdinProgram : Unit -> <Stdin> Result String String
@@ -177,9 +180,9 @@ twoWhat : DepLine -> DepLine -> String
 underDir : String -> String -> Bool
 uniqueNames : List String -> List String
 unknownModuleIdOf : String -> Option String
-visitModChecked : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
-visitModF : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
-visitModsF : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> List ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
-walkFromEntry : (String -> String -> Result ParseError (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
+visitModChecked : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+visitModF : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+visitModsF : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> List ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
+walkFromEntry : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
 withoutNotes : Result LoadError (List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl))
 writtenRoot : String -> List String -> String -> <IO> String

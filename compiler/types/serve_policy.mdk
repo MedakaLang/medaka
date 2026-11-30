@@ -80,6 +80,8 @@ export data ServeState = ServeState {
   ssOps : ServeOps,
   ssTrees : Bool,
   ssRecords : Bool,
+  ssFileTrees : Bool,
+  ssSeeded : OrdMap String,
   ssCapture : OrdMap Unit,
   ssKeys : List (Option String),
   ssGraph : String,
@@ -106,13 +108,18 @@ serveStateOf : ServeOps ->
   (String, StepKeys) ->
   ServeState
 serveStateOf ops capture gctx modules (chain, keys) =
-  let (records, steps) = match keys
-    Recording ks => (True, ks)
-    ReadOnly ks => (False, ks)
+  let (records, fileTrees, seeded, steps) = match keys
+    Recording ks => (True, False, omEmpty, ks)
+    RecordingWithFiles ks files => (True, False, files, ks)
+    RecordingWithTrees ks files => (True, True, files, ks)
+    ReadOnly ks => (False, False, omEmpty, ks)
+    ReadOnlyTrees ks => (False, True, omEmpty, ks)
   ServeState {
     ssOps = ops,
     ssTrees = False,
     ssRecords = records,
+    ssFileTrees = fileTrees,
+    ssSeeded = seeded,
     ssCapture = capture,
     ssKeys = steps,
     ssGraph =
@@ -156,11 +163,8 @@ diagsServe st = ModuleServe {
   msStep = serveStep st,
 }
 
--- A keyed tree drive's serve policy: `diagsServe`'s, over interfaces that carry the
--- module's trees (`ModuleTrees`).  The key's graph part also names the drive's
--- selection. Imported dictionary requirements travel with the selected bindings.
--- A read-only tree drive serves what interface files hold, which carry no trees:
--- a module it serves contributes no tree, nor its binder rows (`fileServed`).
+-- A tree drive replays marked modules from its recordings or the tree files
+-- relocated for this graph. A linked VM takes only the facts from its files.
 export
 treeServe : ServeState -> ModuleServe DiagsPayload
 treeServe st = diagsServe { st | ssTrees = True }
@@ -180,13 +184,8 @@ serveStep st mid prog prev =
   let unrecorded done = (done, diagsServe (unrecordedState next mid))
   match stepSource st prev mid
     Some source =>
-      let key = ModuleKey {
-        mkModule = mid,
-        mkSource = source,
-        mkImports = importIdentities st (dedup (useModuleIds prog)),
-        mkGraph = graphPart st prev,
-      }
-      match servable st (moduleCacheHit key)
+      let (key, hit) = lookupStep st prev mid source (dedup (useModuleIds prog))
+      match hit
         Some mi =>
           let ((_, (schemes, errs, warns)), own) =
             applyModuleInterface prev.mcGraph (fileServed st mi)
@@ -219,6 +218,34 @@ serveStep st mid prog prev =
               recordScoped next key before mctx own private done mark)
     None => ServeCheck (_ _ _ done => unrecorded done)
 
+-- Relocated files use their import closure and IO join. Any module the drive
+-- checks is recorded under the full graph key, including a subject or capture
+-- whose private bindings or invocation view a file cannot supply.
+lookupStep : ServeState ->
+  ModuleCtx ->
+  String ->
+  String ->
+  List String ->
+  (ModuleKey, Option ModuleInterface)
+lookupStep st prev mid source imports =
+  let lookup =
+    policy =>
+      let key = ModuleKey {
+        mkModule = mid,
+        mkSource = source,
+        mkImports = importIdentities policy imports,
+        mkGraph = graphPart policy prev,
+      }
+      (key, servable st (moduleCacheHit key))
+  match omLookup mid st.ssSeeded
+    Some serial if fileEligible
+      st
+      prev
+      mid => match lookup { st | ssRecords = False }
+      (key, Some mi) if moduleInterfaceIdentity mi == serial => (key, Some mi)
+      _ => lookup st
+    _ => lookup st
+
 -- Each of [imports] with the identity the drive gave it.  A recording drive
 -- names every import, the prelude with no identity; a read-only drive names only
 -- the modules it stepped before, as an interface file's reader does
@@ -237,12 +264,11 @@ importIdentities st imports
 stepSource : ServeState -> ModuleCtx -> String -> Option String
 stepSource st prev mid = match st.ssKeys
   (Some source) :: _ =>
-    if st.ssRecords
-      || not (isSubject prev mid || omHasKey mid st.ssCapture) then
-      Some source
-    else
-      None
+    if st.ssRecords || fileEligible st prev mid then Some source else None
   _ => None
+
+fileEligible : ServeState -> ModuleCtx -> String -> Bool
+fileEligible st prev mid = not (isSubject prev mid || omHasKey mid st.ssCapture)
 
 -- Whether [mid] is a test subject of the graph [prev] belongs to: a module its
 -- sibling sees in the full view, so one whose private bindings the drive keeps.
@@ -266,7 +292,7 @@ graphPart st prev
 -- A recording tree drive serves only an interface that carries trees.
 servable : ServeState -> Option ModuleInterface -> Option ModuleInterface
 servable st (Some mi)
-  | st.ssTrees && st.ssRecords && isNone mi.miTrees = None
+  | st.ssTrees && (st.ssRecords || st.ssFileTrees) && isNone mi.miTrees = None
 servable _ hit = hit
 
 -- What a read-only tree drive applies of an interface it serves: every row but
@@ -275,12 +301,13 @@ servable _ hit = hit
 -- lowering reads no library binder row.
 fileServed : ServeState -> ModuleInterface -> ModuleInterface
 fileServed st mi
-  | st.ssTrees && not st.ssRecords = { mi | miBinders = [] }
+  | st.ssTrees && not (st.ssRecords || st.ssFileTrees) = { mi | miBinders = [] }
   | otherwise = mi
 
 servedTrees : ServeState -> ModuleCtx -> ModuleInterface -> List Decl
 servedTrees st prev mi = match mi.miTrees
-  Some trees if st.ssTrees => applyModuleTrees prev.mcGraph trees
+  Some trees if st.ssTrees && (st.ssRecords || st.ssFileTrees) =>
+    applyModuleTrees prev.mcGraph trees
   _ => []
 
 -- A served row extends the frozen prefix when every row before it is frozen.

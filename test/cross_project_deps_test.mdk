@@ -51,9 +51,12 @@
    Runs under `medaka test --native`: it spawns subprocesses, which the
    interpreter does not bind. -}
 
+import array as A
 import compiler_cli_test_support.{
-  chompNewlines, emitterBin, fixtureIn, runMedaka
+  chompNewlines, decodeFrames, dig, diagsOf, emitterBin, fixtureIn, publishes,
+  resultTo, runMedaka, uriOf
 }
+import json.{Json(..), get, parse}
 import list.{break, drop, dropWhile, lookup, takeWhile}
 import path.{basename, dirname}
 import string.{
@@ -3126,6 +3129,452 @@ test "sources: the language server and the MCP server run no networked git" = wi
         "networked git"
         (expectEqual [] (filter networked (callsIn log))),
     ]))
+
+-- # server pins: the package-fault door of each server
+--
+-- Each row writes its trees into scratch and drives a server over them as an
+-- editor does: the language server runs in the project, its working
+-- directory, with `MEDAKA_ROOT` unset, so the stdlib is only where the binary
+-- is.  The frames are decoded strictly, and each row reads the fields it pins.
+
+-- The language server run in the directory `$1`, fed the framed session `$2`
+-- on its standard input with `MEDAKA_ROOT` unset; `$3` is the binary.
+svLspScript : String
+svLspScript = "cd \"$1\" && printf '%s' \"$2\" | env -u MEDAKA_ROOT \"$3\" lsp"
+
+-- The source [text] as the body of a JSON string.
+svJsonText : String -> String
+svJsonText text = replaceAll "\"" "\\\"" (replaceAll "\n" "\\n" text)
+
+-- The framed session of an editor over the project [project] that opens [file]
+-- with the source [text], then shuts the server down.
+svOpenStream : String -> String -> String -> String
+svOpenStream project file text =
+  let body = svJsonText text
+  stringConcat
+    (map lspFrame [
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":\"file://\{project}\",\"capabilities\":{}}}",
+      "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}",
+      "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file://\{file}\",\"languageId\":\"medaka\",\"version\":1,\"text\":\"\{body}\"}}}",
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}",
+      "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}",
+    ])
+
+-- The JSON objects on each line of [out] that parse as one.
+svObjectsIn : String -> List Json
+svObjectsIn out = flatMap svObjectOf (lines out)
+
+svObjectOf : String -> List Json
+svObjectOf l = match parse l
+  Ok j => [j]
+  Err _ => []
+
+-- A string field of [j], or "" when it is absent or not a string.
+svStr : String -> Json -> String
+svStr key j = match get key j
+  Some (JString s) => s
+  _ => ""
+
+-- The integer at [path], as text, or "?" when it is absent.
+svIntAt : List String -> Json -> String
+svIntAt path j = match dig path j
+  Some (JInt n) => intToString n
+  _ => "?"
+
+-- A diagnostic's range start as `line:character`, or `null` without a range.
+svPos : Json -> String
+svPos d = match dig ["range", "start", "line"] d
+  None => "null"
+  Some _ =>
+    "\{svIntAt ["range", "start", "line"] d}:\{svIntAt ["range", "start", "character"] d}"
+
+-- Each diagnostic published on the document [uri] as (position, code, message),
+-- in the order the server sent them.
+svShown : String -> List Json -> List (String, String, String)
+svShown uri objs =
+  let pubs = filter (o => uriOf o == uri) (publishes objs)
+  map svTriple (flatMap diagsOf pubs)
+
+svTriple : Json -> (String, String, String)
+svTriple d = (svPos d, svStr "code" d, svStr "message" d)
+
+svDropMessage : (String, String, String) -> (String, String)
+svDropMessage (p, c, _) = (p, c)
+
+svCodeOf : (String, String, String) -> String
+svCodeOf (_, c, _) = c
+
+svMessageOf : (String, String, String) -> String
+svMessageOf (_, _, m) = m
+
+-- The message of every diagnostic any publication of [objs] carries.
+svAllMessages : List Json -> List String
+svAllMessages objs =
+  map (d => svStr "message" d) (flatMap diagsOf (publishes objs))
+
+-- Each diagnostic of a `check --json` document, or of an MCP `check` result's
+-- document, as (file, position, code, message).
+svDocDiags : Json -> List (String, String, String, String)
+svDocDiags doc = match dig ["files"] doc
+  Some (JArray fs) => flatMap svFileDiags (toList fs)
+  _ => []
+
+svFileDiags : Json -> List (String, String, String, String)
+svFileDiags f = match dig ["diagnostics"] f
+  Some (JArray ds) =>
+    map
+      (d => (svStr "file" f, svPos d, svStr "code" d, svStr "message" d))
+      (toList ds)
+  _ => []
+
+svDocShape : (String, String, String, String) -> (String, String, String)
+svDocShape (f, p, c, _) = (f, p, c)
+
+svDocMessage : (String, String, String, String) -> String
+svDocMessage (_, _, _, m) = m
+
+-- The `check` document an MCP tool result carries as its first text.
+svToolDoc : Json -> Result String Json
+svToolDoc result = match dig ["content"] result
+  Some (JArray items) => svFirstText (toList items)
+  _ => Err "the tool result has no content array"
+
+svFirstText : List Json -> Result String Json
+svFirstText [] = Err "the tool result has no content"
+svFirstText (c :: _) = match dig ["text"] c
+  Some (JString t) => parse t
+  _ => Err "the first content item has no text"
+
+-- Runs the language server in [project] over the framed session [stream] and
+-- hands its decoded frames to [k]; a failed run or framing fails the row.
+svServe : String ->
+  String ->
+  (List Json -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+svServe project stream k = match boundedVerbSeconds spawnTimeoutSeconds "sh" [
+  "-c",
+  svLspScript,
+  "sh",
+  project,
+  stream,
+  medakaBin (),
+]
+  Err e => fail "could not run `medaka lsp`: \{e}"
+  Ok (code, out, _) => svExited code out k
+
+svExited : Int ->
+  String ->
+  (List Json -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+svExited code out k =
+  if code /= 0 then
+    fail "medaka lsp exited \{intToString code}"
+  else
+    svFramed out k
+
+svFramed : String ->
+  (List Json -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+svFramed out k = match decodeFrames out
+  Err e => fail e
+  Ok objs => k objs
+
+-- The manifests and sources the rows write.  `app` is the project under test;
+-- `alpha` is its path dependency `../alpha`.
+svAlphaManifest : String
+svAlphaManifest =
+  "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\n"
+
+svStdlibMain : String
+svStdlibMain = unlines [
+  "import list.{reverse}",
+  "import alpha.api as A",
+  "",
+  "main = println (A.describe ++ intToString (length (reverse [1, 2])))",
+]
+
+svNoImportMain : String
+svNoImportMain = "main = println \"hi\"\n"
+
+svTargetManifest : String
+svTargetManifest = "[package]\nname = \"app\"\n\n[target]\nprofile = \"nope\"\n"
+
+svConflictManifest : String
+svConflictManifest =
+  "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\nbeta = \"../beta\"\n"
+
+svConflictMain : String
+svConflictMain = unlines [
+  "import alpha.a as A",
+  "import beta.b as B",
+  "",
+  "main = println (A.x ++ B.y)",
+]
+
+svAlphaApi : String
+svAlphaApi = """export
+describe : String
+describe = "a"
+"""
+
+svAlphaA : String
+svAlphaA = """import gamma.g as G
+
+export
+x : String
+x = G.g
+"""
+
+svBetaB : String
+svBetaB = """import gamma.g as G
+
+export
+y : String
+y = G.g
+"""
+
+svGamma1 : String
+svGamma1 = """export
+g : String
+g = "g1"
+"""
+
+svGamma2 : String
+svGamma2 = """export
+g : String
+g = "g2"
+"""
+
+-- The dependency `alpha` at [dir]/alpha, exporting `describe`.
+svAlpha : String -> <Exec, IO> Result String Unit
+svAlpha dir = putFiles "\{dir}/alpha" [
+  ("medaka.toml", "[package]\nname = \"alpha\"\n"),
+  ("api.mdk", svAlphaApi),
+]
+
+-- The project `app` at [dir]/app with the manifest [manifest] and the entry
+-- [main]; its directory.
+svApp : String -> String -> String -> <Exec, IO> Result String String
+svApp dir manifest main = do
+  _ <- putFiles "\{dir}/app" [("medaka.toml", manifest), ("main.mdk", main)]
+  Ok "\{dir}/app"
+
+-- The tree of a dependency conflict: `app` depends on `alpha` and `beta`, and both
+-- depend on a different `gamma`.  Its project `app`'s directory.
+svConflictTree : String -> <Exec, IO> Result String String
+svConflictTree dir = do
+  _ <- putFiles "\{dir}/alpha" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"alpha\"\n\n[dependencies]\ngamma = \"../gamma1\"\n",
+    ),
+    ("a.mdk", svAlphaA),
+  ]
+  _ <- putFiles "\{dir}/beta" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"beta\"\n\n[dependencies]\ngamma = \"../gamma2\"\n",
+    ),
+    ("b.mdk", svBetaB),
+  ]
+  _ <- putFiles "\{dir}/gamma1" [
+    ("medaka.toml", "[package]\nname = \"gamma\"\n"),
+    ("g.mdk", svGamma1),
+  ]
+  _ <- putFiles "\{dir}/gamma2" [
+    ("medaka.toml", "[package]\nname = \"gamma\"\n"),
+    ("g.mdk", svGamma2),
+  ]
+  svApp dir svConflictManifest svConflictMain
+
+-- The URI the server publishes a file under when it is not open: its real
+-- path, which differs from the scratch path where the scratch directory is
+-- under a link.
+svRealUri : String -> <FileRead> String
+svRealUri path = "file://" ++ resultOr path (canonicalizePath path)
+
+-- The package fault of a buffer that imports nothing: published on the
+-- manifest at 0:0, and at 0:0 on the buffer, with the same message on both.
+svPackageFaultRows : String -> List Json -> String -> <FileRead> Expectation
+svPackageFaultRows app objs located =
+  let manifest = svShown (svRealUri "\{app}/medaka.toml") objs
+  let buffer = svShown "file://\{app}/main.mdk" objs
+  expectAll [
+    labelFail
+      "the manifest's fault is at 0:0"
+      (expectEqual
+        [("0:0", "R-PACKAGE-MANIFEST")]
+        (map svDropMessage manifest)),
+    labelFail
+      "the buffer carries the same fault at 0:0"
+      (expectEqual [("0:0", "R-PACKAGE-MANIFEST")] (map svDropMessage buffer)),
+    labelFail
+      "the located message"
+      (expectTextContainsAll [located] (unlines (map svMessageOf manifest))),
+    labelFail
+      "the same message on both"
+      (expectEqual (map svMessageOf manifest) (map svMessageOf buffer)),
+  ]
+
+-- The rows a `check` document of the [target] fault of [app] passes.
+svTargetDocRows : String -> Json -> Expectation
+svTargetDocRows app doc = expectAll [
+  labelFail
+    "one diagnostic, unlocated, on the manifest"
+    (expectEqual
+      [("\{app}/medaka.toml", "null", "R-PACKAGE-MANIFEST")]
+      (map svDocShape (svDocDiags doc))),
+  labelFail
+    "the located message"
+    (expectTextContainsAll
+      ["medaka.toml:5: unknown target `nope`"]
+      (unlines (map svDocMessage (svDocDiags doc)))),
+]
+
+-- `medaka check --json` of the [target] fault of [app]: exit 1, one document
+-- on standard output, nothing on standard error.
+svCheckJsonRows : String -> <Exec, IO> Expectation
+svCheckJsonRows app =
+  exitsWith
+    1
+    (runMedakaWith [])
+    "check --json"
+    ["check", "--json", "\{app}/main.mdk"]
+    (out => match parse out
+      Err e => fail "check --json printed no document (\{e}): \{debug out}"
+      Ok doc => labelFail "the document" (svTargetDocRows app doc))
+
+-- MCP `medaka_check` of the [target] fault of [app]: the same document, as an
+-- error result.
+svMcpRows : String -> <Exec, IO> Expectation
+svMcpRows app = match serving [] "mcp" (mcpStream app)
+  Err e => fail "could not run `medaka mcp`: \{e}"
+  Ok (code, out, _) => svMcpReply app code out
+
+svMcpReply : String -> Int -> String -> <Exec, IO> Expectation
+svMcpReply app code out = match resultTo 2 (svObjectsIn out)
+  None => fail "the server answered no tools/call: \{debug out}"
+  Some result => expectAll [
+    labelFail "exit" (expectEqual 0 code),
+    labelFail
+      "isError"
+      (expectEqual (Some (JBool True)) (get "isError" result)),
+    labelFail "the document" (svToolRows app result),
+  ]
+
+svToolRows : String -> Json -> Expectation
+svToolRows app result = match svToolDoc result
+  Err e => fail e
+  Ok doc => svTargetDocRows app doc
+
+-- The language server's rows for the [target] fault of [app]: the fault on the
+-- manifest at its line, and at 0:0 on the buffer.
+svTargetLspRows : String -> List Json -> <FileRead> Expectation
+svTargetLspRows app objs =
+  let manifest = svShown (svRealUri "\{app}/medaka.toml") objs
+  let buffer = svShown "file://\{app}/main.mdk" objs
+  expectAll [
+    labelFail
+      "the manifest, at the fault's line"
+      (expectEqual
+        [("4:0", "R-PACKAGE-MANIFEST")]
+        (map svDropMessage manifest)),
+    labelFail
+      "main.mdk, at 0:0"
+      (expectEqual [("0:0", "R-PACKAGE-MANIFEST")] (map svDropMessage buffer)),
+    labelFail
+      "the located message on both"
+      (expectTextContainsAll
+        ["medaka.toml:5: unknown target `nope`"]
+        (unlines (map svMessageOf (manifest ++ buffer)))),
+  ]
+
+-- A server started in a project, with `MEDAKA_ROOT` unset, finds the
+-- stdlib beside its binary, so a stdlib import is no `unknown module`.
+test "server pins: a stdlib import resolves for a server started in a project with a dependency" = withScratchDir
+  (dir => needs (svAlpha dir) (_ => needs (svApp
+    dir
+    svAlphaManifest
+    svStdlibMain) (app => svServe app (svOpenStream
+    app
+    "\{app}/main.mdk"
+    svStdlibMain) (objs => expectAll [
+    labelFail
+      "no unknown module"
+      (expectEqual
+        []
+        (filter (m => contains "unknown module" m) (svAllMessages objs))),
+    labelFail
+      "the buffer is clean"
+      (expectEqual [] (svShown "file://\{app}/main.mdk" objs)),
+  ]))))
+
+-- A refused manifest line is faulted at 0:0 on a buffer that imports nothing.
+test "server pins: a refused manifest line is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
+  (dir => needs (svApp
+    dir
+    "[package]\nname = \"app\"\nx = junk\n"
+    svNoImportMain) (app => svServe app (svOpenStream
+    app
+    "\{app}/main.mdk"
+    svNoImportMain) (objs =>
+    svPackageFaultRows
+      app
+      objs
+      "medaka.toml:3: the line `x = junk` is not read")))
+
+-- A missing path dependency is faulted at 0:0 on a buffer that imports nothing.
+test "server pins: a missing path dependency is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
+  (dir => needs (svApp
+    dir
+    "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+    svNoImportMain) (app => svServe app (svOpenStream
+    app
+    "\{app}/main.mdk"
+    svNoImportMain) (objs =>
+    svPackageFaultRows
+      app
+      objs
+      "medaka.toml:5: dependency `x` names a directory that does not exist")))
+
+-- A dependency reached as `../alpha` is published under its real
+-- path, and no published URI spells `/../`.
+test "server pins: a dependency reached as ../alpha is published at its real path, and no URI spells /../" = withScratchDir
+  (dir => needs (svConflictTree dir) (app => svServe app (svOpenStream
+    app
+    "\{app}/main.mdk"
+    svConflictMain) (objs => expectAll [
+    labelFail
+      "no published URI contains /../"
+      (expectEqual
+        []
+        (filter (u => contains "/../" u) (map uriOf (publishes objs)))),
+    labelFail
+      "the fault is on alpha's real path"
+      (expectTextContainsAll
+        ["R-PACKAGE-MANIFEST"]
+        (unwords
+          (map svCodeOf (svShown (svRealUri "\{dir}/alpha/medaka.toml") objs)))),
+  ])))
+
+-- The [target] fault, through `check --json`.
+test "server pins: check --json prints the [target] fault as one manifest document" = withScratchDir
+  (dir => needs (svApp dir svTargetManifest svNoImportMain) svCheckJsonRows)
+
+-- The same fault through MCP `medaka_check`, as an error result.
+test "server pins: MCP medaka_check returns the same manifest document, as an error" = withScratchDir
+  (dir => needs (svApp dir svTargetManifest svNoImportMain) svMcpRows)
+
+-- The same fault through the language server.
+test "server pins: the language server publishes the [target] fault on the manifest and at 0:0 on main.mdk" = withScratchDir
+  (dir => needs (svApp
+    dir
+    svTargetManifest
+    svNoImportMain) (app => svServe app (svOpenStream
+    app
+    "\{app}/main.mdk"
+    svNoImportMain) (objs =>
+    svTargetLspRows app objs)))
 
 -- A verb's exit code, or why it could not be run.
 exitText : Result String (Int, String) -> String

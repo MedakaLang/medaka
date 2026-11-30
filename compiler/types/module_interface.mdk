@@ -168,6 +168,22 @@ fileKeysOf : (String -> String) ->
   List ModuleSource ->
   List FileKey
 fileKeysOf digest format prelude compiler modules =
+  fileKeysFromDigests
+    digest
+    format
+    prelude
+    compiler
+    (map ((mid, src, imports) => (mid, digest src, imports)) modules)
+
+-- Each row carries the digest of the exact source loaded for that module.
+export
+fileKeysFromDigests : (String -> String) ->
+  Int ->
+  List String ->
+  String ->
+  List (String, String, List String) ->
+  List FileKey
+fileKeysFromDigests digest format prelude compiler modules =
   let template = FileKey {
     fkModule = "",
     fkSource = "",
@@ -182,12 +198,12 @@ fileKeysOf digest format prelude compiler modules =
 keyOne : (String -> String) ->
   FileKey ->
   OrdMap String ->
-  ModuleSource ->
+  (String, String, List String) ->
   (OrdMap String, FileKey)
-keyOne digest template seen (modId, source, imports) =
+keyOne digest template seen (modId, sourceDigest, imports) =
   let key = { template |
     fkModule = modId,
-    fkSource = digest source,
+    fkSource = sourceDigest,
     fkImports = importDigests seen imports,
   }
   (omInsert modId (digest (fileKeyText key)) seen, key)
@@ -259,6 +275,8 @@ public export data ModuleInterface = ModuleInterface {
 public export data ModuleTrees = ModuleTrees {
   mtMarked : List Decl,
   mtEvidence : EvTable,
+  mtEvFirst : Int,
+  mtEvCount : Int,
   -- Uses minted since the module started, keyed by its evidence ordinals.
   mtGrantOccs : List (Int, GrantOcc),
   mtGrantOnly : List Int,
@@ -446,6 +464,8 @@ freezeModuleTrees mid marked published before mctx =
   ModuleTrees {
     mtMarked = marked,
     mtEvidence = cellEntriesFrom r before.mrEvCounter,
+    mtEvFirst = before.mrEvCounter,
+    mtEvCount = r.evCounter.value - before.mrEvCounter,
     mtGrantOccs = M.entriesFrom (Some before.mrEvCounter) None gs.gsOccs.value,
     mtGrantOnly =
       map
@@ -771,6 +791,16 @@ retainModuleInterfaces : List String -> Unit
 retainModuleInterfaces mids =
   let cache = moduleCacheRef.value
   moduleCacheRef := { cache | mcEntries = omRestrict mids cache.mcEntries }
+
+-- A server's next drive must miss any file its current load could not seed.
+export
+forgetModuleInterfaces : List String -> Unit
+forgetModuleInterfaces [] = ()
+forgetModuleInterfaces mids =
+  let cache = moduleCacheRef.value
+  moduleCacheRef := { cache |
+    mcEntries = fold (acc mid => omDelete mid acc) cache.mcEntries mids,
+  }
 
 -- Adds interfaces read from elsewhere.  The serials handed out afterwards start
 -- above theirs.

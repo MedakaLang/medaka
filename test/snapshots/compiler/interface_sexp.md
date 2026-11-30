@@ -1,5 +1,5 @@
 # META
-source_lines=1666
+source_lines=1684
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -104,7 +104,7 @@ stages=DESUGAR,MARK
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
-import list.{mapAccumL, sortOn}
+import list.{mapAccumL, reverse, sortOn}
 import string as S
 import map as IdMap
 import map.{Map}
@@ -257,6 +257,10 @@ schemeNode (Forall ids effIds authIds residuals row t) = tagged "forall" [
 pubNode : PubScheme -> SExp
 pubNode p =
   tagged "pub" [schemeNode p.psScheme, SList (map oblNode p.psContext)]
+
+export
+monoSExp : Mono -> SExp
+monoSExp m = monoNode (snd (zonkMono emptyZonk m))
 
 export
 effRowSExp : EffRow -> SExp
@@ -593,7 +597,13 @@ decList : (String -> SExp -> Result SexpError a) ->
   String ->
   SExp ->
   Result SexpError (List a)
-decList f path node = map snd (decEach (stateless f) emptyZonk path node)
+decList f path (SList items) = go 0 [] items
+  where
+    go _ found [] = Ok (reverse found)
+    go i found (x :: rest) = match f "\{path}/\{i}" x
+      Err e => Err e
+      Ok value => go (i + 1) (value :: found) rest
+decList _ path node = refuse path node "expected a list"
 
 -- A two-element list holding a name and a value; [what] is the refusal's text
 -- for any other shape.
@@ -852,6 +862,14 @@ atomOfSExp = rooted decAtom "atom"
 export
 effLabelOfSExp : SExp -> Result SexpError EffLabel
 effLabelOfSExp = decLabel "label"
+
+export
+monoOfSExp : SExp -> Result SexpError Mono
+monoOfSExp = rooted decMono "mono"
+
+export
+effRowOfSExp : SExp -> Result SexpError EffRow
+effRowOfSExp = rooted decRow "row"
 
 export
 authorityOfSExp : SExp -> Result SexpError Authority
@@ -1670,7 +1688,7 @@ decodeParsed _ _ top =
   mapErr Malformed (refuse "file" top "expected a header node")
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "mapAccumL" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "mapAccumL" false) (mem "reverse" false) (mem "sortOn" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -1745,6 +1763,8 @@ decodeParsed _ _ top =
 (DFunDef false "schemeNode" ((PCon "Forall" (PVar "ids") (PVar "effIds") (PVar "authIds") (PVar "residuals") (PVar "row") (PVar "t"))) (EApp (EApp (EVar "tagged") (ELit (LString "forall"))) (EListLit (EApp (EVar "idsNode") (EVar "ids")) (EApp (EVar "idsNode") (EVar "effIds")) (EApp (EVar "idsNode") (EVar "authIds")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "residualNode")) (EVar "residuals"))) (EApp (EVar "rowNode") (EVar "row")) (EApp (EVar "monoNode") (EVar "t")))))
 (DTypeSig false "pubNode" (TyFun (TyCon "PubScheme") (TyCon "SExp")))
 (DFunDef false "pubNode" ((PVar "p")) (EApp (EApp (EVar "tagged") (ELit (LString "pub"))) (EListLit (EApp (EVar "schemeNode") (EFieldAccess (EVar "p") "psScheme")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "oblNode")) (EFieldAccess (EVar "p") "psContext"))))))
+(DTypeSig true "monoSExp" (TyFun (TyCon "Mono") (TyCon "SExp")))
+(DFunDef false "monoSExp" ((PVar "m")) (EApp (EVar "monoNode") (EApp (EVar "snd") (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "m")))))
 (DTypeSig true "effRowSExp" (TyFun (TyCon "EffRow") (TyCon "SExp")))
 (DFunDef false "effRowSExp" ((PVar "row")) (EApp (EVar "rowNode") (EApp (EVar "snd") (EApp (EApp (EVar "zonkRow") (EVar "emptyZonk")) (EVar "row")))))
 (DTypeSig true "atomSExp" (TyFun (TyCon "Atom") (TyCon "SExp")))
@@ -1890,7 +1910,8 @@ decodeParsed _ _ top =
 (DFunDef false "decItems" (PWild (PVar "z") PWild PWild (PList)) (EApp (EVar "Ok") (ETuple (EVar "z") (EListLit))))
 (DFunDef false "decItems" ((PVar "f") (PVar "z") (PVar "path") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z1")) (EVar "path")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys")))))))))))))
 (DTypeSig false "decList" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "decList" ((PVar "f") (PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EApp (EApp (EVar "decEach") (EApp (EVar "stateless") (EVar "f"))) (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
+(DFunDef false "decList" ((PVar "f") (PVar "path") (PCon "SList" (PVar "items"))) (ELetGroup ((lgb "go" (clause (PWild (PVar "found") (PList)) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "found")))) (clause ((PVar "i") (PVar "found") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))) (EVar "x")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "value")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "value") (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit)) (EVar "items"))))
+(DFunDef false "decList" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))
 (DTypeSig false "decNamed" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyTuple (TyCon "String") (TyVar "a")))))))))
 (DFunDef false "decNamed" (PWild (PVar "f") (PVar "z") (PVar "path") (PCon "SList" (PList (PVar "n") (PVar "x")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/0")))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/1")))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (EApp (EVar "Ok") (ETuple (EVar "z1") (ETuple (EVar "name") (EVar "v")))))))))))
 (DFunDef false "decNamed" ((PVar "what") PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EVar "what")))
@@ -1980,6 +2001,10 @@ decodeParsed _ _ top =
 (DFunDef false "atomOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAtom")) (ELit (LString "atom"))))
 (DTypeSig true "effLabelOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffLabel"))))
 (DFunDef false "effLabelOfSExp" () (EApp (EVar "decLabel") (ELit (LString "label"))))
+(DTypeSig true "monoOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Mono"))))
+(DFunDef false "monoOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decMono")) (ELit (LString "mono"))))
+(DTypeSig true "effRowOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffRow"))))
+(DFunDef false "effRowOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decRow")) (ELit (LString "row"))))
 (DTypeSig true "authorityOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Authority"))))
 (DFunDef false "authorityOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAuth")) (ELit (LString "authority"))))
 (DTypeSig true "authResidualOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthResidual"))))
@@ -2230,7 +2255,7 @@ decodeParsed _ _ top =
 (DFunDef false "decodeParsed" (PWild PWild (PVar "top")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (EVar "top")) (ELit (LString "expected a header node")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "mapAccumL" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "mapAccumL" false) (mem "reverse" false) (mem "sortOn" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -2305,6 +2330,8 @@ decodeParsed _ _ top =
 (DFunDef false "schemeNode" ((PCon "Forall" (PVar "ids") (PVar "effIds") (PVar "authIds") (PVar "residuals") (PVar "row") (PVar "t"))) (EApp (EApp (EVar "tagged") (ELit (LString "forall"))) (EListLit (EApp (EVar "idsNode") (EVar "ids")) (EApp (EVar "idsNode") (EVar "effIds")) (EApp (EVar "idsNode") (EVar "authIds")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "residualNode")) (EVar "residuals"))) (EApp (EVar "rowNode") (EVar "row")) (EApp (EVar "monoNode") (EVar "t")))))
 (DTypeSig false "pubNode" (TyFun (TyCon "PubScheme") (TyCon "SExp")))
 (DFunDef false "pubNode" ((PVar "p")) (EApp (EApp (EVar "tagged") (ELit (LString "pub"))) (EListLit (EApp (EVar "schemeNode") (EFieldAccess (EVar "p") "psScheme")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "oblNode")) (EFieldAccess (EVar "p") "psContext"))))))
+(DTypeSig true "monoSExp" (TyFun (TyCon "Mono") (TyCon "SExp")))
+(DFunDef false "monoSExp" ((PVar "m")) (EApp (EVar "monoNode") (EApp (EVar "snd") (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "m")))))
 (DTypeSig true "effRowSExp" (TyFun (TyCon "EffRow") (TyCon "SExp")))
 (DFunDef false "effRowSExp" ((PVar "row")) (EApp (EVar "rowNode") (EApp (EVar "snd") (EApp (EApp (EVar "zonkRow") (EVar "emptyZonk")) (EVar "row")))))
 (DTypeSig true "atomSExp" (TyFun (TyCon "Atom") (TyCon "SExp")))
@@ -2450,7 +2477,8 @@ decodeParsed _ _ top =
 (DFunDef false "decItems" (PWild (PVar "z") PWild PWild (PList)) (EApp (EVar "Ok") (ETuple (EVar "z") (EListLit))))
 (DFunDef false "decItems" ((PVar "f") (PVar "z") (PVar "path") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z1")) (EVar "path")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys")))))))))))))
 (DTypeSig false "decList" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "decList" ((PVar "f") (PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EApp (EApp (EVar "decEach") (EApp (EVar "stateless") (EVar "f"))) (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
+(DFunDef false "decList" ((PVar "f") (PVar "path") (PCon "SList" (PVar "items"))) (ELetGroup ((lgb "go" (clause (PWild (PVar "found") (PList)) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "found")))) (clause ((PVar "i") (PVar "found") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))) (EVar "x")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "value")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "value") (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit)) (EVar "items"))))
+(DFunDef false "decList" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))
 (DTypeSig false "decNamed" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyTuple (TyCon "String") (TyVar "a")))))))))
 (DFunDef false "decNamed" (PWild (PVar "f") (PVar "z") (PVar "path") (PCon "SList" (PList (PVar "n") (PVar "x")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/0")))) (EVar "n"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/1")))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (EApp (EVar "Ok") (ETuple (EVar "z1") (ETuple (EVar "name") (EVar "v")))))))))))
 (DFunDef false "decNamed" ((PVar "what") PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EVar "what")))
@@ -2540,6 +2568,10 @@ decodeParsed _ _ top =
 (DFunDef false "atomOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAtom")) (ELit (LString "atom"))))
 (DTypeSig true "effLabelOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffLabel"))))
 (DFunDef false "effLabelOfSExp" () (EApp (EVar "decLabel") (ELit (LString "label"))))
+(DTypeSig true "monoOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Mono"))))
+(DFunDef false "monoOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decMono")) (ELit (LString "mono"))))
+(DTypeSig true "effRowOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffRow"))))
+(DFunDef false "effRowOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decRow")) (ELit (LString "row"))))
 (DTypeSig true "authorityOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Authority"))))
 (DFunDef false "authorityOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAuth")) (ELit (LString "authority"))))
 (DTypeSig true "authResidualOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthResidual"))))

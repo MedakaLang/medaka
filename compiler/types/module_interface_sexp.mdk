@@ -95,6 +95,25 @@ public export data ModuleSection = ModuleSection {
   msInterface : ModuleInterface,
 }
 
+-- Facts-only and tree files share a keyed, indexed container. The section
+-- reader owns the bytes checked by each index entry's digest.
+public export data ModuleFileCodec = ModuleFileCodec {
+  mfTag : String,
+  mfEncode : ModuleSection -> String,
+  mfDecode : ModuleKey -> String -> String -> Result InterfaceFault ModuleSection,
+}
+
+export
+factsFileCodec : ModuleFileCodec
+factsFileCodec = ModuleFileCodec {
+  mfTag = fileTag,
+  mfEncode = sectionLine,
+  mfDecode =
+    key path text => mapErr Malformed (do
+      node <- parseSExp text
+      decSection key path node),
+}
+
 export
 moduleFormatVersion : Int
 moduleFormatVersion = 11
@@ -150,6 +169,7 @@ exportNode fe = tagged "export" [
   boolNode fe.feDictionary,
 ]
 
+export
 grantNode : MethodGrant -> SExp
 grantNode g = tagged "grant" [intNode g.mgArity, listSExp SAtom g.mgNames]
 
@@ -235,10 +255,18 @@ indexLine high sections texts =
 -- are all at most [high].
 export
 encodeModuleFile : FileKey -> Int -> List ModuleSection -> String
-encodeModuleFile key high sections =
-  let texts = map sectionLine sections
+encodeModuleFile = encodeModuleFileWith factsFileCodec
+
+export
+encodeModuleFileWith : ModuleFileCodec ->
+  FileKey ->
+  Int ->
+  List ModuleSection ->
+  String
+encodeModuleFileWith codec key high sections =
+  let texts = map codec.mfEncode sections
   framedFilePrefix
-    fileTag
+    codec.mfTag
     moduleFormatVersion
     (moduleHeaderFields key high
       ++ [tagged "sections" [intNode (length sections)]])
@@ -294,6 +322,7 @@ decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
   }
 decExport path node = misfit path [("export", 4)] node
 
+export
 decGrant : Reader MethodGrant
 decGrant path (SList [SAtom "grant", a, ns]) = do
   arity <- atomInt (at path "grant" 1) a
@@ -485,8 +514,18 @@ headerFieldCount = 8
 -- header's shape are checked, the digest and the sections are not.
 export
 readModuleFileKey : String -> Result InterfaceFault FileKey
-readModuleFileKey text = do
-  (fields, _, _) <- openFramed fileTag moduleFormatVersion headerFieldCount text
+readModuleFileKey = readModuleFileKeyWith factsFileCodec
+
+export
+readModuleFileKeyWith : ModuleFileCodec ->
+  String ->
+  Result InterfaceFault FileKey
+readModuleFileKeyWith codec text = do
+  (fields, _, _) <- openFramed
+    codec.mfTag
+    moduleFormatVersion
+    headerFieldCount
+    text
   (key, _, _) <- mapErr Malformed (readHeaderFields fields)
   Ok key
 
@@ -566,18 +605,18 @@ checkLength entries rest =
 
 -- The section [e] of [rest], read once its text matches its digest and its joins
 -- the index's.
-readSection : ModuleKey ->
+readSection : ModuleFileCodec ->
+  ModuleKey ->
   String ->
   IndexEntry ->
   Result InterfaceFault ModuleSection
-readSection receiver rest e =
+readSection codec receiver rest e =
   let path = "file/\{e.ieOrdinal}"
   let text = stringSliceBytes e.ieOffset (e.ieOffset + e.ieLength) rest
   if sha256Hex text /= e.ieDigest then
     F.refuse path "the section does not match its digest"
   else do
-    node <- mapErr Malformed (parseSExp text)
-    section <- mapErr Malformed (decSection receiver path node)
+    section <- codec.mfDecode receiver path text
     if map joinKey section.msJoins /= map joinKey e.ieJoins then
       F.refuse path "the section's joins are not the index's"
     else
@@ -585,12 +624,13 @@ readSection receiver rest e =
 
 -- The writer's high-water, the index's entries and the text after the index,
 -- once [gate] has found the header's key fresh and the index matches its digest.
-openGated : (FileKey -> Option String) ->
+openGated : ModuleFileCodec ->
+  (FileKey -> Option String) ->
   String ->
   Result InterfaceFault (Int, List IndexEntry, String)
-openGated gate text = do
+openGated codec gate text = do
   (fields, digest, prefix, rest) <- openFramedPrefix
-    fileTag
+    codec.mfTag
     moduleFormatVersion
     headerFieldCount
     text
@@ -610,10 +650,18 @@ decodeModuleFileGated : (FileKey -> Option String) ->
   ModuleKey ->
   String ->
   Result InterfaceFault (Int, List ModuleSection)
-decodeModuleFileGated gate receiver text = do
-  (high, entries, rest) <- openGated gate text
+decodeModuleFileGated = decodeModuleFileGatedWith factsFileCodec
+
+export
+decodeModuleFileGatedWith : ModuleFileCodec ->
+  (FileKey -> Option String) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, List ModuleSection)
+decodeModuleFileGatedWith codec gate receiver text = do
+  (high, entries, rest) <- openGated codec gate text
   _ <- checkLength entries rest
-  sections <- traverse (readSection receiver rest) entries
+  sections <- traverse (readSection codec receiver rest) entries
   Ok (high, sections)
 
 -- The writer's high-water and the one interface of the file valid under a join
@@ -627,13 +675,22 @@ decodeModuleSectionGated : (FileKey -> Option String) ->
   ModuleKey ->
   String ->
   Result InterfaceFault (Int, Option ModuleInterface)
-decodeModuleSectionGated gate holds receiver text = do
-  (high, entries, rest) <- openGated gate text
+decodeModuleSectionGated = decodeModuleSectionGatedWith factsFileCodec
+
+export
+decodeModuleSectionGatedWith : ModuleFileCodec ->
+  (FileKey -> Option String) ->
+  (List (List Atom) -> Bool) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, Option ModuleInterface)
+decodeModuleSectionGatedWith codec gate holds receiver text = do
+  (high, entries, rest) <- openGated codec gate text
   match find (e => holds e.ieJoins) entries
     None => Ok (high, None)
     Some e => do
       _ <- checkLength entries rest
-      section <- readSection receiver rest e
+      section <- readSection codec receiver rest e
       Ok (high, Some section.msInterface)
 
 -- `interface_frame.gated` over a `FileKey`: that gate is typed on `InterfaceKey`,

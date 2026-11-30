@@ -1,48 +1,31 @@
 import test.{expectAll, expectEqual, expectTrue}
-import list.{sort}
-import test_process.{medakaBin}
+import test_process.{medakaBin, boundedVerb}
 import frontend.parser.{parse}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
 import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{checkOneScheme, defaultDriveInputs}
-import types.repr.{ppScheme}
+import types.publish.{PubScheme(..), ppPubScheme}
 import tools.repl.{
-  preludeBinderNames,
   endsWithKeyword,
   replResultScheme,
   initFailure,
 }
 
-sortedUnique : List String -> List String
-sortedUnique xs = dedupe (sort xs)
-
-dedupe : List String -> List String
-dedupe (a :: b :: rest)
-  | a == b = dedupe (b :: rest)
-  | otherwise = a :: dedupe (b :: rest)
-dedupe xs = xs
-
--- The session-init name set must equal what the whole-graph check of the
--- prelude lists, so the REPL never prints a prelude binding as new.
-test "prelude binder names equal the names a whole-graph check lists" = match (
-  readFile "stdlib/runtime.mdk",
-  readFile "stdlib/core.mdk",
-)
-  (Ok r, Ok c) =>
-    let rd = desugar (parse r)
-    let cd = desugar (parse c)
-    expectAll [
-      expectEqual
-        (sortedUnique
-          (map
-            fst
-            (checkOneScheme
-              defaultDriveInputs
-              (resolveFile (openWalk rd []) "__user__" cd))))
-        (sortedUnique (preludeBinderNames cd)),
-    ]
-  _ => expectEqual "readable" "unreadable"
+test "the prompt prints source booleans, shadowing bindings and published constraints" =
+  let source =
+    "Some True\n[False, True]\ncompareNaN x y = 1\n:type max\n:browse\n:reset\n:browse\n:q\n"
+  let expected =
+    "medaka repl (:quit to exit, :reset to clear session)\n> Some True : Option Bool\n> [False, True] : List Bool\n> val compareNaN : a -> b -> Int\n> Ord a => a -> a -> a\n> val compareNaN : a -> b -> Int\n> Session reset\n> (no user-defined bindings)\n> "
+  expectEqual
+    (Ok (0, expected, ""))
+    (boundedVerb "sh" [
+      "-c",
+      "printf '%s' \"$1\" | \"$2\" repl",
+      "medaka-repl-test",
+      source,
+      medakaBin (),
+    ])
 
 test "a trailing vertical tab or form feed does not hide a block-opening keyword" = expectAll
   [
@@ -59,8 +42,8 @@ exprSchemeText rd cd src =
       defaultDriveInputs
       (resolveFile (openWalk rd cd) "__repl__" user)
   match find (p => fst p == "__repl__") schemes
-    Some (_, sc) => match replResultScheme sc
-      Some rs => ppScheme rs
+    Some (_, sc) => match replResultScheme (PubScheme sc [])
+      Some rs => ppPubScheme rs
       None => "not a function"
     None => "no __repl__"
 

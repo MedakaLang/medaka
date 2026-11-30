@@ -35,6 +35,7 @@ import frontend.ast.{
 import frontend.parser.{
   parse,
   parseLocated,
+  parseLocatedResult,
   parseResult,
   ParseError,
   parseErrorDiagnostic,
@@ -81,6 +82,7 @@ import frontend.visibility.{
 }
 import list.{last}
 import support.ordmap.{
+  omFromNames,
   OrdMap,
   omEmpty,
   omInsert,
@@ -128,16 +130,16 @@ import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
 import driver.loader.{
   LoadError(..),
   LoadedDecls,
+  ModuleParser,
   OverrideNote(..),
   loadErrorSite,
   loadErrorMessage,
-  loadProgramFilesLocatedCached,
   loadProgramFilesLocatedCachedNotesE,
   loadProgramFilesLocatedCachedSourcesNotesE,
   loadedSourceOf,
   stdinEntry,
   parseCachedLocated,
-  loadProgramFilesLocatedNotesE,
+  loadProgramFilesUsing,
   dropPathTriple,
   projectTrustedMods,
   stdlibOwnership,
@@ -1011,7 +1013,10 @@ public export data FrontPolicy =
 -- (`types/module_interface.mdk`).  A session (the LSP, the playground) analyzes the
 -- graph again and serves from them; a process that checks a graph once would only
 -- pay a drain and a frozen interface per module for interfaces nothing reads.
-public export data ChainSteps = RecordSteps | NoSteps
+public export data ChainSteps =
+  | RecordSteps
+  | RecordFiles (OrdMap String)
+  | NoSteps
 
 -- `fiInputs` is what every drive of the run is given: the verb's profile and the
 -- stdlib ownership its loader computed.  `fiAllowInternal`/`fiTrusted` lift the
@@ -1537,6 +1542,8 @@ loadErrorText stdlibDir tsrc target le =
 public export data ProjectLoad = ProjectLoad {
   plCache : Ref (List (String, String)),
   plParseCache : Ref (OrdMap (List Decl)),
+  plParse : ModuleParser,
+  plFacts : Option (List LoadedDecls -> <IO> (DriveInputs, OrdMap String)),
   plRead : String -> Option String,
   plEntry : String,
   plRoots : List String,
@@ -1563,6 +1570,8 @@ freshLoad : (String -> Option String) ->
 freshLoad read entry roots runtimeSrc coreSrc = ProjectLoad {
   plCache = Ref [],
   plParseCache = Ref omEmpty,
+  plParse = sourceCheckFiles.cfParse,
+  plFacts = None,
   plRead = read,
   plEntry = entry,
   plRoots = roots,
@@ -1679,6 +1688,7 @@ analyzeProjectResolved exportsFor query =
     query
     staleRef
     (loadProgramFilesLocatedCachedNotesE
+      load.plParse
       load.plParseCache
       wread
       load.plEntry
@@ -1694,6 +1704,7 @@ analyzeProjectKeyedSources exportsFor query =
   let wread = wrappedReadFor load staleRef
   let (loaded, sources) =
     loadProgramFilesLocatedCachedSourcesNotesE
+      load.plParse
       load.plParseCache
       wread
       load.plEntry
@@ -1721,17 +1732,20 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let load = query.pqLoad
   let roots = load.plRoots
   let chainKey = chainKeyOf load.plEntry roots
-  let front = frontEnd exportsFor (keptResolved
-    RecordSteps
-    chainKey) FrontInput {
-    fiInputs = { driveInputsFor !selectedProfile False [] |
+  let (inputs, steps) = match load.plFacts
+    None => (driveInputsFor !selectedProfile False [], RecordSteps)
+    Some prepare =>
+      let (config, files) = prepare mods
+      (config, RecordFiles files)
+  let front = frontEnd exportsFor (keptResolved steps chainKey) FrontInput {
+    fiInputs = { inputs |
       diSibling = siblingPairsOf roots mods,
     },
     fiAllowInternal = query.pqAllowInternal,
     fiTrusted = query.pqTrusted,
     fiRuntimeSrc = load.plRuntimeSrc,
     fiCoreSrc = load.plCoreSrc,
-    fiPolicy = DriveUnblocked chainKey RecordSteps,
+    fiPolicy = DriveUnblocked chainKey steps,
     fiProgram = FrontGraph mods (desugaredModPairs mods),
   }
   ProjectAnalysis {
@@ -1757,6 +1771,7 @@ overrideDiag n =
 
 -- [buckets] with the notes of the replaced requirements added, each to the
 -- bucket of its manifest.
+export
 withOverrideNotes : List OverrideNote ->
   List (String, List Diag) ->
   List (String, List Diag)
@@ -1825,9 +1840,14 @@ projectEntryAnalysisOr exportsFor kept load =
   let roots = load.plRoots
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
-  match loadProgramFilesLocatedCached load.plParseCache wread load.plEntry roots
+  match (loadProgramFilesLocatedCachedNotesE
+    load.plParse
+    load.plParseCache
+    wread
+    load.plEntry
+    roots)
     Err _ => None
-    Ok mods => match kept (graphIdOf mods)
+    Ok (mods, _) => match kept (graphIdOf mods)
       Some pa => Some pa
       None =>
         let sibling = siblingPairsOf roots mods
@@ -1842,12 +1862,22 @@ projectEntryAnalysisOr exportsFor kept load =
             (chainKeyOf load.plEntry roots)
             mods
             (desugarGraph mods)
-        Some
-          (checkModulesPartialK
-            { driveInputsFor !selectedProfile False [] |
-              diSibling = sibling,
-            }
-            resolved)
+        let (inputs, files) = match load.plFacts
+          None => (driveInputsFor !selectedProfile False [], omEmpty)
+          Some prepare => prepare mods
+        let config = { inputs | diSibling = sibling }
+        if omSize files == 0 then
+          Some (checkModulesPartialK config resolved)
+        else
+          let (report, _) =
+            checkChainReport
+              (RecordFiles files)
+              config
+              False
+              (chainKeyOf load.plEntry roots)
+              mods
+              resolved
+          Some report.trPartial
 
 -- resolve per module (threading exports), bucketing by file.
 
@@ -2066,8 +2096,8 @@ checkChainReport steps inputs valueMain chainKey mods resolved =
 
 -- A recording drive keeps the interfaces of its own graph's modules and no others.
 narrowInterfaces : ChainSteps -> List (String, String, List Decl) -> Unit
-narrowInterfaces RecordSteps mods = retainModuleInterfaces (map modIdOf mods)
 narrowInterfaces NoSteps _ = ()
+narrowInterfaces _ mods = retainModuleInterfaces (map modIdOf mods)
 
 modIdOf : (String, String, List Decl) -> String
 modIdOf (mid, _, _) = mid
@@ -2080,11 +2110,15 @@ stepKeysFor : ChainSteps ->
   List (String, String, List Decl) ->
   StepKeys
 stepKeysFor RecordSteps _ mods = Recording (map moduleStepKey mods)
-stepKeysFor NoSteps owned mods =
-  ReadOnly
-    (map
-      (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
-      mods)
+stepKeysFor (RecordFiles files) _ mods =
+  RecordingWithFiles (map moduleStepKey mods) files
+stepKeysFor NoSteps owned mods = ReadOnly (fileStepKeys owned mods)
+
+fileStepKeys : OrdMap Unit ->
+  List (String, String, List Decl) ->
+  List (Option String)
+fileStepKeys owned =
+  map (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
 
 -- The keys of a drive of [d]'s graph that serves the stdlib modules a seed read
 -- (`interface_files.seedStdlibFiles`) and records nothing, as `check`'s does; None
@@ -2097,6 +2131,22 @@ servingKeys d = match d.fdMods
     map
       (_ => stepKeysFor NoSteps d.fdInputs.diStdlibOwned mods)
       (resolvedPreludeKey d.fdResolved)
+
+-- Only tree files loaded for this drive have binders in its desugared graph.
+export
+servingTreeKeys : List String -> FrontDriveIn -> Option StepKeys
+servingTreeKeys seeded d = savedTreeKeys seeded d.fdMods d.fdResolved
+
+export
+savedTreeKeys : List String ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  Option StepKeys
+savedTreeKeys [] _ _ = None
+savedTreeKeys seeded mods resolved =
+  map
+    (_ => ReadOnlyTrees (fileStepKeys (omFromNames seeded omEmpty) mods))
+    (resolvedPreludeKey resolved)
 
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a
 -- driver already produced: fold in each module's guard-exhaustiveness, `deriving`
@@ -2174,8 +2224,8 @@ data RawPasses = RawPasses {
 -- The chain key under which a caller's analyze serves the bucketing fold's
 -- per-module diagnostics: a session's (`RecordSteps`) with a keyed prelude.
 foldServeKey : ChainSteps -> Option (Int, Int) -> String -> Option String
-foldServeKey RecordSteps (Some (rk, ck)) chainKey =
-  Some (chainFullKey rk ck chainKey)
+foldServeKey NoSteps _ _ = None
+foldServeKey _ (Some (rk, ck)) chainKey = Some (chainFullKey rk ck chainKey)
 foldServeKey _ _ _ = None
 
 -- Resolve a graph the caller has already loaded, bucketing each module's errors
@@ -3429,39 +3479,48 @@ cjSingleParts target src decls diags =
 -- `stdlibDir` is the <root>/stdlib dir; roots are derived from the target's
 -- directory + stdlibDir.
 export
-checkJsonFile : Bool ->
+checkJsonFile : CheckFiles ->
+  Bool ->
   String ->
   String ->
   String ->
   String ->
   <IO> (String, Bool)
-checkJsonFile allowInternal rsrc csrc target stdlibDir =
+checkJsonFile files allowInternal rsrc csrc target stdlibDir =
   let (cj, hasErr, _) =
-    checkJsonFileParts (_ _ => ()) allowInternal rsrc csrc target stdlibDir
+    checkJsonFileParts files allowInternal rsrc csrc target stdlibDir
   (ppCheckJson cj, hasErr)
 
--- What `checkJsonFileParts` calls before the drive: the stdlib-owned module ids
--- and the loaded modules.
-export type CheckSeed = List String -> List LoadedDecls -> <IO> Unit
+-- The parser receives each module's path and exact source. Only a successful
+-- load hands the graph and its stdlib ownership to the interface reader.
+public export data CheckFiles = CheckFiles {
+  cfParse : ModuleParser,
+  cfSeed : List String -> List LoadedDecls -> <IO> Unit,
+}
+
+export
+sourceCheckFiles : CheckFiles
+sourceCheckFiles = CheckFiles {
+  cfParse = _ src => parseLocatedResult src,
+  cfSeed = _ _ => (),
+}
 
 -- The same check, one step before serialization — see `CheckJson`.  `medaka
 -- check --json` runs this rather than `checkJsonFile` so it can fold the
 -- target refusal into the SAME `{"files":[…]}` envelope, judged from the drive
--- it hands back.  [seed] is handed the stdlib-owned module ids and the loaded
--- modules once the load succeeds, before the drive: `check --json` seeds the
--- module cache from interface files there, every other caller nothing.
+-- it hands back. The caller selects its stdlib readers through [files].
 export
-checkJsonFileParts : CheckSeed ->
+checkJsonFileParts : CheckFiles ->
   Bool ->
   String ->
   String ->
   String ->
   String ->
   <IO> (CheckJson, Bool, Option CheckDrive)
-checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir =
+checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
   let src = readFileSafe target
   let roots = targetSearchRoots stdlibDir target
-  match loadProgramFilesLocatedNotesE (_ => None) target roots
+  match loadProgramFilesUsing files.cfParse (_ => None) target roots
     Err le => (cjLoadFailure target src stdlibDir le, True, None)
     Ok (modsWithPath, notes) =>
       let mods = map dropPathTriple modsWithPath
@@ -3472,7 +3531,7 @@ checkJsonFileParts seed allowInternal rsrc csrc target stdlibDir =
       -- why it is not `trusted` above.
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
-      seed ownedStdlib modsWithPath
+      files.cfSeed ownedStdlib modsWithPath
       let program = match modsWithPath
         [m] => FrontFile m
         _ => FrontGraph modsWithPath (desugaredModPairs modsWithPath)
@@ -3617,6 +3676,7 @@ lastDecls (_ :: rest) = lastDecls rest
 -- module serializes exactly like one in the entry — same `P-*`/`L-*` code, same
 -- real range — only attributed to the MODULE's file and rendered against the
 -- module's OWN source.
+export
 checkJsonLoadErr : String ->
   String ->
   String ->

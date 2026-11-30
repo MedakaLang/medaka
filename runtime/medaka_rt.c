@@ -75,6 +75,11 @@ const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <mach-o/dyld.h>
 #endif
 #include <pthread.h>
+#if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
+#include <cpuid.h>
+#include <immintrin.h>
+#define MDK_X86_SHA 1
+#endif
 /* GC_THREADS MUST be defined before <gc.h> so Boehm exposes GC_pthread_create /
  * GC_pthread_join.  The compiler runs its whole pipeline on a large-stack worker
  * thread (see `int main` at the bottom of this file); a thread created with raw
@@ -475,11 +480,11 @@ void *mdk_alloc_atomic(long long n) {
  * is the C entry `(cw, argv)`, generated for that arity. The emitter
  * calls a closure INLINE (`code_ptr(cw, args...)`) only when it can prove the
  * supplied count equals the runtime arity and the native entry is nonzero;
- * otherwise it routes through __mdk_apply.
+ * otherwise it routes through the generic application loop.
  *
  * A PARTIAL APPLICATION (PAP) is `[ i64 -1 | i64 orig_cw | i64 n_supplied |
  * supplied_args... ]`: the -1 header sentinel (never equals a real supplied count
- * >= 1) forces every application of a PAP through __mdk_apply, which FLATTENS it —
+ * >= 1) sends each PAP to the application loop, which flattens it by
  * re-dispatching the original closure against (already-supplied ++ new) args.  So a
  * PAP is never called via the inline fast path and needs no per-arity trampoline. */
 
@@ -503,11 +508,39 @@ static mdk_i64 mdk_make_pap(mdk_i64 cw, mdk_i64 argc,
   return (mdk_i64)cell;
 }
 
-/* apply the closure/PAP word `cw` to `argc` args (a pointer to `argc` i64 words).
- * The single entry point for any application the emitter could not resolve to an
- * exact-arity inline call. */
-mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
-                    const mdk_i64 * __attribute__((noescape)) argv) {
+/* The executable supplies the last segment. A weak empty segment also
+   serves C hosts and older executables. Libraries prepend their tables. */
+struct mdk_vector_segment {
+  const struct mdk_vector_segment *next;
+  const struct mdk_tail_vector *rows;
+  mdk_i64 count;
+};
+__attribute__((weak)) const struct mdk_vector_segment mdk_program_tail_vectors = {0};
+static _Atomic(const struct mdk_vector_segment *) mdk_tail_vectors = &mdk_program_tail_vectors;
+
+void mdk_register_tail_vectors(const struct mdk_tail_vector *rows, mdk_i64 count) {
+  if (!count) return;
+  if (!rows || count < 0) abort();
+  struct mdk_vector_segment *s = malloc(sizeof(*s));
+  if (!s) abort();
+  s->rows = rows;
+  s->count = count;
+  s->next = atomic_load_explicit(&mdk_tail_vectors, memory_order_relaxed);
+  while (!atomic_compare_exchange_weak_explicit(&mdk_tail_vectors, &s->next, s,
+                  memory_order_release, memory_order_relaxed)) {}
+}
+
+static void *mdk_find_tail_vector(mdk_i64 ordinary, mdk_i64 arity) {
+  for (const struct mdk_vector_segment *s = atomic_load_explicit(&mdk_tail_vectors,
+           memory_order_acquire); s; s = s->next)
+    for (mdk_i64 i = 0; i < s->count; ++i)
+      if (s->rows[i].ordinary == (void *)(uintptr_t)ordinary && s->rows[i].arity == arity)
+        return s->rows[i].tail;
+  return NULL;
+}
+
+static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+                              struct mdk_apply_transfer *transfer) {
   mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
   mdk_i64 *owned = NULL;
   for (;;) {
@@ -533,6 +566,25 @@ mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
     mdk_i64 arity = cell[0];
     mdk_i64 (*entry)(mdk_i64, const mdk_i64 *) =
       (mdk_i64 (*)(mdk_i64, const mdk_i64 *))cell[MDK_CLOSURE_VECTOR_SLOT];
+    if (argc == arity && transfer && cell[MDK_CLOSURE_CODE_SLOT]) {
+      void *tail = mdk_find_tail_vector(cell[MDK_CLOSURE_VECTOR_SLOT], arity);
+      if (tail) {
+        /* The caller frame is retired before the adapter reads these words.
+           An interior pointer into a flattened vector cannot own its buffer. */
+        mdk_i64 *args = NULL;
+        if (argc && owned && argv == owned) args = owned;
+        else if (argc) {
+          if ((uint64_t)argc > (uint64_t)LLONG_MAX / sizeof(*args)) abort();
+          args = mdk_alloc(argc * (mdk_i64)sizeof(*args));
+          memcpy(args, argv, (size_t)argc * sizeof(*args));
+        }
+        transfer->closure = cw;
+        transfer->arguments = args;
+        transfer->entry = tail;
+        GC_reachable_here(owned);
+        return 0;
+      }
+    }
     if (argc <= arity) {
       mdk_i64 result = argc == arity ? entry(cw, argv) : mdk_make_pap(cw, argc, argv);
       GC_reachable_here(owned);
@@ -544,6 +596,17 @@ mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
     argc -= arity;
     if (arity) argv += arity;
   }
+}
+
+mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+                    const mdk_i64 * __attribute__((noescape)) argv) {
+  return mdk_apply_loop(cw, argc, argv, NULL);
+}
+
+mdk_i64 mdk_apply_tail(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+                       struct mdk_apply_transfer *transfer) {
+  transfer->entry = NULL;
+  return mdk_apply_loop(cw, argc, argv, transfer);
 }
 
 /* Forward-declared: defined below (near mdk_putstr) alongside the rest of the
@@ -2245,6 +2308,9 @@ static void mdk_sha256_block(uint32_t h[8], const unsigned char *p) {
   for (int i = 0; i < 16; i++)
     w[i] = ((uint32_t)p[4 * i] << 24) | ((uint32_t)p[4 * i + 1] << 16) |
            ((uint32_t)p[4 * i + 2] << 8) | (uint32_t)p[4 * i + 3];
+#ifdef __clang__
+#pragma clang loop unroll_count(4)
+#endif
   for (int i = 16; i < 64; i++) {
     uint32_t s0 = MDK_ROTR32(w[i - 15], 7) ^ MDK_ROTR32(w[i - 15], 18) ^
                   (w[i - 15] >> 3);
@@ -2254,6 +2320,9 @@ static void mdk_sha256_block(uint32_t h[8], const unsigned char *p) {
   }
   uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
   uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+#ifdef __clang__
+#pragma clang loop unroll_count(8)
+#endif
   for (int i = 0; i < 64; i++) {
     uint32_t t1 = hh +
                   (MDK_ROTR32(e, 6) ^ MDK_ROTR32(e, 11) ^ MDK_ROTR32(e, 25)) +
@@ -2267,13 +2336,72 @@ static void mdk_sha256_block(uint32_t h[8], const unsigned char *p) {
   h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
 }
 
+#ifdef MDK_X86_SHA
+__attribute__((target("sha,ssse3")))
+static void mdk_sha256_x86(uint32_t h[8], const unsigned char *p, size_t count) {
+  const __m128i reverse_bytes = _mm_setr_epi8(
+      3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+  /* SHA256RNDS2 takes ABEF and CDGH from the high lane down. */
+  __m128i abef = _mm_set_epi32(h[0], h[1], h[4], h[5]);
+  __m128i cdgh = _mm_set_epi32(h[2], h[3], h[6], h[7]);
+  for (size_t block = 0; block < count; block++, p += 64) {
+    __m128i initial_abef = abef, initial_cdgh = cdgh;
+    __m128i words[4];
+    for (unsigned group = 0; group < 16; group++) {
+      unsigned i = group & 3;
+      if (group < 4) {
+        __m128i input = _mm_loadu_si128((const __m128i *)(p + 16 * i));
+        words[i] = _mm_shuffle_epi8(input, reverse_bytes);
+      } else {
+        /* Add W[t-7] between the two message-schedule instructions. */
+        __m128i sum = _mm_sha256msg1_epu32(words[i], words[(i + 1) & 3]);
+        __m128i w7 = _mm_alignr_epi8(words[(i + 3) & 3], words[(i + 2) & 3], 4);
+        words[i] = _mm_sha256msg2_epu32(_mm_add_epi32(sum, w7), words[(i + 3) & 3]);
+      }
+      const uint32_t *k = &mdk_sha256_k[4 * group];
+      __m128i wk = _mm_add_epi32(words[i], _mm_loadu_si128((const __m128i *)k));
+      cdgh = _mm_sha256rnds2_epu32(cdgh, abef, wk);
+      abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32(wk, 0xee));
+    }
+    abef = _mm_add_epi32(abef, initial_abef);
+    cdgh = _mm_add_epi32(cdgh, initial_cdgh);
+  }
+  uint32_t x[4], y[4];
+  _mm_storeu_si128((__m128i *)x, abef);
+  _mm_storeu_si128((__m128i *)y, cdgh);
+  h[0] = x[3]; h[1] = x[2]; h[2] = y[3]; h[3] = y[2];
+  h[4] = x[1]; h[5] = x[0]; h[6] = y[1]; h[7] = y[0];
+}
+
+static pthread_once_t mdk_sha256_once = PTHREAD_ONCE_INIT;
+static int mdk_has_sha256_x86;
+
+static void mdk_sha256_detect(void) {
+  unsigned eax, ebx, ecx, edx;
+  mdk_has_sha256_x86 =
+      __get_cpuid(1, &eax, &ebx, &ecx, &edx) && (ecx & bit_SSSE3) &&
+      __get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx) && (ebx & bit_SHA);
+}
+#endif
+
+static void mdk_sha256_blocks(uint32_t h[8], const unsigned char *p, size_t count) {
+#ifdef MDK_X86_SHA
+  pthread_once(&mdk_sha256_once, mdk_sha256_detect);
+  if (mdk_has_sha256_x86) {
+    mdk_sha256_x86(h, p, count);
+    return;
+  }
+#endif
+  for (size_t i = 0; i < count; i++) mdk_sha256_block(h, p + 64 * i);
+}
+
 long long mdk_sha256(long long bb) {
   uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
   long long n = mdk_byteblock_count(bb);
   const unsigned char *p = mdk_byteblock_bytes(bb);
   long long full = n / 64;
-  for (long long i = 0; i < full; i++) mdk_sha256_block(h, p + i * 64);
+  if (full) mdk_sha256_blocks(h, p, (size_t)full);
   unsigned char tail[128];
   long long rem = n - full * 64;
   memset(tail, 0, sizeof tail);
@@ -2283,7 +2411,7 @@ long long mdk_sha256(long long bb) {
   uint64_t bits = (uint64_t)n * 8;
   for (int i = 0; i < 8; i++)
     tail[size - 1 - i] = (unsigned char)(bits >> (8 * i));
-  for (size_t off = 0; off < size; off += 64) mdk_sha256_block(h, tail + off);
+  mdk_sha256_blocks(h, tail, size / 64);
   long long *cell = mdk_byteblock_alloc(32);
   unsigned char *out = (unsigned char *)cell + 16;
   for (int i = 0; i < 8; i++) {
@@ -2764,33 +2892,18 @@ static long long mdk_box_w64_like(long long like, unsigned long long x) {
   return mdk_is_i64(like) ? mdk_box_i64((long long)x) : mdk_box_u64(x);
 }
 
-/* Int's arithmetic here traps as the inline path does (mdk_int_overflow): on
-   the tagged words, (2a+1) + 2b = 2(a+b)+1 overflows 64 bits exactly when a+b
-   overflows 63, and likewise for `-`; `*` multiplies a by 2b. */
 long long mdk_num_add(long long l, long long r) {
-  if (mdk_is_int(l)) {
-    long long s;
-    if (__builtin_add_overflow(l, r - 1, &s)) mdk_int_overflow(0, l >> 1, r >> 1);
-    return s;
-  }
+  if (mdk_is_int(l)) return mdk_tagged_add(l, r, NULL);
   if (mdk_is_w64(l)) return mdk_box_w64_like(l, mdk_u64_payload(l) + mdk_u64_payload(r));
   return mdk_box_float(((double *)l)[1] + ((double *)r)[1]);
 }
 long long mdk_num_sub(long long l, long long r) {
-  if (mdk_is_int(l)) {
-    long long s;
-    if (__builtin_sub_overflow(l, r - 1, &s)) mdk_int_overflow(1, l >> 1, r >> 1);
-    return s;
-  }
+  if (mdk_is_int(l)) return mdk_tagged_sub(l, r, NULL);
   if (mdk_is_w64(l)) return mdk_box_w64_like(l, mdk_u64_payload(l) - mdk_u64_payload(r));
   return mdk_box_float(((double *)l)[1] - ((double *)r)[1]);
 }
 long long mdk_num_mul(long long l, long long r) {
-  if (mdk_is_int(l)) {
-    long long p;
-    if (__builtin_mul_overflow(l >> 1, r - 1, &p)) mdk_int_overflow(2, l >> 1, r >> 1);
-    return p | 1;
-  }
+  if (mdk_is_int(l)) return mdk_tagged_mul(l, r, NULL);
   if (mdk_is_w64(l)) return mdk_box_w64_like(l, mdk_u64_payload(l) * mdk_u64_payload(r));
   return mdk_box_float(((double *)l)[1] * ((double *)r)[1]);
 }

@@ -5,6 +5,7 @@ frontend.runtime_constructors
 ir.constructor_facts
 ir.core_ir
 ir.extern_types
+support.content_digest
 support.opcount
 support.ordmap
 support.path

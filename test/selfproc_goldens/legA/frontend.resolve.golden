@@ -252,6 +252,7 @@ methodValueCollisions : List Decl -> List ResError
 mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
 mkScope : List String -> Scope
 moduleAliasNames : List Decl -> List String
+moduleBindsValue : Env -> String -> Bool
 moduleErrorPair : ResolvedModule -> (String, List ResError)
 moduleTrusted : Bool -> List String -> String -> Bool
 modulesExportingName : Env -> String -> List String

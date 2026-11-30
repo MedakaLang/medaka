@@ -5,8 +5,10 @@ cellEntriesFrom : GraphRun -> Int -> List EvEntry
 currentModuleInterfaces : Unit -> List ModuleInterface
 declMethodGrantKeys : Decl -> List String
 fileKeyText : FileKey -> String
+fileKeysFromDigests : (String -> String) -> Int -> List String -> String -> List (String, String, List String) -> List FileKey
 fileKeysOf : (String -> String) -> Int -> List String -> String -> List (String, String, List String) -> List FileKey
 forgetLocalRows : LocalAbsState -> GrantState -> String -> Unit
+forgetModuleInterfaces : List String -> Unit
 freezeExport : ExportBinding -> FrozenExport
 freezeModuleInterface : ModuleKey -> Int -> (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List (String, ExportBinding) -> List (String, ExportBinding) -> ModuleRows -> ModuleCtx -> Option ModuleTrees -> ModuleInterface
 freezeModuleTrees : String -> List Decl -> List (String, PubScheme) -> ModuleRows -> ModuleCtx -> ModuleTrees

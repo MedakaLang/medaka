@@ -32,6 +32,7 @@ freshSubRecordsOf : GraphCtx -> GraphCtx
 graphLineageRun : Lineage -> GraphRun
 initialGraphCtx : Map String Scheme -> GraphRun -> GraphCtx
 initialModuleCtx : GraphCtx -> ModuleCtx
+interfaceHighWater : Unit -> Int
 interners : Ref Interners
 internersOf : GraphCtx -> Interners
 mctxAt : Option Loc -> ModuleCtx -> ModuleCtx
@@ -48,6 +49,7 @@ raiseHighWaterTo : Int -> Unit
 raiseToHighWater : GraphCtx -> Unit
 refFrom : Bool -> Ref a -> Ref a
 renderEvidenceBinder : GraphCtx -> EvidenceBinderId -> String
+reserveModuleEvidence : Int -> Int -> Int
 sameSpan : Option Loc -> Option Loc -> Bool
 seedCheckRun : List Decl -> CheckRunSeed
 seedCheckRunOver : OracleAcc -> List Decl -> CheckRunSeed

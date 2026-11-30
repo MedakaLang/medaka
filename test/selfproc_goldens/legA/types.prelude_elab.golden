@@ -22,8 +22,10 @@ isMarked : Array Bool -> EvEntry -> Bool
 localHighWater : SExp -> Int
 localSuffix : String -> Int
 mapBinders : (BinderId -> BinderId) -> List Decl -> List Decl
+mapTreeIds : (BinderId -> BinderId) -> (EvId -> EvId) -> List Decl -> List Decl
 maxBinderRun : Int
 maxEvidenceCounter : Int
+ownedBinderSpan : List Decl -> Option (String, BinderRun)
 preludeElabCacheRef : Ref (Option ((Int, Int), PreludeElab, Bool))
 preludeElabFor : (Int, Int) -> List Decl -> Option PreludeElab
 preludeElabOf : List Decl -> List EvEntry -> List BinderRow -> PreludeElab

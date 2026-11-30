@@ -405,6 +405,7 @@ readElabKeyGated gate text = map fst (checkedElab gate text)
 data BinderHooks = BinderHooks {
   bhSite : BinderId -> BinderId,
   bhOccurrence : BinderId -> BinderId,
+  bhEvidence : EvId -> EvId,
 }
 
 -- [decls] with [f] applied to every binder id they carry, minted or not.  The
@@ -412,8 +413,20 @@ data BinderHooks = BinderHooks {
 -- match here until it is placed: the arms that carry no binder hand their node
 -- back unchanged.
 mapBinders : (BinderId -> BinderId) -> List Decl -> List Decl
-mapBinders f decls =
-  map (relocDecl BinderHooks { bhSite = f, bhOccurrence = f }) decls
+mapBinders f = mapTreeIds f identity
+
+-- The same relocation applies to binder declarations and their uses. Evidence
+-- sites occupy an independent ordinal space and use their own mapping.
+export
+mapTreeIds : (BinderId -> BinderId) -> (EvId -> EvId) -> List Decl -> List Decl
+mapTreeIds binder evidence decls =
+  map
+    (relocDecl BinderHooks {
+      bhSite = binder,
+      bhOccurrence = binder,
+      bhEvidence = evidence,
+    })
+    decls
 
 -- [visit] on the binder id of every binder site of [decls], each once: the walk
 -- `mapBinders` makes, with every occurrence handed back unvisited.
@@ -424,7 +437,13 @@ eachBinderSite visit decls =
       visit bid
       bid
   let _ =
-    map (relocDecl BinderHooks { bhSite = site, bhOccurrence = identity }) decls
+    map
+      (relocDecl BinderHooks {
+        bhSite = site,
+        bhOccurrence = identity,
+        bhEvidence = identity,
+      })
+      decls
   ()
 
 -- A minted ordinal moved by [offset]; an unminted id stays unminted.
@@ -505,13 +524,15 @@ relocExpr h (ELoc l x) = ELoc l (relocExpr h x)
 relocExpr h (EDoOrigin l x) = EDoOrigin l (relocExpr h x)
 relocExpr h (EApp a b) = EApp (relocExpr h a) (relocExpr h b)
 relocExpr h (EIf c t el) = EIf (relocExpr h c) (relocExpr h t) (relocExpr h el)
-relocExpr h (EBinOp op a b r) = EBinOp op (relocExpr h a) (relocExpr h b) r
-relocExpr h (EUnOp op a r) = EUnOp op (relocExpr h a) r
+relocExpr h (EBinOp op a b r) =
+  EBinOp op (relocExpr h a) (relocExpr h b) (h.bhEvidence r)
+relocExpr h (EUnOp op a r) = EUnOp op (relocExpr h a) (h.bhEvidence r)
 relocExpr h (EInfix op a b) = EInfix op (relocExpr h a) (relocExpr h b)
-relocExpr h (EFieldAccess x n r) = EFieldAccess (relocExpr h x) n r
+relocExpr h (EFieldAccess x n r) =
+  EFieldAccess (relocExpr h x) n (h.bhEvidence r)
 relocExpr h (ERecordCreate n fs) = ERecordCreate n (map (relocAssign h) fs)
 relocExpr h (ERecordUpdate x fs r) =
-  ERecordUpdate (relocExpr h x) (map (relocAssign h) fs) r
+  ERecordUpdate (relocExpr h x) (map (relocAssign h) fs) (h.bhEvidence r)
 relocExpr h (EVariantUpdate c x fs) =
   EVariantUpdate c (relocExpr h x) (map (relocAssign h) fs)
 relocExpr h (EArrayLit es) = EArrayLit (map (relocExpr h) es)
@@ -542,10 +563,10 @@ relocExpr _ (e@(EDictApp _)) = e
 relocExpr _ (e@(EVarAt _ _)) = e
 relocExpr h (ERef n (Local b)) = ERef n (Local (h.bhOccurrence b))
 relocExpr _ (e@(ERef _ (Global _))) = e
-relocExpr _ (e@(EMethodAt _ _)) = e
-relocExpr _ (e@(EDictAt _ _)) = e
-relocExpr _ (e@(ENumLit _ _ _)) = e
-relocExpr _ (e@(EWideLit _ _ _ _)) = e
+relocExpr h (EMethodAt n ev) = EMethodAt n (h.bhEvidence ev)
+relocExpr h (EDictAt n ev) = EDictAt n (h.bhEvidence ev)
+relocExpr h (ENumLit n ev lexeme) = ENumLit n (h.bhEvidence ev) lexeme
+relocExpr h (EWideLit hi lo ev lexeme) = EWideLit hi lo (h.bhEvidence ev) lexeme
 
 relocArm : BinderHooks -> Arm -> Arm
 relocArm h (Arm p gs b) =
@@ -583,22 +604,31 @@ public export data BinderRun = BinderRun {
 -- ordinals of its binder sites are not one contiguous run.
 export
 binderSpan : List Decl -> Option BinderRun
-binderSpan decls =
+binderSpan decls = map snd (ownedBinderSpan decls)
+
+-- Desugaring either names the module or uses the anonymous binder owner.
+-- A file restored onto this tree must use the same owner in its binder table.
+export
+ownedBinderSpan : List Decl -> Option (String, BinderRun)
+ownedBinderSpan decls =
   let lo = Ref (0 - 1)
+  let owner = Ref ""
   let hi = Ref (0 - 1)
   let count = Ref 0
   let note =
     bid => match bid
-      BinderId _ i if i >= 0 =>
-        if lo.value < 0 || i < lo.value then lo := i
+      BinderId mid i if i >= 0 =>
+        if lo.value < 0 || i < lo.value then
+          lo := i
+          owner := mid
         if i > hi.value then hi := i
         count := count.value + 1
       _ => ()
   eachBinderSite note decls
   if count.value == 0 then
-    Some BinderRun { brFirst = 0, brCount = 0 }
+    Some ("", BinderRun { brFirst = 0, brCount = 0 })
   else if hi.value - lo.value + 1 == count.value then
-    Some BinderRun { brFirst = lo.value, brCount = count.value }
+    Some (owner.value, BinderRun { brFirst = lo.value, brCount = count.value })
   else
     None
 

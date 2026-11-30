@@ -1,4 +1,5 @@
 import frontend.source_sites as SourceSites
+import support.ordmap.{omKeys}
 import types.program_facts.{withSymbolOrigins}
 import driver.main_autoprint.{executedMainInputs, mainEntryKey}
 import types.capability_manifest.{
@@ -56,14 +57,18 @@ import frontend.resolve.{
 import driver.interface_files.{
   loadPreludeElab,
   loadPreludeInterface,
+  PreludeInputs(..),
+  seedStdlibTreeFiles,
   preludeCompilerEnv,
-  shippedInputs,
+  shippedInputsFor,
+  shippedModuleParser,
+  reportStaleLine,
 }
 import driver.front_gate.{
   JsonFront(..),
   cliStdlibExports,
   diagJsonPathOfEnv,
-  frontGate,
+  frontGateUsing,
   frontGateJson,
   frontGateOfEnv,
   resolveRefusal,
@@ -75,21 +80,25 @@ import driver.front_gate.{
 }
 export import support.util.{rootsOrDefault}
 import support.util.{anyList, splitLast, startsWith, joinNl, filterList}
-import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..)}
+import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys}
 import types.typecheck.{
   defaultDriveInputs,
   driveInputsFor,
   elaborateOneFacts,
   elaborateModulesWithReport,
+  elaborateModulesKeyed,
 }
 import support.path.{baseOf, dirOf, joinPath, canonicalOrSelf}
 import list.{last}
 import support.stage_count.{stageExit}
+export import support.stage_count.{failWith}
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
   CheckJson,
   Diag,
   FrontInput(..),
+  FrontDriveIn(..),
+  servingTreeKeys,
   FrontOutput(..),
   FrontPolicy(..),
   ChainSteps(..),
@@ -109,7 +118,7 @@ import driver.diagnostics.{
 import types.target_profile.{
   TargetProfile, selectProfile, selectedProfile, targetProfileEnv
 }
-import tools.check_policy.{EntryAnalysis(..), analyzeProgramReport}
+import tools.check_policy.{EntryAnalysis(..), analyzeKeyedReport}
 import tools.target_check.{targetRefusal, ppTargetDiag}
 import backend.core_validate.{checkedTarget, checkedTargetOf}
 import eval.eval.{evalOneOutputFacts, funNamesOf, dropShadowedExp}
@@ -118,6 +127,7 @@ import driver.loader.{
   dropPathTriple,
   loadErrorMessage,
   loadProgramFilesLocatedE,
+  loadProgramFilesUsing,
   findProjectRoot,
   manifestSiteRoot,
   modIdToPath,
@@ -131,38 +141,6 @@ import driver.main_autoprint.{
   factsForExecutedTrees,
   asyncMainShapeError,
 }
-
--- ── failure ──────────────────────────────────────────────────────────────────
-
--- EVERY error path in these probe drivers must exit NON-ZERO (issue #440).
---
--- These probes' output contract is "the artifact on STDOUT" (IR, an S-expr dump,
--- a decl listing).  So an error path that prints to stderr and falls through to a
--- 0 exit hands a redirecting harness `> out.ll` an EMPTY FILE plus SUCCESS —
--- indistinguishable from a real emit, and invisible to the near-universal
--- `2>/dev/null` idiom that hides the only evidence.  `cmd > out.ll || die` never
--- fires.  That is this repo's #1 documented failure class: a step that can
--- silently no-op will, and "green" is not "ran" (empty-vs-empty diffs "identical").
---
--- #440 was filed against ONE path (driveModules' usage/arity error, the one an
--- agent tripped over).  It was under-scoped: this module had ZERO `exit` calls
--- against 21 error paths, and is imported by 22 entry probes — so the bug was
--- every error path in every probe, including a nonexistent input file and a real
--- typecheck diagnostic, which are far likelier in a harness than a wrong arity.
---
--- Route every such path through `failWith` rather than a bare `ePutStrLn`.
---
--- Structurally identical to `driver/medaka_cli.dieMsg`, and deliberately not
--- consolidated with it: this module is `medaka run`-only harness scaffolding
--- and is free to import the whole compiler, while medaka_cli.mdk is compiled
--- into the shipped binary and sits in the emitter seed graph, so the
--- dependency can only ever point one way — and not this way.
-export
-failWith : String -> <IO> Unit
--- lint-disable-next-line rule-duplicate-body
-failWith msg =
-  ePutStrLn msg
-  stageExit 1
 
 -- ── file readers ───────────────────────────────────────────────────────────────
 
@@ -262,6 +240,7 @@ askResolved ask modsD = match (ask.askFront, ask.askPreludeSrcs)
 -- module ids).
 public export data EmitAsk = EmitAsk {
   askPreludeSrcs : (String, String),
+  askShipped : Option PreludeInputs,
   askFront : EmitFront,
   askOwnership : (Bool, List String),
   askSibling : List SiblingPair,
@@ -285,20 +264,22 @@ emitDriveInputs profile ask = match (ask.askOwnership, ask.askPreludeSrcs)
     diSibling = ask.askSibling,
   }
 
--- The prelude's interface and elaborated trees beside `core.mdk` in [stdlibDir],
--- held for this process when the spawning `medaka` named its compiler identity
--- (`preludeCompilerEnv`); with none, or with a file that does not load, the
--- drive elaborates core as it always did.  This process prints nothing about
--- either file: the verb that spawned it reports the verdict.
-holdShippedPrelude : String -> String -> String -> <IO> Unit
-holdShippedPrelude stdlibDir rsrc csrc = match getEnv preludeCompilerEnv
-  None => ()
-  Some "" => ()
-  Some id =>
-    let inputs = { shippedInputs stdlibDir rsrc csrc | pnCompiler = id }
-    let _ = loadPreludeInterface inputs
-    let _ = loadPreludeElab inputs
-    ()
+-- The CLI hands its writer identity to its matching emitter child. Standalone
+-- probes have no such identity.
+childPreludeInputs : String -> String -> String -> <IO> Option PreludeInputs
+childPreludeInputs stdlibDir rsrc csrc = match getEnv preludeCompilerEnv
+  None => None
+  Some "" => None
+  Some id => Some (shippedInputsFor id stdlibDir rsrc csrc)
+
+-- The parent reports the prelude files' verdicts. The child holds whichever
+-- files it can use for this drive.
+holdShippedPrelude : Option PreludeInputs -> <IO> Unit
+holdShippedPrelude None = ()
+holdShippedPrelude (Some inputs) =
+  let _ = loadPreludeInterface inputs
+  let _ = loadPreludeElab inputs
+  ()
 
 -- `driveModules` for a terminal that needs the loader's `(modId, path, decls)`
 -- triples and the route's ask (`runEmitAsked`) as well — the emit drivers do,
@@ -375,73 +356,77 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
     Ok (rsrc, csrc)
   match r
     Err e => failWith e
-    Ok (rsrc, csrc) => match (frontGateOfEnv (), diagJsonPathOfEnv ())
-      -- `medaka build --json` asked for the gate's verdict as `check --json`'s
-      -- envelope, written to `path` (`driver/front_gate.mdk`).
-      (Some allowInternal, Some path) =>
-        let verdict = frontGateJson allowInternal (dirOf coreP) entry
-        writeGateAck ()
-        match verdict
-          Err cj => refuseJson path cj
-          Ok (mods, front) =>
-            emitLoaded
-              runEmit
-              (rsrc, csrc)
-              (_ => EmitJson path front)
-              coreP
-              entry
-              front.jfRoots
-              mods
-              (desugaredPrelude rsrc)
-              (desugaredPrelude csrc)
-              (desugaredWithoutPaths mods)
-      -- `medaka build` asked for its front-end gate, whose verdict is final and
-      -- whose graph is the one elaborated (`driver/front_gate.mdk`).
-      (Some allowInternal, None) =>
-        let verdict = frontGate allowInternal (dirOf coreP) rsrc csrc entry
-        writeGateAck ()
-        match verdict
-          Err msg =>
-            ePutStrLn msg
-            stageExit emitDiagExitCode
-          Ok g =>
-            let resolved = g.fgResolved
-            emitLoaded
-              runEmit
-              (rsrc, csrc)
-              (_ => EmitResolved resolved)
-              coreP
-              entry
-              g.fgRoots
-              g.fgMods
-              (resolvedRuntime resolved)
-              (resolvedCore resolved)
-              (resolvedModules resolved)
-      -- No gate: the graph is resolved once, under `medaka test`'s walk (internal
-      -- externs allowed), and the emitter child refuses a program that resolve
-      -- rejects as the gate refuses it before any drive; an oracle probe drives it
-      -- anyway.  Either way the drive is handed resolve's value.
-      (None, _) => match loadProgramFilesLocatedE (_ => None) entry roots
-        Err e => failWith (moduleLoadHint (loadErrorMessage e))
-        Ok mods =>
-          let runtimeD = desugaredPrelude rsrc
-          let coreD = desugaredPrelude csrc
-          let modsD = desugaredWithoutPaths mods
-          emitLoaded
-            runEmit
-            (rsrc, csrc)
-            (sibling =>
-              let resolved =
-                resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
-              refuseResolved role (dirOf coreP) entry mods resolved
-              EmitResolved resolved)
-            coreP
-            entry
-            roots
-            mods
-            runtimeD
-            coreD
-            modsD
+    Ok (rsrc, csrc) =>
+      let shipped = childPreludeInputs (dirOf coreP) rsrc csrc
+      let emit = emitLoaded runEmit (rsrc, csrc) shipped
+      match (frontGateOfEnv (), diagJsonPathOfEnv ())
+        -- `medaka build --json` asked for the gate's verdict as `check --json`'s
+        -- envelope, written to `path` (`driver/front_gate.mdk`).
+        (Some allowInternal, Some path) =>
+          let verdict = frontGateJson allowInternal (dirOf coreP) entry
+          writeGateAck ()
+          match verdict
+            Err cj => refuseJson path cj
+            Ok (mods, front) =>
+              emit
+                (_ => EmitJson path front)
+                coreP
+                entry
+                front.jfRoots
+                mods
+                (desugaredPrelude rsrc)
+                (desugaredPrelude csrc)
+                (desugaredWithoutPaths mods)
+        -- `medaka build` asked for its front-end gate, whose verdict is final and
+        -- whose graph is the one elaborated (`driver/front_gate.mdk`).
+        (Some allowInternal, None) =>
+          let parser =
+            shippedModuleParser
+              (msg => reportStaleLine refuseBuild None (Some msg))
+              shipped
+          let verdict =
+            frontGateUsing parser allowInternal (dirOf coreP) rsrc csrc entry
+          writeGateAck ()
+          match verdict
+            Err msg => refuseBuild msg
+            Ok g =>
+              let resolved = g.fgResolved
+              emit
+                (_ => EmitResolved resolved)
+                coreP
+                entry
+                g.fgRoots
+                g.fgMods
+                (resolvedRuntime resolved)
+                (resolvedCore resolved)
+                (resolvedModules resolved)
+        -- No gate: the graph is resolved once, under `medaka test`'s walk (internal
+        -- externs allowed), and the emitter child refuses a program that resolve
+        -- rejects as the gate refuses it before any drive; an oracle probe drives it
+        -- anyway.  Either way the drive is handed resolve's value.
+        (None, _) =>
+          -- The test supervisor owns file notices. Its probe forces strict
+          -- emitter provenance even when the user allows source fallback.
+          let parser = shippedModuleParser (_ => ()) shipped
+          match loadProgramFilesUsing parser (_ => None) entry roots
+            Err e => failWith (moduleLoadHint (loadErrorMessage e))
+            Ok (mods, _) =>
+              let runtimeD = desugaredPrelude rsrc
+              let coreD = desugaredPrelude csrc
+              let modsD = desugaredWithoutPaths mods
+              emit
+                (sibling =>
+                  let resolved =
+                    resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
+                  refuseResolved role (dirOf coreP) entry mods resolved
+                  EmitResolved resolved)
+                coreP
+                entry
+                roots
+                mods
+                runtimeD
+                coreD
+                modsD
 
 -- The ungated emitter child's verdict on its one resolve: the refusal `build`'s
 -- gate prints for the same program, under the same exit code.  An oracle probe
@@ -456,9 +441,7 @@ refuseResolved OracleProbe _ _ _ _ = ()
 refuseResolved EmitterChild stdlibDir entry mods resolved =
   match resolveRefusal stdlibDir entry mods resolved
     None => ()
-    Some msg =>
-      ePutStrLn msg
-      stageExit emitDiagExitCode
+    Some msg => refuseBuild msg
 
 -- A `--json` refusal: the envelope goes to the file, nothing to stderr, under
 -- the code that tells `build` the child's verdict is a diagnostic.
@@ -478,6 +461,7 @@ refuseJson path cj =
 -- [frontOf] gives the route's front end from the graph's test sibling pairs.
 emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   (String, String) ->
+  Option PreludeInputs ->
   (List SiblingPair -> <IO> EmitFront) ->
   String ->
   String ->
@@ -487,8 +471,8 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   List Decl ->
   List (String, List Decl) ->
   <IO> Unit
-emitLoaded runEmit srcs frontOf coreP entry roots mods runtimeD coreD modsD =
-  holdShippedPrelude (dirOf coreP) (fst srcs) (snd srcs)
+emitLoaded runEmit srcs shipped frontOf coreP entry roots mods runtimeD coreD modsD =
+  holdShippedPrelude shipped
   -- Only a `medaka test` scratch entry stands for another file: the
   -- `scratchEntryName` prefixes of native_test_decls, native_props and
   -- native_doctest.
@@ -511,6 +495,7 @@ emitLoaded runEmit srcs frontOf coreP entry roots mods runtimeD coreD modsD =
   let front = frontOf sibling
   let ask = EmitAsk {
     askPreludeSrcs = srcs,
+    askShipped = shipped,
     askFront = front,
     askOwnership = ownership,
     askSibling = sibling,
@@ -633,6 +618,27 @@ selectTargetProfileOfEnv _ = match selectProfile (getEnv targetProfileEnv) None
     failWith ("error: " ++ m)
     None
 
+-- The module files carry the same compiler identity as the held prelude.
+-- A JSON build owns its diagnostics envelope and uses the source drive.
+emitTreeKeys : EmitAsk -> FrontDriveIn -> <IO> Option StepKeys
+emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
+  (Some inputs, EmitResolved _) =>
+    let (_, owned) = ask.askOwnership
+    let seeded =
+      seedStdlibTreeFiles
+        refuseBuild
+        inputs
+        owned
+        d.fdMods
+        (resolvedModules d.fdResolved)
+    servingTreeKeys (omKeys seeded) d
+  _ => None
+
+refuseBuild : String -> <IO> Unit
+refuseBuild msg =
+  ePutStrLn msg
+  stageExit emitDiagExitCode
+
 -- One elaboration either way.  With a profile it is `check-policy`'s analysis,
 -- the same drive `elaborateModules` runs with the entry's schemes and
 -- invocation table kept, so the refusal costs no second drive.  It is the
@@ -640,7 +646,8 @@ selectTargetProfileOfEnv _ = match selectProfile (getEnv targetProfileEnv) None
 -- and the drive whose trees are emitted, so it returns that print's evidence
 -- and judges an `Async` main's application to `asyncDriver`.  `paths` spells
 -- each module's file as the refusal is reported.
-elaborateForTarget : ManifestRequirement ->
+elaborateForTarget : Option StepKeys ->
+  ManifestRequirement ->
   DriveInputs ->
   EntryKey ->
   Option TargetProfile ->
@@ -648,23 +655,25 @@ elaborateForTarget : ManifestRequirement ->
   List (String, String) ->
   ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs, List Diag)
-elaborateForTarget requirement inputs asyncDriver None _ _ resolved =
-  let (elaborated, report, outputs) =
-    elaborateModulesWithReport
-      (match requirement
-        RawUnchecked => inputs
-        CheckedEntry key protocol => { inputs |
-          diExecutedMainDriver = Some asyncDriver,
-          diManifestRequests =
-            ExactEntry key protocol :: inputs.diManifestRequests,
-        })
-      (valueMainCandidate (resolvedCore resolved) (resolvedModules resolved))
-      (Some asyncDriver.binding)
-      resolved
+elaborateForTarget keys requirement inputs asyncDriver None _ _ resolved =
+  let request = match requirement
+    RawUnchecked => inputs
+    CheckedEntry key protocol => { inputs |
+      diExecutedMainDriver = Some asyncDriver,
+      diManifestRequests = ExactEntry key protocol :: inputs.diManifestRequests,
+    }
+  let valueMain =
+    valueMainCandidate (resolvedCore resolved) (resolvedModules resolved)
+  let executes = Some asyncDriver.binding
+  let (elaborated, report, outputs) = match keys
+    None => elaborateModulesWithReport request valueMain executes resolved
+    Some steps =>
+      fst (elaborateModulesKeyed request valueMain executes "" steps resolved)
   (elaborated, report, outputs, [])
-elaborateForTarget _requirement inputs asyncDriver (Some p) modsWithPath paths resolved =
+elaborateForTarget keys _requirement inputs asyncDriver (Some p) modsWithPath paths resolved =
   let (analysis, report, outputs) =
-    analyzeProgramReport
+    analyzeKeyedReport
+      keys
       (executedMainInputs inputs asyncDriver (resolvedModules resolved))
       (valueMainCandidate (resolvedCore resolved) (resolvedModules resolved))
       (Some asyncDriver.binding)
@@ -786,6 +795,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       let profile = selectTargetProfileOfEnv ()
       let (_, report, outputs, refusal) =
         elaborateForTarget
+          (emitTreeKeys ask d)
           requirement
           (emitDriveInputs profile ask)
           asyncDriver
