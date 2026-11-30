@@ -285,9 +285,28 @@ portWait = seconds 10
 endWait : Duration
 endWait = seconds 5
 
+-- Why the port of a child could not be read.
+data PortError =
+  | EndedWithoutPort
+  | NoPortInTime
+  | PortReadCancelled
+  | PortReadFailed
+  | NotAPort String
+  | NoLine
+  deriving (Eq, Debug)
+
+impl Display PortError where
+  display EndedWithoutPort = "the child ended without printing a port"
+  display NoPortInTime = "the child printed no port in time"
+  display PortReadCancelled = "the read was cancelled"
+  display PortReadFailed = "reading the child failed"
+  display (NotAPort first) =
+    "the first line of the child is not a port: \{first}"
+  display NoLine = "the child printed no line"
+
 -- The port a child printed as its first line, or why there is none. The wait
 -- is `limit`, so a child that prints nothing is reported within it.
-readPort : Process p -> Duration -> Async <Clock, Exec p> (Result String Int)
+readPort : Process p -> Duration -> Async <Clock, Exec p> (Result PortError Int)
 readPort child limit = deferThen (after limit) (d => go d "")
   where
     go d seen = defer
@@ -296,18 +315,17 @@ readPort child limit = deferThen (after limit) (d => go d "")
         Ok (Read bytes) =>
           let soFar = seen ++ B.decodeUtf8Lossy bytes
           if contains "\n" soFar then deferPure (portOf soFar) else go d soFar
-        Ok EndOfStream =>
-          deferPure (Err "the child ended without printing a port")
-        Ok ReadTimedOut => deferPure (Err "the child printed no port in time")
-        Ok ReadCancelled => deferPure (Err "the read was cancelled")
-        Err _ => deferPure (Err "reading the child failed")
+        Ok EndOfStream => deferPure (Err EndedWithoutPort)
+        Ok ReadTimedOut => deferPure (Err NoPortInTime)
+        Ok ReadCancelled => deferPure (Err PortReadCancelled)
+        Err _ => deferPure (Err PortReadFailed)
 
-portOf : String -> Result String Int
+portOf : String -> Result PortError Int
 portOf soFar = match lines soFar
   first :: _ => match toInt (trim first)
     Some port => Ok port
-    None => Err "the first line of the child is not a port: \{first}"
-  [] => Err "the child printed no line"
+    None => Err (NotAPort first)
+  [] => Err NoLine
 
 -- How the child ended, after it is given `grace` to end of its own accord
 -- and killed when it does not; the child is disposed of either way.
@@ -356,7 +374,7 @@ withChild program scripts wait body = match start program (childOptions scripts)
   Ok child =>
     let port = runAsync (readPort child wait)
     let graded = match port
-      Err why => Fail why "a port" "none"
+      Err why => Fail (display why) "a port" "none"
       Ok n => body n
     let ended = runAsync (reap endWait child)
     expectAll [graded, endedClean ended]
@@ -433,7 +451,7 @@ test "a child that prints no port is reported within the wait" =
       let (port, took) = elapsedMillis (u => runAsync (readPort child wait))
       let ended = runAsync (reap (millis 0) child)
       expectAll [
-        expectEqual (Err "the child printed no port in time") port,
+        expectEqual (Err NoPortInTime) port,
         expectSpentOnTime wait took,
         expectTrue (isOk ended),
       ]
