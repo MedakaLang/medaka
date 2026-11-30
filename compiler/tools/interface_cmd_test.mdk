@@ -1064,3 +1064,126 @@ verbExpectations dir [Ok (wcode, wout, werr), Ok (acode, aout, _), Ok (ccode, co
         "\n\{sout}"),
   ]
 verbExpectations _ _ = fail "a spawned run failed"
+
+-- ── --stdlib ────────────────────────────────────────────────────────────────
+
+-- The argv of [verb] over the modules of the stdlib below the root [root], by
+-- `--stdlib` alone.
+stdlibVerb : String -> String -> <Env "MEDAKA_ROOT", Env "MEDAKA"> List String
+stdlibVerb root verb = [
+  "MEDAKA_STRICT=",
+  "MEDAKA_NO_INTERFACE=",
+  "MEDAKA_ROOT=\{root}",
+  medakaBin (),
+  "interface",
+  verb,
+  "--stdlib",
+]
+
+-- A root holding the real stdlib's sources and none of its derived files.
+stdlibCopyArgvs : String -> <Env "MEDAKA_ROOT"> List (List String)
+stdlibCopyArgvs root = [
+  ["mkdir", root],
+  ["cp", "-R", underRoot "stdlib", "\{root}/stdlib"],
+  [
+    "find",
+    "\{root}/stdlib",
+    "(",
+    "-name",
+    "*.mdki",
+    "-o",
+    "-name",
+    "*.mdke",
+    "-o",
+    "-name",
+    "*.mdkd",
+    ")",
+    "-delete",
+  ],
+]
+
+-- How many lines of [out] end in [suffix].
+linesEndingIn : String -> String -> Int
+linesEndingIn suffix out = count (S.endsWith suffix) (S.lines out)
+
+test "--stdlib writes every stdlib module's interface file and verifies each fresh, with the prelude's three files among them" = withScratchDir
+  (dir =>
+    let root = "\{dir}/root"
+    let stdlib = "\{root}/stdlib"
+    let setup = runCommandBatch "env" 1 (stdlibCopyArgvs root)
+    let sources = runCommandBatch "env" 1 [
+      ["find", stdlib, "-name", "*.mdk", "!", "-name", "*_test.mdk"],
+    ]
+    let before = runCommandBatch "env" 1 [
+      [
+        "find", stdlib, "-name", "*.mdki", "-o", "-name", "*.mdke", "-o",
+        "-name", "*.mdkd"
+      ],
+    ]
+    let ran = runCommandBatch "env" 1 [
+      stdlibVerb root "write",
+      stdlibVerb root "verify",
+    ]
+    let files = runCommandBatch "env" 1 [["find", stdlib, "-name", "*.mdki"]]
+    match (setup, sources, before, ran, files)
+      ([Ok (0, _, _), Ok (0, _, _), Ok (0, _, _)], [Ok (0, srcs, _)], [Ok (0, derived, _)], [Ok (wcode, wout, werr), Ok (vcode, vout, _)], [Ok (0, mdkis, _)]) =>
+        let want = length (S.lines (S.trim srcs))
+        expectAll [
+          labelFail
+            "the copy starts with no derived file"
+            (expectEqual "" (S.trim derived)),
+          labelFail "there are modules" (expectTrue (want > 50)),
+          labelFail "write exits 0" (expectEqual (0, "") (wcode, S.trim werr)),
+          labelFail
+            "write names one file per module"
+            (expectEqual want (linesEndingIn ".mdki" wout)),
+          labelFail
+            "one file per module is on disk"
+            (expectEqual want (length (S.lines (S.trim mdkis)))),
+          labelFail "verify exits 0" (expectEqual 0 vcode),
+          labelFail
+            "verify says fresh of every module"
+            (expectEqual want (linesEndingIn ": fresh" vout)),
+          labelFail
+            "verify says nothing else"
+            (expectEqual want (length (S.lines (S.trim vout)))),
+        ]
+      _ => fail "a spawned run failed")
+
+test "--stdlib with a module named, or none of either, is refused with its own usage" = expectAll
+  [
+    labelFail
+      "write refuses both"
+      (expectEqual
+        (Some 1)
+        (exitOfRun [
+          "MEDAKA_STRICT=",
+          medakaBin (),
+          "interface",
+          "write",
+          "--stdlib",
+          "x.mdk",
+        ])),
+    labelFail
+      "verify refuses both"
+      (expectEqual
+        (Some 1)
+        (exitOfRun [
+          "MEDAKA_STRICT=",
+          medakaBin (),
+          "interface",
+          "verify",
+          "x.mdk",
+          "--stdlib",
+        ])),
+    labelFail
+      "verify with nothing is refused"
+      (expectEqual
+        (Some 1)
+        (exitOfRun ["MEDAKA_STRICT=", medakaBin (), "interface", "verify"])),
+  ]
+
+exitOfRun : List String -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Option Int
+exitOfRun argv = match runCommandBatch "env" 1 [argv]
+  [r] => exitOf r
+  _ => None

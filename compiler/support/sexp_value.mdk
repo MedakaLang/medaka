@@ -4,8 +4,7 @@
 -- The renderer and the reader agree on the quoting set: an atom is bare
 -- unless it is empty or holds whitespace, parens, `"`, `;` or `\`.
 
-import array.{fromList}
-import list.{reverse, lookup}
+import list.{reverse}
 
 -- The two constructors coincide with `Result` by shape only; this is a value tree.
 -- lint-disable-next-line rule-clone-type
@@ -16,12 +15,6 @@ public export data SexpError = SexpError {
   sePath : String,
   seWhat : String,
 } deriving (Eq, Debug)
-
-bytesOf : String -> List Int
-bytesOf s = toList (stringToUtf8Bytes s)
-
-textOf : List Int -> String
-textOf bytes = stringFromUtf8Bytes (fromList bytes)
 
 -- The bytes the grammar gives a meaning. Each is a predicate rather than a
 -- constant: a top-level `Int` is a global read on every use, where a
@@ -44,14 +37,6 @@ isSemiByte b = b == 59
 isBackslashByte : Int -> Bool
 isBackslashByte b = b == 92
 
--- The values the predicates test, for the writer's escapes. Only the rare
--- escaping path reads them.
-byteQuote : Int
-byteQuote = 34
-
-byteBackslash : Int
-byteBackslash = 92
-
 isWsByte : Int -> Bool
 isWsByte b = b == 32 || b == 10 || b == 9 || b == 13
 
@@ -59,27 +44,41 @@ isWsByte b = b == 32 || b == 10 || b == 9 || b == 13
 isSpecialByte : Int -> Bool
 isSpecialByte b = isWsByte b || isOpenByte b || isCloseByte b || isStrayByte b
 
-needsQuote : String -> Bool
-needsQuote s = s == "" || any isSpecialByte (bytesOf s)
-
--- The control bytes the renderer writes as a backslash and a letter:
--- (byte, letter) for newline, tab and carriage return.
-letterEscapes : List (Int, Int)
-letterEscapes = [(10, 110), (9, 116), (13, 114)]
-
-escapeByte : Int -> List Int
-escapeByte b
-  | isBackslashByte b = [byteBackslash, byteBackslash]
-  | isQuoteByte b = [byteBackslash, byteQuote]
-  | otherwise = match lookup b letterEscapes
-    Some letter => [byteBackslash, letter]
-    None => [b]
+-- Copy a quoted atom, escaping the bytes whose printed form needs it.
+escapeInto : ByteBlock -> Int -> ByteBlock -> Int
+escapeInto input n output = go 0 1
+  where
+    go i j
+      | i >= n = j
+      | otherwise =
+        let b = byteBlockGetUnsafe i input
+        let escaped = match b
+          34 => 34
+          92 => 92
+          10 => 110
+          13 => 114
+          9 => 116
+          _ => 0
+        if escaped == 0 then
+          byteBlockSetUnsafe j b output
+          go (i + 1) (j + 1)
+        else
+          byteBlockSetUnsafe j 92 output
+          byteBlockSetUnsafe (j + 1) escaped output
+          go (i + 1) (j + 2)
 
 renderAtom : String -> String
-renderAtom s
-  | needsQuote s =
-    textOf ([byteQuote] ++ flatMap escapeByte (bytesOf s) ++ [byteQuote])
-  | otherwise = s
+renderAtom s =
+  let bytes = byteBlockFromString s
+  let n = byteBlockLength bytes
+  if n > 0 && bareEnd bytes n 0 == n then
+    s
+  else
+    let out = byteBlockMake (n * 2 + 2)
+    byteBlockSetUnsafe 0 34 out
+    let end = escapeInto bytes n out
+    byteBlockSetUnsafe end 34 out
+    byteBlockToString (byteBlockCopyUnsafe (end + 1) out)
 
 -- One atom as the writer spells it: bare when it can be, quoted otherwise.
 export
@@ -146,9 +145,12 @@ scanQuote b n p0 esc0 = go p0 esc0
 
 -- The byte an escape letter stands for, if the renderer writes one.
 unescapeByte : Int -> Option Int
-unescapeByte b
-  | isBackslashByte b || isQuoteByte b = Some b
-  | otherwise = lookup b (map (p => (snd p, fst p)) letterEscapes)
+unescapeByte 34 = Some 34
+unescapeByte 92 = Some 92
+unescapeByte 110 = Some 10
+unescapeByte 116 = Some 9
+unescapeByte 114 = Some 13
+unescapeByte _ = None
 
 unescapeGo : ByteBlock -> Int -> Int -> ByteBlock -> Int -> Int
 unescapeGo b i0 j out k0 = go i0 k0
@@ -177,15 +179,15 @@ quotedText b i j esc
 -- ── the tree reader ─────────────────────────────────────────────────────────
 
 -- Reads the node at or after `p0`; returns it with the index after it.
-readNode : ByteBlock -> Int -> Int -> Result SexpError (SExp, Int)
-readNode b n p0 =
+readNode : String -> ByteBlock -> Int -> Int -> Result SexpError (SExp, Int)
+readNode text b n p0 =
   let p = skipWsAt b n p0
   if p >= n then
     failAt p "unexpected end of input"
   else
     let c = byteBlockGetUnsafe p b
     if isOpenByte c then
-      readItems b n p (p + 1) []
+      readItems text b n p (p + 1) []
     else if isQuoteByte c then match scanQuote b n (p + 1) False
       (e, esc) =>
         if e >= 0 then
@@ -203,15 +205,16 @@ readNode b n p0 =
       if e < n && isStrayByte (byteBlockGetUnsafe e b) then
         failAt e "unexpected character inside a bare atom"
       else
-        Ok (SAtom (sliceText b p e), e)
+        Ok (SAtom (stringSliceBytes p e text), e)
 
-readItems : ByteBlock ->
+readItems : String ->
+  ByteBlock ->
   Int ->
   Int ->
   Int ->
   List SExp ->
   Result SexpError (SExp, Int)
-readItems b n open p1 acc0 = go p1 acc0
+readItems text b n open p1 acc0 = go p1 acc0
   where
     go p0 acc =
       let p = skipWsAt b n p0
@@ -219,7 +222,7 @@ readItems b n open p1 acc0 = go p1 acc0
         failAt open "unbalanced open paren"
       else if isCloseByte (byteBlockGetUnsafe p b) then
         Ok (SList (reverse acc), p + 1)
-      else match readNode b n p
+      else match readNode text b n p
         Err e => Err e
         Ok (item, q) => go q (item :: acc)
 
@@ -232,7 +235,7 @@ parseSExp text =
   if p >= n then
     failAt p "empty input"
   else do
-    (node, q) <- readNode b n p
+    (node, q) <- readNode text b n p
     let r = skipWsAt b n q
     if r >= n then Ok node else failAt r "trailing text after the first node"
 

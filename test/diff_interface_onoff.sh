@@ -37,7 +37,7 @@ M="$ROOT/medaka"
 JOBS="${JOBS:-8}"
 SEED="${SEED:-20261022}"
 WANT=400
-unset MEDAKA_STRICT MEDAKA_EMITTER MEDAKA_PRELUDE_OBJ MEDAKA_NO_INTERFACE MEDAKA_STAGE_COUNTS 2>/dev/null || true
+unset MEDAKA_STRICT MEDAKA_EMITTER MEDAKA_PRELUDE_OBJ MEDAKA_NO_INTERFACE MEDAKA_STAGE_COUNTS MEDAKA_VM_LINK MEDAKA_VM_LINK_REPORT 2>/dev/null || true
 export MEDAKA_ROOT="$ROOT"
 
 fail() { echo "FAIL: $*"; exit 1; }
@@ -80,6 +80,15 @@ S4OFF=$(mcount MEDAKA_NO_INTERFACE=1 "$STARTUP4")
 S4ERR=$(env MEDAKA_ON=1 timeout 120 "$M" check "$STARTUP4" 2>&1 >/dev/null)
 [ -z "$S4ERR" ] || fail "check startup4 with fresh module files printed on stderr: $S4ERR"
 echo "module files positive control: check startup4 typecheck.module on=$S4ON off=$S4OFF, check hello on=$CON off=$COFF, stderr empty"
+
+vmcount() {
+  env "$1" MEDAKA_VM_LINK=require MEDAKA_STAGE_COUNTS=1 timeout 120 "$M" run --engine vm "$STARTUP4" 2>&1 >/dev/null | awk -F'\t' '$2 == "typecheck.module" { print $3 }'
+}
+VMON=$(vmcount MEDAKA_ON=1)
+VMOFF=$(vmcount MEDAKA_NO_INTERFACE=1)
+[ "$VMON" = 1 ] || fail "VM module interfaces not loaded: startup4 typecheck.module on='$VMON', want 1"
+[ "$VMOFF" = 13 ] || fail "VM module interfaces not disabled: startup4 typecheck.module off='$VMOFF', want 13"
+echo "module files positive control: VM startup4 typecheck.module on=$VMON off=$VMOFF"
 
 # The parse half of the seed (stdlib/core.mdkd): the on arm neither parses the
 # prelude for its declarations nor desugars it, so its parse.prescan and
@@ -146,6 +155,11 @@ bad=0; rej=0; i=0
 : > "$OUT/DIFFS"
 while [ "$i" -lt "$n" ]; do
   i=$((i + 1))
+  for arm in a b; do
+    for code in code jcode; do
+      [ "$(cat "$OUT/$arm.$i.$code" 2>/dev/null)" != 124 ] || fail "TIMEOUT arm $arm check $code $(sed -n "${i}p" "$LIST")"
+    done
+  done
   same=1
   for k in code out err json jerr jcode; do
     if [ -f "$OUT/a.$i.$k" ] && [ -f "$OUT/b.$i.$k" ]; then
@@ -226,6 +240,8 @@ cd "$(dirname "$entry")" || exit 99
 if [ "$arm" = a ]; then export MEDAKA_NO_INTERFACE=1; else export MEDAKA_STRICT=1; fi
 timeout 60 "$M" run "$entry" > "$pre.out" 2> "$pre.err" < /dev/null
 echo $? > "$pre.code"
+MEDAKA_VM_LINK=require MEDAKA_VM_LINK_REPORT="$pre.vmreport" timeout 120 "$M" run --engine vm "$entry" > "$pre.vmout" 2> "$pre.vmerr" < /dev/null
+echo $? > "$pre.vmcode"
 timeout 120 "$M" build "$entry" -o "$pre.bin" > "$pre.bout" 2> "$pre.berr" < /dev/null
 echo $? > "$pre.bcode"
 if [ -x "$pre.bin" ]; then
@@ -244,32 +260,39 @@ while IFS= read -r e; do
 done < "$OUT/elist"
 xargs -P "$JOBS" -L 1 sh "$OUT/eone.sh" < "$OUT/ejobs"
 
-ebad=0; erun=0; i=0
+ebad=0; erun=0; vmlinked=0; i=0
 : > "$OUT/EDIFFS"
 while [ "$i" -lt "$n" ]; do
   i=$((i + 1))
+  for arm in a b; do
+    for code in code vmcode bcode xcode; do
+      [ "$(cat "$OUT/e$arm.$i.$code" 2>/dev/null)" != 124 ] || fail "TIMEOUT arm $arm engines $code $(sed -n "${i}p" "$OUT/elist")"
+    done
+  done
   same=1
-  for k in code out err bcode bout berr xcode xout xerr; do
+  for k in code out err vmcode vmout vmerr bcode bout berr xcode xout xerr; do
     if [ -f "$OUT/ea.$i.$k" ] || [ -f "$OUT/eb.$i.$k" ]; then
       cmp -s "$OUT/ea.$i.$k" "$OUT/eb.$i.$k" || same=0
     fi
   done
   [ "$(cat "$OUT/ea.$i.code" 2>/dev/null)" = 0 ] && erun=$((erun + 1))
+  if grep -q '^path=linked ' "$OUT/eb.$i.vmreport" 2>/dev/null; then vmlinked=$((vmlinked + 1)); fi
   if [ "$same" = 0 ]; then
     ebad=$((ebad + 1))
     echo "$i $(sed -n "${i}p" "$OUT/elist")" >> "$OUT/EDIFFS"
   fi
 done
-echo "on/off run+build: $EN engines entries, $erun run exit 0, $ebad differ"
+echo "on/off run+VM+build: $EN engines entries, $erun run exit 0, $vmlinked VM linked, $ebad differ"
 if [ "$ebad" -ne 0 ]; then
   head -20 "$OUT/EDIFFS"
   fail "parity differences between tree arm on and off (run / build)"
 fi
 [ "$erun" -gt 0 ] || fail "no engines entry ran; the corpora were not found"
+[ "$vmlinked" -gt 0 ] || fail "no engines entry linked to the VM package"
 
 # test (native and --engines eval), check-policy, manifest, repl.
 find "$ROOT/test" -name '*_test.mdk' -type f | LC_ALL=C sort | while IFS= read -r f; do
-  grep -q -E 'test/bin|build_oracles|build_wasm_oracle' "$f" || echo "$f"
+  grep -q -E 'test/bin|build_oracles|build_wasm_oracle|MEDAKA_WASM_EMITTER' "$f" || echo "$f"
 done | sample "$TWANT" > "$OUT/tlist"
 echo "sampled tests: $(sed 's#.*/##' "$OUT/tlist" | tr '\n' ' ')"
 : > "$OUT/probes"
@@ -319,6 +342,9 @@ for f in "$OUT"/m.[ab].*.out "$OUT"/m.[ab].*.err; do
 done
 while IFS= read -r line; do
   name=${line%% *}
+  for arm in a b; do
+    [ "$(cat "$OUT/m.$arm.$name.code" 2>/dev/null)" != 124 ] || fail "TIMEOUT arm $arm $name"
+  done
   for k in out err code; do
     cmp -s "$OUT/m.a.$name.$k" "$OUT/m.b.$name.$k" || { mbad=$((mbad + 1)); echo "DIFF $name $k"; }
   done
@@ -717,6 +743,50 @@ mdiffers compiler list.mdki
 mrow compiler MEDAKA_ON=1
 mwant compiler "stdlib module interfaces stale: checking stdlib/list.mdk (compiler)"
 mcheck compiler 3
+
+# Exercise the run drive with the same roots used by the check rows. The
+# stale file's single notice is the only permitted difference from the
+# disabled arm. Closed and JSON runs keep the full drive.
+vmrow() {
+  vmname=$1
+  vmsetting=$2
+  vmarg=$3
+  vmroot="$FB/root.m$vmname"
+  vmout="$FB/vm.$vmname.$vmsetting.$vmarg"
+  mkdir -p "$vmout"
+  for arm in a b; do
+    if [ "$arm" = a ]; then vmenv=MEDAKA_NO_INTERFACE=1; else vmenv=$vmsetting; fi
+    if [ "$vmarg" = json ]; then
+      env MEDAKA_ROOT="$vmroot" "$vmenv" timeout 120 "$M" run --engine vm --json "$MP" > "$vmout/$arm.out" 2> "$vmout/$arm.err" < /dev/null
+    else
+      env MEDAKA_ROOT="$vmroot" "$vmenv" timeout 120 "$M" run --engine vm "$MP" > "$vmout/$arm.out" 2> "$vmout/$arm.err" < /dev/null
+    fi
+    code=$?
+    [ "$code" -ne 124 ] || fail "TIMEOUT arm $arm VM fallback $vmname $vmarg"
+    printf '%s\n' "$code" > "$vmout/$arm.code"
+  done
+  for k in out code; do
+    cmp -s "$vmout/a.$k" "$vmout/b.$k" || fail "VM fallback $vmname $vmarg: $k differs from disabled arm"
+  done
+  want "$(cat "$vmout/a.code")" 0 "VM fallback $vmname $vmarg exit code"
+  [ ! -s "$vmout/a.err" ] || fail "VM fallback $vmname $vmarg: disabled arm wrote stderr"
+  if [ "$vmname" = chosen ] && [ "$vmarg" != json ]; then
+    printf '%s\n' 'stdlib module interfaces stale: checking stdlib/list.mdk (file)' > "$vmout/want"
+  else
+    : > "$vmout/want"
+  fi
+  cmp -s "$vmout/b.err" "$vmout/want" || fail "VM fallback $vmname $vmarg: unexpected stderr: $(head -c 400 "$vmout/b.err")"
+}
+vmrow fresh MEDAKA_ON=1 normal
+vmrow chosen MEDAKA_ON=1 normal
+vmrow removed MEDAKA_ON=1 normal
+vmrow disabled MEDAKA_NO_INTERFACE=1 normal
+vmrow fresh MEDAKA_VM_LINK=closed normal
+vmrow fresh MEDAKA_ON=1 json
+
+# A closed path must not accidentally run the served drive.
+VMCLOSED=$(env MEDAKA_VM_LINK=closed MEDAKA_STAGE_COUNTS=1 timeout 120 "$M" run --engine vm "$STARTUP4" 2>&1 >/dev/null | awk -F'\t' '$2 == "typecheck.module" { print $3 }')
+[ "$VMCLOSED" = 12 ] || fail "VM closed fallback: startup4 typecheck.module='$VMCLOSED', want 12"
 
 echo "module file rows: fresh, chosen section, truncated, version, removed, disabled, stale import, prelude text, target edge, module, compiler ok"
 echo PASS

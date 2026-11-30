@@ -79,6 +79,7 @@ elabDriveResult : GraphDrive -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
 elabTreesDrive : DriveArgs -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
 elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 elaborateModulesChainReport : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> (ElabResult, TcReport, DriveOutputs)
+elaborateModulesKeyed : DriveInputs -> Bool -> Option String -> String -> StepKeys -> ResolvedProgram -> ((ElabResult, TcReport, DriveOutputs), List DeclEnvModule)
 elaborateModulesReport : DriveInputs -> ResolvedProgram -> TcReport
 elaborateModulesWithReport : DriveInputs -> Bool -> Option String -> ResolvedProgram -> (ElabResult, TcReport, DriveOutputs)
 elaborateModulesWithSchemes : DriveInputs -> Bool -> ResolvedProgram -> (ElabResult, List (String, PubScheme), List (String, PubScheme))

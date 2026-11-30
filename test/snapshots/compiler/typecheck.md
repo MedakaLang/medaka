@@ -2161,13 +2161,8 @@ chainArgs : DriveInputs ->
   DriveArgs
 chainArgs inputs valueMain chainKey stepKeys resolved =
   let preludeKey = resolvedPreludeKey resolved
-  driveArgs
-    inputs
-    valueMain
-    None
-    preludeKey
-    (chainKeyed chainKey stepKeys preludeKey)
-    resolved
+  let keyed = chainKeyed chainKey stepKeys preludeKey
+  driveArgs inputs valueMain None preludeKey keyed resolved
 
 -- The arguments of a drive over [resolved], with the `async` driver [executes] it
 -- runs, the prelude interface's key [preludeKey] and the chain key [keyed].  The
@@ -3212,10 +3207,9 @@ elaborateModulesWithReport : DriveInputs ->
 elaborateModulesWithReport inputs valueMain executes resolved =
   fst (elabTreesDrive (driveArgs inputs valueMain executes None None resolved))
 
--- `elaborateModulesWithReport` keyed as `checkModulesChainReportFor` is: under the
--- prelude generation pair and [chainKey], with one source key per module in
--- [stepKeys], each module before the entry that is unchanged since it was recorded
--- is served from its recorded trees, and each module the drive checks records them.
+-- `elaborateModulesWithReport` keyed as `checkModulesChainReportFor` is, under the
+-- prelude generation pair, [chainKey] and [stepKeys]: each module before the entry
+-- whose key matches its interface's is served from it (`serve_policy.treeServe`).
 export
 elaborateModulesChainReport : DriveInputs ->
   Bool ->
@@ -3224,15 +3218,21 @@ elaborateModulesChainReport : DriveInputs ->
   ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
 elaborateModulesChainReport inputs valueMain chainKey stepKeys resolved =
-  fst
-    (elabTreesDrive
-      (driveArgs
-        inputs
-        valueMain
-        None
-        None
-        (chainKeyed chainKey stepKeys (resolvedPreludeKey resolved))
-        resolved))
+  fst (elaborateModulesKeyed inputs valueMain None chainKey stepKeys resolved)
+
+export
+elaborateModulesKeyed : DriveInputs ->
+  Bool ->
+  Option String ->
+  String ->
+  StepKeys ->
+  ResolvedProgram ->
+  ((ElabResult, TcReport, DriveOutputs), List DeclEnvModule)
+elaborateModulesKeyed inputs valueMain executes chainKey stepKeys resolved =
+  let keyed = chainKeyed chainKey stepKeys (resolvedPreludeKey resolved)
+  let (result, ctx) =
+    elabTreesDrive (driveArgs inputs valueMain executes None keyed resolved)
+  (result, ctx.declEnvsRef.value.deModules)
 
 -- The tree-producing drive of [args], as `elaborateModules` projects it.
 elabTreesDrive : DriveArgs -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
@@ -3570,7 +3570,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig true "checkModulesChainReportFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
 (DFunDef false "checkModulesChainReportFor" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))))
 (DTypeSig false "chainArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs")))))))
-(DFunDef false "chainArgs" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "preludeKey") (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EVar "preludeKey"))) (EVar "resolved")))))
+(DFunDef false "chainArgs" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "preludeKey") (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (DoLet false false (PVar "keyed") (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EVar "preludeKey"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "keyed")) (EVar "resolved")))))
 (DTypeSig false "driveArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys"))) (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs"))))))))
 (DFunDef false "driveArgs" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EVar "valueMain")) (EVar "executes")) (EVar "preludeKey")) (EVar "keyed")) (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
 (DTypeSig false "withRejected" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveInputs"))))
@@ -3682,7 +3682,9 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig true "elaborateModulesWithReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
 (DFunDef false "elaborateModulesWithReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "None")) (EVar "resolved")))))
 (DTypeSig true "elaborateModulesChainReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
-(DFunDef false "elaborateModulesChainReport" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "None")) (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved")))) (EVar "resolved")))))
+(DFunDef false "elaborateModulesChainReport" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesKeyed") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))))
+(DTypeSig true "elaborateModulesKeyed" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyApp (TyCon "List") (TyCon "DeclEnvModule"))))))))))
+(DFunDef false "elaborateModulesKeyed" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "keyed") (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved")))) (DoLet false false (PTuple (PVar "result") (PVar "ctx")) (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "keyed")) (EVar "resolved")))) (DoExpr (ETuple (EVar "result") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "ctx") "declEnvsRef") "value") "deModules")))))
 (DTypeSig false "elabTreesDrive" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "elabTreesDrive" ((PVar "args")) (EApp (EVar "elabDriveResult") (EApp (EApp (EVar "driveGraphK") (EVar "GOutTrees")) (EVar "args"))))
 (DTypeSig false "elabDriveResult" (TyFun (TyCon "GraphDrive") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
@@ -3951,7 +3953,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig true "checkModulesChainReportFor" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
 (DFunDef false "checkModulesChainReportFor" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))))
 (DTypeSig false "chainArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs")))))))
-(DFunDef false "chainArgs" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "preludeKey") (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EVar "preludeKey"))) (EVar "resolved")))))
+(DFunDef false "chainArgs" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "preludeKey") (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (DoLet false false (PVar "keyed") (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EVar "preludeKey"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "preludeKey")) (EVar "keyed")) (EVar "resolved")))))
 (DTypeSig false "driveArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys"))) (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs"))))))))
 (DFunDef false "driveArgs" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EVar "valueMain")) (EVar "executes")) (EVar "preludeKey")) (EVar "keyed")) (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
 (DTypeSig false "withRejected" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveInputs"))))
@@ -4063,7 +4065,9 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig true "elaborateModulesWithReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
 (DFunDef false "elaborateModulesWithReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "None")) (EVar "resolved")))))
 (DTypeSig true "elaborateModulesChainReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
-(DFunDef false "elaborateModulesChainReport" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "None")) (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved")))) (EVar "resolved")))))
+(DFunDef false "elaborateModulesChainReport" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesKeyed") (EVar "inputs")) (EVar "valueMain")) (EVar "None")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved"))))
+(DTypeSig true "elaborateModulesKeyed" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyApp (TyCon "List") (TyCon "DeclEnvModule"))))))))))
+(DFunDef false "elaborateModulesKeyed" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "keyed") (EApp (EApp (EApp (EVar "chainKeyed") (EVar "chainKey")) (EVar "stepKeys")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved")))) (DoLet false false (PTuple (PVar "result") (PVar "ctx")) (EApp (EVar "elabTreesDrive") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "None")) (EVar "keyed")) (EVar "resolved")))) (DoExpr (ETuple (EVar "result") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "ctx") "declEnvsRef") "value") "deModules")))))
 (DTypeSig false "elabTreesDrive" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "elabTreesDrive" ((PVar "args")) (EApp (EVar "elabDriveResult") (EApp (EApp (EVar "driveGraphK") (EVar "GOutTrees")) (EVar "args"))))
 (DTypeSig false "elabDriveResult" (TyFun (TyCon "GraphDrive") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))

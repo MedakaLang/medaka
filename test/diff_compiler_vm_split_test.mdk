@@ -1428,8 +1428,8 @@ runEntryNamedLikeStdlib dir =
     ])
     outcome
 
-stringLinesRow : String
-stringLinesRow = "(string lines m737472696e67__lines (fn 1))"
+stringLinesRow : Int -> String
+stringLinesRow arity = "(string lines m737472696e67__lines (fn \{arity}) 0)"
 
 packageArmVerdict : String -> <Exec, IO, FileRead, FileWrite> Expectation
 packageArmVerdict dir = match (
@@ -1470,8 +1470,8 @@ packageArmVerdict dir = match (
       rowMutation
         dir
         built
-        stringLinesRow
-        "(string lines m737472696e67__lines (fn 5))"
+        (stringLinesRow 1)
+        (stringLinesRow 5)
         "string.lines: exported as a function of arity 5, wanted a function of arity 1, referenced by main",
     ),
     (
@@ -1479,7 +1479,7 @@ packageArmVerdict dir = match (
       rowMutation
         dir
         built
-        " \{stringLinesRow}"
+        " \{stringLinesRow 1}"
         ""
         "string.lines: not exported, referenced by main",
     ),

@@ -27,7 +27,7 @@ import types.publish.{TcReport}
 import types.tc_state.{initialModuleCtx, raiseHighWaterTo}
 import types.serve_policy.{
   ServeOps(..), ServeState(..), StepKeys(..), graphPart, serveStateOf,
-  stepSource
+  stepSource, fileServed, servable
 }
 import types.tc_types.{
   DriveInputs(..), DriveOutputs(..), GraphCtx(..), GraphRun(..), TcConfig(..)
@@ -297,6 +297,49 @@ test "a recording drive keys by the whole graph, a read-only drive by the IO joi
     ("the recording drive records", expectTrue recording.ssRecords),
     ("the read-only one does not", expectFalse reading.ssRecords),
   ]
+
+-- A read-only tree drive (`run --engine vm`'s) serves interfaces read from files,
+-- which carry no trees, and applies no binder row of one: a file's binder
+-- ordinals are its writer's. A recording tree drive serves only an interface with
+-- trees, and a diagnostics drive applies every row.
+test "a read-only tree drive serves a tree-less interface without its binder rows" =
+  let _ = driveOver 7871 "fs-a" Recording defaultDriveInputs (chainOf "fs")
+  let gctx = graphOfDrive ()
+  let stateOf keys trees = { serveStateOf ops omEmpty gctx modulesOf ("chain", keys) |
+    ssTrees = trees,
+  }
+  match interfaceOf "fs_leaf"
+    None => fail "no interface was recorded for fs_leaf"
+    Some recorded =>
+      let mi = { recorded | miTrees = None }
+      let binders st = length (fileServed st mi).miBinders
+      expectEach [
+        (
+          "the interface has binder rows",
+          expectGreaterThan 0 (length mi.miBinders),
+        ),
+        (
+          "read-only tree drive: served",
+          expectSome
+            (map (_ => ()) (servable (stateOf (ReadOnly []) True) (Some mi))),
+        ),
+        (
+          "read-only tree drive: no binder row",
+          expectEqual 0 (binders (stateOf (ReadOnly []) True)),
+        ),
+        (
+          "recording tree drive: not served without trees",
+          expectEqual
+            None
+            (map (_ => ()) (servable (stateOf (Recording []) True) (Some mi))),
+        ),
+        (
+          "read-only diagnostics drive: every binder row",
+          expectEqual
+            (length mi.miBinders)
+            (binders (stateOf (ReadOnly []) False)),
+        ),
+      ]
 
 -- An interface file's ids are no drive's: the high-water raised to them starts a
 -- serving drive's type variables above them.

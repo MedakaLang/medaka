@@ -1,0 +1,162 @@
+[
+  {
+    "workload": "four-import startup",
+    "samples": [
+      {
+        "seconds": 0.383611,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.228883,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.217349,
+        "exit": 0,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "workload": "fib 25 native",
+    "samples": [
+      {
+        "seconds": 0.003925,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.003693,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.002494,
+        "exit": 0,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "workload": "fib 25 linked VM",
+    "samples": [
+      {
+        "seconds": 0.092745,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.096941,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.088847,
+        "exit": 0,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "workload": "port 02 Python",
+    "samples": [
+      {
+        "seconds": 0.024933,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.024918,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.024679,
+        "exit": 0,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "workload": "port 02 linked VM",
+    "samples": [
+      {
+        "seconds": 0.171816,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.177994,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.181961,
+        "exit": 0,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "workload": "port 04 Python",
+    "samples": [
+      {
+        "seconds": 0.040287,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.037064,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.038091,
+        "exit": 0,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "workload": "port 04 linked VM",
+    "samples": [
+      {
+        "seconds": 0.26257,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.202899,
+        "exit": 0,
+        "matched": true
+      },
+      {
+        "seconds": 0.201909,
+        "exit": 0,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "workload": "one million distinct strings reversed",
+    "samples": [
+      {
+        "seconds": 0.270574,
+        "exit": 0,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "workload": "100000 flat directory entries",
+    "samples": [
+      {
+        "seconds": 0.421007,
+        "exit": 0,
+        "matched": true
+      }
+    ]
+  }
+]

@@ -1,7 +1,7 @@
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
-  PackageInstance(..), planPackage, validatePackagePlan, exportRowsFor,
-  instanceRowsFor
+  PackageInstance(..), PackageMethod(..), planPackage, validatePackagePlan,
+  exportRowsFor, instanceRowsFor
 }
 import backend.emit_plan.{EmitPlan, ReachUnits(..), buildEmitPlan}
 import backend.package_identity.{IdentityPlan, PackageIdentity}
@@ -42,6 +42,26 @@ binding name arity body =
     noDeclLoc
     noBinderId
 
+-- A function with `dicts` leading dictionary parameters before `arity - dicts`
+-- value parameters.
+constrainedBinding : String -> Int -> Int -> CExpr -> CBind
+constrainedBinding name dicts arity body =
+  CBind
+    name
+    [
+      CClause
+        (map
+          (i =>
+            PVar
+              (if i <= dicts then "$dict\{display i}" else "p\{display i}")
+              noDeclLoc
+              noBinderId)
+          [1..=arity])
+        body,
+    ]
+    noDeclLoc
+    noBinderId
+
 literal : Int -> CExpr
 literal n = CLit (LInt n)
 
@@ -59,7 +79,7 @@ fixture : CProgram
 fixture =
   CProgram
     [
-      binding "b_answer" 2 (literal 42),
+      constrainedBinding "b_answer" 1 2 (literal 42),
       binding "a_seed" 0 (literal 20),
       binding "a_hidden" 1 (literal 9),
       binding "b_value" 0 (CVar "a_seed" AGlobal),
@@ -91,11 +111,11 @@ expected : PackagePlan
 expected =
   PackagePlan
     [
-      PackageBinding "a" "answer" "a_answer" (PackageFunction 1),
-      PackageBinding "a" "hidden" "a_hidden" (PackageFunction 1),
-      PackageBinding "a" "seed" "a_seed" PackageGlobal,
-      PackageBinding "b" "answer" "b_answer" (PackageFunction 2),
-      PackageBinding "b" "value" "b_value" PackageGlobal,
+      PackageBinding "a" "answer" "a_answer" (PackageFunction 1) 0,
+      PackageBinding "a" "hidden" "a_hidden" (PackageFunction 1) 0,
+      PackageBinding "a" "seed" "a_seed" PackageGlobal 0,
+      PackageBinding "b" "answer" "b_answer" (PackageFunction 2) 1,
+      PackageBinding "b" "value" "b_value" PackageGlobal 0,
     ]
     []
     ["a", "b"]
@@ -107,6 +127,22 @@ test "package bindings preserve module identities and ordered initialization" =
       expectEqual expected actual,
       expectEqual [] (validatePackagePlan (emission fixture) fixture actual),
     ])
+    (planPackage (emission fixture) fixture)
+
+test "a binding row records its leading dictionary parameters" =
+  expectOkThen
+    (actual =>
+      expectEqual
+        [
+          ("a", "answer", 0),
+          ("a", "hidden", 0),
+          ("a", "seed", 0),
+          ("b", "answer", 1),
+          ("b", "value", 0),
+        ]
+        (map
+          (row => ((row : PackageBinding).owner, row.name, row.dicts))
+          actual.bindings))
     (planPackage (emission fixture) fixture)
 
 test "package exports consume module provenance from normal Core lowering" =
@@ -181,7 +217,11 @@ test "method exports reference complete supplied and inherited clause groups" =
         "I@T"
         (ImplSym "T" "I" "I@T")
         []
-        [PVar "receiver" noDeclLoc noBinderId, PVar "x" noDeclLoc noBinderId]
+        [
+          PVar "$dict_default_0" noDeclLoc noBinderId,
+          PVar "x" noDeclLoc noBinderId,
+          PVar "y" noDeclLoc noBinderId,
+        ]
         (literal 2))
   let cp =
     CProgram
@@ -199,7 +239,11 @@ test "method exports reference complete supplied and inherited clause groups" =
   expectOkThen
     (plan => expectAll [
       expectEqual
-        [("a", "I@U"), ("default", "I@T"), ("z", "I@T")]
+        [
+          PackageMethod "a" "I@U" 1,
+          PackageMethod "default" "I@T" 2,
+          PackageMethod "z" "I@T" 1,
+        ]
         (plan : PackagePlan).methods,
       expectEqual expected.bindings plan.bindings,
       expectEqual [] (validatePackagePlan (emission cp) cp plan),
@@ -207,11 +251,20 @@ test "method exports reference complete supplied and inherited clause groups" =
         (not
           (isEmpty
             (validatePackagePlan { emission cp | implGroups = [] } cp plan))),
+      expectTrue
+        (not
+          (isEmpty
+            (validatePackagePlan (emission cp) cp { plan |
+              methods =
+                map
+                  ((m : PackageMethod) => { m | pmArity = m.pmArity + 1 })
+                  plan.methods,
+            }))),
     ])
     (planPackage (emission cp) cp)
 
 test "package validation rejects missing extra and changed exports" =
-  let extra = PackageBinding "c" "invented" "c_invented" PackageGlobal
+  let extra = PackageBinding "c" "invented" "c_invented" PackageGlobal 0
   let altered kind owner = match expected.bindings
     first :: rest =>
       { expected | bindings = { first | kind = kind, owner = owner } :: rest }
@@ -231,7 +284,7 @@ test "package validation rejects missing extra and changed exports" =
         ("kind", altered PackageGlobal "a"),
         ("arity", altered (PackageFunction 3) "a"),
         ("owner", altered (PackageFunction 1) "other"),
-        ("method", { expected | methods = [("invented", "I@T")] }),
+        ("method", { expected | methods = [PackageMethod "invented" "I@T" 1] }),
         ("init order", { expected | initializers = ["b", "a"] }),
         ("missing init", { expected | initializers = ["a"] }),
       ])
@@ -339,7 +392,7 @@ test "qualified function main is exported while generated lifted functions stay 
       (plan =>
         expectEqual
           (PackagePlan
-            [PackageBinding "m" "main" "m_main" (PackageFunction 1)]
+            [PackageBinding "m" "main" "m_main" (PackageFunction 1) 0]
             []
             []
             [])
@@ -351,15 +404,15 @@ test "export rows select the functions and globals of the named modules only" = 
   [
     expectEqual
       [
-        PackageBinding "a" "answer" "a_answer" (PackageFunction 1),
-        PackageBinding "a" "hidden" "a_hidden" (PackageFunction 1),
-        PackageBinding "a" "seed" "a_seed" PackageGlobal,
+        PackageBinding "a" "answer" "a_answer" (PackageFunction 1) 0,
+        PackageBinding "a" "hidden" "a_hidden" (PackageFunction 1) 0,
+        PackageBinding "a" "seed" "a_seed" PackageGlobal 0,
       ]
       (exportRowsFor ["a"] expected),
     expectEqual
       [
-        PackageBinding "b" "answer" "b_answer" (PackageFunction 2),
-        PackageBinding "b" "value" "b_value" PackageGlobal,
+        PackageBinding "b" "answer" "b_answer" (PackageFunction 2) 1,
+        PackageBinding "b" "value" "b_value" PackageGlobal 0,
       ]
       (exportRowsFor ["b"] expected),
     expectEqual 5 (length (exportRowsFor ["a", "b"] expected)),
@@ -420,7 +473,7 @@ instanceProgram =
 export
 instanceFixture : PackagePlan
 instanceFixture = PackagePlan [] (flatMap
-  (m => map (k => (m, "I@" ++ k)) ["A", "U", "W"])
+  (m => map (k => PackageMethod m ("I@" ++ k) 1) ["A", "U", "W"])
   ["m", "n"]) [] [
   PackageInstance "lib" "I@A" "I" 1 0 2,
   PackageInstance "app" "I@U" "I" 1 0 2,

@@ -87,6 +87,7 @@ primProgram op tag =
       factSupers = [],
       factEntryOutcome = None,
       factExterns = noDeclFacts.factExterns,
+      factLinked = noDeclFacts.factLinked,
       factManifests = [],
       factBinders = [
         BinderRow {

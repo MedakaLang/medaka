@@ -1425,22 +1425,17 @@ else
   [ -n "$CLI_KEY" ] && cache_put "$CLI_KEY" "$OUT"
 fi
 
-# Re-derive stdlib/core.mdki, core.mdke and core.mdkd on every stage-B path (skip, cache
-# hit, real link): all are functions of the prelude source, so a stale file must not
-# survive a build. Runs before the stamps so a failed write leaves no stamp vouching
-# for the build. Only the binary at $ROOT/medaka resolves $ROOT/stdlib as its root;
-# no file matches a *.mdk glob, so the source fingerprints are unaffected.
+# Re-derive stdlib/core.mdki, core.mdke and core.mdkd, and the <module>.mdki of every other
+# stdlib module, on every stage-B path (skip, cache hit, real link): all are functions of
+# their sources, so a stale file must not survive a build. Runs before the stamps so a
+# failed write leaves no stamp vouching for the build. Only the binary at $ROOT/medaka
+# resolves $ROOT/stdlib as its root; no file matches a *.mdk glob, so the source
+# fingerprints are unaffected. `--stdlib` is the one list of the modules (core first, in
+# one call so the others share their checking); a module that fails leaves no file and
+# fails the build, its diagnostic naming it.
 if [ "$CLI_STAMP_APPLIES" = "1" ]; then
-  if ! "$OUT" interface write "$ROOT/stdlib/core.mdk" >"$WORK/iface.out" 2>&1; then
-    echo "FAIL: '$OUT interface write stdlib/core.mdk' failed, so stdlib/core.mdki, core.mdke and core.mdkd are not fresh:"
-    cat "$WORK/iface.out"; exit 1
-  fi
-  # Every other stdlib module gets its own <module>.mdki in the same way, in one call so
-  # the modules share their checking; a module that fails leaves no file and fails the
-  # build, its diagnostic naming it.
-  if ! find "$ROOT/stdlib" -name '*.mdk' ! -name '*_test.mdk' ! -name core.mdk ! -name runtime.mdk -print0 \
-      | xargs -0 "$OUT" interface write >"$WORK/iface.out" 2>&1; then
-    echo "FAIL: '$OUT interface write' over the stdlib modules failed, so some stdlib/<module>.mdki are not fresh:"
+  if ! MEDAKA_ROOT="$ROOT" "$OUT" interface write --stdlib >"$WORK/iface.out" 2>&1; then
+    echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (core.mdki, core.mdke, core.mdkd, <module>.mdki) are not fresh:"
     cat "$WORK/iface.out"; exit 1
   fi
 fi
