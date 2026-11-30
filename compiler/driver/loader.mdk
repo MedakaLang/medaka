@@ -11,6 +11,7 @@
 --   * Cycles ARE detected (an in-progress stack) and reported as an Err.
 
 import support.stage_count.{stageBump}
+import support.content_digest.{sha256Hex}
 import support.path.{
   hostText, dirOf, baseOf, relativeBetween, stripMdk, canonicalOrSelf
 }
@@ -940,7 +941,12 @@ parsedModule parseFn path src =
 --     resolves to.  Keys are injective over a load, so each key has one row.
 -- A load that returns narrows both to that graph (`settleLoad`), so they are
 -- bounded by the graph and no graph size evicts a module mid-load.
-data LoadRecords = { sources : OrdMap String, homes : OrdMap (String, String) }
+data LoadedText = { source : String, digest : Ref (Option String) }
+
+data LoadRecords = {
+  sources : OrdMap LoadedText,
+  homes : OrdMap (String, String),
+}
 
 loadedSourcesRef : Ref LoadRecords
 loadedSourcesRef = Ref LoadRecords { sources = omEmpty, homes = omEmpty }
@@ -953,7 +959,12 @@ clearLoadedSourceRecords () =
 noteLoadedSource : String -> String -> Unit
 noteLoadedSource path src =
   let records = !loadedSourcesRef
-  loadedSourcesRef := { records | sources = omInsert path src records.sources }
+  match omLookup path records.sources
+    Some old if old.source == src => ()
+    _ =>
+      let row = LoadedText { source = src, digest = Ref None }
+      loadedSourcesRef :=
+        { records | sources = omInsert path row records.sources }
 
 noteLoadedHome : String -> String -> String -> Unit
 noteLoadedHome key path homeRoot =
@@ -964,7 +975,21 @@ noteLoadedHome key path homeRoot =
 -- The source the loader last parsed for `path` (None if it never did).
 export
 loadedSourceOf : String -> Option String
-loadedSourceOf path = omLookup path (!loadedSourcesRef).sources
+loadedSourceOf path =
+  map (row => row.source) (omLookup path (!loadedSourcesRef).sources)
+
+-- The saved syntax, interface and package readers verify the same input bytes.
+-- A caller holding an older load may still ask for its digest after an edit.
+export
+loadedSourceDigest : String -> String -> String
+loadedSourceDigest path src = match omLookup path (!loadedSourcesRef).sources
+  Some row if row.source == src => match !row.digest
+    Some digest => digest
+    None =>
+      let digest = sha256Hex src
+      row.digest := Some digest
+      digest
+  _ => sha256Hex src
 
 loadedHomeOf : String -> Option (String, String)
 loadedHomeOf key = omLookup key (!loadedSourcesRef).homes
@@ -983,12 +1008,13 @@ settleLoad acc =
     sources = omFromPairs kept omEmpty,
     homes = omFromPairs (loadedHomes acc) omEmpty,
   }
-  map snd kept
+  map ((_, row) => row.source) kept
 
-loadedPairs : List (String, String, List Decl) -> List (String, String)
+loadedPairs : List (String, String, List Decl) -> List (String, LoadedText)
 loadedPairs mods =
-  flatMap
-    ((_, path, _) => toList (map (src => (path, src)) (loadedSourceOf path)))
+  let sources = (!loadedSourcesRef).sources
+  filterMap
+    ((_, path, _) => map (row => (path, row)) (omLookup path sources))
     mods
 
 loadedHomes : List (String, String, List Decl) ->

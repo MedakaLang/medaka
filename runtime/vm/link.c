@@ -671,7 +671,7 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     uint32_t args[3] = {0, 0, 0};
     for (int i = 0; i < shape->operands; ++i) args[i] = mdk_vm_u32(f->code + at + 1 + 4 * i);
     if (!operands(p, owner, at, op, args, fault)) return 0;
-    uint64_t pops = mdk_vm_stack_inputs(shape, args);
+    uint64_t pops = mdk_vm_stack_inputs(shape, f->code + at + 1);
     unsigned compact = pops < MDK_VM_WIDE_POPS ? (unsigned)pops : MDK_VM_WIDE_POPS;
     f->layout[at] = (unsigned char)(1 + (compact << 2) + (unsigned)shape->operands);
     ++instructions;
@@ -709,9 +709,7 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     uint32_t at = queue[head++], height = heights[at];
     const struct mdk_bc_shape *shape = mdk_bc_shape_at(f->code[at]);
     uint32_t next = at + 1 + 4 * (uint32_t)shape->operands;
-    uint64_t pops = (unsigned)shape->pops;
-    if (shape->count_operand >= 0)
-      pops += mdk_vm_u32(f->code + at + 1 + 4 * shape->count_operand);
+    uint64_t pops = mdk_vm_stack_inputs(shape, f->code + at + 1);
     if (pops > height) {
       ok = mdk_vm_error(fault, owner, at, "operand stack underflow"); break;
     }
