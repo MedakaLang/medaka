@@ -137,9 +137,11 @@ static inline uint32_t mdk_vm_u32(const unsigned char *p) {
 #define MDK_VM_WIDE_POPS 62u
 
 static inline uint64_t mdk_vm_stack_inputs(const struct mdk_bc_shape *shape,
-                                            const uint32_t args[3]) {
+                                            const unsigned char *operands) {
   uint64_t pops = (unsigned)shape->pops;
-  return shape->count_operand < 0 ? pops : pops + args[shape->count_operand];
+  if (shape->count_operand >= 0)
+    pops += mdk_vm_u32(operands + 4 * shape->count_operand);
+  return pops;
 }
 
 static inline int mdk_vm_error(mdk_vm_fault *fault, uint32_t function,

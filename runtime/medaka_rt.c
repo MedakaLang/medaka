@@ -75,6 +75,11 @@ const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <mach-o/dyld.h>
 #endif
 #include <pthread.h>
+#if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
+#include <cpuid.h>
+#include <immintrin.h>
+#define MDK_X86_SHA 1
+#endif
 /* GC_THREADS MUST be defined before <gc.h> so Boehm exposes GC_pthread_create /
  * GC_pthread_join.  The compiler runs its whole pipeline on a large-stack worker
  * thread (see `int main` at the bottom of this file); a thread created with raw
@@ -2273,13 +2278,72 @@ static void mdk_sha256_block(uint32_t h[8], const unsigned char *p) {
   h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
 }
 
+#ifdef MDK_X86_SHA
+__attribute__((target("sha,ssse3")))
+static void mdk_sha256_x86(uint32_t h[8], const unsigned char *p, size_t count) {
+  const __m128i reverse_bytes = _mm_setr_epi8(
+      3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+  /* SHA256RNDS2 takes ABEF and CDGH from the high lane down. */
+  __m128i abef = _mm_set_epi32(h[0], h[1], h[4], h[5]);
+  __m128i cdgh = _mm_set_epi32(h[2], h[3], h[6], h[7]);
+  for (size_t block = 0; block < count; block++, p += 64) {
+    __m128i initial_abef = abef, initial_cdgh = cdgh;
+    __m128i words[4];
+    for (unsigned group = 0; group < 16; group++) {
+      unsigned i = group & 3;
+      if (group < 4) {
+        __m128i input = _mm_loadu_si128((const __m128i *)(p + 16 * i));
+        words[i] = _mm_shuffle_epi8(input, reverse_bytes);
+      } else {
+        /* Add W[t-7] between the two message-schedule instructions. */
+        __m128i sum = _mm_sha256msg1_epu32(words[i], words[(i + 1) & 3]);
+        __m128i w7 = _mm_alignr_epi8(words[(i + 3) & 3], words[(i + 2) & 3], 4);
+        words[i] = _mm_sha256msg2_epu32(_mm_add_epi32(sum, w7), words[(i + 3) & 3]);
+      }
+      const uint32_t *k = &mdk_sha256_k[4 * group];
+      __m128i wk = _mm_add_epi32(words[i], _mm_loadu_si128((const __m128i *)k));
+      cdgh = _mm_sha256rnds2_epu32(cdgh, abef, wk);
+      abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32(wk, 0xee));
+    }
+    abef = _mm_add_epi32(abef, initial_abef);
+    cdgh = _mm_add_epi32(cdgh, initial_cdgh);
+  }
+  uint32_t x[4], y[4];
+  _mm_storeu_si128((__m128i *)x, abef);
+  _mm_storeu_si128((__m128i *)y, cdgh);
+  h[0] = x[3]; h[1] = x[2]; h[2] = y[3]; h[3] = y[2];
+  h[4] = x[1]; h[5] = x[0]; h[6] = y[1]; h[7] = y[0];
+}
+
+static pthread_once_t mdk_sha256_once = PTHREAD_ONCE_INIT;
+static int mdk_has_sha256_x86;
+
+static void mdk_sha256_detect(void) {
+  unsigned eax, ebx, ecx, edx;
+  mdk_has_sha256_x86 =
+      __get_cpuid(1, &eax, &ebx, &ecx, &edx) && (ecx & bit_SSSE3) &&
+      __get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx) && (ebx & bit_SHA);
+}
+#endif
+
+static void mdk_sha256_blocks(uint32_t h[8], const unsigned char *p, size_t count) {
+#ifdef MDK_X86_SHA
+  pthread_once(&mdk_sha256_once, mdk_sha256_detect);
+  if (mdk_has_sha256_x86) {
+    mdk_sha256_x86(h, p, count);
+    return;
+  }
+#endif
+  for (size_t i = 0; i < count; i++) mdk_sha256_block(h, p + 64 * i);
+}
+
 long long mdk_sha256(long long bb) {
   uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
   long long n = mdk_byteblock_count(bb);
   const unsigned char *p = mdk_byteblock_bytes(bb);
   long long full = n / 64;
-  for (long long i = 0; i < full; i++) mdk_sha256_block(h, p + i * 64);
+  if (full) mdk_sha256_blocks(h, p, (size_t)full);
   unsigned char tail[128];
   long long rem = n - full * 64;
   memset(tail, 0, sizeof tail);
@@ -2289,7 +2353,7 @@ long long mdk_sha256(long long bb) {
   uint64_t bits = (uint64_t)n * 8;
   for (int i = 0; i < 8; i++)
     tail[size - 1 - i] = (unsigned char)(bits >> (8 * i));
-  for (size_t off = 0; off < size; off += 64) mdk_sha256_block(h, tail + off);
+  mdk_sha256_blocks(h, tail, size / 64);
   long long *cell = mdk_byteblock_alloc(32);
   unsigned char *out = (unsigned char *)cell + 16;
   for (int i = 0; i < 8; i++) {
@@ -2770,33 +2834,18 @@ static long long mdk_box_w64_like(long long like, unsigned long long x) {
   return mdk_is_i64(like) ? mdk_box_i64((long long)x) : mdk_box_u64(x);
 }
 
-/* Int's arithmetic here traps as the inline path does (mdk_int_overflow): on
-   the tagged words, (2a+1) + 2b = 2(a+b)+1 overflows 64 bits exactly when a+b
-   overflows 63, and likewise for `-`; `*` multiplies a by 2b. */
 long long mdk_num_add(long long l, long long r) {
-  if (mdk_is_int(l)) {
-    long long s;
-    if (__builtin_add_overflow(l, r - 1, &s)) mdk_int_overflow(0, l >> 1, r >> 1);
-    return s;
-  }
+  if (mdk_is_int(l)) return mdk_tagged_add(l, r, NULL);
   if (mdk_is_w64(l)) return mdk_box_w64_like(l, mdk_u64_payload(l) + mdk_u64_payload(r));
   return mdk_box_float(((double *)l)[1] + ((double *)r)[1]);
 }
 long long mdk_num_sub(long long l, long long r) {
-  if (mdk_is_int(l)) {
-    long long s;
-    if (__builtin_sub_overflow(l, r - 1, &s)) mdk_int_overflow(1, l >> 1, r >> 1);
-    return s;
-  }
+  if (mdk_is_int(l)) return mdk_tagged_sub(l, r, NULL);
   if (mdk_is_w64(l)) return mdk_box_w64_like(l, mdk_u64_payload(l) - mdk_u64_payload(r));
   return mdk_box_float(((double *)l)[1] - ((double *)r)[1]);
 }
 long long mdk_num_mul(long long l, long long r) {
-  if (mdk_is_int(l)) {
-    long long p;
-    if (__builtin_mul_overflow(l >> 1, r - 1, &p)) mdk_int_overflow(2, l >> 1, r >> 1);
-    return p | 1;
-  }
+  if (mdk_is_int(l)) return mdk_tagged_mul(l, r, NULL);
   if (mdk_is_w64(l)) return mdk_box_w64_like(l, mdk_u64_payload(l) * mdk_u64_payload(r));
   return mdk_box_float(((double *)l)[1] * ((double *)r)[1]);
 }

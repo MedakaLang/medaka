@@ -73,7 +73,8 @@ loadProgramFilesLocatedNotesE : (String -> Option String) -> String -> List Stri
 loadProgramFilesUsing : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> String -> List String -> <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
 loadedHomeOf : String -> Option (String, String)
 loadedHomes : List (String, String, List Decl) -> List (String, (String, String))
-loadedPairs : List (String, String, List Decl) -> List (String, String)
+loadedPairs : List (String, String, List Decl) -> List (String, LoadedText)
+loadedSourceDigest : String -> String -> String
 loadedSourceOf : String -> Option String
 loadedSourcesRef : Ref LoadRecords
 manifestAllowsInternal : String -> <IO> Bool

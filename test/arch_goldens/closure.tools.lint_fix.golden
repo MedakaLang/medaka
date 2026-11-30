@@ -35,6 +35,7 @@ frontend.runtime_constructors
 frontend.syntax_source
 frontend.visibility
 support.char
+support.content_digest
 support.diag_codes
 support.manifest
 support.opcount
