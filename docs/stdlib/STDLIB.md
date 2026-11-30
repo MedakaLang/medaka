@@ -755,8 +755,8 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
 - **Folds / traversal (ascending key order):** `foldrWithKey`, `foldlWithKey`,
   `entries` (assoc pairs), `keys`, `values`, `mapWithKey`, `filterWithKey`
-- **Combining:** `union` (left-biased), `unionWith`, `difference`,
-  `intersectionWith`
+- **Combining:** `union` (left-biased), `unions` (a list of maps; the earliest
+  map holding a key wins), `unionWith`, `difference`, `intersectionWith`
 - **Invariant checker:** `wellFormed` (exported; backs the property tests)
 - **Instances:** ✅ `Mappable (Map k)` (over values), `Foldable (Map k)` (over
   values, ascending key order), `Eq`/`Debug` (via the canonical ascending assoc
@@ -787,15 +787,20 @@ ascending inserts).
 - **Insertion / deletion:** `insert`, `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
 - **Set algebra:** `union`, `intersection`, `difference`, `isSubsetOf`
+- **Filtering:** `filter` (calls the predicate once per element, in ascending
+  order; no `Ord` needed)
 - **Invariant checker:** `wellFormed` (backs the property tests)
 - **Instances:** `Foldable Set`, `Eq`/`Debug` (via the ascending element list),
   `Semigroup` (`++` = `union`), `Monoid` (empty = `Tip`)
 - **Literal:** `Set { 1, 2, 3 }` works (Phase 108) via `impl FromEntries (Set a)
   a requires Ord a`.
 - **Naming:** like `Map`, Set *implements* `Foldable`, so `toList`/`elem`/etc. are
-  the Foldable methods and resolve cleanly from user files. No `map`/`filter`
-  standalones (would clash with `Mappable`/`Filterable` method names, and `Set`
-  is not a lawful `Mappable`); a future element-`map` needs a non-clashing name.
+  the Foldable methods and resolve cleanly from user files. `set` exports a
+  standalone `filter`, which shadows the prelude's under `import set.*` and
+  `import set.{filter}`: `Set` has no `Filterable` instance, so the prelude
+  `filter` does not take a set. There is no `set.map` (`Set` is not a lawful
+  `Mappable`: mapping needs `Ord` on the result); a future element-`map` needs
+  a non-clashing name.
 
 ---
 
@@ -1240,11 +1245,15 @@ which is what makes `impl Bimappable (,)` possible.
 
 `stdlib/nonempty.mdk` — a guaranteed-non-empty list. `import nonempty`.
 
-- ✅ `NonEmpty a = NECons a (List a)` — a head element plus a (possibly empty)
+- ✅ `NonEmpty a = NonEmpty a (List a)` — a head element plus a (possibly empty)
   tail; never empty by construction
 - ✅ `singleton : a -> NonEmpty a` — a `NonEmpty` holding exactly one element
 - ✅ `fromList : List a -> Option (NonEmpty a)` — `None` on an empty list
 - ✅ `head : NonEmpty a -> a` — **total** (no `Option`, unlike `List.head`)
+- ✅ `last : NonEmpty a -> a` — **total** (no `Option`, unlike `List.last`)
+- ✅ `tail : NonEmpty a -> List a` — **total** (no `Option`, unlike `List.tail`)
+- ✅ `reduce : (a -> a -> <e> a) -> NonEmpty a -> <e> a` — **total**; a left fold
+  seeded with the first element (no `Option`, unlike `List.reduce`)
 - ✅ `maximum : Ord a => NonEmpty a -> a` — **total**
 - ✅ `minimum : Ord a => NonEmpty a -> a` — **total**
 - ✅ `impl Mappable NonEmpty`, `impl Foldable NonEmpty` (`toList` recovers the

@@ -29,6 +29,7 @@ import driver.package_graph.{
   contextOf,
   decide,
   declaredContext,
+  entryDirOf,
   findManifestDir,
   gitCacheEntry,
   guessesName,
@@ -47,7 +48,6 @@ import driver.package_graph.{
   shadowedBy,
 }
 import fs.{mkdirAll}
-import io.{runVerb}
 import list.{drop, take}
 import string as Str
 import support.manifest.{readManifestText}
@@ -55,7 +55,7 @@ import support.manifest_test.{pickFrom}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, reverseL, splitNl, sortUniqS}
-import test_process.{withScratchDir}
+import test_process.{expectSpawnOkLine, makeSymlink, medakaBin, withScratchDir}
 
 -- ── the dependency lines ─────────────────────────────────────────────────────
 
@@ -497,10 +497,7 @@ test "a root of the entry's package that is no package root does not bound the s
 
 -- The link `ln` below [dir]/[at], to [target].
 linkAt : String -> String -> String -> <Exec> Result String Unit
-linkAt dir at target = match runVerb "ln" ["-s", target, "\{dir}/\{at}"]
-  Ok (0, _, _) => Ok ()
-  Ok (code, _, err) => Err "ln exited \{intToString code}: \{err}"
-  Err e => Err e
+linkAt dir at target = makeSymlink target "\{dir}/\{at}"
 
 -- `app/lnk` links to `sub/inner`, and `app/sub` holds a manifest; `app/fy.mdk`
 -- links to a file there; `app/plain` links to `../ext`, under no manifest.
@@ -541,6 +538,137 @@ test "a file reached through a link is judged by its real path" = withScratchDir
             (resolvedIn "plain.z"),
         ),
       ])
+
+-- `app` holds `sub`, a package of its own, beside the sibling project `other`;
+-- `loose` lies in no package.  Each link is one shape an entry is reached
+-- through; `alias` is the whole of `app` through a directory link.
+test "an entry's package is found from the directory its real path lies in" = withScratchDir
+  (dir =>
+    let made = [
+      writeTree dir [
+        ("app/medaka.toml", ""),
+        ("app/helper.mdk", ""),
+        ("app/sub/medaka.toml", ""),
+        ("app/sub/x.mdk", ""),
+        ("other/medaka.toml", ""),
+        ("other/main.mdk", ""),
+        ("other/src/main.mdk", ""),
+        ("loose/m.mdk", ""),
+      ],
+      linkAt dir "app/lnk.mdk" "sub/x.mdk",
+      linkAt dir "app/chain.mdk" "lnk.mdk",
+      linkAt dir "app/run.mdk" "../other/main.mdk",
+      linkAt dir "app/hm.mdk" (canonicalOrSelf "stdlib/hash_map.mdk"),
+      linkAt dir "app/m.mdk" "../loose/m.mdk",
+      linkAt dir "app/d" "../other/src",
+      linkAt dir "alias" "app",
+      linkAt dir "app/dangle.mdk" "nowhere.mdk",
+      linkAt dir "app/loop1.mdk" "loop2.mdk",
+      linkAt dir "app/loop2.mdk" "loop1.mdk",
+    ]
+    let real = canonicalOrSelf dir
+    match find isErr made
+      Some (Err e) => Fail e "a written tree" "none"
+      _ => expectEach [
+        (
+          "a file link into a nested package",
+          expectEqual
+            "\{real}/app/sub"
+            (entryDirOf "stdlib" "\{dir}/app/lnk.mdk"),
+        ),
+        (
+          "a file link into a sibling project",
+          expectEqual "\{real}/other" (entryDirOf "stdlib" "\{dir}/app/run.mdk"),
+        ),
+        (
+          "a file link into the stdlib",
+          expectEqual
+            (canonicalOrSelf "stdlib")
+            (entryDirOf "stdlib" "\{dir}/app/hm.mdk"),
+        ),
+        (
+          "a file link to a file in no package",
+          expectEqual "\{dir}/app" (entryDirOf "stdlib" "\{dir}/app/m.mdk"),
+        ),
+        (
+          "a directory link into another package",
+          expectEqual
+            "\{real}/other/src"
+            (entryDirOf "stdlib" "\{dir}/app/d/main.mdk"),
+        ),
+        (
+          "a whole project through a directory link",
+          expectEqual
+            "\{dir}/alias"
+            (entryDirOf "stdlib" "\{dir}/alias/helper.mdk"),
+        ),
+        (
+          "a chain of two links",
+          expectEqual
+            "\{real}/app/sub"
+            (entryDirOf "stdlib" "\{dir}/app/chain.mdk"),
+        ),
+        (
+          "a dangling link",
+          expectEqual "\{dir}/app" (entryDirOf "stdlib" "\{dir}/app/dangle.mdk"),
+        ),
+        (
+          "a link loop",
+          expectEqual "\{dir}/app" (entryDirOf "stdlib" "\{dir}/app/loop1.mdk"),
+        ),
+        (
+          "an entry that is no link",
+          expectEqual "\{dir}/app" (entryDirOf "stdlib" "\{dir}/app/helper.mdk"),
+        ),
+        ("a bare entry", spelledEntryRoots dir "app" "lnk.mdk" "sub"),
+        ("an entry spelled ./", spelledEntryRoots dir "app" "./lnk.mdk" "sub"),
+        (
+          "an entry spelled ../",
+          spelledEntryRoots dir "other" "../app/lnk.mdk" "../app/sub",
+        ),
+      ])
+
+-- Whether `module_closure_probe --roots`, run from `<dir>/<cwd>`, prints [want]
+-- among the entry search roots of [entry]: a relative entry's are relative to
+-- the working directory.
+spelledEntryRoots : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+spelledEntryRoots dir cwd entry want =
+  expectSpawnOkLine
+    "sh"
+    [
+      "-c",
+      "cd \"$1\" && shift && exec \"$@\"",
+      "sh",
+      "\{dir}/\{cwd}",
+      medakaBin (),
+      "run",
+      canonicalOrSelf "compiler/entries/module_closure_probe.mdk",
+      "--roots",
+      entry,
+      canonicalOrSelf "stdlib",
+    ]
+    want
+
+-- The tracked fixture `proj` is one package: `ln` links to `real`, and
+-- `real/k.mdk` to `../x.mdk`.
+test "a link inside one package keeps the entry's directory" = expectEach [
+  (
+    "a directory link",
+    expectEqual
+      "test/loader_sibling_fixtures/proj/ln"
+      (entryDirOf "stdlib" "test/loader_sibling_fixtures/proj/ln/h.mdk"),
+  ),
+  (
+    "a file link",
+    expectEqual
+      "test/loader_sibling_fixtures/proj/real"
+      (entryDirOf "stdlib" "test/loader_sibling_fixtures/proj/real/k.mdk"),
+  ),
+]
 
 -- The context records the real path of each root it names, as the load spells
 -- it, and a dependency reached through a link still resolves under the

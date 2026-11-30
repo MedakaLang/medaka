@@ -1,5 +1,5 @@
 # META
-source_lines=137
+source_lines=143
 stages=DESUGAR,MARK
 # SOURCE
 -- Compiler-private POSIX-"/" path string operations: dirOf / baseOf, chopExt,
@@ -59,6 +59,12 @@ hostText : String -> String
 hostText e = match errCode e
   "" => e
   code => stringSlice (stringLength code + 2) (stringLength e) e
+
+-- The CLI's one-line refusal for a path it cannot use: `label path: host text`,
+-- the host text as `hostText` gives it.
+export
+pathFailure : String -> String -> String -> String
+pathFailure label path e = "\{label} \{path}: \{hostText e}"
 
 -- The medaka cache directory, from the values of `MEDAKA_CACHE_DIR`,
 -- `XDG_CACHE_HOME` and `HOME` as `getEnv` gives them, a variable set to the
@@ -156,6 +162,8 @@ keepSegment s = [s]
 (DFunDef false "canonicalOrSelf" ((PVar "path")) (EApp (EApp (EVar "resultOr") (EVar "path")) (EApp (EVar "canonicalizePath") (EVar "path"))))
 (DTypeSig true "hostText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "hostText" ((PVar "e")) (EMatch (EApp (EVar "errCode") (EVar "e")) (arm (PLit (LString "")) () (EVar "e")) (arm (PVar "code") () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "code")) (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "e"))) (EVar "e")))))
+(DTypeSig true "pathFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "pathFailure" ((PVar "label") (PVar "path") (PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))
 (DTypeSig true "cacheRootOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "cacheRootOf" ((PVar "explicit") (PVar "xdg") (PVar "home")) (EMatch (ETuple (EApp (EVar "nonEmpty") (EVar "explicit")) (EApp (EVar "nonEmpty") (EVar "xdg")) (EApp (EVar "nonEmpty") (EVar "home"))) (arm (PTuple (PCon "Some" (PVar "dir")) PWild PWild) () (EApp (EVar "Some") (EVar "dir"))) (arm (PTuple PWild (PCon "Some" (PVar "base")) PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "base")) (ELit (LString "medaka"))))) (arm (PTuple PWild PWild (PCon "Some" (PVar "user"))) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "user")) (ELit (LString ".cache/medaka"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "nonEmpty" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
@@ -198,6 +206,8 @@ keepSegment s = [s]
 (DFunDef false "canonicalOrSelf" ((PVar "path")) (EApp (EApp (EVar "resultOr") (EVar "path")) (EApp (EVar "canonicalizePath") (EVar "path"))))
 (DTypeSig true "hostText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "hostText" ((PVar "e")) (EMatch (EApp (EVar "errCode") (EVar "e")) (arm (PLit (LString "")) () (EVar "e")) (arm (PVar "code") () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "code")) (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "e"))) (EVar "e")))))
+(DTypeSig true "pathFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "pathFailure" ((PVar "label") (PVar "path") (PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))
 (DTypeSig true "cacheRootOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "cacheRootOf" ((PVar "explicit") (PVar "xdg") (PVar "home")) (EMatch (ETuple (EApp (EVar "nonEmpty") (EVar "explicit")) (EApp (EVar "nonEmpty") (EVar "xdg")) (EApp (EVar "nonEmpty") (EVar "home"))) (arm (PTuple (PCon "Some" (PVar "dir")) PWild PWild) () (EApp (EVar "Some") (EVar "dir"))) (arm (PTuple PWild (PCon "Some" (PVar "base")) PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "base")) (ELit (LString "medaka"))))) (arm (PTuple PWild PWild (PCon "Some" (PVar "user"))) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "user")) (ELit (LString ".cache/medaka"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "nonEmpty" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))

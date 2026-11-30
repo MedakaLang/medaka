@@ -20,6 +20,7 @@ dependencyDecls : List (String, String) -> <IO> List (String, String)
 directImports : List Decl -> List String
 dropPathTriple : (String, String, List Decl) -> (String, List Decl)
 dropPrefix : Int -> String -> String
+entryFileOf : List String -> String -> <IO> String
 entryHome : MintScope -> List String -> String -> <IO> ModuleHome
 entryModIdOf : List (String, List Decl) -> String
 entryModuleIds : List String -> String -> String -> List String -> <IO> List String
@@ -117,6 +118,7 @@ ownText : ImportNotes -> String
 packageDirOf : String -> <IO> String
 packageErrorText : PackageNotes -> PackageError -> String
 packageFaultsOf : String -> List String -> <IO> Option LoadError
+packageGraphOfTyped : List String -> String -> <IO> Result LoadError (String, PackageGraph)
 packageImportFault : Option String -> PackageGraph -> String -> String -> String -> ImportTarget -> <IO> LoadError
 packageNameIn : String -> <IO> String
 packageNotes : String -> List PackageError -> <IO> PackageNotes
@@ -171,6 +173,7 @@ stdlibOwnedMods : String -> List String -> String -> List (String, List Decl) ->
 stdlibOwnership : String -> List String -> String -> List (String, List Decl) -> <IO> (Bool, List String)
 stdlibTrustedMods : List (String, String) -> List String -> String -> List (String, List Decl) -> <IO> List String
 takeTo : String -> List String -> List String
+targetEntryRoots : String -> String -> <IO> List String
 targetSearchRoots : String -> String -> <IO> List String
 testImportViolation : String -> ImportEdge -> <IO> Option LoadError
 trustedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List String

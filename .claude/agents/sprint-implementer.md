@@ -39,9 +39,7 @@ the end-of-sprint review's and CI's job, not yours.
    🚨 **Finish every build and gate run INSIDE the turn that started it.** You
    are a subagent: a backgrounded step's completion notification is delivered to
    the session that dispatched you, never to you, so ending your turn to "wait
-   for it" waits forever — this stalled seven dispatches across the sprint
-   record, one of them four times in a row, and once with a warning against it
-   sitting in the packet. Long steps (`selfcompile_fixpoint.sh`, `preflight`)
+   for it" waits forever. Long steps (`selfcompile_fixpoint.sh`, `preflight`)
    can exceed a single call's ceiling, so run one from a script that waits on it,
    or `timeout <n> <cmd>` in the foreground, or poll it to completion in a loop
    within the turn. What you must never do is end the turn with work running.

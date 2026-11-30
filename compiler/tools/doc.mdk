@@ -66,11 +66,12 @@ import support.util.{
 }
 import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
-import driver.diagnostics.{projectEntrySchemes, freshLoad}
-import driver.loader.{canonicalPathId}
+import driver.diagnostics.{projectEntrySchemes, freshLoad, loadErrorText}
+import driver.loader.{canonicalPathId, loadProgramFilesLocatedE, readSource}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray}
 import args.{ArgSpec, spec, value, withStrictDash}
+import list.{last}
 import set as S
 import string.{toLower, trimAscii}
 import regex.{
@@ -1362,8 +1363,8 @@ uniqueDoc (x :: xs) = x :: uniqueDoc (filter (/= x) xs)
 --
 -- runtimeSrc / coreSrc are the prelude sources (runtime.mdk + core.mdk), read
 -- by the caller from MEDAKA_ROOT; src is the target file; filename gives the
--- module-name basename; roots are the import search roots (mirrors `check`'s
--- `entrySearchRoots (dirOf target) ++ [stdlibDir]`, front_gate.mdk) so an
+-- module-name basename; roots are the import search roots (`check`'s
+-- `targetSearchRoots stdlibDir target`, front_gate.mdk) so an
 -- import-bearing target resolves its siblings before inferring schemes.
 export
 runDoc : String -> String -> String -> String -> List String -> <IO> String
@@ -1847,11 +1848,10 @@ sentenceEndAt prose (m :: rest) =
 -- rendered wrong or missing.  A fresh `Ref []` cache/parseCache per call is
 -- correct here — `doc` is a single CLI invocation, no cross-call reuse.
 -- `projectEntrySchemes` returns `None` only on a LOAD error (missing/cyclic
--- import), never on a type error; a no-import file cannot hit a load error,
--- so this arm is reached ONLY for the load-error case, never the no-import
--- one. Unlike lsp.mdk's completion consumer, this call site only ever looks
--- up schemes BY NAME for names the caller already knows it declared
--- (extractEntries/renderSig, never a full-environment enumeration).
+-- import, or a fault in the package graph, which a file with no import hits
+-- too), never on a type error. Unlike lsp.mdk's completion consumer, this call
+-- site only ever looks up schemes BY NAME for names the caller already knows it
+-- declared (extractEntries/renderSig, never a full-environment enumeration).
 -- #2422: falling back to `[]` here makes a module with a broken
 -- import graph and an un-annotated export render a silent, signature-less
 -- page at exit 0 — indistinguishable from a module that simply has no
@@ -1870,8 +1870,18 @@ docSchemesFor runtimeSrc coreSrc filename roots _rawUser =
   match (projectEntrySchemes
     (freshLoad (_ => None) filename roots runtimeSrc coreSrc))
     None =>
-      ePutStrLn
-        "medaka doc: '\{filename}' has an unresolved import graph (missing or cyclic import) — signatures unavailable"
+      ePutStrLn (loadFailureText filename roots)
       stageExit 1
       []
     Some schemes => pubSchemes schemes
+
+-- What the failed load of [filename] reports, as `medaka check` prints it; the
+-- generic line stands only when the second load does not fail.  The stdlib is
+-- the last search root and [filename] was read by the load that just failed.
+loadFailureText : String -> List String -> <IO> String
+loadFailureText filename roots =
+  match loadProgramFilesLocatedE (_ => None) filename roots
+    Err le =>
+      loadErrorText (last roots) (resultOr "" (readSource filename)) filename le
+    Ok _ =>
+      "medaka doc: '\{filename}' has an unresolved import graph (missing or cyclic import) — signatures unavailable"

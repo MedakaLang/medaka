@@ -113,6 +113,7 @@ import tools.check_policy.{EntryAnalysis(..), analyzeProgramReport}
 import tools.target_check.{targetRefusal, ppTargetDiag}
 import backend.core_validate.{checkedTarget, checkedTargetOf}
 import eval.eval.{evalOneOutputFacts, funNamesOf, dropShadowedExp}
+import driver.package_graph.{entryDirOf}
 import driver.loader.{
   dropPathTriple,
   loadErrorMessage,
@@ -538,8 +539,8 @@ scratchOwnership stdlibRoot (Some real) loaded (flat, owned) =
 -- optional" — they aren't, the moment the entry graph spans more than one root
 -- directory (e.g. both compiler and stdlib).  Omitting them degrades to a
 -- bare loader `unknown module: X` with no hint that ROOT arguments are the
--- fix.  Same gate + suffix convention as `moduleLoadErrText`'s
--- `availableModulesHint` (compiler/driver/front_gate.mdk): `unknownModuleIdOf`
+-- fix.  Same gate + suffix convention as `loadErrorDiag`'s
+-- `availableModulesHint` (compiler/driver/diagnostics.mdk): `unknownModuleIdOf`
 -- recognizes the one loader message shape this applies to, and every other
 -- loader error (cycle / unreadable file) passes through unchanged.
 moduleLoadHint : String -> String
@@ -1025,7 +1026,7 @@ stampSiteFiles : List (String, String, List Decl) ->
   List (String, List Decl) ->
   <IO> List (String, List Decl)
 stampSiteFiles mods modules1 =
-  let base = siteBaseOf (entryArgOf (args ()))
+  let base = siteBaseOfArgs (args ())
   stampModulePaths (map (modulePath base) mods) modules1
 
 -- Stamp each module's path, given as (module, path), into its trap sites.
@@ -1035,9 +1036,11 @@ stampModulePaths : List (String, String) ->
   List (String, List Decl)
 stampModulePaths pairs modules1 = SourceSites.stampModulePaths pairs modules1
 
-entryArgOf : List String -> String
-entryArgOf (_ :: _ :: entry :: _) = entry
-entryArgOf _ = ""
+-- The `site-root` base of the entry the emitter's argv names, over the stdlib
+-- directory of its `core.mdk`.  An argv too short to name both has no base.
+siteBaseOfArgs : List String -> <IO> Option String
+siteBaseOfArgs (_ :: core :: entry :: _) = siteBaseOf (dirOf core) entry
+siteBaseOfArgs _ = None
 
 -- The parser leaves a `Loc`'s file empty.  Each module's path goes into the
 -- spans its trap sites are read from (a located `ELoc`, a block `let`'s site,
@@ -1050,11 +1053,12 @@ modulePath : Option String ->
   <IO> (String, String)
 modulePath base (mid, path, _) = (mid, sitePath base path)
 
--- The canonical `site-root` directory of [entry]'s project, if it names one.  A
--- `site-root` that cannot be read ends the process with its reason.
-siteBaseOf : String -> <IO> Option String
-siteBaseOf entry = do
-  root <- findProjectRoot (dirOf entry)
+-- The canonical `site-root` directory of [entry]'s project, found from the
+-- directory its package is found from over [stdlibDir] (`entryDirOf`), if it
+-- names one.  A `site-root` that cannot be read ends the process with its reason.
+siteBaseOf : String -> String -> <IO> Option String
+siteBaseOf stdlibDir entry = do
+  root <- findProjectRoot (entryDirOf stdlibDir entry)
   siteBaseUnder root (manifestSiteRoot root)
 
 siteBaseUnder : String -> Result String (Option String) -> <IO> Option String

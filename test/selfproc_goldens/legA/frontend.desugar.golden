@@ -70,6 +70,7 @@ exprLoc : Expr -> Option Loc
 exprSpanLoc : Expr -> Option Loc
 fallthrough : Expr
 fieldAnnotsOut : List RecPatField -> Int -> (List RecPatField, List Expr, Int)
+fieldWrapName : String -> String
 firstDoStmtLoc : List DoStmt -> Option Loc
 foldlMethods : (Map String IfaceMethod, List String) -> List IfaceMethod -> (Map String IfaceMethod, List String)
 freshBinderId : String -> BinderId

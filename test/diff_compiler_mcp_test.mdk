@@ -1261,3 +1261,90 @@ test "trace files and stdout aliases preserve exact JSON-RPC frames" = withScrat
         ]
         Ok (code, _, err) =>
           fail "trace off: exited \{intToString code}: \{err}")
+
+-- `medaka_lint` over files of two projects whose package graphs are rejected:
+-- one diagnostic per project, each filed under its own manifest with its own
+-- project's text.
+lintFaultEntry : Json -> (String, String)
+lintFaultEntry item =
+  optionOr
+    ("", "")
+    (do
+      fileJson <- get "file" item
+      file <- asString fileJson
+      diagnostics <- get "diagnostics" item
+      first <- match diagnostics
+        JArray ds => match toList ds
+          d :: _ => Some d
+          [] => None
+        _ => None
+      messageJson <- get "message" first
+      message <- asString messageJson
+      Some (file, message))
+
+lintFaultEntries : String -> List (String, String)
+lintFaultEntries text = match parse text
+  Ok doc => match get "files" doc
+    Some (JArray items) => map lintFaultEntry (toList items)
+    _ => []
+  Err _ => []
+
+lintFaultRun : String -> <Exec, IO, FileRead> Expectation
+lintFaultRun dir =
+  let request = "\{dir}/lint_fault.jsonl"
+  let call =
+    coordinateCall
+      1
+      "medaka_lint"
+      (jObject [
+        (
+          "paths",
+          jArray [JString "\{dir}/a/x.mdk", JString "\{dir}/b/y.mdk"],
+        ),
+      ])
+  match (
+    mkdirAll "\{dir}/a",
+    mkdirAll "\{dir}/b",
+    writeOk
+      "\{dir}/a/medaka.toml"
+      "[package]\nname = \"a\"\n\n[dependencies]\nx = \"../nonexist_a\"\n",
+    writeOk
+      "\{dir}/b/medaka.toml"
+      "[package]\nname = \"b\"\n\n[dependencies]\ny = \"../nonexist_b\"\n",
+    writeOk "\{dir}/a/x.mdk" "main = println \"a\"\n",
+    writeOk "\{dir}/b/y.mdk" "main = println \"b\"\n",
+    writeOk request "\{call}\n",
+  )
+    (Ok _, Ok _, Ok _, Ok _, Ok _, Ok _, Ok _) => match mcpRun 60 request "" []
+      Err e => fail e
+      Ok (code, out, _) => match map coordinateResponse (split "\n" out)
+        (Some text) :: _ => match lintFaultEntries text
+          [(fileA, msgA), (fileB, msgB)] => expectEach [
+            ("exit", expectEqual 0 code),
+            ("a's manifest", expectEqual "\{dir}/a/medaka.toml" fileA),
+            ("b's manifest", expectEqual "\{dir}/b/medaka.toml" fileB),
+            (
+              "a's text",
+              expectTextContainsAll
+                ["a/medaka.toml:5: dependency `x`", "../nonexist_a"]
+                msgA,
+            ),
+            (
+              "b's text",
+              expectTextContainsAll
+                ["b/medaka.toml:5: dependency `y`", "../nonexist_b"]
+                msgB,
+            ),
+            (
+              "a's text names no other project",
+              expectFalse (contains "nonexist_b" msgA),
+            ),
+          ]
+          entries =>
+            fail
+              "expected two files, got \{intToString (length entries)}: \{text}"
+        _ => fail "no medaka_lint response: \{out}"
+    _ => fail "could not stage the projects"
+
+test "mcp medaka_lint files each faulty project's fault under its own manifest" =
+  withScratchDir lintFaultRun

@@ -1,5 +1,5 @@
 # META
-source_lines=2469
+source_lines=2477
 stages=DESUGAR,MARK
 # SOURCE
 {- | HTTP/1.1 message framing: request parsing, response building, and
@@ -34,6 +34,7 @@ import list.{reverse}
 import mut_bytes as MB
 import mut_bytes.{MutBytes}
 import percent as Percent
+import string.{asciiLowerCode}
 import test.{expectEqual, expectTrue}
 import u8 as U8
 
@@ -329,9 +330,6 @@ export
 requestKeepAlive : Request -> Bool
 requestKeepAlive (Request _ _ _ _ _ keepAlive) = keepAlive
 
-lowerByte : Int -> Int
-lowerByte byte = if byte >= 65 && byte <= 90 then byte + 32 else byte
-
 -- The byte at `i` of `input`, widened to an `Int` so the grammar predicates
 -- compare it against code points.
 byteAt : Bytes -> Int -> Int
@@ -347,7 +345,9 @@ verbatimString b = byteBlockToString (lendByteBlockUnsafe b)
 lowerAscii : Bytes -> Int -> Int -> String
 lowerAscii input start end =
   verbatimString
-    (B.map (b => U8.truncate (lowerByte (U8.toInt b))) (slice input start end))
+    (B.map
+      (b => U8.truncate (asciiLowerCode (U8.toInt b)))
+      (slice input start end))
 
 -- | Whether `byte` is one of the ASCII bytes HTTP allows in a token, such as
 -- a method or a field name.
@@ -691,7 +691,8 @@ asciiEqualCiGo value expected i0 = go i0
       else
         i < B.length expected
           && byteAt value i <= 127
-          && lowerByte (byteAt value i) == lowerByte (byteAt expected i)
+          && asciiLowerCode (byteAt value i)
+            == asciiLowerCode (byteAt expected i)
           && go (i + 1)
 
 asciiEqualCi : Bytes -> String -> Bool
@@ -1939,6 +1940,13 @@ test "response resource diagnostics use the public http vocabulary" =
       expectEqual "http: chunk size exceeds resource limit" message
     _ => expectTrue False
 
+test "lowerAscii folds A to Z and nothing else, over all 256 byte values" =
+  let input = B.fromArrayAssumeByteDomain (arrayFromList [0..=255])
+  let reference = [0..=64] ++ [97..=122] ++ [91..=255]
+  expectEqual
+    (verbatimString (B.fromArrayAssumeByteDomain (arrayFromList reference)))
+    (lowerAscii input 0 256)
+
 responseScanChunkedEnd : Bytes -> Int -> Int -> Int -> Result FrameError Int
 responseScanChunkedEnd input avail pos0 count0 = go pos0 count0
   where
@@ -2481,6 +2489,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DUse false (UseAlias ("mut_bytes") "MB"))
 (DUse false (UseGroup ("mut_bytes") ((mem "MutBytes" false))))
 (DUse false (UseAlias ("percent") "Percent"))
+(DUse false (UseGroup ("string") ((mem "asciiLowerCode" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig true "maxHttpRequestBytes" (TyCon "Int"))
@@ -2571,14 +2580,12 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "requestBodyLength" ((PCon "Request" PWild PWild PWild PWild (PVar "body") PWild)) (EApp (EVar "B.length") (EVar "body")))
 (DTypeSig true "requestKeepAlive" (TyFun (TyCon "Request") (TyCon "Bool")))
 (DFunDef false "requestKeepAlive" ((PCon "Request" PWild PWild PWild PWild PWild (PVar "keepAlive"))) (EVar "keepAlive"))
-(DTypeSig false "lowerByte" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "lowerByte" ((PVar "byte")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 65))) (EBinOp "<=" (EVar "byte") (ELit (LInt 90)))) (EBinOp "+" (EVar "byte") (ELit (LInt 32))) (EVar "byte")))
 (DTypeSig false "byteAt" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "byteAt" ((PVar "input") (PVar "i")) (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "i"))))
 (DTypeSig false "verbatimString" (TyFun (TyCon "Bytes") (TyCon "String")))
 (DFunDef false "verbatimString" ((PVar "b")) (EApp (EVar "byteBlockToString") (EApp (EVar "lendByteBlockUnsafe") (EVar "b"))))
 (DTypeSig false "lowerAscii" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "lowerAscii" ((PVar "input") (PVar "start") (PVar "end")) (EApp (EVar "verbatimString") (EApp (EApp (EVar "B.map") (ELam ((PVar "b")) (EApp (EVar "U8.truncate") (EApp (EVar "lowerByte") (EApp (EVar "U8.toInt") (EVar "b")))))) (EApp (EApp (EApp (EVar "slice") (EVar "input")) (EVar "start")) (EVar "end")))))
+(DFunDef false "lowerAscii" ((PVar "input") (PVar "start") (PVar "end")) (EApp (EVar "verbatimString") (EApp (EApp (EVar "B.map") (ELam ((PVar "b")) (EApp (EVar "U8.truncate") (EApp (EVar "asciiLowerCode") (EApp (EVar "U8.toInt") (EVar "b")))))) (EApp (EApp (EApp (EVar "slice") (EVar "input")) (EVar "start")) (EVar "end")))))
 (DTypeSig true "isTokenByte" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isTokenByte" ((PVar "byte")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 48))) (EBinOp "<=" (EVar "byte") (ELit (LInt 57)))) (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 65))) (EBinOp "<=" (EVar "byte") (ELit (LInt 90))))) (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 97))) (EBinOp "<=" (EVar "byte") (ELit (LInt 122))))) (EBinOp "==" (EVar "byte") (ELit (LInt 33)))) (EBinOp "==" (EVar "byte") (ELit (LInt 35)))) (EBinOp "==" (EVar "byte") (ELit (LInt 36)))) (EBinOp "==" (EVar "byte") (ELit (LInt 37)))) (EBinOp "==" (EVar "byte") (ELit (LInt 38)))) (EBinOp "==" (EVar "byte") (ELit (LInt 39)))) (EBinOp "==" (EVar "byte") (ELit (LInt 42)))) (EBinOp "==" (EVar "byte") (ELit (LInt 43)))) (EBinOp "==" (EVar "byte") (ELit (LInt 45)))) (EBinOp "==" (EVar "byte") (ELit (LInt 46)))) (EBinOp "==" (EVar "byte") (ELit (LInt 94)))) (EBinOp "==" (EVar "byte") (ELit (LInt 95)))) (EBinOp "==" (EVar "byte") (ELit (LInt 96)))) (EBinOp "==" (EVar "byte") (ELit (LInt 124)))) (EBinOp "==" (EVar "byte") (ELit (LInt 126)))))
 (DTypeSig false "allToken" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
@@ -2625,7 +2632,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "findNamed" (PWild (PList)) (EVar "None"))
 (DFunDef false "findNamed" ((PVar "wanted") (PCons (PCon "Header" (PVar "name") (PVar "value")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "wanted")) (EApp (EVar "Some") (EVar "value")) (EApp (EApp (EVar "findNamed") (EVar "wanted")) (EVar "rest"))))
 (DTypeSig false "asciiEqualCiGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "asciiEqualCiGo" ((PVar "value") (PVar "expected") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "B.length") (EVar "value"))) (EBinOp "==" (EVar "i") (EApp (EVar "B.length") (EVar "expected"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "B.length") (EVar "expected"))) (EBinOp "<=" (EApp (EApp (EVar "byteAt") (EVar "value")) (EVar "i")) (ELit (LInt 127)))) (EBinOp "==" (EApp (EVar "lowerByte") (EApp (EApp (EVar "byteAt") (EVar "value")) (EVar "i"))) (EApp (EVar "lowerByte") (EApp (EApp (EVar "byteAt") (EVar "expected")) (EVar "i"))))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "asciiEqualCiGo" ((PVar "value") (PVar "expected") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "B.length") (EVar "value"))) (EBinOp "==" (EVar "i") (EApp (EVar "B.length") (EVar "expected"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "B.length") (EVar "expected"))) (EBinOp "<=" (EApp (EApp (EVar "byteAt") (EVar "value")) (EVar "i")) (ELit (LInt 127)))) (EBinOp "==" (EApp (EVar "asciiLowerCode") (EApp (EApp (EVar "byteAt") (EVar "value")) (EVar "i"))) (EApp (EVar "asciiLowerCode") (EApp (EApp (EVar "byteAt") (EVar "expected")) (EVar "i"))))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "asciiEqualCi" (TyFun (TyCon "Bytes") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "asciiEqualCi" ((PVar "value") (PVar "expected")) (EApp (EApp (EApp (EVar "asciiEqualCiGo") (EVar "value")) (EApp (EVar "encodeUtf8") (EVar "expected"))) (ELit (LInt 0))))
 (DTypeSig false "parseDecimalGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "FrameError")) (TyCon "Int"))))))
@@ -2828,6 +2835,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "parseResponse" ((PVar "input")) (EMatch (EApp (EVar "parseResponseClassified") (EVar "input")) (arm (PCon "Ok" (PVar "response")) () (EApp (EVar "Ok") (EVar "response"))) (arm (PCon "Err" (PVar "failure")) () (EApp (EVar "Err") (EApp (EVar "httpParseFailureMessage") (EVar "failure"))))))
 (DTest false "response malformed diagnostics use the public http vocabulary" (EMatch (EApp (EVar "parseResponseClassified") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (arm (PCon "Err" (PCon "HttpMalformed" (PVar "message"))) () (EApp (EApp (EVar "expectEqual") (ELit (LString "http: truncated status line; expected CRLF"))) (EVar "message"))) (arm PWild () (EApp (EVar "expectTrue") (EVar "False")))))
 (DTest false "response resource diagnostics use the public http vocabulary" (EBlock (DoLet false false (PVar "input") (EApp (EVar "encodeUtf8") (ELit (LString "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n100001\r\n")))) (DoExpr (EMatch (EApp (EVar "parseResponseClassified") (EVar "input")) (arm (PCon "Err" (PCon "HttpResourceExcess" (PVar "message"))) () (EApp (EApp (EVar "expectEqual") (ELit (LString "http: chunk size exceeds resource limit"))) (EVar "message"))) (arm PWild () (EApp (EVar "expectTrue") (EVar "False")))))))
+(DTest false "lowerAscii folds A to Z and nothing else, over all 256 byte values" (EBlock (DoLet false false (PVar "input") (EApp (EVar "B.fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 255)) true)))) (DoLet false false (PVar "reference") (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 0)) (ELit (LInt 64)) true) (ERangeList (ELit (LInt 97)) (ELit (LInt 122)) true)) (ERangeList (ELit (LInt 91)) (ELit (LInt 255)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "verbatimString") (EApp (EVar "B.fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "reference"))))) (EApp (EApp (EApp (EVar "lowerAscii") (EVar "input")) (ELit (LInt 0))) (ELit (LInt 256)))))))
 (DTypeSig false "responseScanChunkedEnd" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "FrameError")) (TyCon "Int")))))))
 (DFunDef false "responseScanChunkedEnd" ((PVar "input") (PVar "avail") (PVar "pos0") (PVar "count0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "count")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "responseChunkHeadStep") (EVar "input")) (EVar "avail")) (EVar "pos")) (EVar "count"))) (ELam ((PVar "head")) (EMatch (EVar "head") (arm (PCon "ResponseChunkEnd" (PVar "dataPos")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "responseParseFields") (EVar "input")) (EVar "avail")) (EVar "dataPos")) (EVar "dataPos")) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "finalPos") PWild) () (EApp (EVar "Ok") (EVar "finalPos"))))))) (arm (PCon "ResponseChunkBody" (PVar "dataPos") (PVar "size")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "responseChunkDataEnd") (EVar "input")) (EVar "avail")) (EVar "dataPos")) (EVar "size"))) (ELam ((PVar "next")) (EApp (EApp (EVar "go") (EVar "next")) (EBinOp "+" (EVar "count") (ELit (LInt 1))))))))))))) (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "count0"))))
 (DTypeSig false "responseScanBodyEnd" (TyFun (TyCon "BodyMode") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "FrameError")) (TyCon "Int")))))))
@@ -2913,6 +2921,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DUse false (UseAlias ("mut_bytes") "MB"))
 (DUse false (UseGroup ("mut_bytes") ((mem "MutBytes" false))))
 (DUse false (UseAlias ("percent") "Percent"))
+(DUse false (UseGroup ("string") ((mem "asciiLowerCode" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig true "maxHttpRequestBytes" (TyCon "Int"))
@@ -3003,14 +3012,12 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "requestBodyLength" ((PCon "Request" PWild PWild PWild PWild (PVar "body") PWild)) (EApp (EVar "B.length") (EVar "body")))
 (DTypeSig true "requestKeepAlive" (TyFun (TyCon "Request") (TyCon "Bool")))
 (DFunDef false "requestKeepAlive" ((PCon "Request" PWild PWild PWild PWild PWild (PVar "keepAlive"))) (EVar "keepAlive"))
-(DTypeSig false "lowerByte" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "lowerByte" ((PVar "byte")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 65))) (EBinOp "<=" (EVar "byte") (ELit (LInt 90)))) (EBinOp "+" (EVar "byte") (ELit (LInt 32))) (EVar "byte")))
 (DTypeSig false "byteAt" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "byteAt" ((PVar "input") (PVar "i")) (EApp (EVar "U8.toInt") (EApp (EApp (EVar "$core.index") (EVar "input")) (EVar "i"))))
 (DTypeSig false "verbatimString" (TyFun (TyCon "Bytes") (TyCon "String")))
 (DFunDef false "verbatimString" ((PVar "b")) (EApp (EVar "byteBlockToString") (EApp (EVar "lendByteBlockUnsafe") (EVar "b"))))
 (DTypeSig false "lowerAscii" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "lowerAscii" ((PVar "input") (PVar "start") (PVar "end")) (EApp (EVar "verbatimString") (EApp (EApp (EVar "B.map") (ELam ((PVar "b")) (EApp (EVar "U8.truncate") (EApp (EVar "lowerByte") (EApp (EVar "U8.toInt") (EVar "b")))))) (EApp (EApp (EApp (EMethodRef "slice") (EVar "input")) (EVar "start")) (EVar "end")))))
+(DFunDef false "lowerAscii" ((PVar "input") (PVar "start") (PVar "end")) (EApp (EVar "verbatimString") (EApp (EApp (EVar "B.map") (ELam ((PVar "b")) (EApp (EVar "U8.truncate") (EApp (EVar "asciiLowerCode") (EApp (EVar "U8.toInt") (EVar "b")))))) (EApp (EApp (EApp (EMethodRef "slice") (EVar "input")) (EVar "start")) (EVar "end")))))
 (DTypeSig true "isTokenByte" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isTokenByte" ((PVar "byte")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 48))) (EBinOp "<=" (EVar "byte") (ELit (LInt 57)))) (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 65))) (EBinOp "<=" (EVar "byte") (ELit (LInt 90))))) (EBinOp "&&" (EBinOp ">=" (EVar "byte") (ELit (LInt 97))) (EBinOp "<=" (EVar "byte") (ELit (LInt 122))))) (EBinOp "==" (EVar "byte") (ELit (LInt 33)))) (EBinOp "==" (EVar "byte") (ELit (LInt 35)))) (EBinOp "==" (EVar "byte") (ELit (LInt 36)))) (EBinOp "==" (EVar "byte") (ELit (LInt 37)))) (EBinOp "==" (EVar "byte") (ELit (LInt 38)))) (EBinOp "==" (EVar "byte") (ELit (LInt 39)))) (EBinOp "==" (EVar "byte") (ELit (LInt 42)))) (EBinOp "==" (EVar "byte") (ELit (LInt 43)))) (EBinOp "==" (EVar "byte") (ELit (LInt 45)))) (EBinOp "==" (EVar "byte") (ELit (LInt 46)))) (EBinOp "==" (EVar "byte") (ELit (LInt 94)))) (EBinOp "==" (EVar "byte") (ELit (LInt 95)))) (EBinOp "==" (EVar "byte") (ELit (LInt 96)))) (EBinOp "==" (EVar "byte") (ELit (LInt 124)))) (EBinOp "==" (EVar "byte") (ELit (LInt 126)))))
 (DTypeSig false "allToken" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
@@ -3057,7 +3064,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "findNamed" (PWild (PList)) (EVar "None"))
 (DFunDef false "findNamed" ((PVar "wanted") (PCons (PCon "Header" (PVar "name") (PVar "value")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "wanted")) (EApp (EVar "Some") (EVar "value")) (EApp (EApp (EVar "findNamed") (EVar "wanted")) (EVar "rest"))))
 (DTypeSig false "asciiEqualCiGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "asciiEqualCiGo" ((PVar "value") (PVar "expected") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "B.length") (EVar "value"))) (EBinOp "==" (EVar "i") (EApp (EVar "B.length") (EVar "expected"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "B.length") (EVar "expected"))) (EBinOp "<=" (EApp (EApp (EVar "byteAt") (EVar "value")) (EVar "i")) (ELit (LInt 127)))) (EBinOp "==" (EApp (EVar "lowerByte") (EApp (EApp (EVar "byteAt") (EVar "value")) (EVar "i"))) (EApp (EVar "lowerByte") (EApp (EApp (EVar "byteAt") (EVar "expected")) (EVar "i"))))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "asciiEqualCiGo" ((PVar "value") (PVar "expected") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "B.length") (EVar "value"))) (EBinOp "==" (EVar "i") (EApp (EVar "B.length") (EVar "expected"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "i") (EApp (EVar "B.length") (EVar "expected"))) (EBinOp "<=" (EApp (EApp (EVar "byteAt") (EVar "value")) (EVar "i")) (ELit (LInt 127)))) (EBinOp "==" (EApp (EVar "asciiLowerCode") (EApp (EApp (EVar "byteAt") (EVar "value")) (EVar "i"))) (EApp (EVar "asciiLowerCode") (EApp (EApp (EVar "byteAt") (EVar "expected")) (EVar "i"))))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "asciiEqualCi" (TyFun (TyCon "Bytes") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "asciiEqualCi" ((PVar "value") (PVar "expected")) (EApp (EApp (EApp (EVar "asciiEqualCiGo") (EVar "value")) (EApp (EVar "encodeUtf8") (EVar "expected"))) (ELit (LInt 0))))
 (DTypeSig false "parseDecimalGo" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "FrameError")) (TyCon "Int"))))))
@@ -3260,6 +3267,7 @@ decodeRequestBody (Request _ _ headers _ packed _) = do
 (DFunDef false "parseResponse" ((PVar "input")) (EMatch (EApp (EVar "parseResponseClassified") (EVar "input")) (arm (PCon "Ok" (PVar "response")) () (EApp (EVar "Ok") (EVar "response"))) (arm (PCon "Err" (PVar "failure")) () (EApp (EVar "Err") (EApp (EVar "httpParseFailureMessage") (EVar "failure"))))))
 (DTest false "response malformed diagnostics use the public http vocabulary" (EMatch (EApp (EVar "parseResponseClassified") (EApp (EVar "encodeUtf8") (ELit (LString "")))) (arm (PCon "Err" (PCon "HttpMalformed" (PVar "message"))) () (EApp (EApp (EVar "expectEqual") (ELit (LString "http: truncated status line; expected CRLF"))) (EVar "message"))) (arm PWild () (EApp (EVar "expectTrue") (EVar "False")))))
 (DTest false "response resource diagnostics use the public http vocabulary" (EBlock (DoLet false false (PVar "input") (EApp (EVar "encodeUtf8") (ELit (LString "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n100001\r\n")))) (DoExpr (EMatch (EApp (EVar "parseResponseClassified") (EVar "input")) (arm (PCon "Err" (PCon "HttpResourceExcess" (PVar "message"))) () (EApp (EApp (EVar "expectEqual") (ELit (LString "http: chunk size exceeds resource limit"))) (EVar "message"))) (arm PWild () (EApp (EVar "expectTrue") (EVar "False")))))))
+(DTest false "lowerAscii folds A to Z and nothing else, over all 256 byte values" (EBlock (DoLet false false (PVar "input") (EApp (EVar "B.fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (ERangeList (ELit (LInt 0)) (ELit (LInt 255)) true)))) (DoLet false false (PVar "reference") (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 0)) (ELit (LInt 64)) true) (ERangeList (ELit (LInt 97)) (ELit (LInt 122)) true)) (ERangeList (ELit (LInt 91)) (ELit (LInt 255)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "verbatimString") (EApp (EVar "B.fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EVar "reference"))))) (EApp (EApp (EApp (EVar "lowerAscii") (EVar "input")) (ELit (LInt 0))) (ELit (LInt 256)))))))
 (DTypeSig false "responseScanChunkedEnd" (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "FrameError")) (TyCon "Int")))))))
 (DFunDef false "responseScanChunkedEnd" ((PVar "input") (PVar "avail") (PVar "pos0") (PVar "count0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "count")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "responseChunkHeadStep") (EVar "input")) (EVar "avail")) (EVar "pos")) (EDictApp "count"))) (ELam ((PVar "head")) (EMatch (EVar "head") (arm (PCon "ResponseChunkEnd" (PVar "dataPos")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "responseParseFields") (EVar "input")) (EVar "avail")) (EVar "dataPos")) (EVar "dataPos")) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "finalPos") PWild) () (EApp (EVar "Ok") (EVar "finalPos"))))))) (arm (PCon "ResponseChunkBody" (PVar "dataPos") (PVar "size")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "responseChunkDataEnd") (EVar "input")) (EVar "avail")) (EVar "dataPos")) (EVar "size"))) (ELam ((PVar "next")) (EApp (EApp (EVar "go") (EVar "next")) (EBinOp "+" (EDictApp "count") (ELit (LInt 1))))))))))))) (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "count0"))))
 (DTypeSig false "responseScanBodyEnd" (TyFun (TyCon "BodyMode") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "FrameError")) (TyCon "Int")))))))

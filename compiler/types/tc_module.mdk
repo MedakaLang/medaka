@@ -1581,7 +1581,7 @@ processTopGroups env sigs defs names exported =
       (widenOpenedFor env.teDyn.dcModule)
   -- read again after the close: a cell the root solved no longer appears
   let unsolved = rootCellsOf exported (fst result)
-  let unsolvedIds = fold (acc (_, ids) => IdMap.union acc ids) Tip unsolved
+  let unsolvedIds = IdMap.unions (map snd unsolved)
   reportEffectSummaryFailures
     env.teDyn.dcModule
     (filterList (f => not (failureMentions unsolvedIds f)) failures)
@@ -1597,7 +1597,7 @@ processTopGroups env sigs defs names exported =
 -- the module root.
 exportedRootCells : OrdMap Unit -> List (String, Scheme) -> Map Int Unit
 exportedRootCells exported schemes =
-  fold (acc (_, ids) => IdMap.union acc ids) Tip (rootCellsOf exported schemes)
+  IdMap.unions (map snd (rootCellsOf exported schemes))
 
 rootCellsOf : OrdMap Unit ->
   List (String, Scheme) ->

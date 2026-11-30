@@ -455,6 +455,21 @@ The entries of both maps. On a shared key, the first map's value wins.
 1
 ```
 
+### `unions`
+
+```
+unions : Ord k => List (Map k v) -> Map k v
+unions ms
+```
+
+The entries of every map in the list. On a key in more than one map, the
+earliest map's value wins, so `unions [a, b]` is `union a b`.
+
+```medaka
+> entries (unions [fromList [(1, "a")], fromList [(1, "b"), (2, "b")]])
+[(1, "a"), (2, "b")]
+```
+
 ### `unionWith`
 
 ```

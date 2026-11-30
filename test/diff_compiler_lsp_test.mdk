@@ -147,7 +147,7 @@ import json.{
   parse,
   stringify,
 }
-import list.{nub, reverse, somes, sort}
+import list.{nub, reverse, somes, sort, take}
 import path.{basename}
 import string.{contains, join, lines, startsWith, trim, unlines}
 import test.{
@@ -158,7 +158,7 @@ import test.{
   expectEqual,
   expectTextContainsAll,
 }
-import test_process.{medakaBin, medakaRoot, withScratchDir}
+import test_process.{makeSymlink, medakaBin, medakaRoot, withScratchDir}
 
 -- # Framing
 
@@ -3158,5 +3158,203 @@ export value = match R 2
               expectEqual
                 (Some (jArray [coordLocation lib 0 7 12]))
                 (resultTo 15 objs),
+            ),
+          ])
+
+-- # An open file that is a link into a nested package
+
+linkedSrc : String
+linkedSrc = """import helper.{who}
+
+main = println who
+"""
+
+-- `linkedSrc` with an undefined name in the open buffer.
+linkedEdited : String
+linkedEdited = """import helper.{who}
+
+main = println (who ++ undefinedThing)
+"""
+
+helperOf : String -> String
+helperOf tag = """export
+who = "\{tag}"
+"""
+
+-- | `app/lnk.mdk` is a link to `app/sub/x.mdk`; `app` and `sub` are packages
+-- that each have a `helper.mdk`.
+linkedProject : String -> <FileWrite, Exec, IO> Result String Unit
+linkedProject dir = do
+  _ <- layOut "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("helper.mdk", helperOf "APP"),
+  ]
+  _ <- layOut "\{dir}/app/sub" [
+    ("medaka.toml", "[package]\nname = \"sub\"\n"),
+    ("helper.mdk", helperOf "SUB"),
+    ("x.mdk", linkedSrc),
+  ]
+  makeSymlink "sub/x.mdk" "\{dir}/app/lnk.mdk"
+
+-- The entry's imports resolve in the package its real file lies in, and an
+-- edit in the open buffer is read at the link's path, not the file on disk.
+test "an open file that links into a nested package is loaded in that package" = withScratchDir
+  (dir => match linkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/lnk.mdk"
+      let (errors, out) = drive [
+        initCaps,
+        didOpenMsg uri linkedSrc,
+        rpc 2 "textDocument/definition" (posParams uri 2 15),
+        didChangeMsg uri linkedEdited,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let pubs = filter (p => uriOf p == uri) (publishes objs)
+          let defUris = map (strField "uri") (elems (resultTo 2 objs))
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the open file loads clean",
+              expectEqual [] (flatMap diagsOf (take 1 pubs)),
+            ),
+            (
+              "the import resolves in sub",
+              expectEqual ["file://\{dir}/app/sub/helper.mdk"] defUris,
+            ),
+            (
+              "an edit in the open buffer is seen",
+              expectTextContainsAll
+                ["undefinedThing"]
+                (pubs
+                  |> reverse
+                  |> take 1
+                  |> flatMap diagsOf
+                  |> jArray
+                  |> stringify),
+            ),
+          ])
+
+-- The `references` replies at `who` for the open file [uri], before and after
+-- the buffer becomes `main = println (who ++ who)`.
+referencesAcrossEdit : String ->
+  <Exec, IO> (List String, (Option Json, Option Json))
+referencesAcrossEdit uri =
+  let params line col = jObject [
+    ("textDocument", jObject [("uri", JString uri)]),
+    ("position", coordPos line col),
+    ("context", jObject [("includeDeclaration", JBool False)]),
+  ]
+  let (errors, out) = drive [
+    initCaps,
+    didOpenMsg uri linkedSrc,
+    rpc 2 "textDocument/references" (params 2 15),
+    didChangeMsg uri "import helper.{who}\n\nmain = println (who ++ who)\n",
+    rpc 3 "textDocument/references" (params 2 17),
+    bye,
+  ]
+  match decodeFrames out
+    Err e => (errors ++ [e], (None, None))
+    Ok objs => (errors, (resultTo 2 objs, resultTo 3 objs))
+
+-- The index names the file at its real path, so its locations are measured
+-- against the open buffer of the link, not the file on disk.
+test "references on an open link into a nested package are those of its real file" = withScratchDir
+  (dir => match linkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let real = "file://\{dir}/app/sub/x.mdk"
+      let (linkErrors, (linkBefore, linkAfter)) =
+        referencesAcrossEdit "file://\{dir}/app/lnk.mdk"
+      let (realErrors, (realBefore, realAfter)) = referencesAcrossEdit real
+      let before = Some (jArray [coordLocation real 2 15 18])
+      let after =
+        Some (jArray [coordLocation real 2 16 19, coordLocation real 2 23 26])
+      expectEach [
+        ("process", expectEqual [] (linkErrors ++ realErrors)),
+        ("real file before the edit", expectEqual before realBefore),
+        ("real file after the edit", expectEqual after realAfter),
+        ("link before the edit", expectEqual before linkBefore),
+        ("link after the edit", expectEqual after linkAfter),
+      ])
+
+-- # An open file whose import names no module
+
+unknownImportSrc : String
+unknownImportSrc = "-- entry\nimport nosuch.mod as N\n\nmain = 1\n"
+
+-- The project analysis reads an unknown module as `medaka check` does: the
+-- message carries the available modules, and the diagnostic sits on the
+-- `import` line, not at the top of the file.
+test "an open file importing an unknown module is published at its import line with the available modules" = withScratchDir
+  (dir => match layOut "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("e.mdk", unknownImportSrc),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/e.mdk"
+      let (errors, out) = drive [
+        initCaps,
+        didOpenMsg uri unknownImportSrc,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let pubs = filter (p => uriOf p == uri) (publishes objs)
+          let diags = flatMap diagsOf (take 1 pubs)
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the message names the available modules",
+              expectTextContainsAll
+                ["unknown module: nosuch.mod; available modules:"]
+                (stringify (jArray diags)),
+            ),
+            (
+              "the range starts on the import line",
+              expectEqual
+                [Some (JInt 1)]
+                (map (dig ["range", "start", "line"]) diags),
+            ),
+          ])
+
+-- An entry that is a link is located on its import line as the real file is:
+-- the entry's source is the one the load read at the real path.
+test "an open link importing an unknown module is published at its import line" = withScratchDir
+  (dir => match linkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/lnk.mdk"
+      let (errors, out) = drive [
+        initCaps,
+        didOpenMsg uri linkedSrc,
+        didChangeMsg
+          uri
+          "-- c\nimport nosuch.mod as N\nimport helper.{who}\n\nmain = println who\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let pubs = filter (p => uriOf p == uri) (publishes objs)
+          let diags = flatMap diagsOf (take 1 (reverse pubs))
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the message names the available modules",
+              expectTextContainsAll
+                ["unknown module: nosuch.mod; available modules:"]
+                (stringify (jArray diags)),
+            ),
+            (
+              "the range starts on the import line",
+              expectEqual
+                [Some (JInt 1)]
+                (map (dig ["range", "start", "line"]) diags),
             ),
           ])

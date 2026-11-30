@@ -86,7 +86,7 @@ import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
 import support.path.{
-  baseOf, chopExt, dirOf, joinPath, canonicalOrSelf, hostText
+  baseOf, chopExt, dirOf, joinPath, canonicalOrSelf, hostText, pathFailure
 }
 import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
@@ -165,12 +165,13 @@ import driver.front_gate.{
   GateAsk(..),
   cliStdlibExports,
   envelopeWithNotes,
-  moduleLoadErrText,
   ppParseError,
 }
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
   CheckSeed,
+  ppDiagOrBare,
+  loadErrorText,
   desugaredModPairs,
   preludeDriveInputs,
   CheckDrive(..),
@@ -838,9 +839,9 @@ runCheckCmd argv =
   match a.positionals
     [target] =>
       perfArm perfT0
-      carryTargetProfile (lastValue "--target" a) target
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
+      carryTargetProfile (lastValue "--target" a) stdlibDir target
       let roots = targetSearchRoots stdlibDir target
       match readPreludeSources stdlibDir
         Err msg => dieMsg msg
@@ -881,7 +882,7 @@ runCheckCmd argv =
                   Err e => dieMsg (ppParseError tsrc target e)
                   Ok _ =>
                     emitAbortTotal ()
-                    ePutStrLn (moduleLoadErrText tsrc target stdlibDir lerr)
+                    ePutStrLn (loadErrorText (Some stdlibDir) tsrc target lerr)
                     stageExit 1
                 Ok (modsWithPath, notes) =>
                   emitOverrideNotes notes
@@ -1392,10 +1393,11 @@ runTargetGate jsonMode rel target pathMap mods analysis =
 
 -- Resolve `--target` (over the manifest) and carry the profile; a name the
 -- table does not know aborts.
-carryTargetProfile : Option String -> String -> <IO> Unit
-carryTargetProfile flagValue entry = match carryProjectProfile flagValue entry
-  Ok _ => ()
-  Err m => dieMsg ("error: " ++ m)
+carryTargetProfile : Option String -> String -> String -> <IO> Unit
+carryTargetProfile flagValue stdlibDir entry =
+  match carryProjectProfile flagValue stdlibDir entry
+    Ok _ => ()
+    Err m => dieMsg ("error: " ++ m)
 
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
@@ -2623,7 +2625,9 @@ selectBuildProfile : Args -> String -> <IO> Result String BuildTarget
 selectBuildProfile a input =
   let named = match lastValue "--target" a
     Some v => Ok v
-    None => map (optionOr "llvm/native-posix") (manifestProfileOf input)
+    None =>
+      let stdlibDir = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
+      map (optionOr "llvm/native-posix") (manifestProfileOf stdlibDir input)
   match named
     Err m => Err ("error: " ++ m)
     Ok name => match lookupProfile name
@@ -2802,9 +2806,9 @@ runRunCmd argv =
       let target = if isStdin then stdinEntry else rawTarget
       let stdinText = if isStdin then orExit (readStdinProgram ()) else ""
       perfArm perfT0
-      carryTargetProfile (runTargetFlag argv) target
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
+      carryTargetProfile (runTargetFlag argv) stdlibDir target
       let roots = targetSearchRoots stdlibDir target
       let allowInternal = runFlagGiven "--allow-internal" argv
       -- publish the args AFTER the target for the run-path `args` extern
@@ -2820,7 +2824,7 @@ runRunCmd argv =
       -- Structurally identical decls → eval output byte-identical.
       -- PARSE-ERROR-LOCATION Stage 1: surface a located parse error on the
       -- ENTRY file.  An IMPORTED module's parse error is located by the loader
-      -- itself (#100) and rendered by moduleLoadErrText, so neither one is a
+      -- itself (#100) and rendered by `loadErrorText`, so neither one is a
       -- bare `parse error` panic any more.  The entry is re-parsed only in the
       -- loader's failure arm below, so valid input pays no second parse.
       let tsrc = if isStdin then stdinText else readFileSafe target
@@ -2828,7 +2832,7 @@ runRunCmd argv =
       -- them at the load site.  They were already being carried here and
       -- discarded one line later, which is why every imported module's
       -- resolve error had to fall back to the entry file's path.
-      -- `moduleLoadErrText` renders in `<IO>`, so this step stays a local
+      -- `loadErrorText` renders in `<IO>`, so this step stays a local
       -- match rather than composing through `orExit`/`mapErr` (both fixed to
       -- a pure error-rendering function).
       let readEntry = stdinReadOverride stdinText
@@ -2838,7 +2842,7 @@ runRunCmd argv =
             reportShippedHeaders (deferredInto jsonMode) prelude
             let _ =
               orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
-            runAbort (moduleLoadErrText tsrc target stdlibDir lerr)
+            runAbort (loadErrorText (Some stdlibDir) tsrc target lerr)
             panic "unreachable"
           Ok (mp, notes) =>
             -- `run --json` keeps stderr for its envelope, so the note has no channel there.
@@ -3399,9 +3403,9 @@ runDocTargets [] = dieMsg "usage: medaka doc <file.mdk>"
 runDocTargets (_ :: _ :: _) =
   dieMsg "usage: medaka doc <file.mdk> (doc takes exactly one file)"
 runDocTargets (target :: _) =
-  carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
+  carryTargetProfile None stdlibDir target
   let roots = targetSearchRoots stdlibDir target
   let r = do
     prelude <- readPreludeSources stdlibDir
@@ -3421,13 +3425,13 @@ runDocLibraryTargets : String -> List String -> <IO> Unit
 runDocLibraryTargets _ [] =
   dieMsg "usage: medaka doc --out DIR <file.mdk> [<file.mdk> ...]"
 runDocLibraryTargets outDir targets =
-  carryTargetProfile None (optionOr "." (head targets))
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
+  carryTargetProfile None stdlibDir (optionOr "." (head targets))
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
-    _ <- mapErr hostText (ensureOutDir outDir)
+    _ <- mapErr (pathFailure "medaka doc: --out" outDir) (ensureOutDir outDir)
     -- A `*_test.mdk` sibling holds a module's tests, not library surface, so
     -- the library reference has no page for it ([P-TEST-SIBLING]).
     mds <- collectModuleDocs
@@ -3523,7 +3527,7 @@ writeLibraryFile : String -> String -> String -> <IO> Unit
 writeLibraryFile outDir name contents =
   match writeFile (joinPath outDir name) contents
     Ok _ => ()
-    Err msg => dieMsg (hostText msg)
+    Err msg => dieMsg (pathFailure "medaka doc:" (joinPath outDir name) msg)
 
 -- ── check-policy ───────────────────────────────────────────────────────────
 -- WS-1a of EFFECTS-CONFORMANCE-ROADMAP.md.  Mirrors bin/main.ml's `check-policy`
@@ -3620,9 +3624,9 @@ runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
 -- manifest's claim is one `check-policy` can verify.
 analyzeTarget : String -> String -> String -> <IO> Result String EntryAnalysis
 analyzeTarget verb target fn =
-  carryTargetProfile None target
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
+  carryTargetProfile None stdlibDir target
   let roots = targetSearchRoots stdlibDir target
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
@@ -3630,7 +3634,7 @@ analyzeTarget verb target fn =
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => match parseResult tsrc
       Err e => Err (ppParseError tsrc target e)
-      Ok _ => Err (moduleLoadErrText tsrc target stdlibDir lerr)
+      Ok _ => Err (loadErrorText (Some stdlibDir) tsrc target lerr)
     Ok modsWithPath =>
       analyzeLoaded prelude target roots stdlibDir fn modsWithPath
 
@@ -3997,11 +4001,19 @@ runLintTargets a =
   -- every later `--cache` read.
   let indexResult = indexForRun (flag "--cache" a) onlyNames disableNames files
   match indexResult
-    Err (StdlibIndexError { path, source, diagnostic }) =>
+    Err faults =>
       if jsonMode then
-        putStr (cjAllToJson [(path, source, [diagnostic])])
+        putStr
+          (cjAllToJson
+            (map
+              ((StdlibIndexError { path, source, diagnostic }) =>
+                (path, source, [diagnostic]))
+              faults))
       else
-        ePutStrLn (ppDiagCliSrc source path diagnostic)
+        each
+          ((StdlibIndexError { path, source, diagnostic }) =>
+            ePutStrLn (lintIndexErrorText source path diagnostic))
+          faults
       stageExit 1
     Ok stdlibIdx =>
       runLintWithIndex
@@ -4016,6 +4028,10 @@ runLintTargets a =
         writeBaselineArg
         exemptArg
         files
+
+-- A package fault found for the linted paths prints as `medaka check` prints it.
+lintIndexErrorText : String -> String -> Diag -> String
+lintIndexErrorText source path d = ppDiagOrBare (ppDiagCliSrc source path) d
 
 runLintWithIndex : StdlibIndex ->
   Args ->
@@ -4491,8 +4507,8 @@ replUsageLine = stringConcat [
 -- explicit/unknown arg needs handling before the loop starts.
 runReplCmd : List String -> <IO> Unit
 runReplCmd [] =
-  carryTargetProfile None (canonicalOrSelf "." ++ "/repl")
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  carryTargetProfile None (root ++ "/stdlib") (canonicalOrSelf "." ++ "/repl")
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")
     -- S-1/#2234 (F-converge): content-keyed prelude memo, same as every other

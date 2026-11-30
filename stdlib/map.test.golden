@@ -38,28 +38,29 @@ running doctests in stdlib/map.mdk
   ok   stdlib/map.mdk:694: keys (filterWithKey (k v => v > 15) (fromList [(1, 10), (2, 20), (3, 30)]))
   ok   stdlib/map.mdk:715: getOr 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
   ok   stdlib/map.mdk:745: size (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
-  ok   stdlib/map.mdk:750: getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
-  ok   stdlib/map.mdk:785: keys (difference (fromList [(1, 0), (2, 0), (3, 0)]) (fromList [(2, 0)]))
-  ok   stdlib/map.mdk:798: entries (intersectionWith (x y => x + y) (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
-  ok   stdlib/map.mdk:814: entries (intersection (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
-  ok   stdlib/map.mdk:825: values (map (n => n * 10) (fromList [(1, 1), (2, 2)]))
-  ok   stdlib/map.mdk:878: toList (fromList [(2, 20), (1, 10)])
-  ok   stdlib/map.mdk:880: length (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:882: isEmpty (fromList [(1, 10)] : Map Int Int)
-  ok   stdlib/map.mdk:884: elem 20 (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:886: sum (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:902: eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
-  ok   stdlib/map.mdk:909: compare (fromList [(1, 10)]) (fromList [(1, 20)])
-  ok   stdlib/map.mdk:920: debug (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:933: display (fromList [(1, 10), (2, 20)])
-  ok   stdlib/map.mdk:935: display (empty : Map Int Int)
-  ok   stdlib/map.mdk:955: isEmpty (empty : Map Int Int)
-  ok   stdlib/map.mdk:966: countBy (x => x % 2) [1, 2, 3, 5]
-  ok   stdlib/map.mdk:968: countBy (x => x) ([] : List Int)
-  ok   stdlib/map.mdk:978: groupByKey (x => x % 2) [1, 2, 3, 4, 5]
-  ok   stdlib/map.mdk:980: groupByKey (x => x) ([] : List Int)
+  ok   stdlib/map.mdk:751: entries (unions [fromList [(1, "a")], fromList [(1, "b"), (2, "b")]])
+  ok   stdlib/map.mdk:775: getOr 0 1 (unionWith (x y => x + y) (fromList [(1, 1)]) (fromList [(1, 2)]))
+  ok   stdlib/map.mdk:810: keys (difference (fromList [(1, 0), (2, 0), (3, 0)]) (fromList [(2, 0)]))
+  ok   stdlib/map.mdk:823: entries (intersectionWith (x y => x + y) (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
+  ok   stdlib/map.mdk:839: entries (intersection (fromList [(1, 10), (2, 20)]) (fromList [(2, 2), (3, 3)]))
+  ok   stdlib/map.mdk:850: values (map (n => n * 10) (fromList [(1, 1), (2, 2)]))
+  ok   stdlib/map.mdk:903: toList (fromList [(2, 20), (1, 10)])
+  ok   stdlib/map.mdk:905: length (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:907: isEmpty (fromList [(1, 10)] : Map Int Int)
+  ok   stdlib/map.mdk:909: elem 20 (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:911: sum (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:927: eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
+  ok   stdlib/map.mdk:934: compare (fromList [(1, 10)]) (fromList [(1, 20)])
+  ok   stdlib/map.mdk:945: debug (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:958: display (fromList [(1, 10), (2, 20)])
+  ok   stdlib/map.mdk:960: display (empty : Map Int Int)
+  ok   stdlib/map.mdk:980: isEmpty (empty : Map Int Int)
+  ok   stdlib/map.mdk:991: countBy (x => x % 2) [1, 2, 3, 5]
+  ok   stdlib/map.mdk:993: countBy (x => x) ([] : List Int)
+  ok   stdlib/map.mdk:1003: groupByKey (x => x % 2) [1, 2, 3, 4, 5]
+  ok   stdlib/map.mdk:1005: groupByKey (x => x) ([] : List Int)
 
-stdlib/map.mdk: 59/59 passed
+stdlib/map.mdk: 60/60 passed
 Testing "fromList builds a well-formed tree" [eval] ... OK (100 tests passed)
 Testing "keys come out strictly ascending" [eval] ... OK (100 tests passed)
 Testing "insert then lookup returns the inserted value" [eval] ... OK (100 tests passed)
@@ -102,4 +103,4 @@ Testing "link2 rejoins a split without its key" [eval] ... OK (100 tests passed)
 Testing "entriesFrom is the limited run of entries from the start key" [eval] ... OK (100 tests passed)
 Testing "entriesFrom bounded on one side only still agrees with entries" [eval] ... OK (100 tests passed)
 
-stdlib/map.mdk: total 100/100 passed
+stdlib/map.mdk: total 101/101 passed

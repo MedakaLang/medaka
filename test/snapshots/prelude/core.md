@@ -1,5 +1,5 @@
 # META
-source_lines=2718
+source_lines=2724
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -562,11 +562,11 @@ export impl Monoid (Option a) requires Semigroup a where
 
 export impl Debug (Option a) requires Debug a where
   debug None = "None"
-  debug (Some x) = "Some " ++ debugArgWrap (debug x)
+  debug (Some x) = "Some " ++ derivedDebugWrap (debug x)
 
 export impl Debug (Result e a) requires Debug e, Debug a where
-  debug (Ok x) = "Ok " ++ debugArgWrap (debug x)
-  debug (Err e) = "Err " ++ debugArgWrap (debug e)
+  debug (Ok x) = "Ok " ++ derivedDebugWrap (debug x)
+  debug (Err e) = "Err " ++ derivedDebugWrap (debug e)
 
 -- Tuple rendering (arities 2–5): `(a, b)`, matching the interpreter's
 -- value printer.
@@ -698,30 +698,36 @@ export impl Display (a, b, c, d, e) requires Display a, Display b, Display c, Di
    position. -}
 
 {- | Parenthesizes a rendered field unless it is a single token. Exported for
-   the code the compiler generates for `deriving (Debug, Display)`. -}
+   the code the compiler generates for `deriving (Display)`. -}
 export
 derivedShowWrap : String -> String
 -- Callers: the `Display` impls for `Option` and `Result` above, and the
--- generated `deriving` code (desugar.mdk's `showFieldPart`). Every wasm program
--- that keeps those impls ships this cluster, so it is written with `if` rather
--- than guards (a guard chain emits a non-exhaustive-match trap body per
--- function) and scans one `stringToChars` array. This scan is quote-blind: a
+-- generated `deriving (Display)` code (desugar.mdk's `showFieldPart`). Every
+-- wasm program that keeps those impls ships this cluster, so it is written with
+-- `if` rather than guards (a guard chain emits a non-exhaustive-match trap body
+-- per function) and scans one `stringToChars` array. This scan is quote-blind: a
 -- bracket or quote character in the rendering counts as itself, which is right
--- for `Display` (strings print raw) and is what derived code keeps.
+-- for `Display` (strings print raw); `Debug` uses `derivedDebugWrap` below.
 derivedShowWrap s = if derivedArgNeedsParens (-1) s then "(" ++ s ++ ")" else s
 
--- The `Debug` impls for `Option` and `Result` call this one. A quote opens a
--- string or char literal at the start of the text and after one of ` ([{|,:`:
--- the derived and container renderers print a literal only there, and `json`'s
--- compact rendering prints one right after each `:` and `,`. The scan skips such
--- a literal and counts any other quote as itself; a scan that ends inside a
--- literal answers as the quote-blind scan does. Two residual directions follow
--- from a user `Debug` impl printing a closed literal right after an opener: a
--- space inside the literal stops counting, so the rendering's only top-level
--- space can go unseen (left bare); a bracket inside it stops counting, so a
--- space the blind scan took for nested now counts (wrapped).
-debugArgWrap : String -> String
-debugArgWrap s = if derivedArgNeedsParens 0 s then "(" ++ s ++ ")" else s
+{- | Parenthesizes a rendered `Debug` field unless it is a single token, skipping
+   string and char literals when it looks for the first top-level space.
+   Exported for the code the compiler generates for `deriving (Debug)`. -}
+export
+derivedDebugWrap : String -> String
+-- Callers: the `Debug` impls for `Option` and `Result` above, and the
+-- generated `deriving (Debug)` code (desugar.mdk's `wrappedFieldCall`). A
+-- quote opens a string or char literal at the start of the text and after one
+-- of ` ([{|,:`: the derived and container renderers print a literal only
+-- there, and `json`'s compact rendering prints one right after each `:` and
+-- `,`. The scan skips such a literal and counts any other quote as itself; a
+-- scan that ends inside a literal answers as the quote-blind scan does. Two
+-- residual directions follow from a user `Debug` impl printing a closed
+-- literal right after an opener: a space inside the literal stops counting, so
+-- the rendering's only top-level space can go unseen (left bare); a bracket
+-- inside it stops counting, so a space the blind scan took for nested now
+-- counts (wrapped).
+derivedDebugWrap s = if derivedArgNeedsParens 0 s then "(" ++ s ++ ")" else s
 
 -- `q0` is the scan's literal mode at the start: -1 is quote-blind, 0 skips
 -- literals (see `derivedSpaceRun`).
@@ -2807,7 +2813,7 @@ derivedSpaceSplit : Array Char -> Int -> Int -> Int -> Int -> (Bool, Int, Int)
 derivedHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Int -> Bool
 derivedArgNeedsParens : Int -> String -> Bool
 derivedShowWrap : String -> String
-debugArgWrap : String -> String
+derivedDebugWrap : String -> String
 derivedHashStep : Int -> Int -> Int
 hashListItems : Hashable a => Int -> List a -> Int
 hashArrGo : Hashable a => Int -> Array a -> Int -> Int -> Int

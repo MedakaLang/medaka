@@ -32,13 +32,13 @@ import tools.lint_shared.{
   appSpineOf,
   clausesOf,
   dedupeNamesLoc,
+  stdlibModuleOfFile,
   lastSegOf,
   memberLocalIfOrigin,
   nameSetOf,
   paramNameOf,
   ruleNameStdlibReimpl,
   sortUniqS,
-  stdlibModuleOf,
   stripELoc,
   topDefNameL,
 }
@@ -111,14 +111,14 @@ rule =
 -- listReverse does not OWN `list.reverse`, so a blanket "this path is under
 -- stdlib/" skip would wrongly exempt it too (#2248 Miss 1).  Ownership is
 -- decided per matched candidate, not per file: `path`'s own module
--- (`stdlibModuleOf path`) is threaded through so a candidate whose module IS that
+-- (`stdlibModuleOfFile`) is threaded through so a candidate whose module IS that
 -- file is never offered as a match (`firstMatchingModule` below).
 --
 -- Ownership needs BOTH conjuncts.  A basename match alone is not ownership:
 -- `/tmp/whatever/list.mdk` is not `stdlib/list.mdk`, and keying the exemption
 -- on the basename ALONE re-created #2248 Miss 1 one level down — any file
 -- anywhere named `list.mdk` became blanket-exempt from every `list` export.
--- So the linted file must ALSO actually be under `stdlib/` (`isStdlibPath`)
+-- So the linted file must ALSO actually be a stdlib file (`isStdlibFile`)
 -- before it can own anything; outside stdlib the owner is `None` and no
 -- candidate is ever skipped.
 ruleStdlibReimpl : StdlibIndex ->
@@ -130,7 +130,7 @@ ruleStdlibReimpl : StdlibIndex ->
 ruleStdlibReimpl idx path facts _ prog =
   -- both hoisted out of the per-def loop: `stdlibIndexNames` sorts the whole
   -- key set on every call, and the signature map is one pass over the file.
-  let ownMod = stdlibModuleOf path
+  let ownMod = stdlibModuleOfFile facts path
   let names = stdlibIndexNames idx
   let sigs = sigTyMapOf prog
   -- every NAME this file itself declares in a type-ish namespace (#2327
