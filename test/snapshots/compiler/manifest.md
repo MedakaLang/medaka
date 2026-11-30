@@ -1,5 +1,5 @@
 # META
-source_lines=443
+source_lines=474
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -391,11 +391,42 @@ targetProfile ls = match filter inTargetKey ls
       Err
         "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"
 
+{- | The line a fault of the manifest's `[target]` is at: the line
+   `targetProfile` reads `profile` from, else the first header that opens
+   `[target]` or one of its sub-tables.  A header is matched by the section it
+   opens, as `toml.parse` names it, so every spelling of it is the header.
+
+   > targetLine (readManifestText "[package]\nname = \"x\"\n\n[target]\nprofile = 5")
+   Some 5
+
+   > targetLine (readManifestText "[package]\n\n[ target ]\nprofil = \"wasmgc/node\"")
+   Some 3
+
+   > targetLine (readManifestText "[\"target\"]\nprofil = \"wasmgc/node\"")
+   Some 1
+
+   > targetLine (readManifestText "[package]\nname = \"x\"")
+   None -}
+export
+targetLine : List ManifestLine -> Option Int
+targetLine ls = match linesOfKey (== "target") "profile" (filter inTargetKey ls)
+  (KeyLine n _ _ _ _) :: _ => Some n
+  _ => targetHeaderLine ls
+
+targetHeaderLine : List ManifestLine -> Option Int
+targetHeaderLine [] = None
+targetHeaderLine ((HeaderLine n section _ _) :: rest) =
+  if inTarget section then Some n else targetHeaderLine rest
+targetHeaderLine (_ :: rest) = targetHeaderLine rest
+
 -- Whether a line is a key of `[target]` or one of its sub-tables.
 inTargetKey : ManifestLine -> Bool
-inTargetKey (KeyLine _ section _ _ _) =
-  section == "target" || startsWith "target." section
+inTargetKey (KeyLine _ section _ _ _) = inTarget section
 inTargetKey _ = False
+
+-- Whether [section] is `[target]` or one of its sub-tables.
+inTarget : String -> Bool
+inTarget section = section == "target" || startsWith "target." section
 
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).
@@ -512,9 +543,17 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig true "targetProfile" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "targetProfile" ((PVar "ls")) (EMatch (EApp (EApp (EVar "filter") (EVar "inTargetKey")) (EVar "ls")) (arm (PList) () (EApp (EVar "Ok") (EVar "None"))) (arm (PVar "stated") () (EMatch (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "target"))) (ELit (LString "profile"))) (EVar "stated")) (arm (PCon "Some" (PCon "TString" (PVar "p"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "p")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "profile"))) (ELit (LString "a profile name, such as `profile = \"wasmgc/node\"`"))))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"))))))))
+(DTypeSig true "targetLine" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "targetLine" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "linesOfKey") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "target"))))) (ELit (LString "profile"))) (EApp (EApp (EVar "filter") (EVar "inTargetKey")) (EVar "ls"))) (arm (PCons (PCon "KeyLine" (PVar "n") PWild PWild PWild PWild) PWild) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EApp (EVar "targetHeaderLine") (EVar "ls")))))
+(DTypeSig false "targetHeaderLine" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "targetHeaderLine" ((PList)) (EVar "None"))
+(DFunDef false "targetHeaderLine" ((PCons (PCon "HeaderLine" (PVar "n") (PVar "section") PWild PWild) (PVar "rest"))) (EIf (EApp (EVar "inTarget") (EVar "section")) (EApp (EVar "Some") (EVar "n")) (EApp (EVar "targetHeaderLine") (EVar "rest"))))
+(DFunDef false "targetHeaderLine" ((PCons PWild (PVar "rest"))) (EApp (EVar "targetHeaderLine") (EVar "rest")))
 (DTypeSig false "inTargetKey" (TyFun (TyCon "ManifestLine") (TyCon "Bool")))
-(DFunDef false "inTargetKey" ((PCon "KeyLine" PWild (PVar "section") PWild PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "section") (ELit (LString "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "target."))) (EVar "section"))))
+(DFunDef false "inTargetKey" ((PCon "KeyLine" PWild (PVar "section") PWild PWild PWild)) (EApp (EVar "inTarget") (EVar "section")))
 (DFunDef false "inTargetKey" (PWild) (EVar "False"))
+(DTypeSig false "inTarget" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "inTarget" ((PVar "section")) (EBinOp "||" (EBinOp "==" (EVar "section") (ELit (LString "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "target."))) (EVar "section"))))
 (DTypeSig true "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKey" ((PVar "section") (PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "section")))) (EVar "key")))
 (DTypeSig true "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
@@ -591,9 +630,17 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig true "targetProfile" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "targetProfile" ((PVar "ls")) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "inTargetKey")) (EVar "ls")) (arm (PList) () (EApp (EVar "Ok") (EVar "None"))) (arm (PVar "stated") () (EMatch (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "target"))) (ELit (LString "profile"))) (EVar "stated")) (arm (PCon "Some" (PCon "TString" (PVar "p"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "p")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "profile"))) (ELit (LString "a profile name, such as `profile = \"wasmgc/node\"`"))))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"))))))))
+(DTypeSig true "targetLine" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "targetLine" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "linesOfKey") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "target"))))) (ELit (LString "profile"))) (EApp (EApp (EMethodRef "filter") (EVar "inTargetKey")) (EVar "ls"))) (arm (PCons (PCon "KeyLine" (PVar "n") PWild PWild PWild PWild) PWild) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EApp (EVar "targetHeaderLine") (EVar "ls")))))
+(DTypeSig false "targetHeaderLine" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "targetHeaderLine" ((PList)) (EVar "None"))
+(DFunDef false "targetHeaderLine" ((PCons (PCon "HeaderLine" (PVar "n") (PVar "section") PWild PWild) (PVar "rest"))) (EIf (EApp (EVar "inTarget") (EVar "section")) (EApp (EVar "Some") (EVar "n")) (EApp (EVar "targetHeaderLine") (EVar "rest"))))
+(DFunDef false "targetHeaderLine" ((PCons PWild (PVar "rest"))) (EApp (EVar "targetHeaderLine") (EVar "rest")))
 (DTypeSig false "inTargetKey" (TyFun (TyCon "ManifestLine") (TyCon "Bool")))
-(DFunDef false "inTargetKey" ((PCon "KeyLine" PWild (PVar "section") PWild PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "section") (ELit (LString "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "target."))) (EVar "section"))))
+(DFunDef false "inTargetKey" ((PCon "KeyLine" PWild (PVar "section") PWild PWild PWild)) (EApp (EVar "inTarget") (EVar "section")))
 (DFunDef false "inTargetKey" (PWild) (EVar "False"))
+(DTypeSig false "inTarget" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "inTarget" ((PVar "section")) (EBinOp "||" (EBinOp "==" (EVar "section") (ELit (LString "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "target."))) (EVar "section"))))
 (DTypeSig true "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKey" ((PVar "section") (PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "section")))) (EVar "key")))
 (DTypeSig true "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))

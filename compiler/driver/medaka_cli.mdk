@@ -108,12 +108,16 @@ import support.timer.{
   flushPerfSinkProse,
 }
 import list.{sortOn, head, last}
-import driver.profile_select.{manifestProfileOf, carryProjectProfile}
+import driver.profile_select.{
+  ProfileFault(..), carryVerbProfile, dieManifestJson, profileFaultText,
+  selectProjectProfile
+}
 import types.target_profile.{
   Backend(..),
   buildableNames,
   lookupProfile,
   profileBackend,
+  profileName,
   runProfile,
   selectedProfile,
 }
@@ -847,7 +851,7 @@ runCheckCmd argv =
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      carryTargetProfile (lastValue "--target" a) stdlibDir target
+      carryVerbProfile dieMsg jsonMode (lastValue "--target" a) stdlibDir target
       let roots = targetSearchRoots stdlibDir target
       match readPreludeSources stdlibDir
         Err msg => dieMsg msg
@@ -1409,9 +1413,7 @@ runTargetGate jsonMode rel target pathMap mods analysis =
 -- table does not know aborts.
 carryTargetProfile : Option String -> String -> String -> <IO> Unit
 carryTargetProfile flagValue stdlibDir entry =
-  match carryProjectProfile flagValue stdlibDir entry
-    Ok _ => ()
-    Err m => dieMsg ("error: " ++ m)
+  carryVerbProfile dieMsg False flagValue stdlibDir entry
 
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
@@ -2526,7 +2528,8 @@ runBuildJsonEntry a = match parseBuildArgs a
     println (cjBuildFailedJson "" msg)
     stageExit 1
   Ok (input, outOpt, _) => match selectBuildProfile a input
-    Err msg =>
+    Err (ManifestFault le) => dieManifestJson (buildStdlibDir ()) input le
+    Err (ProfileUsage msg) =>
       println (cjBuildFailedJson "" msg)
       stageExit 1
     Ok target =>
@@ -2637,27 +2640,24 @@ parseTarget name = match lookupProfile name
 -- `build`'s profile: `--target`, else the manifest's `[target] profile`, else
 -- `llvm/native-posix`.  Its backend picks the emitter, and it is carried to the
 -- emitter child, which checks the program against it before lowering.
-selectBuildProfile : Args -> String -> <IO> Result String BuildTarget
-selectBuildProfile a input =
-  let named = match lastValue "--target" a
-    Some v => Ok v
-    None =>
-      let stdlibDir = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
-      map (optionOr "llvm/native-posix") (manifestProfileOf stdlibDir input)
-  match named
-    Err m => Err ("error: " ++ m)
-    Ok name => match lookupProfile name
-      Err m => Err ("error: " ++ m)
-      Ok p => do
-        target <- parseTarget name
-        let _ = selectedProfile := Some p
-        Ok target
+selectBuildProfile : Args -> String -> <IO> Result ProfileFault BuildTarget
+selectBuildProfile a input = do
+  let flag = lastValue "--target" a
+  selected <- selectProjectProfile flag (buildStdlibDir ()) input
+  let name = optionOr "llvm/native-posix" (map profileName selected)
+  p <- mapErr (m => ProfileUsage ("error: " ++ m)) (lookupProfile name)
+  target <- mapErr ProfileUsage (parseTarget name)
+  let _ = selectedProfile := Some p
+  Ok target
+
+buildStdlibDir : Unit -> <IO> String
+buildStdlibDir () = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
 
 buildTargetOrDie : Args -> String -> <IO> BuildTarget
 buildTargetOrDie a input = match selectBuildProfile a input
   Ok target => target
-  Err msg =>
-    dieMsg msg
+  Err fault =>
+    dieMsg (profileFaultText fault)
     TNative
 
 finishBuildArgs : List String ->
@@ -4584,10 +4584,12 @@ runLspCmd (bad :: _) =
 runLspServerFromEnv : Unit -> <IO> Unit
 runLspServerFromEnv _ =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let stdlibDir = root ++ "/stdlib"
   let r = do
-    prelude <- readPreludeSources (root ++ "/stdlib")
+    prelude <- readPreludeSources stdlibDir
     let _ = loadCheckPrelude prelude
-    Ok (runServer prelude.pnRuntimeSrc prelude.pnCoreSrc medakaVersion)
+    Ok
+      (runServer prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir medakaVersion)
   match r
     Err msg => dieMsg msg
     Ok v => v
