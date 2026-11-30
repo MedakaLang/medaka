@@ -279,6 +279,23 @@ test "reached externs: each with the chain from its root, and none reached only 
     ]
     (reachedExternChains None [] [("main", main)])
 
+test "all clauses contribute extern routes and the latest clause wins a shared route" =
+  let decls = [
+    mkExtern False "shared" (TyVar "a"),
+    mkExtern False "firstOnly" (TyVar "a"),
+    funDecl "main" ["pick"],
+    funDecl "pick" ["left"],
+    funDecl "pick" ["right"],
+    funDecl "left" ["shared", "firstOnly"],
+    funDecl "right" ["shared"],
+  ]
+  expectEqual
+    [
+      (("entry", "shared"), ["main", "pick", "right", "shared"]),
+      (("entry", "firstOnly"), ["main", "pick", "left", "firstOnly"]),
+    ]
+    (reachedExternChains None [] [("entry", decls)])
+
 test "reached externs: a reference reaches the declaration it resolves to" =
   let lib = [
     mkExtern True "aliased" (TyVar "a"),
