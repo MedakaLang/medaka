@@ -4688,10 +4688,59 @@ long long mdk_net_shutdown(long long fd_tagged, long long how_tagged) {
   return mdk_ok(1);  /* Ok () */
 }
 
-/* netClose : fd -> Result String Unit — close(2); idempotent-safe. */
+/* The addresses a non-blocking dial has not tried yet, keyed by the descriptor
+ * number the caller holds (see mdk_net_connect_start).  The table is indexed
+ * by descriptor number so the lookup every close makes costs the same however
+ * many dials are in flight.  The copy holds at most MDK_NET_DIAL_MAX addresses:
+ * a name with more than that is dialled on its first MDK_NET_DIAL_MAX + 1. */
+#define MDK_NET_DIAL_MAX 16
+typedef struct {
+  int family, socktype, protocol;
+  socklen_t len;
+  struct sockaddr_storage addr;
+} mdk_net_dial_addr;
+typedef struct {
+  int count, next;
+  mdk_net_dial_addr addrs[MDK_NET_DIAL_MAX];
+} mdk_net_dial;
+static mdk_net_dial **mdk_net_dials = NULL;
+static int mdk_net_dials_cap = 0;
+static pthread_mutex_t mdk_net_dials_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Detaches the entry for `fd`, if any; the caller owns (and frees) it. */
+static mdk_net_dial *mdk_net_dial_take(int fd) {
+  mdk_net_dial *d = NULL;
+  pthread_mutex_lock(&mdk_net_dials_lock);
+  if (fd >= 0 && fd < mdk_net_dials_cap) { d = mdk_net_dials[fd]; mdk_net_dials[fd] = NULL; }
+  pthread_mutex_unlock(&mdk_net_dials_lock);
+  return d;
+}
+
+/* Stores `d` as the entry for `fd`.  When the table cannot grow, `d` is freed
+ * and the dial goes on with the one address it has. */
+static void mdk_net_dial_put(int fd, mdk_net_dial *d) {
+  pthread_mutex_lock(&mdk_net_dials_lock);
+  if (fd >= mdk_net_dials_cap) {
+    int cap = mdk_net_dials_cap ? mdk_net_dials_cap : 64;
+    while (cap <= fd) cap *= 2;
+    mdk_net_dial **grown = realloc(mdk_net_dials, sizeof *grown * (size_t)cap);
+    if (!grown) { pthread_mutex_unlock(&mdk_net_dials_lock); free(d); return; }
+    for (int i = mdk_net_dials_cap; i < cap; i++) grown[i] = NULL;
+    mdk_net_dials = grown;
+    mdk_net_dials_cap = cap;
+  }
+  free(mdk_net_dials[fd]);
+  mdk_net_dials[fd] = d;
+  pthread_mutex_unlock(&mdk_net_dials_lock);
+}
+
+/* netClose : fd -> Result String Unit — close(2); idempotent-safe.  A dial
+ * abandoned before it finished (a deadline give-up) still has its untried
+ * addresses in the table above; they go with the descriptor. */
 long long mdk_net_close(long long fd_tagged) {
   int fd = MDK_NET_UNTAG(fd_tagged);
   if (fd < 0) return mdk_ok(1);
+  free(mdk_net_dial_take(fd));
   if (close(fd) != 0 && errno != EBADF) return mdk_err(mdk_str_cstr(strerror(errno)));
   return mdk_ok(1);  /* Ok () */
 }
@@ -4833,14 +4882,39 @@ static int mdk_net_would_block(int e) {
   return e == EAGAIN || e == EWOULDBLOCK || e == EINPROGRESS || e == EINTR;
 }
 
+/* Opens a non-blocking socket and starts its connect to one address.  Returns
+ * 1 when the connect completed at once, 0 when it is in flight (the socket in
+ * *fd_out either way), and -1 when it failed at once (errno in *last). */
+static int mdk_net_dial_one(int family, int socktype, int protocol,
+                            const struct sockaddr *addr, socklen_t len,
+                            int *fd_out, int *last) {
+  int fd = socket(family, socktype, protocol);
+  if (fd < 0) { *last = errno; return -1; }
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    *last = errno; close(fd); return -1;
+  }
+#ifdef SO_NOSIGPIPE
+  { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
+#endif
+  if (connect(fd, addr, len) == 0) { *fd_out = fd; return 1; }
+  if (mdk_net_would_block(errno)) { *fd_out = fd; return 0; }
+  *last = errno; close(fd);
+  return -1;
+}
+
 /* netConnectStart : host -> port -> Result String Int (a handshake under way)
  * O_NONBLOCK goes on BEFORE connect(2), so EINPROGRESS is the ordinary answer
  * and an immediate success (common on loopback) is the other; both hand back the
  * descriptor, and netConnectCheck below is what tells them apart.  Resolution is
  * still getaddrinfo and still blocks: only the handshake is deferred.
- * Unlike mdk_net_tcp_connect this does NOT walk the whole address list to
- * completion — a caller cannot park on a descriptor it was never handed, so the
- * first address whose connect either succeeds or starts is the one returned. */
+ * The first address whose connect succeeds or starts is the one returned.
+ * When its handshake is still in flight, the addresses after it are kept in
+ * the dial table under the returned descriptor number, and netConnectCheck
+ * dials them in turn when a handshake fails, onto that same number.  The walk
+ * is sequential, not RFC 8305 happy eyeballs: an address that never answers
+ * holds the dial until the caller's deadline gives up on it, and the addresses
+ * after it are not tried. */
 long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   const char *host = (const char *)host_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
@@ -4849,24 +4923,63 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   hints.ai_socktype = SOCK_STREAM;
   int gai = getaddrinfo(host, port, &hints, &res);
   if (gai != 0) return mdk_err(mdk_str_cstr(gai_strerror(gai)));
-  int fd = -1, last = 0;
+  int fd = -1, last = 0, pending = 0;
   for (ai = res; ai; ai = ai->ai_next) {
-    fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-    if (fd < 0) { last = errno; continue; }
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-      last = errno; close(fd); fd = -1; continue;
+    int started = mdk_net_dial_one(ai->ai_family, ai->ai_socktype, ai->ai_protocol,
+                                   ai->ai_addr, ai->ai_addrlen, &fd, &last);
+    if (started < 0) continue;
+    pending = started == 0;
+    break;
+  }
+  if (fd < 0) { freeaddrinfo(res); return mdk_err(mdk_str_cstr(strerror(last))); }
+  /* A number a closed descriptor once held may still carry that dial's entry
+   * if it was closed by a path other than netClose. */
+  free(mdk_net_dial_take(fd));
+  if (pending && ai->ai_next) {
+    mdk_net_dial *d = malloc(sizeof *d);
+    if (d) {
+      d->count = 0; d->next = 0;
+      for (struct addrinfo *rest = ai->ai_next; rest && d->count < MDK_NET_DIAL_MAX;
+           rest = rest->ai_next) {
+        if (rest->ai_addrlen > sizeof d->addrs[0].addr) continue;
+        mdk_net_dial_addr *a = &d->addrs[d->count++];
+        a->family = rest->ai_family;
+        a->socktype = rest->ai_socktype;
+        a->protocol = rest->ai_protocol;
+        a->len = rest->ai_addrlen;
+        memcpy(&a->addr, rest->ai_addr, rest->ai_addrlen);
+      }
+      mdk_net_dial_put(fd, d);
     }
-    if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
-    if (mdk_net_would_block(errno)) break;
-    last = errno; close(fd); fd = -1;
   }
   freeaddrinfo(res);
-  if (fd < 0) return mdk_err(mdk_str_cstr(strerror(last)));
-#ifdef SO_NOSIGPIPE
-  { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
-#endif
   return mdk_ok(MDK_NET_TAG(fd));
+}
+
+/* Dials the next untried address of `d` onto descriptor number `fd`, the
+ * failed socket's, which dup2 closes, so the caller's handle and any wait set
+ * holding that number stay valid.  An address whose connect fails at once is
+ * passed over.  `last` holds the latest failure on entry and on return.
+ * Returns 1 when a connect completed, 0 when one is in flight, -1 when no
+ * address is left; `d` is freed unless the dial is in flight with addresses
+ * still untried, in which case it is back in the table. */
+static int mdk_net_dial_next(int fd, mdk_net_dial *d, int *last) {
+  while (d && d->next < d->count) {
+    mdk_net_dial_addr *a = &d->addrs[d->next++];
+    int fresh = -1;
+    int started = mdk_net_dial_one(a->family, a->socktype, a->protocol,
+                                   (struct sockaddr *)&a->addr, a->len, &fresh, last);
+    if (started < 0) continue;
+    int moved = dup2(fresh, fd);
+    if (moved < 0) *last = errno;
+    close(fresh);
+    if (moved < 0) break;
+    if (started == 0 && d->next < d->count) { mdk_net_dial_put(fd, d); return 0; }
+    free(d);
+    return started;
+  }
+  free(d);
+  return -1;
 }
 
 /* netConnectCheck : fd -> Result String (Option Unit) — None = still in flight.
@@ -4875,7 +4988,12 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
  * unconnected descriptor for a connected one.  poll(2) with a zero timeout is
  * the discriminator — writability is what completing the handshake signals —
  * and SO_ERROR then says whether what completed was a connection or a refusal.
- * POLLERR/POLLHUP arrive with SO_ERROR set, so they need no arm of their own. */
+ * POLLERR/POLLHUP arrive with SO_ERROR set, so they need no arm of their own.
+ * A failed handshake with addresses left in the dial table starts the next
+ * one on the same descriptor number and answers for that one instead; the
+ * `Err` that ends a walk carries the last address's failure.  A failure of
+ * poll(2) or getsockopt(2) itself is not an address's answer: it ends the
+ * dial with that `Err` and no further address is tried. */
 long long mdk_net_connect_check(long long fd_tagged) {
   struct pollfd pfd;
   pfd.fd = MDK_NET_UNTAG(fd_tagged);
@@ -4884,14 +5002,26 @@ long long mdk_net_connect_check(long long fd_tagged) {
   int rc = poll(&pfd, 1, 0);
   if (rc < 0) {
     if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err(mdk_str_cstr(strerror(errno)));
+    int e = errno;
+    free(mdk_net_dial_take(pfd.fd));
+    return mdk_err(mdk_str_cstr(strerror(e)));
   }
   if (rc == 0 || !(pfd.revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL)))
     return mdk_ok(mdk_none());
   int err = 0; socklen_t len = sizeof err;
-  if (getsockopt(pfd.fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0)
-    return mdk_err(mdk_str_cstr(strerror(errno)));
-  if (err != 0) return mdk_err(mdk_str_cstr(strerror(err)));
+  if (getsockopt(pfd.fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) {
+    int e = errno;
+    free(mdk_net_dial_take(pfd.fd));
+    return mdk_err(mdk_str_cstr(strerror(e)));
+  }
+  if (err != 0) {
+    switch (mdk_net_dial_next(pfd.fd, mdk_net_dial_take(pfd.fd), &err)) {
+      case 0: return mdk_ok(mdk_none());
+      case 1: return mdk_ok(mdk_some(1));  /* Ok (Some ()) */
+      default: return mdk_err(mdk_str_cstr(strerror(err)));
+    }
+  }
+  free(mdk_net_dial_take(pfd.fd));
   return mdk_ok(mdk_some(1));  /* Ok (Some ()) */
 }
 

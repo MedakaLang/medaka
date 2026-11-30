@@ -1,5 +1,5 @@
 # META
-source_lines=415
+source_lines=421
 stages=DESUGAR,MARK
 # SOURCE
 -- net_async.mdk — the non-blocking half of `net`, over the async scheduler.
@@ -54,6 +54,12 @@ import time.{Duration}
 
 {- | Connects to `host` on `port`, parking until the handshake finishes
    instead of blocking the thread.
+
+   Each address `host` resolves to is dialled in turn, the next one when the
+   handshake with the one before it fails, all within the one wait
+   (`connectWithin`'s `d` bounds them together). An address that never
+   answers holds the dial, and the addresses after it are not tried. The
+   `Err` of a dial that reached none of them is the last address's.
 
    The returned socket is already non-blocking. Resolving `host` still
    blocks; only the handshake parks, which is the wait an unreachable or
