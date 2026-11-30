@@ -1,5 +1,5 @@
 # META
-source_lines=5842
+source_lines=5843
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -2222,6 +2222,7 @@ armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
   | probeBackendOf engine == Some backend = Some arms
 armResultsFor _ _ = None
 
+export
 filterMatchedNothingText : String -> String
 filterMatchedNothingText target =
   "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
@@ -6081,7 +6082,7 @@ summaryLineFor lead line
 (DTypeSig false "armResultsFor" (TyFun (TyCon "Engine") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyApp (TyCon "Option") (TyCon "NativeArmResults")))))
 (DFunDef false "armResultsFor" ((PVar "engine") (PCon "Some" (PAs "arms" (PCon "NativeArmResults" (PVar "backend") PWild PWild PWild PWild)))) (EIf (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "engine")) (EApp (EVar "Some") (EVar "backend"))) (EApp (EVar "Some") (EVar "arms")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "armResultsFor" (PWild PWild) (EVar "None"))
-(DTypeSig false "filterMatchedNothingText" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "filterMatchedNothingText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "filterMatchedNothingText" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": --filter matched no doctests, props, or `test \"…\"` decls"))))
 (DTypeSig false "filterMatchedNothingNotice" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "filterMatchedNothingNotice" ((PVar "target")) (EApp (EVar "ePutStrLn") (EApp (EVar "filterMatchedNothingText") (EVar "target"))))
@@ -6845,7 +6846,7 @@ summaryLineFor lead line
 (DTypeSig false "armResultsFor" (TyFun (TyCon "Engine") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyApp (TyCon "Option") (TyCon "NativeArmResults")))))
 (DFunDef false "armResultsFor" ((PVar "engine") (PCon "Some" (PAs "arms" (PCon "NativeArmResults" (PVar "backend") PWild PWild PWild PWild)))) (EIf (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "engine")) (EApp (EVar "Some") (EVar "backend"))) (EApp (EVar "Some") (EVar "arms")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "armResultsFor" (PWild PWild) (EVar "None"))
-(DTypeSig false "filterMatchedNothingText" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "filterMatchedNothingText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "filterMatchedNothingText" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": --filter matched no doctests, props, or `test \"…\"` decls"))))
 (DTypeSig false "filterMatchedNothingNotice" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "filterMatchedNothingNotice" ((PVar "target")) (EApp (EVar "ePutStrLn") (EApp (EVar "filterMatchedNothingText") (EVar "target"))))

@@ -251,6 +251,7 @@ import eval.eval.{
 import tools.test_cmd.{
   runTestGradedReport,
   filterMatchedNothing,
+  filterMatchedNothingText,
   testHelpText,
   testArgSpec,
   parseTestEngines,
@@ -3286,8 +3287,7 @@ runTestJsonCmd engines cases filterOpt target =
     _ <- parseTargetOrRefuse target tsrc
     let userDecls = targetDesugared tsrc
     if filterMatchedNothing filterOpt tsrc userDecls then
-      Err
-        "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
+      Err (filterMatchedNothingText target)
     else
       let (typeError, runs, props, tests, typecheckSkipped) =
         runTestGradedReport

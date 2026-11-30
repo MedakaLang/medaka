@@ -2218,6 +2218,7 @@ armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
   | probeBackendOf engine == Some backend = Some arms
 armResultsFor _ _ = None
 
+export
 filterMatchedNothingText : String -> String
 filterMatchedNothingText target =
   "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
