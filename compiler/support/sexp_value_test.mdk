@@ -221,6 +221,20 @@ test "the cursor reads the whole Int range and refuses past it" =
     expectTrue (cursorFailed huge),
   ]
 
+test "decimal failures leave the cursor at the first uncommitted byte" =
+  let read text =
+    let cur = cursorOf text
+    let value = cursorInt cur
+    (value, cursorOffset cur, cursorFailed cur)
+  expectAll [
+    expectEqual (0, 1, True) (read "-"),
+    expectEqual (0, 1, True) (read "--1"),
+    expectEqual (0, 2, True) (read "12x"),
+    expectEqual (0, 19, True) (read "4611686018427387904"),
+    expectEqual (0, 0, True) (read "-4611686018427387905"),
+    expectEqual (-12, 3, False) (read "-12)"),
+  ]
+
 test "a one-byte atom reads as its byte and a longer one is refused" =
   let ok = cursorOf " t f "
   let first = cursorChar ok
