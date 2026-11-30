@@ -77,7 +77,7 @@ import frontend.resolve.{
   resolvedModules,
 }
 import driver.loader.{
-  loadProgramFilesLocatedCachedSourcesE,
+  loadProgramFilesLocatedCachedSourcesNotesE,
   stdlibOwnership,
   dropPathTriple,
   modIdToPath,
@@ -97,6 +97,7 @@ import driver.interface_files.{
   loadPreludeElab,
   treesLoaded,
   seedStdlibTreeFiles,
+  shippedModuleParser,
   shippedInputs,
   withHeldPrelude,
   FileVerdict,
@@ -1281,7 +1282,8 @@ prepareMultiParts request =
   let csrc = request.mrCoreSrc
   let stdlibDir = request.mrStdlibDir
   let (loaded, sources) = perfRow "test-load" target (_ =>
-    loadProgramFilesLocatedCachedSourcesE
+    loadProgramFilesLocatedCachedSourcesNotesE
+      (shippedModuleParser (msg => reportTestLine (Some msg)) request.mrShipped)
       (Ref omEmpty)
       (_ => None)
       target
@@ -1292,7 +1294,7 @@ prepareMultiParts request =
       preparedPair (TestPairErr (loadErrorMessage le)),
       request.mrSynthResults,
     )
-    Ok mods =>
+    Ok (mods, _) =>
       modulePathMap := map modIdToPath mods
       let sibling = siblingPairsOf roots mods
       -- The graph as written is resolved once, and every reader of it (the gate,

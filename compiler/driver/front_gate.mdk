@@ -11,6 +11,7 @@ import frontend.ast.{Decl}
 import json.{Json(..), parse, stringify}
 import frontend.parser.{
   parseResult,
+  parseLocatedResult,
   ParseError,
   parseErrorDiagnostic,
 }
@@ -49,6 +50,8 @@ import driver.diagnostics.{
 }
 import driver.loader.{
   LoadError(..),
+  ModuleParser,
+  loadProgramFilesUsing,
   OverrideNote,
   dropPathTriple,
   targetSearchRoots,
@@ -122,9 +125,19 @@ frontGate : Bool ->
   String ->
   String ->
   <IO> Result String FrontGraph
-frontGate allowInternal stdlibDir rsrc csrc entry =
+frontGate = frontGateUsing (_ src => parseLocatedResult src)
+
+export
+frontGateUsing : ModuleParser ->
+  Bool ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String FrontGraph
+frontGateUsing parser allowInternal stdlibDir rsrc csrc entry =
   let roots = targetSearchRoots stdlibDir entry
-  match loadProgramFilesLocatedNotesE (_ => None) entry roots
+  match loadProgramFilesUsing parser (_ => None) entry roots
     Err lerr => Err (loadRefusal stdlibDir entry lerr)
     Ok (mods, notes) =>
       emitOverrideNotes notes

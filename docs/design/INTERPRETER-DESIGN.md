@@ -578,9 +578,10 @@ Plain eval `run` reads the marked stdlib trees and their evidence from each
 `.mdke`, bound to the exact companion `.mdki`. The reader relocates each module's
 evidence block and binder ordinals before the graph's final elaboration.
 Plain native `build` reads the same files in its emitter child using the compiler
-identity passed by the parent. The four-import `check`, `run` and `build` each
-check only the entry module. The native test child's scratch program also uses
-this path. The parent of a plain multi-module test reads the files once. A
+identity passed by the parent. The four-import plain `check`, `run` and `build`
+each parse and typecheck only the entry module. Native test probes also load
+verified syntax for their imports. The test supervisor reports damaged files
+once and chooses source fallback or strict refusal. The parent of a plain multi-module test reads the files once. A
 sibling's subject is checked from source so its private bindings are available.
 When interpreter doctests add examples to the entry, both elaborations share
 the relocated stdlib trees and the first drive's source-import recordings.
