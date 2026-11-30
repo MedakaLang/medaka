@@ -1,5 +1,5 @@
 # META
-source_lines=1115
+source_lines=1108
 stages=DESUGAR,MARK
 # SOURCE
 {- interface_cmd.mdk: `medaka interface write|show|verify`, the driver for the
@@ -54,7 +54,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{openWalk, resolveGraph}
 import frontend.parser.{parseLocated}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
-import support.stage_count.{stageExit}
+import support.stage_count.{failWith, stageExit}
 import support.util.{joinNl, joinWith, lookupAssoc, envOr}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_frame.{KeyGate, noGate, sha256Hex}
@@ -365,13 +365,6 @@ moveFile st = match rename st.stStaging st.stTarget
   Ok _ => Ok ()
   Err e =>
     Err "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{hostText e}"
-
-failWith : String -> <IO> Unit
--- The same two lines as `entries/entry_support.mdk`'s `failWith`; a tool cannot import an entry.
--- lint-disable-next-line rule-duplicate-body
-failWith msg =
-  ePutStrLn msg
-  stageExit 1
 
 -- The `show` failure for a file that could not be read.
 cannotReadInterface : String -> String -> <IO> Unit
@@ -1135,7 +1128,7 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
-(DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("support" "stage_count") ((mem "failWith" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "envOr" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "renderAtom" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "KeyGate" false) (mem "noGate" false) (mem "sha256Hex" false))))
@@ -1202,8 +1195,6 @@ runInterfaceCmd (sub :: _) =
 (DFunDef false "stageFile" ((PVar "st")) (EMatch (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "st") "stStaging")) (EFieldAccess (EVar "st") "stText")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "st") "stStaging"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig false "moveFile" (TyFun (TyCon "Staged") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "moveFile" ((PVar "st")) (EMatch (EApp (EApp (EVar "rename") (EFieldAccess (EVar "st") "stStaging")) (EFieldAccess (EVar "st") "stTarget")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot move `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "st") "stStaging"))) (ELit (LString "` to `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "st") "stTarget"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))))
-(DTypeSig false "failWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "cannotReadInterface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "cannotReadInterface" ((PVar "path") (PVar "e")) (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: cannot read `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))
 (DTypeSig false "unstampedRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -1345,7 +1336,7 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
-(DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
+(DUse false (UseGroup ("support" "stage_count") ((mem "failWith" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "envOr" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "renderAtom" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "KeyGate" false) (mem "noGate" false) (mem "sha256Hex" false))))
@@ -1412,8 +1403,6 @@ runInterfaceCmd (sub :: _) =
 (DFunDef false "stageFile" ((PVar "st")) (EMatch (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "st") "stStaging")) (EFieldAccess (EVar "st") "stText")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "st") "stStaging"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig false "moveFile" (TyFun (TyCon "Staged") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "moveFile" ((PVar "st")) (EMatch (EApp (EApp (EVar "rename") (EFieldAccess (EVar "st") "stStaging")) (EFieldAccess (EVar "st") "stTarget")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot move `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "st") "stStaging"))) (ELit (LString "` to `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "st") "stTarget"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))))
-(DTypeSig false "failWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "cannotReadInterface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "cannotReadInterface" ((PVar "path") (PVar "e")) (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka interface show: cannot read `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))
 (DTypeSig false "unstampedRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))

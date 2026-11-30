@@ -2104,11 +2104,18 @@ servingKeys d = match d.fdMods
 -- Only tree files loaded for this drive have binders in its desugared graph.
 export
 servingTreeKeys : List String -> FrontDriveIn -> Option StepKeys
-servingTreeKeys [] _ = None
-servingTreeKeys seeded d =
+servingTreeKeys seeded d = savedTreeKeys seeded d.fdMods d.fdResolved
+
+export
+savedTreeKeys : List String ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  Option StepKeys
+savedTreeKeys [] _ _ = None
+savedTreeKeys seeded mods resolved =
   map
-    (_ => ReadOnlyTrees (fileStepKeys (omFromNames seeded omEmpty) d.fdMods))
-    (resolvedPreludeKey d.fdResolved)
+    (_ => ReadOnlyTrees (fileStepKeys (omFromNames seeded omEmpty) mods))
+    (resolvedPreludeKey resolved)
 
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a
 -- driver already produced: fold in each module's guard-exhaustiveness, `deriving`

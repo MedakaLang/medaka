@@ -516,6 +516,9 @@ does not apply, `MEDAKA_VM_LINK=closed`, or `--json` is selected. If user-only l
 cannot handle a program after a served drive, the run retries with the full drive.
 
 Plain `run` with the eval engine and the emitter child of a plain native `build` read the matching tree section and its companion facts.
+A plain multi-module `test` reads the same files. Interpreter doctests reuse the same
+relocated imports when they elaborate the entry a second time with its examples.
+A test sibling can use its subject's private bindings because the parent checks that module from source.
 Each reader moves the saved evidence into a fresh range and matches the saved binders to the declarations
 in this process. This lets one program import libraries written by separate compiler processes.
 A missing tree section falls back to source. A damaged tree file or a missing or mismatched

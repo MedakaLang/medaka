@@ -81,6 +81,7 @@ export data ServeState = ServeState {
   ssTrees : Bool,
   ssRecords : Bool,
   ssFileTrees : Bool,
+  ssSeeded : OrdMap String,
   ssCapture : OrdMap Unit,
   ssKeys : List (Option String),
   ssGraph : String,
@@ -107,15 +108,17 @@ serveStateOf : ServeOps ->
   (String, StepKeys) ->
   ServeState
 serveStateOf ops capture gctx modules (chain, keys) =
-  let (records, fileTrees, steps) = match keys
-    Recording ks => (True, False, ks)
-    ReadOnly ks => (False, False, ks)
-    ReadOnlyTrees ks => (False, True, ks)
+  let (records, fileTrees, seeded, steps) = match keys
+    Recording ks => (True, False, omEmpty, ks)
+    RecordingWithTrees ks files => (True, True, files, ks)
+    ReadOnly ks => (False, False, omEmpty, ks)
+    ReadOnlyTrees ks => (False, True, omEmpty, ks)
   ServeState {
     ssOps = ops,
     ssTrees = False,
     ssRecords = records,
     ssFileTrees = fileTrees,
+    ssSeeded = seeded,
     ssCapture = capture,
     ssKeys = steps,
     ssGraph =
@@ -180,13 +183,8 @@ serveStep st mid prog prev =
   let unrecorded done = (done, diagsServe (unrecordedState next mid))
   match stepSource st prev mid
     Some source =>
-      let key = ModuleKey {
-        mkModule = mid,
-        mkSource = source,
-        mkImports = importIdentities st (dedup (useModuleIds prog)),
-        mkGraph = graphPart st prev,
-      }
-      match servable st (moduleCacheHit key)
+      let (key, hit) = lookupStep st prev mid source (dedup (useModuleIds prog))
+      match hit
         Some mi =>
           let ((_, (schemes, errs, warns)), own) =
             applyModuleInterface prev.mcGraph (fileServed st mi)
@@ -219,6 +217,34 @@ serveStep st mid prog prev =
               recordScoped next key before mctx own private done mark)
     None => ServeCheck (_ _ _ done => unrecorded done)
 
+-- Relocated files use their import closure and IO join. Any module the drive
+-- checks is recorded under the full graph key, including a subject or capture
+-- whose private bindings or invocation view a file cannot supply.
+lookupStep : ServeState ->
+  ModuleCtx ->
+  String ->
+  String ->
+  List String ->
+  (ModuleKey, Option ModuleInterface)
+lookupStep st prev mid source imports =
+  let lookup =
+    policy =>
+      let key = ModuleKey {
+        mkModule = mid,
+        mkSource = source,
+        mkImports = importIdentities policy imports,
+        mkGraph = graphPart policy prev,
+      }
+      (key, servable st (moduleCacheHit key))
+  match omLookup mid st.ssSeeded
+    Some serial if fileEligible
+      st
+      prev
+      mid => match lookup { st | ssRecords = False }
+      (key, Some mi) if moduleInterfaceIdentity mi == serial => (key, Some mi)
+      _ => lookup st
+    _ => lookup st
+
 -- Each of [imports] with the identity the drive gave it.  A recording drive
 -- names every import, the prelude with no identity; a read-only drive names only
 -- the modules it stepped before, as an interface file's reader does
@@ -237,12 +263,11 @@ importIdentities st imports
 stepSource : ServeState -> ModuleCtx -> String -> Option String
 stepSource st prev mid = match st.ssKeys
   (Some source) :: _ =>
-    if st.ssRecords
-      || not (isSubject prev mid || omHasKey mid st.ssCapture) then
-      Some source
-    else
-      None
+    if st.ssRecords || fileEligible st prev mid then Some source else None
   _ => None
+
+fileEligible : ServeState -> ModuleCtx -> String -> Bool
+fileEligible st prev mid = not (isSubject prev mid || omHasKey mid st.ssCapture)
 
 -- Whether [mid] is a test subject of the graph [prev] belongs to: a module its
 -- sibling sees in the full view, so one whose private bindings the drive keeps.

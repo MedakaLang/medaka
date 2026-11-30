@@ -182,11 +182,15 @@ input; the prelude is checked at build time only.
 **Met 2026-10-25 at `fba49724e`, with named exceptions** (epic #4206; PRs #4391, #4394,
 #4410, #4433, #4448, #4452). The prelude ships pre-checked and is not checked at run time; a
 module whose key matches is served in process by the diagnostics arm and the tree arm.
-Nothing is served across a process.
+At that milestone, reuse was confined to one process. The shipped stdlib now crosses the
+process boundary through the module interface and marked-tree files.
 
 Named exceptions:
 - `test_probe`, `test_doc_native`, `test_tonly_native` and `test_bytebuilder` stay named rows
-  of `test/arch_goldens/stage_counts.golden`: the `medaka test` native child checks its own graph.
+  of `test/arch_goldens/stage_counts.golden`. With fresh stdlib files the parent and its
+  native child together check 2, 2, 1 and 2 modules respectively. Each checks its own
+  entry when it elaborates. A sibling's subject is also checked when its private bindings
+  are needed. The native child builds its scratch program independently.
 - **C3b-2** (the module store and the `medaka test` parent/child reuse) was measured, not built,
   and ruled out 2026-10-25. The store saves at most 4.1% of the gate sample's CPU across its
   three key variants, and the handoff is CPU-negative today. #3902, #4279 and #2732 close on
