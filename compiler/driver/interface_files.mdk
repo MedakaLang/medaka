@@ -18,7 +18,7 @@ import types.effect_rows.{Atom}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..), fileKeysOf,
   moduleInterfaceIdentity, moduleSourceKey, seedModuleInterfaces,
-  forgetModuleInterfaces
+  forgetModuleInterfaces, moduleKeyText
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
@@ -782,7 +782,7 @@ seedModuleFiles : PreludeInputs ->
   List LoadedDecls ->
   <IO> List (String, FileVerdict)
 seedModuleFiles inputs owned loaded =
-  let done = seedFilesFrom FactFiles inputs owned loaded
+  let done = seedFilesFrom (FactFiles None) inputs owned loaded
   -- Even a fresh header is insufficient when an import could not be seeded.
   forgetModuleInterfaces
     (filterMap
@@ -790,7 +790,49 @@ seedModuleFiles inputs owned loaded =
       done.sdVerdicts)
   reverse done.sdVerdicts
 
-data SeedFiles = FactFiles | TreeFiles Int (OrdMap (List Decl))
+-- Reusing a verified fact keeps its serial stable across edits, so a project
+-- module importing it can serve its own recording. A receipt belongs to one
+-- session and survives only while the next graph still reads that file.
+-- The exact verified bytes avoid hashing an unchanged file on each edit.
+export data FactReceipt = FactReceipt String FileKey Int ModuleInterface
+
+data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
+
+data SeedFiles =
+  | FactFiles (Option FactMemo)
+  | TreeFiles Int (OrdMap (List Decl))
+
+export
+seedSessionFacts : Ref (OrdMap FactReceipt) ->
+  (String -> <IO> Unit) ->
+  PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> OrdMap String
+seedSessionFacts cache notice inputs owned loaded =
+  if inputs.pnCompiler == "" then
+    cache := omEmpty
+    omEmpty
+  else
+    let kept = Ref omEmpty
+    let done =
+      seedFilesFrom
+        (FactFiles (Some (FactMemo !cache kept)))
+        inputs
+        owned
+        loaded
+    cache := !kept
+    match moduleStaleLine (filter editorFileNotice (reverse done.sdVerdicts))
+      Some msg => notice msg
+      None => ()
+    done.sdSeeded
+
+-- An editor can change any import in memory. Source and import mismatches
+-- select the live graph silently, as a source mismatch does for saved syntax.
+editorFileNotice : (String, FileVerdict) -> Bool
+editorFileNotice (_, FileStale "source") = False
+editorFileNotice (_, FileStale "imports") = False
+editorFileNotice _ = True
 
 -- Each module id names the exact recording relocated onto this drive's binders.
 -- A missing dependency prevents a dependent's complete read.
@@ -905,33 +947,19 @@ seedOne : SeedFiles ->
   <IO> SeedState
 seedOne source join ids st (m, key) =
   let path = match source
-    FactFiles => moduleInterfacePath m.lmPath
+    FactFiles _ => moduleInterfacePath m.lmPath
     TreeFiles _ _ => m.lmPath ++ "e"
   if not
     (all (i => omHasKey i st.sdSeeded || not (omHasKey i ids)) m.lmImports) then
     let header = match source
-      FactFiles => factsFileCodec
+      FactFiles _ => factsFileCodec
       TreeFiles _ _ => treeFileCodec ""
     withVerdict st m (headerVerdict header key path)
   else match readFile path
     Err _ => withVerdict st m FileMissing
     Ok text =>
-      let codec = match source
-        FactFiles => Ok factsFileCodec
-        TreeFiles _ _ =>
-          map
-            treeFileCodec
-            (mapErr
-              (_ => StaleKey "interface (.mdki) missing")
-              (readFile (moduleInterfacePath m.lmPath)))
-      let decoded = do
-        chosen <- codec
-        decodeModuleSectionGatedWith
-          chosen
-          (keyDifference key)
-          (joins => any (j => joinKey j == joinKey join) joins)
-          (receiverKey join st m)
-          text
+      let receiver = receiverKey join st m
+      let decoded = readSeedSection source m.lmPath key join receiver text
       match decoded
         Err fault => withVerdict st m (FileStale (faultComponent fault))
         Ok (_, None) => withVerdict st m FileMissing
@@ -948,11 +976,46 @@ seedOne source join ids st (m, key) =
               m
               FileLoaded
 
+readSeedSection : SeedFiles ->
+  String ->
+  FileKey ->
+  List Atom ->
+  ModuleKey ->
+  String ->
+  <IO> Result InterfaceFault (Int, Option ModuleInterface)
+readSeedSection source path key join receiver text =
+  let decode =
+    codec =>
+      decodeModuleSectionGatedWith
+        codec
+        (keyDifference key)
+        (joins => any (j => joinKey j == joinKey join) joins)
+        receiver
+        text
+  match source
+    FactFiles None => decode factsFileCodec
+    FactFiles (Some (FactMemo old kept)) =>
+      let decoded = match omLookup key.fkModule old
+        Some (FactReceipt bytes valid high mi) if bytes == text
+          && isNone (keyDifference key valid)
+          && mi.miKeyText == moduleKeyText receiver => Ok (high, Some mi)
+        _ => decode factsFileCodec
+      match decoded
+        Ok (high, Some mi) =>
+          kept := omInsert key.fkModule (FactReceipt text key high mi) !kept
+          decoded
+        _ => decoded
+    TreeFiles _ _ => do
+      facts <- mapErr
+        (_ => StaleKey "interface (.mdki) missing")
+        (readFile (moduleInterfacePath path))
+      decode (treeFileCodec facts)
+
 seedValue : SeedFiles ->
   LoadedModule ->
   ModuleInterface ->
   Option ModuleInterface
-seedValue FactFiles _ mi = Some mi
+seedValue (FactFiles _) _ mi = Some mi
 seedValue (TreeFiles floor declarations) m mi = do
   trees <- mi.miTrees
   decls <- omLookup m.lmId declarations

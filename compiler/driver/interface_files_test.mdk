@@ -11,13 +11,15 @@ import test_process.{underRoot, withScratchDir}
 import list.{get, indexed, zip, take, drop}
 import string as S
 import support.util.{lookupAssoc}
+import support.ordmap.{omEmpty, omLookup}
 import driver.build_cmd.{readPreludeSourcesAs}
 import driver.loader.{loadProgramFilesLocatedE, loadErrorMessage}
 import driver.interface_files.{
   staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
-  stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedStdlibNotice
+  stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedStdlibNotice,
+  seedSessionFacts
 }
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), fileKeyText,
@@ -555,6 +557,43 @@ test "a warm server drops both an unreadable interface and its importer, then se
               (None, ["a", "b"]),
             ]
             rows)
+
+test "a session keeps valid interface identities and forgets files with unreadable dependencies" = withScratchDir
+  (root => match shipped ()
+    None => fail "could not read shipped prelude"
+    Some sh =>
+      let lib = root ++ "/stdlib"
+      let app = root ++ "/app"
+      let run = do
+        _ <- stageCheckRoot root
+        _ <- writeModules root
+        inputs <- readPreludeSourcesAs sh.shKey.ikCompiler lib
+        mods <- mapErr
+          loadErrorMessage
+          (loadProgramFilesLocatedE (_ => None) (app ++ "/main.mdk") [app, lib])
+        valid <- readFile (lib ++ "/a.mdki")
+        let cache = Ref omEmpty
+        let read =
+          () =>
+            let files = seedSessionFacts cache (_ => ()) inputs ["a", "b"] mods
+            (omLookup "a" files, omLookup "b" files)
+        let first = read ()
+        let warm = read ()
+        _ <- writeFile (lib ++ "/a.mdki") "torn"
+        let broken = read ()
+        _ <- writeFile (lib ++ "/a.mdki") valid
+        Ok (first, warm, broken, read ())
+      match run
+        Err e => fail e
+        Ok (first@(Some _, Some _), warm, broken, repaired@(Some _, Some _)) => expectAll
+          [
+            expectEqual first warm,
+            expectEqual (None, None) broken,
+            expectNotEqual first repaired,
+          ]
+        Ok _ =>
+          fail
+            "expected both modules to be served before damage and after repair")
 
 -- One spawned run: exit code (None when it did not start), stdout and stderr.
 data CheckRun = CheckRun {

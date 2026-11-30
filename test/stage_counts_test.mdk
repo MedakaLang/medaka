@@ -598,13 +598,13 @@ chainEntry = """import m1.{v1}
 main = println v1
 """
 
--- The `parse.prescan` count of a `lsp.<name>` row set.
-prescanOf : String -> List String -> Int
-prescanOf name rows =
+-- The requested stage count of a framed LSP session.
+lspCount : String -> String -> List String -> Int
+lspCount stage name rows =
   sum
     (filterMap
       (r => match split "\t" r
-        [k, n] => if k == "lsp.\{name}.parse.prescan" then toInt n else None
+        [k, n] => if k == "lsp.\{name}.\{stage}" then toInt n else None
         _ => None)
       rows)
 
@@ -628,8 +628,61 @@ test "stage_counts: a 30-module graph's second analyze parses only the edited en
         okTwo,
         expectEqual
           1
-          (prescanOf "chain_edit" rowsTwo - prescanOf "chain_open" rowsOne),
+          (lspCount "parse.prescan" "chain_edit" rowsTwo
+            - lspCount "parse.prescan" "chain_open" rowsOne),
       ])
+
+test "stage_counts: an editor parses and checks only the four-import entry on open and edit" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    let src = readText (fixture "startup4.mdk")
+    match writeFile path src
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{path}"
+        let open = [initializeMsg, initializedMsg, didOpenMsg uri src]
+        let tail = [shutdownMsg, exitMsg]
+        let (first, okFirst) =
+          lspRows dir "stdlib_open" "publishDiagnostics" (open ++ tail)
+        let (edit, okEdit) =
+          lspRows
+            dir
+            "stdlib_edit"
+            "publishDiagnostics"
+            (open ++ [didChangeMsg uri (src ++ "-- edit\n")] ++ tail)
+        expectAll [
+          okFirst,
+          okEdit,
+          expectEqual 1 (lspCount "parse.prescan" "stdlib_open" first),
+          expectEqual 2 (lspCount "parse.prescan" "stdlib_edit" edit),
+          expectEqual 1 (lspCount "typecheck.module" "stdlib_open" first),
+          expectEqual 2 (lspCount "typecheck.module" "stdlib_edit" edit),
+        ])
+
+test "stage_counts: an editor retains a project recording that imports a verified library" = withScratchDir
+  (dir =>
+    let src = "import middle.{v}\nmain = v\n"
+    let written = do
+      _ <- writeFile
+        (dir ++ "/middle.mdk")
+        "import u8 as U8\nexport v = U8.toInt (U8.truncate 42)\n"
+      writeFile (dir ++ "/main.mdk") src
+    match written
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{dir}/main.mdk"
+        let (rows, ok) = lspRows dir "stdlib_user_edit" "publishDiagnostics" [
+          initializeMsg,
+          initializedMsg,
+          didOpenMsg uri src,
+          didChangeMsg uri (src ++ "-- edit\n"),
+          shutdownMsg,
+          exitMsg,
+        ]
+        expectAll [
+          ok,
+          expectEqual 3 (lspCount "typecheck.module" "stdlib_user_edit" rows),
+        ])
 
 test "stage_counts: project type fixes do not reparse an open import" = withScratchDir
   (dir =>
@@ -658,6 +711,6 @@ test "stage_counts: project type fixes do not reparse an open import" = withScra
     expectAll [
       badOk,
       goodOk,
-      expectEqual 2 (prescanOf "type_fix" badRows),
-      expectEqual 2 (prescanOf "type_fixed" goodRows),
+      expectEqual 2 (lspCount "parse.prescan" "type_fix" badRows),
+      expectEqual 2 (lspCount "parse.prescan" "type_fixed" goodRows),
     ])
