@@ -150,7 +150,7 @@ sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> (Scheme, List 
 sigTyVarNames : Ty -> List String -> List String -> List String
 sigVarsFor : ModuleCtx -> Ty -> List String -> SigVars
 sigVarsForWith : ModuleCtx -> Ty -> List String -> List (String, Param) -> SigVars
-stampGraphDecls : List SiblingPair -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
+stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
 takeUntilInclusiveS : String -> List String -> List String

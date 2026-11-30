@@ -114,7 +114,11 @@ import frontend.name_scope.{
   NameBinding(..),
   NameScope,
   bareBinding,
+  declaredNames,
+  declaredValueSets,
+  namespaceBinding,
   occurrenceBinding,
+  spellingNs,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -131,8 +135,7 @@ import types.tc_occurrence.{
   pushRecDictAppGoal,
 }
 
--- #2705: mint the cells for one `EMethodAt` node and return the id the node
--- carries.
+-- Mint the cells for one `EMethodAt` node and return the id the node carries.
 mintMethodCell : ModuleCtx -> EvId
 mintMethodCell mctx = mintMethodCellRaw mctx "" None RNone []
 
@@ -272,11 +275,11 @@ prePassImplMethodScoped : ModuleCtx -> ArgRw -> ImplMethod -> ImplMethod
 prePassImplMethodScoped mctx rw (ImplMethod n ps e) =
   ImplMethod n ps (rewriteArgScoped mctx rw (boundOfList (patVarsListTc ps)) e)
 
--- #1031: `bound` is an OrdMap-backed SET (name -> ()), not a `List String`
+-- `bound` is an OrdMap keyed by name; membership is `omHasKey`, not a `List String`
 -- scanned by `contains` — a deep local nesting (N sequential lets, a reference
 -- to an outer binding) made `contains n bound` an O(depth) scan per EVar,
 -- O(depth²) over the body (the scope-refs shape).  `boundInsert`/`boundOfList`
--- extend it; membership is `omHasKey`.  A name maps to "" for an ordinary binder
+-- extend it.  A name maps to "" for an ordinary binder
 -- and to the renamed binder for a candidate let binder (`letPatRename`).
 boundInsert : List String -> OrdMap String -> OrdMap String
 boundInsert [] b = b
@@ -367,7 +370,9 @@ boundOfList ns = boundInsert ns omEmpty
 -- binders) extend `bound`; every other node recurses into its children with the
 -- same `bound`.
 rewriteArgScoped : ModuleCtx -> ArgRw -> OrdMap String -> Expr -> Expr
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: hot compiler path: the core pass lifts a where-go only when every call is a full
+-- application, and this function visits children through `map (rewriteArgScoped mctx rw bound)`,
+-- so the where-go form allocates a closure over `mctx` and `rw` on every entry.
 -- lint-disable-next-line rule-threaded-invariant
 rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (e@(EVar n | ERef n _))
   | omHasKey n bound = match omLookup n bound
@@ -583,26 +588,22 @@ rewriteArgStmts : ModuleCtx ->
   OrdMap String ->
   List DoStmt ->
   List DoStmt
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-rewriteArgStmts _mctx _ _ [] = []
-rewriteArgStmts mctx rw bound ((DoExpr e) :: rest) =
-  DoExpr (rewriteArgScoped mctx rw bound e)
-    :: rewriteArgStmts mctx rw bound rest
-rewriteArgStmts mctx rw bound ((DoBind p e) :: rest) =
-  DoBind p (rewriteArgScoped mctx rw bound e)
-    :: rewriteArgStmts mctx rw (boundInsert (patVarsTc p) bound) rest
-rewriteArgStmts mctx rw bound ((DoLet m r p e site) :: rest) =
-  let (p2, after) = letPatRename mctx.mcGraph p e bound
-  let b1 = if r then after else bound
-  DoLet m r p2 (rewriteArgScoped mctx rw b1 e) site
-    :: rewriteArgStmts mctx rw after rest
-rewriteArgStmts mctx rw bound ((DoAssign x e) :: rest) =
-  DoAssign x (rewriteArgScoped mctx rw bound e)
-    :: rewriteArgStmts mctx rw bound rest
-rewriteArgStmts mctx rw bound ((DoFieldAssign x fs e) :: rest) =
-  DoFieldAssign x fs (rewriteArgScoped mctx rw bound e)
-    :: rewriteArgStmts mctx rw bound rest
+rewriteArgStmts mctx rw bound0 stmts0 = go bound0 stmts0
+  where
+    go _ [] = []
+    go bound ((DoExpr e) :: rest) =
+      DoExpr (rewriteArgScoped mctx rw bound e) :: go bound rest
+    go bound ((DoBind p e) :: rest) =
+      DoBind p (rewriteArgScoped mctx rw bound e)
+        :: go (boundInsert (patVarsTc p) bound) rest
+    go bound ((DoLet m r p e site) :: rest) =
+      let (p2, after) = letPatRename mctx.mcGraph p e bound
+      let b1 = if r then after else bound
+      DoLet m r p2 (rewriteArgScoped mctx rw b1 e) site :: go after rest
+    go bound ((DoAssign x e) :: rest) =
+      DoAssign x (rewriteArgScoped mctx rw bound e) :: go bound rest
+    go bound ((DoFieldAssign x fs e) :: rest) =
+      DoFieldAssign x fs (rewriteArgScoped mctx rw bound e) :: go bound rest
 
 -- The `=>`-constrained-function dict-name set `elaborateModules` hands to prePass and
 -- dictPass, which must see the same set: the prelude's constrained names, then the
@@ -685,9 +686,42 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msUnits = units,
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
+    msReference = scopes.saReference,
+    msDeclared = declaredIn units,
   }
   gctx.markSetsRef := Some ms
   ms
+
+-- The declarations of each unit by module, private ones included, in the three
+-- namespaces a stamped `Global` names.
+data UnitDecls = UnitDecls {
+  udValues : OrdMap Unit,
+  udMethods : OrdMap Unit,
+  udCtors : OrdMap Unit,
+}
+
+unitDeclsOf : List Decl -> UnitDecls
+unitDeclsOf prog =
+  let (values, methods) = declaredValueSets prog
+  UnitDecls {
+    udValues = values,
+    udMethods = methods,
+    udCtors = omFromNames (declaredNames NsCtor prog) omEmpty,
+  }
+
+-- Whether some unit declares [i] in the namespace it says.  The tables are
+-- built once, when the closure is.
+declaredIn : List (String, List Decl) -> Ident -> Bool
+declaredIn units =
+  let tables =
+    fold (m (k, prog) => omInsert k (unitDeclsOf prog) m) omEmpty units
+  (i@(Ident ns _ n)) => match omLookup (identModule i) tables
+    None => False
+    Some d => match ns
+      NsValue => omHasKey n d.udValues
+      NsMethod => omHasKey n d.udMethods
+      NsCtor => omHasKey n d.udCtors
+      _ => False
 
 -- What the program's module scopes answer, from the scope resolve built for each
 -- module (`frontend.resolve.resolvedScopes`).  Core has no scope here: it marks
@@ -699,6 +733,7 @@ scopeAnswersOf scopes =
   ScopeAnswers {
     saScopeClass = scopeClassFrom userScopes,
     saAliasKey = aliasKeyFrom userScopes,
+    saReference = referenceFrom userScopes,
   }
 
 -- The drive's scope answers, or the gap that left a drive without them.  It is
@@ -723,6 +758,18 @@ aliasKeyFrom : OrdMap NameScope -> String -> String -> AliasKeyBinding
 aliasKeyFrom scopes mid k = match omLookup mid scopes
   Some scope => aliasKeyOf (occurrenceBinding scope k)
   None => AliasKeyUnknown
+
+-- The declaration module [mid]'s scope binds [n], bare or dotted, to, in the
+-- namespace its spelling names (`spellingNs`): none when the scope binds nothing
+-- there or two declarations (a reported resolve error).
+referenceFrom : OrdMap NameScope -> String -> String -> Option NameRef
+referenceFrom scopes mid n = do
+  scope <- omLookup mid scopes
+  referenceOf (namespaceBinding scope (spellingNs n) n)
+
+referenceOf : Option NameBinding -> Option NameRef
+referenceOf (Some (Bound _ i)) = Some (Global i)
+referenceOf _ = None
 
 -- A method answers as its own identity, the module's own methods included; a
 -- value answers as a value.
@@ -987,12 +1034,13 @@ methodMarkCtx gctx ms "" coreProg
     }
 methodMarkCtx gctx ms mid prog
   -- fail OPEN when the graph index is absent: an unscoped mark set is today's behaviour,
-  -- an empty one is the S4/#410 class.
+  -- an empty one filters out every imported shadow name, and `build` ships a binary
+  -- that segfaults on a NULL element-dict route.
   -- Guard the index this arm actually reads: the body reads `meIfaceExports`, so the
   -- guard tests that and not its sibling `meExports` — testing one while reading the
   -- other is an implicit conjunction of exactly the kind the registry keying ratchet
   -- exists to forbid.  Run with an empty iface index, the other arm would filter out
-  -- every imported and prelude shadow name, failing closed into the S4/#410 class.
+  -- every imported and prelude shadow name, failing closed into that empty-set failure.
   | omSize (ifaceExportsIndex gctx ()) == 0 =
     let aliasRows = aliasMethodSpellings gctx mid prog
     MarkCtx {
@@ -1055,13 +1103,13 @@ methodMarkCtx gctx ms mid prog
     }
 
 -- `moduleMarkCtx ms mid prog`: core (`mid == ""`) is marked with the unsplit set and
--- the core-scoped shadow map (#2153).  A user module gets the split set, scoped by the
+-- the core-scoped shadow map.  A user module gets the split set, scoped by the
 -- filter below.
 --
 -- CORE'S rp/arg SETS ARE S1-FILTERED TOO, and the argument that they need not be is
 -- retired.  It read: "core's references to its own standalones are all mangled
--- `core__<n>` by the time this runs, so neither set can match one."  #2809 moved
--- mangling AFTER elaboration, so core's references now carry the names its author
+-- `core__<n>` by the time this runs, so neither set can match one."  Mangling now
+-- runs AFTER elaboration, so core's references carry the names its author
 -- wrote and a USER interface method spelled like a core standalone matches them.
 -- MEASURED on `test/prelude_shadow_census.ledger`'s own probe shape — `interface Ifc c
 -- where identity : c -> Int` beside `impl Ifc Int`, in a module that defines no

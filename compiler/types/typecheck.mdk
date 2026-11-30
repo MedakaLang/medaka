@@ -2204,7 +2204,7 @@ stampedGraph : DriveInputs ->
   (List Decl, List (String, List Decl))
 stampedGraph inputs resolved =
   stampGraphDecls
-    inputs.diSibling
+    (withRejected inputs resolved)
     (resolvedCore resolved)
     (resolvedModules resolved)
 
@@ -2432,8 +2432,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- and `build` different trees.  Method-alias renaming comes first: it is a name
   -- rewrite on VALUES and cannot move a type head, so the graph reaches identity
   -- minting in its final shape and no later pass has to re-mint.
-  let (coreDecls, modules) =
-    stampGraphDecls inputs.diSibling coreDecls0 modulesAliased
+  let (coreDecls, modules) = stampGraphDecls inputs coreDecls0 modulesAliased
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreTree = coreTree, gpMarkSets = ms, gpCoreCtx = coreCtx } =
     graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules
   let capture =

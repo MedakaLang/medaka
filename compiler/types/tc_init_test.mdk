@@ -42,12 +42,11 @@ import types.tc_init.{
   mayReach,
   orderOver,
 }
-import types.tc_mark.{markSetsOf}
-import types.tc_mark_test.{answersOf}
+import types.tc_mark_test.{installMarkSets}
 import types.tc_module.{checkModuleFullDiags}
 import types.tc_occurrence.{binopDispatchMethod, unopMethod}
 import types.tc_state.{plainModuleSeed}
-import types.tc_test_support.{fresh, noPreludeFacts}
+import types.tc_test_support.{fresh}
 import types.tc_types.{GraphCtx}
 
 -- ── the harness ──────────────────────────────────────────────────────────────
@@ -67,7 +66,7 @@ inputsOfParsed : (String -> List Decl) ->
   InitInputs
 inputsOfParsed parser mods imported =
   let parsed = map (m => (fst m, desugar (parser (snd m)))) mods
-  let stamped = snd (stampGraphTyOrigins [] [] parsed)
+  let stamped = snd (stampGraphTyOrigins [] (_ _ => None) [] parsed)
   let g = (fresh ()).mcGraph
   g.declEnvsRef :=
     buildDeclEnvs
@@ -75,9 +74,7 @@ inputsOfParsed parser mods imported =
       emptyDeclEnvAcc
       (declEnvModule g 0 "core" [])
       (declEnvModulesFrom g 1 stamped)
-  let answers = answersOf [] stamped
-  let _ =
-    markSetsOf g noPreludeFacts [] stamped (flatMap snd stamped) (Some answers)
+  installMarkSets g stamped
   subjectInputs g [] imported stamped
 
 -- One module, importing nothing.

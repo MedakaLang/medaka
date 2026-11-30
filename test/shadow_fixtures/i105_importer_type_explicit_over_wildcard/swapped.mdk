@@ -1,0 +1,10 @@
+-- NS2: import order never decides; with the wildcard written first a's `T`
+-- still answers, so 3
+import b.*
+import a.{T(..)}
+
+f : T -> Int
+f t = match t
+  TA n => n
+
+main = println (intToString (f (TA 3)))

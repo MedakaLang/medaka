@@ -1,6 +1,6 @@
--- The IMPORTED module.  `entry.mdk` names `Ext` and `Other` — never `Tag` — but
--- `Tag` is a SIBLING constructor of the same decl, so it rides along in whatever
--- the import-scoped overlay registers for that member.
+-- The IMPORTED module.  `entry.mdk` imports it by a wildcard, which binds `Tag`
+-- beside `Other`: `Tag` is a SIBLING constructor of the same decl, and `entry.mdk`
+-- also declares a constructor `Tag` of its own.
 public export data Ext =
   | Tag Int
   | Other

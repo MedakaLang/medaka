@@ -1,5 +1,5 @@
 -- `T` here is a CONSTRUCTOR of `Wrap`, not a type.  That is the whole fixture:
--- `import pmod.{T, pf}` reads like a type-only member and is not one.
+-- `entry.mdk`'s wildcard brings it beside the constructor `T` entry declares.
 public export data Wrap = T Int
 
 export pf : Int -> Int

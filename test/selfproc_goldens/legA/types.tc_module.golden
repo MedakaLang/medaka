@@ -20,6 +20,7 @@ containsRowKey : String -> List CeRow -> Bool
 cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Option Loc
 declIsOwnedType : String -> String -> Decl -> Bool
 declOwnedBy : String -> String -> TyConOrigin -> Bool
+declaredAt : ModuleCtx -> Ident -> Bool
 declaredFnNames : List Decl -> Map String Unit
 definerRowsOf : List (String, (String, String)) -> List (String, String)
 elabModuleStamp : ModuleCtx -> String -> List (String, Scheme) -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
@@ -29,7 +30,7 @@ externSchemesGo : ModuleCtx -> List Decl -> List (String, Scheme)
 failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
 findOverlayDecl : String -> String -> Bool -> Int -> Map String (List OverlayHit) -> Option Decl
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
-groupRefFaults : Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
+groupRefFaults : (Ident -> Bool) -> Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
 ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> CeRow -> List String
 ifaceDfsCycleOneSuper : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> TyConOrigin -> String -> List String
 ifaceDfsCycleSupers : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> List Super -> List String
@@ -54,7 +55,7 @@ memberDefinerRow : String -> List (String, (String, String)) -> (String, String)
 memberOfIds : ModuleCtx -> List Mono -> Map Int Int
 memberOverlayDecl : Int -> Map String (List OverlayHit) -> String -> UseMember -> List Decl
 memberPeelSource : ModuleCtx -> List (String, Ty) -> String -> Mono -> Option Mono
-memberRefFaults : Option (List (List Pat, Expr)) -> List RefFault
+memberRefFaults : (Ident -> Bool) -> Option (List (List Pat, Expr)) -> List RefFault
 membersSpanLoc : Map String (List (List Pat, Expr)) -> List String -> Option Loc
 moduleRefNameSet : List Decl -> Map String Unit
 oracleImportDecls : GraphCtx -> List Decl -> Int -> List DeclEnvModule -> List Decl
@@ -98,8 +99,8 @@ settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit
 sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit
 signedTopNames : List Decl -> Map String Unit -> Map String Unit
 sigsOf : List Decl -> List (String, Ty)
-tailDeclFaults : Decl -> List RefFault
-tailRefFaults : Option ModuleMarking -> List Decl -> List RefFault
+tailDeclFaults : (Ident -> Bool) -> Decl -> List RefFault
+tailRefFaults : (Ident -> Bool) -> Option ModuleMarking -> List Decl -> List RefFault
 useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
 userExternSchemes : ModuleCtx -> Map String TyConOrigin -> List Decl -> List (String, Scheme)

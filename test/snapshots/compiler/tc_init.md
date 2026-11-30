@@ -1,5 +1,5 @@
 # META
-source_lines=1530
+source_lines=1531
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_init: the initialisation graph of one module's top-level values, the two rules read off
@@ -1197,6 +1197,7 @@ isDeferSpelling "deferFlatMap" = True
 isDeferSpelling _ = False
 
 -- A constructor spelling: its last dotted segment starts with an upper-case letter.
+-- Not `name_scope.spellingNs`: importing it adds `frontend.name_scope` to this module's closure golden.
 isCtorName : String -> Bool
 isCtorName n = match nextChar (startCursor n)
   None => False
