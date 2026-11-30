@@ -49,7 +49,7 @@ import support.sexp_value.{
   cursorOpen, renderSExp
 }
 import support.util.{splitOnChar}
-import types.evidence_coverage.{EvidenceFault(..), evidenceFaults}
+import types.evidence_coverage.{foldEvidenceSites}
 import types.interface_frame.{
   InterfaceFault(..), KeyGate, bodyOf, checkedFramed, failure, firstLine,
   framedFile, keyFields, noGate, refuse, renderFramedFault, sha256Hex
@@ -107,21 +107,17 @@ binderBase [] = 0
 binderBase (r :: rest) =
   fold (acc row => min acc (binderOrdinal row.brId)) (binderOrdinal r.brId) rest
 
--- A table with no row faults at every site its trees carry, so the faults name
--- exactly the ids the trees reference.
+-- Only rows named by these trees belong in their file, even when the running
+-- compiler already holds an evidence segment covering the same ordinals.
 referencedRows : List Decl -> List EvEntry -> List EvEntry
 referencedRows decls rows =
   let size = evidenceHighWater rows
   let marks = arrayMake size False
-  markReferenced marks (evidenceFaults (Some (decls, [])) [])
+  let mark =
+    id _ _ => match id
+      EvId _ i => if i >= 0 && i < size then arraySetUnsafe i True marks
+  let _ = foldEvidenceSites mark decls ()
   filter (isMarked marks) rows
-
-markReferenced : Array Bool -> List EvidenceFault -> Unit
-markReferenced _ [] = ()
-markReferenced marks ((MissingEntry _ i _) :: rest) =
-  if i >= 0 && i < arrayLength marks then arraySetUnsafe i True marks
-  markReferenced marks rest
-markReferenced marks (_ :: rest) = markReferenced marks rest
 
 isMarked : Array Bool -> EvEntry -> Bool
 isMarked marks (EvEntry (EvId _ i) _) =
@@ -370,19 +366,16 @@ rowsProblem seen counter xs0 = go xs0
 -- Whether a tree site of module `""` names an ordinal at or above the counter.
 treeSitesProblem : PreludeElab -> Option (String, String)
 treeSitesProblem pe =
-  if any
-    (aboveCounter pe.peEvCounter)
-    (evidenceFaults (Some (pe.peDecls, [])) []) then
+  let above =
+    id _ seen => match id
+      EvId m i => seen || m == "" && i >= pe.peEvCounter
+  if foldEvidenceSites above pe.peDecls False then
     Some (
       "counters/evidence",
       "a tree site is at or above the evidence counter",
     )
   else
     None
-
-aboveCounter : Int -> EvidenceFault -> Bool
-aboveCounter counter (MissingEntry "" i _) = i >= counter
-aboveCounter _ _ = False
 
 -- The key a file's header claims, after its version, header and digest are
 -- checked, without decoding the body: what a process that will not take the
