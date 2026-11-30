@@ -1711,12 +1711,85 @@ test "unreadable manifest publishes a source-less diagnostic" = withScratchDir
               expectEqual [Some (JInt 1)] (map (get "severity") diagnostics),
             ),
             (
+              "code",
+              expectEqual
+                [Some (JString "R-PACKAGE-MANIFEST")]
+                (map (get "code") diagnostics),
+            ),
+            (
               "message retained",
               expectTextContainsAll
-                ["cannot read `[target]`", "medaka.toml"]
+                ["medaka.toml: cannot read the manifest: "]
                 (join "\n" (map (strField "message") diagnostics)),
             ),
           ])
+
+-- A project whose manifest names, at its line 5, a profile the profile table
+-- does not know, and whose entry is [main].
+unknownTargetProject : String -> String -> <FileWrite, IO> Result String Unit
+unknownTargetProject dir main = layOut "\{dir}/app" [
+  (
+    "medaka.toml",
+    "[package]\nname = \"app\"\n\n[target]\nprofile = \"nope\"\n",
+  ),
+  ("main.mdk", main),
+]
+
+-- An unknown `[target] profile` is published on the manifest at its line,
+-- coded as the package graph's faults are, and on the open buffer at the start
+-- of its first line, whether the buffer imports nothing or a stdlib module.
+targetFaultRow : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+targetFaultRow main dir = match unknownTargetProject dir main
+  Err e => fail e
+  Ok _ =>
+    let uri = "file://\{dir}/app/main.mdk"
+    let manifest = "\{realDir dir}/app/medaka.toml"
+    let (errors, out) = drive [didOpenMsg uri main, bye]
+    match decodeFrames out
+      Err e => fail e
+      Ok objs =>
+        let onManifest = onUri objs "file://\{manifest}"
+        let onBuffer =
+          filter
+            (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
+            (onUri objs uri)
+        expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "manifest code",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") onManifest),
+          ),
+          (
+            "at the profile line",
+            expectEqual [Some (coordRange 4 0 0)] (map (get "range") onManifest),
+          ),
+          (
+            "located text",
+            expectTextContainsAll
+              ["\{manifest}:5: unknown target `nope` (known: "]
+              (join "\n" (map (strField "message") onManifest)),
+          ),
+          (
+            "buffer at the start",
+            expectEqual [Some (coordRange 0 0 0)] (map (get "range") onBuffer),
+          ),
+          (
+            "same message on both",
+            expectEqual
+              (map (strField "message") onManifest)
+              (map (strField "message") onBuffer),
+          ),
+        ]
+
+test "an unknown [target] profile is the manifest's fault at its line, for a buffer without imports" =
+  withScratchDir (targetFaultRow "main = println \"hi\"\n")
+
+test "an unknown [target] profile is the manifest's fault at its line, for a buffer with a stdlib import" =
+  withScratchDir
+    (targetFaultRow
+      "import list.{reverse}\n\nmain = println (reverse [1, 2])\n")
 
 -- A server started in a project reads the stdlib the prelude came from, not
 -- `./stdlib` of its working directory.

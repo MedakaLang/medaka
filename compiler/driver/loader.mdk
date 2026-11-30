@@ -59,7 +59,7 @@ import driver.package_graph.{
   declaredNamesOf,
   entryDirOf,
   entryDirOfRoots,
-  faultSites,
+  faultManifests,
   findManifestDir,
   inDependency,
   isDependenciesSection,
@@ -611,6 +611,9 @@ packageErrorText _ (UnreadLine u) =
       "\{at}: the line `\{Str.trimAscii u.urText}` is not read (\{u.urReason}). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
     Some opens =>
       "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
+packageErrorText _ (TargetUnread manifest (Some line) why) =
+  "\{manifest}:\{intToString line}: \{why}"
+packageErrorText _ (TargetUnread manifest None why) = "\{manifest}: \{why}"
 
 openedKey : Opener -> String
 openedKey (OpensString key) = key
@@ -874,8 +877,7 @@ loadErrorSite _ _ = None
 faultManifest : List PackageError -> Option String
 faultManifest errs = do
   err <- head errs
-  (manifest, _) <- head (faultSites err)
-  Some manifest
+  head (faultManifests err)
 
 siteFile : String -> String -> Option (String, Loc) -> String
 siteFile _ path (Some _) = path
@@ -2173,7 +2175,7 @@ packageNotes entry errs = PackageNotes {
 
 citedManifests : PackageError -> List String
 citedManifests err =
-  let atFaults = map fst (faultSites err)
+  let atFaults = faultManifests err
   match err
     ShadowingName _ what => match what.shOwner
       RootPackage => atFaults ++ [shadowedManifest what.shPath]
