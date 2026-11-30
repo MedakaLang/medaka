@@ -1,5 +1,5 @@
 # META
-source_lines=1210
+source_lines=1237
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -226,6 +226,33 @@ ruleNamePreludeShadow = "rule-prelude-shadow"
 export
 isStdlibPath : String -> Bool
 isStdlibPath path = contains "stdlib" (splitOnChar '/' path)
+
+-- The path a rule scopes the file by: its canonical path when the caller looked
+-- (`withCanonPath`), else the path as typed.  A link into the stdlib is the
+-- stdlib's file, so a rule that asks where the file lives asks of this path.
+export
+factFilePath : FileFacts -> String -> String
+factFilePath facts path =
+  if facts.ffCanonPath == "" then path else facts.ffCanonPath
+
+-- Is the linted file part of the stdlib?  Its canonical path lies under the
+-- canonical stdlib directory (a link into the stdlib is the stdlib's file), or
+-- the path as typed has a `stdlib` segment.  A `stdlib` segment among the
+-- canonical path's own ancestors does not count: a project checked out under a
+-- directory named `stdlib` is not the stdlib.  The typed-segment half is kept so
+-- the verdict of a path typed under `stdlib/` does not move, which makes one
+-- project's verdict depend on how its files are typed.
+export
+isStdlibFile : FileFacts -> String -> Bool
+isStdlibFile facts path = isSome facts.ffStdlibRel || isStdlibPath path
+
+-- The stdlib module a linted file defines, by the same two tests as
+-- `isStdlibFile`; `None` for a file that is not the stdlib's.
+export
+stdlibModuleOfFile : FileFacts -> String -> Option String
+stdlibModuleOfFile facts path = match facts.ffStdlibRel
+  Some rel => stdlibModuleOf "stdlib/\{rel}"
+  None => stdlibModuleOf path
 
 -- The import id a path under `stdlib/` names: the segments after the last
 -- `stdlib` segment, dot-joined, so `stdlib/crypto/hmac.mdk` is `crypto.hmac`.
@@ -1318,6 +1345,12 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNamePreludeShadow" () (ELit (LString "rule-prelude-shadow")))
 (DTypeSig true "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isStdlibPath" ((PVar "path")) (EApp (EApp (EVar "contains") (ELit (LString "stdlib"))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "path"))))
+(DTypeSig true "factFilePath" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "factFilePath" ((PVar "facts") (PVar "path")) (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath")))
+(DTypeSig true "isStdlibFile" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isStdlibFile" ((PVar "facts") (PVar "path")) (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "facts") "ffStdlibRel")) (EApp (EVar "isStdlibPath") (EVar "path"))))
+(DTypeSig true "stdlibModuleOfFile" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stdlibModuleOfFile" ((PVar "facts") (PVar "path")) (EMatch (EFieldAccess (EVar "facts") "ffStdlibRel") (arm (PCon "Some" (PVar "rel")) () (EApp (EVar "stdlibModuleOf") (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "stdlibModuleOf") (EVar "path")))))
 (DTypeSig true "stdlibModuleOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "stdlibModuleOf" ((PVar "path")) (EApp (EApp (EVar "stdlibModuleGo") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EApp (EVar "stripMdk") (EVar "path")))) (EVar "None")))
 (DTypeSig false "stdlibModuleGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1722,6 +1755,12 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNamePreludeShadow" () (ELit (LString "rule-prelude-shadow")))
 (DTypeSig true "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isStdlibPath" ((PVar "path")) (EApp (EApp (EVar "contains") (ELit (LString "stdlib"))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "path"))))
+(DTypeSig true "factFilePath" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "factFilePath" ((PVar "facts") (PVar "path")) (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath")))
+(DTypeSig true "isStdlibFile" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isStdlibFile" ((PVar "facts") (PVar "path")) (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "facts") "ffStdlibRel")) (EApp (EVar "isStdlibPath") (EVar "path"))))
+(DTypeSig true "stdlibModuleOfFile" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stdlibModuleOfFile" ((PVar "facts") (PVar "path")) (EMatch (EFieldAccess (EVar "facts") "ffStdlibRel") (arm (PCon "Some" (PVar "rel")) () (EApp (EVar "stdlibModuleOf") (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "stdlibModuleOf") (EVar "path")))))
 (DTypeSig true "stdlibModuleOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "stdlibModuleOf" ((PVar "path")) (EApp (EApp (EVar "stdlibModuleGo") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EApp (EVar "stripMdk") (EVar "path")))) (EVar "None")))
 (DTypeSig false "stdlibModuleGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
