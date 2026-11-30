@@ -6,7 +6,7 @@
 import types.tc_types.{StepKeys(..)}
 import test.{
   expectAtMost, expectEach, expectEqual, expectGreaterThan, expectNotEqual,
-  expectSatisfies, expectTrue, fail
+  expectSatisfies, expectFalse, expectTrue, fail
 }
 import types.route_key.{
   EvIndex, entriesAboveSegment, evidenceLookup, evIndexOf, evIndexSlotCount
@@ -43,10 +43,11 @@ import types.repr.{Mono(..), Tyvar(..)}
 import frontend.ast.{TyConOrigin(..)}
 extern allocBytes : Unit -> <IO> Float
 import string as S
+import map as M
 import types.repr.{ppSchemeCon, Scheme(..)}
 import types.tc_types.{
   DriveOutputs(..), DriveInputs(..), ExportBinding(..), GraphCtx(..),
-  CrossRun(..), InvocationView(..), PublishedInvocationView(..)
+  CrossRun(..), GrantOcc(..), InvocationView(..), PublishedInvocationView(..)
 }
 import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{
@@ -825,6 +826,46 @@ test "a served module's grant-taking method occurrences publish the cold drive's
     None => fail "could not read the prelude pair"
 
 -- ── a frozen tree record is a fixpoint of applying it ───────────────────────
+
+test "a fresh drive retains only the grant occurrences of the tree it restores" =
+  match preludePair ()
+    Some (runtime, core) =>
+      let _ = treeDrive 4721 "grant-replay" runtime core grantTreeMods
+      match interfaceOf "gt_any"
+        Some mi => match mi.miTrees
+          Some t =>
+            let g = freshGraph "fresh_grants" 4722
+            let grants = g.graphRun.grants
+            let before =
+              (M.size grants.gsOccs.value, M.size grants.gsGrantOnly.value)
+            let _ = applyModuleTrees g t
+            let callees =
+              map (occ => occ.goCallee) (M.values grants.gsOccs.value)
+            expectEach [
+              (
+                "the new drive starts with no old occurrence rows",
+                expectEqual (0, 0) before,
+              ),
+              (
+                "the restored extern receives its grant",
+                expectTrue (contains "readFile" callees),
+              ),
+              (
+                "the restored helper receives its grant",
+                expectTrue (contains "readIt" callees),
+              ),
+              (
+                "a sibling's method stays out",
+                expectFalse (contains "load" callees),
+              ),
+              (
+                "the restored module has grant-only uses",
+                expectGreaterThan 0 (M.size grants.gsGrantOnly.value),
+              ),
+            ]
+          None => fail "the reader recorded no trees"
+        None => fail "the reader recorded no interface"
+    None => fail "could not read the prelude pair"
 
 -- The rows applying a tree record to [g] leaves behind that the trees' readers
 -- consult.

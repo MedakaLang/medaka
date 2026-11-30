@@ -1,5 +1,5 @@
 # META
-source_lines=1071
+source_lines=1073
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -745,16 +745,18 @@ currentScopeStore gctx _ = gctx.graphRun.scopeStore
 -- through the facts the drive returned, so a caller that runs a second elaboration
 -- before it reads the first's trees keeps the first's facts.
 --
--- The binder-name and grant state are the lineage's own objects, cleared in place
--- below.
+-- The binder-name state and the name-keyed grant tables belong to the lineage.
 export
 graphLineageRun : Lineage -> GraphRun
 graphLineageRun lineage =
   let n = lineage.lnEvCounter.value
   let base = n
   let localAbs = lineage.lnLocalAbs
-  let grants = lineage.lnGrants
   let fresh = freshGraphRun ()
+  let grants = { lineage.lnGrants |
+    gsOccs = fresh.grants.gsOccs,
+    gsGrantOnly = fresh.grants.gsGrantOnly,
+  }
   fresh.evCounter := n
   -- The cells below the base belong to an earlier drive, which judged them or never
   -- solved them; this drive judges only the cells of its own lineage.
@@ -762,8 +764,8 @@ graphLineageRun lineage =
   -- The binder names survive; the quantified ids do not: they are type-variable
   -- ids, and the fresh run restarts the counter that minted them.
   localAbs.lasQuantified := omEmpty
-  -- Grant-marked occurrences survive.  The sourceless variables do not: the
-  -- inference that follows registers them under ids the restarted counter mints
+  -- A saved module brings its own grant occurrences. The sourceless variables
+  -- also start afresh: inference registers them under ids the restarted counter mints
   -- again.  Nor do the method-body binders, keyed by the ordinals of a scope store
   -- this run starts afresh.  Nor do the file bounds, keyed by site: a check of the
   -- module adds its own, whose variables are this drive's, and a bound an earlier
@@ -1183,7 +1185,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "currentScopeStore" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "ScopeStore"))))
 (DFunDef false "currentScopeStore" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "scopeStore"))
 (DTypeSig true "graphLineageRun" (TyFun (TyCon "Lineage") (TyCon "GraphRun")))
-(DFunDef false "graphLineageRun" ((PVar "lineage")) (EBlock (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEvCounter") "value")) (DoLet false false (PVar "base") (EVar "n")) (DoLet false false (PVar "localAbs") (EFieldAccess (EVar "lineage") "lnLocalAbs")) (DoLet false false (PVar "grants") (EFieldAccess (EVar "lineage") "lnGrants")) (DoLet false false (PVar "fresh") (EApp (EVar "freshGraphRun") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "fresh") "evCounter")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "fresh") "evJudged")) (EVar "base"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "localAbs") "lasQuantified")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsSourceless")) (EVar "Tip"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsBodies")) (EVar "Tip"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsBounds")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsValueBounds")) (EVar "omEmpty"))) (DoExpr (EVariantUpdate "GraphRun" (EVar "fresh") ((fa "localAbs" (EVar "localAbs")) (fa "grants" (EVar "grants")) (fa "evBase" (EVar "base")))))))
+(DFunDef false "graphLineageRun" ((PVar "lineage")) (EBlock (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEvCounter") "value")) (DoLet false false (PVar "base") (EVar "n")) (DoLet false false (PVar "localAbs") (EFieldAccess (EVar "lineage") "lnLocalAbs")) (DoLet false false (PVar "fresh") (EApp (EVar "freshGraphRun") (ELit LUnit))) (DoLet false false (PVar "grants") (ERecordUpdate (EFieldAccess (EVar "lineage") "lnGrants") ((fa "gsOccs" (EFieldAccess (EFieldAccess (EVar "fresh") "grants") "gsOccs")) (fa "gsGrantOnly" (EFieldAccess (EFieldAccess (EVar "fresh") "grants") "gsGrantOnly"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "fresh") "evCounter")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "fresh") "evJudged")) (EVar "base"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "localAbs") "lasQuantified")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsSourceless")) (EVar "Tip"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsBodies")) (EVar "Tip"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsBounds")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsValueBounds")) (EVar "omEmpty"))) (DoExpr (EVariantUpdate "GraphRun" (EVar "fresh") ((fa "localAbs" (EVar "localAbs")) (fa "grants" (EVar "grants")) (fa "evBase" (EVar "base")))))))
 (DTypeSig true "freshModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "CheckRunSeed") (TyFun (TyCon "String") (TyCon "ModuleCtx")))))
 (DFunDef false "freshModuleCtx" ((PVar "gctx") (PVar "seed") (PVar "mid")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EVar "freshModuleCells") (EVar "seed")) (EVar "mid"))) (fa "mcGraph" (EVar "gctx")) (fa "mcLoc" (EVar "None")))))
 (DTypeSig false "freshModuleCells" (TyFun (TyCon "CheckRunSeed") (TyFun (TyCon "String") (TyCon "ModuleCells"))))
@@ -1328,7 +1330,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "currentScopeStore" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "ScopeStore"))))
 (DFunDef false "currentScopeStore" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "scopeStore"))
 (DTypeSig true "graphLineageRun" (TyFun (TyCon "Lineage") (TyCon "GraphRun")))
-(DFunDef false "graphLineageRun" ((PVar "lineage")) (EBlock (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEvCounter") "value")) (DoLet false false (PVar "base") (EVar "n")) (DoLet false false (PVar "localAbs") (EFieldAccess (EVar "lineage") "lnLocalAbs")) (DoLet false false (PVar "grants") (EFieldAccess (EVar "lineage") "lnGrants")) (DoLet false false (PVar "fresh") (EApp (EVar "freshGraphRun") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "fresh") "evCounter")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "fresh") "evJudged")) (EVar "base"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "localAbs") "lasQuantified")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsSourceless")) (EVar "Tip"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsBodies")) (EVar "Tip"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsBounds")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsValueBounds")) (EVar "omEmpty"))) (DoExpr (EVariantUpdate "GraphRun" (EVar "fresh") ((fa "localAbs" (EVar "localAbs")) (fa "grants" (EVar "grants")) (fa "evBase" (EVar "base")))))))
+(DFunDef false "graphLineageRun" ((PVar "lineage")) (EBlock (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEvCounter") "value")) (DoLet false false (PVar "base") (EVar "n")) (DoLet false false (PVar "localAbs") (EFieldAccess (EVar "lineage") "lnLocalAbs")) (DoLet false false (PVar "fresh") (EApp (EVar "freshGraphRun") (ELit LUnit))) (DoLet false false (PVar "grants") (ERecordUpdate (EFieldAccess (EVar "lineage") "lnGrants") ((fa "gsOccs" (EFieldAccess (EFieldAccess (EVar "fresh") "grants") "gsOccs")) (fa "gsGrantOnly" (EFieldAccess (EFieldAccess (EVar "fresh") "grants") "gsGrantOnly"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "fresh") "evCounter")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "fresh") "evJudged")) (EVar "base"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "localAbs") "lasQuantified")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsSourceless")) (EVar "Tip"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsBodies")) (EVar "Tip"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsBounds")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "grants") "gsValueBounds")) (EVar "omEmpty"))) (DoExpr (EVariantUpdate "GraphRun" (EVar "fresh") ((fa "localAbs" (EVar "localAbs")) (fa "grants" (EVar "grants")) (fa "evBase" (EVar "base")))))))
 (DTypeSig true "freshModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "CheckRunSeed") (TyFun (TyCon "String") (TyCon "ModuleCtx")))))
 (DFunDef false "freshModuleCtx" ((PVar "gctx") (PVar "seed") (PVar "mid")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EVar "freshModuleCells") (EVar "seed")) (EVar "mid"))) (fa "mcGraph" (EVar "gctx")) (fa "mcLoc" (EVar "None")))))
 (DTypeSig false "freshModuleCells" (TyFun (TyCon "CheckRunSeed") (TyFun (TyCon "String") (TyCon "ModuleCells"))))
