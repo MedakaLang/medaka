@@ -1,5 +1,5 @@
 # META
-source_lines=6713
+source_lines=6710
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1134,10 +1134,10 @@ checkExpr cur env scope (EDoOrigin _ e) = checkExpr cur env scope e
 
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVar cur env scope n
+  | scopeMem n scope = []
   -- internal-only extern referenced (and not locally shadowed) from an
   -- untrusted module ⇒ compile error (see internalExterns / Env.internalGuard).
-  | not (scopeMem n scope) && omHasKey n env.internalGuard =
-    [InternalExternAccess n cur]
+  | omHasKey n env.internalGuard = [InternalExternAccess n cur]
   -- `Alias.Ctor` where the aliased module exports `Ctor`'s type ABSTRACTLY
   -- (#3313), checked BEFORE the `lookupValue` split below: `env.imported`
   -- binds the dotted spelling once a TYPE of that name is exported (a type
@@ -1146,18 +1146,15 @@ checkVar cur env scope n
   -- unbound path below is never reached for it — the alias and the type both
   -- resolve, only the constructor is hidden, and that is a distinct verdict
   -- from either "bound" or "generically unbound".
-  | not (scopeMem n scope) && isSome (aliasAbstractCtorMod env n) =
-    aliasAbstractCtorErrs env n cur
-  | not (lookupValue env scope n) = unboundVarErrors cur env scope n
+  | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
+  | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
-  | not (scopeMem n scope), (Some amb) <- ambiguousBinding env n =
-    ambiguityErrors cur env n amb
+  | (Some amb) <- ambiguousBinding env n = ambiguityErrors cur env n amb
   -- a CONSTRUCTOR used as an expression, brought in by ≥2 explicitly-importing
   -- modules under one name (#674), or alias-qualified onto a name this module
   -- declares — the expression peer of checkPat's PCon arm.
-  | not (scopeMem n scope) && ctorOccurrenceContested env n =
-    ambiguousCtorErrors env n cur
+  | ctorOccurrenceContested env n = ambiguousCtorErrors env n cur
   | otherwise = []
 
 -- The errors for a name that failed `lookupValue`: if it's exported by an
@@ -1355,11 +1352,11 @@ ctorOccurrenceContested env n =
   isSome (ctorAmbiguity env n) || isSome (aliasShadowedCtorMod env n)
 
 lookupValue : Env -> Scope -> String -> Bool
-lookupValue env scope n =
-  scopeMem n scope
-    || omHasKey n env.values
-    || omHasKey n env.ctors
-    || omHasKey n env.imported
+lookupValue env scope n = scopeMem n scope || moduleBindsValue env n
+
+moduleBindsValue : Env -> String -> Bool
+moduleBindsValue env n =
+  omHasKey n env.values || omHasKey n env.ctors || omHasKey n env.imported
 
 -- True when `n` resolves to a binding that belongs to the file doing the
 -- lookup itself — a local scope binder (lambda/let/pattern), or this file's
@@ -6930,7 +6927,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkExpr" (PWild (PVar "env") (PVar "scope") (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EApp (EVar "Some") (EVar "l"))) (EVar "env")) (EVar "scope")) (EVar "e")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
 (DTypeSig false "checkVar" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "checkVar" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "internalGuard"))) (EListLit (EApp (EApp (EVar "InternalExternAccess") (EVar "n")) (EVar "cur"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EApp (EVar "isSome") (EApp (EApp (EVar "aliasAbstractCtorMod") (EVar "env")) (EVar "n")))) (EApp (EApp (EApp (EVar "aliasAbstractCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "unboundVarErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EMatch (EApp (EApp (EVar "ambiguousBinding") (EVar "env")) (EVar "n")) (arm (PCon "Some" (PVar "amb")) () (EApp (EApp (EApp (EApp (EVar "ambiguityErrors") (EVar "cur")) (EVar "env")) (EVar "n")) (EVar "amb"))) (arm PWild () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EApp (EApp (EVar "ctorOccurrenceContested") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EApp (EApp (EVar "ctorOccurrenceContested") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
+(DFunDef false "checkVar" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EIf (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EListLit) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "internalGuard")) (EListLit (EApp (EApp (EVar "InternalExternAccess") (EVar "n")) (EVar "cur"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "aliasAbstractCtorMod") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EVar "aliasAbstractCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "moduleBindsValue") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "unboundVarErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")) (EMatch (EApp (EApp (EVar "ambiguousBinding") (EVar "env")) (EVar "n")) (arm (PCon "Some" (PVar "amb")) () (EApp (EApp (EApp (EApp (EVar "ambiguityErrors") (EVar "cur")) (EVar "env")) (EVar "n")) (EVar "amb"))) (arm PWild () (EIf (EApp (EApp (EVar "ctorOccurrenceContested") (EVar "env")) (EVar "n")) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "unboundVarErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "unboundVarErrors" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "alias") (PVar "bare")) ((GBool (EBinOp "&&" (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "bare")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "localBinding") (EVar "env")) (EVar "scope")) (EVar "bare")))))) (EListLit (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedElsewhere") (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm PWild () (EMatch (EApp (EApp (EVar "modulesExportingName") (EVar "env")) (EVar "n")) (arm (PCons (PVar "m") PWild) () (EListLit (EApp (EApp (EApp (EVar "UnboundVariableExported") (EVar "n")) (EListLit (EVar "m"))) (EVar "cur")))) (arm (PList) () (EIf (EApp (EApp (EVar "isImportedModuleName") (EVar "env")) (EVar "n")) (EListLit (EApp (EApp (EVar "UnboundVariableIsModule") (EVar "n")) (EVar "cur"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "foreignKeywordNotes"))) (EListLit (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "cur")) (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "cur")) (EApp (EApp (EApp (EVar "suggestName") (EVar "env")) (EVar "scope")) (EVar "n")))))))))))
 (DTypeSig true "withStdlibExports" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -6979,7 +6976,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "ctorOccurrenceContested" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ctorOccurrenceContested" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "ctorAmbiguity") (EVar "env")) (EVar "n"))) (EApp (EVar "isSome") (EApp (EApp (EVar "aliasShadowedCtorMod") (EVar "env")) (EVar "n")))))
 (DTypeSig false "lookupValue" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "lookupValue" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "values"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "ctors"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "imported"))))
+(DFunDef false "lookupValue" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "moduleBindsValue") (EVar "env")) (EVar "n"))))
+(DTypeSig false "moduleBindsValue" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "moduleBindsValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "values")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "ctors"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "imported"))))
 (DTypeSig false "localBinding" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "localBinding" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "localValues"))))
 (DTypeSig false "haskellTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
@@ -8500,7 +8499,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkExpr" (PWild (PVar "env") (PVar "scope") (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EApp (EVar "Some") (EVar "l"))) (EVar "env")) (EVar "scope")) (EVar "e")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
 (DTypeSig false "checkVar" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "checkVar" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "internalGuard"))) (EListLit (EApp (EApp (EVar "InternalExternAccess") (EVar "n")) (EVar "cur"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EApp (EVar "isSome") (EApp (EApp (EVar "aliasAbstractCtorMod") (EVar "env")) (EVar "n")))) (EApp (EApp (EApp (EVar "aliasAbstractCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "unboundVarErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EMatch (EApp (EApp (EVar "ambiguousBinding") (EVar "env")) (EVar "n")) (arm (PCon "Some" (PVar "amb")) () (EApp (EApp (EApp (EApp (EVar "ambiguityErrors") (EVar "cur")) (EVar "env")) (EVar "n")) (EVar "amb"))) (arm PWild () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EApp (EApp (EVar "ctorOccurrenceContested") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope"))) (EApp (EApp (EVar "ctorOccurrenceContested") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
+(DFunDef false "checkVar" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EIf (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EListLit) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "internalGuard")) (EListLit (EApp (EApp (EVar "InternalExternAccess") (EVar "n")) (EVar "cur"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "aliasAbstractCtorMod") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EVar "aliasAbstractCtorErrs") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "moduleBindsValue") (EVar "env")) (EVar "n"))) (EApp (EApp (EApp (EApp (EVar "unboundVarErrors") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")) (EMatch (EApp (EApp (EVar "ambiguousBinding") (EVar "env")) (EVar "n")) (arm (PCon "Some" (PVar "amb")) () (EApp (EApp (EApp (EApp (EVar "ambiguityErrors") (EVar "cur")) (EVar "env")) (EVar "n")) (EVar "amb"))) (arm PWild () (EIf (EApp (EApp (EVar "ctorOccurrenceContested") (EVar "env")) (EVar "n")) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "n")) (EVar "cur")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "unboundVarErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "unboundVarErrors" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "alias") (PVar "bare")) ((GBool (EBinOp "&&" (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "bare")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "localBinding") (EVar "env")) (EVar "scope")) (EVar "bare")))))) (EListLit (EApp (EApp (EApp (EApp (EVar "UnboundQualifiedElsewhere") (EVar "n")) (EVar "alias")) (EVar "bare")) (EVar "cur")))) (arm PWild () (EMatch (EApp (EApp (EVar "modulesExportingName") (EVar "env")) (EVar "n")) (arm (PCons (PVar "m") PWild) () (EListLit (EApp (EApp (EApp (EVar "UnboundVariableExported") (EVar "n")) (EListLit (EVar "m"))) (EVar "cur")))) (arm (PList) () (EIf (EApp (EApp (EVar "isImportedModuleName") (EVar "env")) (EVar "n")) (EListLit (EApp (EApp (EVar "UnboundVariableIsModule") (EVar "n")) (EVar "cur"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "foreignKeywordNotes"))) (EListLit (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "cur")) (EVar "None"))) (EListLit (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "cur")) (EApp (EApp (EApp (EVar "suggestName") (EVar "env")) (EVar "scope")) (EVar "n")))))))))))
 (DTypeSig true "withStdlibExports" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -8549,7 +8548,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "ctorOccurrenceContested" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ctorOccurrenceContested" ((PVar "env") (PVar "n")) (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "ctorAmbiguity") (EVar "env")) (EVar "n"))) (EApp (EVar "isSome") (EApp (EApp (EVar "aliasShadowedCtorMod") (EVar "env")) (EVar "n")))))
 (DTypeSig false "lookupValue" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "lookupValue" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "values"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "ctors"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "imported"))))
+(DFunDef false "lookupValue" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "moduleBindsValue") (EVar "env")) (EVar "n"))))
+(DTypeSig false "moduleBindsValue" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "moduleBindsValue" ((PVar "env") (PVar "n")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "values")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "ctors"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "imported"))))
 (DTypeSig false "localBinding" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "localBinding" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "localValues"))))
 (DTypeSig false "haskellTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
