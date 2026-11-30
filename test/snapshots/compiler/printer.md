@@ -1931,8 +1931,8 @@ cmpUnit (k1, l1, c1) (k2, l2, c2) =
   if k1 /= k2 then compare k1 k2 else cmpPos (l1, c1) (l2, c2)
 
 -- number of entries at or before (kind, line, col)
-unitUpperBound : Array (Int, Int, Int) -> Int -> Int -> Int -> Int
-unitUpperBound arr kind line col =
+unitUpperBound : Array (Int, Int, Int) -> (Int, Int, Int) -> Int
+unitUpperBound arr (kind, line, col) =
   partitionPoint
     ((k, l, c) => k < kind || k == kind && (l < line || l == line && c <= col))
     arr
@@ -1945,7 +1945,7 @@ unitStartAt kind line col =
     (0, 0)
   else
     let arr = !unitStartsRef
-    let i = unitUpperBound arr kind line col
+    let i = unitUpperBound arr (kind, line, col)
     if i == 0 then
       (line, col)
     else match arr[i - 1]
@@ -3770,10 +3770,10 @@ effAxesDoc axes =
 (DFunDef false "setUnitStarts" ((PVar "ps")) (EApp (EApp (EVar "setRef") (EVar "unitStartsRef")) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "sortBy") (EVar "cmpUnit")) (EVar "ps")))))
 (DTypeSig false "cmpUnit" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyCon "Ordering"))))
 (DFunDef false "cmpUnit" ((PTuple (PVar "k1") (PVar "l1") (PVar "c1")) (PTuple (PVar "k2") (PVar "l2") (PVar "c2"))) (EIf (EBinOp "/=" (EVar "k1") (EVar "k2")) (EApp (EApp (EVar "compare") (EVar "k1")) (EVar "k2")) (EApp (EApp (EVar "cmpPos") (ETuple (EVar "l1") (EVar "c1"))) (ETuple (EVar "l2") (EVar "c2")))))
-(DTypeSig false "unitUpperBound" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "unitUpperBound" ((PVar "arr") (PVar "kind") (PVar "line") (PVar "col")) (EApp (EApp (EVar "partitionPoint") (ELam ((PTuple (PVar "k") (PVar "l") (PVar "c"))) (EBinOp "||" (EBinOp "<" (EVar "k") (EVar "kind")) (EBinOp "&&" (EBinOp "==" (EVar "k") (EVar "kind")) (EBinOp "||" (EBinOp "<" (EVar "l") (EVar "line")) (EBinOp "&&" (EBinOp "==" (EVar "l") (EVar "line")) (EBinOp "<=" (EVar "c") (EVar "col")))))))) (EVar "arr")))
+(DTypeSig false "unitUpperBound" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "unitUpperBound" ((PVar "arr") (PTuple (PVar "kind") (PVar "line") (PVar "col"))) (EApp (EApp (EVar "partitionPoint") (ELam ((PTuple (PVar "k") (PVar "l") (PVar "c"))) (EBinOp "||" (EBinOp "<" (EVar "k") (EVar "kind")) (EBinOp "&&" (EBinOp "==" (EVar "k") (EVar "kind")) (EBinOp "||" (EBinOp "<" (EVar "l") (EVar "line")) (EBinOp "&&" (EBinOp "==" (EVar "l") (EVar "line")) (EBinOp "<=" (EVar "c") (EVar "col")))))))) (EVar "arr")))
 (DTypeSig false "unitStartAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "unitStartAt" ((PVar "kind") (PVar "line") (PVar "col")) (EIf (EBinOp "==" (EVar "line") (ELit (LInt 0))) (ETuple (ELit (LInt 0)) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "unitStartsRef"))) (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EVar "unitUpperBound") (EVar "arr")) (EVar "kind")) (EVar "line")) (EVar "col"))) (DoExpr (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (ETuple (EVar "line") (EVar "col")) (EMatch (EApp (EApp (EVar "$core.index") (EVar "arr")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (arm (PTuple (PVar "k") (PVar "l") (PVar "c")) () (EIf (EBinOp "==" (EVar "k") (EVar "kind")) (ETuple (EVar "l") (EVar "c")) (ETuple (EVar "line") (EVar "col"))))))))))
+(DFunDef false "unitStartAt" ((PVar "kind") (PVar "line") (PVar "col")) (EIf (EBinOp "==" (EVar "line") (ELit (LInt 0))) (ETuple (ELit (LInt 0)) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "unitStartsRef"))) (DoLet false false (PVar "i") (EApp (EApp (EVar "unitUpperBound") (EVar "arr")) (ETuple (EVar "kind") (EVar "line") (EVar "col")))) (DoExpr (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (ETuple (EVar "line") (EVar "col")) (EMatch (EApp (EApp (EVar "$core.index") (EVar "arr")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (arm (PTuple (PVar "k") (PVar "l") (PVar "c")) () (EIf (EBinOp "==" (EVar "k") (EVar "kind")) (ETuple (EVar "l") (EVar "c")) (ETuple (EVar "line") (EVar "col"))))))))))
 (DTypeSig false "printMatchArms" (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Doc")))
 (DFunDef false "printMatchArms" ((PVar "arms")) (EApp (EVar "indentBlock") (EApp (EVar "joinHard") (EApp (EVar "pieceDocsHard") (EApp (EApp (EVar "map") (EVar "armPiece")) (EVar "arms"))))))
 (DTypeSig false "matchArmDoc" (TyFun (TyCon "Arm") (TyCon "Doc")))
@@ -4801,10 +4801,10 @@ effAxesDoc axes =
 (DFunDef false "setUnitStarts" ((PVar "ps")) (EApp (EApp (EVar "setRef") (EVar "unitStartsRef")) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "sortBy") (EVar "cmpUnit")) (EVar "ps")))))
 (DTypeSig false "cmpUnit" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyCon "Ordering"))))
 (DFunDef false "cmpUnit" ((PTuple (PVar "k1") (PVar "l1") (PVar "c1")) (PTuple (PVar "k2") (PVar "l2") (PVar "c2"))) (EIf (EBinOp "/=" (EVar "k1") (EVar "k2")) (EApp (EApp (EMethodRef "compare") (EVar "k1")) (EVar "k2")) (EApp (EApp (EVar "cmpPos") (ETuple (EVar "l1") (EVar "c1"))) (ETuple (EVar "l2") (EVar "c2")))))
-(DTypeSig false "unitUpperBound" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "unitUpperBound" ((PVar "arr") (PVar "kind") (PVar "line") (PVar "col")) (EApp (EApp (EVar "partitionPoint") (ELam ((PTuple (PVar "k") (PVar "l") (PVar "c"))) (EBinOp "||" (EBinOp "<" (EVar "k") (EVar "kind")) (EBinOp "&&" (EBinOp "==" (EVar "k") (EVar "kind")) (EBinOp "||" (EBinOp "<" (EVar "l") (EVar "line")) (EBinOp "&&" (EBinOp "==" (EVar "l") (EVar "line")) (EBinOp "<=" (EVar "c") (EVar "col")))))))) (EVar "arr")))
+(DTypeSig false "unitUpperBound" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "unitUpperBound" ((PVar "arr") (PTuple (PVar "kind") (PVar "line") (PVar "col"))) (EApp (EApp (EVar "partitionPoint") (ELam ((PTuple (PVar "k") (PVar "l") (PVar "c"))) (EBinOp "||" (EBinOp "<" (EVar "k") (EVar "kind")) (EBinOp "&&" (EBinOp "==" (EVar "k") (EVar "kind")) (EBinOp "||" (EBinOp "<" (EVar "l") (EVar "line")) (EBinOp "&&" (EBinOp "==" (EVar "l") (EVar "line")) (EBinOp "<=" (EVar "c") (EVar "col")))))))) (EVar "arr")))
 (DTypeSig false "unitStartAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "unitStartAt" ((PVar "kind") (PVar "line") (PVar "col")) (EIf (EBinOp "==" (EVar "line") (ELit (LInt 0))) (ETuple (ELit (LInt 0)) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "unitStartsRef"))) (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EVar "unitUpperBound") (EVar "arr")) (EVar "kind")) (EVar "line")) (EVar "col"))) (DoExpr (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (ETuple (EVar "line") (EVar "col")) (EMatch (EApp (EApp (EVar "$core.index") (EVar "arr")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (arm (PTuple (PVar "k") (PVar "l") (PVar "c")) () (EIf (EBinOp "==" (EVar "k") (EVar "kind")) (ETuple (EVar "l") (EVar "c")) (ETuple (EVar "line") (EVar "col"))))))))))
+(DFunDef false "unitStartAt" ((PVar "kind") (PVar "line") (PVar "col")) (EIf (EBinOp "==" (EVar "line") (ELit (LInt 0))) (ETuple (ELit (LInt 0)) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "arr") (EUnOp "!" (EVar "unitStartsRef"))) (DoLet false false (PVar "i") (EApp (EApp (EVar "unitUpperBound") (EVar "arr")) (ETuple (EVar "kind") (EVar "line") (EVar "col")))) (DoExpr (EIf (EBinOp "==" (EVar "i") (ELit (LInt 0))) (ETuple (EVar "line") (EVar "col")) (EMatch (EApp (EApp (EVar "$core.index") (EVar "arr")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (arm (PTuple (PVar "k") (PVar "l") (PVar "c")) () (EIf (EBinOp "==" (EVar "k") (EVar "kind")) (ETuple (EVar "l") (EVar "c")) (ETuple (EVar "line") (EVar "col"))))))))))
 (DTypeSig false "printMatchArms" (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Doc")))
 (DFunDef false "printMatchArms" ((PVar "arms")) (EApp (EVar "indentBlock") (EApp (EVar "joinHard") (EApp (EVar "pieceDocsHard") (EApp (EApp (EMethodRef "map") (EVar "armPiece")) (EVar "arms"))))))
 (DTypeSig false "matchArmDoc" (TyFun (TyCon "Arm") (TyCon "Doc")))

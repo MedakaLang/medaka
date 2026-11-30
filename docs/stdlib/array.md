@@ -464,7 +464,7 @@ partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int
 partitionPoint pred arr
 ```
 
-The index of the first element for which `pred` is false, by binary search.
+The index of the first element for which `pred` is false.
 
 When `pred` holds for a prefix of the array and fails for the rest, this is
 the length of that prefix: `length arr` when `pred` holds throughout, `0`

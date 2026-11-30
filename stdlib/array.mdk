@@ -698,7 +698,7 @@ findIndexGo pred arr i0 n = go i0
       else
         go (i + 1)
 
-{- | The index of the first element for which `pred` is false, by binary search.
+{- | The index of the first element for which `pred` is false.
 
    When `pred` holds for a prefix of the array and fails for the rest, this is
    the length of that prefix: `length arr` when `pred` holds throughout, `0`
@@ -819,7 +819,7 @@ mapWithIndex f arr =
 
 -- ── Properties (executed by `medaka test`) ──────────────────────────────
 
--- Ascending-order check for props below.
+-- Ascending-order check for props below, over `Array`; `list.isSorted` takes a list.
 isSortedArr : Ord a => Array a -> Bool
 isSortedArr arr = isSortedArrGo arr 0 (arrayLength arr)
 
@@ -990,7 +990,9 @@ prop "partitionPoint calls the predicate at most floor(log2 n) + 2 times" (xs : 
 -- At the size where a list walk would pass the interpreter's frame cap: the
 -- search is logarithmic and the array comes from `range` without a list.
 prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
-  let big = range 0 100000
+  let big = 100000
+  let half = big / 2
+  let callBound = 18
   let calls = Ref 0
-  let i = partitionPoint (countingLt calls 50000) big
-  i == 50000 && !calls <= 18
+  let i = partitionPoint (countingLt calls half) (range 0 big)
+  i == half && !calls <= callBound

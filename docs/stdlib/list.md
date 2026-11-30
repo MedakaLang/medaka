@@ -929,7 +929,7 @@ isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool
 isSortedBy rel _
 ```
 
-Whether every adjacent pair `x`, `y` satisfies `rel x y`.
+Whether every element is related to the next by `rel`.
 
 `True` for an empty or one-element list. The relation is a `Bool`, not an
 `Ordering`, so strictly ascending is `isSortedBy (<)`. An effectful `rel` is
@@ -937,8 +937,6 @@ called on adjacent pairs from left to right and not again after the first
 `False`.
 
 ```medaka
-> isSortedBy (<) [1, 2, 3]
-True
 > isSortedBy (<) [1, 2, 2]
 False
 > isSortedBy (>=) [3, 2, 2, 1]

@@ -1,5 +1,5 @@
 # META
-source_lines=996
+source_lines=998
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `Array a`.
@@ -702,7 +702,7 @@ findIndexGo pred arr i0 n = go i0
       else
         go (i + 1)
 
-{- | The index of the first element for which `pred` is false, by binary search.
+{- | The index of the first element for which `pred` is false.
 
    When `pred` holds for a prefix of the array and fails for the rest, this is
    the length of that prefix: `length arr` when `pred` holds throughout, `0`
@@ -823,7 +823,7 @@ mapWithIndex f arr =
 
 -- ── Properties (executed by `medaka test`) ──────────────────────────────
 
--- Ascending-order check for props below.
+-- Ascending-order check for props below, over `Array`; `list.isSorted` takes a list.
 isSortedArr : Ord a => Array a -> Bool
 isSortedArr arr = isSortedArrGo arr 0 (arrayLength arr)
 
@@ -994,10 +994,12 @@ prop "partitionPoint calls the predicate at most floor(log2 n) + 2 times" (xs : 
 -- At the size where a list walk would pass the interpreter's frame cap: the
 -- search is logarithmic and the array comes from `range` without a list.
 prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
-  let big = range 0 100000
+  let big = 100000
+  let half = big / 2
+  let callBound = 18
   let calls = Ref 0
-  let i = partitionPoint (countingLt calls 50000) big
-  i == 50000 && !calls <= 18
+  let i = partitionPoint (countingLt calls half) (range 0 big)
+  i == half && !calls <= callBound
 # DESUGAR
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Filterable" false) (mem "Option" false))))
 (DTypeSig true "singleton" (TyFun (TyVar "a") (TyApp (TyCon "Array") (TyVar "a"))))
@@ -1140,7 +1142,7 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DTypeSig false "countingLt" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "countingLt" ((PVar "calls") (PVar "x") (PVar "y")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "<" (EVar "y") (EVar "x")))))
 (DProp false "partitionPoint calls the predicate at most floor(log2 n) + 2 times" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EVar "sort") (EApp (EVar "fromList") (EVar "xs")))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false PWild (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (EVar "x"))) (EVar "sorted"))) (DoExpr (EBinOp "<=" (EUnOp "!" (EVar "calls")) (EBinOp "+" (EApp (EVar "log2Floor") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EApp (EVar "length") (EVar "sorted")))) (ELit (LInt 2)))))))
-(DProp false "partitionPoint over 100000 elements finds the bound in at most 18 calls" () (EBlock (DoLet false false (PVar "big") (EApp (EApp (EVar "range") (ELit (LInt 0))) (ELit (LInt 100000)))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (ELit (LInt 50000)))) (EVar "big"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "i") (ELit (LInt 50000))) (EBinOp "<=" (EUnOp "!" (EVar "calls")) (ELit (LInt 18)))))))
+(DProp false "partitionPoint over 100000 elements finds the bound in at most 18 calls" () (EBlock (DoLet false false (PVar "big") (ELit (LInt 100000))) (DoLet false false (PVar "half") (EBinOp "/" (EVar "big") (ELit (LInt 2)))) (DoLet false false (PVar "callBound") (ELit (LInt 18))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (EVar "half"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "big")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "i") (EVar "half")) (EBinOp "<=" (EUnOp "!" (EVar "calls")) (EVar "callBound"))))))
 # MARK
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Filterable" false) (mem "Option" false))))
 (DTypeSig true "singleton" (TyFun (TyVar "a") (TyApp (TyCon "Array") (TyVar "a"))))
@@ -1283,4 +1285,4 @@ prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
 (DTypeSig false "countingLt" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "countingLt" ((PVar "calls") (PVar "x") (PVar "y")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "<" (EVar "y") (EVar "x")))))
 (DProp false "partitionPoint calls the predicate at most floor(log2 n) + 2 times" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EDictApp "sort") (EApp (EVar "fromList") (EVar "xs")))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false PWild (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (EVar "x"))) (EVar "sorted"))) (DoExpr (EBinOp "<=" (EUnOp "!" (EVar "calls")) (EBinOp "+" (EApp (EVar "log2Floor") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EApp (EMethodRef "length") (EVar "sorted")))) (ELit (LInt 2)))))))
-(DProp false "partitionPoint over 100000 elements finds the bound in at most 18 calls" () (EBlock (DoLet false false (PVar "big") (EApp (EApp (EVar "range") (ELit (LInt 0))) (ELit (LInt 100000)))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (ELit (LInt 50000)))) (EVar "big"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "i") (ELit (LInt 50000))) (EBinOp "<=" (EUnOp "!" (EVar "calls")) (ELit (LInt 18)))))))
+(DProp false "partitionPoint over 100000 elements finds the bound in at most 18 calls" () (EBlock (DoLet false false (PVar "big") (ELit (LInt 100000))) (DoLet false false (PVar "half") (EBinOp "/" (EVar "big") (ELit (LInt 2)))) (DoLet false false (PVar "callBound") (ELit (LInt 18))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (EVar "half"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "big")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "i") (EVar "half")) (EBinOp "<=" (EUnOp "!" (EVar "calls")) (EVar "callBound"))))))

@@ -240,12 +240,12 @@ unsnocRun cur k x (y :: ys) = unsnocRun (x :: cur) (k - 1) y ys
 
 unsnocJoin : List (List a) -> List a -> List a
 unsnocJoin [] acc = acc
-unsnocJoin (chunk :: older) acc = unsnocJoin older (unsnocPrepend chunk acc)
+unsnocJoin (chunk :: older) acc = unsnocJoin older (reverseOnto chunk acc)
 
--- The reversed chunk `r` read back to front, in front of `acc`.
-unsnocPrepend : List a -> List a -> List a
-unsnocPrepend [] acc = acc
-unsnocPrepend (y :: ys) acc = unsnocPrepend ys (y :: acc)
+-- `ys` (a reversed chunk) read back to front, in front of `acc`.
+reverseOnto : List a -> List a -> List a
+reverseOnto [] acc = acc
+reverseOnto (y :: ys) acc = reverseOnto ys (y :: acc)
 
 -- > unsnoc ([] : List Int)
 -- None
@@ -278,10 +278,7 @@ get i (_ :: xs) = get (i - 1) xs
    [3, 2, 1] -}
 export
 reverse : List a -> List a
-reverse xs = go xs []
-  where
-    go [] acc = acc
-    go (y :: ys) acc = go ys (y :: acc)
+reverse xs = reverseOnto xs []
 
 {- | The list with `sep` placed between each pair of adjacent elements.
 
@@ -965,15 +962,13 @@ export
 sort : Ord a => List a -> List a
 sort xs = sortBy compare xs
 
-{- | Whether every adjacent pair `x`, `y` satisfies `rel x y`.
+{- | Whether every element is related to the next by `rel`.
 
    `True` for an empty or one-element list. The relation is a `Bool`, not an
    `Ordering`, so strictly ascending is `isSortedBy (<)`. An effectful `rel` is
    called on adjacent pairs from left to right and not again after the first
    `False`.
 
-   > isSortedBy (<) [1, 2, 3]
-   True
    > isSortedBy (<) [1, 2, 2]
    False
    > isSortedBy (>=) [3, 2, 2, 1]
@@ -1003,6 +998,8 @@ isSortedByRun _ 0 prev ys = (True, prev, ys)
 isSortedByRun rel k prev (y :: ys) =
   if rel prev y then isSortedByRun rel (k - 1) y ys else (False, prev, [])
 
+-- > isSortedBy (<) [1, 2, 3]
+-- True
 -- > isSortedBy (<) ([] : List Int)
 -- True
 -- > isSortedBy (<) [7]
@@ -1466,7 +1463,7 @@ prop "unsnoc agrees with init and last" (xs : List Int) =
     None => eq pair (None, None)
     Some (front, final) => eq pair (Some front, Some final)
 
--- Strict ascent as the map, set, interface_sexp and gate_cmd helpers spelled it.
+-- Reference model for `isSortedBy (<)`: the pairwise strict check, written without it.
 strictAscentRef : List Int -> Bool
 strictAscentRef [] = True
 strictAscentRef [_] = True

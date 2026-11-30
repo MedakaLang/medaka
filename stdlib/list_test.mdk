@@ -1,7 +1,7 @@
 -- Tests for `Down`, `unsnoc`, `isSortedBy` and `isSorted` in `stdlib/list.mdk`.
 
 import list.{Down(..), head, isSorted, isSortedBy, sortOn, unsnoc}
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{expectAll, expectEqual, expectFalse, expectTrue, fail}
 
 -- # Ordering
 
@@ -60,7 +60,7 @@ big = 100000
 -- `unsnoc` ends at `big - 2`.
 test "unsnoc of 100000 elements returns the prefix and the last element" =
   match unsnoc (tabulate big (i => i))
-    None => expectTrue False
+    None => fail "unsnoc of a 100000-element list returned None"
     Some (front, final) => expectAll [
       expectEqual (big - 1) final,
       expectEqual (Some 0) (head front),
