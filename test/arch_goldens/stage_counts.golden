@@ -13,9 +13,9 @@ check_three_mod.exit	0
 check_three_mod.desugar	5
 check_three_mod.exhaust.guards	6
 check_three_mod.exhaust.oracle	10
-check_three_mod.lex.pairs	5
+check_three_mod.lex.pairs	3
 check_three_mod.load.located	1
-check_three_mod.parse.prescan	5
+check_three_mod.parse.prescan	3
 check_three_mod.read.source	6
 check_three_mod.resolve	5
 check_three_mod.typecheck.drive	1
@@ -24,9 +24,9 @@ check_json_three_mod.exit	0
 check_json_three_mod.desugar	5
 check_json_three_mod.exhaust.guards	5
 check_json_three_mod.exhaust.oracle	9
-check_json_three_mod.lex.pairs	5
+check_json_three_mod.lex.pairs	3
 check_json_three_mod.load.located	1
-check_json_three_mod.parse.prescan	5
+check_json_three_mod.parse.prescan	3
 check_json_three_mod.read.source	6
 check_json_three_mod.resolve	5
 check_json_three_mod.typecheck.drive	1
@@ -46,9 +46,9 @@ check_startup4.exit	0
 check_startup4.desugar	12
 check_startup4.exhaust.guards	13
 check_startup4.exhaust.oracle	15
-check_startup4.lex.pairs	12
+check_startup4.lex.pairs	1
 check_startup4.load.located	1
-check_startup4.parse.prescan	12
+check_startup4.parse.prescan	1
 check_startup4.read.source	13
 check_startup4.resolve	12
 check_startup4.typecheck.drive	1
@@ -271,9 +271,9 @@ check_target_three.exit	0
 check_target_three.desugar	5
 check_target_three.exhaust.guards	6
 check_target_three.exhaust.oracle	12
-check_target_three.lex.pairs	5
+check_target_three.lex.pairs	3
 check_target_three.load.located	1
-check_target_three.parse.prescan	5
+check_target_three.parse.prescan	3
 check_target_three.read.source	6
 check_target_three.resolve	5
 check_target_three.typecheck.drive	1

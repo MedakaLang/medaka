@@ -64,6 +64,10 @@ import json.{
   asInt,
   asArray,
 }
+import driver.interface_files.{
+  PreludeInputs(..), FactReceipt, shippedInputs, stdlibModuleParser,
+  seedSessionFacts
+}
 import driver.diagnostics.{
   Diag,
   DiagId(..),
@@ -85,8 +89,9 @@ import driver.diagnostics.{
   internalFrontWalk,
 }
 import driver.loader.{
-  LoadError(..), entryFileOf, findProjectRootOrSelf, parseCachedLocated,
-  retainParsed, clearLoadedSourceRecords, packageGraphOfTyped, overrideNotesOf,
+  LoadError(..), stdlibOwnership, dropPathTriple, entryFileOf,
+  findProjectRootOrSelf, parseCachedLocated, retainParsed,
+  clearLoadedSourceRecords, packageGraphOfTyped, overrideNotesOf,
   targetSearchRoots
 }
 import driver.package_graph.{entryDirOf, faultSites}
@@ -164,7 +169,12 @@ import frontend.ast.{
 -- answer from (`Kept`).
 
 public export data Docs =
-  Docs (List (String, String)) Ledger (List (String, Kept)) (List (String, Option Int)) (List (String, Int)) Int SyntaxCache
+  Docs (List (String, String)) Ledger (List (String, Kept)) (List (String, Option Int)) (List (String, Int)) Int EditorCache
+
+export data EditorCache = {
+  ecSyntax : SyntaxCache,
+  ecFiles : Option (Ref (OrdMap FactReceipt)),
+}
 
 -- What the last publish of a buffer kept, with the buffer source it analyzed.
 -- A single-document publish keeps the env its drive gave.  A project publish
@@ -180,20 +190,24 @@ export data Kept =
 -- SAME code path the LSP handler runs, per #254's "one code path" design.
 export
 emptyDocs : Docs
-emptyDocs =
-  Docs [] emptyLedger [] [] [] 0 (emptySyntaxCache defaultSyntaxCacheLimits)
+emptyDocs = docsWithFiles None
+
+docsWithFiles : Option (Ref (OrdMap FactReceipt)) -> Docs
+docsWithFiles files = Docs [] emptyLedger [] [] [] 0 EditorCache {
+  ecSyntax = emptySyntaxCache defaultSyntaxCacheLimits,
+  ecFiles = files,
+}
 
 export
 docsPut : String -> String -> Docs -> Docs
-docsPut uri src (Docs xs ledger kept versions generations next cache) =
-  Docs
-    ((uri, src) :: docsRemove uri xs)
-    ledger
-    kept
-    versions
-    ((uri, next) :: docsRemove uri generations)
-    (next + 1)
-    (invalidateSyntax uri cache)
+docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs ((
+    uri,
+    src,
+  )
+  :: docsRemove uri xs) ledger kept versions ((uri, next)
+  :: docsRemove uri generations) (next + 1) { cache |
+  ecSyntax = invalidateSyntax uri cache.ecSyntax,
+}
 
 -- Replace what `uri`'s publish kept; `None` drops the previous entry.
 docsKeep : String -> Option Kept -> Docs -> Docs
@@ -243,7 +257,11 @@ docsRevision uri (docs@(Docs _ _ _ _ generations _ _)) = do
 docsResident : String -> Docs -> Option PreparedSyntax
 docsResident uri (docs@(Docs _ _ _ _ _ _ cache)) = do
   (SourceRevision _ version generation _) <- docsRevision uri docs
-  lookupSyntax (SnapshotId uri generation) version defaultParseOptions cache
+  lookupSyntax
+    (SnapshotId uri generation)
+    version
+    defaultParseOptions
+    cache.ecSyntax
 
 docsPrepared : String -> Docs -> Option PreparedSyntax
 docsPrepared uri docs = docsResident uri docs
@@ -265,14 +283,9 @@ docsPrepareResult uri (docs@(Docs xs ledger kept versions generations next cache
             decls
         None => parseSnapshotSyntax revision
       (
-        Docs
-          xs
-          ledger
-          kept
-          versions
-          generations
-          next
-          (insertSyntax defaultParseOptions prepared cache),
+        Docs xs ledger kept versions generations next { cache |
+          ecSyntax = insertSyntax defaultParseOptions prepared cache.ecSyntax,
+        },
         Some prepared,
       )
 
@@ -813,22 +826,57 @@ projectEntryEnv : String ->
 projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
   let rootFile = pathOfUri uri
   let projectDir = lspProjectDir stdlibDir rootFile
-  let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
-  let read = readIn docs
+  let load =
+    editorProjectLoad
+      (shippedInputs stdlibDir runtimeSrc coreSrc)
+      projectDir
+      rootFile
+      docs
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) pa)
-    (projectEntryAnalysisOr (stdlibExportsReader stdlibDir) (keptGraph
-      uri
-      src
-      docs) ProjectLoad {
-      plCache = projectCache,
-      plParseCache = projectParseCache,
-      plRead = read,
-      plEntry = entryFile,
-      plRoots = [projectDir, stdlibDir],
-      plRuntimeSrc = runtimeSrc,
-      plCoreSrc = coreSrc,
-    })
+    (projectEntryAnalysisOr
+      (stdlibExportsReader stdlibDir)
+      (keptGraph uri src docs)
+      load)
+
+-- Unsaved buffers supply their own text. The loader checks its content memo
+-- first, then asks for verified syntax for the exact dependency it read.
+editorProjectLoad : PreludeInputs ->
+  String ->
+  String ->
+  Docs ->
+  <IO> ProjectLoad
+editorProjectLoad prelude projectDir rootFile docs =
+  let (entryFile, readIn) = lspEntryRead prelude.pnStdlibDir rootFile
+  let (Docs _ _ _ _ _ _ cache) = docs
+  let notice =
+    msg =>
+      writeMessage
+        (notificationMsg
+          "window/logMessage"
+          (jObject [("type", JInt 2), ("message", JString msg)]))
+  let roots = [projectDir, prelude.pnStdlibDir]
+  let prepare =
+    receipts mods =>
+      let (flat, owned) =
+        stdlibOwnership
+          entryFile
+          roots
+          prelude.pnStdlibDir
+          (map dropPathTriple mods)
+      let files = seedSessionFacts receipts notice prelude owned mods
+      (driveInputsFor !selectedProfile flat owned, files)
+  ProjectLoad {
+    plCache = projectCache,
+    plParseCache = projectParseCache,
+    plParse = stdlibModuleParser True notice prelude,
+    plFacts = map prepare cache.ecFiles,
+    plRead = readIn docs,
+    plEntry = entryFile,
+    plRoots = roots,
+    plRuntimeSrc = prelude.pnRuntimeSrc,
+    plCoreSrc = prelude.pnCoreSrc,
+  }
 
 -- The entry analysis `uri`'s last publish kept, if it analyzed `src` over the
 -- graph `current` names.
@@ -1777,29 +1825,25 @@ projectAnalysis : String ->
 projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
   let rootFile = pathOfUri uri
   let projectDir = lspProjectDir stdlibDir rootFile
-  let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
-  let read = readIn docs
+  let load =
+    editorProjectLoad
+      (shippedInputs stdlibDir runtimeSrc coreSrc)
+      projectDir
+      rootFile
+      docs
   -- #1362: the single-doc path (`singleDocumentDiagnostics`) runs `fileFront` UNGUARDED
   -- (no internal-extern restriction, no `--allow-internal` concept in the
   -- LSP); kept unguarded here too (`openQuery`: allowInternal set, no trusted modules)
   -- so a live-edit session never flags what a build-time `check` wouldn't.
   let (keyed, results, sources) =
-    analyzeProjectKeyedSources
-      (stdlibExportsReader stdlibDir)
-      (openQuery ProjectLoad {
-        plCache = projectCache,
-        plParseCache = projectParseCache,
-        plRead = read,
-        plEntry = entryFile,
-        plRoots = [projectDir, stdlibDir],
-        plRuntimeSrc = runtimeSrc,
-        plCoreSrc = coreSrc,
-      })
+    analyzeProjectKeyedSources (stdlibExportsReader stdlibDir) (openQuery load)
   let files =
     withEntryFault
       rootFile
       projectDir
-      (map (b => if fst b == entryFile then (rootFile, snd b) else b) results)
+      (map
+        (b => if fst b == load.plEntry then (rootFile, snd b) else b)
+        results)
   let (manifests, documents) =
     partition (b => baseName (fst b) == "medaka.toml") files
   -- A resolve-blocked entry is not the last module the drive checked, so its
@@ -2047,15 +2091,11 @@ handleDidClose uri (Docs xs ledger kept versions generations next cache) =
   let open = docsRemove uri xs
   let opens = map ((u, _) => (canonicalOrSelf (pathOfUri u), u)) open
   let (shown, closed) = closing uri opens ledger
-  let docs =
-    Docs
-      open
-      closed
-      (docsRemove uri kept)
-      (docsRemove uri versions)
-      (docsRemove uri generations)
-      next
-      (invalidateSyntax uri cache)
+  let docs = Docs open closed (docsRemove uri kept) (docsRemove
+    uri
+    versions) (docsRemove uri generations) next { cache |
+    ecSyntax = invalidateSyntax uri cache.ecSyntax,
+  }
   publishShown docs omEmpty shown
   docs
 
@@ -2250,7 +2290,7 @@ projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs =
     Ref
       (max
         0
-        (max 1 (syntaxCacheEntryLimit cache)
+        (max 1 (syntaxCacheEntryLimit cache.ecSyntax)
           - (match docsResident rootUri docs
             None => 1
             Some _ => 0)))
@@ -2710,10 +2750,14 @@ dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs =
           Some u => handleDidClose u docs
           None => docs
         let _ = match docs2
-          Docs xs _ _ _ _ _ _ =>
+          Docs xs _ _ _ _ _ cache =>
             retainParsed projectParseCache (map snd xs)
             retainOpenProjectSources docs2
-            if isEmpty xs then clearSessionSourceOwners ()
+            if isEmpty xs then
+              clearSessionSourceOwners ()
+              match cache.ecFiles
+                Some receipts => receipts := omEmpty
+                None => ()
         Step docs2 True
       else if meth == "textDocument/codeAction" then
         handleCodeAction (requestId msg) (fieldOr "params" msg) docs
@@ -2837,7 +2881,12 @@ runServer runtimeSrc coreSrc stdlibDir serverVersion =
   logLine "=== medaka-lsp session start ==="
   projectCache := []
   projectParseCache := omEmpty
-  serve runtimeSrc coreSrc stdlibDir serverVersion emptyDocs
+  serve
+    runtimeSrc
+    coreSrc
+    stdlibDir
+    serverVersion
+    (docsWithFiles (Some (Ref omEmpty)))
   projectCache := []
   projectParseCache := omEmpty
   clearSessionSourceOwners ()

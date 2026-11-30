@@ -1,5 +1,5 @@
 # META
-source_lines=2607
+source_lines=2626
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -2505,10 +2505,17 @@ export
 parseCachedLocated : Ref (OrdMap (List Decl)) ->
   String ->
   Result ParseError (List Decl)
-parseCachedLocated cacheRef src = match omLookup src !cacheRef
+parseCachedLocated = parseCachedWith parseLocatedResult
+
+-- The memo is keyed by exact source. Only a miss consults the caller's parser.
+parseCachedWith : (String -> <e> Result ParseError (List Decl)) ->
+  Ref (OrdMap (List Decl)) ->
+  String ->
+  <e> Result ParseError (List Decl)
+parseCachedWith parseSource cacheRef src = match omLookup src !cacheRef
   Some decls => Ok decls
   None => do
-    decls <- parseLocatedResult src
+    decls <- parseSource src
     let _ = cacheRef := omInsert src decls !cacheRef
     Ok decls
 
@@ -2560,22 +2567,28 @@ loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedCachedE parseCacheRef read entry roots =
   withoutNotes
-    (loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots)
+    (loadProgramFilesLocatedCachedNotesE
+      (_ src => parseLocatedResult src)
+      parseCacheRef
+      read
+      entry
+      roots)
 
 -- `loadProgramFilesLocatedCachedE` also handing back the requirements the root
 -- manifest replaced.
 export
-loadProgramFilesLocatedCachedNotesE : Ref (OrdMap (List Decl)) ->
+loadProgramFilesLocatedCachedNotesE : ModuleParser ->
+  Ref (OrdMap (List Decl)) ->
   (String -> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
-loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots =
+loadProgramFilesLocatedCachedNotesE parser parseCacheRef read entry roots =
   stageBump "load.cached"
   finishCachedLoad
     parseCacheRef
     (walkFromEntry
-      (_ src => parseCachedLocated parseCacheRef src)
+      (path src => parseCachedWith (parser path) parseCacheRef src)
       read
       entry
       roots)
@@ -2588,23 +2601,29 @@ loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
   <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
 loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
   let (result, sources) =
-    loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots
+    loadProgramFilesLocatedCachedSourcesNotesE
+      (_ src => parseLocatedResult src)
+      parseCacheRef
+      read
+      entry
+      roots
   (withoutNotes result, sources)
 
 -- `loadProgramFilesLocatedCachedSourcesE` also handing back the requirements
 -- the root manifest replaced.
 export
-loadProgramFilesLocatedCachedSourcesNotesE : Ref (OrdMap (List Decl)) ->
+loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
+  Ref (OrdMap (List Decl)) ->
   (String -> Option String) ->
   String ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
-loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
+loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots =
   let sources = Ref omEmpty
   let parse =
     path src =>
       sources := omInsert path src !sources
-      parseCachedLocated parseCacheRef src
+      parseCachedWith (parser path) parseCacheRef src
   stageBump "load.cached"
   let result =
     finishCachedLoad parseCacheRef (walkFromEntry parse read entry roots)
@@ -3091,7 +3110,9 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DTypeSig true "loadProgramFilesUsing" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))))))
 (DFunDef false "loadProgramFilesUsing" ((PVar "parseModule") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.located")))) (DoExpr (EApp (EVar "finishLoad") (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (EVar "parseModule")) (EVar "read")) (EVar "entry")) (EVar "roots"))))))
 (DTypeSig true "parseCachedLocated" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "parseCachedLocated" ((PVar "cacheRef") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "src")) (EUnOp "!" (EVar "cacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseLocatedResult") (EVar "src"))) (ELam ((PVar "decls")) (ELet false PWild (EApp (EApp (EVar "setRef") (EVar "cacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "src")) (EVar "decls")) (EUnOp "!" (EVar "cacheRef")))) (EApp (EVar "Ok") (EVar "decls"))))))))
+(DFunDef false "parseCachedLocated" () (EApp (EVar "parseCachedWith") (EVar "parseLocatedResult")))
+(DTypeSig false "parseCachedWith" (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "parseCachedWith" ((PVar "parseSource") (PVar "cacheRef") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "src")) (EUnOp "!" (EVar "cacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSource") (EVar "src"))) (ELam ((PVar "decls")) (ELet false PWild (EApp (EApp (EVar "setRef") (EVar "cacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "src")) (EVar "decls")) (EUnOp "!" (EVar "cacheRef")))) (EApp (EVar "Ok") (EVar "decls"))))))))
 (DTypeSig true "retainParsed" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "retainParsed" ((PVar "cacheRef") (PVar "srcs")) (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "cacheRef"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "cacheRef")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "retainedEntries") (EVar "old")) (EVar "srcs"))) (EVar "omEmpty"))))))
 (DTypeSig false "retainedEntries" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
@@ -3103,13 +3124,13 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DTypeSig true "loadProgramFilesLocatedCached" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
 (DFunDef false "loadProgramFilesLocatedCached" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedE") (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))))
 (DTypeSig true "loadProgramFilesLocatedCachedE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
-(DFunDef false "loadProgramFilesLocatedCachedE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EApp (EVar "withoutNotes") (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedNotesE") (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))))
-(DTypeSig true "loadProgramFilesLocatedCachedNotesE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))))))
-(DFunDef false "loadProgramFilesLocatedCachedNotesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoExpr (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (ELam (PWild (PVar "src")) (EApp (EApp (EVar "parseCachedLocated") (EVar "parseCacheRef")) (EVar "src")))) (EVar "read")) (EVar "entry")) (EVar "roots"))))))
+(DFunDef false "loadProgramFilesLocatedCachedE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EApp (EVar "withoutNotes") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedNotesE") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))))
+(DTypeSig true "loadProgramFilesLocatedCachedNotesE" (TyFun (TyCon "ModuleParser") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))))))
+(DFunDef false "loadProgramFilesLocatedCachedNotesE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoExpr (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "parseCachedWith") (EApp (EVar "parser") (EVar "path"))) (EVar "parseCacheRef")) (EVar "src")))) (EVar "read")) (EVar "entry")) (EVar "roots"))))))
 (DTypeSig true "loadProgramFilesLocatedCachedSourcesE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyApp (TyCon "OrdMap") (TyCon "String")))))))))
-(DFunDef false "loadProgramFilesLocatedCachedSourcesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoExpr (ETuple (EApp (EVar "withoutNotes") (EVar "result")) (EVar "sources")))))
-(DTypeSig true "loadProgramFilesLocatedCachedSourcesNotesE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyCon "OrdMap") (TyCon "String")))))))))
-(DFunDef false "loadProgramFilesLocatedCachedSourcesNotesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "sources") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "sources"))))) (DoExpr (EApp (EApp (EVar "parseCachedLocated") (EVar "parseCacheRef")) (EVar "src")))))) (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (EVar "parse")) (EVar "read")) (EVar "entry")) (EVar "roots")))) (DoExpr (ETuple (EVar "result") (EUnOp "!" (EVar "sources"))))))
+(DFunDef false "loadProgramFilesLocatedCachedSourcesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoExpr (ETuple (EApp (EVar "withoutNotes") (EVar "result")) (EVar "sources")))))
+(DTypeSig true "loadProgramFilesLocatedCachedSourcesNotesE" (TyFun (TyCon "ModuleParser") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyCon "OrdMap") (TyCon "String"))))))))))
+(DFunDef false "loadProgramFilesLocatedCachedSourcesNotesE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "sources") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "sources"))))) (DoExpr (EApp (EApp (EApp (EVar "parseCachedWith") (EApp (EVar "parser") (EVar "path"))) (EVar "parseCacheRef")) (EVar "src")))))) (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (EVar "parse")) (EVar "read")) (EVar "entry")) (EVar "roots")))) (DoExpr (ETuple (EVar "result") (EUnOp "!" (EVar "sources"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
@@ -3592,7 +3613,9 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DTypeSig true "loadProgramFilesUsing" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))))))
 (DFunDef false "loadProgramFilesUsing" ((PVar "parseModule") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.located")))) (DoExpr (EApp (EVar "finishLoad") (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (EVar "parseModule")) (EVar "read")) (EVar "entry")) (EVar "roots"))))))
 (DTypeSig true "parseCachedLocated" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "parseCachedLocated" ((PVar "cacheRef") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "src")) (EUnOp "!" (EVar "cacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseLocatedResult") (EVar "src"))) (ELam ((PVar "decls")) (ELet false PWild (EApp (EApp (EVar "setRef") (EVar "cacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "src")) (EVar "decls")) (EUnOp "!" (EVar "cacheRef")))) (EApp (EVar "Ok") (EVar "decls"))))))))
+(DFunDef false "parseCachedLocated" () (EApp (EVar "parseCachedWith") (EVar "parseLocatedResult")))
+(DTypeSig false "parseCachedWith" (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "parseCachedWith" ((PVar "parseSource") (PVar "cacheRef") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "src")) (EUnOp "!" (EVar "cacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSource") (EVar "src"))) (ELam ((PVar "decls")) (ELet false PWild (EApp (EApp (EVar "setRef") (EVar "cacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "src")) (EVar "decls")) (EUnOp "!" (EVar "cacheRef")))) (EApp (EVar "Ok") (EVar "decls"))))))))
 (DTypeSig true "retainParsed" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "retainParsed" ((PVar "cacheRef") (PVar "srcs")) (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "cacheRef"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "cacheRef")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "retainedEntries") (EVar "old")) (EVar "srcs"))) (EVar "omEmpty"))))))
 (DTypeSig false "retainedEntries" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
@@ -3604,10 +3627,10 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DTypeSig true "loadProgramFilesLocatedCached" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
 (DFunDef false "loadProgramFilesLocatedCached" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedE") (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))))
 (DTypeSig true "loadProgramFilesLocatedCachedE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
-(DFunDef false "loadProgramFilesLocatedCachedE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EApp (EVar "withoutNotes") (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedNotesE") (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))))
-(DTypeSig true "loadProgramFilesLocatedCachedNotesE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))))))
-(DFunDef false "loadProgramFilesLocatedCachedNotesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoExpr (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (ELam (PWild (PVar "src")) (EApp (EApp (EVar "parseCachedLocated") (EVar "parseCacheRef")) (EVar "src")))) (EVar "read")) (EVar "entry")) (EVar "roots"))))))
+(DFunDef false "loadProgramFilesLocatedCachedE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EApp (EVar "withoutNotes") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedNotesE") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))))
+(DTypeSig true "loadProgramFilesLocatedCachedNotesE" (TyFun (TyCon "ModuleParser") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))))))
+(DFunDef false "loadProgramFilesLocatedCachedNotesE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoExpr (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "parseCachedWith") (EApp (EVar "parser") (EVar "path"))) (EVar "parseCacheRef")) (EVar "src")))) (EVar "read")) (EVar "entry")) (EVar "roots"))))))
 (DTypeSig true "loadProgramFilesLocatedCachedSourcesE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyApp (TyCon "OrdMap") (TyCon "String")))))))))
-(DFunDef false "loadProgramFilesLocatedCachedSourcesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoExpr (ETuple (EApp (EVar "withoutNotes") (EVar "result")) (EVar "sources")))))
-(DTypeSig true "loadProgramFilesLocatedCachedSourcesNotesE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyCon "OrdMap") (TyCon "String")))))))))
-(DFunDef false "loadProgramFilesLocatedCachedSourcesNotesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "sources") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "sources"))))) (DoExpr (EApp (EApp (EVar "parseCachedLocated") (EVar "parseCacheRef")) (EVar "src")))))) (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (EVar "parse")) (EVar "read")) (EVar "entry")) (EVar "roots")))) (DoExpr (ETuple (EVar "result") (EUnOp "!" (EVar "sources"))))))
+(DFunDef false "loadProgramFilesLocatedCachedSourcesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoExpr (ETuple (EApp (EVar "withoutNotes") (EVar "result")) (EVar "sources")))))
+(DTypeSig true "loadProgramFilesLocatedCachedSourcesNotesE" (TyFun (TyCon "ModuleParser") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyCon "OrdMap") (TyCon "String"))))))))))
+(DFunDef false "loadProgramFilesLocatedCachedSourcesNotesE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "sources") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "sources"))))) (DoExpr (EApp (EApp (EApp (EVar "parseCachedWith") (EApp (EVar "parser") (EVar "path"))) (EVar "parseCacheRef")) (EVar "src")))))) (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (EVar "parse")) (EVar "read")) (EVar "entry")) (EVar "roots")))) (DoExpr (ETuple (EVar "result") (EUnOp "!" (EVar "sources"))))))

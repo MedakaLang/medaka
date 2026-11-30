@@ -60,6 +60,12 @@ the same diagnostic in `typeDiagnostics`.
 Malformed entry source also returns structured parse diagnostics before the
 test gate, and leaves the MCP session open.
 
+For a file request, `medaka_check` reads verified syntax and checked interfaces
+for imported stdlib modules. A missing file falls back to source for that stage.
+If a file fails validation, the tool uses the source and includes the reason in
+`result.staleStdlibInterfaces`. With `MEDAKA_STRICT=1`, that request returns
+a tool error. The server continues handling subsequent requests.
+
 | Tool | Args | What it does |
 |------|------|---------------|
 | `medaka_check` | `file` \| `source` | Type-check and return structured diagnostics — same schema as `medaka check --json`, with UTF-16 ranges; a manifest fault comes back as its `R-PACKAGE-MANIFEST` document |

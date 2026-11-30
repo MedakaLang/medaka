@@ -10,7 +10,7 @@ import backend.bc_emit_globals.{
 }
 import backend.bc_emit_bindings.{emitRecursiveValue, emitGroupValues}
 import backend.bc_emit_match.{emitDecision, emitOrdered}
-import backend.bc_emit_pattern.{emitPattern, patternCanFail}
+import backend.bc_emit_pattern.{emitPattern, emitParameter, patternCanFail}
 import backend.bc_emit_data.{
   reserveConstructors, reserveProgramConstructors, constructorFunction,
   constructorInfo, consFunction
@@ -598,8 +598,7 @@ parameters state output failed patterns bindings = go 0 (zip patterns bindings)
   where
     go _ [] = Ok ()
     go slot ((pattern, names) :: rest) = do
-      let _ = instruction output 1 [slot]
-      emitPattern state output pattern names failed
+      emitParameter state output slot pattern names failed
       go (slot + 1) rest
 
 emitClause : (FunctionEmit -> FramedNode -> Result EmitFault Unit) ->

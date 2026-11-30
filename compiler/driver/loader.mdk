@@ -2501,10 +2501,17 @@ export
 parseCachedLocated : Ref (OrdMap (List Decl)) ->
   String ->
   Result ParseError (List Decl)
-parseCachedLocated cacheRef src = match omLookup src !cacheRef
+parseCachedLocated = parseCachedWith parseLocatedResult
+
+-- The memo is keyed by exact source. Only a miss consults the caller's parser.
+parseCachedWith : (String -> <e> Result ParseError (List Decl)) ->
+  Ref (OrdMap (List Decl)) ->
+  String ->
+  <e> Result ParseError (List Decl)
+parseCachedWith parseSource cacheRef src = match omLookup src !cacheRef
   Some decls => Ok decls
   None => do
-    decls <- parseLocatedResult src
+    decls <- parseSource src
     let _ = cacheRef := omInsert src decls !cacheRef
     Ok decls
 
@@ -2556,22 +2563,28 @@ loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
   <IO> Result LoadError (List (String, String, List Decl))
 loadProgramFilesLocatedCachedE parseCacheRef read entry roots =
   withoutNotes
-    (loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots)
+    (loadProgramFilesLocatedCachedNotesE
+      (_ src => parseLocatedResult src)
+      parseCacheRef
+      read
+      entry
+      roots)
 
 -- `loadProgramFilesLocatedCachedE` also handing back the requirements the root
 -- manifest replaced.
 export
-loadProgramFilesLocatedCachedNotesE : Ref (OrdMap (List Decl)) ->
+loadProgramFilesLocatedCachedNotesE : ModuleParser ->
+  Ref (OrdMap (List Decl)) ->
   (String -> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
-loadProgramFilesLocatedCachedNotesE parseCacheRef read entry roots =
+loadProgramFilesLocatedCachedNotesE parser parseCacheRef read entry roots =
   stageBump "load.cached"
   finishCachedLoad
     parseCacheRef
     (walkFromEntry
-      (_ src => parseCachedLocated parseCacheRef src)
+      (path src => parseCachedWith (parser path) parseCacheRef src)
       read
       entry
       roots)
@@ -2584,23 +2597,29 @@ loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
   <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
 loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
   let (result, sources) =
-    loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots
+    loadProgramFilesLocatedCachedSourcesNotesE
+      (_ src => parseLocatedResult src)
+      parseCacheRef
+      read
+      entry
+      roots
   (withoutNotes result, sources)
 
 -- `loadProgramFilesLocatedCachedSourcesE` also handing back the requirements
 -- the root manifest replaced.
 export
-loadProgramFilesLocatedCachedSourcesNotesE : Ref (OrdMap (List Decl)) ->
+loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
+  Ref (OrdMap (List Decl)) ->
   (String -> Option String) ->
   String ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
-loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
+loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots =
   let sources = Ref omEmpty
   let parse =
     path src =>
       sources := omInsert path src !sources
-      parseCachedLocated parseCacheRef src
+      parseCachedWith (parser path) parseCacheRef src
   stageBump "load.cached"
   let result =
     finishCachedLoad parseCacheRef (walkFromEntry parse read entry roots)

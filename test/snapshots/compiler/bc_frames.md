@@ -1,5 +1,5 @@
 # META
-source_lines=551
+source_lines=567
 stages=DESUGAR,MARK
 # SOURCE
 import ir.core_ir.{
@@ -7,9 +7,9 @@ import ir.core_ir.{
   CStmt(..), givenNames
 }
 import ir.core_walk.{patBinderIds}
-import frontend.ast.{Pat, BinderId(..), Loc(..), noDeclLoc}
+import frontend.ast.{Pat(..), BinderId(..), Loc(..), noDeclLoc}
 import map as M
-import list.{reverse}
+import list.{mapWithIndex, reverse}
 
 -- Addresses on optimized Core are not lexical answers. This VM-owned value
 -- resolves the final tree without changing it; emission consumes these facts.
@@ -177,13 +177,21 @@ allocate : FrameState -> Bool -> (String, Option (String, Int)) -> SlotBinding
 allocate state cell (name, binder) =
   let slot = !state.nextSlot
   state.nextSlot := slot + 1
-  SlotBinding {
-    name = name,
-    owner = state.identity,
-    slot = slot,
-    cell = cell,
-    binder = binder,
-  }
+  slotBinding state cell slot name binder
+
+slotBinding : FrameState ->
+  Bool ->
+  Int ->
+  String ->
+  Option (String, Int) ->
+  SlotBinding
+slotBinding state cell slot name binder = SlotBinding {
+  name = name,
+  owner = state.identity,
+  slot = slot,
+  cell = cell,
+  binder = binder,
+}
 
 binderId : BinderId -> Option (String, Int)
 binderId (BinderId moduleName ordinal) =
@@ -260,11 +268,19 @@ planClause : FrameState -> Scope -> Int -> CClause -> FramedClause
 planClause state scope arity (clause@(CClause pats body)) =
   if length pats /= arity then
     defect state (ClauseArity state.identity arity (length pats))
-  let parameters =
-    map (pat => map (allocate state False) (patternNames pat)) pats
+  let parameters = mapWithIndex (parameterBindings state) pats
   let inner = fold extend scope parameters
   let body2 = planNode state inner body
   FramedClause { source = clause, parameters = parameters, body = body2 }
+
+-- Clause selection leaves the incoming words intact. A closure captures a
+-- parameter's value before a tail call can reuse its frame.
+parameterBindings : FrameState -> Int -> Pat -> List SlotBinding
+parameterBindings state slot = go
+  where
+    go (PVar name _ id) = [slotBinding state False slot name (binderId id)]
+    go (PAnn pat _) = go pat
+    go pat = map (allocate state False) (patternNames pat)
 
 export
 layoutFunction : Loc -> List CClause -> Result (List FrameDefect) FunctionFrame
@@ -557,9 +573,9 @@ planArms state scope owners start arms = go owners start arms
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CClause" true) (mem "CBind" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "givenNames" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinderIds" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" false) (mem "BinderId" true) (mem "Loc" true) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "BinderId" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "reverse" false))))
 (DData Public "FrameAccess" () ((variant "LocalSlot" (ConPos (TyCon "Int"))) (variant "CaptureSlot" (ConPos (TyCon "Int"))) (variant "GlobalName" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "FrameAccess")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LocalSlot" (PVar "$der$a0")) (PCon "LocalSlot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "CaptureSlot" (PVar "$der$a0")) (PCon "CaptureSlot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "GlobalName" (PVar "$der$a0")) (PCon "GlobalName" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "FrameAccess")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LocalSlot" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "LocalSlot ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "CaptureSlot" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "CaptureSlot ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "GlobalName" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "GlobalName ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -598,7 +614,9 @@ planArms state scope owners start arms = go owners start arms
 (DTypeSig false "resolveRead" (TyFun (TyCon "FrameState") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "FrameRead")))))
 (DFunDef false "resolveRead" ((PVar "state") (PVar "scope") (PVar "name")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "scope")) (arm (PCon "Some" (PVar "binding")) () (EApp (EApp (EVar "resolveBinding") (EVar "state")) (EVar "binding"))) (arm (PCon "None") () (ERecordCreate "FrameRead" ((fa "name" (EVar "name")) (fa "access" (EApp (EVar "GlobalName") (EVar "name"))) (fa "cell" (EVar "False")) (fa "binder" (EVar "None")))))))
 (DTypeSig false "allocate" (TyFun (TyCon "FrameState") (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))) (TyCon "SlotBinding")))))
-(DFunDef false "allocate" ((PVar "state") (PVar "cell") (PTuple (PVar "name") (PVar "binder"))) (EBlock (DoLet false false (PVar "slot") (EUnOp "!" (EFieldAccess (EVar "state") "nextSlot"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "nextSlot")) (EBinOp "+" (EVar "slot") (ELit (LInt 1))))) (DoExpr (ERecordCreate "SlotBinding" ((fa "name" (EVar "name")) (fa "owner" (EFieldAccess (EVar "state") "identity")) (fa "slot" (EVar "slot")) (fa "cell" (EVar "cell")) (fa "binder" (EVar "binder")))))))
+(DFunDef false "allocate" ((PVar "state") (PVar "cell") (PTuple (PVar "name") (PVar "binder"))) (EBlock (DoLet false false (PVar "slot") (EUnOp "!" (EFieldAccess (EVar "state") "nextSlot"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "nextSlot")) (EBinOp "+" (EVar "slot") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "slotBinding") (EVar "state")) (EVar "cell")) (EVar "slot")) (EVar "name")) (EVar "binder")))))
+(DTypeSig false "slotBinding" (TyFun (TyCon "FrameState") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "SlotBinding")))))))
+(DFunDef false "slotBinding" ((PVar "state") (PVar "cell") (PVar "slot") (PVar "name") (PVar "binder")) (ERecordCreate "SlotBinding" ((fa "name" (EVar "name")) (fa "owner" (EFieldAccess (EVar "state") "identity")) (fa "slot" (EVar "slot")) (fa "cell" (EVar "cell")) (fa "binder" (EVar "binder")))))
 (DTypeSig false "binderId" (TyFun (TyCon "BinderId") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))
 (DFunDef false "binderId" ((PCon "BinderId" (PVar "moduleName") (PVar "ordinal"))) (EIf (EBinOp "<" (EVar "ordinal") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "moduleName") (EVar "ordinal")))))
 (DTypeSig false "patternNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))
@@ -617,7 +635,9 @@ planArms state scope owners start arms = go owners start arms
 (DTypeSig true "emptyFrame" (TyCon "FunctionFrame"))
 (DFunDef false "emptyFrame" () (ERecordCreate "FunctionFrame" ((fa "identity" (ELit (LInt 0))) (fa "argumentCount" (ELit (LInt 0))) (fa "slotCount" (ELit (LInt 0))) (fa "captures" (EListLit)) (fa "clauses" (EListLit)) (fa "site" (EVar "noDeclLoc")))))
 (DTypeSig false "planClause" (TyFun (TyCon "FrameState") (TyFun (TyCon "Scope") (TyFun (TyCon "Int") (TyFun (TyCon "CClause") (TyCon "FramedClause"))))))
-(DFunDef false "planClause" ((PVar "state") (PVar "scope") (PVar "arity") (PAs "clause" (PCon "CClause" (PVar "pats") (PVar "body")))) (EBlock (DoExpr (EIf (EBinOp "/=" (EApp (EVar "length") (EVar "pats")) (EVar "arity")) (EApp (EApp (EVar "defect") (EVar "state")) (EApp (EApp (EApp (EVar "ClauseArity") (EFieldAccess (EVar "state") "identity")) (EVar "arity")) (EApp (EVar "length") (EVar "pats")))) (ELit LUnit))) (DoLet false false (PVar "parameters") (EApp (EApp (EVar "map") (ELam ((PVar "pat")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "allocate") (EVar "state")) (EVar "False"))) (EApp (EVar "patternNames") (EVar "pat"))))) (EVar "pats"))) (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "fold") (EVar "extend")) (EVar "scope")) (EVar "parameters"))) (DoLet false false (PVar "body2") (EApp (EApp (EApp (EVar "planNode") (EVar "state")) (EVar "inner")) (EVar "body"))) (DoExpr (ERecordCreate "FramedClause" ((fa "source" (EVar "clause")) (fa "parameters" (EVar "parameters")) (fa "body" (EVar "body2")))))))
+(DFunDef false "planClause" ((PVar "state") (PVar "scope") (PVar "arity") (PAs "clause" (PCon "CClause" (PVar "pats") (PVar "body")))) (EBlock (DoExpr (EIf (EBinOp "/=" (EApp (EVar "length") (EVar "pats")) (EVar "arity")) (EApp (EApp (EVar "defect") (EVar "state")) (EApp (EApp (EApp (EVar "ClauseArity") (EFieldAccess (EVar "state") "identity")) (EVar "arity")) (EApp (EVar "length") (EVar "pats")))) (ELit LUnit))) (DoLet false false (PVar "parameters") (EApp (EApp (EVar "mapWithIndex") (EApp (EVar "parameterBindings") (EVar "state"))) (EVar "pats"))) (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "fold") (EVar "extend")) (EVar "scope")) (EVar "parameters"))) (DoLet false false (PVar "body2") (EApp (EApp (EApp (EVar "planNode") (EVar "state")) (EVar "inner")) (EVar "body"))) (DoExpr (ERecordCreate "FramedClause" ((fa "source" (EVar "clause")) (fa "parameters" (EVar "parameters")) (fa "body" (EVar "body2")))))))
+(DTypeSig false "parameterBindings" (TyFun (TyCon "FrameState") (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "SlotBinding"))))))
+(DFunDef false "parameterBindings" ((PVar "state") (PVar "slot")) (ELetGroup ((lgb "go" (clause ((PCon "PVar" (PVar "name") PWild (PVar "id"))) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "slotBinding") (EVar "state")) (EVar "False")) (EVar "slot")) (EVar "name")) (EApp (EVar "binderId") (EVar "id"))))) (clause ((PCon "PAnn" (PVar "pat") PWild)) (EApp (EVar "go") (EVar "pat"))) (clause ((PVar "pat")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "allocate") (EVar "state")) (EVar "False"))) (EApp (EVar "patternNames") (EVar "pat")))))) (EVar "go")))
 (DTypeSig true "layoutFunction" (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "FrameDefect"))) (TyCon "FunctionFrame")))))
 (DFunDef false "layoutFunction" ((PVar "site") (PVar "clauses")) (EBlock (DoLet false false (PVar "planning") (ERecordCreate "Planning" ((fa "nextFunction" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "defects" (EApp (EVar "Ref") (EListLit)))))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EVar "frame") (EVar "planning")) (EVar "None")) (EVar "empty")) (EVar "site")) (EVar "clauses"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EUnOp "!" (EFieldAccess (EVar "planning") "defects"))) (EApp (EVar "Ok") (EVar "result")) (EApp (EVar "Err") (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "planning") "defects"))))))))
 (DTypeSig false "planMany" (TyFun (TyCon "FrameState") (TyFun (TyCon "Scope") (TyFun (TyFun (TyCon "Int") (TyCon "ChildRole")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyTuple (TyCon "ChildRole") (TyCon "FramedNode"))))))))
@@ -680,9 +700,9 @@ planArms state scope owners start arms = go owners start arms
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CClause" true) (mem "CBind" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "givenNames" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinderIds" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" false) (mem "BinderId" true) (mem "Loc" true) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "BinderId" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "reverse" false))))
 (DData Public "FrameAccess" () ((variant "LocalSlot" (ConPos (TyCon "Int"))) (variant "CaptureSlot" (ConPos (TyCon "Int"))) (variant "GlobalName" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "FrameAccess")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LocalSlot" (PVar "$der$a0")) (PCon "LocalSlot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "CaptureSlot" (PVar "$der$a0")) (PCon "CaptureSlot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "GlobalName" (PVar "$der$a0")) (PCon "GlobalName" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "FrameAccess")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LocalSlot" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "LocalSlot ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "CaptureSlot" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "CaptureSlot ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "GlobalName" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "GlobalName ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -721,7 +741,9 @@ planArms state scope owners start arms = go owners start arms
 (DTypeSig false "resolveRead" (TyFun (TyCon "FrameState") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "FrameRead")))))
 (DFunDef false "resolveRead" ((PVar "state") (PVar "scope") (PVar "name")) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "scope")) (arm (PCon "Some" (PVar "binding")) () (EApp (EApp (EVar "resolveBinding") (EVar "state")) (EVar "binding"))) (arm (PCon "None") () (ERecordCreate "FrameRead" ((fa "name" (EVar "name")) (fa "access" (EApp (EVar "GlobalName") (EVar "name"))) (fa "cell" (EVar "False")) (fa "binder" (EVar "None")))))))
 (DTypeSig false "allocate" (TyFun (TyCon "FrameState") (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))) (TyCon "SlotBinding")))))
-(DFunDef false "allocate" ((PVar "state") (PVar "cell") (PTuple (PVar "name") (PVar "binder"))) (EBlock (DoLet false false (PVar "slot") (EUnOp "!" (EFieldAccess (EVar "state") "nextSlot"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "nextSlot")) (EBinOp "+" (EVar "slot") (ELit (LInt 1))))) (DoExpr (ERecordCreate "SlotBinding" ((fa "name" (EVar "name")) (fa "owner" (EFieldAccess (EVar "state") "identity")) (fa "slot" (EVar "slot")) (fa "cell" (EVar "cell")) (fa "binder" (EVar "binder")))))))
+(DFunDef false "allocate" ((PVar "state") (PVar "cell") (PTuple (PVar "name") (PVar "binder"))) (EBlock (DoLet false false (PVar "slot") (EUnOp "!" (EFieldAccess (EVar "state") "nextSlot"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "state") "nextSlot")) (EBinOp "+" (EVar "slot") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "slotBinding") (EVar "state")) (EVar "cell")) (EVar "slot")) (EVar "name")) (EVar "binder")))))
+(DTypeSig false "slotBinding" (TyFun (TyCon "FrameState") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "SlotBinding")))))))
+(DFunDef false "slotBinding" ((PVar "state") (PVar "cell") (PVar "slot") (PVar "name") (PVar "binder")) (ERecordCreate "SlotBinding" ((fa "name" (EVar "name")) (fa "owner" (EFieldAccess (EVar "state") "identity")) (fa "slot" (EVar "slot")) (fa "cell" (EVar "cell")) (fa "binder" (EVar "binder")))))
 (DTypeSig false "binderId" (TyFun (TyCon "BinderId") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))
 (DFunDef false "binderId" ((PCon "BinderId" (PVar "moduleName") (PVar "ordinal"))) (EIf (EBinOp "<" (EVar "ordinal") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "moduleName") (EVar "ordinal")))))
 (DTypeSig false "patternNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))
@@ -740,7 +762,9 @@ planArms state scope owners start arms = go owners start arms
 (DTypeSig true "emptyFrame" (TyCon "FunctionFrame"))
 (DFunDef false "emptyFrame" () (ERecordCreate "FunctionFrame" ((fa "identity" (ELit (LInt 0))) (fa "argumentCount" (ELit (LInt 0))) (fa "slotCount" (ELit (LInt 0))) (fa "captures" (EListLit)) (fa "clauses" (EListLit)) (fa "site" (EVar "noDeclLoc")))))
 (DTypeSig false "planClause" (TyFun (TyCon "FrameState") (TyFun (TyCon "Scope") (TyFun (TyCon "Int") (TyFun (TyCon "CClause") (TyCon "FramedClause"))))))
-(DFunDef false "planClause" ((PVar "state") (PVar "scope") (PVar "arity") (PAs "clause" (PCon "CClause" (PVar "pats") (PVar "body")))) (EBlock (DoExpr (EIf (EBinOp "/=" (EApp (EMethodRef "length") (EVar "pats")) (EVar "arity")) (EApp (EApp (EVar "defect") (EVar "state")) (EApp (EApp (EApp (EVar "ClauseArity") (EFieldAccess (EVar "state") "identity")) (EVar "arity")) (EApp (EMethodRef "length") (EVar "pats")))) (ELit LUnit))) (DoLet false false (PVar "parameters") (EApp (EApp (EMethodRef "map") (ELam ((PVar "pat")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "allocate") (EVar "state")) (EVar "False"))) (EApp (EVar "patternNames") (EVar "pat"))))) (EVar "pats"))) (DoLet false false (PVar "inner") (EApp (EApp (EApp (EMethodRef "fold") (EVar "extend")) (EVar "scope")) (EVar "parameters"))) (DoLet false false (PVar "body2") (EApp (EApp (EApp (EVar "planNode") (EVar "state")) (EVar "inner")) (EVar "body"))) (DoExpr (ERecordCreate "FramedClause" ((fa "source" (EVar "clause")) (fa "parameters" (EVar "parameters")) (fa "body" (EVar "body2")))))))
+(DFunDef false "planClause" ((PVar "state") (PVar "scope") (PVar "arity") (PAs "clause" (PCon "CClause" (PVar "pats") (PVar "body")))) (EBlock (DoExpr (EIf (EBinOp "/=" (EApp (EMethodRef "length") (EVar "pats")) (EVar "arity")) (EApp (EApp (EVar "defect") (EVar "state")) (EApp (EApp (EApp (EVar "ClauseArity") (EFieldAccess (EVar "state") "identity")) (EVar "arity")) (EApp (EMethodRef "length") (EVar "pats")))) (ELit LUnit))) (DoLet false false (PVar "parameters") (EApp (EApp (EVar "mapWithIndex") (EApp (EVar "parameterBindings") (EVar "state"))) (EVar "pats"))) (DoLet false false (PVar "inner") (EApp (EApp (EApp (EMethodRef "fold") (EVar "extend")) (EVar "scope")) (EVar "parameters"))) (DoLet false false (PVar "body2") (EApp (EApp (EApp (EVar "planNode") (EVar "state")) (EVar "inner")) (EVar "body"))) (DoExpr (ERecordCreate "FramedClause" ((fa "source" (EVar "clause")) (fa "parameters" (EVar "parameters")) (fa "body" (EVar "body2")))))))
+(DTypeSig false "parameterBindings" (TyFun (TyCon "FrameState") (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "SlotBinding"))))))
+(DFunDef false "parameterBindings" ((PVar "state") (PVar "slot")) (ELetGroup ((lgb "go" (clause ((PCon "PVar" (PVar "name") PWild (PVar "id"))) (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "slotBinding") (EVar "state")) (EVar "False")) (EVar "slot")) (EVar "name")) (EApp (EVar "binderId") (EVar "id"))))) (clause ((PCon "PAnn" (PVar "pat") PWild)) (EApp (EVar "go") (EVar "pat"))) (clause ((PVar "pat")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "allocate") (EVar "state")) (EVar "False"))) (EApp (EVar "patternNames") (EVar "pat")))))) (EVar "go")))
 (DTypeSig true "layoutFunction" (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "FrameDefect"))) (TyCon "FunctionFrame")))))
 (DFunDef false "layoutFunction" ((PVar "site") (PVar "clauses")) (EBlock (DoLet false false (PVar "planning") (ERecordCreate "Planning" ((fa "nextFunction" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "defects" (EApp (EVar "Ref") (EListLit)))))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EVar "frame") (EVar "planning")) (EVar "None")) (EMethodRef "empty")) (EVar "site")) (EVar "clauses"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EUnOp "!" (EFieldAccess (EVar "planning") "defects"))) (EApp (EVar "Ok") (EVar "result")) (EApp (EVar "Err") (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "planning") "defects"))))))))
 (DTypeSig false "planMany" (TyFun (TyCon "FrameState") (TyFun (TyCon "Scope") (TyFun (TyFun (TyCon "Int") (TyCon "ChildRole")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyTuple (TyCon "ChildRole") (TyCon "FramedNode"))))))))

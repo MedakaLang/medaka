@@ -819,13 +819,13 @@ return_value:
       *result_root = value;
     }
   }
-  (void)pop(&stack);
-  {
+  --stack.frame_count;
+  if (stack.frame_count) {
     size_t base = frame->base;
-    --stack.frame_count;
-    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+    stack.words[base] = value;
+    if (!mdk_vm_stack_resize(&stack, base + 1)) goto failed;
+    goto next_frame;
   }
-  if (stack.frame_count) goto push_to_frame;
   *result = (mdk_vm_result){.value = value, .root = result_root};
   mdk_vm_budget_leave(&budget, result);
   mdk_vm_stack_destroy(&stack);
