@@ -543,6 +543,14 @@ stdoutAfterIndexModule : String -> String
 stdoutAfterIndexModule index =
   "\{stdoutAfterIndex index}\nsay () = println \"x\"\n"
 
+-- A binding that joins two authorities, as `check` prints it: a qualifier
+-- holds the join as `(h | k)`, and the row holds one atom per operand.
+joinedAuthorityModule : String
+joinedAuthorityModule =
+  """say : (h : String @Net*) -> (k : String @Net*) -> String @(h | k) -> <Net h, Net k, Stdout> Unit
+say _ _ _ = println "x"
+"""
+
 -- A `Stdout` row behind an index that holds a character the label scan cuts
 -- at, one finding.
 stdoutBehindIndex : (String, String) ->
@@ -734,6 +742,18 @@ test "controls: a quoted index does not hide a label beyond Clock and Net from t
       ("w.mdk", "\"a\\\"b|c\""),
       ("x.mdk", "\"a,b<c->d\""),
     ])
+
+-- `check` prints a joined authority as `(h | k)` only in a qualifier, outside
+-- any row, and a row names one atom per operand, so no `|` of a join sits
+-- inside a row. The control holds that form: a printer that wrote a join into
+-- a row would cut the scan short here.
+test "controls: a joined authority does not hide a label beyond Clock and Net from the shell fence" =
+  withShell
+    [("y.mdk", joinedAuthorityModule)]
+    (exactly 1 (shell => [
+      "\{shell}/y.mdk: names a label other than \{shellLabelsText} in say : (h : String) -> (k : String) -> String @(h | k) -> <Net h, Net k, Stdout> Unit",
+    ]))
+    shellCheckScan
 
 -- # Vacuity
 

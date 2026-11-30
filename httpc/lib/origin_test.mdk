@@ -1,9 +1,10 @@
 -- Tests for `lib/origin.mdk`: the URL a pinned call requests, built from an
 -- origin and a target, and what it refuses. A refusal is held by the check
--- that fired: `hopUrl`'s own reason, which is the package's text, or the URL
--- parser's refusal, whose text is `url`'s and is never compared. The port
--- comparison has no row: once the host compares equal, the URL holds the
--- port as `hopUrl` wrote it, so no origin reaches that check.
+-- that fired: `hopUrl`'s own reason, which is the package's text, or any
+-- other `RequestRefused` text, which the rows expect of the URL parser and
+-- never compare. The port comparison has no row: once the host compares
+-- equal, the URL holds the port as `hopUrl` wrote it, so no origin reaches
+-- that check. Its text would be an `anyOtherText` too.
 
 import lib.origin.{
   http,
@@ -37,12 +38,14 @@ carriesFragment = "the target carries a fragment"
 otherHost : String
 otherHost = "the URL names another host than the origin"
 
--- The name a row gives a refusal of `url.parse`.
-byTheParser : String
-byTheParser = "refused by the URL parser"
+-- The name a row gives a `RequestRefused` whose text is none of the three
+-- above.
+anyOtherText : String
+anyOtherText = "a refusal with another text"
 
--- What a call to `hopUrl` gives: the URL as text, or the check that refused
--- it, named by `hopUrl`'s reason or as the URL parser's.
+-- What a call to `hopUrl` gives: the URL as text, or the refusal, named by
+-- `hopUrl`'s reason when its text is one of the three above and `anyOtherText`
+-- for any other `RequestRefused` text.
 refusedBy : Result HttpError Url -> Result String String
 refusedBy (Ok u) = Ok (toString u)
 refusedBy (Err (RequestRefused why)) = Err (if elem why [
@@ -50,7 +53,7 @@ refusedBy (Err (RequestRefused why)) = Err (if elem why [
 ] then
   why
 else
-  byTheParser)
+  anyOtherText)
 refusedBy (Err e) = Err (errorName e)
 
 -- One row per target of `hopUrl (http "h")`, each refused by `check`.
@@ -107,12 +110,12 @@ test "an origin host the URL parser reads as another host is refused as another 
 
 test "a target, an origin host or a port the URL parser refuses is refused by the parser" = expectAll
   [
-    targetsRefusedBy byTheParser ["/a b", "/a%zz", "/a\\b"],
+    targetsRefusedBy anyOtherText ["/a b", "/a%zz", "/a\\b"],
     expectEach
       (map
         (name => (
           name,
-          expectEqual (Err byTheParser) (refusedBy (hopUrl (http name) "/")),
+          expectEqual (Err anyOtherText) (refusedBy (hopUrl (http name) "/")),
         ))
         ["h:1", ""]),
     expectEach
@@ -120,7 +123,7 @@ test "a target, an origin host or a port the URL parser refuses is refused by th
         (port => (
           intToString port,
           expectEqual
-            (Err byTheParser)
+            (Err anyOtherText)
             (refusedBy (hopUrl (httpAt "h" port) "/")),
         ))
         [70000, -1]),

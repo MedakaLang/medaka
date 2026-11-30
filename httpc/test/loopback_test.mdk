@@ -21,7 +21,7 @@ import async.{Async, liftIO, runAsync}
 import bytes as B
 import bytes.{Bytes, concat, encodeUtf8}
 import http as H
-import lib.client.{deadline, silenceBudget}
+import lib.client.{Client, deadline, silenceBudget, withDeadline}
 import lib.error.{HttpError}
 import lib.origin.{httpAt}
 import lib.request.{Method(..), Request, request, withBody}
@@ -65,6 +65,7 @@ import testkit.peer.{
   Act(..),
   againstPeer,
   answers,
+  budgetSlack,
   elapsedMillis,
   expectSpentOnTime,
   mebibyte,
@@ -75,7 +76,7 @@ import testkit.peer.{
   timedCall,
 }
 import testkit.script.{continue100, final200, need, responseBytes}
-import time.{Duration, millis, seconds, toMillis}
+import time.{Duration, addDuration, millis, seconds, toMillis}
 
 -- # Helpers
 
@@ -234,22 +235,34 @@ test "a body of a megabyte is received by the peer byte for byte" =
 
 -- # A host name
 
+-- `testClient` with a deadline four `budgetSlack`s past its silence budget:
+-- the call spends its silence budget on the peer that never answers, however
+-- long the name takes to resolve within that time.
+patientClient : Client
+patientClient =
+  let wait = addDuration budgetSlack budgetSlack
+  withDeadline
+    (addDuration (silenceBudget testClient) (addDuration wait wait))
+    testClient
+
 -- What a pinned `Get` of `/` on `localhost` gives, named as a test compares
 -- it, when the one listener at its port is open on `address` and never
--- accepts: a dial that reaches it spends the silence budget.
-localhostAgainst : String -> <Clock, Net> Result String String
-localhostAgainst address = do
-  lis <- N.listen address 0
-  let named = map (port => outcomeName (localhostGet port)) (N.listenPort lis)
-  let () =
-    bestEffort
-      "the listener of a test is gone with its process"
-      (N.closeListener lis)
-  named
+-- accepts: a dial that reaches it spends the silence budget. `Err` when no
+-- listener can be opened on `address`.
+localhostAgainst : String -> <Clock, Net> Result String (Result String String)
+localhostAgainst address = match N.listen address 0
+  Err why => Err "no listener can be opened on \{address}: \{why}"
+  Ok lis =>
+    let named = map (port => outcomeName (localhostGet port)) (N.listenPort lis)
+    let () =
+      bestEffort
+        "the listener of a test is gone with its process"
+        (N.closeListener lis)
+    Ok named
 
 localhostGet : Int -> <Clock, Net "localhost"> Result HttpError Response
 localhostGet port =
-  runAsync (Async.get testClient (httpAt "localhost" port) "/")
+  runAsync (Async.get patientClient (httpAt "localhost" port) "/")
 
 -- The error's constructor, or the status of a response.
 outcomeName : Result HttpError Response -> String
@@ -259,17 +272,21 @@ outcomeName got = match reply got
 
 -- A listener on each address of `localhost` in turn: a dial that tried every
 -- address would reach both, and one that dials the first address only
--- reaches one of them, whichever order the resolver gives.
+-- reaches one of them, whichever order the resolver gives. A name that does
+-- not resolve to two addresses, or an address nothing can listen on, skips
+-- the row with its reason.
 test "a host name dials only the first address it resolves to, so a peer on another of its addresses is not reached" =
   match N.resolve "localhost"
     Err why => skipped "localhost does not resolve here: \{why}"
     Ok (first :: second :: _) =>
       if first == second then
         skipped "localhost resolves to one address twice"
-      else
-        expectEqual
-          (Ok ["BudgetSpent SilenceBudget", "ConnectFailed"])
-          (map sort (traverse localhostAgainst [first, second]))
+      else match traverse localhostAgainst [first, second]
+        Err why => skipped why
+        Ok outcomes =>
+          expectEqual
+            (Ok ["BudgetSpent SilenceBudget", "ConnectFailed"])
+            (map sort (traverse (outcome => outcome) outcomes))
     Ok _ => skipped "localhost resolves to one address here"
 
 -- # A peer in another process
