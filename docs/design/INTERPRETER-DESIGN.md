@@ -578,8 +578,11 @@ evidence block and binder ordinals before the graph's final elaboration.
 Plain native `build` reads the same files in its emitter child using the compiler
 identity passed by the parent. The four-import `check`, `run` and `build` each
 check only the entry module. The native test child's scratch program also uses
-this path. The parent test drives and the 100 ms startup target remain open in
-MedakaLang/medaka#4792.
+this path. The parent of a plain multi-module test reads the files once. A
+sibling's subject is checked from source so its private bindings are available.
+When interpreter doctests add examples to the entry, both elaborations share
+the relocated stdlib trees and the first drive's source-import recordings.
+The 100 ms startup target remains open in MedakaLang/medaka#4792.
 
 ## 4. The ABI is a contract (V0)
 

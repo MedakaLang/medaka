@@ -1,5 +1,6 @@
 -- The run engine determines which parts of the checked program must come
 -- from this drive. Only the linked VM can execute library code without trees.
+import support.ordmap.{omKeys}
 import tools.run_args.{RunEngine(..)}
 import tools.vm_run.{
   RunProgram, LinkVerdict(..), ServedStdlib(..), VmPath(..), vmPathFor,
@@ -89,7 +90,7 @@ seedRun : (String -> <IO> Unit) ->
   List (String, List Decl) ->
   <IO> List String
 seedRun stop ServeTrees prelude owned raw decls =
-  seedStdlibTreeFiles stop prelude owned raw decls
+  omKeys (seedStdlibTreeFiles stop prelude owned raw decls)
 seedRun stop ServeStdlib prelude owned raw _ =
   seedStdlibFiles stop prelude owned raw
   []

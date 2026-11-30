@@ -1,5 +1,5 @@
 # META
-source_lines=82
+source_lines=89
 stages=DESUGAR,MARK
 # SOURCE
 -- Deterministic per-stage CALL counter: how many times each pipeline stage ran in
@@ -57,6 +57,13 @@ stageExit code =
   stageDump ()
   exit code
 
+-- Report an error and flush this process's counters before exiting.
+export
+failWith : String -> <IO> Unit
+failWith msg =
+  ePutStrLn msg
+  stageExit 1
+
 stagePrefix : String
 stagePrefix = "[stage]\t"
 
@@ -104,6 +111,8 @@ stageDumpKeys (k :: rest) =
 (DFunDef false "stageDump" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EVar "stageDumpKeys") (EApp (EVar "omKeys") (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
 (DTypeSig true "stageExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "stageDump") (ELit LUnit))) (DoExpr (EApp (EVar "exit") (EVar "code")))))
+(DTypeSig true "failWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "stagePrefix" (TyCon "String"))
 (DFunDef false "stagePrefix" () (ELit (LString "[stage]\t")))
 (DTypeSig true "isStageLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -133,6 +142,8 @@ stageDumpKeys (k :: rest) =
 (DFunDef false "stageDump" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EVar "stageDumpKeys") (EApp (EVar "omKeys") (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
 (DTypeSig true "stageExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "stageDump") (ELit LUnit))) (DoExpr (EApp (EVar "exit") (EVar "code")))))
+(DTypeSig true "failWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "stagePrefix" (TyCon "String"))
 (DFunDef false "stagePrefix" () (ELit (LString "[stage]\t")))
 (DTypeSig true "isStageLine" (TyFun (TyCon "String") (TyCon "Bool")))
