@@ -72,6 +72,33 @@ static int rejected(const void *bytes, size_t length, const mdk_vm_native_export
 }
 
 #define CHECK(c, name) do { if (!(c)) { fprintf(stderr, "%s\n", name); return 1; } } while (0)
+
+static int tail_apply_boundary(void) {
+  static char adapter;
+  static const struct mdk_tail_vector vectors[] = {{digits_vector, &adapter, 3}};
+  mdk_vm_word args[] = {tag(1), tag(2), tag(3)};
+  struct mdk_apply_transfer transfer;
+  CHECK(mdk_apply_tail(digits_closure, 3, args, &transfer) == tag(123) && !transfer.entry,
+        "unregistered native image uses its ordinary entry");
+  mdk_register_tail_vectors(vectors, 1);
+  mdk_vm_word vector_only = heap_closure(3, NULL, digits_vector, tag(10));
+  CHECK(mdk_apply_tail(vector_only, 3, args, &transfer) == tag(123) && !transfer.entry,
+        "vector-only closure keeps the C convention");
+  mdk_vm_word pap = mdk_apply_tail(digits_closure, 1, args, &transfer);
+  CHECK(!transfer.entry && ((mdk_vm_word *)(uintptr_t)pap)[0] == MDK_PAP_HEADER,
+        "underapplication returns a partial closure");
+  unsigned long calls = digit_calls;
+  mdk_apply_tail(pap, 2, args + 1, &transfer);
+  CHECK(transfer.entry == &adapter && transfer.closure == digits_closure && digit_calls == calls,
+        "saturated partial closure defers the native call");
+  memset(args, 0, sizeof(args));
+  GC_gcollect();
+  CHECK(transfer.arguments && GC_base((void *)transfer.arguments) == transfer.arguments &&
+        digits_vector(transfer.closure, transfer.arguments) == tag(123),
+        "transfer owns the complete flattened argument vector");
+  return 0;
+}
+
 int mdk_program_main(int argc, char **argv) {
   if (argc != 6) return 64;
   FILE *file = fopen(argv[1], "rb");
@@ -152,6 +179,7 @@ int mdk_program_main(int argc, char **argv) {
     return 1;
   }
   mdk_vm_result_destroy(&out);
+  if (tail_apply_boundary()) return 1;
   puts("native closure calls passed");
   return 0;
 }

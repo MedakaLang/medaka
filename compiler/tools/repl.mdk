@@ -27,17 +27,16 @@
 --   * Non-parse errors lack source locations (compiler AST is location-stripped).
 --   * No :load / :reload commands.
 
-import frontend.ast.{Decl(..), DataVis(..), IfaceMethod(..)}
+import frontend.ast.{Decl(..), DataVis(..)}
 import frontend.lexer.{Token(..), tokenize}
 import frontend.parser.{
   parseResult, ParseError, parseErrorLine, parseErrorCol, parseErrorMessage
 }
 import frontend.desugar.{desugar}
 import frontend.resolve.{openWalk, resolveFile, resolvedErrors, ppResError}
-import types.repr.{Mono(..), ppScheme, Scheme(..), normalize}
-import types.typecheck.{
-  driveInputsFor, elaborateModulesWithSchemes, pubSchemes, tcMsg
-}
+import types.repr.{Mono(..), Scheme(..), normalize}
+import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes, tcMsg}
+import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
@@ -46,13 +45,12 @@ import eval.eval.{
   Value(..),
   evalOneRootEnvFacts,
   testCapableExterns,
-  funNamesOf,
-  ppValue,
+  renderValue,
   lookupBinding,
   force,
   applyValue,
 }
-import support.util.{contains, joinWith, startsWith}
+import support.util.{contains, joinWith, startsWith, lookupAssoc}
 import string.{
   split as splitString, trimAscii, replaceAll, contains as hasSubstring
 }
@@ -61,9 +59,6 @@ import string.{
 -- The declaration inputs accepted so far, each as its source text and its parse.
 accumulatedRef : Ref (List (String, List Decl))
 accumulatedRef = Ref []
-
-knownNamesRef : Ref (List String)
-knownNamesRef = Ref []
 
 userBindingsRef : Ref (List (String, String))
 userBindingsRef = Ref []
@@ -74,32 +69,11 @@ runtimeDeclsRef = Ref []
 preludeDeclsRef : Ref (List Decl)
 preludeDeclsRef = Ref []
 
-preludeNamesRef : Ref (List String)
-preludeNamesRef = Ref []
-
--- ── Initialise session ────────────────────────────────────────────────────
--- The names a whole-graph check of the prelude would list: top-level binders
--- plus interface method names (the check lists methods as schemes too).
-preludeBinderNames : List Decl -> List String
-preludeBinderNames decls = funNamesOf decls ++ flatMap ifaceMethodNames decls
-
-ifaceMethodNames : Decl -> List String
-ifaceMethodNames (DAttrib _ d) = ifaceMethodNames d
-ifaceMethodNames (DInterface { methods, ... }) =
-  map
-    (m => match m
-      IfaceMethod n _ _ _ => n)
-    methods
-ifaceMethodNames _ = []
-
 export
 initSession : List Decl -> List Decl -> Unit
 initSession runtimeDecls preludeDecls =
   runtimeDeclsRef := runtimeDecls
   preludeDeclsRef := preludeDecls
-  let prelNames = preludeBinderNames preludeDecls
-  preludeNamesRef := prelNames
-  knownNamesRef := prelNames
   accumulatedRef := []
   userBindingsRef := []
 
@@ -227,21 +201,17 @@ startsWithAt : String -> Bool
 startsWithAt s = stringLength s > 0 && stringSlice 0 1 s == "@"
 
 -- Filter scheme list to only new user-visible names.
-userSchemes : List (String, Scheme) -> List String -> List (String, Scheme)
+userSchemes : List (String, PubScheme) ->
+  List String ->
+  List (String, PubScheme)
 userSchemes [] _ = []
 userSchemes ((n, s) :: rest) known
   | contains n known = userSchemes rest known
   | startsWithAt n = userSchemes rest known
   | otherwise = (n, s) :: userSchemes rest known
 
-lookupScheme : String -> List (String, Scheme) -> Option Scheme
-lookupScheme _ [] = None
-lookupScheme name ((n, s) :: rest)
-  | name == n = Some s
-  | otherwise = lookupScheme name rest
-
 runPipeline : List Decl ->
-  <IO> (List String, List (String, Scheme), List (String, Value <IO>))
+  <IO> (List String, List (String, PubScheme), List (String, Value <IO>))
 runPipeline combined =
   let runtimeDecls = !runtimeDeclsRef
   let preludeDecls = !preludeDeclsRef
@@ -275,7 +245,7 @@ runPipeline combined =
             "__repl__",
             flatMap snd modulesM,
           )
-          ([], pubSchemes allSchemes, bindings)
+          ([], allSchemes, bindings)
 -- DRIVER-COLLAPSE Phase 3/4: eval via the 1-module wrapper (evalOneRootEnvFacts
 -- = evalModulesRootEnvFacts over [("__repl__", combined)]) instead of the flat
 -- evalProgram (preludeDecls ++ combined).  The prelude is installed
@@ -342,7 +312,7 @@ initFailure medaka src =
     Ok (0, out, _) =>
       let dir = trimAscii out
       let file = "\{dir}/session.mdk"
-      let hasMain = contains "main" !knownNamesRef
+      let hasMain = contains "main" (map fst !userBindingsRef)
       let mainDef = if hasMain then "" else "main = ()\n"
       let failure =
         match (writeFile
@@ -380,25 +350,23 @@ acceptDecls src newDecls =
   match errs
     e :: _ => mapIO_ printErr errs
     [] =>
-      let known = !knownNamesRef
+      let known = map fst !userBindingsRef
       let newSchemes = userSchemes allSchemes known
       mapIO printNewScheme newSchemes
       let typeAnns = declTypeAnnotations newDecls
       mapIO_ printTypeAnn typeAnns
-      let newNames = map fst newSchemes ++ map snd typeAnns
       accumulatedRef := !accumulatedRef ++ [(src, newDecls)]
-      knownNamesRef := known ++ newNames
       let newUserBindings = map schemeToBinding newSchemes
       userBindingsRef := !userBindingsRef ++ newUserBindings
 
-printNewScheme : (String, Scheme) -> <IO> Unit
-printNewScheme (n, s) = putStrLn "val \{n} : \{ppScheme s}"
+printNewScheme : (String, PubScheme) -> <IO> Unit
+printNewScheme (n, s) = putStrLn "val \{n} : \{ppPubScheme s}"
 
 printTypeAnn : (String, String) -> <IO> Unit
 printTypeAnn (kind, name) = putStrLn "\{kind} \{name}"
 
-schemeToBinding : (String, Scheme) -> (String, String)
-schemeToBinding (n, s) = (n, ppScheme s)
+schemeToBinding : (String, PubScheme) -> (String, String)
+schemeToBinding (n, s) = (n, ppPubScheme s)
 
 -- ── Process an expression input ───────────────────────────────────────────
 -- An expression is bound as the unit function `__repl__`, the source text after the
@@ -415,10 +383,12 @@ replWrapLen = stringLength replWrapPrefix
 -- The scheme of the expression's value, read off the unit function's scheme: the result
 -- type, with the function arrow's row as the value's forcing row.
 export
-replResultScheme : Scheme -> Option Scheme
-replResultScheme (Forall qs es auths residual _ t) = match normalize t
-  TFun _ row res => Some (Forall qs es auths residual row res)
-  _ => None
+replResultScheme : PubScheme -> Option PubScheme
+replResultScheme published = match published.psScheme
+  Forall qs es auths residual _ t => match normalize t
+    TFun _ row res =>
+      Some (PubScheme (Forall qs es auths residual row res) published.psContext)
+    _ => None
 
 processExprInput : String -> <IO> Unit
 processExprInput src = match parseResult (replWrap src)
@@ -433,12 +403,12 @@ processExprParsed newDecls =
     e :: _ => mapIO_ printErr errs
     [] =>
       let valOpt = lookupBinding "__repl__" bindings
-      let schemeOpt = lookupScheme "__repl__" allSchemes
+      let schemeOpt = lookupAssoc "__repl__" allSchemes
       match (valOpt, schemeOpt)
         (Some v, Some scheme) => match replResultScheme scheme
           Some rs =>
-            let vStr = ppValue (force (applyValue (force v) VUnit))
-            putStrLn "\{vStr} : \{ppScheme rs}"
+            let vStr = renderValue display (force (applyValue (force v) VUnit))
+            putStrLn "\{vStr} : \{ppPubScheme rs}"
           None => ()
         _ => ()
 
@@ -458,9 +428,9 @@ processTypeParsed newDecls =
   let (errs, allSchemes, _) = runPipeline combined
   match errs
     e :: _ => mapIO_ printErr errs
-    [] => match lookupScheme "__repl__" allSchemes
+    [] => match lookupAssoc "__repl__" allSchemes
       Some scheme => match replResultScheme scheme
-        Some rs => putStrLn (ppScheme rs)
+        Some rs => putStrLn (ppPubScheme rs)
         None => ()
       None => ()
 
@@ -498,7 +468,6 @@ processReset : Unit -> <IO> Unit
 processReset _ =
   accumulatedRef := []
   userBindingsRef := []
-  knownNamesRef := !preludeNamesRef
   putStrLn "Session reset"
 
 -- ── Meta-command dispatch ─────────────────────────────────────────────────

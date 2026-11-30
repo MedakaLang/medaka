@@ -30,8 +30,10 @@ backend.llvm_symbol_names llvmName "mdk.init." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.prelude.abi." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.slotcall." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.supers." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.tailapply." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.user." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.vectorcall." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.vectortail." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.vmbridge." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.worker.float." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.worker.raw." unspellable	1

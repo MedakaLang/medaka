@@ -1,5 +1,5 @@
 # META
-source_lines=537
+source_lines=535
 stages=DESUGAR,MARK
 # SOURCE
 -- S-expression values with one canonical rendering and a fail-closed reader.
@@ -353,45 +353,43 @@ stopAt cur p v =
   cursorStep cur p
   v
 
--- The negated value of the decimal digits from `p`; the cursor is left after
--- them.  The sum is carried below zero because the least `Int`'s magnitude is
--- not an `Int`; a digit that would pass the least `Int` fails the cursor.
-digitsInto : SexpCursor -> Int -> Int -> Int
-digitsInto cur p acc
-  | p >= cur.scLen = stopAt cur p acc
-  | otherwise =
-    let d = byteBlockGetUnsafe p cur.scBytes - 48
-    if d >= 0 && d <= 9 then
-      if acc < (intMinBound + d) / 10 then
-        cursorFail cur 0
-      else
-        digitsInto cur (p + 1) (acc * 10 - d)
+-- Accumulate below zero so the least Int is representable. At its quotient
+-- by ten, the final digit may be at most the magnitude of its remainder.
+digitsInto : SexpCursor -> Int -> Int -> Bool -> Int
+-- Bound: the top-level loop keeps the cursor and sign out of per-digit closures.
+-- lint-disable-next-line rule-threaded-invariant
+digitsInto cur p acc neg =
+  let b = if p < cur.scLen then byteBlockGetUnsafe p cur.scBytes else -1
+  if b >= 48 && b <= 57 then
+    let d = b - 48
+    if acc < intMinBound / 10
+      || acc == intMinBound / 10 && d > 0 - intMinBound % 10 then
+      cursorFail cur 0
     else
-      stopAt cur p acc
+      digitsInto cur (p + 1) (acc * 10 - d) neg
+  else
+    cursorStep cur p
+    if b >= 0 && not (isSpecialByte b) || not neg && acc == intMinBound then
+      cursorFail cur 0
+    else if neg then
+      acc
+    else
+      0 - acc
 
 -- An optionally negative decimal integer atom.
 export
 cursorInt : SexpCursor -> Int
 cursorInt cur =
   let c = cursorPeek cur
-  if c < 0 then
+  let neg = c == 45
+  let p = if neg then cur.scPos.value + 1 else cur.scPos.value
+  let first =
+    if neg && p < cur.scLen then byteBlockGetUnsafe p cur.scBytes else c
+  if first < 48 || first > 57 then
+    cursorStep cur p
     cursorFail cur 0
   else
-    let neg = c == 45
-    let start = if neg then cur.scPos.value + 1 else cur.scPos.value
-    let v = digitsInto cur start 0
-    let p = cur.scPos.value
-    if cursorFailed cur
-      || p == start
-      || p < cur.scLen
-        && not (isSpecialByte (byteBlockGetUnsafe p cur.scBytes)) then
-      cursorFail cur 0
-    else if neg then
-      v
-    else if v == intMinBound then
-      cursorFail cur 0
-    else
-      0 - v
+    digitsInto cur (p + 1) (48 - first) neg
 
 -- A grammar delimiter ends the slice on a codepoint boundary. An explicit
 -- byte advance can start it inside a codepoint, where decoding is lossy.
@@ -624,10 +622,10 @@ skipNodeAt b n p depth inQ
 (DFunDef false "cursorClose" ((PVar "cur")) (EApp (EApp (EVar "stepIfMatched") (EApp (EVar "isCloseByte") (EApp (EVar "cursorPeek") (EVar "cur")))) (EVar "cur")))
 (DTypeSig false "stopAt" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a")))))
 (DFunDef false "stopAt" ((PVar "cur") (PVar "p") (PVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "cursorStep") (EVar "cur")) (EVar "p"))) (DoExpr (EVar "v"))))
-(DTypeSig false "digitsInto" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "digitsInto" ((PVar "cur") (PVar "p") (PVar "acc")) (EIf (EBinOp ">=" (EVar "p") (EFieldAccess (EVar "cur") "scLen")) (EApp (EApp (EApp (EVar "stopAt") (EVar "cur")) (EVar "p")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes")) (ELit (LInt 48)))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "d") (ELit (LInt 0))) (EBinOp "<=" (EVar "d") (ELit (LInt 9)))) (EIf (EBinOp "<" (EVar "acc") (EBinOp "/" (EBinOp "+" (EVar "intMinBound") (EVar "d")) (ELit (LInt 10)))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "digitsInto") (EVar "cur")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d")))) (EApp (EApp (EApp (EVar "stopAt") (EVar "cur")) (EVar "p")) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "digitsInto" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Int"))))))
+(DFunDef false "digitsInto" ((PVar "cur") (PVar "p") (PVar "acc") (PVar "neg")) (EBlock (DoLet false false (PVar "b") (EIf (EBinOp "<" (EVar "p") (EFieldAccess (EVar "cur") "scLen")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes")) (EUnOp "-" (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "b") (ELit (LInt 48))) (EBinOp "<=" (EVar "b") (ELit (LInt 57)))) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EVar "b") (ELit (LInt 48)))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp "&&" (EBinOp "==" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp ">" (EVar "d") (EBinOp "-" (ELit (LInt 0)) (EBinOp "%" (EVar "intMinBound") (ELit (LInt 10))))))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "digitsInto") (EVar "cur")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))) (EVar "neg"))))) (EBlock (DoExpr (EApp (EApp (EVar "cursorStep") (EVar "cur")) (EVar "p"))) (DoExpr (EIf (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "b") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EVar "isSpecialByte") (EVar "b")))) (EBinOp "&&" (EApp (EVar "not") (EVar "neg")) (EBinOp "==" (EVar "acc") (EVar "intMinBound")))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EIf (EVar "neg") (EVar "acc") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))
 (DTypeSig true "cursorInt" (TyFun (TyCon "SexpCursor") (TyCon "Int")))
-(DFunDef false "cursorInt" ((PVar "cur")) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cursorPeek") (EVar "cur"))) (DoExpr (EIf (EBinOp "<" (EVar "c") (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "neg") (EBinOp "==" (EVar "c") (ELit (LInt 45)))) (DoLet false false (PVar "start") (EIf (EVar "neg") (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value") (ELit (LInt 1))) (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value"))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "digitsInto") (EVar "cur")) (EVar "start")) (ELit (LInt 0)))) (DoLet false false (PVar "p") (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value")) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "cursorFailed") (EVar "cur")) (EBinOp "==" (EVar "p") (EVar "start"))) (EBinOp "&&" (EBinOp "<" (EVar "p") (EFieldAccess (EVar "cur") "scLen")) (EApp (EVar "not") (EApp (EVar "isSpecialByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes")))))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EIf (EVar "neg") (EVar "v") (EIf (EBinOp "==" (EVar "v") (EVar "intMinBound")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EBinOp "-" (ELit (LInt 0)) (EVar "v")))))))))))
+(DFunDef false "cursorInt" ((PVar "cur")) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cursorPeek") (EVar "cur"))) (DoLet false false (PVar "neg") (EBinOp "==" (EVar "c") (ELit (LInt 45)))) (DoLet false false (PVar "p") (EIf (EVar "neg") (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value") (ELit (LInt 1))) (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value"))) (DoLet false false (PVar "first") (EIf (EBinOp "&&" (EVar "neg") (EBinOp "<" (EVar "p") (EFieldAccess (EVar "cur") "scLen"))) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes")) (EVar "c"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "first") (ELit (LInt 48))) (EBinOp ">" (EVar "first") (ELit (LInt 57)))) (EBlock (DoExpr (EApp (EApp (EVar "cursorStep") (EVar "cur")) (EVar "p"))) (DoExpr (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))))) (EApp (EApp (EApp (EApp (EVar "digitsInto") (EVar "cur")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (ELit (LInt 48)) (EVar "first"))) (EVar "neg"))))))
 (DTypeSig false "cursorSlice" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))))
 (DFunDef false "cursorSlice" ((PVar "cur") (PVar "first") (PVar "start") (PVar "end")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "first") (ELit (LInt 128))) (EBinOp "<" (EVar "first") (ELit (LInt 192)))) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "byteBlockMake") (EBinOp "-" (EVar "end") (EVar "start")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "byteBlockBlit") (EFieldAccess (EVar "cur") "scBytes")) (EVar "start")) (EVar "bytes")) (ELit (LInt 0))) (EBinOp "-" (EVar "end") (EVar "start")))) (DoExpr (EApp (EVar "byteBlockToString") (EVar "bytes")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "end")) (EFieldAccess (EVar "cur") "scText")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "cursorAtom" (TyFun (TyCon "SexpCursor") (TyCon "String")))
@@ -738,10 +736,10 @@ skipNodeAt b n p depth inQ
 (DFunDef false "cursorClose" ((PVar "cur")) (EApp (EApp (EVar "stepIfMatched") (EApp (EVar "isCloseByte") (EApp (EVar "cursorPeek") (EVar "cur")))) (EVar "cur")))
 (DTypeSig false "stopAt" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a")))))
 (DFunDef false "stopAt" ((PVar "cur") (PVar "p") (PVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "cursorStep") (EVar "cur")) (EVar "p"))) (DoExpr (EVar "v"))))
-(DTypeSig false "digitsInto" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "digitsInto" ((PVar "cur") (PVar "p") (PVar "acc")) (EIf (EBinOp ">=" (EVar "p") (EFieldAccess (EVar "cur") "scLen")) (EApp (EApp (EApp (EVar "stopAt") (EVar "cur")) (EVar "p")) (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes")) (ELit (LInt 48)))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "d") (ELit (LInt 0))) (EBinOp "<=" (EVar "d") (ELit (LInt 9)))) (EIf (EBinOp "<" (EVar "acc") (EBinOp "/" (EBinOp "+" (EVar "intMinBound") (EVar "d")) (ELit (LInt 10)))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "digitsInto") (EVar "cur")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d")))) (EApp (EApp (EApp (EVar "stopAt") (EVar "cur")) (EVar "p")) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "digitsInto" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Int"))))))
+(DFunDef false "digitsInto" ((PVar "cur") (PVar "p") (PVar "acc") (PVar "neg")) (EBlock (DoLet false false (PVar "b") (EIf (EBinOp "<" (EVar "p") (EFieldAccess (EVar "cur") "scLen")) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes")) (EUnOp "-" (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "b") (ELit (LInt 48))) (EBinOp "<=" (EVar "b") (ELit (LInt 57)))) (EBlock (DoLet false false (PVar "d") (EBinOp "-" (EVar "b") (ELit (LInt 48)))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp "&&" (EBinOp "==" (EVar "acc") (EBinOp "/" (EVar "intMinBound") (ELit (LInt 10)))) (EBinOp ">" (EVar "d") (EBinOp "-" (ELit (LInt 0)) (EBinOp "%" (EVar "intMinBound") (ELit (LInt 10))))))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "digitsInto") (EVar "cur")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EVar "d"))) (EVar "neg"))))) (EBlock (DoExpr (EApp (EApp (EVar "cursorStep") (EVar "cur")) (EVar "p"))) (DoExpr (EIf (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "b") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EVar "isSpecialByte") (EVar "b")))) (EBinOp "&&" (EApp (EVar "not") (EVar "neg")) (EBinOp "==" (EVar "acc") (EVar "intMinBound")))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EIf (EVar "neg") (EVar "acc") (EBinOp "-" (ELit (LInt 0)) (EVar "acc"))))))))))
 (DTypeSig true "cursorInt" (TyFun (TyCon "SexpCursor") (TyCon "Int")))
-(DFunDef false "cursorInt" ((PVar "cur")) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cursorPeek") (EVar "cur"))) (DoExpr (EIf (EBinOp "<" (EVar "c") (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EBlock (DoLet false false (PVar "neg") (EBinOp "==" (EVar "c") (ELit (LInt 45)))) (DoLet false false (PVar "start") (EIf (EVar "neg") (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value") (ELit (LInt 1))) (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value"))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "digitsInto") (EVar "cur")) (EVar "start")) (ELit (LInt 0)))) (DoLet false false (PVar "p") (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value")) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "cursorFailed") (EVar "cur")) (EBinOp "==" (EVar "p") (EVar "start"))) (EBinOp "&&" (EBinOp "<" (EVar "p") (EFieldAccess (EVar "cur") "scLen")) (EApp (EVar "not") (EApp (EVar "isSpecialByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes")))))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EIf (EVar "neg") (EVar "v") (EIf (EBinOp "==" (EVar "v") (EVar "intMinBound")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))) (EBinOp "-" (ELit (LInt 0)) (EVar "v")))))))))))
+(DFunDef false "cursorInt" ((PVar "cur")) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cursorPeek") (EVar "cur"))) (DoLet false false (PVar "neg") (EBinOp "==" (EVar "c") (ELit (LInt 45)))) (DoLet false false (PVar "p") (EIf (EVar "neg") (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value") (ELit (LInt 1))) (EFieldAccess (EFieldAccess (EVar "cur") "scPos") "value"))) (DoLet false false (PVar "first") (EIf (EBinOp "&&" (EVar "neg") (EBinOp "<" (EVar "p") (EFieldAccess (EVar "cur") "scLen"))) (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EFieldAccess (EVar "cur") "scBytes")) (EVar "c"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "first") (ELit (LInt 48))) (EBinOp ">" (EVar "first") (ELit (LInt 57)))) (EBlock (DoExpr (EApp (EApp (EVar "cursorStep") (EVar "cur")) (EVar "p"))) (DoExpr (EApp (EApp (EVar "cursorFail") (EVar "cur")) (ELit (LInt 0))))) (EApp (EApp (EApp (EApp (EVar "digitsInto") (EVar "cur")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "-" (ELit (LInt 48)) (EVar "first"))) (EVar "neg"))))))
 (DTypeSig false "cursorSlice" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))))
 (DFunDef false "cursorSlice" ((PVar "cur") (PVar "first") (PVar "start") (PVar "end")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "first") (ELit (LInt 128))) (EBinOp "<" (EVar "first") (ELit (LInt 192)))) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "byteBlockMake") (EBinOp "-" (EVar "end") (EVar "start")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "byteBlockBlit") (EFieldAccess (EVar "cur") "scBytes")) (EVar "start")) (EVar "bytes")) (ELit (LInt 0))) (EBinOp "-" (EVar "end") (EVar "start")))) (DoExpr (EApp (EVar "byteBlockToString") (EVar "bytes")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "end")) (EFieldAccess (EVar "cur") "scText")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "cursorAtom" (TyFun (TyCon "SexpCursor") (TyCon "String")))
