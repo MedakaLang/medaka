@@ -325,6 +325,7 @@ implementations here — use the dispatch path instead:
 - ✅ `tail : List a -> Option (List a)` — all elements after the first, or `None` if empty
 - ✅ `last : List a -> Option a` — final element, or `None` if empty
 - ✅ `init : List a -> Option (List a)` — all elements except the last, or `None` if empty
+- ✅ `unsnoc : List a -> Option (List a, a)` — all elements except the last, then the last element, or `None` if empty; the mirror of `uncons`
 - ✅ `get : Int -> List a -> Option a` — element at index (0-based), or `None` if out of range
 
 ### Transformation
@@ -392,6 +393,8 @@ Use `import seq as S` to generate values on demand. For example,
 
 - ✅ `sort : Ord a => List a -> List a` — ascending sort (stable merge sort)
 - ✅ `sortBy : (a -> a -> Ordering) -> List a -> List a` — custom comparator
+- ✅ `isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool` — whether every adjacent pair satisfies the relation (a `Bool`, so strict ascent is `isSortedBy (<)`); `True` for an empty or one-element list; an effectful relation runs left to right and stops at the first `False`
+- ✅ `isSorted : Ord a => List a -> Bool` — whether each element is `<=` the next (equal neighbours allowed); `True` for an empty or one-element list
 - ✅ `sortOn : Ord b => (a -> b) -> List a -> List a` — sort by a derived key, computing the key **once per element** (decorate–sort–undecorate). (Historically used the recompute-per-comparison form to dodge a `sortBy` generalisation bug; that bug was fixed in Phase 90, so both `List.sortOn` and `array.sortOn` now decorate.)
 - ✅ `nub : Eq a => List a -> List a` — remove duplicates, keeping the first occurrence; O(N²) baseline
 - ✅ `nubBy : (a -> a -> Bool) -> List a -> List a` — `nub` with a custom equality test

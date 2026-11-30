@@ -1,7 +1,7 @@
--- Tests for `Down` in `stdlib/list.mdk`.
+-- Tests for `Down`, `unsnoc`, `isSortedBy` and `isSorted` in `stdlib/list.mdk`.
 
-import list.{Down(..), sortOn}
-import test.{expectEqual, expectFalse, expectTrue}
+import list.{Down(..), head, isSorted, isSortedBy, sortOn, unsnoc}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 -- # Ordering
 
@@ -31,3 +31,51 @@ test "a tuple key sorts one part descending and another ascending" =
   expectEqual
     [("a", 2), ("c", 2), ("b", 1)]
     (sortOn (r => (Down (snd r), fst r)) [("b", 1), ("c", 2), ("a", 2)])
+
+-- # Walks over 100000 elements
+
+-- A chunked builder like `tabulate` in `map_test.mdk` and `heap_test.mdk`, with
+-- its own chunk size and an outer loop that walks upward. One shared copy
+-- would need a new stdlib export: no module the test files import can hold it
+-- without one.
+chunk : Int
+chunk = 250
+
+-- The list `[f 0, ..., f (n - 1)]`, built in chunks so no call goes deeper
+-- than one chunk and the chunk loop.
+tabulate : Int -> (Int -> a) -> List a
+tabulate n f = chunksFrom 0
+  where
+    chunksFrom lo
+      | lo >= n = []
+      | otherwise = fillDown lo (min n (lo + chunk)) (chunksFrom (lo + chunk))
+    fillDown lo hi acc =
+      if hi <= lo then acc else fillDown lo (hi - 1) (f (hi - 1) :: acc)
+
+big : Int
+big = 100000
+
+-- The prefix is read back without a whole-list walk of its own, which would
+-- pass the interpreter's call depth: it counts up by one from 0 and its own
+-- `unsnoc` ends at `big - 2`.
+test "unsnoc of 100000 elements returns the prefix and the last element" =
+  match unsnoc (tabulate big (i => i))
+    None => expectTrue False
+    Some (front, final) => expectAll [
+      expectEqual (big - 1) final,
+      expectEqual (Some 0) (head front),
+      expectTrue (isSortedBy (a b => b == a + 1) front),
+      expectEqual (Some (big - 2)) (map snd (unsnoc front)),
+    ]
+
+test "isSortedBy over 100000 ascending elements is True" =
+  expectTrue (isSortedBy (<) (tabulate big (i => i)))
+
+test "isSortedBy over 100000 elements with a repeat at the end is False" =
+  expectFalse (isSortedBy (<) (tabulate big (i => min i (big - 2))))
+
+test "isSorted over 100000 elements allows equal neighbours" =
+  expectTrue (isSorted (tabulate big (/ 2)))
+
+test "isSorted over 100000 elements with a drop at the end is False" =
+  expectFalse (isSorted (tabulate big (i => if i == big - 1 then 0 else i)))

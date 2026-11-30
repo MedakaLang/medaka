@@ -42,7 +42,7 @@ import byteparser.{BResult(..), runBP}
 import lib.varint.{sqVarint}
 import lib.overflow.{localPayloadSize, localPayloadSizeIndex, overflowCapacity}
 import lib.recordfmt.{Cell(..), parseRecord}
-import list.{reverse, init, last}
+import list.{reverse, unsnoc}
 import string.{join}
 import u8 as U8
 
@@ -332,9 +332,9 @@ requireBytes bytes need what =
 -- `lib.dbwriter.encodeIndexCells`, which appends `CInt rowid`); everything
 -- before it is the indexed key.
 splitIndexRecord : List Cell -> Result String (List Cell, Int)
-splitIndexRecord cells = match (init cells, last cells)
-  (Some ks, Some (CInt rid)) => Ok (ks, rid)
-  (Some _, Some other) =>
+splitIndexRecord cells = match unsnoc cells
+  Some (ks, CInt rid) => Ok (ks, rid)
+  Some (_, other) =>
     Err "index record: trailing rowid cell is not an integer (\{display other})"
   _ => Err "index record: empty record has no rowid column"
 

@@ -8,7 +8,7 @@ import fs.{expectUnitCount, fixtureFiles, mkdirAll}
 import io.{getEnvOr, runVerb}
 import list.{
   chunks, dropWhile, group, head, lookup, reverse, somes, sort, splitAt,
-  takeWhile
+  takeWhile, unsnoc
 }
 import path.{dirname, stem}
 import string.{
@@ -797,9 +797,9 @@ chompNewlines s = match stripSuffix "\n" s
 
 -- The last element dropped when it equals `want`.
 dropLastIf : String -> List String -> List String
-dropLastIf want ls = match reverse ls
-  l :: rest => if l == want then reverse rest else ls
-  [] => ls
+dropLastIf want ls = match unsnoc ls
+  Some (rest, l) => if l == want then rest else ls
+  None => ls
 
 {- | `out` without the trailing `()` line the native runtime auto-prints for
    a `main` that returns Unit (`runtime/medaka_rt.c`).

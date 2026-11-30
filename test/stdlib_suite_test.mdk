@@ -219,8 +219,8 @@ suites = [
   ("json_test", (105, EvalAndNative)),
   ("json_decode", (1, EvalAndNative)),
   ("json_decode_test", (12, EvalAndNative)),
-  ("list", (158, EvalAndNative)),
-  ("list_test", (7, EvalAndNative)),
+  ("list", (191, EvalAndNative)),
+  ("list_test", (12, EvalAndNative)),
   ("map_test", (33, EvalAndNative)),
   ("math", (61, EvalAndNative)),
   ("math_test", (19, EvalAndNative)),
@@ -593,9 +593,9 @@ test "stdlib/json_decode.mdk executed >= 1 assertions" =
 test "stdlib/json_decode_test.mdk executed >= 12 assertions" =
   floorExpectation "json_decode_test"
 
-test "stdlib/list.mdk executed >= 158 assertions" = floorExpectation "list"
+test "stdlib/list.mdk executed >= 191 assertions" = floorExpectation "list"
 
-test "stdlib/list_test.mdk executed >= 7 assertions" =
+test "stdlib/list_test.mdk executed >= 12 assertions" =
   floorExpectation "list_test"
 
 test "stdlib/map_test.mdk executed >= 33 assertions" =

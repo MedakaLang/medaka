@@ -44,7 +44,7 @@ import core.{
   FromEntries,
   Index,
 }
-import list.{intersperse, reverse, take, sort, sortBy}
+import list.{intersperse, isSortedBy, reverse, take, sort, sortBy}
 
 {- | The map type.
 
@@ -1039,19 +1039,13 @@ balancedAt l r =
   let sr = size r
   if sl + sr <= 1 then True else sl <= 3 * sr && sr <= 3 * sl
 
--- Strictly-ascending check used by the key-ordering property.
-ascending : Ord a => List a -> Bool
-ascending [] = True
-ascending [_x] = True
-ascending (x :: y :: rest) = lt x y && ascending (y :: rest)
-
 -- ── Properties ──────────────────────────────────────────────────────────
 
 prop "fromList builds a well-formed tree" (xs : List (Int, Int)) =
   wellFormed (fromList xs)
 
 prop "keys come out strictly ascending" (xs : List (Int, Int)) =
-  ascending (keys (fromList xs))
+  isSortedBy (<) (keys (fromList xs))
 
 prop "insert then lookup returns the inserted value" (k : Int) (v : Int) (xs : List (Int, Int)) =
   eq (get k (set k v (fromList xs))) (Some v)
@@ -1400,7 +1394,7 @@ prop "union and unionWith keep the first map's key on a shared key" (j : Int) =
     && eq (taggedAt n (unionWith (+) sameSize big)) [1]
 
 prop "union keys stay strictly ascending" (xs : List (Int, Int)) (ys : List (Int, Int)) =
-  ascending (keys (union (fromList xs) (fromList ys)))
+  isSortedBy (<) (keys (union (fromList xs) (fromList ys)))
 
 prop "unionWith agrees with naive and stays well-formed" (xs : List (Int, Int)) (ys : List (Int, Int)) =
   let a = fromList xs
