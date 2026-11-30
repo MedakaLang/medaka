@@ -244,55 +244,64 @@ envFrameCells (EvalEnv _ frames) = map frameCells frames
 -- ── value rendering ──────────────────────────────────────────────────────
 export
 ppValue : Value e -> String
-ppValue (VInt n) = intToString n
-ppValue (VFloat f) = floatToString f
-ppValue (VString s) = s
-ppValue (VChar c) = c
-ppValue (VBool True) = "true"
-ppValue (VBool False) = "false"
-ppValue VUnit = "()"
-ppValue (VTuple vs) = "(" ++ joinWith ", " (map ppValue vs) ++ ")"
-ppValue (VList vs) = "[" ++ joinWith ", " (map ppValue vs) ++ "]"
-ppValue (VArray vs) =
-  "[|" ++ joinWith ", " (map ppValue (arrayToListG vs)) ++ "|]"
+ppValue value = renderValue (b => if b then "true" else "false") value
+
+-- The evaluator's oracle output and source-facing sessions spell Bool differently.
+export
+renderValue : (Bool -> String) -> Value e -> String
+renderValue _ (VInt n) = intToString n
+renderValue _ (VFloat f) = floatToString f
+renderValue _ (VString s) = s
+renderValue _ (VChar c) = c
+renderValue boolText (VBool b) = boolText b
+renderValue _ VUnit = "()"
+renderValue boolText (VTuple vs) =
+  "(" ++ joinWith ", " (map (renderValue boolText) vs) ++ ")"
+renderValue boolText (VList vs) =
+  "[" ++ joinWith ", " (map (renderValue boolText) vs) ++ "]"
+renderValue boolText (VArray vs) =
+  "[|" ++ joinWith ", " (map (renderValue boolText) (arrayToListG vs)) ++ "|]"
 -- Opaque: a byte block is a kernel with no rendering surface of its own, and the
 -- native backend cannot print a cell at all (emitPrint panics on LTCon).  A
 -- caller that wants bytes rendered goes through byteBlockToIntArray.
-ppValue (VByteBlock b) = "<byteblock:\{intToString (arrayLength b)}>"
-ppValue (VU64 hi lo) = H.toDecimal (hi, lo)
-ppValue (VI64 hi lo) = H.toDecimalI64 (hi, lo)
-ppValue (VCon name []) = displayCtorName name
-ppValue (VCon name vs) = match namedCtorFields name vs
-  Some fields => ppRecord name fields
-  None => "\{displayCtorName name} \{joinSp (map ppValueAtom vs)}"
-ppValue (VRecord name fields) = ppRecord name fields
-ppValue (VRef cell) = "Ref(" ++ ppValue !cell ++ ")"
-ppValue (VClosure _ _ _ _) = "<closure>"
-ppValue (VClosureF _ _ _) = "<closure>"
-ppValue (VPrim _) = "<prim>"
-ppValue (VMulti vs) = "<dispatch/" ++ intToString (listLen vs) ++ ">"
-ppValue (VTypedImpl t _ _ _ inner) = "<impl@\{t}:\{ppValue inner}>"
-ppValue (VThunk _) = "<thunk>"
-ppValue VUninit = "<uninitialised>"
-ppValue (VDict key _ _) = "<dict:" ++ key ++ ">"
-ppValue VFallthrough = "<fallthrough>"
+renderValue _ (VByteBlock b) = "<byteblock:\{intToString (arrayLength b)}>"
+renderValue _ (VU64 hi lo) = H.toDecimal (hi, lo)
+renderValue _ (VI64 hi lo) = H.toDecimalI64 (hi, lo)
+renderValue _ (VCon name []) = displayCtorName name
+renderValue boolText (VCon name vs) = match namedCtorFields name vs
+  Some fields => ppRecord boolText name fields
+  None => "\{displayCtorName name} \{joinSp (map (ppValueAtom boolText) vs)}"
+renderValue boolText (VRecord name fields) = ppRecord boolText name fields
+renderValue boolText (VRef cell) = "Ref(" ++ renderValue boolText !cell ++ ")"
+renderValue _ (VClosure _ _ _ _) = "<closure>"
+renderValue _ (VClosureF _ _ _) = "<closure>"
+renderValue _ (VPrim _) = "<prim>"
+renderValue _ (VMulti vs) = "<dispatch/" ++ intToString (listLen vs) ++ ">"
+renderValue boolText (VTypedImpl t _ _ _ inner) =
+  "<impl@\{t}:\{renderValue boolText inner}>"
+renderValue _ (VThunk _) = "<thunk>"
+renderValue _ VUninit = "<uninitialised>"
+renderValue _ (VDict key _ _) = "<dict:" ++ key ++ ">"
+renderValue _ VFallthrough = "<fallthrough>"
 
-ppRecord : String -> List (String, Value e) -> String
-ppRecord name fields =
-  "\{displayCtorName name} { \{joinWith ", " (map ppField fields)} }"
+ppRecord : (Bool -> String) -> String -> List (String, Value e) -> String
+ppRecord boolText name fields =
+  "\{displayCtorName name} { \{joinWith ", " (map (ppField boolText) fields)} }"
 
-ppField : (String, Value e) -> String
-ppField (k, v) = "\{k} = \{ppValue v}"
+ppField : (Bool -> String) -> (String, Value e) -> String
+ppField boolText (k, v) = "\{k} = \{renderValue boolText v}"
 
 -- Parenthesize a nested constructor argument the way the stdlib's `Display`
 -- (`derivedShowWrap`) and `Debug` (`derivedDebugWrap`) do: constructor
 -- applications, records, and negative numbers get parens; bracketed renderings
 -- (tuples, lists) do not.
-ppValueAtom : Value e -> String
-ppValueAtom (VCon name (x :: xs)) = "(" ++ ppValue (VCon name (x :: xs)) ++ ")"
-ppValueAtom (VRecord name fields) = "(" ++ ppValue (VRecord name fields) ++ ")"
-ppValueAtom v =
-  let s = ppValue v
+ppValueAtom : (Bool -> String) -> Value e -> String
+ppValueAtom boolText (VCon name (x :: xs)) =
+  "(" ++ renderValue boolText (VCon name (x :: xs)) ++ ")"
+ppValueAtom boolText (VRecord name fields) =
+  "(" ++ renderValue boolText (VRecord name fields) ++ ")"
+ppValueAtom boolText v =
+  let s = renderValue boolText v
   match v
     VInt _ if startsWith "-" s => "(" ++ s ++ ")"
     VFloat _ if startsWith "-" s => "(" ++ s ++ ")"

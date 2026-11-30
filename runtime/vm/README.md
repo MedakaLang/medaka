@@ -30,6 +30,12 @@ validated bytecode. A bytecode frame saves its next byte offset when it
 suspends to run a callee or continuation.
 Validation is structural; it does not replace the language typechecker.
 
+After validation, the loader marks slot-load, constant, integer-operation
+sequences in its private copy. Their first instruction can compute the result
+in one dispatch. The other two keep their original byte offsets and can still
+be branch targets. The VM counts all three instructions and the intermediate
+stack height. At a step or capacity boundary it executes them individually.
+
 List construction loops keep a private builder in a frame slot. Append links only
 fresh cells owned by that builder; finish attaches the final tail, invalidates the
 builder, and exposes the list. Its negative tag is distinct from public cell and
@@ -56,7 +62,7 @@ clears the surplus words before the caller resumes.
 [Frame return measurements](../../archive/perf/2026-11-30-vm-frame-return.8bbgt5u1/REPORT.md)
 
 Word and frame limits must be positive. A zero instruction limit means unlimited;
-nonzero limits count dispatched instructions. Loader and resource failures return
+nonzero limits count bytecode instructions and synthetic frame dispatches. Loader and resource failures return
 a fault without exiting. Language traps use the existing runtime diagnostics and
 exit behavior. Located checked arithmetic and pattern failures report their object source site.
 

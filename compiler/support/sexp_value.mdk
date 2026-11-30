@@ -349,45 +349,43 @@ stopAt cur p v =
   cursorStep cur p
   v
 
--- The negated value of the decimal digits from `p`; the cursor is left after
--- them.  The sum is carried below zero because the least `Int`'s magnitude is
--- not an `Int`; a digit that would pass the least `Int` fails the cursor.
-digitsInto : SexpCursor -> Int -> Int -> Int
-digitsInto cur p acc
-  | p >= cur.scLen = stopAt cur p acc
-  | otherwise =
-    let d = byteBlockGetUnsafe p cur.scBytes - 48
-    if d >= 0 && d <= 9 then
-      if acc < (intMinBound + d) / 10 then
-        cursorFail cur 0
-      else
-        digitsInto cur (p + 1) (acc * 10 - d)
+-- Accumulate below zero so the least Int is representable. At its quotient
+-- by ten, the final digit may be at most the magnitude of its remainder.
+digitsInto : SexpCursor -> Int -> Int -> Bool -> Int
+-- Bound: the top-level loop keeps the cursor and sign out of per-digit closures.
+-- lint-disable-next-line rule-threaded-invariant
+digitsInto cur p acc neg =
+  let b = if p < cur.scLen then byteBlockGetUnsafe p cur.scBytes else -1
+  if b >= 48 && b <= 57 then
+    let d = b - 48
+    if acc < intMinBound / 10
+      || acc == intMinBound / 10 && d > 0 - intMinBound % 10 then
+      cursorFail cur 0
     else
-      stopAt cur p acc
+      digitsInto cur (p + 1) (acc * 10 - d) neg
+  else
+    cursorStep cur p
+    if b >= 0 && not (isSpecialByte b) || not neg && acc == intMinBound then
+      cursorFail cur 0
+    else if neg then
+      acc
+    else
+      0 - acc
 
 -- An optionally negative decimal integer atom.
 export
 cursorInt : SexpCursor -> Int
 cursorInt cur =
   let c = cursorPeek cur
-  if c < 0 then
+  let neg = c == 45
+  let p = if neg then cur.scPos.value + 1 else cur.scPos.value
+  let first =
+    if neg && p < cur.scLen then byteBlockGetUnsafe p cur.scBytes else c
+  if first < 48 || first > 57 then
+    cursorStep cur p
     cursorFail cur 0
   else
-    let neg = c == 45
-    let start = if neg then cur.scPos.value + 1 else cur.scPos.value
-    let v = digitsInto cur start 0
-    let p = cur.scPos.value
-    if cursorFailed cur
-      || p == start
-      || p < cur.scLen
-        && not (isSpecialByte (byteBlockGetUnsafe p cur.scBytes)) then
-      cursorFail cur 0
-    else if neg then
-      v
-    else if v == intMinBound then
-      cursorFail cur 0
-    else
-      0 - v
+    digitsInto cur (p + 1) (48 - first) neg
 
 -- A grammar delimiter ends the slice on a codepoint boundary. An explicit
 -- byte advance can start it inside a codepoint, where decoding is lossy.

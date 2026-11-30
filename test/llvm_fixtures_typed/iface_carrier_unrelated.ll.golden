@@ -4,6 +4,9 @@
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
 declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
+declare i64 @mdk_apply_tail(i64, i64, ptr, ptr)
+declare void @mdk_register_tail_vectors(ptr, i64)
+declare void @mdk_register_static_cells(ptr, i64)
 declare ptr @mdk_array_alloc(i64)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
@@ -274,7 +277,6 @@ intok7:
 ; mdk-module module.5f5f757365725f5f
 define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f73696465734f66(i64 %arg0, i64 %arg1) {
 entry:
-  %t19 = alloca i64, i64 2
   %t0 = icmp eq i64 %arg0, 0 ; slot __user__::Shape.sides
   br i1 %t0, label %slotnull1, label %slotok1
 slotnull1:
@@ -301,12 +303,8 @@ apfast13:
   %t18 = musttail call tailcc i64 %t17(i64 %t4, i64 %arg0, i64 %arg1)
   ret i64 %t18
 apslow13:
-  %t20 = getelementptr i64, ptr %t19, i64 0
-  store i64 %arg0, ptr %t20
-  %t21 = getelementptr i64, ptr %t19, i64 1
-  store i64 %arg1, ptr %t21
-  %t22 = notail call i64 @__mdk_apply(i64 %t4, i64 2, ptr %t19)
-  ret i64 %t22
+  %t19 = musttail call tailcc i64 @mdk.tailapply.2(i64 %t4, i64 %arg0, i64 %arg1)
+  ret i64 %t19
 }
 
 ; mdk-module module.5f5f757365725f5f
@@ -410,7 +408,6 @@ decend1:
 ; mdk-module impl.5f5f757365725f5f3a3a53686170657c285f5f757365725f5f2e577261702061297c.7369646573
 define internal tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f57726170.7369646573(i64 %arg0, i64 %arg1) {
 entry:
-  %t34 = alloca i64, i64 2
   %t0 = alloca i64
   %t2 = and i64 %arg1, 1
   %t3 = icmp eq i64 %t2, 0
@@ -452,18 +449,14 @@ apfast28:
   %t33 = musttail call tailcc i64 %t32(i64 %t19, i64 %arg0, i64 %t14)
   ret i64 %t33
 apslow28:
-  %t35 = getelementptr i64, ptr %t34, i64 0
-  store i64 %arg0, ptr %t35
-  %t36 = getelementptr i64, ptr %t34, i64 1
-  store i64 %t14, ptr %t36
-  %t37 = notail call i64 @__mdk_apply(i64 %t19, i64 2, ptr %t34)
-  ret i64 %t37
+  %t34 = musttail call tailcc i64 @mdk.tailapply.2(i64 %t19, i64 %arg0, i64 %t14)
+  ret i64 %t34
 connext8:
   notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
-  %t38 = load i64, ptr %t0
-  ret i64 %t38
+  %t35 = load i64, ptr %t0
+  ret i64 %t35
 }
 
 ; mdk-module program
@@ -476,3 +469,26 @@ decend1:
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 8589934592, i64 11, i64 15]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..1 = internal constant [2 x i64] [i64 4294967296, i64 9]
+; mdk-module program
+define internal tailcc i64 @mdk.tailapply.2(i64 %clos, i64 %arg0, i64 %arg1) noinline {
+entry:
+  %argv = alloca i64, i64 2
+  %transfer = alloca { ptr, i64, ptr }
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  store i64 %arg0, ptr %t0
+  %t1 = getelementptr i64, ptr %argv, i64 1
+  store i64 %arg1, ptr %t1
+  %value = notail call i64 @mdk_apply_tail(i64 %clos, i64 2, ptr %argv, ptr %transfer)
+  %adapter = load ptr, ptr %transfer
+  %ready = icmp ne ptr %adapter, null
+  br i1 %ready, label %invoke, label %done
+done:
+  ret i64 %value
+invoke:
+  %cw.slot = getelementptr { ptr, i64, ptr }, ptr %transfer, i32 0, i32 1
+  %cw = load i64, ptr %cw.slot
+  %args.slot = getelementptr { ptr, i64, ptr }, ptr %transfer, i32 0, i32 2
+  %args = load ptr, ptr %args.slot
+  %result = musttail call tailcc i64 %adapter(i64 %cw, ptr %args)
+  ret i64 %result
+}

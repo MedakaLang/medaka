@@ -484,10 +484,10 @@ pendingRunDiags : Ref (List (String, String, List Diag))
 pickByKey : List (Value a) -> String -> <a> Value a
 positionsById : String -> String -> List ((String, String, String), List Int) -> Option (List Int)
 positionsByName : String -> String -> List ((String, String, String), List Int) -> List Int
-ppField : (String, Value a) -> String
-ppRecord : String -> List (String, Value a) -> String
+ppField : (Bool -> String) -> (String, Value a) -> String
+ppRecord : (Bool -> String) -> String -> List (String, Value a) -> String
 ppValue : Value a -> String
-ppValueAtom : Value a -> String
+ppValueAtom : (Bool -> String) -> Value a -> String
 preludeShadowNames : List Decl -> List String
 prim1 : (Value a -> <a> Value a) -> Value a
 prim1M : (Value a -> <a> Value a) -> Value a
@@ -512,6 +512,7 @@ recordCreateVals : String -> List String -> List (String, Value a) -> List (Valu
 recordCreateValue : String -> List (String, Value a) -> Value a
 reexport : ModExports (Value a) -> List (String, ModExports (Value a)) -> UsePath -> List (String, Ref (Value a))
 refusedCopy : Value <IO> -> String -> <IO> Value <IO>
+renderValue : (Bool -> String) -> Value a -> String
 reportIfUndecidable : String -> List (Value a) -> Unit
 requireMethodRoute : String -> String -> Route -> Route
 resetOutput : Unit -> <a> Unit

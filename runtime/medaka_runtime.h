@@ -79,6 +79,24 @@ struct mdk_static_cell {
 void mdk_register_static_cells(const void *rows, long long count);
 long long mdk_static_cell_bytes(const void *address);
 
+/* Compiler images retain these immutable adapter tables for process lifetime. */
+struct mdk_tail_vector {
+  void *ordinary;
+  void *tail;
+  long long arity;
+};
+void mdk_register_tail_vectors(const struct mdk_tail_vector *rows, long long count);
+
+/* A non-null entry transfers control to tailcc with the closure and a GC-owned
+   argument vector. A null entry means the ordinary return value is final. */
+struct mdk_apply_transfer {
+  void *entry;
+  long long closure;
+  const long long *arguments;
+};
+long long mdk_apply_tail(long long closure, long long argc, const long long *argv,
+                         struct mdk_apply_transfer *transfer);
+
 void *mdk_alloc(long long n);
 long long mdk_none(void);
 long long mdk_some(long long value);

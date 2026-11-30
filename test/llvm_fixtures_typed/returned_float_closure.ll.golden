@@ -4,6 +4,9 @@
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
 declare noalias align 8 ptr @mdk_alloc_atomic(i64) allockind("alloc,uninitialized") allocsize(0) "alloc-family"="mdk_gc"
 declare i64 @__mdk_apply(i64, i64, ptr nocapture readonly)
+declare i64 @mdk_apply_tail(i64, i64, ptr, ptr)
+declare void @mdk_register_tail_vectors(ptr, i64)
+declare void @mdk_register_static_cells(ptr, i64)
 declare ptr @mdk_array_alloc(i64)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
@@ -398,3 +401,21 @@ entry:
   %result = notail call tailcc i64 %callee(i64 %clos, i64 %t1)
   ret i64 %result
 }
+
+; mdk-module program
+define internal tailcc i64 @mdk.vectortail.1(i64 %clos, ptr %argv) noinline {
+entry:
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  %t1 = load i64, ptr %t0
+  %t2 = inttoptr i64 %clos to ptr
+  %t3 = getelementptr i8, ptr %t2, i64 8
+  %t4 = load i64, ptr %t3
+  %callee = inttoptr i64 %t4 to ptr
+  %result = musttail call tailcc i64 %callee(i64 %clos, i64 %t1)
+  ret i64 %result
+}
+
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..0 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.1, ptr @mdk.vectortail.1, i64 1 }]
+; mdk-module program
+@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.70726f6772616d..0, i64 1 }

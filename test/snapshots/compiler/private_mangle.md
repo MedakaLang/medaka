@@ -1,5 +1,5 @@
 # META
-source_lines=1891
+source_lines=1892
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.runtime_constructors.{namedRuntimeCtor}
@@ -165,6 +165,7 @@ import frontend.visibility.{
 import u64 as U64
 import list.{head, last, zip}
 import map.{insertWith, union, values}
+import hash_set as Targets
 import support.util.{
   lookupAssoc,
   contains,
@@ -1452,22 +1453,22 @@ posMod : Int -> Int -> Int
 posMod n m = (n % m + m) % m
 
 -- ── decl rewrite (rename both the DEFINITION name and all references) ─────────
-data RenamePlan = RenamePlan { globals : OrdMap String, locals : OrdMap String }
+data RenamePlan = RenamePlan {
+  globals : OrdMap String,
+  targets : Targets.HashSet String,
+}
 
 makeRenamePlan : OrdMap String -> RenamePlan
 makeRenamePlan globals = RenamePlan {
   globals = globals,
-  locals =
-    fold
-      (names target => omInsert target "\{target}$pm" names)
-      omEmpty
-      (values globals),
+  targets = Targets.fromList (values globals),
 }
 
--- `$pm` is reserved to this pass and cannot occur in a source identifier.
--- Bindings retain their ids; only names that could capture a flattened global move.
+-- A local can capture a flattened global only when it has that global's
+-- destination spelling. The suffix is reserved to this pass.
 renameLocalName : RenamePlan -> String -> String
-renameLocalName plan name = optionOr name (omLookup name plan.locals)
+renameLocalName plan name =
+  if Targets.has name plan.targets then name ++ "$pm" else name
 
 renameUseName : RenamePlan -> OrdMap Unit -> String -> String
 renameUseName plan bound name =
@@ -1905,6 +1906,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DUse false (UseAlias ("u64") "U64"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "zip" false))))
 (DUse false (UseGroup ("map") ((mem "insertWith" false) (mem "union" false) (mem "values" false))))
+(DUse false (UseAlias ("hash_set") "Targets"))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "contains" false) (mem "reverseL" false) (mem "joinWith" false) (mem "isEmptyL" false) (mem "filterList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omKeys" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omEmpty" false) (mem "omSize" false))))
 (DTypeSig true "mangleUnits" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
@@ -2159,11 +2161,11 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "dictTag" ((PVar "s")) (EApp (EApp (EVar "posMod") (EApp (EVar "hashName") (EVar "s"))) (ELit (LInt 1073741824))))
 (DTypeSig true "posMod" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "posMod" ((PVar "n") (PVar "m")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "n") (EVar "m")) (EVar "m")) (EVar "m")))
-(DData Private "RenamePlan" () ((variant "RenamePlan" (ConNamed (field "globals" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "locals" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
+(DData Private "RenamePlan" () ((variant "RenamePlan" (ConNamed (field "globals" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "targets" (TyApp (TyCon "Targets.HashSet") (TyCon "String")))))) ())
 (DTypeSig false "makeRenamePlan" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "RenamePlan")))
-(DFunDef false "makeRenamePlan" ((PVar "globals")) (ERecordCreate "RenamePlan" ((fa "globals" (EVar "globals")) (fa "locals" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "names") (PVar "target")) (EApp (EApp (EApp (EVar "omInsert") (EVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "$pm")))) (EVar "names")))) (EVar "omEmpty")) (EApp (EVar "values") (EVar "globals")))))))
+(DFunDef false "makeRenamePlan" ((PVar "globals")) (ERecordCreate "RenamePlan" ((fa "globals" (EVar "globals")) (fa "targets" (EApp (EVar "Targets.fromList") (EApp (EVar "values") (EVar "globals")))))))
 (DTypeSig false "renameLocalName" (TyFun (TyCon "RenamePlan") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "renameLocalName" ((PVar "plan") (PVar "name")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "plan") "locals"))))
+(DFunDef false "renameLocalName" ((PVar "plan") (PVar "name")) (EIf (EApp (EApp (EVar "Targets.has") (EVar "name")) (EFieldAccess (EVar "plan") "targets")) (EBinOp "++" (EVar "name") (ELit (LString "$pm"))) (EVar "name")))
 (DTypeSig false "renameUseName" (TyFun (TyCon "RenamePlan") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "renameUseName" ((PVar "plan") (PVar "bound") (PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "bound")) (EApp (EApp (EVar "renameLocalName") (EVar "plan")) (EVar "name")) (EApp (EApp (EVar "renameDefName") (EVar "plan")) (EVar "name"))))
 (DTypeSig false "renamePropParam" (TyFun (TyCon "RenamePlan") (TyFun (TyCon "PropParam") (TyCon "PropParam"))))
@@ -2315,6 +2317,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DUse false (UseAlias ("u64") "U64"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "zip" false))))
 (DUse false (UseGroup ("map") ((mem "insertWith" false) (mem "union" false) (mem "values" false))))
+(DUse false (UseAlias ("hash_set") "Targets"))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "contains" false) (mem "reverseL" false) (mem "joinWith" false) (mem "isEmptyL" false) (mem "filterList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omKeys" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omEmpty" false) (mem "omSize" false))))
 (DTypeSig true "mangleUnits" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
@@ -2569,11 +2572,11 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "dictTag" ((PVar "s")) (EApp (EApp (EVar "posMod") (EApp (EVar "hashName") (EVar "s"))) (ELit (LInt 1073741824))))
 (DTypeSig true "posMod" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "posMod" ((PVar "n") (PVar "m")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "n") (EVar "m")) (EVar "m")) (EVar "m")))
-(DData Private "RenamePlan" () ((variant "RenamePlan" (ConNamed (field "globals" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "locals" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
+(DData Private "RenamePlan" () ((variant "RenamePlan" (ConNamed (field "globals" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "targets" (TyApp (TyCon "Targets.HashSet") (TyCon "String")))))) ())
 (DTypeSig false "makeRenamePlan" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "RenamePlan")))
-(DFunDef false "makeRenamePlan" ((PVar "globals")) (ERecordCreate "RenamePlan" ((fa "globals" (EVar "globals")) (fa "locals" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "names") (PVar "target")) (EApp (EApp (EApp (EVar "omInsert") (EVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "$pm")))) (EVar "names")))) (EVar "omEmpty")) (EApp (EVar "values") (EVar "globals")))))))
+(DFunDef false "makeRenamePlan" ((PVar "globals")) (ERecordCreate "RenamePlan" ((fa "globals" (EVar "globals")) (fa "targets" (EApp (EVar "Targets.fromList") (EApp (EVar "values") (EVar "globals")))))))
 (DTypeSig false "renameLocalName" (TyFun (TyCon "RenamePlan") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "renameLocalName" ((PVar "plan") (PVar "name")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "plan") "locals"))))
+(DFunDef false "renameLocalName" ((PVar "plan") (PVar "name")) (EIf (EApp (EApp (EVar "Targets.has") (EVar "name")) (EFieldAccess (EVar "plan") "targets")) (EBinOp "++" (EVar "name") (ELit (LString "$pm"))) (EVar "name")))
 (DTypeSig false "renameUseName" (TyFun (TyCon "RenamePlan") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "renameUseName" ((PVar "plan") (PVar "bound") (PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "bound")) (EApp (EApp (EVar "renameLocalName") (EVar "plan")) (EVar "name")) (EApp (EApp (EVar "renameDefName") (EVar "plan")) (EVar "name"))))
 (DTypeSig false "renamePropParam" (TyFun (TyCon "RenamePlan") (TyFun (TyCon "PropParam") (TyCon "PropParam"))))

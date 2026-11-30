@@ -655,6 +655,23 @@ static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
   return 1;
 }
 
+/* Keep every byte offset and instruction entry point. Branches into the
+   middle of a sequence still execute the original constant or binary op. */
+static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f) {
+  unsigned char *code = p->image + (f->code - p->image);
+  for (uint32_t at = 0; f->code_size - at >= 15;) {
+    unsigned operands = (f->layout[at] - 1u) & 3u;
+    if (code[at] == MDK_BC_LOAD_SLOT && code[at + 5] == MDK_BC_CONST) {
+      const unsigned char *binary = code + at + 10;
+      if (*binary >= MDK_BC_ADD && *binary <= MDK_BC_GE &&
+          mdk_vm_u32(binary + 1) == MDK_BC_KIND_INT &&
+          (p->constants[mdk_vm_u32(code + at + 6)].value & 1))
+        code[at] = MDK_VM_SLOT_CONST_INT;
+    }
+    at += 1 + 4 * operands;
+  }
+}
+
 static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_budget, mdk_vm_fault *fault) {
   mdk_vm_function *f = p->functions + owner;
   uint32_t instructions = 0;
@@ -891,6 +908,8 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
     if (!validate_function(p, i, &switch_budget, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
+  for (uint32_t i = 0; i < p->function_count; ++i)
+    specialize_int_sequences(p, &p->functions[i]);
   p->init_state = p->initializer == UINT32_MAX && !p->needed_count ? MDK_VM_READY : MDK_VM_LOADED;
   return p;
 }
