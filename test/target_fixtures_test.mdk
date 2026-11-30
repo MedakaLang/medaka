@@ -519,3 +519,26 @@ test "target_fixtures: build's last --target wins" = expectEach [
     "eval/run"
     "net_reached.mdk",
 ]
+
+-- `medaka build <fixture> -o /dev/null` with `MEDAKA_PERF=1` and no wasm
+-- emitter, graded against `<stem>.golden`.  The perf rows keep their names and
+-- lose their times, so a build that ran the emitter before it refused shows an
+-- `emit-ir` row in the transcript.
+judgedCase : String -> String -> <Exec, IO, FileRead> (String, Expectation)
+judgedCase stem fixture = (
+  stem,
+  spawnCase stem "sh" [
+    "-c",
+    "out=$(unset MEDAKA_WASM_EMITTER; MEDAKA_PERF=1 \"$1\" build \"$2\" -o /dev/null 2>&1); code=$?; printf '%s\\n' \"$out\" | sed 's/^\\[perf\\] \\([a-z-]*\\).*/[perf] \\1/'; echo \"build=$code\"",
+    "sh",
+    medakaBin (),
+    "\{fixtureDir ()}/\{fixture}",
+  ],
+)
+
+test "target_fixtures: build judges the graph and site-root before any emitter step" = expectEach
+  [
+    judgedCase "bad_manifest_wasm_build" "bad_manifest_wasm/main.mdk",
+    judgedCase "site_root_wasm_build" "site_root_wasm/main.mdk",
+    judgedCase "site_root_native_build" "site_root_native/main.mdk",
+  ]

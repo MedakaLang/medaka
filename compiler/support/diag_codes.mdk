@@ -28,6 +28,7 @@ public export data DiagKind =
   deriving (Eq, Debug)
 
 public export data DiagCode =
+  | BFfiLibNotFound
   | EAmbiguousDispatch
   | EDivZero
   | EIndexOob
@@ -225,6 +226,7 @@ public export data DiagCode =
   | TUnroutedDispatch
   | TUpdateMultiCtor
   | TWrittenKindMismatch
+  | WFfiLibDirUnused
   | WGuardInexhaustive
   | WIncomparableImpls
   | WKeepIrFailed
@@ -241,6 +243,7 @@ public export data DiagCode =
 -- The text of [c], as it appears in `--json` output, the LSP and the interface cache.
 export
 codeText : DiagCode -> String
+codeText BFfiLibNotFound = "B-FFI-LIB-NOT-FOUND"
 codeText EAmbiguousDispatch = "E-AMBIGUOUS-DISPATCH"
 codeText EDivZero = "E-DIV-ZERO"
 codeText EIndexOob = "E-INDEX-OOB"
@@ -438,6 +441,7 @@ codeText TUnknownRecord = "T-UNKNOWN-RECORD"
 codeText TUnroutedDispatch = "T-UNROUTED-DISPATCH"
 codeText TUpdateMultiCtor = "T-UPDATE-MULTI-CTOR"
 codeText TWrittenKindMismatch = "T-WRITTEN-KIND-MISMATCH"
+codeText WFfiLibDirUnused = "W-FFI-LIB-DIR-UNUSED"
 codeText WGuardInexhaustive = "W-GUARD-INEXHAUSTIVE"
 codeText WIncomparableImpls = "W-INCOMPARABLE-IMPLS"
 codeText WKeepIrFailed = "W-KEEP-IR-FAILED"
@@ -478,9 +482,9 @@ kindOfText t
 export
 allDiagCodes : List DiagCode
 allDiagCodes = [
-  EAmbiguousDispatch, EDivZero, EIndexOob, EIntOverflow, ELetRefute,
-  EMainAsyncPayload, EModZero, ENoMain, ENonexhaustiveMatch, ENotAFunction,
-  EPanic, EPhysDuplicate, EPhysShape, EPhysUndeclaredFuncref,
+  BFfiLibNotFound, EAmbiguousDispatch, EDivZero, EIndexOob, EIntOverflow,
+  ELetRefute, EMainAsyncPayload, EModZero, ENoMain, ENonexhaustiveMatch,
+  ENotAFunction, EPanic, EPhysDuplicate, EPhysShape, EPhysUndeclaredFuncref,
   EPhysUndeclaredType, EPhysUndefined, EPhysUnchecked, ESliceOob,
   EStackOverflow, EVariantUpdateMiss, EVmFailure, EWasmNoBinding,
   LBadByteLiteral, LBadChar, LBadCharLiteral, LBadEscape, LBadUnicodeEscape,
@@ -525,9 +529,10 @@ allDiagCodes = [
   TSigOverExpansive, TTargetCapability, TTargetNoBinding, TTargetNotProvided,
   TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor,
   TUnknownField, TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor,
-  TWrittenKindMismatch, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
-  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
-  WPackageOverride, WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm
+  TWrittenKindMismatch, WFfiLibDirUnused, WGuardInexhaustive,
+  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
+  WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
+  WUnreachableAlt, WUnreachableArm
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

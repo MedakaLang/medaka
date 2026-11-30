@@ -4,7 +4,7 @@
    contracts, and match diagnostics without tying those mechanics to one test
    corpus. -}
 
-import fs.{expectUnitCount, fixtureFiles}
+import fs.{expectUnitCount, fixtureFiles, mkdirAll}
 import io.{getEnvOr, runVerb}
 import list.{
   chunks, dropWhile, group, head, lookup, reverse, somes, sort, splitAt,
@@ -77,6 +77,19 @@ writeEach [] = Ok ()
 writeEach ((path, text) :: rest) = match writeText path text
   Err e => Err e
   Ok _ => writeEach rest
+
+-- Writes each (relative path, text) of [files] below [dir], making the
+-- directory of each, and stops at the first failure.
+export
+writeTree : String ->
+  List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String Unit
+writeTree _ [] = Ok ()
+writeTree dir ((rel, text) :: rest) = match mkdirAll (dirname "\{dir}/\{rel}")
+  Err e => Err e
+  Ok () => match writeFile "\{dir}/\{rel}" text
+    Err e => Err "\{dir}/\{rel}: \{e}"
+    Ok () => writeTree dir rest
 
 -- The lines after the first line that starts with `from`, up to (not
 -- including) the next line that starts with `to`.

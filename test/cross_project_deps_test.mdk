@@ -2104,6 +2104,12 @@ spellingFault : String -> String -> String
 spellingFault written name =
   "`\{written}` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `\{name} = \"../\{name}\"`, or `\{name} = \"git+https://host/repo#<commit>\"` with the commit's full 40-digit hex id."
 
+-- The fault of a quoted header of the dependencies, whose lines are read as
+-- those of `[dependencies]`.
+quotedHeaderFault : String -> String
+quotedHeaderFault written =
+  "`\{written}` is not the plain `[dependencies]` header, and the lines under it are read as if it were. Write the header as `[dependencies]`."
+
 -- A key before any header is the root table's, so `dependencies.json5 = …`
 -- and `dependencies = { … }` are TOML's spellings of the section.
 test "forms: a top-level dependencies key is a fault at its line" = expectAll [
@@ -2126,7 +2132,7 @@ test "forms: an array of tables and a quoted header of the dependencies are faul
     formRejected
       "[\"dependencies\"]\njson5 = \"../json5\"\n"
       4
-      (spellingFault "[\"dependencies\"]" "name"),
+      (quotedHeaderFault "[\"dependencies\"]"),
   ]
 
 -- `[ dependencies ]` is the section: its line is read, and judged, as any.
@@ -2540,6 +2546,80 @@ test "reader: a key with a prime is refused as a dependency name at its line" =
     4
     "dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
 
+-- The manifest line [line] of the probe [probe], as `check` prefixes a fault.
+readerAt : String -> Int -> <IO> String
+readerAt probe line =
+  "\{readerDir ()}/\{probe}/app/medaka.toml:\{intToString line}:"
+
+-- `medaka check` of [probe] exits 1 and its output holds each of [needles] and
+-- none of [absent].
+readerSays : String -> List String -> List String -> <Exec, IO> Expectation
+readerSays probe needles absent =
+  let entry = readerEntry probe
+  exitsOne
+    []
+    "check \{entry}"
+    ["check", entry]
+    (out => expectAll [
+      labelFail "says" (expectTextContainsAll needles out),
+      expectAll
+        (map (a => labelFail a (expectEqual False (contains a out))) absent),
+    ])
+
+test "reader: a quoted header is the table it spells" =
+  rejectedAt (readerEntry "quoted-target") ["unknown target `nope`"]
+
+test "reader: a key outside TOML's grammar is refused at its line, saying to quote it" =
+  readerRefused
+    "key-plus"
+    5
+    "the line `stdc++ = \"\"` is not read (key 'stdc++' is not a bare key (letters, digits, `_` and `-`): write it in quotes). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+
+test "reader: a quoted allow-internal key is the key" =
+  acceptedAt (readerEntry "quoted-allow") "1"
+
+test "reader: a quoted dependency key holding an equals sign is one key" =
+  let said5 =
+    "\{readerAt "eq-key" 5} dependency name `a=b` is not one import segment"
+  let said6 =
+    "\{readerAt "eq-key" 6} the value of dependency `zz` is not a double-quoted string"
+  expectAll [
+    rejectedAt (readerEntry "eq-key") [said5, said6],
+    readerSays "eq-key" [] ["`\"a`"],
+  ]
+
+test "reader: a text before an equals sign that is no key opens nothing" =
+  let said3 =
+    "\{readerAt "hash-key" 3} the line `k # = \"\"\"` is not read (expected '=' in: k)"
+  let said4 = "\{readerAt "hash-key" 4} the line `zz = vendor` is not read"
+  expectAll [
+    rejectedAt (readerEntry "hash-key") [said3, said4],
+    readerSays "hash-key" [] [
+      "The lines after it are not read", "opens a multi-line"
+    ],
+  ]
+
+test "reader: a run of four quotes closes a string in an array on its line" =
+  let said3 =
+    "\{readerAt "four-quotes" 3} the line `k = [\"\"\"x\"\"\"\"]` is not read"
+  let said4 = "\{readerAt "four-quotes" 4} the line `zz = vendor` is not read"
+  expectAll [
+    rejectedAt (readerEntry "four-quotes") [said3, said4],
+    readerSays "four-quotes" [] [
+      "The lines after it are not read", "opens a multi-line"
+    ],
+  ]
+
+test "reader: a quoted dependency key that opens a multi-line string is worded as an opener" =
+  let said =
+    "\{readerAt "quoted-opener" 5} the value of dependency `json5` is not a double-quoted string: `'''`."
+  expectAll [
+    rejectedAt (readerEntry "quoted-opener") [
+      said, "The lines after it are not read."
+    ],
+    readerSays "quoted-opener" [] [readerAt "quoted-opener" 6, "is quoted"],
+  ]
+
 test "reader: text after a quoted dependency value is a fault of its value" =
   readerRefused "tail-junk" 4 (json5NotAString "\"../json5\" then more")
 
@@ -2580,11 +2660,12 @@ buildOnlyRefused probe what said also =
     rejectsOn [] (wrapped :: also) entry "build",
   ]
 
-test "reader: an integer site-root is refused by build and not read by check or run" = buildOnlyRefused
-  "site-root-int"
-  "site-root"
-  "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
-  ["error: emitter failed compiling"]
+test "reader: an integer site-root is refused by build and not read by check or run" =
+  buildOnlyRefused
+    "site-root-int"
+    "site-root"
+    "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
+    []
 
 test "reader: an integer foreign-library value is refused by build and not read by check or run" =
   buildOnlyRefused
@@ -2609,6 +2690,13 @@ test "reader: an integer foreign-library value is refused by build and not read 
 -- `<file>` of `test/cross_project_fixtures/doors`, run in its directory, exits
 -- with `<code>` and prints the block.  The page writes the paths as that run
 -- spells them, so the row replaces none.
+--
+-- Under "`[foreign-libraries]`" the comment line is
+-- `<!-- fixture: libraries/<tree> <code> -->`: `medaka build main.mdk -o app.bin`
+-- in the `app` of the tree `<tree>` of `test/cross_project_fixtures/libraries`,
+-- copied to a scratch directory, exits with `<code>` and prints the block; a
+-- build that succeeds leaves a program that prints `42`.  `libtwice.a` is made
+-- from `libraries/twice.c` where `docLibraryArchives` says.
 
 -- The text of the manifest of a `forms/` tree: [section] below a `[package]`.
 docForm : String -> String
@@ -2638,6 +2726,7 @@ docForms = [
     name = "app"
     """,
   ),
+  ("quoted-header", docForm "[\"dependencies\"]\njson5 = \"../json5\"\n"),
   (
     "array-opener",
     docForm """
@@ -2703,19 +2792,94 @@ docChecked env app entry text =
     ["check", entry]
     (out => expectTextContainsAll [expected] out)
 
+-- [k] applied to the exit code [code] that a fixture comment names, or a failure
+-- when it is not a number.
+withFixtureExit : String ->
+  (Int -> <Exec, IO> Expectation) ->
+  <Exec, IO> Expectation
+withFixtureExit code k = match toInt code
+  None => fail "the exit code `\{code}` of the fixture comment is not a number"
+  Some wanted => k wanted
+
 -- `medaka <verb> <file>` run in the directory of [file] (its path under
 -- `doors/`) exits with [code] and prints the block [text].
 docDoorRow : String -> String -> String -> String -> <Exec, IO> Expectation
-docDoorRow file verb code text = match toInt code
-  None => fail "the exit code `\{code}` of the fixture comment is not a number"
-  Some wanted =>
-    let full = fixtureIn corpus "doors/\{file}"
+docDoorRow file verb code text = withFixtureExit code (wanted =>
+  let full = fixtureIn corpus "doors/\{file}"
+  exitsWith
+    wanted
+    (runFrom (dirname full) [])
+    "\{verb} \{file}"
+    [verb, basename full]
+    (out => labelFail verb (expectTextContainsAll [text] out)))
+
+-- Where a tree keeps `libtwice.a`: a directory of the tree, and whether the
+-- linker's search path (`LIBRARY_PATH`) names it.
+data LibraryArchive = LibraryArchive {
+  archiveDir : String,
+  onLibraryPath : Bool,
+}
+
+-- Where the page's `libraries/` trees keep their archive.
+docLibraryArchives : List (String, LibraryArchive)
+docLibraryArchives = [
+  ("not-found", LibraryArchive "dep/vendor" False),
+  ("root-line", LibraryArchive "dep/vendor" False),
+  ("unused-dir", LibraryArchive "libpath" True),
+]
+
+-- `libtwice.a`, made from `libraries/twice.c`, where [archive] says in [dir]:
+-- the variables that put it on the linker's search path, when it is on it.
+docLibraryArchive : String ->
+  LibraryArchive ->
+  <Exec, IO> Result String (List String)
+docLibraryArchive dir archive =
+  let at = "\{dir}/\{archive.archiveDir}"
+  let source = fixtureIn corpus "libraries/twice.c"
+  do
+    _ <- spawnOut "mkdir" ["-p", at]
+    _ <- spawnOut "clang" ["-O2", "-c", source, "-o", "\{dir}/twice.o"]
+    _ <- spawnOut "ar" ["rcs", "\{at}/libtwice.a", "\{dir}/twice.o"]
+    Ok (if archive.onLibraryPath then ["LIBRARY_PATH=\{at}"] else [])
+
+-- The tree [tree] of `libraries/` copied to [dir], with its archive when the
+-- page says it has one: the variables to build under.
+docLibraryTree : String -> String -> <Exec, IO> Result String (List String)
+docLibraryTree tree dir =
+  let source = fixtureIn corpus "libraries/\{tree}"
+  do
+    _ <- spawnOut "cp" ["-R", "\{source}/.", dir]
+    match lookup tree docLibraryArchives
+      None => Ok []
+      Some archive => docLibraryArchive dir archive
+
+-- The program at [bin] prints `42` when the build exited [wanted] = 0.
+docLibraryRuns : Int -> String -> <Exec, IO> Expectation
+docLibraryRuns 0 bin = match boundedVerb bin []
+  Err e => fail "could not run \{bin}: \{e}"
+  Ok (code, out, _) =>
+    if code /= 0 then
+      fail "\{bin} exited \{intToString code}, wanted 0"
+    else
+      expectEqual "42" (trim out)
+docLibraryRuns _ _ = pass
+
+-- `medaka build` of the tree [tree] of `libraries/` exits with [code] and prints
+-- the block [text].
+docLibraryRow : String -> String -> String -> <Exec, IO> Expectation
+docLibraryRow tree code text = withFixtureExit
+  code
+  (wanted => withScratchDir (dir => needs (docLibraryTree
+    tree
+    dir) (env => expectAll [
     exitsWith
       wanted
-      (runFrom (dirname full) [])
-      "\{verb} \{file}"
-      [verb, basename full]
-      (out => labelFail verb (expectTextContainsAll [text] out))
+      (runFrom "\{dir}/app" env)
+      "build \{tree}"
+      ["build", "main.mdk", "-o", "app.bin"]
+      (out => expectTextContainsAll [text] out),
+    docLibraryRuns wanted "\{dir}/app/app.bin",
+  ])))
 
 -- The block [text] checked against the tree [fixture] names.
 docBlockRow : String -> String -> <Exec, IO> Expectation
@@ -2736,9 +2900,15 @@ docBlockRow fixture text = match stripPrefix "reader/" fixture
         _ =>
           fail
             "the fixture comment `\{fixture}` is not `doors/<file> <verb> <code>`"
-      None =>
-        fail
-          "the fixture comment `\{fixture}` is not `reader/<name>`, `forms/<name>` or `doors/<file> <verb> <code>`"
+      None => match stripPrefix "libraries/" fixture
+        Some spec => match words spec
+          [tree, code] => docLibraryRow tree code text
+          _ =>
+            fail
+              "the fixture comment `\{fixture}` is not `libraries/<tree> <code>`"
+        None =>
+          fail
+            "the fixture comment `\{fixture}` is not `reader/<name>`, `forms/<name>`, `doors/<file> <verb> <code>` or `libraries/<tree> <code>`"
 
 -- Every bare block of [section] has a fixture and is printed by it, and the
 -- section holds at least one.
@@ -2770,6 +2940,13 @@ test "docs: the messages MANIFEST.md quotes are what their fixtures print" =
           "The entry file and the other doors"
           (docSectionRows
             (docSection "### The entry file and the other doors" ls)),
+        labelFail
+          "[foreign-libraries]: whose libraries, whose directories"
+          (docSectionRows
+            (docSection "### Whose libraries, whose directories" ls)),
+        labelFail
+          "[foreign-libraries]: a value that is not a string"
+          (docSectionRows (docSection "### A value that is not a string" ls)),
       ]
 
 -- Neither commit is in the cache: the two-roots fault is found without them,
@@ -5279,3 +5456,75 @@ test "doors: lint and doc name a path dependency that does not exist, as check d
     rejectsOn [] pathNeedles entry "lint",
     rejectsOn [] pathNeedles entry "doc",
   ]
+
+-- The repository `json5` at [dir]/json5: it declares `twice = "vendor"`, commits
+-- `vendor/libtwice.a` (a placeholder: the link never reads it, the library is not
+-- searched), and its `dbl` doubles through the extern `ffiAddInts`; its commit.
+libJson5At : String -> <Exec, IO> Result String String
+libJson5At dir = do
+  _ <- spawnOut "mkdir" ["-p", "\{dir}/json5/vendor"]
+  commitFiles "\{dir}/json5" [
+    (
+      "medaka.toml",
+      """
+      [package]
+      name = "json5"
+
+      [foreign-libraries]
+      twice = "vendor"
+      """,
+    ),
+    (
+      "core.mdk",
+      """
+      extern ffiAddInts : Int -> Int -> <FFI "c"> Int
+
+      export
+      dbl : Int -> <FFI "c"> Int
+      dbl x = ffiAddInts x x
+      """,
+    ),
+    ("vendor/libtwice.a", "placeholder: the link never reads it\n"),
+  ]
+
+-- A git dependency whose library is not found in its cache entry. The fault
+-- names the entry's manifest, and its remedy names no directory in the cache.
+test "a git dependency's library is not found in its cache entry, and the remedy names no directory in the cache" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (libJson5At dir) (at => needs (putFiles "\{dir}/app" [
+      (
+        "medaka.toml",
+        "[package]\nname = \"app\"\n"
+          ++ depsSection [gitLine "json5" "\{dir}/json5" at],
+      ),
+      (
+        "main.mdk",
+        """
+        import json5.core.{dbl}
+
+        main : <IO, FFI "c*"> Unit
+        main = println (dbl 21)
+        """,
+      ),
+    ]) (_ => thenAll (fetchGrades
+      env
+      ["\{dir}/app"]
+      0
+      ["fetched 1 into \{cache}/pkg"]) (_ =>
+      exitsOne
+        env
+        "build \{dir}/app/main.mdk"
+        ["build", "\{dir}/app/main.mdk", "-o", "\{dir}/app.bin"]
+        (out => expectAll [
+          expectTextContainsAll
+            [
+              "B-FFI-LIB-NOT-FOUND",
+              "foreign library `twice` not found",
+              "\{cache}/pkg/json5/\{at}/medaka.toml:5, a package in the package cache, whose directory is not yours to point into; point the key `twice` under [foreign-libraries] in \{dir}/app/medaka.toml at the directory holding it, such as `twice = \"vendor/lib\"`",
+            ]
+            out,
+          expectFalse (contains "write `" out),
+          expectFalse (contains "\{at}/vendor" out),
+        ])))))

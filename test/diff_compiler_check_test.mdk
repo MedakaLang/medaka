@@ -91,6 +91,7 @@ import compiler_cli_test_support.{
   stripUnitAutoPrint,
   summarizeSweep,
   sweepUnits,
+  writeTree,
 }
 import fs.{fixtureDirs, fixtureFiles, mkdirAll}
 import io.{runVerb}
@@ -706,16 +707,6 @@ test "a two-module import cycle is located at the import that closes it" =
    in the scratch root, creating the parent directories, run `medaka` with
    `args` (each `@` standing for that directory) and grade a non-zero exit
    whose output holds every needle. -}
-writeTree : String ->
-  List (String, String) ->
-  <Exec, FileRead, FileWrite> Result String Unit
-writeTree _ [] = Ok ()
-writeTree dir ((rel, src) :: rest) = match mkdirAll (dirname "\{dir}/\{rel}")
-  Err e => Err e
-  Ok () => match writeFile "\{dir}/\{rel}" src
-    Err e => Err "\{dir}/\{rel}: \{e}"
-    Ok () => writeTree dir rest
-
 cycleTreeRun : String ->
   List (String, String) ->
   List String ->

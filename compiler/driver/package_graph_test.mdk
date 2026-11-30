@@ -50,7 +50,7 @@ import driver.package_graph.{
 import fs.{mkdirAll}
 import list.{drop, take}
 import string as Str
-import support.manifest.{readManifestText}
+import support.manifest.{Opener(..), readManifestText}
 import support.manifest_test.{pickFrom}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.path.{canonicalOrSelf, dirOf}
@@ -213,6 +213,36 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
         (formsOf "[dependencies]\n'json5' = \"../json5\"\n"),
     ),
     (
+      "quoted key with an equals sign is one key",
+      expectEqual
+        [("a=b", BadSource NotAName, 2), ("zz", BadSource (NotAString None), 3)]
+        (formsOf "[dependencies]\n\"a=b\" = \"../a\"\nzz = vendor\n"),
+    ),
+    (
+      "quoted key with an equals sign whose value the reader refuses",
+      expectEqual
+        [("a=b", BadSource NotAName, 2)]
+        (formsOf "[dependencies]\n\"a=b\" = vendor\n"),
+    ),
+    (
+      "quoted key the reader refuses the value of",
+      expectEqual
+        [("json5", BadSource (QuotedName "\"json5\""), 2)]
+        (formsOf "[dependencies]\n\"json5\" = vendor\n"),
+    ),
+    (
+      "quoted key holding a dot",
+      expectEqual
+        [("a.b", BadSource DottedName, 2)]
+        (formsOf "[dependencies]\n\"a.b\" = \"../a\"\n"),
+    ),
+    (
+      "key outside TOML's grammar",
+      expectEqual
+        [("json5++", BadSource NotAName, 2)]
+        (formsOf "[dependencies]\njson5++ = \"../a\"\n"),
+    ),
+    (
       "table header",
       expectEqual
         [("json5", BadSource TableHeader, 1)]
@@ -260,7 +290,7 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
       expectEqual
         [
           ("dependencies", BadSource OtherSpelling, 2),
-          ("dependencies", BadSource OtherSpelling, 4),
+          ("dependencies", BadSource QuotedHeader, 4),
         ]
         (formsOf
           "[package]\n[[dependencies]]\njson5 = \"../json5\"\n['dependencies']\n"),
@@ -312,6 +342,24 @@ test "a quoted spelling of the dependencies is a fault at its line" = expectEach
         (formsOf "[\"dependencies\".json5]\npath = \"../json5\"\n"),
     ),
     (
+      "quoted dependencies header",
+      expectEqual
+        [("dependencies", BadSource QuotedHeader, 1)]
+        (formsOf "[\"dependencies\"]\n"),
+    ),
+    (
+      "literal quoted dependencies header with a comment",
+      expectEqual
+        [("dependencies", BadSource QuotedHeader, 1)]
+        (formsOf "['dependencies'] # c\n"),
+    ),
+    (
+      "a header with a quote in its comment only is the dependencies",
+      expectEqual
+        [("json5", PathSource, 2)]
+        (formsOf "[dependencies] # it's\njson5 = \"../json5\"\n"),
+    ),
+    (
       "literal quoted table header with spaces",
       expectEqual
         [("json5", BadSource TableHeader, 1)]
@@ -322,6 +370,28 @@ test "a quoted spelling of the dependencies is a fault at its line" = expectEach
       expectEqual
         []
         (formsOf "[package]\n\"dependencies\" = \"x\"\ndependencies = \"y\"\n"),
+    ),
+  ]
+
+test "a line that opens a multi-line value is worded as one, whatever its key" = expectEach
+  [
+    (
+      "quoted key",
+      expectEqual
+        [("json5", BadSource (NotAString (Some (OpensString "json5"))), 2)]
+        (formsOf "[dependencies]\n\"json5\" = '''\nzz = vendor\n"),
+    ),
+    (
+      "bare key",
+      expectEqual
+        [("json5", BadSource (NotAString (Some (OpensString "json5"))), 2)]
+        (formsOf "[dependencies]\njson5 = \"\"\"\nzz = vendor\n"),
+    ),
+    (
+      "a text before the equals sign that is no key opens nothing",
+      expectEqual
+        [("k", BadSource NoEquals, 2), ("zz", BadSource (NotAString None), 3)]
+        (formsOf "[dependencies]\nk # = \"\"\"\nzz = vendor\n"),
     ),
   ]
 
@@ -897,6 +967,7 @@ factsFetched fetched reqs = Facts {
   fCachePkg = Some "/cache/pkg",
   fPackages = packageFacts fetched reqs packages,
   fUnread = omEmpty,
+  fDirs = omEmpty,
 }
 
 -- The lines of each of the packages [ps], from [reqs].

@@ -25,14 +25,12 @@ import driver.loader.{
   keyAccepted,
   noImportNotes,
   otherRemedy,
-  collectLibs,
   scanAllowInternal,
   scanLintInternal,
   scanSiteRoot,
   mintScopeOf,
   mintImported,
   readDeps,
-  readForeignLibs,
 }
 import driver.package_graph.{
   ImportTarget(..),
@@ -192,10 +190,6 @@ allowRow name text granted = boolRow allowsInternal name text granted
 lintRow : String -> String -> Bool -> (String, Expectation)
 lintRow name text on = boolRow lintInternal name text on
 
--- The libraries of a manifest text, with the project root `r`.
-libsOf : String -> Result String (List (String, String))
-libsOf text = collectLibs "r" (readManifestText text)
-
 notString : Result String (Option String)
 notString =
   Err
@@ -220,7 +214,8 @@ test "allow-internal is granted by the boolean true and by nothing else" = expec
     allowRow "an integer" "allow-internal = 1" False,
     allowRow "false" "allow-internal = false" False,
     allowRow "a line the reader refuses" "allow-internal = True" False,
-    allowRow "a quoted key" "\"allow-internal\" = true" False,
+    allowRow "a quoted key is the key" "\"allow-internal\" = true" True,
+    allowRow "a literal-quoted key is the key" "'allow-internal' = true" True,
     allowRow
       "the first occurrence decides: false first"
       "allow-internal = false\nallow-internal = true"
@@ -324,6 +319,8 @@ test "lint internal is read in [lint] only, from the boolean true" = expectEach
       "a byte order mark before the header"
       "﻿[lint]\ninternal = true"
       True,
+    lintRow "a quoted key is the key" "[lint]\n\"internal\" = true" True,
+    lintRow "a quoted header is the section" "[\"lint\"]\ninternal = true" True,
     lintRow "another section" "[package]\ninternal = true" False,
     lintRow "no section" "internal = true" False,
     lintRow "a string" "[lint]\ninternal = \"true\"" False,
@@ -340,100 +337,16 @@ test "lint internal is read in [lint] only, from the boolean true" = expectEach
       "[lint]\nnotes = \"\"\"\ninternal = true\n\"\"\""
       False,
     lintRow
+      "the first occurrence decides: a refused quoted line first"
+      "[lint]\n\"internal\" = True\ninternal = true"
+      False,
+    lintRow
       "the first occurrence decides: a refused line first"
       """
       [lint]
       internal = True
       internal = true"""
       False,
-  ]
-
-test "foreign libraries are the string keys of [foreign-libraries]" = expectEach
-  [
-    (
-      "a comment on the header",
-      expectEqual
-        (Ok [("m", "")])
-        (libsOf "[foreign-libraries] # libm\nm = \"\""),
-    ),
-    (
-      "a spaced header",
-      expectEqual (Ok [("m", "")]) (libsOf "[ foreign-libraries ]\nm = \"\""),
-    ),
-    (
-      "a byte order mark before the header",
-      expectEqual (Ok [("m", "")]) (libsOf "﻿[foreign-libraries]\nm = \"\""),
-    ),
-    (
-      "a directory is joined to the root",
-      expectEqual
-        (Ok [("m", ""), ("mylib", "r/vendor/lib")])
-        (libsOf
-          """
-          [foreign-libraries]
-          m = "" # libm
-          mylib = "vendor/lib"
-          """),
-    ),
-    (
-      "an absolute directory is kept",
-      expectEqual
-        (Ok [("m", "/opt/lib")])
-        (libsOf "[foreign-libraries]\nm = \"/opt/lib\""),
-    ),
-    (
-      "a line the reader refuses is no library, the rest are read",
-      expectEqual
-        (Ok [("k", "r/x")])
-        (libsOf """
-          [foreign-libraries]
-          bare = # none
-          m = vendor
-          k = "x"
-          """),
-    ),
-    (
-      "the section ends at the next header",
-      expectEqual
-        (Ok [("m", "")])
-        (libsOf """
-          [foreign-libraries]
-          m = ""
-          [package]
-          n = "x"
-          """),
-    ),
-    (
-      "a table below it is another section",
-      expectEqual (Ok []) (libsOf "[foreign-libraries.x]\nm = \"\""),
-    ),
-    (
-      "an integer is loud",
-      expectEqual
-        (Err
-          "`m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none")
-        (libsOf "[foreign-libraries]\nm = 5"),
-    ),
-    (
-      "a library after a multi-line string is not read",
-      expectEqual
-        (Ok [])
-        (libsOf "[foreign-libraries]\nn = \"\"\"\nm = \"\"\n\"\"\""),
-    ),
-    (
-      "an escaped NUL in a directory is loud",
-      expectEqual
-        (Err
-          "`m` holds a control character (U+0000), which a path cannot hold; write the path without the escape")
-        (libsOf "[foreign-libraries]\nm = \"vendor\\u0000/x\""),
-    ),
-    (
-      "an escaped newline in a directory is loud",
-      expectEqual
-        (Err
-          "`m` holds a control character (U+000A), which a path cannot hold; write the path without the escape")
-        (libsOf "[foreign-libraries]\nm = \"vendor\\n./medaka.toml:1: fake\""),
-    ),
   ]
 
 -- The module-id mint over generated file trees and dependency manifests.
@@ -1020,25 +933,6 @@ test "a directory is its own relative path" =
 
 test "a directory above the importer is only steps up" =
   expectEqual "../.." (relativeBetween "/r/a/b" "/r")
-
--- ── the foreign libraries of a manifest ──────────────────────────────────────
-
-foreignManifest : String
-foreignManifest =
-  "[foreign-libraries]\nm = \"\" # libm\nmylib = \"vendor/lib\" # mine\nbare = # none\nplain = \"x\"\n"
-
--- A `#` after a quoted value is a comment, as it is in `[dependencies]`.
-test "a trailing comment on a foreign library value is not part of its directory" = withScratchDir
-  (dir => match writeFile "\{dir}/medaka.toml" foreignManifest
-    Err e => Fail e "a written manifest" "none"
-    Ok _ =>
-      expectEqual
-        (Ok [
-          ("m", ""),
-          ("mylib", "\{dir}/vendor/lib"),
-          ("plain", "\{dir}/x"),
-        ])
-        (readForeignLibs dir))
 
 -- ── the step a fault of a file of another package names ─────────────────────
 

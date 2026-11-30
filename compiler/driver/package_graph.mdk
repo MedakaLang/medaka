@@ -56,6 +56,7 @@ import support.manifest.{
   ManifestLine(..),
   Opener,
   controlIn,
+  lineKey,
   readManifestAt,
   readManifestText,
   withoutBom,
@@ -96,7 +97,8 @@ public export data DepSource =
 -- its name is quoted (the key as written carried); it is a
 -- `[dependencies.<name>]` table header; it has no `=`; it is another TOML
 -- spelling of the dependencies, a top-level key `dependencies` or
--- `dependencies.<name>`, a `[[dependencies]]` or a `["dependencies"]` header;
+-- `dependencies.<name>`, or a `[[dependencies]]` header; it is the quoted
+-- header `["dependencies"]`, whose lines are read as those of `[dependencies]`;
 -- its git URL (carried) does not start with an allowed transport; or what
 -- stands where the commit goes (carried) is not a full commit id.
 public export data FormFault =
@@ -108,6 +110,7 @@ public export data FormFault =
   | TableHeader
   | NoEquals
   | OtherSpelling
+  | QuotedHeader
   | TransportNotAllowed String
   | NotACommit String
   deriving (Eq, Debug)
@@ -276,7 +279,14 @@ scanDeps cache dir ls = go "" ls
     go _ [] = []
     go section (l :: rest) = match l
       HeaderLine n opened isArray text =>
-        let said = match depsHeaderFault isArray (headerName isArray opened)
+        let headerFault =
+          depsHeaderFault
+            HeaderWriting {
+              hwArray = isArray,
+              hwQuoted = isQuoted (codeOf text),
+            }
+            (headerName isArray opened)
+        let said = match headerFault
           Some (name, fault) => [depLine n name (codeOf text) (BadSource fault)]
           None => []
         said ++ go opened rest
@@ -286,9 +296,9 @@ scanDeps cache dir ls = go "" ls
             [
               depLine
                 n
-                (bareKey key)
+                key
                 (writtenOf value text)
-                (sourceOf key value),
+                (sourceOf (leadingQuote text) key value),
             ]
           else if s == "" then
             topLevel n key text
@@ -297,20 +307,23 @@ scanDeps cache dir ls = go "" ls
         said ++ go section rest
       RefusedLine n text why opens =>
         let code = codeOf text
+        let key = lineKeyOf text code
         let said =
-          if isDependenciesSection section && not (Str.contains "=" code) then
+          if isDependenciesSection section
+            && not (Str.contains "=" code)
+            && isNone (lineKey text) then
             [depLine n code code (BadSource NoEquals)]
           else if isDependenciesSection section then
-            let k = keyBeforeEq code
+            let (name, fault) = refusedName text code
             [
               depLine
                 n
-                (bareKey k)
+                name
                 (refusedValue (Str.trimAscii text))
-                (BadSource (optionOr (NotAString opens) (keyFault k))),
+                (BadSource (refusedFault opens fault)),
             ]
-          else if section == "" && isSome (depsKeyName (keyBeforeEq code)) then
-            topLevel n (keyBeforeEq code) text
+          else if section == "" && isSome (depsKeyName key) then
+            topLevel n key text
           else
             [
               SaysUnread Unread {
@@ -340,15 +353,20 @@ headerName True opened = match Str.lastIndexOf "." opened
   Some i => stringSlice 0 i opened
   None => opened
 
+-- How a header is written: as an element of an array of tables (`[[x]]`), and
+-- with quotes around its name.
+data HeaderWriting = HeaderWriting { hwArray : Bool, hwQuoted : Bool }
+
 -- A header that names the dependencies and does not open `[dependencies]`,
 -- whatever its quotes and spaces, with the dependency name it names: TOML's
 -- table of one dependency, `[dependencies.<name>]`, or another spelling of the
--- dependencies, `[[dependencies]]` or `["dependencies"]`, naming
--- `dependencies`.
-depsHeaderFault : Bool -> String -> Option (String, FormFault)
-depsHeaderFault isArray name
-  | isArray = map (n => (n, OtherSpelling)) (depsKeyName name)
-  | isDependenciesSection name = None
+-- dependencies, `[[dependencies]]` or `["dependencies"]` ([quoted]: the header
+-- is written with quotes), naming `dependencies`.
+depsHeaderFault : HeaderWriting -> String -> Option (String, FormFault)
+depsHeaderFault writing name
+  | writing.hwArray = map (n => (n, OtherSpelling)) (depsKeyName name)
+  | isDependenciesSection name =
+    if writing.hwQuoted then Some ("dependencies", QuotedHeader) else None
   | otherwise = do
     rest <- Str.stripPrefix "dependencies" (squeezed name)
     if rest == "" then
@@ -476,6 +494,7 @@ refusesEdit : String -> DepLine -> Bool
 refusesEdit key d = match d.dlSource
   BadSource TableHeader => True
   BadSource OtherSpelling => True
+  BadSource QuotedHeader => True
   BadSource (QuotedName _) => True
   BadSource NoEquals => True
   BadSource (NotAString (Some _)) => True
@@ -694,6 +713,39 @@ squeezed s =
     |> filter (c => c /= '"' && c /= '\'' && c /= ' ' && c /= '\t')
     |> Str.fromChars
 
+-- Whether [code] holds a quote character: a header or key written quoted.
+isQuoted : String -> Bool
+isQuoted code = Str.contains "\"" code || Str.contains "'" code
+
+-- The quote character a line starts with, when it opens with a quoted key.
+leadingQuote : String -> Option String
+leadingQuote text =
+  let first = stringSlice 0 1 (Str.trimAscii text)
+  if first == "\"" || first == "'" then Some first else None
+
+-- The name of a refused `[dependencies]` line and why it is no dependency name,
+-- if it is not.  The key is the one the reader reads from the line; for a line
+-- whose key it cannot read, the text before the first `=`, without the quotes
+-- that wrap it.
+refusedName : String -> String -> (String, Option FormFault)
+refusedName text code = match lineKey text
+  Some k => (k, keyFault (leadingQuote text) k)
+  None =>
+    let raw = keyBeforeEq code
+    let key = bareKey raw
+    (key, keyFault (quoteOf raw) key)
+
+-- The fault of a refused `[dependencies]` line: an opener is worded as one,
+-- whatever its key, since its value runs onto the lines after it; any other
+-- line by its key's fault when it has one, else by its value.
+refusedFault : Option Opener -> Option FormFault -> FormFault
+refusedFault (Some opens) _ = NotAString (Some opens)
+refusedFault None fault = optionOr (NotAString None) fault
+
+-- The key of a refused line: the reader's, else the text before its first `=`.
+lineKeyOf : String -> String -> String
+lineKeyOf text code = optionOrElse (_ => keyBeforeEq code) (lineKey text)
+
 -- A key without the quotes of a TOML quoted key: the name a quoted key means.
 bareKey : String -> String
 bareKey k = match quoteOf k
@@ -712,12 +764,13 @@ quoteOf k =
   else
     None
 
--- What the dependency line of [key] holding [value] names.  A value holding a
--- control character names nothing: the system reads a path up to its first
--- NUL, and a newline would print as a line of its own.  That fault comes
--- before the key's, since the key's wording (`QuotedName`) prints the value.
-sourceOf : String -> TomlValue -> DepSource
-sourceOf key value = match (value, keyFault key)
+-- What the dependency line of [key] holding [value] names, [quote] the quote
+-- character the line wrote its key in, if any.  A value holding a control
+-- character names nothing: the system reads a path up to its first NUL, and
+-- a newline would print as a line of its own.  That fault comes before the
+-- key's, since the key's wording (`QuotedName`) prints the value.
+sourceOf : Option String -> String -> TomlValue -> DepSource
+sourceOf quote key value = match (value, keyFault quote key)
   (TString s, fault) => match (controlIn s, fault, Str.stripPrefix "git+" s)
     (Some code, _, _) => BadSource (ControlChar code)
     (None, Some f, _) => BadSource f
@@ -727,13 +780,14 @@ sourceOf key value = match (value, keyFault key)
   (_, None) => BadSource (NotAString None)
 
 -- Why [key], as the reader returns it, is no dependency name, if it is not:
--- it is quoted, has a dot, or is otherwise not a name (`isName`).
-keyFault : String -> Option FormFault
-keyFault key
-  | isSome (quoteOf key) = Some (QuotedName key)
+-- it has a dot, is otherwise not a name (`isName`), or is a name written in
+-- [quote].  A dependency name has one spelling, the bare one; a quoted key
+-- that is no name is faulted for that, as an unquoted one is.
+keyFault : Option String -> String -> Option FormFault
+keyFault quote key
   | Str.contains "." key = Some DottedName
   | not (isName key) = Some NotAName
-  | otherwise = None
+  | otherwise = map (q => QuotedName "\{q}\{key}\{q}") quote
 
 -- Whether [key] can be a dependency name: a TOML bare key that is the first
 -- segment of an import, so a letter or `_` and then letters, digits and `_`,
@@ -981,7 +1035,8 @@ data LineFact = LineFact {
 -- `fPackages` holds the dependency lines, in manifest order, of every package
 -- any line names, keyed by its identity, the entry's package under
 -- `fRootCanon`; `fUnread` the lines of each of their manifests that the reader
--- refuses outside `[dependencies]`, keyed alike.
+-- refuses outside `[dependencies]`, keyed alike; `fDirs` the directory each
+-- was read from, spelled as its manifest's faults spell it.
 data Facts = Facts {
   fRoots : List String,
   fStdlib : Option String,
@@ -990,6 +1045,7 @@ data Facts = Facts {
   fCachePkg : Option String,
   fPackages : OrdMap (List LineFact),
   fUnread : OrdMap (List Unread),
+  fDirs : OrdMap String,
 }
 
 readFacts : String -> List String -> <IO> Facts
@@ -999,8 +1055,8 @@ readFacts entry roots =
   let rootDir = optionOr entryDir (findManifestDir entryDir)
   let rootCanon = canonicalOrSelf rootDir
   let cachePkg = map canonicalOrSelf (packageCacheRoot ())
-  let (packages, unread) =
-    readPackages cachePkg rootDir stdlib [(rootCanon, rootDir)] omEmpty omEmpty
+  let (packages, unread, dirs) =
+    readPackages cachePkg rootDir stdlib [(rootCanon, rootDir)]
   Facts {
     fRoots = roots,
     fStdlib = stdlib,
@@ -1009,6 +1065,7 @@ readFacts entry roots =
     fCachePkg = cachePkg,
     fPackages = packages,
     fUnread = unread,
+    fDirs = dirs,
   }
 
 -- The stdlib is the last root of a load; every caller orders its roots so.  A
@@ -1020,22 +1077,21 @@ lastRoot roots = match reverseL roots
 
 -- The lines of every package reachable through any line from the given
 -- (identity, directory) pairs, each package read once, and the lines of each
--- one's manifest that the reader refuses outside `[dependencies]`.
+-- one's manifest that the reader refuses outside `[dependencies]`, and the
+-- directory each was read from: the spelling it was first reached by.
 -- [cachePkg] is the canonical package cache and [rootDir] the root package's
 -- directory.
 readPackages : Option String ->
   String ->
   Option String ->
   List (String, String) ->
-  OrdMap (List LineFact) ->
-  OrdMap (List Unread) ->
-  <IO> (OrdMap (List LineFact), OrdMap (List Unread))
-readPackages cachePkg rootDir stdlib pending0 seen0 unread0 = go pending0 seen0 unread0
+  <IO> (OrdMap (List LineFact), OrdMap (List Unread), OrdMap String)
+readPackages cachePkg rootDir stdlib pending0 = go pending0 omEmpty omEmpty omEmpty
   where
-    go [] seen unread = (seen, unread)
-    go ((c, dir) :: rest) seen unread =
+    go [] seen unread dirs = (seen, unread, dirs)
+    go ((c, dir) :: rest) seen unread dirs =
       if omHasKey c seen then
-        go rest seen unread
+        go rest seen unread dirs
       else
         let said = readSaid dir
         let (deps, unreads) = partitionSaid said
@@ -1045,6 +1101,7 @@ readPackages cachePkg rootDir stdlib pending0 seen0 unread0 = go pending0 seen0 
           (lineTargets lines ++ rest)
           (omInsert c lines seen)
           (omInsert c unreads unread)
+          (omInsert c dir dirs)
 
 -- The canonical spellings of [dirs], as a set.
 canonicalSet : List String -> <IO> OrdMap Unit
@@ -1202,7 +1259,8 @@ packageRootAt roots dir c = omHasKey c roots || fileExists (manifestPath dir)
 -- its declared names; `pgCanon` the canonical spelling of every root the graph
 -- hands out; `pgPackageRoots` the canonical roots of every package of the load
 -- but the entry's: each dependency's and the stdlib's; `pgRootCanon` the
--- canonical directory of the root package.
+-- canonical directory of the root package; `pgDirs` the directory of each
+-- package, in reach order, as its manifest's faults spell it.
 export data PackageGraph = PackageGraph {
   pgRoots : List String,
   pgRootCanon : String,
@@ -1216,6 +1274,7 @@ export data PackageGraph = PackageGraph {
   pgRootNames : OrdMap String,
   pgDeclarers : OrdMap DepLine,
   pgOverrides : List (DepLine, DepLine),
+  pgDirs : List String,
 }
 
 -- The packages of the load of [entry] over [roots] (the stdlib root last), or
@@ -1474,6 +1533,7 @@ graphOf facts choice order =
         |> map (lf => (lf.lfLine.dlName, lf.lfLine))
         |> omFromFirst,
     pgOverrides = overrides facts choice others,
+    pgDirs = map (c => optionOr c (omLookup c facts.fDirs)) order,
   }
 
 -- The roots of the entry's package: every root but the stdlib, or the one root.
@@ -1527,6 +1587,12 @@ rootName g root = omLookup (canonOf g root) g.pgRootNames
 export
 rootPackageDir : PackageGraph -> String
 rootPackageDir g = g.pgRootCanon
+
+-- The directory of each package of [g]: the root package's, then every other
+-- in reach order, each spelled as the faults of its manifest spell it.
+export
+graphPackages : PackageGraph -> List String
+graphPackages g = g.pgDirs
 
 -- The requirements the entry manifest replaced: each package's line, then the
 -- entry manifest's line that holds instead.
