@@ -386,8 +386,8 @@ printVersion _ = putStrLn (medakaVersionString ())
 -- has neither).
 --
 -- `liveSourceFingerprint` reproduces src_fingerprint_compiler() from the build
--- script byte-for-byte: names AND contents of `find compiler -name '*.mdk'
--- -not -name '*_test.mdk'` PLUS `find stdlib -name '*.mdk' -not -name
+-- script byte-for-byte: names AND contents of `find -H compiler -name '*.mdk'
+-- -not -name '*_test.mdk'` PLUS `find -H stdlib -name '*.mdk' -not -name
 -- '*_test.mdk'`, combined and `LC_ALL=C sort`ed together, hashed by the same
 -- hash_stream chain (sha256sum → shasum → cksum). stdlib/ is on this list
 -- because it is compiled INTO the CLI binary too (a compiler/*.mdk module can
@@ -399,12 +399,15 @@ printVersion _ = putStrLn (medakaVersionString ())
 --
 -- `*_test.mdk` siblings are excluded on BOTH sides: a test sibling is linked into
 -- no binary, so hashing one would make editing a test report the compiler stale.
+-- `-H` makes find walk a compiler/ or stdlib/ that is itself a symlink: without it
+-- a MEDAKA_ROOT with a symlinked compiler/ hashes zero files and reads stale. On a
+-- real directory `-H` prints the same names.
 liveSourceFingerprint : String -> <IO> Option String
 liveSourceFingerprint root =
   let script = stringConcat [
     "command -v perl >/dev/null 2>&1 || exit 7; cd \"", root,
-    "\" && { find compiler -name '*.mdk' -not -name '*_test.mdk' -print;",
-    " find stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort",
+    "\" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print;",
+    " find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort",
     " | perl -ne 'chomp; print \"$_\\n\"; open F,\"<\",$_ or next; local $/; my $c=<F>; print $c if defined $c; close F' 2>/dev/null",
     " | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; elif command -v shasum >/dev/null 2>&1; then shasum -a 256; else cksum; fi; }",
     " | cut -d' ' -f1"
