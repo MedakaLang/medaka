@@ -1578,10 +1578,25 @@ sessionTimeoutSeconds = 180
    own staleness warning or a server that was not well — either of which makes
    every answer below untrustworthy however right it looks. -}
 drive : List Json -> <Exec, IO> (List String, String)
-drive msgs =
+drive msgs = driveWith "printf '%s' \"$1\" | \"$2\" lsp" [] msgs
+
+{- | `drive` with the server started in `dir` and `MEDAKA_ROOT` unset, as an
+   editor starts it in a user's project: the stdlib is then wherever the binary
+   is, and nothing in `dir` supplies it. -}
+driveIn : String -> List Json -> <Exec, IO> (List String, String)
+driveIn dir msgs =
+  driveWith
+    "cd \"$3\" && printf '%s' \"$1\" | env -u MEDAKA_ROOT \"$2\" lsp"
+    [dir]
+    msgs
+
+driveWith : String ->
+  List String ->
+  List Json ->
+  <Exec, IO> (List String, String)
+driveWith script extra msgs =
   let stream = join "" (map frame msgs)
-  let args =
-    ["-c", "printf '%s' \"$1\" | \"$2\" lsp", "sh", stream, medakaBin ()]
+  let args = ["-c", script, "sh", stream, medakaBin ()] ++ extra
   match boundedInTree sessionTimeoutSeconds "sh" args
     Err e => (["could not spawn medaka lsp: \{e}"], "")
     Ok (code, out, err) =>
@@ -1701,6 +1716,54 @@ test "unreadable manifest publishes a source-less diagnostic" = withScratchDir
                 (join "\n" (map (strField "message") diagnostics)),
             ),
           ])
+
+-- A server started in a project reads the stdlib the prelude came from, not
+-- `./stdlib` of its working directory.
+stdlibImporter : String
+stdlibImporter = "import list.{reverse}\n\nmain = println (reverse [1, 2])\n"
+
+test "a stdlib import resolves for a server started in a project" = withScratchDir
+  (dir => match layOut dir [("lst.mdk", stdlibImporter)]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://" ++ dir ++ "/lst.mdk"
+      let (errors, out) = driveIn dir [didOpenMsg uri stdlibImporter, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the buffer is clean",
+            expectEqual
+              [[]]
+              (map diagsOf (filter (p => uriOf p == uri) (publishes objs))),
+          ),
+        ])
+
+test "a stdlib import resolves again after a change in a project with a manifest" = withScratchDir
+  (dir => match layOut dir [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("main.mdk", stdlibImporter),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://" ++ dir ++ "/main.mdk"
+      let (errors, out) = driveIn dir [
+        didOpenMsg uri stdlibImporter,
+        didChangeMsg uri stdlibImporter,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "both analyses are clean",
+            expectEqual
+              [[], []]
+              (map diagsOf (filter (p => uriOf p == uri) (publishes objs))),
+          ),
+        ])
 
 test "a package fault is published on the manifest and on the open buffer" = withScratchDir
   (dir => match packageFaultProject dir

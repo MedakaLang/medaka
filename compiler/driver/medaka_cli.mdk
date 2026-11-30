@@ -4582,10 +4582,12 @@ runLspCmd (bad :: _) =
 runLspServerFromEnv : Unit -> <IO> Unit
 runLspServerFromEnv _ =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let stdlibDir = root ++ "/stdlib"
   let r = do
-    prelude <- readPreludeSources (root ++ "/stdlib")
+    prelude <- readPreludeSources stdlibDir
     let _ = loadCheckPrelude prelude
-    Ok (runServer prelude.pnRuntimeSrc prelude.pnCoreSrc medakaVersion)
+    Ok
+      (runServer prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir medakaVersion)
   match r
     Err msg => dieMsg msg
     Ok v => v
