@@ -703,7 +703,7 @@ driveJoin _ =
 -- The stdlib module files of a drive that serves them, once [loaded] are: seed
 -- the module cache from each fresh one and report the stale ones in one line,
 -- through [stop] under MEDAKA_STRICT (`reportStaleLine`).  `check`, `check --json`
--- and a `run` whose drive serves the stdlib (`tools.run_finish.runDriveFor`) call
+-- and a `run` whose drive serves the stdlib (`tools.run_drive.runDriveFor`) call
 -- this: the LSP, the MCP server and every other verb seed no module file.
 export
 seedStdlibFiles : (String -> <IO> Unit) ->
