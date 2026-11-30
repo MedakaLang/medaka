@@ -359,7 +359,7 @@ prepareFullVm digest pkg stdlibRoot checked = match lowerUserOnly pkg checked
   Err reason => linkWhole reason digest pkg stdlibRoot checked
 
 -- The stdlib modules of a program whose drive served them from their interface
--- files (`tools.run_finish.runDriveFor`): the owned modules' stamped declarations
+-- files (`tools.run_drive.runDriveFor`): the owned modules' stamped declarations
 -- from the same drive, which stand in for the trees a served module does not
 -- contribute, and a full drive of the same program, for a lowering that reads
 -- every module's elaborated tree.

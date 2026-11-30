@@ -259,6 +259,8 @@ public export data ModuleInterface = ModuleInterface {
 public export data ModuleTrees = ModuleTrees {
   mtMarked : List Decl,
   mtEvidence : EvTable,
+  mtEvFirst : Int,
+  mtEvCount : Int,
   -- Uses minted since the module started, keyed by its evidence ordinals.
   mtGrantOccs : List (Int, GrantOcc),
   mtGrantOnly : List Int,
@@ -446,6 +448,8 @@ freezeModuleTrees mid marked published before mctx =
   ModuleTrees {
     mtMarked = marked,
     mtEvidence = cellEntriesFrom r before.mrEvCounter,
+    mtEvFirst = before.mrEvCounter,
+    mtEvCount = r.evCounter.value - before.mrEvCounter,
     mtGrantOccs = M.entriesFrom (Some before.mrEvCounter) None gs.gsOccs.value,
     mtGrantOnly =
       map
