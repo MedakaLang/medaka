@@ -115,7 +115,7 @@ import frontend.parser.{
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import frontend.resolve.{userModuleId, resolveFile}
 import support.char.{isIdentChar}
-import support.util.{utf8Len, startsWith, contains, allList, envOr}
+import support.util.{utf8Len, startsWith, contains, allList}
 import string.{stripCR, toInt}
 import regex.{Regex, Match, mustCompile, escape, findAll, find}
 import frontend.desugar.{desugar}
@@ -641,16 +641,24 @@ lookupSchemeL name ((n, s) :: rest)
 -- Produce the hover Json for the cursor position.  Resolve the identifier FIRST
 -- (cheap), then build the env (potentially loading the project graph), so an
 -- off-identifier hover never pays for a typecheck/load.
-hoverFor : String -> String -> String -> String -> Json -> Docs -> <IO> Json
-hoverFor runtimeSrc coreSrc uri src params docs = match sourceCursor src params
-  Some (line, col) => match identifierAt src line col
-    None => JNull
-    Some name => match hoverEnvFor runtimeSrc coreSrc uri src docs
+hoverFor : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Json ->
+  Docs ->
+  <IO> Json
+hoverFor runtimeSrc coreSrc stdlibDir uri src params docs =
+  match sourceCursor src params
+    Some (line, col) => match identifierAt src line col
       None => JNull
-      Some env => match hoverSchemeAt name src line col env
+      Some name => match hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
         None => JNull
-        Some hit => jHover name (ppHoverScheme hit)
-  _ => JNull
+        Some env => match hoverSchemeAt name src line col env
+          None => JNull
+          Some hit => jHover name (ppHoverScheme hit)
+    _ => JNull
 
 -- Stateless type-at-point for the `medaka mcp` medaka_type_at tool (#251) — and
 -- the shared query substrate #255 reuses.  It is `hoverFor` with two differences:
@@ -670,11 +678,12 @@ typeAtPoint : String ->
   String ->
   String ->
   String ->
+  String ->
   Int ->
   Int ->
   <IO> Option String
-typeAtPoint runtimeSrc coreSrc filePath src line col =
-  match typeAtPoints runtimeSrc coreSrc filePath src line [col]
+typeAtPoint runtimeSrc coreSrc stdlibDir filePath src line col =
+  match typeAtPoints runtimeSrc coreSrc stdlibDir filePath src line [col]
     [answer] => answer
     _ => None
 
@@ -685,14 +694,16 @@ typeAtPoints : String ->
   String ->
   String ->
   String ->
+  String ->
   Int ->
   List Int ->
   <IO> List (Option String)
-typeAtPoints runtimeSrc coreSrc filePath src line cols =
+typeAtPoints runtimeSrc coreSrc stdlibDir filePath src line cols =
   typeAtPointsWithIndex
     (indexSource src)
     runtimeSrc
     coreSrc
+    stdlibDir
     filePath
     src
     line
@@ -704,10 +715,11 @@ typeAtPointsWithIndex : SourceIndex ->
   String ->
   String ->
   String ->
+  String ->
   Int ->
   List Int ->
   <IO> List (Option String)
-typeAtPointsWithIndex index runtimeSrc coreSrc filePath src line cols =
+typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols =
   let chars = stringToChars src
   let positions =
     map
@@ -725,7 +737,7 @@ typeAtPointsWithIndex index runtimeSrc coreSrc filePath src line cols =
   else
     let uri = uriOfPath filePath
     let docs = docsPut uri src emptyDocs
-    match hoverEnvFor runtimeSrc coreSrc uri src docs
+    match hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
       None => map (_ => None) cols
       Some env =>
         let parsed = map snd (parseWithPositionsOpt src)
@@ -753,10 +765,12 @@ hoverEnvFor : String ->
   String ->
   String ->
   String ->
+  String ->
   Docs ->
   <IO> Option HoverEnv
-hoverEnvFor runtimeSrc coreSrc uri src docs
-  | bufferHasImports src = projectEntryEnv runtimeSrc coreSrc uri src docs
+hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
+  | bufferHasImports src =
+    projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs
   | otherwise = docEnvFor runtimeSrc coreSrc uri src docs
 
 -- Load the import graph rooted at this buffer (same loader/cache/read disk-
@@ -769,13 +783,13 @@ projectEntryEnv : String ->
   String ->
   String ->
   String ->
+  String ->
   Docs ->
   <IO> Option HoverEnv
-projectEntryEnv runtimeSrc coreSrc uri src docs =
+projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
   let rootFile = pathOfUri uri
-  let stdlibDir = lspStdlibDir ()
   let projectDir = lspProjectDir stdlibDir rootFile
-  let (entryFile, readIn) = lspEntryRead rootFile
+  let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
   let read = readIn docs
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) pa)
@@ -948,13 +962,13 @@ jHover name ty =
     ),
   ]
 
-handleHover : String -> String -> Json -> Json -> Docs -> <IO> Unit
-handleHover runtimeSrc coreSrc idJson params docs =
+handleHover : String -> String -> String -> Json -> Json -> Docs -> <IO> Unit
+handleHover runtimeSrc coreSrc stdlibDir idJson params docs =
   let result = match requestUri params
     None => JNull
     Some uri => match docsGet uri docs
       None => JNull
-      Some src => hoverFor runtimeSrc coreSrc uri src params docs
+      Some src => hoverFor runtimeSrc coreSrc stdlibDir uri src params docs
   writeMessage (responseMsg idJson result)
 
 -- ── textDocument/completion ─────────────────────────────────────────────────
@@ -1020,16 +1034,18 @@ completionFor : String ->
   String ->
   String ->
   String ->
+  String ->
   Json ->
   Docs ->
   <IO> Json
-completionFor runtimeSrc coreSrc uri src params docs =
+completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
   match sourceCursor src params
-    Some (line, col) => match completionEnvFor runtimeSrc coreSrc uri src docs
-      None => JNull
-      Some env =>
-        let prefix = prefixBefore src line col
-        jArray (filterCompletions prefix omEmpty env)
+    Some (line, col) =>
+      match completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs
+        None => JNull
+        Some env =>
+          let prefix = prefixBefore src line col
+          jArray (filterCompletions prefix omEmpty env)
     _ => JNull
 
 -- Completion suggests names from the env directly, so for a project buffer the
@@ -1041,16 +1057,17 @@ completionEnvFor : String ->
   String ->
   String ->
   String ->
+  String ->
   Docs ->
   <IO> Option (List (String, HoverHit))
-completionEnvFor runtimeSrc coreSrc uri src docs
+completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs
   | bufferHasImports src =
     map
       (env =>
         tagTier EnvHit env.heSchemes
           ++ tagTier LocalHit (localSchemes env.heLocals)
           ++ tagTier SeedHit env.heSeed)
-      (projectEntryEnv runtimeSrc coreSrc uri src docs)
+      (projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs)
   | otherwise =
     map
       (env => tagTier EnvHit env.heSchemes)
@@ -1062,13 +1079,19 @@ completionEnvFor runtimeSrc coreSrc uri src docs
 tagTier : (s -> HoverHit) -> List (String, s) -> List (String, HoverHit)
 tagTier tag = map (b => (fst b, tag (snd b)))
 
-handleCompletion : String -> String -> Json -> Json -> Docs -> <IO> Unit
-handleCompletion runtimeSrc coreSrc idJson params docs =
+handleCompletion : String ->
+  String ->
+  String ->
+  Json ->
+  Json ->
+  Docs ->
+  <IO> Unit
+handleCompletion runtimeSrc coreSrc stdlibDir idJson params docs =
   let result = match requestUri params
     None => JNull
     Some uri => match docsGet uri docs
       None => JNull
-      Some src => completionFor runtimeSrc coreSrc uri src params docs
+      Some src => completionFor runtimeSrc coreSrc stdlibDir uri src params docs
   writeMessage (responseMsg idJson result)
 
 -- ── textDocument/inlayHint ──────────────────────────────────────────────────
@@ -1123,9 +1146,15 @@ identRunLen arr len i acc
 -- unsignatured value bindings present in the env, place one hint each.  The
 -- env is hover's (`hoverEnvFor`), so an import-bearing buffer's hints come
 -- from its project analysis, not from the buffer typechecked alone.
-inlayHints : String -> String -> String -> String -> Docs -> <IO> List Json
-inlayHints runtimeSrc coreSrc uri src docs =
-  match hoverEnvFor runtimeSrc coreSrc uri src docs
+inlayHints : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Docs ->
+  <IO> List Json
+inlayHints runtimeSrc coreSrc stdlibDir uri src docs =
+  match hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
     None => []
     Some env => match parseWithPositionsOpt src
       None => []
@@ -1186,13 +1215,19 @@ jInlayHint line col label = jObject [
   ("paddingLeft", JBool True),
 ]
 
-handleInlayHint : String -> String -> Json -> Json -> Docs -> <IO> Unit
-handleInlayHint runtimeSrc coreSrc idJson params docs =
+handleInlayHint : String ->
+  String ->
+  String ->
+  Json ->
+  Json ->
+  Docs ->
+  <IO> Unit
+handleInlayHint runtimeSrc coreSrc stdlibDir idJson params docs =
   let result = match requestUri params
     None => JNull
     Some uri => match docsGet uri docs
       None => JNull
-      Some src => jArray (inlayHints runtimeSrc coreSrc uri src docs)
+      Some src => jArray (inlayHints runtimeSrc coreSrc stdlibDir uri src docs)
   writeMessage (responseMsg idJson result)
 
 -- ── request-position helpers ────────────────────────────────────────────────
@@ -1621,17 +1656,12 @@ publishDiagnosticsFrom : String ->
   String ->
   String ->
   String ->
+  String ->
   List Decl ->
   <IO> Option TcReport
-publishDiagnosticsFrom runtimeSrc coreSrc uri src decls =
+publishDiagnosticsFrom runtimeSrc coreSrc stdlibDir uri src decls =
   let front =
-    fileFront
-      (stdlibExportsReader (lspStdlibDir ()))
-      ""
-      True
-      runtimeSrc
-      coreSrc
-      decls
+    fileFront (stdlibExportsReader stdlibDir) "" True runtimeSrc coreSrc decls
   let diags = flatMap snd front.foDiags
   publishDiagnosticsList uri (diagsToJson src diags)
   map (_ => front.foReport) front.foDriven
@@ -1733,13 +1763,13 @@ publishProjectDiagnostics : String ->
   String ->
   String ->
   String ->
+  String ->
   Docs ->
   <IO> Option Kept
-publishProjectDiagnostics runtimeSrc coreSrc uri text docs =
+publishProjectDiagnostics runtimeSrc coreSrc stdlibDir uri text docs =
   let rootFile = pathOfUri uri
-  let stdlibDir = lspStdlibDir ()
   let projectDir = lspProjectDir stdlibDir rootFile
-  let (entryFile, readIn) = lspEntryRead rootFile
+  let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
   let read = readIn docs
   -- #1362: the single-doc path (`publishDiagnosticsFrom`) runs `fileFront` UNGUARDED
   -- (no internal-extern restriction, no `--allow-internal` concept in the
@@ -1822,9 +1852,10 @@ lspProjectDir stdlibDir rootFile =
 -- that answers a path the load names from the open documents of a `Docs`.  An
 -- index or a diagnostic names the file at that path, and its text is the open
 -- buffer of [rootFile].
-lspEntryRead : String -> <IO> (String, Docs -> String -> Option String)
-lspEntryRead rootFile =
-  let stdlibDir = lspStdlibDir ()
+lspEntryRead : String ->
+  String ->
+  <IO> (String, Docs -> String -> Option String)
+lspEntryRead stdlibDir rootFile =
   let entryFile =
     entryFileOf [lspProjectDir stdlibDir rootFile, stdlibDir] rootFile
   (
@@ -1837,15 +1868,6 @@ lspEntryRead rootFile =
 bufferPath : String -> String -> String -> String
 bufferPath rootFile entryFile path =
   if path == entryFile then rootFile else path
-
--- MEDAKA_ROOT (where stdlib/ lives), or `dflt` when unset/empty.
-lspMedakaRoot : String -> <IO> String
-lspMedakaRoot dflt = envOr "MEDAKA_ROOT" dflt
-
--- The stdlib directory every LSP request loads against: under `MEDAKA_ROOT`,
--- or `./stdlib` when that is unset or empty.
-lspStdlibDir : Unit -> <IO> String
-lspStdlibDir () = lspMedakaRoot "." ++ "/stdlib"
 
 -- Publish a publishDiagnostics notification for each (file, diags) bucket,
 -- mapping the loader file path back to a file:// uri (mirror DocumentUri.of_path).
@@ -1894,21 +1916,20 @@ publishEach docs sources xs0 = go xs0
       go rest
 
 -- Choose the single-document or project path for a freshly-edited buffer.
-publishFor : String -> String -> String -> String -> Docs -> <IO> Docs
-publishFor runtimeSrc coreSrc uri text docs =
-  let docs2 = selectProjectProfileFor (pathOfUri uri) docs
-  let kept = publishForSelected runtimeSrc coreSrc uri text docs2
+publishFor : String -> String -> String -> String -> String -> Docs -> <IO> Docs
+publishFor runtimeSrc coreSrc stdlibDir uri text docs =
+  let docs2 = selectProjectProfileFor stdlibDir (pathOfUri uri) docs
+  let kept = publishForSelected runtimeSrc coreSrc stdlibDir uri text docs2
   docsKeep uri kept docs2
 
 -- The profile this analysis typechecks under is the one of the project holding
 -- `file`, chosen afresh per analysis because one server serves many projects.
 -- A manifest whose `[target]` cannot be read is published as a diagnostic on
 -- the manifest and the file is analyzed under no profile.
-selectProjectProfileFor : String -> Docs -> <IO> Docs
-selectProjectProfileFor file docs =
-  let stdlibDir = lspStdlibDir ()
+selectProjectProfileFor : String -> String -> Docs -> <IO> Docs
+selectProjectProfileFor stdlibDir file docs =
   match carryProjectProfile None stdlibDir file
-    Ok _ => clearFlaggedManifest file docs
+    Ok _ => clearFlaggedManifest stdlibDir file docs
     Err msg => match manifestPathOf stdlibDir file
       None => docs
       Some path =>
@@ -1920,8 +1941,8 @@ selectProjectProfileFor file docs =
         ]
         docsFlag path docs
 
-clearFlaggedManifest : String -> Docs -> <IO> Docs
-clearFlaggedManifest file docs = match manifestPathOf (lspStdlibDir ()) file
+clearFlaggedManifest : String -> String -> Docs -> <IO> Docs
+clearFlaggedManifest stdlibDir file docs = match manifestPathOf stdlibDir file
   None => docs
   Some path =>
     if docsFlagged path docs then
@@ -1948,9 +1969,10 @@ publishForSelected : String ->
   String ->
   String ->
   String ->
+  String ->
   Docs ->
   <IO> Option Kept
-publishForSelected runtimeSrc coreSrc uri text docs =
+publishForSelected runtimeSrc coreSrc stdlibDir uri text docs =
   match parseCachedLocated projectParseCache text
     Err e =>
       match docsSnapshot uri docs
@@ -1960,12 +1982,18 @@ publishForSelected runtimeSrc coreSrc uri text docs =
       None
     Ok decls =>
       if anyImport decls then
-        publishProjectDiagnostics runtimeSrc coreSrc uri text docs
+        publishProjectDiagnostics runtimeSrc coreSrc stdlibDir uri text docs
       else
         -- a one-module graph: the parse memo keeps this buffer's parse alone
         retainParsed projectParseCache [text]
         do
-          report <- publishDiagnosticsFrom runtimeSrc coreSrc uri text decls
+          report <- publishDiagnosticsFrom
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            uri
+            text
+            decls
           if report.trPartial.paModule == userModuleId then
             Some (KeptOne text (reportEnv report))
           else
@@ -1975,8 +2003,8 @@ publishForSelected runtimeSrc coreSrc uri text docs =
 -- didOpen:   params.textDocument.{uri,text}
 -- didChange: params.textDocument.uri + params.contentChanges[last].text
 --            (Full sync: the last change replaces the whole document).
-handleDidOpen : String -> String -> Json -> Docs -> <IO> Docs
-handleDidOpen runtimeSrc coreSrc params docs =
+handleDidOpen : String -> String -> String -> Json -> Docs -> <IO> Docs
+handleDidOpen runtimeSrc coreSrc stdlibDir params docs =
   match fieldStr "uri" (fieldOr "textDocument" params)
     None => docs
     Some uri => match fieldStr "text" (fieldOr "textDocument" params)
@@ -1984,10 +2012,10 @@ handleDidOpen runtimeSrc coreSrc params docs =
       Some text =>
         let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
         let docs2 = docsSetVersion uri version (docsPut uri text docs)
-        publishFor runtimeSrc coreSrc uri text docs2
+        publishFor runtimeSrc coreSrc stdlibDir uri text docs2
 
-handleDidChange : String -> String -> Json -> Docs -> <IO> Docs
-handleDidChange runtimeSrc coreSrc params docs =
+handleDidChange : String -> String -> String -> Json -> Docs -> <IO> Docs
+handleDidChange runtimeSrc coreSrc stdlibDir params docs =
   match fieldStr "uri" (fieldOr "textDocument" params)
     None => docs
     Some uri => match lastChangeText (fieldOr "contentChanges" params)
@@ -1995,7 +2023,7 @@ handleDidChange runtimeSrc coreSrc params docs =
       Some text =>
         let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
         let docs2 = docsSetVersion uri version (docsPut uri text docs)
-        publishFor runtimeSrc coreSrc uri text docs2
+        publishFor runtimeSrc coreSrc stdlibDir uri text docs2
 
 samePosition : Json -> Json -> Bool
 samePosition a b =
@@ -2099,12 +2127,12 @@ cursorIdentifier src params = do
 projectRefIndexPrepared : String ->
   String ->
   String ->
+  String ->
   Docs ->
   <IO> (RefIndex, Docs, Option PreparedSyntax)
-projectRefIndexPrepared runtimeSrc coreSrc rootFile docs =
-  let stdlibDir = lspStdlibDir ()
+projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs =
   let projectDir = lspProjectDir stdlibDir rootFile
-  let (entryFile, readIn) = lspEntryRead rootFile
+  let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
   let rootUri = uriOfPath rootFile
   let (initial, rootPrepared) = docsPrepareResult rootUri docs
   let current = Ref initial
@@ -2147,14 +2175,27 @@ projectRefIndexPrepared runtimeSrc coreSrc rootFile docs =
   (idx, !current, !root)
 
 -- textDocument/definition → Location[] (singleton) or null.
-handleDefinition : String -> String -> Json -> Json -> Docs -> <IO> Docs
-handleDefinition runtimeSrc coreSrc idJson params docs =
+handleDefinition : String ->
+  String ->
+  String ->
+  Json ->
+  Json ->
+  Docs ->
+  <IO> Docs
+handleDefinition runtimeSrc coreSrc stdlibDir idJson params docs =
   let (result, updated) = match requestUri params
     None => (JNull, docs)
     Some uri => match docsGet uri docs
       None => (JNull, docs)
       Some src =>
-        projectDefinitionPrepared runtimeSrc coreSrc uri src params docs
+        projectDefinitionPrepared
+          runtimeSrc
+          coreSrc
+          stdlibDir
+          uri
+          src
+          params
+          docs
   writeMessage (responseMsg idJson result)
   updated
 
@@ -2162,17 +2203,18 @@ projectDefinitionPrepared : String ->
   String ->
   String ->
   String ->
+  String ->
   Json ->
   Docs ->
   <IO> (Json, Docs)
-projectDefinitionPrepared runtimeSrc coreSrc uri src params docs =
+projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
   match cursorIdentifier src params
     None => (JNull, docs)
     Some (line, col, _) =>
       let rootFile = pathOfUri uri
       let (idx, updated, root) =
-        projectRefIndexPrepared runtimeSrc coreSrc rootFile docs
-      let (entryFile, readIn) = lspEntryRead rootFile
+        projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs
+      let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
       let result = match binderAt idx entryFile (line + 1) col
         None => definitionResultParsed uri src params (match root
           None => parseWithPositionsOpt src
@@ -2269,14 +2311,27 @@ definitionIndexed uri sourceLength index chars parsed line col =
 -- `identifierAt` gates the (potentially whole-project) index build the same
 -- way `hoverFor`/`typeAtPoint` gate their env build: resolve the cheap,
 -- pure check first, only pay for the project load on an actual identifier.
-handleReferences : String -> String -> Json -> Json -> Docs -> <IO> Docs
-handleReferences runtimeSrc coreSrc idJson params docs =
+handleReferences : String ->
+  String ->
+  String ->
+  Json ->
+  Json ->
+  Docs ->
+  <IO> Docs
+handleReferences runtimeSrc coreSrc stdlibDir idJson params docs =
   let (result, updated) = match requestUri params
     None => (JNull, docs)
     Some uri => match docsGet uri docs
       None => (JNull, docs)
       Some src =>
-        referencesResultPrepared runtimeSrc coreSrc uri src params docs
+        referencesResultPrepared
+          runtimeSrc
+          coreSrc
+          stdlibDir
+          uri
+          src
+          params
+          docs
   writeMessage (responseMsg idJson result)
   updated
 
@@ -2306,29 +2361,31 @@ referencesResult : String ->
   String ->
   String ->
   String ->
+  String ->
   Json ->
   Docs ->
   <IO> Json
-referencesResult runtimeSrc coreSrc uri src params docs =
+referencesResult runtimeSrc coreSrc stdlibDir uri src params docs =
   let (result, _) =
-    referencesResultPrepared runtimeSrc coreSrc uri src params docs
+    referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs
   result
 
 referencesResultPrepared : String ->
   String ->
   String ->
   String ->
+  String ->
   Json ->
   Docs ->
   <IO> (Json, Docs)
-referencesResultPrepared runtimeSrc coreSrc uri src params docs =
+referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
   match cursorIdentifier src params
     None => (jArray [], docs)
     Some (line, col, _) =>
       let rootFile = pathOfUri uri
       let (idx, updated, _) =
-        projectRefIndexPrepared runtimeSrc coreSrc rootFile docs
-      let (entryFile, readIn) = lspEntryRead rootFile
+        projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs
+      let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
       let result = match binderAt idx entryFile (line + 1) col
         None => jArray []
         Some key =>
@@ -2514,107 +2571,125 @@ methodOf msg = fieldStr "method" msg
 -- a flag: True = keep looping, False = `exit` was received (stop).
 public export data Step = Step Docs Bool
 
-dispatch : String -> String -> String -> Json -> Docs -> <IO> Step
-dispatch runtimeSrc coreSrc serverVersion msg docs = match methodOf msg
-  None => Step docs True
-  Some meth =>
-    if meth == "initialize" then
-      writeMessage
-        (responseMsg (requestId msg) (initializeResultFor serverVersion))
-      Step docs True
-    else if meth == "initialized" then
-      Step docs True
-    else if meth == "textDocument/didOpen" then
-      let docs2 = handleDidOpen runtimeSrc coreSrc (fieldOr "params" msg) docs
-      Step docs2 True
-    else if meth == "textDocument/didChange" then
-      let docs2 = handleDidChange runtimeSrc coreSrc (fieldOr "params" msg) docs
-      Step docs2 True
-    else if meth == "textDocument/didClose" then
-      let uri = fieldStr "uri" (fieldOr "textDocument" (fieldOr "params" msg))
-      let docs2 = match (uri, docs)
-        (Some u, Docs xs flagged kept versions generations next cache) =>
-          Docs
-            (docsRemove u xs)
-            flagged
-            (docsRemove u kept)
-            (docsRemove u versions)
-            (docsRemove u generations)
-            next
-            (invalidateSyntax u cache)
-        _ => docs
-      let _ = match docs2
-        Docs xs _ _ _ _ _ _ =>
-          retainParsed projectParseCache (map snd xs)
-          retainOpenProjectSources docs2
-          if isEmpty xs then clearSessionSourceOwners ()
-      Step docs2 True
-    else if meth == "textDocument/codeAction" then
-      handleCodeAction (requestId msg) (fieldOr "params" msg) docs
-      Step docs True
-    else if meth == "textDocument/formatting" then
-      handleFormatting (requestId msg) (fieldOr "params" msg) docs
-      Step docs True
-    else if meth == "textDocument/documentSymbol" then
-      let docs2 = match requestUri (fieldOr "params" msg)
-        Some uri => docsPrepare uri docs
-        None => docs
-      handleDocumentSymbol (requestId msg) (fieldOr "params" msg) docs2
-      Step docs2 True
-    else if meth == "textDocument/definition" then
-      let docs2 =
-        handleDefinition
+dispatch : String -> String -> String -> String -> Json -> Docs -> <IO> Step
+dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs =
+  match methodOf msg
+    None => Step docs True
+    Some meth =>
+      if meth == "initialize" then
+        writeMessage
+          (responseMsg (requestId msg) (initializeResultFor serverVersion))
+        Step docs True
+      else if meth == "initialized" then
+        Step docs True
+      else if meth == "textDocument/didOpen" then
+        let docs2 =
+          handleDidOpen runtimeSrc coreSrc stdlibDir (fieldOr "params" msg) docs
+        Step docs2 True
+      else if meth == "textDocument/didChange" then
+        let docs2 =
+          handleDidChange
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            (fieldOr "params" msg)
+            docs
+        Step docs2 True
+      else if meth == "textDocument/didClose" then
+        let uri = fieldStr "uri" (fieldOr "textDocument" (fieldOr "params" msg))
+        let docs2 = match (uri, docs)
+          (Some u, Docs xs flagged kept versions generations next cache) =>
+            Docs
+              (docsRemove u xs)
+              flagged
+              (docsRemove u kept)
+              (docsRemove u versions)
+              (docsRemove u generations)
+              next
+              (invalidateSyntax u cache)
+          _ => docs
+        let _ = match docs2
+          Docs xs _ _ _ _ _ _ =>
+            retainParsed projectParseCache (map snd xs)
+            retainOpenProjectSources docs2
+            if isEmpty xs then clearSessionSourceOwners ()
+        Step docs2 True
+      else if meth == "textDocument/codeAction" then
+        handleCodeAction (requestId msg) (fieldOr "params" msg) docs
+        Step docs True
+      else if meth == "textDocument/formatting" then
+        handleFormatting (requestId msg) (fieldOr "params" msg) docs
+        Step docs True
+      else if meth == "textDocument/documentSymbol" then
+        let docs2 = match requestUri (fieldOr "params" msg)
+          Some uri => docsPrepare uri docs
+          None => docs
+        handleDocumentSymbol (requestId msg) (fieldOr "params" msg) docs2
+        Step docs2 True
+      else if meth == "textDocument/definition" then
+        let docs2 =
+          handleDefinition
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            (requestId msg)
+            (fieldOr "params" msg)
+            docs
+        Step docs2 True
+      else if meth == "textDocument/documentHighlight" then
+        handleHighlight (requestId msg) (fieldOr "params" msg) docs
+        Step docs True
+      else if meth == "textDocument/references" then
+        let docs2 =
+          handleReferences
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            (requestId msg)
+            (fieldOr "params" msg)
+            docs
+        Step docs2 True
+      else if meth == "textDocument/hover" then
+        handleHover
           runtimeSrc
           coreSrc
+          stdlibDir
           (requestId msg)
           (fieldOr "params" msg)
           docs
-      Step docs2 True
-    else if meth == "textDocument/documentHighlight" then
-      handleHighlight (requestId msg) (fieldOr "params" msg) docs
-      Step docs True
-    else if meth == "textDocument/references" then
-      let docs2 =
-        handleReferences
+        Step docs True
+      else if meth == "textDocument/completion" then
+        handleCompletion
           runtimeSrc
           coreSrc
+          stdlibDir
           (requestId msg)
           (fieldOr "params" msg)
           docs
-      Step docs2 True
-    else if meth == "textDocument/hover" then
-      handleHover runtimeSrc coreSrc (requestId msg) (fieldOr "params" msg) docs
-      Step docs True
-    else if meth == "textDocument/completion" then
-      handleCompletion
-        runtimeSrc
-        coreSrc
-        (requestId msg)
-        (fieldOr "params" msg)
-        docs
-      Step docs True
-    else if meth == "textDocument/inlayHint" then
-      handleInlayHint
-        runtimeSrc
-        coreSrc
-        (requestId msg)
-        (fieldOr "params" msg)
-        docs
-      Step docs True
-    else if meth == "textDocument/semanticTokens/full" then
-      let docs2 = match requestUri (fieldOr "params" msg)
-        Some uri => docsPrepare uri docs
-        None => docs
-      handleSemanticTokens (requestId msg) (fieldOr "params" msg) docs2
-      Step docs2 True
-    else if meth == "shutdown" then
-      writeMessage (responseMsg (requestId msg) JNull)
-      Step docs True
-    else if meth == "exit" then
-      logLine "exit (clean shutdown)"
-      Step docs False
-    else
-      Step docs True  -- unrecognized method — ignore
+        Step docs True
+      else if meth == "textDocument/inlayHint" then
+        handleInlayHint
+          runtimeSrc
+          coreSrc
+          stdlibDir
+          (requestId msg)
+          (fieldOr "params" msg)
+          docs
+        Step docs True
+      else if meth == "textDocument/semanticTokens/full" then
+        let docs2 = match requestUri (fieldOr "params" msg)
+          Some uri => docsPrepare uri docs
+          None => docs
+        handleSemanticTokens (requestId msg) (fieldOr "params" msg) docs2
+        Step docs2 True
+      else if meth == "shutdown" then
+        writeMessage (responseMsg (requestId msg) JNull)
+        Step docs True
+      else if meth == "exit" then
+        logLine "exit (clean shutdown)"
+        Step docs False
+      else
+        Step docs True  -- unrecognized method — ignore
 -- a response/unknown — ignore, keep going
 
 -- stop the loop
@@ -2623,8 +2698,8 @@ dispatch runtimeSrc coreSrc serverVersion msg docs = match methodOf msg
 
 -- Read one full message (headers + body), parse it, dispatch.  Returns the
 -- next Step, or a terminal Step on EOF.
-serveOnce : String -> String -> String -> Docs -> <IO> Step
-serveOnce runtimeSrc coreSrc serverVersion docs = match readHeaders 0
+serveOnce : String -> String -> String -> String -> Docs -> <IO> Step
+serveOnce runtimeSrc coreSrc stdlibDir serverVersion docs = match readHeaders 0
   None => Step docs False
   Some len => match readExactly len
     None => Step docs False
@@ -2635,7 +2710,8 @@ serveOnce runtimeSrc coreSrc serverVersion docs = match readHeaders 0
           logLine "  parse-error: malformed JSON body (skipped)"
           Step docs True
         Ok msg =>
-          let step = dispatch runtimeSrc coreSrc serverVersion msg docs
+          let step =
+            dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs
           logLine "  handled"
           step
 -- input stream closed
@@ -2645,22 +2721,22 @@ serveOnce runtimeSrc coreSrc serverVersion docs = match readHeaders 0
 -- malformed JSON body — skip, keep going
 
 -- The session loop: serve messages until `exit` or EOF.
-serve : String -> String -> String -> Docs -> <IO> Unit
-serve runtimeSrc coreSrc serverVersion docs0 = go docs0
+serve : String -> String -> String -> String -> Docs -> <IO> Unit
+serve runtimeSrc coreSrc stdlibDir serverVersion docs0 = go docs0
   where
-    go docs = match serveOnce runtimeSrc coreSrc serverVersion docs
+    go docs = match serveOnce runtimeSrc coreSrc stdlibDir serverVersion docs
       Step _ False => unit
       Step docs2 True => go docs2
 
 -- Public entry point for the driver.  `serverVersion` is reported in the
 -- `initialize` response's serverInfo; see `initializeResultFor`.
 export
-runServer : String -> String -> String -> <IO> Unit
-runServer runtimeSrc coreSrc serverVersion =
+runServer : String -> String -> String -> String -> <IO> Unit
+runServer runtimeSrc coreSrc stdlibDir serverVersion =
   logLine "=== medaka-lsp session start ==="
   projectCache := []
   projectParseCache := omEmpty
-  serve runtimeSrc coreSrc serverVersion emptyDocs
+  serve runtimeSrc coreSrc stdlibDir serverVersion emptyDocs
   projectCache := []
   projectParseCache := omEmpty
   clearSessionSourceOwners ()

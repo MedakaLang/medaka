@@ -1,10 +1,10 @@
 // Phase 34 — minimal VS Code / Cursor language client.
 // Spawns `medaka lsp` and connects over stdio.
 //
-// The NATIVE `medaka lsp` reads the stdlib (runtime.mdk / core.mdk) from disk via
-// MEDAKA_ROOT (unlike the OCaml server, which embeds the prelude). So we set
+// The NATIVE `medaka lsp` reads the stdlib (runtime.mdk / core.mdk) from disk, from
+// the directory beside its own binary unless MEDAKA_ROOT names another. We set
 // MEDAKA_ROOT for the spawned server: `medaka.root` config if set, else the first
-// workspace folder. Without it the native server can't find stdlib and exits.
+// workspace folder. A MEDAKA_ROOT without a stdlib/ in it makes the server exit.
 //
 // We also redirect the server's STDERR into the same append-only log the server
 // writes its own recv/handled trace to ($MEDAKA_LSP_LOG, else /tmp/medaka-lsp.log).
