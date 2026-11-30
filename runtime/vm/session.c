@@ -89,6 +89,9 @@ mdk_vm_program *mdk_vm_session_load(mdk_vm_session *session, const void *bytes, 
   int linked = session->package && bytes && mdk_vm_object_names_package(bytes, length);
   mdk_vm_program *program = mdk_vm_link_object(bytes, length, linked ? &session->exports : NULL,
     linked ? session->package : NULL, count ? &bound : NULL, fault);
+  /* The temporary index points at words inside the caller's rows. Its malloc
+     storage cannot keep a collector-managed input array live during decoding. */
+  GC_reachable_here(inputs);
   mdk_vm_exports_destroy(&bound);
   if (program) program->session = session;
   return program;
