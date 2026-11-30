@@ -1,4 +1,5 @@
 import json.{parse, parseLines}
+import list.{take}
 import string.{repeat, toInt}
 
 verdict r = match r
@@ -11,7 +12,9 @@ main =
     "string" =>
       println ("string: " ++ verdict (parse ("\"" ++ repeat n "a" ++ "\"")))
     "lines" =>
-      println ("lines: " ++ intToString (length (parseLines (repeat n "1\n"))))
+      println
+        ("lines first: "
+          ++ debug (map verdict (take 1 (parseLines (repeat n "1\n")))))
     "longline" =>
       println
         ("line: " ++ debug (map verdict (parseLines (repeat n " " ++ "1"))))

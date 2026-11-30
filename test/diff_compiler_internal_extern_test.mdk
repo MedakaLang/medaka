@@ -242,7 +242,7 @@ test "internal-extern 1-10: the wall, the opt-in, stdlib trust, self-check" = wi
 -- without it, check 11 could pass for any reason at all.
 
 -- Scratch project: a helper that calls the kernel, and a main that imports it.
-setupProject : String -> <FileWrite> Result String Unit
+setupProject : String -> <FileRead, FileWrite> Result String Unit
 setupProject tmp = do
   mkdirAll "\{tmp}/proj"
   writeFile
@@ -391,10 +391,10 @@ manifestMatrix tmp = expectEach [
   ),
   (
     "18 malformed-reject",
-    manifestCase
+    manifestFaultCase
       tmp
       "malformed-reject"
-      False
+      "is not read"
       "[package]\nname = \"probe\"\nallow-internal = true-ish\n",
   ),
   (

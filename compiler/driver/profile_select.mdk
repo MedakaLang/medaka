@@ -3,50 +3,62 @@
 -- the entry, then none.  Every verb that typechecks selects through here, and
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
-import support.path.{hostText, dirOf, canonicalOrSelf}
-import toml.{parse as parseToml}
-import support.manifest.{targetProfile, statesTargetSection}
+import support.path.{hostText, canonicalOrSelf}
+import support.manifest.{
+  codePointText, controlIn, targetProfile, readManifestText
+}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.loader.{findProjectRoot}
+import driver.package_graph.{entryDirOf}
 
--- The `medaka.toml` of the project holding `entry`.  The walk-up starts from
--- the entry's absolute directory: a relative entry's directory is `.`, whose
+-- The `medaka.toml` of the project holding `entry`, whose package is found from
+-- `entryDirOf` over the stdlib directory [stdlibDir].  The walk-up starts from
+-- that directory's absolute path: a relative entry's directory is `.`, whose
 -- parent is itself.
 export
-manifestPathOf : String -> <IO> Option String
-manifestPathOf entry =
-  map (++ "/medaka.toml") (findProjectRoot (canonicalOrSelf (dirOf entry)))
+manifestPathOf : String -> String -> <IO> Option String
+manifestPathOf stdlibDir entry =
+  entryDirOf stdlibDir entry
+    |> canonicalOrSelf
+    |> findProjectRoot
+    |> map (++ "/medaka.toml")
 
 -- The manifest's `[target] profile` for the project holding `entry`; `Err`
--- when a manifest exists but its `[target]` cannot be read.  A manifest the
--- TOML reader rejects with no `[target]` header reads as no target: its other
--- readers judge it.
+-- when a manifest exists but its `[target]` cannot be read.  A line the
+-- manifest reader refuses is no key of `[target]`: the package graph faults it
+-- at its line on every verb that loads.
 export
-manifestProfileOf : String -> <IO> Result String (Option String)
-manifestProfileOf entry = match manifestPathOf entry
+manifestProfileOf : String -> String -> <IO> Result String (Option String)
+manifestProfileOf stdlibDir entry = match manifestPathOf stdlibDir entry
   None => Ok None
   Some path =>
     let read = do
       text <- mapErr hostText (readFile path)
-      match parseToml text
-        Err e =>
-          if statesTargetSection text then
-            Err "not valid TOML: \{e}"
-          else
-            Ok None
-        Ok doc => targetProfile doc
+      profile <- targetProfile (readManifestText text)
+      nameWithoutControl profile
     mapErr (why => "cannot read `[target]` in \{path}: \{why}") read
+
+-- A profile is a name, and `unknown target` would print one holding a newline
+-- as a line of its own.
+nameWithoutControl : Option String -> Result String (Option String)
+nameWithoutControl None = Ok None
+nameWithoutControl (Some name) = match controlIn name
+  Some code =>
+    Err
+      "`profile` holds a control character (\{codePointText code}), which a name cannot hold; write the profile name without the escape"
+  None => Ok (Some name)
 
 -- The profile for `entry`: `flagValue` (`--target`) over the manifest.  A name
 -- the profile table does not know is an `Err`.
 export
 selectProjectProfile : Option String ->
   String ->
+  String ->
   <IO> Result String (Option TargetProfile)
-selectProjectProfile flagValue entry =
+selectProjectProfile flagValue stdlibDir entry =
   let fromManifest = match flagValue
     Some _ => Ok None
-    None => manifestProfileOf entry
+    None => manifestProfileOf stdlibDir entry
   andThen fromManifest (selectProfile flagValue)
 
 -- Select and publish: after the call the typechecker reads the profile for
@@ -54,11 +66,15 @@ selectProjectProfile flagValue entry =
 -- this once per analysis, so a failed selection must not leave the previous
 -- project's profile behind.
 export
-carryProjectProfile : Option String -> String -> <IO> Result String Unit
-carryProjectProfile flagValue entry = match selectProjectProfile flagValue entry
-  Ok p =>
-    selectedProfile := p
-    Ok ()
-  Err m =>
-    selectedProfile := None
-    Err m
+carryProjectProfile : Option String ->
+  String ->
+  String ->
+  <IO> Result String Unit
+carryProjectProfile flagValue stdlibDir entry =
+  match selectProjectProfile flagValue stdlibDir entry
+    Ok p =>
+      selectedProfile := p
+      Ok ()
+    Err m =>
+      selectedProfile := None
+      Err m

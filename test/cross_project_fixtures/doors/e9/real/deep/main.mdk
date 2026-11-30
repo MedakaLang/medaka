@@ -1,0 +1,2 @@
+main =
+  println (100 / (length (args ()) - length (args ())))

@@ -387,20 +387,44 @@ export impl Debug String where
 export impl Debug Char where
   debug c = debugCharLit c
 
--- The rendered elements of a `Debug (List a)` with `, ` between them, as
--- pieces for one `stringConcat`: a top-level recursive constrained helper.
--- Its self-call forwards the `Debug a` dictionary and the impl body forwards
--- its own `requires Debug a` dict into it.
+-- The elements of a list rendered by `render`, each followed by `, ` but the
+-- last, as pieces for one `stringConcat`. The tail past the first element is
+-- rendered `listChunkSize` elements per direct loop, so the recursion is one
+-- frame per chunk: one frame per element overflows wasm's stack.
+listChunkSize : Unit -> Int
+listChunkSize () = 1024
+
+listItemsChunked : (a -> String) -> List a -> List String
+listItemsChunked _ [] = []
+listItemsChunked render (x :: rest) = render x :: listChunksFrom render rest
+
+listChunksFrom : (a -> String) -> List a -> List String
+listChunksFrom _ [] = []
+listChunksFrom render ys =
+  let (rev, rest) = listChunkOf render (listChunkSize ()) ys []
+  listRevMap identity rev (listChunksFrom render rest)
+
+-- Up to `k` elements rendered as `", "` then the element, onto `acc` reversed,
+-- with the unrendered rest of the list.
+listChunkOf : (a -> String) ->
+  Int ->
+  List a ->
+  List String ->
+  (List String, List a)
+listChunkOf _ 0 ys acc = (acc, ys)
+listChunkOf _ _ [] acc = (acc, [])
+listChunkOf render k (y :: rest) acc =
+  listChunkOf render (k - 1) rest (render y :: ", " :: acc)
+
+-- `typecheck.mdk` names `debugListItems` and `displayListItems`.
 debugListItems : Debug a => List a -> List String
-debugListItems [] = []
-debugListItems [x] = [debug x]
-debugListItems (y :: rest) = debug y :: ", " :: debugListItems rest
+debugListItems xs = listItemsChunked debug xs
 
 export impl Debug (List a) requires Debug a where
   debug xs = "[\{stringConcat (debugListItems xs)}]"
 
 -- The rendered elements `lo..j` of a `Debug (Array a)` with `, ` between them,
--- prepended to `acc` from the back; mirrors `debugListItems` but walks by
+-- prepended to `acc` from the back; mirrors `listItemsChunked` but walks by
 -- index (arrays aren't cons-lists).
 debugArrayItems : Debug a => Array a -> Int -> Int -> List String -> List String
 debugArrayItems arr lo j acc
@@ -533,11 +557,11 @@ export impl Monoid (Option a) requires Semigroup a where
 
 export impl Debug (Option a) requires Debug a where
   debug None = "None"
-  debug (Some x) = "Some " ++ derivedShowWrap (debug x)
+  debug (Some x) = "Some " ++ derivedDebugWrap (debug x)
 
 export impl Debug (Result e a) requires Debug e, Debug a where
-  debug (Ok x) = "Ok " ++ derivedShowWrap (debug x)
-  debug (Err e) = "Err " ++ derivedShowWrap (debug e)
+  debug (Ok x) = "Ok " ++ derivedDebugWrap (debug x)
+  debug (Err e) = "Err " ++ derivedDebugWrap (debug e)
 
 -- Tuple rendering (arities 2–5): `(a, b)`, matching the interpreter's
 -- value printer.
@@ -588,13 +612,8 @@ export impl Display String where
 export impl Display Char where
   display c = charToStr c
 
--- The displayed elements of a `Display (List a)` with `, ` between them,
--- mirroring `debugListItems`: a top-level recursive constrained helper that
--- forwards its `Display a` dictionary on the self-call.
 displayListItems : Display a => List a -> List String
-displayListItems [] = []
-displayListItems [x] = [display x]
-displayListItems (y :: rest) = display y :: ", " :: displayListItems rest
+displayListItems xs = listItemsChunked display xs
 
 export impl Display (List a) requires Display a where
   display xs = "[\{stringConcat (displayListItems xs)}]"
@@ -674,18 +693,41 @@ export impl Display (a, b, c, d, e) requires Display a, Display b, Display c, Di
    position. -}
 
 {- | Parenthesizes a rendered field unless it is a single token. Exported for
-   the code the compiler generates for `deriving (Debug, Display)`. -}
+   the code the compiler generates for `deriving (Display)`. -}
 export
 derivedShowWrap : String -> String
--- Callers: the `Debug`/`Display` impls for `Option` and `Result` above, and the
--- generated `deriving` code (desugar.mdk's `showFieldPart`). Every wasm program
--- that keeps those impls ships this cluster, so it is written with `if` rather
--- than guards (a guard chain emits a non-exhaustive-match trap body per
--- function) and scans one `stringToChars` array.
-derivedShowWrap s = if derivedArgNeedsParens s then "(" ++ s ++ ")" else s
+-- Callers: the `Display` impls for `Option` and `Result` above, and the
+-- generated `deriving (Display)` code (desugar.mdk's `showFieldPart`). Every
+-- wasm program that keeps those impls ships this cluster, so it is written with
+-- `if` rather than guards (a guard chain emits a non-exhaustive-match trap body
+-- per function) and scans one `stringToChars` array. This scan is quote-blind: a
+-- bracket or quote character in the rendering counts as itself, which is right
+-- for `Display` (strings print raw); `Debug` uses `derivedDebugWrap` below.
+derivedShowWrap s = if derivedArgNeedsParens (-1) s then "(" ++ s ++ ")" else s
 
-derivedArgNeedsParens : String -> Bool
-derivedArgNeedsParens s =
+{- | Parenthesizes a rendered `Debug` field unless it is a single token, skipping
+   string and char literals when it looks for the first top-level space.
+   Exported for the code the compiler generates for `deriving (Debug)`. -}
+export
+derivedDebugWrap : String -> String
+-- Callers: the `Debug` impls for `Option` and `Result` above, and the
+-- generated `deriving (Debug)` code (desugar.mdk's `wrappedFieldCall`). A
+-- quote opens a string or char literal at the start of the text and after one
+-- of ` ([{|,:`: the derived and container renderers print a literal only
+-- there, and `json`'s compact rendering prints one right after each `:` and
+-- `,`. The scan skips such a literal and counts any other quote as itself; a
+-- scan that ends inside a literal answers as the quote-blind scan does. Two
+-- residual directions follow from a user `Debug` impl printing a closed
+-- literal right after an opener: a space inside the literal stops counting, so
+-- the rendering's only top-level space can go unseen (left bare); a bracket
+-- inside it stops counting, so a space the blind scan took for nested now
+-- counts (wrapped).
+derivedDebugWrap s = if derivedArgNeedsParens 0 s then "(" ++ s ++ ")" else s
+
+-- `q0` is the scan's literal mode at the start: -1 is quote-blind, 0 skips
+-- literals (see `derivedSpaceRun`).
+derivedArgNeedsParens : Int -> String -> Bool
+derivedArgNeedsParens q0 s =
   if stringLength s == 0 then
     False
   else
@@ -694,22 +736,87 @@ derivedArgNeedsParens s =
     if c == '"' || c == '\'' then
       False
     else
-      c == '-' || derivedHasTopLevelSpace chars 0 (stringLength s) 0
+      c == '-' || derivedHasTopLevelSpace chars 0 (stringLength s) 0 q0
 
-derivedHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Bool
-derivedHasTopLevelSpace chars i n depth =
+-- The scan runs one direct loop per 256-character chunk under a halving split,
+-- so the interpreter's frame depth is logarithmic in the rendering's length
+-- rather than one frame per character; the split returns the bracket depth and
+-- the literal mode at its end so the right half resumes where the left stopped
+-- (a literal may cross a chunk boundary).
+derivedHasTopLevelSpace : Array Char -> Int -> Int -> Int -> Int -> Bool
+derivedHasTopLevelSpace chars i n depth q =
+  let (found, _, q2) = derivedSpaceSplit chars i n depth q
+  if found || q2 <= 0 then
+    found
+  else
+    let (blind, _, _) = derivedSpaceSplit chars i n depth (-1)
+    blind
+
+derivedSpaceSplit : Array Char -> Int -> Int -> Int -> Int -> (Bool, Int, Int)
+derivedSpaceSplit chars i n depth q =
+  if n - i <= 256 then
+    derivedSpaceRun chars i n depth q
+  else
+    let mid = i + (n - i) / 2
+    let (found, d2, q2) = derivedSpaceSplit chars i mid depth q
+    if found then (True, d2, q2) else derivedSpaceSplit chars mid n d2 q2
+
+-- Literal mode `q`: -1 blind, 0 outside a literal, 1 inside `"…"`, 2 after a
+-- backslash inside `"…"`, 3 inside `'…'`, 4 after a backslash inside `'…'`.
+-- Only `q == 0` opens a literal; a blind scan never leaves -1.
+-- The mode is an `Int`: a six-constructor `data` for it measured +63 funcs and
+-- +46 KB over the wasm modules corpus.
+derivedSpaceRun : Array Char -> Int -> Int -> Int -> Int -> (Bool, Int, Int)
+derivedSpaceRun chars i n depth q =
   if i >= n then
-    False
+    (False, depth, q)
   else
     let c = arrayGetUnsafe i chars
-    if c == ' ' && depth == 0 then
-      True
+    if q == 1 then
+      derivedSpaceRun
+        chars
+        (i + 1)
+        n
+        depth
+        (if c == '\\' then 2 else if c == '"' then 0 else 1)
+    else if q == 2 then
+      derivedSpaceRun chars (i + 1) n depth 1
+    else if q == 3 then
+      derivedSpaceRun
+        chars
+        (i + 1)
+        n
+        depth
+        (if c == '\\' then 4 else if c == '\'' then 0 else 3)
+    else if q == 4 then
+      derivedSpaceRun chars (i + 1) n depth 3
+    else if q == 0 && (c == '"' || c == '\'') && derivedOpensLit chars i then
+      derivedSpaceRun chars (i + 1) n depth (if c == '"' then 1 else 3)
+    else if c == ' ' && depth == 0 then
+      (True, depth, q)
     else if c == '(' || c == '[' || c == '{' then
-      derivedHasTopLevelSpace chars (i + 1) n (depth + 1)
+      derivedSpaceRun chars (i + 1) n (depth + 1) q
     else if c == ')' || c == ']' || c == '}' then
-      derivedHasTopLevelSpace chars (i + 1) n (depth - 1)
+      derivedSpaceRun chars (i + 1) n (depth - 1) q
     else
-      derivedHasTopLevelSpace chars (i + 1) n depth
+      derivedSpaceRun chars (i + 1) n depth q
+
+-- A quote opens a literal only at the start of the text or after a character
+-- the renderers print before one; a quote after anything else (`5'`, `A'`, `+'`,
+-- `k=`) is part of a name or of free text.
+derivedOpensLit : Array Char -> Int -> Bool
+derivedOpensLit chars i =
+  if i == 0 then
+    True
+  else
+    let p = arrayGetUnsafe (i - 1) chars
+    p == ' '
+      || p == '('
+      || p == '['
+      || p == '{'
+      || p == '|'
+      || p == ','
+      || p == ':'
 
 -- # Hashing
 
@@ -1662,8 +1769,7 @@ export impl Foldable List where
   fold _ acc [] = acc
   fold f acc (x :: xs) = fold f (f acc x) xs
   foldUntil = foldUntilList
-  foldRight _ acc [] = acc
-  foldRight f acc (x :: xs) = f x (foldRight f acc xs)
+  foldRight f acc xs = fold (a x => f x a) acc (listRevMap identity xs [])
   toList = identity
   isEmpty [] = True
   isEmpty _ = False
@@ -1725,24 +1831,27 @@ export interface Traversable t requires Mappable t, Foldable t where
 -- > sequence ([Ok 1, Ok 2, Ok 3] : List (Result String Int))
 -- Ok [1, 2, 3]
 
--- Each `traverse` impl is a single clause with an inner `match`, not separate
--- per-constructor clauses: the multi-clause form of a generic `Thenable m =>`
--- method whose body has a return-position `pure` loops in eval (dict-passing ×
--- multi-clause desugar).  Do not split them back out.
--- lint-disable-next-line rule-match-on-param
+-- Each `traverse` impl is a single clause, not separate per-constructor
+-- clauses: the multi-clause form of a generic `Thenable m =>` method whose
+-- body has a return-position `pure` loops in eval (dict-passing × multi-clause
+-- desugar).  Do not split them back out.  `Option` and `Result` use an inner
+-- `match`; `List` is a left fold through `foldThen` collecting the results
+-- reversed, because a recursion nesting `andThen` once per element overflows
+-- wasm's stack.
 export impl Traversable List where
-  traverse f xs = match xs
-    [] => pure []
-    x :: rest => andThen (f x) (y => map (y :: _) (traverse f rest))
+  traverse f xs =
+    map
+      (ys => listRevMap identity ys [])
+      (foldThen (acc x => map (:: acc) (f x)) [] xs)
 
--- Same single-clause-plus-match shape as `Traversable List` above, same reason.
+-- Single clause with an inner `match`, for the reason above.
 -- lint-disable-next-line rule-match-on-param
 export impl Traversable Option where
   traverse f opt = match opt
     None => pure None
     Some x => map Some (f x)
 
--- Same single-clause-plus-match shape as `Traversable List` above, same reason.
+-- Single clause with an inner `match`, for the reason above.
 -- lint-disable-next-line rule-match-on-param
 export impl Traversable (Result e) where
   traverse f res = match res

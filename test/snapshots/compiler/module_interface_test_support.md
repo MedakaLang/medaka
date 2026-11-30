@@ -8,17 +8,15 @@ stages=DESUGAR,MARK
 -- mid, entry, the rendering of a report, and the scratch stdlib and spawned
 -- binary the file-writing tests run against.
 import test_process.{underRoot, medakaBin}
-import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl}
 import types.publish.{ModDiags, TcDiag(..), TcReport(..), ppPubScheme}
-import types.tc_types.{DriveOutputs(..), GraphCtx}
-import types.typecheck.{
-  defaultDriveInputs, checkModulesChainReportForGraph, chainArgs
-}
+import types.tc_types.{DriveOutputs(..), GraphCtx, StepKeys(..)}
+import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
+import types.typecheck.{defaultDriveInputs, checkModulesChainReportForGraph}
 
 -- The drive's value-main argument for a graph whose entry is no value `main`.
 export
@@ -38,14 +36,12 @@ keyedDrive : Int ->
   ((TcReport, DriveOutputs), GraphCtx)
 keyedDrive seed chainKey runtime core mods =
   checkModulesChainReportForGraph
-    (chainArgs
-      defaultDriveInputs
-      noValueMain
-      (Some (seed, seed + 1))
-      chainKey
-      (Recording (stepKeys mods))
-      runtime
-      core
+    defaultDriveInputs
+    noValueMain
+    chainKey
+    (Recording (stepKeys mods))
+    (resolveGraph
+      (keyedWalk runtime core (seed, seed + 1))
       (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
 
 -- [keyedDrive] with no prelude declarations.
@@ -71,9 +67,13 @@ graphOf : Unit -> GraphCtx
 graphOf _ =
   snd
     (checkModulesChainReportForGraph
-      (chainArgs defaultDriveInputs noValueMain None "" (Recording [
-        None,
-      ]) [] (desugar (parse "data Option a = None | Some a")) [
+      defaultDriveInputs
+      noValueMain
+      ""
+      (Recording [None])
+      (resolveGraph (openWalk
+        []
+        (desugar (parse "data Option a = None | Some a"))) [
         ("m", desugar (parseLocated "export data Q = Q Int")),
       ]))
 
@@ -187,19 +187,19 @@ underCheckRoot root env verb =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test_process") ((mem "underRoot" false) (mem "medakaBin" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "TcDiag" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "GraphCtx" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkModulesChainReportForGraph" false) (mem "chainArgs" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "GraphCtx" false) (mem "StepKeys" true))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "keyedWalk" false) (mem "openWalk" false) (mem "resolveGraph" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkModulesChainReportForGraph" false))))
 (DTypeSig true "noValueMain" (TyCon "Bool"))
 (DFunDef false "noValueMain" () (EVar "False"))
 (DTypeSig true "keyedDrive" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))))
-(DFunDef false "keyedDrive" ((PVar "seed") (PVar "chainKey") (PVar "runtime") (PVar "core") (PVar "mods")) (EApp (EVar "checkModulesChainReportForGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EApp (EVar "Some") (ETuple (EVar "seed") (EBinOp "+" (EVar "seed") (ELit (LInt 1)))))) (EVar "chainKey")) (EApp (EVar "Recording") (EApp (EVar "stepKeys") (EVar "mods")))) (EVar "runtime")) (EVar "core")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EApp (EVar "snd") (EVar "m"))))))) (EVar "mods")))))
+(DFunDef false "keyedDrive" ((PVar "seed") (PVar "chainKey") (PVar "runtime") (PVar "core") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EVar "chainKey")) (EApp (EVar "Recording") (EApp (EVar "stepKeys") (EVar "mods")))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EApp (EVar "keyedWalk") (EVar "runtime")) (EVar "core")) (ETuple (EVar "seed") (EBinOp "+" (EVar "seed") (ELit (LInt 1)))))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EApp (EVar "snd") (EVar "m"))))))) (EVar "mods")))))
 (DTypeSig true "bareDrive" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))
 (DFunDef false "bareDrive" ((PVar "seed") (PVar "chainKey") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "keyedDrive") (EVar "seed")) (EVar "chainKey")) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString ""))))) (EVar "mods")))
 (DTypeSig true "stepKeys" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -207,7 +207,7 @@ underCheckRoot root env verb =
 (DFunDef false "stepKeys" ((PList PWild)) (EListLit (EVar "None")))
 (DFunDef false "stepKeys" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "::" (EApp (EVar "Some") (EApp (EVar "snd") (EVar "m"))) (EApp (EVar "stepKeys") (EVar "rest"))))
 (DTypeSig true "graphOf" (TyFun (TyCon "Unit") (TyCon "GraphCtx")))
-(DFunDef false "graphOf" (PWild) (EApp (EVar "snd") (EApp (EVar "checkModulesChainReportForGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EVar "None")) (ELit (LString ""))) (EApp (EVar "Recording") (EListLit (EVar "None")))) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString "data Option a = None | Some a"))))) (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (ELit (LString "export data Q = Q Int"))))))))))
+(DFunDef false "graphOf" (PWild) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (ELit (LString ""))) (EApp (EVar "Recording") (EListLit (EVar "None")))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString "data Option a = None | Some a")))))) (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (ELit (LString "export data Q = Q Int"))))))))))
 (DTypeSig true "leafSrc" (TyCon "String"))
 (DFunDef false "leafSrc" () (EApp (EVar "joinNl") (EListLit (ELit (LString "export data Box a = Box a | Empty")) (ELit (LString "export wrap x = Box x")) (ELit (LString "export unwrap : Box Int -> Int")) (ELit (LString "unwrap b = match b")) (ELit (LString "  Box n => n")) (ELit (LString "  Empty => 0")))))
 (DTypeSig true "midSrc" (TyFun (TyCon "String") (TyCon "String")))
@@ -233,19 +233,19 @@ underCheckRoot root env verb =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test_process") ((mem "underRoot" false) (mem "medakaBin" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "TcDiag" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "GraphCtx" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkModulesChainReportForGraph" false) (mem "chainArgs" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "GraphCtx" false) (mem "StepKeys" true))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "keyedWalk" false) (mem "openWalk" false) (mem "resolveGraph" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkModulesChainReportForGraph" false))))
 (DTypeSig true "noValueMain" (TyCon "Bool"))
 (DFunDef false "noValueMain" () (EVar "False"))
 (DTypeSig true "keyedDrive" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))))
-(DFunDef false "keyedDrive" ((PVar "seed") (PVar "chainKey") (PVar "runtime") (PVar "core") (PVar "mods")) (EApp (EVar "checkModulesChainReportForGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EApp (EVar "Some") (ETuple (EVar "seed") (EBinOp "+" (EVar "seed") (ELit (LInt 1)))))) (EVar "chainKey")) (EApp (EVar "Recording") (EApp (EVar "stepKeys") (EVar "mods")))) (EVar "runtime")) (EVar "core")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EApp (EVar "snd") (EVar "m"))))))) (EVar "mods")))))
+(DFunDef false "keyedDrive" ((PVar "seed") (PVar "chainKey") (PVar "runtime") (PVar "core") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EVar "chainKey")) (EApp (EVar "Recording") (EApp (EVar "stepKeys") (EVar "mods")))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EApp (EVar "keyedWalk") (EVar "runtime")) (EVar "core")) (ETuple (EVar "seed") (EBinOp "+" (EVar "seed") (ELit (LInt 1)))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EApp (EVar "snd") (EVar "m"))))))) (EVar "mods")))))
 (DTypeSig true "bareDrive" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))
 (DFunDef false "bareDrive" ((PVar "seed") (PVar "chainKey") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "keyedDrive") (EVar "seed")) (EVar "chainKey")) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString ""))))) (EVar "mods")))
 (DTypeSig true "stepKeys" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -253,7 +253,7 @@ underCheckRoot root env verb =
 (DFunDef false "stepKeys" ((PList PWild)) (EListLit (EVar "None")))
 (DFunDef false "stepKeys" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "::" (EApp (EVar "Some") (EApp (EVar "snd") (EVar "m"))) (EApp (EVar "stepKeys") (EVar "rest"))))
 (DTypeSig true "graphOf" (TyFun (TyCon "Unit") (TyCon "GraphCtx")))
-(DFunDef false "graphOf" (PWild) (EApp (EVar "snd") (EApp (EVar "checkModulesChainReportForGraph") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (EVar "None")) (ELit (LString ""))) (EApp (EVar "Recording") (EListLit (EVar "None")))) (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString "data Option a = None | Some a"))))) (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (ELit (LString "export data Q = Q Int"))))))))))
+(DFunDef false "graphOf" (PWild) (EApp (EVar "snd") (EApp (EApp (EApp (EApp (EApp (EVar "checkModulesChainReportForGraph") (EVar "defaultDriveInputs")) (EVar "noValueMain")) (ELit (LString ""))) (EApp (EVar "Recording") (EListLit (EVar "None")))) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EListLit)) (EApp (EVar "desugar") (EApp (EVar "parse") (ELit (LString "data Option a = None | Some a")))))) (EListLit (ETuple (ELit (LString "m")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (ELit (LString "export data Q = Q Int"))))))))))
 (DTypeSig true "leafSrc" (TyCon "String"))
 (DFunDef false "leafSrc" () (EApp (EVar "joinNl") (EListLit (ELit (LString "export data Box a = Box a | Empty")) (ELit (LString "export wrap x = Box x")) (ELit (LString "export unwrap : Box Int -> Int")) (ELit (LString "unwrap b = match b")) (ELit (LString "  Box n => n")) (ELit (LString "  Empty => 0")))))
 (DTypeSig true "midSrc" (TyFun (TyCon "String") (TyCon "String")))

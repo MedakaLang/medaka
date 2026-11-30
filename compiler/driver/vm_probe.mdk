@@ -5,6 +5,13 @@ import tools.vm_run.{
 import backend.package_interface.{decodeInterface}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
 import driver.front_gate.{frontGate}
+import frontend.resolve.{
+  openWalk,
+  resolveGraph,
+  resolvedCore,
+  resolvedModules,
+  resolvedRuntime,
+}
 import types.target_profile.{selectedProfile}
 import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, reportErrorMessages
@@ -27,7 +34,7 @@ import ir.core_ir_lower.{ctorFieldTypeNames, noInlineFnNames}
 import ir.core_pass.{defaultPassConfig}
 import types.tc_types.{ElabResult}
 import frontend.ast.{externDecls}
-import support.path.{dirOf}
+import driver.package_graph.{entryDirOf}
 import test_process.{
   medakaRoot, scratchDir, boundedVerb, boundedVerbSeconds, buildWithGc
 }
@@ -145,7 +152,11 @@ checkVm expected anyMain runtime core modules = do
     diManifestRequests = [ExactEntry entryKey HostInvocation],
   }
   let (elab, report, _) =
-    elaborateModulesWithReport inputs False None runtime core modules
+    elaborateModulesWithReport
+      inputs
+      False
+      None
+      (resolveGraph (openWalk runtime core) modules)
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   checked <- match report.trChecked
@@ -258,13 +269,14 @@ runVmSplit mode libs entryPath arguments = do
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
   let catalog =
     join "\n" (filter (startsWith "export extern data ") (lines coreSource))
+  let home = entryDirOf (medakaRoot () ++ "/stdlib") entryPath
   let roots = match mode
-    PreludeFree => [dirOf entryPath]
-    WithPrelude => [dirOf entryPath, medakaRoot () ++ "/stdlib"]
+    PreludeFree => [home]
+    WithPrelude => [home, medakaRoot () ++ "/stdlib"]
   loaded <- mapErr
     loadErrorMessage
     (loadProgramFilesLocatedE (_ => None) entryPath roots)
-  let deps = readDeps (findProjectRootOrSelf (dirOf entryPath))
+  let deps = readDeps (findProjectRootOrSelf home)
   let libKeys = map (lib => (lib, libraryKey deps roots lib)) libs
   let unknown =
     filter ((_, key) => not (any ((name, _, _) => name == key) loaded)) libKeys
@@ -556,18 +568,16 @@ runVmPackage entryPath host interfacePath arguments = do
       flat
       owned
       (siblingPairsOf roots loaded)
-  let runtime = front.fgRuntimeD
-  let core = front.fgCoreD
-  let desugared = front.fgModsD
+  let runtime = resolvedRuntime front.fgResolved
+  let core = resolvedCore front.fgResolved
+  let desugared = resolvedModules front.fgResolved
   let driver = EntryKey "async" "runAsyncMain"
   let (elab, report, outputs) =
     elaborateModulesWithReport
       (executedMainInputs inputs driver desugared)
       (valueMainCandidate core desugared)
       (Some "runAsyncMain")
-      runtime
-      core
-      desugared
+      front.fgResolved
   let errors = reportErrorMessages report
   _ <- if isEmpty errors then Ok () else Err (join "\n" errors)
   (executedCore, executedModules) <- executedTrees

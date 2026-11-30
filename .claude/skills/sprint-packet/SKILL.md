@@ -218,6 +218,11 @@ that pass would otherwise raise a day later.
    reference is `docs/stdlib/index.md`, name-by-name; `rule-stdlib-reimpl` in
    `compiler/tools/lint.mdk` is a floor, not the check — it cannot see a
    renamed reimplementation.)
+   A helper copied because "the import direction forbids reuse", or because
+   sharing it moves goldens or closure pins, is a stop, not a disclosure:
+   look for a module both sides already import (a `support` or `*_support`
+   module) and put the helper there in the same slice, or have the packet
+   license the churn (R50, R51).
 2. **Where did the new code land, and does that match the placement and
    shape the contract stated?** Name the directory, and for a module the
    contract gave a shape (responsibility, exports, forbidden imports), say

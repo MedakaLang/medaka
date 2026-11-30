@@ -774,7 +774,7 @@ RPAREN
 INTERP_END ""
 STRING "Ok _"
 INTERP_OPEN "Err "
-IDENT "derivedShowWrap"
+IDENT "derivedDebugWrap"
 LPAREN
 IDENT "debug"
 IDENT "e"

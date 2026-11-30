@@ -1,5 +1,5 @@
 # META
-source_lines=1373
+source_lines=1380
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -669,14 +669,14 @@ charAtStr s i = arrayGetUnsafe 0 (toChars (stringSlice i (i + 1) s))
 
 -- The first index in [i, n) whose character is not `blank`, or n.
 firstNonSpaceStr : (Char -> Bool) -> String -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-firstNonSpaceStr blank s i n
-  | i >= n = n
-  -- Bound: one string probed one position at a time over its whitespace run; linear on the native runtime (the one-entry cursor cache resumes the codepoint walk) and quadratic on WasmGC for a long run beside non-ASCII text.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | blank (charAtStr s i) = firstNonSpaceStr blank s (i + 1) n
-  | otherwise = i
+firstNonSpaceStr blank s i0 n = go i0
+  where
+    go i
+      | i >= n = n
+      -- Bound: one string probed one position at a time over its whitespace run; linear on the native runtime (the one-entry cursor cache resumes the codepoint walk) and quadratic on WasmGC for a long run beside non-ASCII text.
+      -- lint-disable-next-line rule-reslice-in-loop
+      | blank (charAtStr s i) = go (i + 1)
+      | otherwise = i
 
 -- The last index in [lo, i] whose character is not `blank`, or lo - 1 when
 -- there is none. Callers pass lo = 0 for a whole string, or a lo that is
@@ -762,16 +762,23 @@ foldedEqualFrom a b n = go 0
       | otherwise =
         let pa = stringCodepointAtByte a i
         let ca = pa / 8
-        if asciiFold ca == asciiFold (stringCodepointAtByte b i / 8) then
+        if asciiLowerCode ca
+          == asciiLowerCode (stringCodepointAtByte b i / 8) then
           go (i + pa - ca * 8)
         else
           False
 
-asciiFold : Int -> Int
--- Spelled apart from lowerCode in sqlite/lib/sqlite.mdk and asciiFoldByte in
--- bytes.mdk: no module exports the fold, and an identical body trips
--- rule-duplicate-body at the sqlite site, which this file cannot suppress.
-asciiFold c = c + (if c >= 65 && c <= 90 then 32 else 0)
+{- | Returns the code of the lower-case ASCII letter for an upper-case one
+   (`A` to `Z`, codes 65 to 90). Every other code, non-ASCII codes included,
+   is returned unchanged.
+
+   > asciiLowerCode 65
+   97
+   > asciiLowerCode 201
+   201 -}
+export
+asciiLowerCode : Int -> Int
+asciiLowerCode c = c + (if c >= 65 && c <= 90 then 32 else 0)
 
 {- | The string with its first character in uppercase.
 
@@ -1473,7 +1480,7 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig false "charAtStr" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Char"))))
 (DFunDef false "charAtStr" ((PVar "s") (PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "toChars") (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "s")))))
 (DTypeSig false "firstNonSpaceStr" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "firstNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EApp (EApp (EApp (EVar "firstNonSpaceStr") (EVar "blank")) (EVar "s")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "firstNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "lastNonSpaceStr" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "lastNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i") (PVar "lo")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EBinOp "-" (EVar "lo") (ELit (LInt 1))) (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EApp (EApp (EApp (EVar "lastNonSpaceStr") (EVar "blank")) (EVar "s")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "firstNonSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -1487,9 +1494,9 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "equalsIgnoreCaseAscii" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "n") (EApp (EVar "stringByteLength") (EVar "b"))) (EApp (EApp (EApp (EVar "foldedEqualFrom") (EVar "a")) (EVar "b")) (EVar "n"))))))
 (DTypeSig false "foldedEqualFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "foldedEqualFrom" ((PVar "a") (PVar "b") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "a")) (EVar "i"))) (DoLet false false (PVar "ca") (EBinOp "/" (EVar "pa") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "asciiFold") (EVar "ca")) (EApp (EVar "asciiFold") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "b")) (EVar "i")) (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "-" (EBinOp "+" (EVar "i") (EVar "pa")) (EBinOp "*" (EVar "ca") (ELit (LInt 8))))) (EVar "False")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
-(DTypeSig false "asciiFold" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "asciiFold" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
+(DFunDef false "foldedEqualFrom" ((PVar "a") (PVar "b") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "a")) (EVar "i"))) (DoLet false false (PVar "ca") (EBinOp "/" (EVar "pa") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "asciiLowerCode") (EVar "ca")) (EApp (EVar "asciiLowerCode") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "b")) (EVar "i")) (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "-" (EBinOp "+" (EVar "i") (EVar "pa")) (EBinOp "*" (EVar "ca") (ELit (LInt 8))))) (EVar "False")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig true "asciiLowerCode" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "asciiLowerCode" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
 (DTypeSig true "capitalize" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EVar "charToStr") (EApp (EVar "charToUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "toChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "replace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -1705,7 +1712,7 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig false "charAtStr" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Char"))))
 (DFunDef false "charAtStr" ((PVar "s") (PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "toChars") (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "s")))))
 (DTypeSig false "firstNonSpaceStr" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "firstNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EApp (EApp (EApp (EVar "firstNonSpaceStr") (EVar "blank")) (EVar "s")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "firstNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "lastNonSpaceStr" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "lastNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i") (PVar "lo")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EBinOp "-" (EVar "lo") (ELit (LInt 1))) (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EApp (EApp (EApp (EVar "lastNonSpaceStr") (EVar "blank")) (EVar "s")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "firstNonSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -1719,9 +1726,9 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "equalsIgnoreCaseAscii" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "n") (EApp (EVar "stringByteLength") (EVar "b"))) (EApp (EApp (EApp (EVar "foldedEqualFrom") (EVar "a")) (EVar "b")) (EVar "n"))))))
 (DTypeSig false "foldedEqualFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "foldedEqualFrom" ((PVar "a") (PVar "b") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "a")) (EVar "i"))) (DoLet false false (PVar "ca") (EBinOp "/" (EVar "pa") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "asciiFold") (EVar "ca")) (EApp (EVar "asciiFold") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "b")) (EVar "i")) (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "-" (EBinOp "+" (EVar "i") (EVar "pa")) (EBinOp "*" (EVar "ca") (ELit (LInt 8))))) (EVar "False")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
-(DTypeSig false "asciiFold" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "asciiFold" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
+(DFunDef false "foldedEqualFrom" ((PVar "a") (PVar "b") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "pa") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "a")) (EVar "i"))) (DoLet false false (PVar "ca") (EBinOp "/" (EVar "pa") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "asciiLowerCode") (EVar "ca")) (EApp (EVar "asciiLowerCode") (EBinOp "/" (EApp (EApp (EVar "stringCodepointAtByte") (EVar "b")) (EVar "i")) (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "-" (EBinOp "+" (EVar "i") (EVar "pa")) (EBinOp "*" (EVar "ca") (ELit (LInt 8))))) (EVar "False")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
+(DTypeSig true "asciiLowerCode" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "asciiLowerCode" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
 (DTypeSig true "capitalize" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EVar "charToStr") (EApp (EVar "charToUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "toChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "replace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))

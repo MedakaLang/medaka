@@ -109,17 +109,21 @@ Testing "total splits over ++" [native] ... OK (100 tests passed)
   ok   total.mdk:12: total of an empty list is 0 [native]
 
 total.mdk: 1/1 passed
+
+total.mdk: total 4/4 passed
 ```
 
 Both doctests matched, the property held for its 100 generated pairs, and the named
-test passed. The `main` at the bottom is there only so the file also runs with
-`medaka run`.
+test passed. The last line counts all four. The `main` at the bottom is there
+only so the file also runs with `medaka run`.
 
 `test` compiles the file with the native backend, the same one `medaka build`
 uses, and runs the doctests, properties and named tests through that binary,
 which is what the `[native]` on each line records. `--engines eval` runs them in
 the interpreter instead, and `--engines eval,native` runs them under both and
-fails if either engine fails. The interpreter starts faster, but it does not bind
+fails if either engine fails. `--engines wasm` builds them for WebAssembly and
+runs them under Node; it needs a Wasm emitter (`MEDAKA_WASM_EMITTER`),
+`wasm-tools` and `node`. The interpreter starts faster, but it does not bind
 file, environment or process primitives and has no tail-call elimination, so a
 test that passes natively can fail there.
 

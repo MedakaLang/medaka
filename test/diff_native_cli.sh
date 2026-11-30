@@ -499,9 +499,9 @@ if [ "$TEST_WIRED" = 1 ]; then
 
   # 3. Flags behave as with an explicit target: --filter narrows the walk, and
   #    stdout AND exit code match `medaka test <root>` with the same flags. The
-  #    exit code is compared, not fixed: a directory run currently fails a file
-  #    whose tests all miss the filter (top.mdk here), and that is the explicit
-  #    target's behavior to keep or change, not this path's.
+  #    exit code is compared, not fixed: a directory run passes a file whose
+  #    tests all miss the filter (top.mdk here) while another file matched, and
+  #    both paths must agree on that.
   nt_run "$nt/proj/sub" --engines eval --filter inner --seed 7 --cases 5
   nt_flag_out=$nt_out; nt_flag_rc=$nt_rc
   nt_run "$nt/noproj" --engines eval --filter inner --seed 7 --cases 5 "$proj_root"
@@ -820,10 +820,11 @@ esac
 # the target path and a golden would pin the harness's cwd along with it.
 #
 # `"engine"` is asserted at the TOP LEVEL specifically — each `tests` entry
-# carries its own `"engine"` too, so a top-level regression is invisible to a
-# bare substring search. `"file"` is the first field of the envelope
-# (cliTestReportJson, compiler/tools/test_cmd.mdk), so `","engine":"native",`
-# can only match after it closes; a nested one is preceded by a bare comma.
+# and each doctest example carries its own `"engine"` too, so a top-level
+# regression is invisible to a bare substring search. `"file"` and `"engine"`
+# are the envelope's first two fields (cliGradedTestReportJson,
+# compiler/tools/test_cmd.mdk), so the match is anchored on the envelope's own
+# prefix, `{"file":"<path>","engine":"native",`, which no nested row can supply.
 # `native` because no engine flag is passed and native is the default.
 #
 # The fixture's single `test` decl has a bare-operator body, the shape with no
@@ -833,7 +834,7 @@ tj_f="$FIX/test/test_decl_json.mdk"
 tj_json="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" test --json "$tj_f" 2>/dev/null)"
 tj_rc=$?
 tj_ok=1
-case "$tj_json" in '{"file":"'*'","engine":"native",'*) ;; *) tj_ok=0 ;; esac
+case "$tj_json" in '{"file":"'"$tj_f"'","engine":"native",'*) ;; *) tj_ok=0 ;; esac
 case "$tj_json" in *'"name":"a bare binop body still reports its own line","line":'*'"status":"pass"'*) ;; *) tj_ok=0 ;; esac
 case "$tj_json" in *'"line":0,'*) tj_ok=0 ;; esac
 if [ "$tj_ok" -eq 1 ] && [ "$tj_rc" -eq 0 ]; then

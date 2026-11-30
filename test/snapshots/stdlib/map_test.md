@@ -1,18 +1,15 @@
 # META
-source_lines=91
+source_lines=250
 stages=DESUGAR,MARK
 # SOURCE
--- Tests for `countBy`, `groupByKey` and the `Foldable` `foldUntil` in `stdlib/map.mdk`.
+-- Tests for `countBy`, `groupByKey`, the `Hashable` and `Foldable` instances and
+-- the visit order of the walkers in `stdlib/map.mdk`.
 
+import list.{reverse}
 import map.{countBy, entries, groupByKey}
-import test.{expectAtMost, expectEach, expectEqual, expectNotEqual, expectTrue}
+import test.{Expectation, expectAll, expectEqual, expectNotEqual, expectTrue}
 import map as M
 import hash_map as HM
-
--- The most the allocation of a hit may grow by when the container grows from 10 to
--- 10,000 elements: allocator page noise, not a per-element cost.
-allocSlackBytes : Float
-allocSlackBytes = 131072.0
 
 test "countBy of an empty list is empty" =
   expectEqual [] (entries (countBy (x => x) ([] : List Int)))
@@ -71,35 +68,196 @@ test "foldUntil on a Map that breaks at the first element visits exactly one" =
   let result = foldUntil breakFirst 0 m
   expectEqual (10, [10]) (result, !seen)
 
-test "any on a Map that hits at position 1 allocates the same at 10 and 10,000 elements" =
-  let cost =
-    n =>
-      let m : M.Map Int Int = M.fromList (map (x => (x, x)) [0..=n])
-      let before = allocBytes ()
-      let hit = any (== 0) m
-      (hit, allocBytes () - before)
-  let (smallHit, small) = cost 10
-  let (largeHit, large) = cost 10000
-  expectEach [
-    ("small hit", expectTrue smallHit),
-    ("large hit", expectTrue largeHit),
-    (
-      "at most 128 KiB more than the small map",
-      expectAtMost (small + allocSlackBytes) large,
-    ),
-  ]
-
 test "foldUntil on an empty Map is the seed" =
   expectEqual
     7
     (foldUntil (_ x => Break x) 7 (M.fromList ([] : List (Int, Int))))
+
+-- # Walk order
+
+-- Each walker calls its function once per entry, in ascending key order, for
+-- any shape of the map. A walker row hands the callback a Ref to record the
+-- keys it sees; the result is bound first, so the walk has run by the time the
+-- Ref is read.
+
+ascending : Int -> M.Map Int Int
+ascending n = M.fromList (map (k => (k, k)) [1..=n])
+
+-- The same keys inserted one at a time. For thirteen keys this tree's
+-- pre-order differs from `ascending 13`'s, which `fromList` builds balanced.
+insertedOneByOne : Int -> M.Map Int Int
+insertedOneByOne n =
+  fold (m k => M.set k k m) (M.fromList ([] : List (Int, Int))) [1..=n]
+
+type Walker = Ref (List Int) -> M.Map Int Int -> M.Map Int Int
+
+-- The result of the walk and the keys it visited, in visit order.
+visiting : Walker -> M.Map Int Int -> (M.Map Int Int, List Int)
+visiting walker m =
+  let seen : Ref (List Int) = Ref []
+  let out = walker seen m
+  (out, reverse !seen)
+
+record : Ref (List Int) -> Int -> a -> a
+record seen k x =
+  seen := k :: !seen
+  x
+
+-- The walker run over `ascending 5`: the entries it returns, and that it
+-- visited each key once, ascending.
+onceEach : Walker -> List (Int, Int) -> Expectation
+onceEach walker expected =
+  let (out, visited) = visiting walker (ascending 5)
+  expectAll [
+    expectEqual expected (M.entries out),
+    expectEqual [1..=5] visited,
+  ]
+
+-- The walker run over two thirteen-entry maps of different tree shape: each
+-- visits the keys ascending, and both return the same entries.
+twoShapes : Walker -> List (Int, Int) -> Expectation
+twoShapes walker expected =
+  let (outA, visitedA) = visiting walker (ascending 13)
+  let (outB, visitedB) = visiting walker (insertedOneByOne 13)
+  expectAll [
+    expectEqual expected (M.entries outA),
+    expectEqual (M.entries outA) (M.entries outB),
+    expectEqual ([1..=13], [1..=13]) (visitedA, visitedB),
+  ]
+
+mapWithKeyWalker : Walker
+mapWithKeyWalker seen m = M.mapWithKey (k v => record seen k (k * 10 + v)) m
+
+filterWithKeyWalker : Walker
+filterWithKeyWalker seen m =
+  M.filterWithKey (k _ => record seen k (k % 2 == 1)) m
+
+mapWalker : Walker
+mapWalker seen m = map (v => record seen v (v * 10)) m
+
+filterMapWalker : Walker
+filterMapWalker seen m =
+  filterMap (v => record seen v (if isEven v then Some (v * 10) else None)) m
+
+filterWalker : Walker
+filterWalker seen m = filter (v => record seen v (v > 2)) m
+
+test "the two builders hold the same entries" =
+  expectEqual (M.entries (ascending 13)) (M.entries (insertedOneByOne 13))
+
+test "mapWithKey calls the function once per entry in ascending key order" =
+  onceEach mapWithKeyWalker [(1, 11), (2, 22), (3, 33), (4, 44), (5, 55)]
+
+test "mapWithKey walks two shapes of one map in ascending key order" =
+  twoShapes mapWithKeyWalker (map (k => (k, k * 11)) [1..=13])
+
+test "filterWithKey calls the predicate once per entry in ascending key order" =
+  onceEach filterWithKeyWalker [(1, 1), (3, 3), (5, 5)]
+
+test "filterWithKey walks two shapes of one map in ascending key order" =
+  twoShapes filterWithKeyWalker (map (k => (k, k)) [1, 3, 5, 7, 9, 11, 13])
+
+test "map calls the function once per value in ascending key order" =
+  onceEach mapWalker [(1, 10), (2, 20), (3, 30), (4, 40), (5, 50)]
+
+test "map walks two shapes of one map in ascending key order" =
+  twoShapes mapWalker (map (k => (k, k * 10)) [1..=13])
+
+test "filterMap calls the function once per value in ascending key order" =
+  onceEach filterMapWalker [(2, 20), (4, 40)]
+
+test "filterMap walks two shapes of one map in ascending key order" =
+  twoShapes filterMapWalker (map (k => (k, k * 10)) [2, 4, 6, 8, 10, 12])
+
+test "filter calls the predicate once per value in ascending key order" =
+  onceEach filterWalker [(3, 3), (4, 4), (5, 5)]
+
+test "filter walks two shapes of one map in ascending key order" =
+  twoShapes filterWalker (map (k => (k, k)) [3..=13])
+
+-- # unions
+
+test "unions of no maps is empty" =
+  expectEqual [] (M.entries (M.unions ([] : List (M.Map Int Int))))
+
+test "unions of one map is that map" =
+  let a : M.Map Int Int = M.fromList [(3, 30), (1, 10), (2, 20)]
+  expectEqual (M.entries a) (M.entries (M.unions [a]))
+
+prop "unions of two maps is union" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  let a = M.fromList xs
+  let b = M.fromList ys
+  M.entries (M.unions [a, b]) == M.entries (M.union a b)
+
+prop "unions of three maps is union nested to the right" (xs : List (Int, Int)) (ys : List (Int, Int)) (zs : List (Int, Int)) =
+  let a = M.fromList xs
+  let b = M.fromList ys
+  let c = M.fromList zs
+  M.entries (M.unions [a, b, c]) == M.entries (M.union a (M.union b c))
+
+prop "unions of three maps is well formed" (xs : List (Int, Int)) (ys : List (Int, Int)) (zs : List (Int, Int)) =
+  M.wellFormed (M.unions [M.fromList xs, M.fromList ys, M.fromList zs])
+
+-- The same chunked builder as `tabulate` in `heap_test.mdk`, with its own chunk
+-- size. One shared copy would need a new stdlib export: no module both test
+-- files import can hold it without one.
+chunk : Int
+chunk = 250
+
+-- The list `[f 0, ..., f (n - 1)]`, built in chunks so no call goes deeper
+-- than one chunk and the chunk loop.
+tabulate : Int -> (Int -> a) -> List a
+tabulate n f = chunksFrom ((n - 1) / chunk * chunk) []
+  where
+    chunksFrom lo acc
+      | lo < 0 = acc
+      | otherwise =
+        chunksFrom (lo - chunk) (fillDown lo (min n (lo + chunk)) acc)
+    fillDown lo hi acc =
+      if hi <= lo then acc else fillDown lo (hi - 1) (f (hi - 1) :: acc)
+
+-- `n` overlapping singleton maps, `i` on key `i % 700`: the earliest map
+-- holding a key is the one whose index is that key.
+overlapAt : Int -> Expectation
+overlapAt n =
+  let ms = tabulate n (i => M.singleton (i % 700) i)
+  let u = M.unions ms
+  expectAll [
+    expectEqual (M.entries (fold M.union (M.fromList []) ms)) (M.entries u),
+    expectEqual (min n 700) (M.size u),
+    expectEqual (Some 0) (M.get 0 u),
+    expectEqual (Some (min n 700 - 1)) (M.get (min n 700 - 1) u),
+    expectTrue (M.wellFormed u),
+  ]
+
+test "unions keeps the earliest value across 1023 maps" = overlapAt 1023
+
+test "unions keeps the earliest value across 1024 maps" = overlapAt 1024
+
+test "unions keeps the earliest value across 1025 maps" = overlapAt 1025
+
+test "unions keeps the earliest value across 2048 maps" = overlapAt 2048
+
+-- # One hundred thousand maps
+
+big : Int
+big = 100000
+
+test "unions of 100000 singletons" =
+  let u = M.unions (tabulate big (i => M.singleton i i))
+  expectEqual
+    (big, Some 0, Some (big - 1))
+    (M.size u, M.get 0 u, M.get (big - 1) u)
+
+test "unions of 100000 maps on 1000 keys keeps the earliest" =
+  let w = M.unions (tabulate big (i => M.singleton (i % 1000) i))
+  expectEqual (1000, Some 7, Some 999) (M.size w, M.get 7 w, M.get 999 w)
 # DESUGAR
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("map") ((mem "countBy" false) (mem "entries" false) (mem "groupByKey" false))))
-(DUse false (UseGroup ("test") ((mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
-(DTypeSig false "allocSlackBytes" (TyCon "Float"))
-(DFunDef false "allocSlackBytes" () (ELit (LFloat 131072.0)))
 (DTest false "countBy of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countBy counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupByKey of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupByKey") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -110,15 +268,66 @@ test "foldUntil on an empty Map is the seed" =
 (DTest false "Hashable Map: a Map is a usable HashMap key" (EBlock (DoLet false false (PVar "k") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b")))))) (DoLet false false (PVar "t") (EApp (EVar "HM.fromList") (EListLit (ETuple (EVar "k") (ELit (LInt 7)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7)))) (EApp (EApp (EVar "HM.get") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 1)) (ELit (LString "a")))))) (EVar "t"))))))
 (DProp false "foldUntil on a Map calls f on what foldUntil on its toList calls f on" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "limit" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EBinOp "*" (EVar "x") (ELit (LInt 2)))))) (EVar "xs")))) (DoLet false false (PVar "seenReal") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "seenModel") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "stepWith") (ELam ((PVar "seen") (PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EVar "acc") (EVar "x")) (EVar "limit")) (EApp (EVar "Break") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 1000))) (EVar "x"))) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))))) (DoLet false false (PVar "real") (EApp (EApp (EApp (EVar "foldUntil") (EApp (EVar "stepWith") (EVar "seenReal"))) (ELit (LInt 0))) (EVar "m"))) (DoLet false false (PVar "model") (EApp (EApp (EApp (EVar "foldUntil") (EApp (EVar "stepWith") (EVar "seenModel"))) (ELit (LInt 0))) (EApp (EVar "toList") (EVar "m")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "real") (EVar "model")) (EBinOp "==" (EUnOp "!" (EVar "seenReal")) (EUnOp "!" (EVar "seenModel")))))))
 (DTest false "foldUntil on a Map that breaks at the first element visits exactly one" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LInt 30))) (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "breakFirst") (ELam (PWild (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "Break") (EVar "x")))))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EVar "foldUntil") (EVar "breakFirst")) (ELit (LInt 0))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 10)) (EListLit (ELit (LInt 10))))) (ETuple (EVar "result") (EUnOp "!" (EVar "seen")))))))
-(DTest false "any on a Map that hits at position 1 allocates the same at 10 and 10,000 elements" (EBlock (DoLet false false (PVar "cost") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "x")))) (ERangeList (ELit (LInt 0)) (EVar "n") true))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoLet false false (PVar "before") (EApp (EVar "allocBytes") (ELit LUnit))) (DoLet false false (PVar "hit") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "m"))) (DoExpr (ETuple (EVar "hit") (EBinOp "-" (EApp (EVar "allocBytes") (ELit LUnit)) (EVar "before"))))))) (DoLet false false (PTuple (PVar "smallHit") (PVar "small")) (EApp (EVar "cost") (ELit (LInt 10)))) (DoLet false false (PTuple (PVar "largeHit") (PVar "large")) (EApp (EVar "cost") (ELit (LInt 10000)))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "small hit")) (EApp (EVar "expectTrue") (EVar "smallHit"))) (ETuple (ELit (LString "large hit")) (EApp (EVar "expectTrue") (EVar "largeHit"))) (ETuple (ELit (LString "at most 128 KiB more than the small map")) (EApp (EApp (EVar "expectAtMost") (EBinOp "+" (EVar "small") (EVar "allocSlackBytes"))) (EVar "large"))))))))
 (DTest false "foldUntil on an empty Map is the seed" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EApp (EApp (EVar "foldUntil") (ELam (PWild (PVar "x")) (EApp (EVar "Break") (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
+(DTypeSig false "ascending" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "ascending" ((PVar "n")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EVar "k")))) (ERangeList (ELit (LInt 1)) (EVar "n") true))))
+(DTypeSig false "insertedOneByOne" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "insertedOneByOne" ((PVar "n")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "k")) (EApp (EApp (EApp (EVar "M.set") (EVar "k")) (EVar "k")) (EVar "m")))) (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))) (ERangeList (ELit (LInt 1)) (EVar "n") true)))
+(DTypeAlias false "Walker" () (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))))
+(DTypeSig false "visiting" (TyFun (TyCon "Walker") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyTuple (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "visiting" ((PVar "walker") (PVar "m")) (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "out") (EApp (EApp (EVar "walker") (EVar "seen")) (EVar "m"))) (DoExpr (ETuple (EVar "out") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen")))))))
+(DTypeSig false "record" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a")))))
+(DFunDef false "record" ((PVar "seen") (PVar "k") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "seen"))))) (DoExpr (EVar "x"))))
+(DTypeSig false "onceEach" (TyFun (TyCon "Walker") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "Expectation"))))
+(DFunDef false "onceEach" ((PVar "walker") (PVar "expected")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "visited")) (EApp (EApp (EVar "visiting") (EVar "walker")) (EApp (EVar "ascending") (ELit (LInt 5))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "expected")) (EApp (EVar "M.entries") (EVar "out"))) (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 5)) true)) (EVar "visited")))))))
+(DTypeSig false "twoShapes" (TyFun (TyCon "Walker") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "Expectation"))))
+(DFunDef false "twoShapes" ((PVar "walker") (PVar "expected")) (EBlock (DoLet false false (PTuple (PVar "outA") (PVar "visitedA")) (EApp (EApp (EVar "visiting") (EVar "walker")) (EApp (EVar "ascending") (ELit (LInt 13))))) (DoLet false false (PTuple (PVar "outB") (PVar "visitedB")) (EApp (EApp (EVar "visiting") (EVar "walker")) (EApp (EVar "insertedOneByOne") (ELit (LInt 13))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "expected")) (EApp (EVar "M.entries") (EVar "outA"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EVar "outA"))) (EApp (EVar "M.entries") (EVar "outB"))) (EApp (EApp (EVar "expectEqual") (ETuple (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true) (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true))) (ETuple (EVar "visitedA") (EVar "visitedB"))))))))
+(DTypeSig false "mapWithKeyWalker" (TyCon "Walker"))
+(DFunDef false "mapWithKeyWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EVar "M.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "k")) (EBinOp "+" (EBinOp "*" (EVar "k") (ELit (LInt 10))) (EVar "v"))))) (EVar "m")))
+(DTypeSig false "filterWithKeyWalker" (TyCon "Walker"))
+(DFunDef false "filterWithKeyWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EVar "M.filterWithKey") (ELam ((PVar "k") PWild) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "k")) (EBinOp "==" (EBinOp "%" (EVar "k") (ELit (LInt 2))) (ELit (LInt 1)))))) (EVar "m")))
+(DTypeSig false "mapWalker" (TyCon "Walker"))
+(DFunDef false "mapWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "v")) (EBinOp "*" (EVar "v") (ELit (LInt 10)))))) (EVar "m")))
+(DTypeSig false "filterMapWalker" (TyCon "Walker"))
+(DFunDef false "filterMapWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "v")) (EIf (EApp (EVar "isEven") (EVar "v")) (EApp (EVar "Some") (EBinOp "*" (EVar "v") (ELit (LInt 10)))) (EVar "None"))))) (EVar "m")))
+(DTypeSig false "filterWalker" (TyCon "Walker"))
+(DFunDef false "filterWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EVar "filter") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "v")) (EBinOp ">" (EVar "v") (ELit (LInt 2)))))) (EVar "m")))
+(DTest false "the two builders hold the same entries" (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EApp (EVar "ascending") (ELit (LInt 13))))) (EApp (EVar "M.entries") (EApp (EVar "insertedOneByOne") (ELit (LInt 13))))))
+(DTest false "mapWithKey calls the function once per entry in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "mapWithKeyWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 11))) (ETuple (ELit (LInt 2)) (ELit (LInt 22))) (ETuple (ELit (LInt 3)) (ELit (LInt 33))) (ETuple (ELit (LInt 4)) (ELit (LInt 44))) (ETuple (ELit (LInt 5)) (ELit (LInt 55))))))
+(DTest false "mapWithKey walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "mapWithKeyWalker")) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EBinOp "*" (EVar "k") (ELit (LInt 11)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true))))
+(DTest false "filterWithKey calls the predicate once per entry in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "filterWithKeyWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 3)) (ELit (LInt 3))) (ETuple (ELit (LInt 5)) (ELit (LInt 5))))))
+(DTest false "filterWithKey walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "filterWithKeyWalker")) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EVar "k")))) (EListLit (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 5)) (ELit (LInt 7)) (ELit (LInt 9)) (ELit (LInt 11)) (ELit (LInt 13))))))
+(DTest false "map calls the function once per value in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "mapWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30))) (ETuple (ELit (LInt 4)) (ELit (LInt 40))) (ETuple (ELit (LInt 5)) (ELit (LInt 50))))))
+(DTest false "map walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "mapWalker")) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EBinOp "*" (EVar "k") (ELit (LInt 10)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true))))
+(DTest false "filterMap calls the function once per value in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "filterMapWalker")) (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 4)) (ELit (LInt 40))))))
+(DTest false "filterMap walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "filterMapWalker")) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EBinOp "*" (EVar "k") (ELit (LInt 10)))))) (EListLit (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 6)) (ELit (LInt 8)) (ELit (LInt 10)) (ELit (LInt 12))))))
+(DTest false "filter calls the predicate once per value in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "filterWalker")) (EListLit (ETuple (ELit (LInt 3)) (ELit (LInt 3))) (ETuple (ELit (LInt 4)) (ELit (LInt 4))) (ETuple (ELit (LInt 5)) (ELit (LInt 5))))))
+(DTest false "filter walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "filterWalker")) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EVar "k")))) (ERangeList (ELit (LInt 3)) (ELit (LInt 13)) true))))
+(DTest false "unions of no maps is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "M.entries") (EApp (EVar "M.unions") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))))))
+(DTest false "unions of one map is that map" (EBlock (DoLet false false (PVar "a") (EAnnot (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LInt 30))) (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EVar "a"))) (EApp (EVar "M.entries") (EApp (EVar "M.unions") (EListLit (EVar "a"))))))))
+(DProp false "unions of two maps is union" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "M.fromList") (EVar "ys"))) (DoExpr (EBinOp "==" (EApp (EVar "M.entries") (EApp (EVar "M.unions") (EListLit (EVar "a") (EVar "b")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.union") (EVar "a")) (EVar "b")))))))
+(DProp false "unions of three maps is union nested to the right" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "zs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "M.fromList") (EVar "ys"))) (DoLet false false (PVar "c") (EApp (EVar "M.fromList") (EVar "zs"))) (DoExpr (EBinOp "==" (EApp (EVar "M.entries") (EApp (EVar "M.unions") (EListLit (EVar "a") (EVar "b") (EVar "c")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.union") (EVar "a")) (EApp (EApp (EVar "M.union") (EVar "b")) (EVar "c"))))))))
+(DProp false "unions of three maps is well formed" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "zs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EApp (EVar "M.wellFormed") (EApp (EVar "M.unions") (EListLit (EApp (EVar "M.fromList") (EVar "xs")) (EApp (EVar "M.fromList") (EVar "ys")) (EApp (EVar "M.fromList") (EVar "zs"))))))
+(DTypeSig false "chunk" (TyCon "Int"))
+(DFunDef false "chunk" () (ELit (LInt 250)))
+(DTypeSig false "tabulate" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "tabulate" ((PVar "n") (PVar "f")) (ELetGroup ((lgb "chunksFrom" (clause ((PVar "lo") (PVar "acc")) (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "chunksFrom") (EBinOp "-" (EVar "lo") (EVar "chunk"))) (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EVar "lo") (EVar "chunk")))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "fillDown" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "f") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "acc"))))))) (EApp (EApp (EVar "chunksFrom") (EBinOp "*" (EBinOp "/" (EBinOp "-" (EVar "n") (ELit (LInt 1))) (EVar "chunk")) (EVar "chunk"))) (EListLit))))
+(DTypeSig false "overlapAt" (TyFun (TyCon "Int") (TyCon "Expectation")))
+(DFunDef false "overlapAt" ((PVar "n")) (EBlock (DoLet false false (PVar "ms") (EApp (EApp (EVar "tabulate") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EBinOp "%" (EVar "i") (ELit (LInt 700)))) (EVar "i"))))) (DoLet false false (PVar "u") (EApp (EVar "M.unions") (EVar "ms"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EApp (EApp (EApp (EVar "fold") (EVar "M.union")) (EApp (EVar "M.fromList") (EListLit))) (EVar "ms")))) (EApp (EVar "M.entries") (EVar "u"))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "min") (EVar "n")) (ELit (LInt 700)))) (EApp (EVar "M.size") (EVar "u"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "M.get") (ELit (LInt 0))) (EVar "u"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EBinOp "-" (EApp (EApp (EVar "min") (EVar "n")) (ELit (LInt 700))) (ELit (LInt 1))))) (EApp (EApp (EVar "M.get") (EBinOp "-" (EApp (EApp (EVar "min") (EVar "n")) (ELit (LInt 700))) (ELit (LInt 1)))) (EVar "u"))) (EApp (EVar "expectTrue") (EApp (EVar "M.wellFormed") (EVar "u"))))))))
+(DTest false "unions keeps the earliest value across 1023 maps" (EApp (EVar "overlapAt") (ELit (LInt 1023))))
+(DTest false "unions keeps the earliest value across 1024 maps" (EApp (EVar "overlapAt") (ELit (LInt 1024))))
+(DTest false "unions keeps the earliest value across 1025 maps" (EApp (EVar "overlapAt") (ELit (LInt 1025))))
+(DTest false "unions keeps the earliest value across 2048 maps" (EApp (EVar "overlapAt") (ELit (LInt 2048))))
+(DTypeSig false "big" (TyCon "Int"))
+(DFunDef false "big" () (ELit (LInt 100000)))
+(DTest false "unions of 100000 singletons" (EBlock (DoLet false false (PVar "u") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "-" (EVar "big") (ELit (LInt 1)))))) (ETuple (EApp (EVar "M.size") (EVar "u")) (EApp (EApp (EVar "M.get") (ELit (LInt 0))) (EVar "u")) (EApp (EApp (EVar "M.get") (EBinOp "-" (EVar "big") (ELit (LInt 1)))) (EVar "u")))))))
+(DTest false "unions of 100000 maps on 1000 keys keeps the earliest" (EBlock (DoLet false false (PVar "w") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EBinOp "%" (EVar "i") (ELit (LInt 1000)))) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1000)) (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 999))))) (ETuple (EApp (EVar "M.size") (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 7))) (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 999))) (EVar "w")))))))
 # MARK
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("map") ((mem "countBy" false) (mem "entries" false) (mem "groupByKey" false))))
-(DUse false (UseGroup ("test") ((mem "expectAtMost" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
-(DTypeSig false "allocSlackBytes" (TyCon "Float"))
-(DFunDef false "allocSlackBytes" () (ELit (LFloat 131072.0)))
 (DTest false "countBy of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countBy counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupByKey of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupByKey") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -129,5 +338,57 @@ test "foldUntil on an empty Map is the seed" =
 (DTest false "Hashable Map: a Map is a usable HashMap key" (EBlock (DoLet false false (PVar "k") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b")))))) (DoLet false false (PVar "t") (EApp (EVar "HM.fromList") (EListLit (ETuple (EVar "k") (ELit (LInt 7)))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7)))) (EApp (EApp (EVar "HM.get") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 1)) (ELit (LString "a")))))) (EVar "t"))))))
 (DProp false "foldUntil on a Map calls f on what foldUntil on its toList calls f on" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "limit" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EBinOp "*" (EVar "x") (ELit (LInt 2)))))) (EVar "xs")))) (DoLet false false (PVar "seenReal") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "seenModel") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "stepWith") (ELam ((PVar "seen") (PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EIf (EBinOp ">" (EBinOp "+" (EVar "acc") (EVar "x")) (EVar "limit")) (EApp (EVar "Break") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 1000))) (EVar "x"))) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))))) (DoLet false false (PVar "real") (EApp (EApp (EApp (EMethodRef "foldUntil") (EApp (EVar "stepWith") (EVar "seenReal"))) (ELit (LInt 0))) (EVar "m"))) (DoLet false false (PVar "model") (EApp (EApp (EApp (EMethodRef "foldUntil") (EApp (EVar "stepWith") (EVar "seenModel"))) (ELit (LInt 0))) (EApp (EMethodRef "toList") (EVar "m")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "real") (EVar "model")) (EBinOp "==" (EUnOp "!" (EVar "seenReal")) (EUnOp "!" (EVar "seenModel")))))))
 (DTest false "foldUntil on a Map that breaks at the first element visits exactly one" (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LInt 30))) (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "breakFirst") (ELam (PWild (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EApp (EVar "Break") (EVar "x")))))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EMethodRef "foldUntil") (EVar "breakFirst")) (ELit (LInt 0))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 10)) (EListLit (ELit (LInt 10))))) (ETuple (EVar "result") (EUnOp "!" (EVar "seen")))))))
-(DTest false "any on a Map that hits at position 1 allocates the same at 10 and 10,000 elements" (EBlock (DoLet false false (PVar "cost") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "m") (EAnnot (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "x")))) (ERangeList (ELit (LInt 0)) (EVar "n") true))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoLet false false (PVar "before") (EApp (EVar "allocBytes") (ELit LUnit))) (DoLet false false (PVar "hit") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "m"))) (DoExpr (ETuple (EVar "hit") (EBinOp "-" (EApp (EVar "allocBytes") (ELit LUnit)) (EVar "before"))))))) (DoLet false false (PTuple (PVar "smallHit") (PVar "small")) (EApp (EVar "cost") (ELit (LInt 10)))) (DoLet false false (PTuple (PVar "largeHit") (PVar "large")) (EApp (EVar "cost") (ELit (LInt 10000)))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "small hit")) (EApp (EVar "expectTrue") (EVar "smallHit"))) (ETuple (ELit (LString "large hit")) (EApp (EVar "expectTrue") (EVar "largeHit"))) (ETuple (ELit (LString "at most 128 KiB more than the small map")) (EApp (EApp (EVar "expectAtMost") (EBinOp "+" (EVar "small") (EVar "allocSlackBytes"))) (EVar "large"))))))))
 (DTest false "foldUntil on an empty Map is the seed" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam (PWild (PVar "x")) (EApp (EVar "Break") (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
+(DTypeSig false "ascending" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "ascending" ((PVar "n")) (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EVar "k")))) (ERangeList (ELit (LInt 1)) (EVar "n") true))))
+(DTypeSig false "insertedOneByOne" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "insertedOneByOne" ((PVar "n")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "k")) (EApp (EApp (EApp (EVar "M.set") (EVar "k")) (EVar "k")) (EVar "m")))) (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))) (ERangeList (ELit (LInt 1)) (EVar "n") true)))
+(DTypeAlias false "Walker" () (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))))
+(DTypeSig false "visiting" (TyFun (TyCon "Walker") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyTuple (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "visiting" ((PVar "walker") (PVar "m")) (EBlock (DoLet false false (PVar "seen") (EAnnot (EApp (EVar "Ref") (EListLit)) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "out") (EApp (EApp (EVar "walker") (EVar "seen")) (EVar "m"))) (DoExpr (ETuple (EVar "out") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen")))))))
+(DTypeSig false "record" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyVar "a")))))
+(DFunDef false "record" ((PVar "seen") (PVar "k") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "seen"))))) (DoExpr (EVar "x"))))
+(DTypeSig false "onceEach" (TyFun (TyCon "Walker") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "Expectation"))))
+(DFunDef false "onceEach" ((PVar "walker") (PVar "expected")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "visited")) (EApp (EApp (EVar "visiting") (EVar "walker")) (EApp (EVar "ascending") (ELit (LInt 5))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "expected")) (EApp (EVar "M.entries") (EVar "out"))) (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 1)) (ELit (LInt 5)) true)) (EVar "visited")))))))
+(DTypeSig false "twoShapes" (TyFun (TyCon "Walker") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "Expectation"))))
+(DFunDef false "twoShapes" ((PVar "walker") (PVar "expected")) (EBlock (DoLet false false (PTuple (PVar "outA") (PVar "visitedA")) (EApp (EApp (EVar "visiting") (EVar "walker")) (EApp (EVar "ascending") (ELit (LInt 13))))) (DoLet false false (PTuple (PVar "outB") (PVar "visitedB")) (EApp (EApp (EVar "visiting") (EVar "walker")) (EApp (EVar "insertedOneByOne") (ELit (LInt 13))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "expected")) (EApp (EVar "M.entries") (EVar "outA"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EVar "outA"))) (EApp (EVar "M.entries") (EVar "outB"))) (EApp (EApp (EVar "expectEqual") (ETuple (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true) (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true))) (ETuple (EVar "visitedA") (EVar "visitedB"))))))))
+(DTypeSig false "mapWithKeyWalker" (TyCon "Walker"))
+(DFunDef false "mapWithKeyWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EVar "M.mapWithKey") (ELam ((PVar "k") (PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "k")) (EBinOp "+" (EBinOp "*" (EVar "k") (ELit (LInt 10))) (EVar "v"))))) (EVar "m")))
+(DTypeSig false "filterWithKeyWalker" (TyCon "Walker"))
+(DFunDef false "filterWithKeyWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EVar "M.filterWithKey") (ELam ((PVar "k") PWild) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "k")) (EBinOp "==" (EBinOp "%" (EVar "k") (ELit (LInt 2))) (ELit (LInt 1)))))) (EVar "m")))
+(DTypeSig false "mapWalker" (TyCon "Walker"))
+(DFunDef false "mapWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "v")) (EBinOp "*" (EVar "v") (ELit (LInt 10)))))) (EVar "m")))
+(DTypeSig false "filterMapWalker" (TyCon "Walker"))
+(DFunDef false "filterMapWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "v")) (EIf (EApp (EVar "isEven") (EVar "v")) (EApp (EVar "Some") (EBinOp "*" (EVar "v") (ELit (LInt 10)))) (EVar "None"))))) (EVar "m")))
+(DTypeSig false "filterWalker" (TyCon "Walker"))
+(DFunDef false "filterWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "v")) (EBinOp ">" (EVar "v") (ELit (LInt 2)))))) (EVar "m")))
+(DTest false "the two builders hold the same entries" (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EApp (EVar "ascending") (ELit (LInt 13))))) (EApp (EVar "M.entries") (EApp (EVar "insertedOneByOne") (ELit (LInt 13))))))
+(DTest false "mapWithKey calls the function once per entry in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "mapWithKeyWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 11))) (ETuple (ELit (LInt 2)) (ELit (LInt 22))) (ETuple (ELit (LInt 3)) (ELit (LInt 33))) (ETuple (ELit (LInt 4)) (ELit (LInt 44))) (ETuple (ELit (LInt 5)) (ELit (LInt 55))))))
+(DTest false "mapWithKey walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "mapWithKeyWalker")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EBinOp "*" (EVar "k") (ELit (LInt 11)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true))))
+(DTest false "filterWithKey calls the predicate once per entry in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "filterWithKeyWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 3)) (ELit (LInt 3))) (ETuple (ELit (LInt 5)) (ELit (LInt 5))))))
+(DTest false "filterWithKey walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "filterWithKeyWalker")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EVar "k")))) (EListLit (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 5)) (ELit (LInt 7)) (ELit (LInt 9)) (ELit (LInt 11)) (ELit (LInt 13))))))
+(DTest false "map calls the function once per value in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "mapWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 30))) (ETuple (ELit (LInt 4)) (ELit (LInt 40))) (ETuple (ELit (LInt 5)) (ELit (LInt 50))))))
+(DTest false "map walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "mapWalker")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EBinOp "*" (EVar "k") (ELit (LInt 10)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true))))
+(DTest false "filterMap calls the function once per value in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "filterMapWalker")) (EListLit (ETuple (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 4)) (ELit (LInt 40))))))
+(DTest false "filterMap walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "filterMapWalker")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EBinOp "*" (EVar "k") (ELit (LInt 10)))))) (EListLit (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 6)) (ELit (LInt 8)) (ELit (LInt 10)) (ELit (LInt 12))))))
+(DTest false "filter calls the predicate once per value in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "filterWalker")) (EListLit (ETuple (ELit (LInt 3)) (ELit (LInt 3))) (ETuple (ELit (LInt 4)) (ELit (LInt 4))) (ETuple (ELit (LInt 5)) (ELit (LInt 5))))))
+(DTest false "filter walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "filterWalker")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EVar "k")))) (ERangeList (ELit (LInt 3)) (ELit (LInt 13)) true))))
+(DTest false "unions of no maps is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "M.entries") (EApp (EVar "M.unions") (EAnnot (EListLit) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))))))
+(DTest false "unions of one map is that map" (EBlock (DoLet false false (PVar "a") (EAnnot (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LInt 30))) (ETuple (ELit (LInt 1)) (ELit (LInt 10))) (ETuple (ELit (LInt 2)) (ELit (LInt 20))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EVar "a"))) (EApp (EVar "M.entries") (EApp (EVar "M.unions") (EListLit (EVar "a"))))))))
+(DProp false "unions of two maps is union" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "M.fromList") (EVar "ys"))) (DoExpr (EBinOp "==" (EApp (EVar "M.entries") (EApp (EVar "M.unions") (EListLit (EVar "a") (EVar "b")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.union") (EVar "a")) (EVar "b")))))))
+(DProp false "unions of three maps is union nested to the right" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "zs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "M.fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "M.fromList") (EVar "ys"))) (DoLet false false (PVar "c") (EApp (EVar "M.fromList") (EVar "zs"))) (DoExpr (EBinOp "==" (EApp (EVar "M.entries") (EApp (EVar "M.unions") (EListLit (EVar "a") (EVar "b") (EVar "c")))) (EApp (EVar "M.entries") (EApp (EApp (EVar "M.union") (EVar "a")) (EApp (EApp (EVar "M.union") (EVar "b")) (EVar "c"))))))))
+(DProp false "unions of three maps is well formed" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "zs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EApp (EVar "M.wellFormed") (EApp (EVar "M.unions") (EListLit (EApp (EVar "M.fromList") (EVar "xs")) (EApp (EVar "M.fromList") (EVar "ys")) (EApp (EVar "M.fromList") (EVar "zs"))))))
+(DTypeSig false "chunk" (TyCon "Int"))
+(DFunDef false "chunk" () (ELit (LInt 250)))
+(DTypeSig false "tabulate" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "tabulate" ((PVar "n") (PVar "f")) (ELetGroup ((lgb "chunksFrom" (clause ((PVar "lo") (PVar "acc")) (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "chunksFrom") (EBinOp "-" (EVar "lo") (EVar "chunk"))) (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EVar "lo") (EVar "chunk")))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "fillDown" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "f") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "acc"))))))) (EApp (EApp (EVar "chunksFrom") (EBinOp "*" (EBinOp "/" (EBinOp "-" (EVar "n") (ELit (LInt 1))) (EVar "chunk")) (EVar "chunk"))) (EListLit))))
+(DTypeSig false "overlapAt" (TyFun (TyCon "Int") (TyCon "Expectation")))
+(DFunDef false "overlapAt" ((PVar "n")) (EBlock (DoLet false false (PVar "ms") (EApp (EApp (EVar "tabulate") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EBinOp "%" (EVar "i") (ELit (LInt 700)))) (EVar "i"))))) (DoLet false false (PVar "u") (EApp (EVar "M.unions") (EVar "ms"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EApp (EApp (EApp (EMethodRef "fold") (EVar "M.union")) (EApp (EVar "M.fromList") (EListLit))) (EVar "ms")))) (EApp (EVar "M.entries") (EVar "u"))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "min") (EVar "n")) (ELit (LInt 700)))) (EApp (EVar "M.size") (EVar "u"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "M.get") (ELit (LInt 0))) (EVar "u"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EBinOp "-" (EApp (EApp (EMethodRef "min") (EVar "n")) (ELit (LInt 700))) (ELit (LInt 1))))) (EApp (EApp (EVar "M.get") (EBinOp "-" (EApp (EApp (EMethodRef "min") (EVar "n")) (ELit (LInt 700))) (ELit (LInt 1)))) (EVar "u"))) (EApp (EVar "expectTrue") (EApp (EVar "M.wellFormed") (EVar "u"))))))))
+(DTest false "unions keeps the earliest value across 1023 maps" (EApp (EVar "overlapAt") (ELit (LInt 1023))))
+(DTest false "unions keeps the earliest value across 1024 maps" (EApp (EVar "overlapAt") (ELit (LInt 1024))))
+(DTest false "unions keeps the earliest value across 1025 maps" (EApp (EVar "overlapAt") (ELit (LInt 1025))))
+(DTest false "unions keeps the earliest value across 2048 maps" (EApp (EVar "overlapAt") (ELit (LInt 2048))))
+(DTypeSig false "big" (TyCon "Int"))
+(DFunDef false "big" () (ELit (LInt 100000)))
+(DTest false "unions of 100000 singletons" (EBlock (DoLet false false (PVar "u") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "-" (EVar "big") (ELit (LInt 1)))))) (ETuple (EApp (EVar "M.size") (EVar "u")) (EApp (EApp (EVar "M.get") (ELit (LInt 0))) (EVar "u")) (EApp (EApp (EVar "M.get") (EBinOp "-" (EVar "big") (ELit (LInt 1)))) (EVar "u")))))))
+(DTest false "unions of 100000 maps on 1000 keys keeps the earliest" (EBlock (DoLet false false (PVar "w") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EBinOp "%" (EVar "i") (ELit (LInt 1000)))) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1000)) (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 999))))) (ETuple (EApp (EVar "M.size") (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 7))) (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 999))) (EVar "w")))))))

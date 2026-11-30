@@ -20,6 +20,7 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import types.program_facts.{emptyFacts}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 import types.annotate.{annotateProgram}
+import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, mapProg}
@@ -1210,10 +1211,10 @@ compileTypedWith : (CProgram -> CProgram) ->
   String ->
   Result EmitFault BytecodeObject
 compileTypedWith transform source =
-  let (decls, facts) = elaborateOneFacts defaultDriveInputs [] [] (
-    "sample",
-    desugar (parse source),
-  )
+  let (decls, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk [] []) "sample" (desugar (parse source)))
   let cp =
     transform (lowerProgramEmitWith { facts | pfInitOrders = None } decls)
   emitObject

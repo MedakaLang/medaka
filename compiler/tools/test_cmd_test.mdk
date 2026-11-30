@@ -4,13 +4,21 @@
 
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
-import tools.doctest.{Engine(..)}
+import tools.doctest.{
+  Engine(..), Example(..), ExResult(..), RunResult(..), engineName
+}
 import tools.test_cmd.{
   treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
-  besideRuntime, abortEnvelopeTemplate
+  besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
+  armResultsFor, noSelectedResult, skipEngineClause, cliGradedTestReportJson,
+  childDied
 }
+import tools.native_probe.{NativeArmResults(..)}
+import tools.probe_backend.{ProbeBackend(..)}
+import args.{parseArgs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
 import eval.eval.{Value(..), evalOneFacts, force, currentEvalFile}
 import driver.diagnostics.{
@@ -31,13 +39,35 @@ import test.{
 }
 import json.{Json(..)}
 import json as J
-import test_process.{medakaBin, underRoot, withScratchDir}
+import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
 
 noProps : List Decl
 noProps = parse "f : Int -> Int\nf x = x + 1\n\ntest \"t\" = f 1 == 2\n"
 
 withProp : List Decl
 withProp = parse "prop \"p\" (x : Int) = x == x\n"
+
+erroredText : ExResult -> String
+erroredText (Errored text) = text
+erroredText _ = ""
+
+test "a compiled engine's rows name the engine that ran them" = expectAll [
+  expectEqual
+    (erroredText (noSelectedResult "native"))
+    "native test runner returned no selected result",
+  expectEqual
+    (erroredText (noSelectedResult "wasm"))
+    "wasm test runner returned no selected result",
+  expectEqual
+    (skipEngineClause [EngNative])
+    "the native build typechecks it strictly and reports a type error below as a build error",
+  expectEqual
+    (skipEngineClause [EngWasm])
+    "the wasm build typechecks it strictly and reports a type error below as a build error",
+  expectEqual
+    (skipEngineClause [EngInterp, EngWasm])
+    "`medaka test` runs it untyped under `--engines eval`, and the wasm build typechecks it strictly, so a runtime error below may be an uncaught type error",
+]
 
 test "a native-only run with no props leaves the trees unread" =
   expectTrue (treesUnread [EngNative] noProps)
@@ -50,6 +80,133 @@ test "any interpreter engine reads the trees" = expectAll [
 
 test "a target with props reads the trees, even native-only" =
   expectFalse (treesUnread [EngNative] withProp)
+
+-- The engine names `medaka test` selects for [argv].
+enginesOf : List String -> Result String (List String)
+enginesOf argv = do
+  a <- parseArgs testArgSpec argv
+  map (map engineName) (parseTestEngines a)
+
+test "--engines takes wasm alone and beside the other engines" = expectAll [
+  expectEqual (enginesOf ["--engines", "wasm", "f.mdk"]) (Ok ["wasm"]),
+  expectEqual
+    (enginesOf ["--engines", "native,wasm", "f.mdk"])
+    (Ok ["native", "wasm"]),
+  expectEqual
+    (enginesOf ["--engines", "eval,native,wasm", "f.mdk"])
+    (Ok ["eval", "native", "wasm"]),
+]
+
+test "an unknown or empty engine list names the three known engines" = expectAll
+  [
+    expectEqual
+      (enginesOf ["--engines", "wasmgc", "f.mdk"])
+      (Err "unknown engine `wasmgc` (known: eval, native, wasm)"),
+    expectEqual
+      (enginesOf ["--engines", ",", "f.mdk"])
+      (Err "--engines requires at least one of: eval, native, wasm"),
+  ]
+
+test "a repeated engine is dropped, the first occurrence keeping its place" = expectAll
+  [
+    expectEqual
+      (enginesOf ["--engines", "native,eval,native", "f.mdk"])
+      (Ok ["native", "eval"]),
+    expectEqual
+      (enginesOf ["--engines", "wasm, eval,wasm,native,eval", "f.mdk"])
+      (Ok ["wasm", "eval", "native"]),
+    expectEqual (enginesOf ["--engines", "eval,eval", "f.mdk"]) (Ok ["eval"]),
+  ]
+
+-- One engine's doctest run: one example that passed and one that errored.  The
+-- rows are `Errored` because `Pass` and `Fail` are also the constructors of
+-- `test`'s `Expectation`, which the test runner matches by name.
+oneEngineRun : RunResult
+oneEngineRun = RunResult 2 1 0 1 [
+  (Example "f 1" None 3, Errored "a"),
+  (Example "f 2" None 5, Errored "b"),
+]
+
+-- The graded envelope of a doctest-only file run under [engines], each engine
+-- having produced [oneEngineRun].
+twoEngineReport : List Engine -> Json
+twoEngineReport engines =
+  cliGradedTestReportJson
+    "f.mdk"
+    None
+    engines
+    (map (e => (e, oneEngineRun)) engines)
+    []
+    []
+    False
+
+intAt : List String -> Json -> Option Int
+intAt path doc = match J.atPath path doc
+  Ok j => J.asInt j
+  Err _ => None
+
+rowEngine : Json -> String
+rowEngine row = optionOr "" (flatMap J.asString (J.get "engine" row))
+
+exampleEngines : Json -> List String
+exampleEngines doc = match J.atPath ["doctests", "examples"] doc
+  Ok j => match J.asArray j
+    Some rows => map rowEngine (toList rows)
+    None => []
+  Err _ => []
+
+test "every engine's doctest examples carry their engine and are counted" = expectAll
+  [
+    expectEqual (exampleEngines (twoEngineReport [EngNative, EngWasm])) [
+      "native", "native", "wasm", "wasm"
+    ],
+    expectEqual (exampleEngines (twoEngineReport [EngWasm, EngNative])) [
+      "wasm", "wasm", "native", "native"
+    ],
+    expectEqual (map
+      (path => intAt path (twoEngineReport [EngWasm, EngNative]))
+      [
+        ["doctests", "total"],
+        ["doctests", "passed"],
+        ["doctests", "failed"],
+        ["summary", "passed"],
+        ["summary", "failed"],
+      ]) [
+      Some 4,
+      Some 2,
+      Some 0,
+      Some 2,
+      Some 2,
+    ],
+    expectEqual (map
+      (path => intAt path (twoEngineReport [EngNative]))
+      [["doctests", "total"], ["summary", "passed"], ["summary", "failed"]]) [
+      Some 2,
+      Some 1,
+      Some 1,
+    ],
+  ]
+
+test "--native is still the native engine alone, and refuses --engines" = expectAll
+  [
+    expectEqual (enginesOf ["--native", "f.mdk"]) (Ok ["native"]),
+    expectEqual (enginesOf ["f.mdk"]) (Ok ["native"]),
+    expectEqual
+      (enginesOf ["--native", "--engines", "wasm", "f.mdk"])
+      (Err
+        "--native and --engines are mutually exclusive; --native is shorthand for --engines native"),
+  ]
+
+nativeBuilt : Option NativeArmResults
+nativeBuilt =
+  Some (NativeArmResults NativeProbe (RunResult 0 0 0 0 []) [] [] [])
+
+test "a merged probe stands only for the engine whose backend built it" = expectAll
+  [
+    expectTrue (isSome (armResultsFor EngNative nativeBuilt)),
+    expectFalse (isSome (armResultsFor EngWasm nativeBuilt)),
+    expectFalse (isSome (armResultsFor EngInterp nativeBuilt)),
+  ]
 
 -- A program whose value reads a method occurrence's published evidence.
 methodProgram : List (String, List Decl)
@@ -67,7 +224,10 @@ methodProgram = [
 -- them, as the property worker does.
 mainAfterHelperDiags : Unit -> Int
 mainAfterHelperDiags _ =
-  let elab = elaborateModules defaultDriveInputs [] [] methodProgram
+  let elab =
+    elaborateModules
+      defaultDriveInputs
+      (resolveGraph (openWalk [] []) methodProgram)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let _ = helperElabDiags [] [] methodProgram
@@ -82,18 +242,35 @@ mainAfterHelperDiags _ =
 test "trees elaborated before a helper diagnostics drive still evaluate" =
   expectEqual 7 (mainAfterHelperDiags ())
 
+-- The programs the directory-run fixtures write: one test that fails, one that
+-- passes, and one that does not parse.
+dirFailingSrc : String
+dirFailingSrc =
+  """
+import test.{expectEqual}
+
+test "bad" = expectEqual (1 + 1) 3
+"""
+
+dirPassingSrc : String
+dirPassingSrc = """
+import test.{expectEqual}
+
+test "fine" = expectEqual 2 2
+"""
+
+dirBrokenSrc : String
+dirBrokenSrc = "test \"broken\" = (\n"
+
 dirWithPassFailBroken : String -> <FileWrite> Result String Unit
 dirWithPassFailBroken dir = do
+  _ <- writeFile "\{dir}/a_ok_test.mdk" dirPassingSrc
+  _ <- writeFile "\{dir}/b_fail_test.mdk" dirFailingSrc
+  _ <- writeFile "\{dir}/c_broken_test.mdk" dirBrokenSrc
   _ <- writeFile
-    "\{dir}/a_ok_test.mdk"
-    "import test.{expectEqual}\n\ntest \"fine\" = expectEqual (1 + 1) 2\n"
-  _ <- writeFile
-    "\{dir}/b_fail_test.mdk"
-    "import test.{expectEqual}\n\ntest \"bad\" = expectEqual (1 + 1) 3\n"
-  _ <- writeFile "\{dir}/c_broken_test.mdk" "test \"broken\" = (\n"
-  writeFile
-    "\{dir}/d_ok_test.mdk"
-    "import test.{expectEqual}\n\ntest \"also fine\" = expectEqual (2 + 2) 4\n"
+    "\{dir}/e_prop_fail_test.mdk"
+    "prop \"bad\" (n : Int) = n < 0\n"
+  writeFile "\{dir}/d_ok_test.mdk" dirPassingSrc
 
 appearsBefore : String -> String -> String -> Expectation
 appearsBefore first second text = match (
@@ -105,19 +282,106 @@ appearsBefore first second text = match (
   (None, _) => fail "\{first} is absent"
   _ => fail "\{second} is absent"
 
-dirRun : String -> String -> <Exec, IO> Result String (Int, String, String)
-dirRun jobs dir = runVerb "env" [
-  "MEDAKA_TEST_JOBS=\{jobs}",
-  medakaBin (),
-  "test",
-  dir,
-  "--engines",
-  "native",
-]
+dirRunWith : List String ->
+  String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+dirRunWith extra jobs dir =
+  runVerb
+    "env"
+    ([
+        "MEDAKA_TEST_JOBS=\{jobs}",
+        medakaBin (),
+        "test",
+        dir,
+        "--engines",
+        "native",
+      ]
+      ++ extra)
 
--- A directory target prints each file's output in input order and names each
--- failing child, whatever MEDAKA_TEST_JOBS is.
-test "a directory run is the same serial or concurrent, in order, with death notices" = withScratchDir
+dirRun : String -> String -> <Exec, IO> Result String (Int, String, String)
+dirRun = dirRunWith []
+
+dirWithFailAndPass : String -> <FileWrite> Result String Unit
+dirWithFailAndPass dir = do
+  _ <- writeFile "\{dir}/a_fail_test.mdk" dirFailingSrc
+  writeFile "\{dir}/b_pass_test.mdk" dirPassingSrc
+
+dirWithMissBrokenHit : String -> <FileWrite> Result String Unit
+dirWithMissBrokenHit dir = do
+  _ <- writeFile "\{dir}/a_miss_test.mdk" dirFailingSrc
+  _ <- writeFile "\{dir}/b_broken_test.mdk" dirBrokenSrc
+  writeFile "\{dir}/c_hit_test.mdk" dirPassingSrc
+
+-- Serial and concurrent directory runs of one filter, both as (code, stdout,
+-- stderr), judged by `check` after the two agree on all three.
+filteredDirRows : (String -> <FileWrite> Result String Unit) ->
+  String ->
+  (Int -> String -> String -> Expectation) ->
+  <Exec, IO, FileWrite> Expectation
+filteredDirRows fixture word check = withScratchDir (dir => match fixture dir
+  Err e => fail e
+  Ok () => match (
+    dirRunWith ["--filter", word] "1" dir,
+    dirRunWith ["--filter", word] "4" dir,
+  )
+    (Ok (c1, o1, e1), Ok (c4, o4, e4)) => expectAll [
+      expectEqual c1 c4,
+      expectEqual o1 o4,
+      expectEqual e1 e4,
+      check c4 o4 e4,
+    ]
+    _ => fail "could not spawn medaka test")
+
+-- A file whose tests all miss the filter is a note, not a dead runner; a
+-- filter that one file's test matches passes the directory.
+test "a directory run does not fail a file that the filter misses" = filteredDirRows
+  dirWithFailAndPass
+  "fine"
+  (c o e => expectAll [
+    expectEqual c 0,
+    expectTextContainsAll ["b_pass_test.mdk: 1/1 passed"] o,
+    expectTextContainsAll
+      ["a_fail_test.mdk: --filter matched no doctests, props, or `test"]
+      e,
+    expectFalse (contains "a_fail_test.mdk: test runner died" e),
+    expectFalse (contains "b_pass_test.mdk: test runner died" e),
+  ])
+
+test "a directory run fails when the filter misses every file" = filteredDirRows
+  dirWithFailAndPass
+  "nosuch"
+  (c o e => expectAll [
+    expectEqual c 1,
+    expectEqual o "",
+    expectTextContainsAll
+      [
+        "a_fail_test.mdk: --filter matched no doctests, props, or `test",
+        "b_pass_test.mdk: --filter matched no doctests, props, or `test",
+      ]
+      e,
+    expectFalse (contains "test runner died" e),
+  ])
+
+test "a directory run still names an unparseable file beside a filter miss" = filteredDirRows
+  dirWithMissBrokenHit
+  "fine"
+  (c o e => expectAll [
+    expectEqual c 1,
+    expectTextContainsAll ["c_hit_test.mdk: 1/1 passed"] o,
+    expectTextContainsAll
+      [
+        "a_miss_test.mdk: --filter matched no doctests, props, or `test",
+        "b_broken_test.mdk: test runner died (child exited",
+      ]
+      e,
+    expectFalse (contains "a_miss_test.mdk: test runner died" e),
+    expectFalse (contains "c_hit_test.mdk: test runner died" e),
+  ])
+
+-- A directory target prints each file's output in input order and names only
+-- the children that did not finish their report, whatever MEDAKA_TEST_JOBS is.
+test "a directory run is the same serial or concurrent, in order, naming only unfinished children" = withScratchDir
   (dir => match dirWithPassFailBroken dir
     Err e => fail e
     Ok () => match (dirRun "1" dir, dirRun "4" dir)
@@ -126,18 +390,69 @@ test "a directory run is the same serial or concurrent, in order, with death not
         expectEqual o1 o4,
         expectEqual e1 e4,
         expectNotEqual c1 0,
-        expectTrue
-          (contains "b_fail_test.mdk: test runner died (child exited" e4),
+        expectFalse (contains "b_fail_test.mdk: test runner died" e4),
+        expectFalse (contains "e_prop_fail_test.mdk: test runner died" e4),
         expectTrue
           (contains "c_broken_test.mdk: test runner died (child exited" e4),
         expectFalse (contains "a_ok_test.mdk: test runner died" e4),
         expectFalse (contains "d_ok_test.mdk: test runner died" e4),
         appearsBefore
-          "b_fail_test.mdk: test runner died"
-          "c_broken_test.mdk: test runner died"
-          e4,
+          "b_fail_test.mdk: 0/1 passed"
+          "d_ok_test.mdk: 1/1 passed"
+          o4,
+        appearsBefore "d_ok_test.mdk: 1/1 passed" "Testing \"bad\"" o4,
       ]
       _ => fail "could not spawn medaka test")
+
+closedReport : String
+closedReport =
+  "running doctests in t/a_test.mdk\n  (no doctests found)\n  FAIL t/a_test.mdk:5: a bad [native]\n\nt/a_test.mdk: 1/2 passed (1 failed, 0 errors, 0 known-red)\n"
+
+test "childDied: a child that exits 1 after its summary line did not die" = expectAll
+  [
+    expectFalse (childDied "t/a_test.mdk" 1 closedReport),
+    expectFalse
+      (childDied
+        "t/a_test.mdk"
+        1
+        "t/a_test.mdk: 1/1 passed\n\nt/a_test.mdk: total 1/2 passed (1 failed)\n"),
+  ]
+
+test "childDied: no stdout, or a status other than 0 or 1, is a death" = expectAll
+  [
+    expectTrue (childDied "t/a_test.mdk" 1 ""),
+    expectTrue (childDied "t/a_test.mdk" 139 closedReport),
+    expectTrue (childDied "t/a_test.mdk" 2 closedReport),
+  ]
+
+test "childDied: a summary for another file, or a cut-off report, is a death" = expectAll
+  [
+    expectTrue
+      (childDied "t/a_test.mdk" 1 "t/b_test.mdk: 1/2 passed (1 failed)\n"),
+    expectTrue
+      (childDied
+        "t/a_test.mdk"
+        1
+        "running doctests in t/a_test.mdk\n  (no doctests found)\n  ok   t/a_test.mdk:3: a ok [native]\n  FAIL t/a_test.mdk:5: a bad [native]\n"),
+    expectTrue
+      (childDied
+        "t/a_test.mdk"
+        1
+        "running doctests in t/a_test.mdk\n  (no doctests found)\n"),
+  ]
+
+test "childDied: a property result row is a closed report" = expectAll [
+  expectFalse
+    (childDied
+      "t/p_test.mdk"
+      1
+      "running doctests in t/p_test.mdk\n  (no doctests found)\nTesting \"bad\" [native] ... FAILED (n = 0)\n  Seed: 1; Cases: 100\n"),
+  expectTrue
+    (childDied
+      "t/p_test.mdk"
+      139
+      "Testing \"bad\" [native] ... FAILED (n = 0)\n"),
+]
 
 dirWithSlowFirst : String -> <FileWrite> Result String Unit
 dirWithSlowFirst dir = do
@@ -612,6 +927,76 @@ test "--json carries the seed only when the run failed, and leaves stderr empty"
         expectEqual "" err,
       ]),
     ])
+
+-- A doctest, a prop and two `test` decls, one of which fails.
+threeSectionSrc : String
+threeSectionSrc =
+  """
+import test.{expectEqual}
+
+-- > f 1
+-- 2
+f : Int -> Int
+f x = x + 1
+
+prop "succ" (x : Int) = f x == x + 1
+
+test "good" = expectEqual 2 (f 1)
+
+test "bad" = expectEqual 3 (f 1)
+"""
+
+test "a report of several sections ends with one total equal to the --json summary" =
+  withFixtures
+    [("three_test.mdk", threeSectionSrc)]
+    (dir =>
+      let target = "\{dir}/three_test.mdk"
+      withSpawn (seededTest (Some 7) [
+        "--engines", "eval", target
+      ]) ((textCode, text, _) => withSpawn (seededTest (Some 7) [
+        "--json",
+        "--engines",
+        "eval",
+        target,
+      ]) ((jsonCode, json, _) => expectAll [
+        expectEqual 1 textCode,
+        expectEqual 1 jsonCode,
+        expectEqual (Some (JInt 3)) (summaryField "passed" json),
+        expectEqual (Some (JInt 1)) (summaryField "failed" json),
+        expectEqual
+          ["\{target}: total 3/4 passed (1 failed)"]
+          (filter (contains ": total ") (lines text)),
+        expectEqual
+          "\{target}: total 3/4 passed (1 failed)"
+          (lastBeforeSeed text),
+      ])))
+
+test "a report of one section under one engine has no total line" =
+  withFixtures
+    [("one_test.mdk", passTestSrc)]
+    (dir =>
+      let target = "\{dir}/one_test.mdk"
+      withSpawn (seededTest None [
+        "--engines", "eval", target
+      ]) ((code, once, _) => withSpawn (seededTest None [
+        "--engines", "eval,eval", target
+      ]) ((_, twice, _) => expectAll [
+        expectEqual 0 code,
+        expectEqual [] (filter (contains ": total ") (lines once)),
+        expectEqual once twice,
+      ])))
+
+-- The member [key] of the `summary` object in the JSON document [out].
+summaryField : String -> String -> Option Json
+summaryField key out = flatMap (J.get key) (jsonMember "summary" out)
+
+-- The last line of [out] before its seed line, if it has one.
+lastBeforeSeed : String -> String
+lastBeforeSeed out =
+  lines out
+    |> filter (l => not (startsWith "seed: " l))
+    |> join "\n"
+    |> lastNonEmpty
 
 test "a --json type-error refusal carries no seed" =
   withFixtures
@@ -1498,3 +1883,195 @@ test "a parse error under --json is the located refusal, with the notice first, 
       expectTrue (contains staleNeedle err),
       parseRefusalRow dir "\{dir}/root",
     ]))
+
+-- A test file that is a link into a nested package imports as the package its
+-- real file lies in: `app/lnk_test.mdk` points at `app/sub/h_test.mdk`, and
+-- `import helper` reads `sub/helper.mdk`, not `app/helper.mdk`.
+test "a test file that links into a nested package imports in that package" = withScratchDir
+  (dir => match stageLinkedTest dir
+    Err e => fail e
+    Ok () => match runVerb (medakaBin ()) [
+      "test",
+      "\{dir}/app/lnk_test.mdk",
+      "--engines",
+      "native",
+    ]
+      Ok (code, out, _) => expectAll [
+        expectEqual 0 code,
+        expectTextContainsAll ["1/1 passed"] out,
+      ]
+      Err e => fail "could not spawn medaka test: \{e}")
+
+helperExporting : String -> String
+helperExporting tag = """export
+who : String
+who = "\{tag}"
+"""
+
+helperTestSrc : String
+helperTestSrc =
+  """import helper.{who}
+import test.{expectEqual}
+
+test "t" = expectEqual "SUB" who
+"""
+
+stageLinkedTest : String -> <Exec, FileWrite> Result String Unit
+stageLinkedTest dir = do
+  _ <- runVerb "mkdir" ["-p", "\{dir}/app/sub"]
+  _ <- writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"
+  _ <- writeFile "\{dir}/app/sub/medaka.toml" "[package]\nname = \"sub\"\n"
+  _ <- writeFile "\{dir}/app/helper.mdk" (helperExporting "APP")
+  _ <- writeFile "\{dir}/app/sub/helper.mdk" (helperExporting "SUB")
+  _ <- writeFile "\{dir}/app/sub/h_test.mdk" helperTestSrc
+  makeSymlink "sub/h_test.mdk" "\{dir}/app/lnk_test.mdk"
+
+stageProject : String ->
+  List String ->
+  List (String, String) ->
+  <Exec, FileWrite> Result String Unit
+stageProject dir dirs files = do
+  (code, _, err) <- runVerb "mkdir" (["-p"] ++ map (d => "\{dir}/\{d}") dirs)
+  if code == 0 then
+    writeFiles dir files
+  else
+    Err "mkdir exited \{intToString code}: \{err}"
+
+loadFaultRow : List String ->
+  List (String, String) ->
+  String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+loadFaultRow dirs files target needles dir = match stageProject dir dirs files
+  Err e => fail e
+  Ok () => withSpawn (seededTest None [
+    "\{dir}/\{target}",
+  ]) ((code, out, err) => expectAll [
+    expectEqual 1 code,
+    expectTextContainsAll needles err,
+    expectFalse (contains "[native]" (out ++ err)),
+    expectFalse (contains "medaka_build_" (out ++ err)),
+    expectFalse (contains "did you forget to pass every root" (out ++ err)),
+  ])
+
+testBodyImporting : String -> String
+testBodyImporting imp =
+  """import \{imp}
+import test.{expectEqual}
+
+test "t" = expectEqual 1 1
+"""
+
+exportsV : Int -> String
+exportsV n = """export
+v : Int
+v = \{intToString n}
+"""
+
+-- A module that does not parse: its last line opens a parenthesis.
+brokenSrc : String
+brokenSrc = """export
+bad : Int
+bad = (
+"""
+
+-- A target with a doctest, so it is not exempt, importing `imp`.
+doctestImporting : String -> String
+doctestImporting imp = """import \{imp}
+
+-- > 1
+-- 1
+x : Int
+x = 1
+"""
+
+-- An exempt target (it declares `test "…"` and no doctest) whose load fails is
+-- refused by the front phase with the text `medaka check` prints: exit 1, no
+-- engine runs, and the native probe's scratch project never names itself.
+test "an exempt target importing a dependency's dependency is refused with check's package fault" =
+  withScratchDir
+    (loadFaultRow
+      ["app", "a", "b"]
+      [
+        (
+          "app/medaka.toml",
+          "[package]\nname = \"app\"\n\n[dependencies]\na = \"../a\"\n",
+        ),
+        (
+          "a/medaka.toml",
+          "[package]\nname = \"a\"\n\n[dependencies]\nb = \"../b\"\n",
+        ),
+        ("a/x.mdk", exportsV 1),
+        ("b/x.mdk", exportsV 2),
+        ("app/und_test.mdk", testBodyImporting "b.x as B"),
+      ]
+      "app/und_test.mdk"
+      [
+        "import `b.x`",
+        "`b` is a dependency of `a`",
+        "`app` does not declare it",
+        "Add `b = \"",
+      ])
+
+test "an exempt target importing a nested package's file is refused with check's import fault" =
+  withScratchDir
+    (loadFaultRow
+      ["app/sub"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/sub/medaka.toml", "[package]\nname = \"sub\"\n"),
+        ("app/sub/y.mdk", exportsV 3),
+        ("app/cross_test.mdk", testBodyImporting "sub.y as Y"),
+      ]
+      "app/cross_test.mdk"
+      ["belongs to package `sub`", "not to `app`", "under `[dependencies]`"])
+
+test "an exempt target importing an unknown module is refused with check's unknown module" =
+  withScratchDir
+    (loadFaultRow
+      ["app"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/u_test.mdk", testBodyImporting "nosuch.mod as N"),
+      ]
+      "app/u_test.mdk"
+      ["unknown module: nosuch.mod; available modules:"])
+
+test "an exempt target importing a module that does not parse is refused with the located parse error" =
+  withScratchDir
+    (loadFaultRow
+      ["app"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/broken.mdk", brokenSrc),
+        ("app/p_test.mdk", testBodyImporting "broken.{bad}"),
+      ]
+      "app/p_test.mdk"
+      ["broken.mdk:4:0: expected a complete parenthesized expression"])
+
+-- The same import faults in a target that carries a doctest are not exempt:
+-- their refusal is the same load gate's, with the same text.
+test "a non-exempt target with an unknown module is refused with check's unknown module" =
+  withScratchDir
+    (loadFaultRow
+      ["app"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/d_test.mdk", doctestImporting "nosuch.mod as N"),
+      ]
+      "app/d_test.mdk"
+      ["unknown module: nosuch.mod; available modules:"])
+
+test "a non-exempt target importing a nested package's file is refused with check's import fault" =
+  withScratchDir
+    (loadFaultRow
+      ["app/sub"]
+      [
+        ("app/medaka.toml", "[package]\nname = \"app\"\n"),
+        ("app/sub/medaka.toml", "[package]\nname = \"sub\"\n"),
+        ("app/sub/y.mdk", exportsV 3),
+        ("app/cross_d_test.mdk", doctestImporting "sub.y as Y"),
+      ]
+      "app/cross_d_test.mdk"
+      ["belongs to package `sub`", "not to `app`", "under `[dependencies]`"])

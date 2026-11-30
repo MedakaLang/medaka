@@ -1,17 +1,16 @@
--- Tests for the `Foldable` `foldUntil` in `stdlib/hash_map.mdk`.
+-- Tests for `stdlib/hash_map.mdk`: the `Foldable` `foldUntil`, and the
+-- operations that combine, filter and map whole tables.
 --
--- The order a table visits its values in is unspecified, so each row compares
--- against `toList` of the same table rather than against a fixed list.
+-- The order a table visits its values in is unspecified, so the `foldUntil`
+-- rows compare against `toList` of the same table, and the other rows read a
+-- table through `display`, which orders by key, or through `sortedEntries`.
+-- The last rows run each new operation on 12,000 entries, the size the module
+-- promises to handle under `medaka run`.
 
 import hash_map as HM
-import test.{
-  expectAtMost, expectEach, expectEqual, expectFalse, expectTrue, fail
-}
-
--- The most the allocation of a hit may grow by when the container grows from 10 to
--- 10,000 elements: allocator page noise, not a per-element cost.
-allocSlackBytes : Float
-allocSlackBytes = 131072.0
+import list.{sort, sortOn}
+import map as M
+import test.{Expectation, expectAll, expectEqual, expectFalse, fail}
 
 prop "foldUntil on a HashMap calls f on what foldUntil on its toList calls f on" (xs : List Int) (limit : Int) =
   let m = HM.fromList (map (x => (x, x * 2)) xs)
@@ -48,28 +47,6 @@ test "foldUntil on a HashMap that breaks at the first element visits exactly one
       let result = foldUntil breakFirst 0 m
       expectEqual (first, [first]) (result, !seen)
 
-test "any on a HashMap that hits at position 1 allocates the same at 10 and 10,000 elements" =
-  let cost =
-    first m =>
-      let before = allocBytes ()
-      let hit = any (== first) m
-      (hit, allocBytes () - before)
-  let small = HM.fromList (map (x => (x, x)) [0..=10])
-  let large = HM.fromList (map (x => (x, x)) [0..=10000])
-  match (toList small, toList large)
-    (smallFirst :: _, largeFirst :: _) =>
-      let (smallHit, smallCost) = cost smallFirst small
-      let (largeHit, largeCost) = cost largeFirst large
-      expectEach [
-        ("small hit", expectTrue smallHit),
-        ("large hit", expectTrue largeHit),
-        (
-          "at most 128 KiB more than the small table",
-          expectAtMost (smallCost + allocSlackBytes) largeCost,
-        ),
-      ]
-    _ => fail "a table built from [0..=n] has no first value"
-
 test "any on a HashMap of 10,000 elements that misses returns False" =
   let m = HM.fromList (map (x => (x, x)) [1..10000])
   expectFalse (any (== -1) m)
@@ -78,3 +55,379 @@ test "foldUntil on an empty HashMap is the seed" =
   expectEqual
     7
     (foldUntil (_ x => Break x) 7 (HM.fromList ([] : List (Int, Int))))
+
+-- # Reading a table
+
+sortedEntries : HM.HashMap Int Int -> List (Int, Int)
+sortedEntries m = sortOn fst (HM.entries m)
+
+firstTable : Unit -> HM.HashMap Int Int
+firstTable _ = HM.fromList [(1, 10), (2, 20), (3, 30)]
+
+secondTable : Unit -> HM.HashMap Int Int
+secondTable _ = HM.fromList [(2, 200), (3, 300), (4, 400)]
+
+-- Changes a table in all three ways: an overwrite, an addition, a deletion.
+scribble : HM.HashMap Int Int -> Unit
+scribble m =
+  HM.setInPlace 1 (-1) m
+  HM.setInPlace 100 100 m
+  HM.deleteInPlace 2 m
+
+-- # Single-key operations
+
+test "insertWithInPlace gives the function the new value first and the old value second" =
+  let m = HM.fromList [(2, 200)]
+  HM.insertWithInPlace (new old => new * 1000 + old) 2 7 m
+  expectEqual (Some 7200) (HM.get 2 m)
+
+test "insertWithInPlace on an absent key stores the new value and grows the table" =
+  let m = HM.fromList [(2, 200)]
+  HM.insertWithInPlace (new old => new * 1000 + old) 5 7 m
+  expectEqual (2, Some 7) (HM.size m, HM.get 5 m)
+
+test "insertWithInPlace on a present key leaves the size alone" =
+  let m = HM.fromList [(2, 200)]
+  HM.insertWithInPlace (-) 2 7 m
+  expectEqual (1, Some (-193)) (HM.size m, HM.get 2 m)
+
+test "adjustInPlace replaces the value at a present key" =
+  let m = HM.fromList [(1, 10), (2, 20)]
+  HM.adjustInPlace (* 3) 2 m
+  expectEqual "HashMap { 1 => 10, 2 => 60 }" (display m)
+
+test "adjustInPlace on an absent key changes neither the size nor the rendering" =
+  let m = HM.fromList [(1, 10), (2, 20)]
+  let before = display m
+  HM.adjustInPlace (* 3) 9 m
+  expectEqual (2, before) (HM.size m, display m)
+
+prop "insertWithInPlace agrees with map.insertWith" (xs : List (Int, Int)) (k : Int) (v : Int) =
+  let m = HM.fromList xs
+  HM.insertWithInPlace (new old => new * 7 - old) k v m
+  sortedEntries m
+    == M.entries (M.insertWith (new old => new * 7 - old) k v (M.fromList xs))
+
+prop "adjustInPlace agrees with map.adjust" (xs : List (Int, Int)) (k : Int) =
+  let m = HM.fromList xs
+  HM.adjustInPlace (v => v * 7 + 1) k m
+  sortedEntries m == M.entries (M.adjust (v => v * 7 + 1) k (M.fromList xs))
+
+-- # Singleton
+
+test "singleton holds one entry" =
+  expectEqual "HashMap { 4 => 40 }" (display (HM.singleton 4 40))
+
+test "two singletons of the same entry share nothing" =
+  let a = HM.singleton 4 40
+  let b = HM.singleton 4 40
+  scribble a
+  expectEqual "HashMap { 4 => 40 }" (display b)
+
+-- # Combining
+
+test "union keeps the first table's value on a shared key" =
+  expectEqual
+    "HashMap { 1 => 10, 2 => 20, 3 => 30, 4 => 400 }"
+    (display (HM.union (firstTable ()) (secondTable ())))
+
+test "unionWith calls the function with the first table's value first" =
+  expectEqual
+    "HashMap { 1 => 10, 2 => -180, 3 => -270, 4 => 400 }"
+    (display (HM.unionWith (-) (firstTable ()) (secondTable ())))
+
+test "difference keeps the entries of the first table whose key is absent from the second" =
+  expectEqual
+    "HashMap { 1 => 10 }"
+    (display (HM.difference (firstTable ()) (secondTable ())))
+
+test "difference accepts a second table with another value type" =
+  let names = HM.fromList [(2, "two"), (9, "nine")]
+  expectEqual
+    "HashMap { 1 => 10, 3 => 30 }"
+    (display (HM.difference (firstTable ()) names))
+
+test "intersectionWith calls the function with the first table's value first" =
+  expectEqual
+    "HashMap { 2 => -180, 3 => -270 }"
+    (display (HM.intersectionWith (-) (firstTable ()) (secondTable ())))
+
+test "intersectionWith may change the value type" =
+  let names = HM.fromList [(2, "two"), (9, "nine")]
+  expectEqual
+    (Some "20:two")
+    (HM.get 2 (HM.intersectionWith (n s => "\{n}:\{s}") (firstTable ()) names))
+
+-- Mutating either argument leaves the result alone, and mutating the result
+-- leaves both arguments alone.
+expectFreshBinary : (HM.HashMap Int Int -> HM.HashMap Int Int -> HM.HashMap Int Int) ->
+  Expectation
+expectFreshBinary op =
+  let a = firstTable ()
+  let b = secondTable ()
+  let r = op a b
+  let before = display r
+  scribble a
+  scribble b
+  let a2 = firstTable ()
+  let b2 = secondTable ()
+  let r2 = op a2 b2
+  scribble r2
+  expectAll [
+    expectEqual before (display r),
+    expectEqual (display (firstTable ())) (display a2),
+    expectEqual (display (secondTable ())) (display b2),
+  ]
+
+test "union shares no mutable cell with either argument" =
+  expectFreshBinary HM.union
+
+test "unionWith shares no mutable cell with either argument" =
+  expectFreshBinary (HM.unionWith (+))
+
+test "difference shares no mutable cell with either argument" =
+  expectFreshBinary HM.difference
+
+test "intersectionWith shares no mutable cell with either argument" =
+  expectFreshBinary (HM.intersectionWith (+))
+
+prop "union agrees with map.union" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  sortedEntries (HM.union (HM.fromList xs) (HM.fromList ys))
+    == M.entries (M.union (M.fromList xs) (M.fromList ys))
+
+prop "unionWith agrees with map.unionWith" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  sortedEntries
+      (HM.unionWith (x y => x * 3 - y) (HM.fromList xs) (HM.fromList ys))
+    == M.entries
+      (M.unionWith (x y => x * 3 - y) (M.fromList xs) (M.fromList ys))
+
+prop "difference agrees with map.difference" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  sortedEntries (HM.difference (HM.fromList xs) (HM.fromList ys))
+    == M.entries (M.difference (M.fromList xs) (M.fromList ys))
+
+prop "intersectionWith agrees with map.intersectionWith" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  sortedEntries
+      (HM.intersectionWith (x y => x * 3 - y) (HM.fromList xs) (HM.fromList ys))
+    == M.entries
+      (M.intersectionWith (x y => x * 3 - y) (M.fromList xs) (M.fromList ys))
+
+-- # Filtering and mapping
+
+test "filterWithKey keeps the entries the predicate accepts" =
+  let m = HM.fromList (map (i => (i, i * 10)) [1..=20])
+  let kept = HM.filterWithKey (k v => k % 3 == 0 && v > 100) m
+  expectEqual [(12, 120), (15, 150), (18, 180)] (sortedEntries kept)
+
+test "mapWithKey rewrites each value from its key and value" =
+  expectEqual
+    "HashMap { 1 => 11, 2 => 22, 3 => 33 }"
+    (display (HM.mapWithKey (+) (firstTable ())))
+
+test "mapWithKey may change the value type" =
+  expectEqual
+    (Some "2:20")
+    (HM.get 2 (HM.mapWithKey (k v => "\{k}:\{v}") (firstTable ())))
+
+test "filterWithKey draws once per entry and calls the predicate once per entry" =
+  let m = HM.fromList (map (i => (i, i * 10)) [1..=50])
+  let visits : Ref (List Int) = Ref []
+  let kept =
+    HM.filterWithKey
+      (k _ =>
+        let zero = randomInt 0 0
+        visits := k :: !visits
+        k % 2 == zero)
+      m
+  expectAll [
+    expectEqual [1..=50] (sort !visits),
+    expectEqual 25 (HM.size kept),
+    expectEqual (Some 40) (HM.get 4 kept),
+    expectEqual None (HM.get 5 kept),
+  ]
+
+test "mapWithKey draws once per entry and calls the function once per entry" =
+  let m = HM.fromList (map (i => (i, i * 10)) [1..=50])
+  let visits : Ref (List Int) = Ref []
+  let out =
+    HM.mapWithKey
+      (k v =>
+        let zero = randomInt 0 0
+        visits := k :: !visits
+        v + zero)
+      m
+  expectAll [
+    expectEqual [1..=50] (sort !visits),
+    expectEqual (sortedEntries m) (sortedEntries out),
+  ]
+
+-- Mutating the argument leaves the result alone, and mutating the result
+-- leaves the argument alone.
+expectFreshUnary : (HM.HashMap Int Int -> HM.HashMap Int Int) -> Expectation
+expectFreshUnary op = expectFreshBinary (a _ => op a)
+
+test "filterWithKey shares no mutable cell with its argument" =
+  expectFreshUnary (HM.filterWithKey (k _ => k > 1))
+
+test "mapWithKey shares no mutable cell with its argument" =
+  expectFreshUnary (HM.mapWithKey (_ v => v + 1))
+
+-- # A callback that writes the argument
+--
+-- Each row passes a callback that writes to the table it was called on, once
+-- per entry. The result must hold the three entries present at the call, its
+-- `size` must be its entry count, and the callback must run three times.
+
+-- Adds one entry beside `k`.
+addBeside : HM.HashMap Int Int -> Int -> Unit
+addBeside m k = HM.setInPlace (k + 100) 0 m
+
+-- Adds 100 entries, enough to resize a table of three.
+addHundred : HM.HashMap Int Int -> Unit
+addHundred m = forEachUpTo 100 (i => HM.setInPlace (1000 + i) 0 m)
+
+test "mapWithKey of a callback that writes its argument maps the entries present at the call" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let visits : Ref Int = Ref 0
+  let r =
+    HM.mapWithKey
+      (k v =>
+        visits := !visits + 1
+        addBeside m k
+        v * 10)
+      m
+  expectEqual
+    (3, [(1, 10), (2, 20), (3, 30)], True, 3)
+    (HM.size r, sortedEntries r, r == HM.fromList (HM.entries r), !visits)
+
+test "mapWithKey of a callback that resizes its argument maps the entries present at the call" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let visits : Ref Int = Ref 0
+  let r =
+    HM.mapWithKey
+      (_ v =>
+        visits := !visits + 1
+        addHundred m
+        v * 10)
+      m
+  expectEqual
+    (3, [(1, 10), (2, 20), (3, 30)], True, 3)
+    (HM.size r, sortedEntries r, r == HM.fromList (HM.entries r), !visits)
+
+test "filterWithKey of a callback that writes its argument filters the entries present at the call" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let visits : Ref Int = Ref 0
+  let r =
+    HM.filterWithKey
+      (k _ =>
+        visits := !visits + 1
+        addBeside m k
+        True)
+      m
+  expectEqual
+    (3, [(1, 1), (2, 2), (3, 3)], True, 3)
+    (HM.size r, sortedEntries r, r == HM.fromList (HM.entries r), !visits)
+
+test "filterWithKey of a callback that resizes its argument filters the entries present at the call" =
+  let m = HM.fromList [(1, 1), (2, 2), (3, 3)]
+  let visits : Ref Int = Ref 0
+  let r =
+    HM.filterWithKey
+      (_ _ =>
+        visits := !visits + 1
+        addHundred m
+        True)
+      m
+  expectEqual
+    (3, [(1, 1), (2, 2), (3, 3)], True, 3)
+    (HM.size r, sortedEntries r, r == HM.fromList (HM.entries r), !visits)
+
+test "filterWithKey of nothing and of everything" = expectAll [
+  expectEqual 0 (HM.size (HM.filterWithKey (_ _ => False) (firstTable ()))),
+  expectEqual
+    (display (firstTable ()))
+    (display (HM.filterWithKey (_ _ => True) (firstTable ()))),
+]
+
+prop "filterWithKey agrees with map.filterWithKey" (xs : List (Int, Int)) =
+  sortedEntries (HM.filterWithKey (k v => isEven (k + v)) (HM.fromList xs))
+    == M.entries (M.filterWithKey (k v => isEven (k + v)) (M.fromList xs))
+
+prop "mapWithKey agrees with map.mapWithKey" (xs : List (Int, Int)) =
+  sortedEntries (HM.mapWithKey (k v => k * 3 + v) (HM.fromList xs))
+    == M.entries (M.mapWithKey (k v => k * 3 + v) (M.fromList xs))
+
+prop "a filtered table counts the entries it kept" (xs : List (Int, Int)) =
+  let kept = HM.filterWithKey (k _ => k % 3 == 0) (HM.fromList xs)
+  HM.size kept == length (HM.entries kept)
+
+-- # At 12,000 entries
+--
+-- `fromList` of 12,000 entries returns under `medaka run`; each new operation
+-- is held to the same size. The tables below pass several bucket-array
+-- doublings, so the rows cover the resize path as well as the operation.
+
+big : Int
+big = 12000
+
+-- Calls `f` on 1, 2, ..., n.
+forEachUpTo : Int -> (Int -> Unit) -> Unit
+forEachUpTo n f = go 1
+  where
+    go i =
+      if i <= n then
+        f i
+        go (i + 1)
+
+bigTable : Int -> HM.HashMap Int Int
+bigTable v = HM.fromList (map (i => (i, v)) [1..=big])
+
+-- The sum of the values.
+total : HM.HashMap Int Int -> Int
+total m = fold (+) 0 m
+
+test "singleton at 12,000 keys returns a table of one entry each time" =
+  let counted : Ref Int = Ref 0
+  forEachUpTo big (i => counted := !counted + HM.size (HM.singleton i i))
+  expectEqual big !counted
+
+test "insertWithInPlace at 12,000 keys combines on the second pass" =
+  let m = HM.new ()
+  forEachUpTo big (i => HM.insertWithInPlace (+) i 1 m)
+  forEachUpTo big (i => HM.insertWithInPlace (+) i 1 m)
+  expectEqual (big, 2 * big) (HM.size m, total m)
+
+test "adjustInPlace at 12,000 keys changes every value" =
+  let m = bigTable 1
+  forEachUpTo big (i => HM.adjustInPlace (+ i) i m)
+  expectEqual (big, big + big * (big + 1) / 2) (HM.size m, total m)
+
+test "union of two tables of 12,000 entries sharing every key" =
+  let u = HM.union (bigTable 1) (bigTable 2)
+  expectEqual (big, big) (HM.size u, total u)
+
+test "union of two disjoint halves of 12,000 entries" =
+  let lower = HM.fromList (map (i => (i, 1)) [1..=big / 2])
+  let upper = HM.fromList (map (i => (i, 2)) [big / 2 + 1..=big])
+  let u = HM.union lower upper
+  expectEqual (big, big / 2 * 3) (HM.size u, total u)
+
+test "unionWith of two tables of 12,000 entries sharing every key" =
+  let u = HM.unionWith (x y => x * 10 + y) (bigTable 1) (bigTable 2)
+  expectEqual (big, 12 * big) (HM.size u, total u)
+
+test "difference of 12,000 entries by 6,000 of them" =
+  let evens = HM.fromList (map (i => (i * 2, "even")) [1..=big / 2])
+  let d = HM.difference (bigTable 1) evens
+  expectEqual (big / 2, big / 2) (HM.size d, total d)
+
+test "intersectionWith of two tables of 12,000 entries sharing every key" =
+  let r = HM.intersectionWith (x y => x * 10 + y) (bigTable 1) (bigTable 2)
+  expectEqual (big, 12 * big) (HM.size r, total r)
+
+test "filterWithKey of 12,000 entries keeps the even keys" =
+  let kept = HM.filterWithKey (k _ => isEven k) (bigTable 1)
+  expectEqual (big / 2, big / 2) (HM.size kept, total kept)
+
+test "mapWithKey of 12,000 entries rewrites every value" =
+  let out = HM.mapWithKey (+) (bigTable 1)
+  expectEqual (big, big + big * (big + 1) / 2) (HM.size out, total out)

@@ -21,6 +21,7 @@ import test.{
 import support.diag_codes.{codeText, DiagCode(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   checkModulesDiagsChain,
   checkOneDiags,
@@ -366,10 +367,12 @@ prop "a closed written type converts to the closed Mono of its model, with no di
 checkedDiags : String -> List TcDiag
 checkedDiags src =
   fst
-    (checkOneDiags defaultDriveInputs [] [] (
-      "kinds",
-      desugar (parseLocated ("data Option a = None | Some a\n" ++ src)),
-    ))
+    (checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "kinds"
+        (desugar (parseLocated ("data Option a = None | Some a\n" ++ src)))))
 
 -- The `(code, message)` of every error a whole check of [src] reports.
 checkedErrors : String -> List (String, String)
@@ -386,12 +389,11 @@ moduleErrors core modules =
       map (e => (mid, codeText (tcCode e), tcMsg e)) errors)
     (checkModulesDiagsChain
       defaultDriveInputs
-      None
       ""
       (Recording [])
-      []
-      (desugar (parseLocated core))
-      (map (m => (fst m, desugar (parseLocated (snd m)))) modules))
+      (resolveGraph
+        (openWalk [] (desugar (parseLocated core)))
+        (map (m => (fst m, desugar (parseLocated (snd m)))) modules)))
 
 -- [src] is rejected with exactly one error, a kind error saying [fragment].
 rejectsOnceWith : String -> String -> Expectation
@@ -930,11 +932,13 @@ test "a do-bind annotation is checked against the bound value" =
 -- prelude.
 preludeErrors : String -> String -> List (String, String)
 preludeErrors core src =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar
-    (parseLocated core)) (
-    "kinds",
-    desugar (parseLocated src),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parseLocated core)))
+        "kinds"
+        (desugar (parseLocated src)))
   map (e => (codeText (tcCode e), tcMsg e)) errors
 
 -- The `(line, column)` of every kind error a whole check of [src] reports.

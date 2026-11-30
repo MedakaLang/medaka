@@ -263,7 +263,7 @@ rows = [
     prelude = [coreMod],
     shape = DirFixture "main_*.mdk" "main.eval.golden",
     batched = False,
-    fixtures = 18,
+    fixtures = 19,
   },
   Row {
     gate = "diff_compiler_core_ir_modules",
@@ -272,7 +272,7 @@ rows = [
     prelude = [coreMod],
     shape = DirFixture "main_*.mdk" "main.eval.golden",
     batched = False,
-    fixtures = 18,
+    fixtures = 19,
   },
   Row {
     gate = "diff_compiler_eval_typed_modules",
@@ -694,7 +694,7 @@ writeAll ((path, src) :: rest) = match writeFile path src
 ffiScratchCell : Ref (Option (Result String String))
 ffiScratchCell = Ref None
 
-ffiScratch : Unit -> <Exec, FileWrite> Result String String
+ffiScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
 ffiScratch () = match !ffiScratchCell
   Some v => v
   None =>

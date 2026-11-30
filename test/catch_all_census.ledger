@@ -69,7 +69,6 @@ returnPosOfDecl	Decl	1/14
 rewriteBinopExpr	Expr	4/43
 rewriteLocalDictExpr	Expr	4/43
 sourceBindingArity	Expr	6/43
-stampTailDecl	Decl	1/14
 stmtCalleeName	Expr	10/43
 tailDeclFaults	Decl	3/14
 tupleArgElems	Expr	2/43

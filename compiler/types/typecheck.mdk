@@ -26,7 +26,7 @@
 -- residual and the evidence table) is what `run`, `build`'s child, `medaka test`'s
 -- phases and the emit entries consume.  They share one preamble, one per-module
 -- worker and one graph-end drain, so a module is checked against the same universe,
--- the same seed and the same mark sets on both.  `checkModulesK`, `checkModulesPartialK` and
+-- the same seed and the same mark sets on both.  `checkModules`, `checkModulesPartialK` and
 -- `checkModulesPartialLast` (LSP hover and completion reach the second through
 -- `driver/diagnostics.mdk`) are a second fold, `cmFold`: it marks but does not solve or drain,
 -- so its types are not the drive's by construction.  A keyed diagnostics drive
@@ -205,6 +205,13 @@ import frontend.resolve.{
   -- #1280: the extern-signature half of the identity supply — see `externSchemes`.
   stampTyOrigins,
   runtimeExternTyOriginScope,
+  ResolvedProgram,
+  resolvedPreludeKey,
+  resolvedRuntime,
+  resolvedCore,
+  resolvedModules,
+  resolvedRejectedModules,
+  resolvedScopes,
 }
 -- The type-aware non-exhaustive-`match` check (`checkMatchExhaustive` in compiler/frontend/exhaust.mdk)
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only
@@ -416,6 +423,7 @@ import types.tc_mark.{
   constrainedSigNames,
   markDictNames,
   markSetsOf,
+  scopeAnswersOf,
 }
 import types.tc_occurrence.{
   argDispatchIndices, argDispatchIndicesById, methodConstraintNames
@@ -524,6 +532,8 @@ defaultDriveInputs = DriveInputs {
   diProfileName = "",
   diPreludeKey = None,
   diSibling = [],
+  diRejected = [],
+  diScopeAnswers = None,
 }
 
 -- The drive inputs a driver builds from the profile it selected and the loader's
@@ -653,9 +663,9 @@ bindingGrantArity o _ sch =
   if o.doGrantsEnabled then listLen (grantOrder sch) else 0
 
 -- ── 1-module wrapper over the multi-module path ────────────────────────────
--- elaborateOne runs the SINGLE program [prog] (the user's decls, the live prelude
--- ALREADY shadow-dropped by the caller) through elaborateModules as the degenerate
--- 1-module list [(rootId, prog)], returning the flat shape its callers consume:
+-- elaborateOne runs the SINGLE program [resolved] (one module: the user's decls, the live
+-- prelude ALREADY shadow-dropped by the caller) through elaborateModules as the degenerate
+-- 1-module list, returning the flat shape its callers consume:
 -- core2 (dict-passed core) ++ the dict-passed module's decls.
 --
 -- The 1-module case automatically satisfies that shape's invariants — one
@@ -674,24 +684,15 @@ bindingGrantArity o _ sch =
 -- true on both sides of the #1564 fix — every arm that ACCEPTS must compute the
 -- same value.  Read its header before changing either arm.
 export
-elaborateOne : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  List Decl
-elaborateOne inputs runtimeDecls coreDecls prog =
-  fst (elaborateOneFacts inputs runtimeDecls coreDecls prog)
+elaborateOne : DriveInputs -> ResolvedProgram -> List Decl
+elaborateOne inputs resolved = fst (elaborateOneFacts inputs resolved)
 
 -- `elaborateOne` with the `ProgramFacts` value its elaboration built, for a caller that lowers
 -- the flat decls.
 export
-elaborateOneFacts : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  (List Decl, ProgramFacts)
-elaborateOneFacts inputs runtimeDecls coreDecls (rootId, prog) =
-  let elab = elaborateModules inputs runtimeDecls coreDecls [(rootId, prog)]
+elaborateOneFacts : DriveInputs -> ResolvedProgram -> (List Decl, ProgramFacts)
+elaborateOneFacts inputs resolved =
+  let elab = elaborateModules inputs resolved
   let coreD = elab.erCore
   let modules = elab.erModules
   (coreD ++ flatMap snd modules, factsOfElab elab)
@@ -1818,7 +1819,13 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- return-position/non-nameable axis it scopes is expressed by
   -- `test/shadow_fixtures/d24_definer_return_pos_not_nameable/`.
   let ms =
-    markSetsOf gctx prelude.ppMarkFacts coreDecls modules declEnvs.deAllDecls
+    markSetsOf
+      gctx
+      prelude.ppMarkFacts
+      coreDecls
+      modules
+      declEnvs.deAllDecls
+      inputs.diScopeAnswers
   -- Both arms PROMOTE: an unsignatured user fn whose body dispatches a method gets
   -- an inferred constraint and joins the dict-name set, so its occurrences route
   -- through its own dictionary parameter on every verb.  The completeness judgment
@@ -1900,27 +1907,6 @@ treeArmHit inputs coreDecls gctx = do
   pe <- treeArmElab inputs coreDecls
   Some (pe, pi)
 
--- `graphPreamble`'s `(runtimeSeed, coreSchemes, record)` projection, for the
--- schemes-only driver (`checkModulesK`), which neither marks trees nor reads the mark
--- sets back.
-checkModulesPreambleK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  (List (String, Scheme), ModuleBindings, ModuleCtx)
-checkModulesPreambleK inputs preludeKey runtimeDecls coreDecls modules =
-  let pre =
-    graphPreamble
-      inputs
-      omEmpty
-      GOutDiags
-      preludeKey
-      runtimeDecls
-      coreDecls
-      modules
-  (pre.gpRuntimeSeed, pre.gpCoreSchemes, pre.gpCoreCtx)
-
 -- worker: plain per-module typecheck (no diagnostics harvest, no accAll).  Surfaces
 -- `schemes` twice — once as the pubV source foldModules needs, once as the payload
 -- checkModules collects.
@@ -1973,79 +1959,46 @@ cmCheckWorker prev mid seed _oracleAcc _accAll prog =
   (schemes, publishOwn mctx schemes.mbSchemes, mctx)
 
 -- check every module in dependency order against a shared prelude + runtime.
--- modules = (moduleId, desugared program) in dependency-first order.
+-- The `ResolvedProgram`'s modules are (moduleId, desugared program) in
+-- dependency-first order.  The prelude is memoised when the program's walk carries
+-- a prelude key (`ResolveWalk.rwPreludeKey`): the desugar-cache generation pair
+-- identifying its runtime and core decls lets `checkCoreMemoized` hit the
+-- process-wide prelude interface instead of re-typechecking AND re-solving the
+-- whole prelude on every call.  A walk that keys no prelude (`openWalk`) checks
+-- it afresh.
+--
+-- Caching the interface from HERE cannot poison a later analyze: the miss arm
+-- computes the identical thing either way (`checkModuleFull` over core, then
+-- `checkGraphFinish`), and this driver's own worker (`cmCheckWorker`) queues no
+-- stamping context, so no drain interacts.
 export
 checkModules : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   List (String, List (String, PubScheme))
-checkModules inputs runtimeDecls coreDecls0 modules0 =
-  checkModulesK inputs None runtimeDecls coreDecls0 modules0
+checkModules inputs resolved =
+  -- This schemes-only driver neither marks trees nor reads the mark sets back, so
+  -- it reads three of the preamble's components.
+  let (modules, pre) = schemesPreamble inputs resolved
+  fst (cmFold pre.gpRuntimeSeed pre.gpCoreSchemes pre.gpCoreCtx modules)
 
--- Keyed form of `checkModules`.  `preludeKey` is the desugar-cache generation pair
--- identifying `runtimeDecls`/`coreDecls0`; passing it lets `checkCoreMemoized` hit
--- the process-wide prelude interface instead of re-typechecking AND re-solving the
--- whole prelude on every call.  `None` reproduces the unkeyed behavior exactly.
---
--- #2719 (a1): the LSP hover/completion driver (`projectEntrySchemes`) used the
--- unkeyed `checkModules`, so an unkeyed lookup never hit and every hover paid
--- a cold prelude check-and-solve.  Caching the interface from HERE cannot poison a
--- later analyze: the miss arm computes the identical thing either way
--- (`checkModuleFull` over core, then `checkGraphFinish`), and this driver's own
--- worker (`cmCheckWorker`) queues no stamping context, so no drain interacts.
-export
-checkModulesK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, List (String, PubScheme))
-checkModulesK inputs preludeKey runtimeDecls coreDecls0 modules0 =
-  -- #1110: acquire type-constructor identity over the whole graph before anything
-  -- typechecks; the rebind shadows the raw params so no line below can read the
-  -- unstamped tree.  See `checkModulesPreambleK` for why it is here and not there.
-  let (coreDecls, modules) =
-    stampGraphDecls inputs.diSibling coreDecls0 modules0
-  let (runtimeSeed, coreSchemes, coreCtx) =
-    checkModulesPreambleK inputs preludeKey runtimeDecls coreDecls modules
-  fst (cmFold runtimeSeed coreSchemes coreCtx modules)
-
--- `checkModulesK` also handing back what its drive left for the last module it
+-- `checkModules` also handing back what its drive left for the last module it
 -- checked (its locals and import seed), taken at the drive's end.  It returns no
 -- `TcReport`: the drive harvests no diagnostics, so it judges nothing.
 export
-checkModulesPartialK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  PartialAnalysis
-checkModulesPartialK inputs preludeKey runtimeDecls coreDecls0 modules0 =
-  fst
-    (checkModulesPartialLast inputs preludeKey runtimeDecls coreDecls0 modules0)
+checkModulesPartialK : DriveInputs -> ResolvedProgram -> PartialAnalysis
+checkModulesPartialK inputs resolved =
+  fst (checkModulesPartialLast inputs resolved)
 
 -- `checkModulesPartialK` beside the record its drive ends in, for the callers that
 -- read what the drive left (`matchWarningsNow`).
 export
 checkModulesPartialLast : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (PartialAnalysis, ModuleCtx)
-checkModulesPartialLast inputs preludeKey runtimeDecls coreDecls0 modules0 =
-  let (coreDecls, modules) =
-    stampGraphDecls inputs.diSibling coreDecls0 modules0
+checkModulesPartialLast inputs resolved =
+  let (modules, pre) = schemesPreamble inputs resolved
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreCtx = coreCtx, ... } =
-    graphPreamble
-      inputs
-      omEmpty
-      GOutDiags
-      preludeKey
-      runtimeDecls
-      coreDecls
-      modules
+    pre
   let (rows, lastCtx) = cmFold runtimeSeed coreSchemes coreCtx modules
   (
     partialAnalysis
@@ -2278,127 +2231,162 @@ export
 chainFullKey : Int -> Int -> String -> String
 chainFullKey rk ck chainKey = "\{intToString rk},\{intToString ck}\n\{chainKey}"
 
--- `driveGraphK GOutDiags` over [modules0].  Under a prelude key the drive serves the
--- modules before the entry from their interfaces (`diagsServe`), with [stepKeys]
--- pairing one source key with each module positionally.  The per-module payload is
+-- `driveGraphK GOutDiags` over [resolved]'s modules.  Under its prelude key the drive
+-- serves the modules before the entry from their interfaces (`diagsServe`), with
+-- [stepKeys] pairing one source key with each module positionally.  The per-module payload is
 -- the worker's whole `(schemes, errs, warns)` triple: a caller that also needs the
 -- graph's ENTRY REPORT derives it from this list (`entryReportFromDiags`) instead of
 -- running a second, entry-only driver over the same graph.  `dropModSchemes` is the
 -- narrower `(errs, warns)` projection the bucketing fold consumes.
 export
 checkModulesDiagsChain : DriveInputs ->
-  Option (Int, Int) ->
   String ->
   StepKeys ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   List ModDiags
-checkModulesDiagsChain inputs preludeKey chainKey stepKeys runtimeDecls coreDecls0 modules0 =
-  checkModulesDiagsChainFor
-    inputs
-    False
-    preludeKey
-    chainKey
-    stepKeys
-    runtimeDecls
-    coreDecls0
-    modules0
+checkModulesDiagsChain inputs chainKey stepKeys resolved =
+  checkModulesDiagsChainFor inputs False chainKey stepKeys resolved
 
 -- `checkModulesDiagsChain` for a caller that passes its value-main candidate
 -- (`autoPrintWanted`).
 checkModulesDiagsChainFor : DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
   String ->
   StepKeys ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   List ModDiags
-checkModulesDiagsChainFor inputs valueMain preludeKey chainKey stepKeys runtimeDecls coreDecls0 modules0 =
+checkModulesDiagsChainFor inputs valueMain chainKey stepKeys resolved =
   (fst
     (checkModulesChainReportFor
       inputs
       valueMain
-      preludeKey
       chainKey
       stepKeys
-      runtimeDecls
-      coreDecls0
-      modules0)).trDiagnostics
+      resolved)).trDiagnostics
 
 -- `checkModulesDiagsChainFor` returning the drive's whole report beside its
 -- outputs.
 export
 checkModulesChainReportFor : DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
   String ->
   StepKeys ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (TcReport, DriveOutputs)
-checkModulesChainReportFor inputs valueMain preludeKey chainKey stepKeys runtimeDecls coreDecls0 modules0 =
+checkModulesChainReportFor inputs valueMain chainKey stepKeys resolved =
   fst
     (checkModulesChainReportForGraph
-      (chainArgs
-        inputs
-        valueMain
-        preludeKey
-        chainKey
-        stepKeys
-        runtimeDecls
-        coreDecls0
-        modules0))
+      inputs
+      valueMain
+      chainKey
+      stepKeys
+      resolved)
 
--- The arguments of a drive keyed under the prelude generation pair [preludeKey] and
--- [chainKey], with one source key per module in [stepKeys]; unkeyed under `None`.
-export
+-- The arguments of a drive keyed under [resolved]'s prelude generation pair and
+-- [chainKey], with one source key per module in [stepKeys]; unkeyed when it has none.
 chainArgs : DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
   String ->
   StepKeys ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   DriveArgs
-chainArgs inputs valueMain preludeKey chainKey stepKeys runtimeDecls coreDecls0 modules0 =
-  let base =
-    driveArgs inputs valueMain preludeKey runtimeDecls coreDecls0 modules0
-  { base |
-    daKeyed =
-      map ((rk, ck) => (chainFullKey rk ck chainKey, stepKeys)) preludeKey,
-  }
-
--- The arguments of an unkeyed drive that executes nothing.
-driveArgs : DriveInputs ->
-  Bool ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  DriveArgs
-driveArgs inputs valueMain preludeKey runtimeDecls coreDecls0 modules0 =
-  DriveArgs
+chainArgs inputs valueMain chainKey stepKeys resolved =
+  let preludeKey = resolvedPreludeKey resolved
+  driveArgs
     inputs
     valueMain
     None
     preludeKey
-    None
-    runtimeDecls
-    coreDecls0
-    modules0
+    (chainKeyed chainKey stepKeys preludeKey)
+    resolved
+
+-- The arguments of a drive over [resolved], with the `async` driver [executes] it
+-- runs, the prelude interface's key [preludeKey] and the chain key [keyed].  The
+-- one place a `DriveArgs` is built from the value: `types.tc_types` cannot import
+-- `frontend.resolve`.  Built positionally and matched positionally: the
+-- interpreter that runs this module reads no field of a value built that way.
+driveArgs : DriveInputs ->
+  Bool ->
+  Option String ->
+  Option (Int, Int) ->
+  Option (String, StepKeys) ->
+  ResolvedProgram ->
+  DriveArgs
+driveArgs inputs valueMain executes preludeKey keyed resolved =
+  DriveArgs
+    (withRejected inputs resolved)
+    valueMain
+    executes
+    preludeKey
+    keyed
+    (resolvedRuntime resolved)
+    (resolvedCore resolved)
+    (resolvedModules resolved)
+
+-- [inputs] with two fields filled from the program [rp]: `diRejected`, the
+-- modules [rp] has rejected, and `diScopeAnswers`, what its module scopes answer.
+-- A drive that holds the program fills both, since an empty list answers a method
+-- miss with a panic and the mark sets refuse no answers.
+withRejected : DriveInputs -> ResolvedProgram -> DriveInputs
+withRejected inputs rp = { inputs |
+  diRejected = resolvedRejectedModules rp,
+  diScopeAnswers = Some (scopeAnswersOf (resolvedScopes rp)),
+}
+
+-- The program's runtime-stamped core and modules, with type-constructor identity
+-- acquired over the whole graph (`stampGraphDecls`).
+stampedGraph : DriveInputs ->
+  ResolvedProgram ->
+  (List Decl, List (String, List Decl))
+stampedGraph inputs resolved =
+  stampGraphDecls
+    inputs.diSibling
+    (resolvedCore resolved)
+    (resolvedModules resolved)
+
+-- The program's stamped modules beside the preamble a schemes-only drive of them
+-- starts from (`checkModules`, `checkModulesPartialLast`).  Type-constructor
+-- identity is acquired over the whole graph before anything typechecks, and only
+-- the stamped modules come back, so no caller can read the unstamped tree.
+schemesPreamble : DriveInputs ->
+  ResolvedProgram ->
+  (List (String, List Decl), GraphPreamble)
+schemesPreamble inputs resolved =
+  let (coreDecls, modules) = stampedGraph inputs resolved
+  let pre =
+    graphPreamble
+      (withRejected inputs resolved)
+      omEmpty
+      GOutDiags
+      (resolvedPreludeKey resolved)
+      (resolvedRuntime resolved)
+      coreDecls
+      modules
+  (modules, pre)
+
+-- The chain key of a drive under the prelude key [preludeKey]: one source key per
+-- module in [stepKeys]; none when the prelude is unkeyed.
+chainKeyed : String ->
+  StepKeys ->
+  Option (Int, Int) ->
+  Option (String, StepKeys)
+chainKeyed chainKey stepKeys =
+  map ((rk, ck) => (chainFullKey rk ck chainKey, stepKeys))
 
 -- `checkModulesChainReportFor` beside the graph record its drive ends in, for a test
 -- that observes that record after the drive.
 export
-checkModulesChainReportForGraph : DriveArgs ->
+checkModulesChainReportForGraph : DriveInputs ->
+  Bool ->
+  String ->
+  StepKeys ->
+  ResolvedProgram ->
   ((TcReport, DriveOutputs), GraphCtx)
-checkModulesChainReportForGraph args =
-  let g = driveGraphK GOutDiags args
+checkModulesChainReportForGraph inputs valueMain chainKey stepKeys resolved =
+  let g =
+    driveGraphK
+      GOutDiags
+      (chainArgs inputs valueMain chainKey stepKeys resolved)
   ((g.gdReport, g.gdOutputs), g.gdGraph)
 
 -- ── serving modules from their interfaces ───────────────────────────────────
@@ -2992,32 +2980,22 @@ autoPrintEvidence mctx mid scope iface tau =
 -- user-reachable path (it is where #2024's `accAll` = initial-value defect lives),
 -- and so is the whole-graph coherence prepend at the bottom.
 checkModulesEntryFull : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (List (String, PubScheme), List TcDiag, List TcDiag)
-checkModulesEntryFull inputs runtimeDecls coreDecls modules =
-  checkModulesEntryFullK inputs None runtimeDecls coreDecls modules
+checkModulesEntryFull inputs resolved =
+  checkModulesEntryFullK inputs None resolved
 
 checkModulesEntryFullK : DriveInputs ->
   Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (List (String, PubScheme), List TcDiag, List TcDiag)
-checkModulesEntryFullK inputs preludeKey runtimeDecls coreDecls modules =
+checkModulesEntryFullK inputs preludeKey resolved =
   let (_, schemes, errs, warns) =
-    checkModulesEntryFullSplitK
-      inputs
-      False
-      preludeKey
-      runtimeDecls
-      coreDecls
-      modules
+    checkModulesEntryFullSplitK inputs False preludeKey resolved
   (schemes, errs, warns)
 
 -- S-full-env-scheme-entry (#1116): the SAME driver, but ALSO returning the
--- prelude's own schemes — the `coreSchemes` `checkModulesPreambleK` already
+-- prelude's own schemes — the `coreSchemes` `graphPreamble` already
 -- computes and this function has always had in scope but dropped on the floor.
 -- Nothing else changes: `checkModulesEntryFull` above is this minus the first
 -- component, so every existing caller is byte-identical.
@@ -3039,20 +3017,10 @@ checkModulesEntryFullK inputs preludeKey runtimeDecls coreDecls modules =
 checkModulesEntryFullSplitK : DriveInputs ->
   Bool ->
   Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (List (String, PubScheme), List (String, PubScheme), List TcDiag, List TcDiag)
-checkModulesEntryFullSplitK inputs valueMain preludeKey runtimeDecls coreDecls0 modules0 =
-  entrySplit
-    (fst
-      (checkModulesEntryFullReportK
-        inputs
-        valueMain
-        preludeKey
-        runtimeDecls
-        coreDecls0
-        modules0))
+checkModulesEntryFullSplitK inputs valueMain preludeKey resolved =
+  entrySplit (entryReport inputs valueMain preludeKey resolved)
 
 -- `checkModulesEntryFullSplitK`'s four parts, read off its drive's report.
 export
@@ -3067,20 +3035,35 @@ entrySplit r =
 export
 checkModulesEntryFullReportK : DriveInputs ->
   Bool ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (TcReport, DriveOutputs)
-checkModulesEntryFullReportK inputs valueMain preludeKey runtimeDecls coreDecls0 modules0 =
+checkModulesEntryFullReportK inputs valueMain resolved =
+  entryReportOut inputs valueMain (resolvedPreludeKey resolved) resolved
+
+-- The entry report of [resolved] under [preludeKey], which a drive that never keys
+-- the prelude interface passes as `None`.
+entryReport : DriveInputs ->
+  Bool ->
+  Option (Int, Int) ->
+  ResolvedProgram ->
+  TcReport
+entryReport inputs valueMain preludeKey resolved =
+  fst (entryReportOut inputs valueMain preludeKey resolved)
+
+entryReportOut : DriveInputs ->
+  Bool ->
+  Option (Int, Int) ->
+  ResolvedProgram ->
+  (TcReport, DriveOutputs)
+entryReportOut inputs valueMain preludeKey resolved =
   fst
     (checkModulesEntryFullReportKGraph
-      (driveArgs inputs valueMain preludeKey runtimeDecls coreDecls0 modules0))
+      (driveArgs inputs valueMain None preludeKey None resolved))
 
 -- `checkModulesEntryFullReportK` beside the graph record its drive ends in.
 checkModulesEntryFullReportKGraph : DriveArgs ->
   ((TcReport, DriveOutputs), GraphCtx)
-checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain _ preludeKey _ runtimeDecls coreDecls0 modules0) =
+checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKey keyed runtimeDecls coreDecls0 modules0) =
   -- The single-file front door loads stdlib/core.mdk twice: once as its prelude and
   -- once as the singleton `__user__` module.  Resolve already owns the syntactic
   -- self-test that prevents double-seeding core.  Apply that same authority before
@@ -3099,10 +3082,12 @@ checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain _ preludeKey _ run
   let g =
     driveGraphK
       GOutDiags
-      (driveArgs
+      (DriveArgs
         inputs
         valueMain
+        executes
         effectivePreludeKey
+        keyed
         runtimeDecls
         effectiveCoreDecls0
         effectiveModules0)
@@ -3110,19 +3095,10 @@ checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain _ preludeKey _ run
 
 -- `checkModulesEntryReport` beside the outputs of its drive.
 checkModulesEntryReportOut : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (String, DriveOutputs)
-checkModulesEntryReportOut inputs runtimeDecls coreDecls modules =
-  let (report, outputs) =
-    checkModulesEntryFullReportK
-      inputs
-      False
-      None
-      runtimeDecls
-      coreDecls
-      modules
+checkModulesEntryReportOut inputs resolved =
+  let (report, outputs) = entryReportOut inputs False None resolved
   let (_, schemes, errs, warns) = entrySplit report
   match errs
     [] => (joinNl (schemeLines schemes ++ map tcMsg warns), outputs)
@@ -3130,16 +3106,10 @@ checkModulesEntryReportOut inputs runtimeDecls coreDecls modules =
 
 -- exit-code predicate analog of checkHasErrors: any type error in ANY module of
 -- the resolved graph (entry or imported — see checkModulesEntryFromDiags).
-checkModulesEntryHasErrors : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  Bool
-checkModulesEntryHasErrors inputs runtimeDecls coreDecls modules =
-  let (_, errs, _) = checkModulesEntryFull inputs runtimeDecls coreDecls modules
-  match errs
-    [] => False
-    _ => True
+checkModulesEntryHasErrors : DriveInputs -> ResolvedProgram -> Bool
+checkModulesEntryHasErrors inputs resolved =
+  let (_, errs, _) = checkModulesEntryFull inputs resolved
+  isNonEmptyL errs
 
 -- ── ONE-MODULE Module-arm wrapper (S-check-one-wrapper, E-1 #1115) ─────────
 -- The scheme/diagnostic-tree analogue of `elaborateOne` (above): runs a SINGLE
@@ -3155,20 +3125,16 @@ checkModulesEntryHasErrors inputs runtimeDecls coreDecls modules =
 -- with an invented module id / degenerate accumulators) gets that property for
 -- free and needs no "empty module id" convention of its own — `foldModules`'s own
 -- singleton-list clause (`[(mid, prog)]`) already IS the degenerate one-entry case,
--- run through the identical preamble every N-module call gets.  `rootId` names the
--- program's own module id (analogous to `elaborateOne`'s `rootId`); `checkModulesEntryFull`
--- has previously only been reached with 2+-module graphs (`checkModulesEntryReport`/
--- `checkModulesEntryHasErrors`, both import-bearing-only per its own header comment) —
--- this is its first 1-module caller.
+-- run through the identical preamble every N-module call gets.  The
+-- `ResolvedProgram`'s one module is the program's own module id.
+-- `checkModulesEntryFull` has previously only been reached with 2+-module
+-- graphs (`checkModulesEntryReport`/`checkModulesEntryHasErrors`, both
+-- import-bearing-only per its own header comment) — this is its first
+-- 1-module caller.
 export
-checkOneScheme : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  List (String, Scheme)
-checkOneScheme inputs runtimeDecls coreDecls (rootId, prog) =
-  let (schemes, _, _) =
-    checkModulesEntryFull inputs runtimeDecls coreDecls [(rootId, prog)]
+checkOneScheme : DriveInputs -> ResolvedProgram -> List (String, Scheme)
+checkOneScheme inputs resolved =
+  let (schemes, _, _) = checkModulesEntryFull inputs resolved
   pubSchemes schemes
 
 -- FULL-ENVIRONMENT sibling of `checkOneScheme` (S-full-env-scheme-entry, #1116),
@@ -3187,21 +3153,18 @@ checkOneScheme inputs runtimeDecls coreDecls (rootId, prog) =
 -- is NOT a widening of the `medaka check` front door, whose narrowed
 -- own-schemes-only report is deliberate and unchanged.
 --
--- The prelude key is for the prelude interface (see
--- `checkCoreMemoized`): pass `Some (desugaredPreludeKey runtimeSrc,
--- desugaredPreludeKey coreSrc)` when `runtimeDecls`/`coreDecls` are exactly what
+-- The `ResolvedProgram`'s prelude key is for the prelude interface (see
+-- `checkCoreMemoized`): it is `Some (desugaredPreludeKey runtimeSrc,
+-- desugaredPreludeKey coreSrc)` when its runtime and core are exactly what
 -- `desugaredPrelude` returned for those sources; `None` otherwise.
 export
 checkOneSchemeFullK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
+  ResolvedProgram ->
   (List (String, PubScheme), List (String, PubScheme))
-checkOneSchemeFullK inputs preludeKey runtimeDecls coreDecls prog =
+checkOneSchemeFullK inputs resolved =
   fst
     (checkOneSchemeFullKGraph
-      (driveArgs inputs False preludeKey runtimeDecls coreDecls [prog]))
+      (driveArgs inputs False None (resolvedPreludeKey resolved) None resolved))
 
 -- `checkOneSchemeFullK` beside the graph record its drive ends in, for a test that
 -- observes that record after the drive.
@@ -3216,43 +3179,25 @@ checkOneSchemeFullKGraph args =
 -- return shape (`(errs, warns)`) exactly, so a call site can swap targets with no
 -- shape change (this slice's own acceptance bar — see the packet).
 export
-checkOneDiags : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  (List TcDiag, List TcDiag)
-checkOneDiags inputs runtimeDecls coreDecls prog =
-  checkOneDiagsK inputs False None runtimeDecls coreDecls prog
-
--- `checkOneDiags` with the prelude key for the prelude interface — same contract as
--- `checkOneSchemeFullK` — and the caller's value-main candidate (`autoPrintWanted`).
-checkOneDiagsK : DriveInputs ->
-  Bool ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  (List TcDiag, List TcDiag)
-checkOneDiagsK inputs valueMain preludeKey runtimeDecls coreDecls prog =
-  let (_, _, errs, warns) =
-    entrySplit
-      (checkOneReportK inputs valueMain preludeKey runtimeDecls coreDecls prog)
+checkOneDiags : DriveInputs -> ResolvedProgram -> (List TcDiag, List TcDiag)
+checkOneDiags inputs resolved =
+  let (_, _, errs, warns) = entrySplit (entryReport inputs False None resolved)
   (errs, warns)
 
--- The report-returning sibling of both `checkOneSchemeFullK` and `checkOneDiagsK`:
--- the one-module drive's whole report, which each of them projects.
+-- The report-returning sibling of `checkOneSchemeFullK`: the one-module drive's whole
+-- report, which it projects.
 export
-checkOneReportK : DriveInputs ->
-  Bool ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  (String, List Decl) ->
-  TcReport
-checkOneReportK inputs valueMain preludeKey runtimeDecls coreDecls prog =
+checkOneReportK : DriveInputs -> Bool -> ResolvedProgram -> TcReport
+checkOneReportK inputs valueMain resolved =
   fst
     (checkOneReportKGraph
-      (driveArgs inputs valueMain preludeKey runtimeDecls coreDecls [prog]))
+      (driveArgs
+        inputs
+        valueMain
+        None
+        (resolvedPreludeKey resolved)
+        None
+        resolved))
 
 -- `checkOneReportK` beside the graph record its drive ends in.
 checkOneReportKGraph : DriveArgs -> (TcReport, GraphCtx)
@@ -3260,62 +3205,40 @@ checkOneReportKGraph args =
   let ((report, _), gctx) = checkModulesEntryFullReportKGraph args
   (report, gctx)
 
--- Thin ONE-MODULE String/Bool wrappers of the (runtimeDecls, coreProg, userProg) shape,
--- called by `compiler/tools/snapshot.mdk` and `compiler/tools/check.mdk`, so the call sites
--- swap targets with no shape change.  They delegate to the
--- entry-report/-hasErrors functions above over a singleton module list rather than
--- duplicating the rendering (`joinNl (schemeLines ++ warns)` on success,
--- `typeErrorLines` on error).  `"__user__"` mirrors `elaborateOne`'s own
--- rootId convention for a bare/no-import file (`entry_support.mdk`).
+-- Thin ONE-MODULE String/Bool wrappers over a single-file value, called by
+-- `compiler/tools/snapshot.mdk` and `compiler/tools/check.mdk`.  They delegate to the
+-- entry-report/-hasErrors functions above rather than duplicating the rendering
+-- (`joinNl (schemeLines ++ warns)` on success, `typeErrorLines` on error).  The file
+-- is named `"__user__"` by the caller, as `elaborateOne`'s own rootId convention for
+-- a bare/no-import file does (`entry_support.mdk`).
 export
 checkOneToLinesWithRuntime : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
+  ResolvedProgram ->
   (String, DriveOutputs)
-checkOneToLinesWithRuntime inputs runtimeDecls coreProg userProg = checkModulesEntryReportOut
-  inputs
-  runtimeDecls
-  coreProg
-  [("__user__", userProg)]
+checkOneToLinesWithRuntime inputs resolved =
+  checkModulesEntryReportOut inputs resolved
 
--- `checkOneToLinesWithRuntime` with the prelude key for the prelude interface (see
--- `checkCoreMemoized`): same contract as `checkOneSchemeFullK`.  Same render as
+-- `checkOneToLinesWithRuntime` under the `ResolvedProgram`'s prelude key for the prelude interface
+-- (see `checkCoreMemoized`): same contract as `checkOneSchemeFullK`.  Same render as
 -- `checkModulesEntryReport`, over the keyed driver.
 export
-checkOneToLinesWithRuntimeK : DriveInputs ->
-  Option (Int, Int) ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
-  String
-checkOneToLinesWithRuntimeK inputs preludeKey runtimeDecls coreProg userProg =
-  let (schemes, errs, warns) = checkModulesEntryFullK
-    inputs
-    preludeKey
-    runtimeDecls
-    coreProg
-    [("__user__", userProg)]
+checkOneToLinesWithRuntimeK : DriveInputs -> ResolvedProgram -> String
+checkOneToLinesWithRuntimeK inputs resolved =
+  let (schemes, errs, warns) =
+    checkModulesEntryFullK inputs (resolvedPreludeKey resolved) resolved
   match errs
     [] => joinNl (schemeLines schemes ++ map tcMsg warns)
     _ => joinNl (typeErrorLines (map tcMsg errs))
 
 export
-checkOneToLines : DriveInputs -> List Decl -> String
-checkOneToLines inputs userProg =
-  fst (checkOneToLinesWithRuntime inputs [] [] userProg)
+checkOneToLines : DriveInputs -> ResolvedProgram -> String
+checkOneToLines inputs resolved =
+  fst (checkOneToLinesWithRuntime inputs resolved)
 
 export
-checkOneErrorsWithRuntime : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
-  Bool
-checkOneErrorsWithRuntime inputs runtimeDecls coreProg userProg = checkModulesEntryHasErrors
-  inputs
-  runtimeDecls
-  coreProg
-  [("__user__", userProg)]
+checkOneErrorsWithRuntime : DriveInputs -> ResolvedProgram -> Bool
+checkOneErrorsWithRuntime inputs resolved =
+  checkModulesEntryHasErrors inputs resolved
 
 -- One-module match-report wrapper: the type-aware
 -- non-exhaustive-match report for ONE module, runtime externs seeded and NO
@@ -3327,30 +3250,22 @@ checkOneErrorsWithRuntime inputs runtimeDecls coreProg userProg = checkModulesEn
 -- `checkOneDiags` is the wrapper this delegates to precisely because it hands the
 -- two halves back SEPARATE, so the split needs no new projection.
 --
--- The empty `coreDecls` is what makes the seed identical to the `Flat` wrapper's
+-- The `ResolvedProgram`'s empty core is what makes the seed identical to the `Flat` wrapper's
 -- hand-built `externSchemes (runtimeExternTyOriginScope []) runtimeDecls`: `graphPreamble`
 -- computes `externSchemes (runtimeExternTyOriginScope coreDecls) runtimeDecls`, which
--- collapses to the same expression at `coreDecls = []`.  `"__user__"` mirrors
--- `checkOneToLinesWithRuntime`'s rootId convention just above.
+-- collapses to the same expression at `coreDecls = []`.
 export
-checkOneMatchToLines : DriveInputs -> List Decl -> List Decl -> String
-checkOneMatchToLines inputs runtimeDecls prog =
-  let (_, warns) = checkOneDiags inputs runtimeDecls [] ("__user__", prog)
+checkOneMatchToLines : DriveInputs -> ResolvedProgram -> String
+checkOneMatchToLines inputs resolved =
+  let (_, warns) = checkOneDiags inputs resolved
   joinNl (map tcMsg warns)
 
 -- run the multi-module front-end and render the ENTRY module's own bindings as
 -- `name : scheme` per line (the harness sorts) — diffs vs dev/tc_module_probe.
 export
-checkModulesEntryLines : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  String
-checkModulesEntryLines inputs runtimeDecls coreDecls modules =
-  joinNl
-    (schemeLines
-      (publishedEntrySchemes
-        (checkModules inputs runtimeDecls coreDecls modules)))
+checkModulesEntryLines : DriveInputs -> ResolvedProgram -> String
+checkModulesEntryLines inputs resolved =
+  joinNl (schemeLines (publishedEntrySchemes (checkModules inputs resolved)))
 
 -- Emit EVERY module's bindings in one pass, each section preceded by a
 -- `## MODULE <mid>` marker line.  A single full-closure run can then cover many
@@ -3359,13 +3274,9 @@ checkModulesEntryLines inputs runtimeDecls coreDecls modules =
 -- dependency-closure (which precedes it in topo order), so a module's section
 -- is identical whether checked alone or inside a larger union closure.
 export
-checkModulesAllLines : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  String
-checkModulesAllLines inputs runtimeDecls coreDecls modules =
-  joinNl (allModuleLines (checkModules inputs runtimeDecls coreDecls modules))
+checkModulesAllLines : DriveInputs -> ResolvedProgram -> String
+checkModulesAllLines inputs resolved =
+  joinNl (allModuleLines (checkModules inputs resolved))
 
 allModuleLines : List (String, List (String, PubScheme)) -> List String
 allModuleLines [] = []
@@ -3384,11 +3295,7 @@ allModuleLines ((mid, ss) :: rest) =
 -- source uses no `=>`-constrained user polymorphism, so no EDictAt / dict params
 -- and no pendingDictApps / pendingRecDictApps to resolve.  Return shape: `ElabResult`.
 export
-elaborateModules : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  ElabResult
+elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 -- E4: D3b's ARG-position dict-passing per module runs inside the drive
 -- (`dictPassModulesIfEnabled`), on every path (single elaboration mode, #157).
 --
@@ -3406,13 +3313,8 @@ elaborateModules : DriveInputs ->
 -- groups PROMOTE and their call sites are marked as dict applications), publishes
 -- the evidence table and dict-passes the marked trees, and that it returns the
 -- diagnostics the drive raised as its residual.
-elaborateModules inputs runtimeDecls coreDecls0 modulesIn =
-  match (elaborateModulesWithSchemes
-    inputs
-    False
-    runtimeDecls
-    coreDecls0
-    modulesIn)
+elaborateModules inputs resolved =
+  match elaborateModulesWithSchemes inputs False resolved
     (result, _, _) => result
 
 -- `elaborateModules` together with the prelude's schemes and the entry module's own
@@ -3422,19 +3324,10 @@ elaborateModules inputs runtimeDecls coreDecls0 modulesIn =
 export
 elaborateModulesWithSchemes : DriveInputs ->
   Bool ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, List (String, PubScheme), List (String, PubScheme))
-elaborateModulesWithSchemes inputs valueMain runtimeDecls coreDecls0 modulesIn =
-  let (result, r, _) =
-    elaborateModulesWithReport
-      inputs
-      valueMain
-      None
-      runtimeDecls
-      coreDecls0
-      modulesIn
+elaborateModulesWithSchemes inputs valueMain resolved =
+  let (result, r, _) = elaborateModulesWithReport inputs valueMain None resolved
   let (core, entrySchemes, _, _) = entrySplit r
   (result, core, entrySchemes)
 
@@ -3445,22 +3338,10 @@ export
 elaborateModulesWithReport : DriveInputs ->
   Bool ->
   Option String ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
-elaborateModulesWithReport inputs valueMain executes runtimeDecls coreDecls0 modulesIn =
-  fst
-    (elabTreesDrive
-      (DriveArgs
-        inputs
-        valueMain
-        executes
-        None
-        None
-        runtimeDecls
-        coreDecls0
-        modulesIn))
+elaborateModulesWithReport inputs valueMain executes resolved =
+  fst (elabTreesDrive (driveArgs inputs valueMain executes None None resolved))
 
 -- `elaborateModulesWithReport` keyed as `checkModulesChainReportFor` is, under the
 -- prelude generation pair, [chainKey] and [stepKeys]: each module before the entry
@@ -3469,25 +3350,20 @@ export
 elaborateModulesChainReport : DriveInputs ->
   Bool ->
   Option String ->
-  (Int, Int) ->
   String ->
   StepKeys ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
-elaborateModulesChainReport inputs valueMain executes (rk, ck) chainKey stepKeys runtimeDecls coreDecls0 modulesIn =
+elaborateModulesChainReport inputs valueMain executes chainKey stepKeys resolved =
   fst
     (elabTreesDrive
-      (DriveArgs
+      (driveArgs
         inputs
         valueMain
         executes
         None
-        (Some (chainFullKey rk ck chainKey, stepKeys))
-        runtimeDecls
-        coreDecls0
-        modulesIn))
+        (chainKeyed chainKey stepKeys (resolvedPreludeKey resolved))
+        resolved))
 
 -- The tree-producing drive of [args], as `elaborateModules` projects it.
 elabTreesDrive : DriveArgs -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
@@ -3513,19 +3389,9 @@ elabDriveResult g = (
 
 -- The report of `elaborateModules`' drive, for a test that reads it.
 export
-elaborateModulesReport : DriveInputs ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  TcReport
-elaborateModulesReport inputs runtimeDecls coreDecls0 modulesIn =
-  match (elaborateModulesWithReport
-    inputs
-    False
-    None
-    runtimeDecls
-    coreDecls0
-    modulesIn)
+elaborateModulesReport : DriveInputs -> ResolvedProgram -> TcReport
+elaborateModulesReport inputs resolved =
+  match elaborateModulesWithReport inputs False None resolved
     (_, report, _) => report
 -- #2548 (ARCH M3/Q2, DICT §6.2 T4): ONE ordered resolve pass over the whole graph,
 -- at quiescence.  Every module's goals are stamped after every module has been

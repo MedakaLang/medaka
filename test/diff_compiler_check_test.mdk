@@ -91,6 +91,7 @@ import compiler_cli_test_support.{
   stripUnitAutoPrint,
   summarizeSweep,
   sweepUnits,
+  writeTree,
 }
 import fs.{fixtureDirs, fixtureFiles, mkdirAll}
 import io.{runVerb}
@@ -626,7 +627,7 @@ writeAll dir ((name, src) :: rest) = match writeFile "\{dir}/\{name}" src
 cycleScratchCell : Ref (Option (Result String String))
 cycleScratchCell = Ref None
 
-cycleScratch : Unit -> <Exec, FileWrite> Result String String
+cycleScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
 cycleScratch () = match !cycleScratchCell
   Some v => v
   None =>
@@ -675,7 +676,7 @@ test "a two-module import cycle is reported as the whole chain" =
 {- | The composed `medaka check` locates the same cycle at the `import` that
    closes it, in the module holding that import (`b.mdk`, not the entry), with
    the caret line under it (#2473). -}
-cycleSiteScratch : Unit -> <Exec, FileWrite> Result String String
+cycleSiteScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
 cycleSiteScratch () = match scratchDir ()
   Err e => Err e
   Ok root =>
@@ -706,16 +707,6 @@ test "a two-module import cycle is located at the import that closes it" =
    in the scratch root, creating the parent directories, run `medaka` with
    `args` (each `@` standing for that directory) and grade a non-zero exit
    whose output holds every needle. -}
-writeTree : String ->
-  List (String, String) ->
-  <Exec, FileWrite> Result String Unit
-writeTree _ [] = Ok ()
-writeTree dir ((rel, src) :: rest) = match mkdirAll (dirname "\{dir}/\{rel}")
-  Err e => Err e
-  Ok () => match writeFile "\{dir}/\{rel}" src
-    Err e => Err "\{dir}/\{rel}: \{e}"
-    Ok () => writeTree dir rest
-
 cycleTreeRun : String ->
   List (String, String) ->
   List String ->
@@ -747,6 +738,17 @@ test "a cycle located by check --json names the importer file with a range" =
       "b.mdk\",\"diagnostics\"",
       "\"code\":\"R-MODULE-LOAD\"",
       "\"message\":\"cyclic dependency: a → b → a\"",
+      "\"range\":{\"end\"",
+    ]
+
+test "an unknown module located by check --json carries the available modules in the message and as help" =
+  cycleTreeRun
+    "unknown_json"
+    [("e.mdk", "import nosuch.mod as N\n\nmain = 1\n")]
+    ["check", "--json", "@e.mdk"]
+    [
+      "\"message\":\"unknown module: nosuch.mod; available modules:",
+      "\"help\":\"available modules:",
       "\"range\":{\"end\"",
     ]
 
@@ -912,7 +914,7 @@ validModules = [
   ),
 ]
 
-validModulesScratch : Unit -> <Exec, FileWrite> Result String String
+validModulesScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
 validModulesScratch () = match scratchDir ()
   Err e => Err e
   Ok root =>
@@ -971,7 +973,7 @@ selfNamedModules = [
   ("use_nt.mdk", "import nt.{NT}\n\nbuild : Int -> NT\nbuild x = NT x\n"),
 ]
 
-selfNamedScratch : Unit -> <Exec, FileWrite> Result String String
+selfNamedScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
 selfNamedScratch () = match scratchDir ()
   Err e => Err e
   Ok root =>
@@ -1233,7 +1235,8 @@ parseResultValidProgramVerdict path =
         Some
           "expected exit 0 reporting \"ok\", got exit \{intToString code} reporting \{debug got}"
 
-parseResultValidProgramScratch : Unit -> <Exec, FileWrite> Result String String
+parseResultValidProgramScratch : Unit ->
+  <Exec, FileRead, FileWrite> Result String String
 parseResultValidProgramScratch () = match scratchDir ()
   Err e => Err e
   Ok root =>
@@ -1271,12 +1274,14 @@ runInDir dir target = runVerb "sh" [
 
 runScratch : String ->
   List (String, String) ->
-  <Exec, FileWrite> Result String String
+  <Exec, FileRead, FileWrite> Result String String
 runScratch name files = match scratchDir ()
   Err e => Err e
   Ok root => populate "\{root}/\{name}" files
 
-populate : String -> List (String, String) -> <FileWrite> Result String String
+populate : String ->
+  List (String, String) ->
+  <FileRead, FileWrite> Result String String
 populate dir files = match mkdirAll dir
   Err e => Err e
   Ok () => map (() => dir) (writeAll dir files)

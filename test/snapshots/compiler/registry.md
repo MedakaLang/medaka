@@ -1,5 +1,5 @@
 # META
-source_lines=1541
+source_lines=1545
 stages=DESUGAR,MARK
 # SOURCE
 -- Identity + registry substrate — Stage A-2 unit A-2.0
@@ -173,6 +173,7 @@ nsTag NsMethod = "method"
 nsTag NsCtor = "ctor"
 nsTag NsField = "field"
 nsTag NsValue = "value"
+nsTag NsEffect = "effect"
 
 -- ⚠️ `IdentOrigin` has no "unresolved" inhabitant and no empty-module
 -- inhabitant BY CONSTRUCTION (see its doc-comment in `frontend/ast.mdk`),
@@ -969,7 +970,7 @@ headBucketKey (Some (HkRigid _)) = None
 -- total fallback; `identBuiltinFixture` is a WELL-FORMED identity with a name
 -- no assertion below uses, so a fixture that silently fell back would show up
 -- as the WRONG identity (every fixture would collapse onto one row and
--- `regSize regAllNs == 6`, the `regBoth*` lookups and the `regShift` pair
+-- `regSize regAllNs == 7`, the `regBoth*` lookups and the `regShift` pair
 -- would all fail) rather than as a crash. That is checked, not assumed: see
 -- the `mkIdent`-is-Some doctest in the F1 block below.
 identBuiltinFixture : Ns -> String -> Ident
@@ -996,7 +997,7 @@ identTypeBarM = identIn NsType "m" "Bar"
 identTypeFooBuiltin : Ident
 identTypeFooBuiltin = identBuiltinFixture NsType "Foo"
 
--- ALL SIX namespaces at the SAME origin and the SAME name — the fixture the
+-- ALL SEVEN namespaces at the SAME origin and the SAME name — the fixture the
 -- namespace doctests below discriminate over. `size` is the exact spelling
 -- `Ns`'s doc-comment (`frontend/ast.mdk`) uses for the field-vs-method case,
 -- measured to check clean in one file.
@@ -1004,8 +1005,9 @@ identSizeIn : Ns -> Ident
 identSizeIn ns = identIn ns "m" "size"
 
 allNsIdents : List Ident
-allNsIdents =
-  map identSizeIn [NsType, NsIface, NsMethod, NsCtor, NsField, NsValue]
+allNsIdents = map identSizeIn [
+  NsType, NsIface, NsMethod, NsCtor, NsField, NsValue, NsEffect
+]
 
 -- Adversarial: two DIFFERENT Idents whose (origin-module, name) pair shifts
 -- a character across the module/name boundary — `"ab" ++ "c" == "a" ++
@@ -1068,7 +1070,7 @@ regIxUndet = regInsertK keyIxUndetInt 2 (regInsertK keyIxIntUndet 1 regEmpty)
 -- consumers, in `compiler/types/registry_test.mdk`.
 
 -- One entry per namespace, all under origin `m` and name `size`: any two
--- namespace tags collapsing into one makes this registry SMALLER than six.
+-- namespace tags collapsing into one makes this registry SMALLER than seven.
 regAllNs : Registry Int
 regAllNs = regFromEntries (zipNsValues allNsIdents 1)
 
@@ -1141,10 +1143,10 @@ mregOrderB = mregAdd identTypeFooM 1 (mregAdd identTypeFooM 2 mregEmpty)
 -- > regLookup identIfaceFooM regBothNs
 -- Some 2
 
--- ── F2: ALL SIX namespaces discriminate ────────────────────────────────────
+-- ── F2: ALL SEVEN namespaces discriminate ──────────────────────────────────
 -- The size assertion is the one that cannot be passed by a broken `nsTag`:
 -- ANY two tags rendering alike makes one entry overwrite the other and the
--- count drops. The six lookups then pin WHICH value each namespace holds.
+-- count drops. The seven lookups then pin WHICH value each namespace holds.
 --
 -- A version of this file exercising only `NsType`/`NsIface` is what this is
 -- MEASURED against (`git show <that commit>:compiler/types/registry.mdk`,
@@ -1156,7 +1158,7 @@ mregOrderB = mregAdd identTypeFooM 1 (mregAdd identTypeFooM 2 mregEmpty)
 -- mutations give 73/80 and 76/80, both exit 1; the counts are the measurement
 -- as taken, not a claim about the current corpus.
 -- > regSize regAllNs
--- 6
+-- 7
 -- > regLookup (identSizeIn NsType) regAllNs
 -- Some 1
 -- > regLookup (identSizeIn NsIface) regAllNs
@@ -1169,6 +1171,8 @@ mregOrderB = mregAdd identTypeFooM 1 (mregAdd identTypeFooM 2 mregEmpty)
 -- Some 5
 -- > regLookup (identSizeIn NsValue) regAllNs
 -- Some 6
+-- > regLookup (identSizeIn NsEffect) regAllNs
+-- Some 7
 
 -- Two Idents differing ONLY in IdentOrigin's module string do not collide.
 -- > regLookup identTypeFooM regBothOrigin
@@ -1557,6 +1561,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "nsTag" ((PCon "NsCtor")) (ELit (LString "ctor")))
 (DFunDef false "nsTag" ((PCon "NsField")) (ELit (LString "field")))
 (DFunDef false "nsTag" ((PCon "NsValue")) (ELit (LString "value")))
+(DFunDef false "nsTag" ((PCon "NsEffect")) (ELit (LString "effect")))
 (DTypeSig false "originTag" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
 (DFunDef false "originTag" ((PVar "origin")) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString "builtin"))) (ELam (PWild) (ELit (LString "module")))) (EVar "origin")))
 (DTypeSig false "originModuleOf" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
@@ -1573,7 +1578,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DData Public "RegKey" () ((variant "RegKey" (ConPos (TyApp (TyCon "List") (TyCon "TabKey")) (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "RegKey")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RegKey" (PVar "$der$a0") (PVar "$der$a1")) (PCon "RegKey" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Ord" ((TyCon "RegKey")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RegKey" (PVar "$der$a0") (PVar "$der$a1")) (PCon "RegKey" (PVar "$der$b0") (PVar "$der$b1"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1"))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))
-(DImpl true "Debug" ((TyCon "RegKey")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RegKey" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RegKey ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DImpl true "Debug" ((TyCon "RegKey")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RegKey" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RegKey ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DTypeSig false "regKeyOf" (TyFun (TyCon "Ident") (TyCon "RegKey")))
 (DFunDef false "regKeyOf" ((PVar "ident")) (EApp (EApp (EVar "RegKey") (EListLit (EApp (EVar "TkIdent") (EVar "ident")))) (EListLit)))
 (DTypeSig false "regKeyN" (TyFun (TyApp (TyCon "List") (TyCon "Ident")) (TyCon "RegKey")))
@@ -1707,7 +1712,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DData Public "HeadKey" () ((variant "HkDecl" (ConPos (TyCon "TabKey"))) (variant "HkRigid" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "HeadKey")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "HkDecl" (PVar "$der$a0")) (PCon "HkDecl" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "HkRigid" (PVar "$der$a0")) (PCon "HkRigid" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Ord" ((TyCon "HeadKey")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "HkDecl" (PVar "$der$a0")) (PCon "HkDecl" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "HkDecl" (PVar "$der$a0")) (PCon "HkRigid" (PVar "$der$b0"))) () (EVar "Lt")) (arm (PTuple (PCon "HkRigid" (PVar "$der$a0")) (PCon "HkDecl" (PVar "$der$b0"))) () (EVar "Gt")) (arm (PTuple (PCon "HkRigid" (PVar "$der$a0")) (PCon "HkRigid" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")))))))
-(DImpl true "Debug" ((TyCon "HeadKey")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "HkDecl" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "HkDecl ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "HkRigid" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "HkRigid ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DImpl true "Debug" ((TyCon "HeadKey")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "HkDecl" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "HkDecl ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "HkRigid" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "HkRigid ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "headKeyOfCon" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "HeadKey"))))
 (DFunDef false "headKeyOfCon" ((PVar "origin") (PVar "name")) (EApp (EVar "HkDecl") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "origin")) (EVar "name"))))
 (DTypeSig true "headKeyName" (TyFun (TyCon "HeadKey") (TyCon "String")))
@@ -1745,7 +1750,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DTypeSig false "identSizeIn" (TyFun (TyCon "Ns") (TyCon "Ident")))
 (DFunDef false "identSizeIn" ((PVar "ns")) (EApp (EApp (EApp (EVar "identIn") (EVar "ns")) (ELit (LString "m"))) (ELit (LString "size"))))
 (DTypeSig false "allNsIdents" (TyApp (TyCon "List") (TyCon "Ident")))
-(DFunDef false "allNsIdents" () (EApp (EApp (EVar "map") (EVar "identSizeIn")) (EListLit (EVar "NsType") (EVar "NsIface") (EVar "NsMethod") (EVar "NsCtor") (EVar "NsField") (EVar "NsValue"))))
+(DFunDef false "allNsIdents" () (EApp (EApp (EVar "map") (EVar "identSizeIn")) (EListLit (EVar "NsType") (EVar "NsIface") (EVar "NsMethod") (EVar "NsCtor") (EVar "NsField") (EVar "NsValue") (EVar "NsEffect"))))
 (DTypeSig false "identShiftA" (TyCon "Ident"))
 (DFunDef false "identShiftA" () (EApp (EApp (EApp (EVar "identIn") (EVar "NsType")) (ELit (LString "ab"))) (ELit (LString "c"))))
 (DTypeSig false "identShiftB" (TyCon "Ident"))
@@ -1829,6 +1834,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "nsTag" ((PCon "NsCtor")) (ELit (LString "ctor")))
 (DFunDef false "nsTag" ((PCon "NsField")) (ELit (LString "field")))
 (DFunDef false "nsTag" ((PCon "NsValue")) (ELit (LString "value")))
+(DFunDef false "nsTag" ((PCon "NsEffect")) (ELit (LString "effect")))
 (DTypeSig false "originTag" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
 (DFunDef false "originTag" ((PVar "origin")) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString "builtin"))) (ELam (PWild) (ELit (LString "module")))) (EVar "origin")))
 (DTypeSig false "originModuleOf" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
@@ -1845,7 +1851,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DData Public "RegKey" () ((variant "RegKey" (ConPos (TyApp (TyCon "List") (TyCon "TabKey")) (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "RegKey")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RegKey" (PVar "$der$a0") (PVar "$der$a1")) (PCon "RegKey" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Ord" ((TyCon "RegKey")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RegKey" (PVar "$der$a0") (PVar "$der$a1")) (PCon "RegKey" (PVar "$der$b0") (PVar "$der$b1"))) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1"))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))
-(DImpl true "Debug" ((TyCon "RegKey")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RegKey" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RegKey ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DImpl true "Debug" ((TyCon "RegKey")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "RegKey" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RegKey ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DTypeSig false "regKeyOf" (TyFun (TyCon "Ident") (TyCon "RegKey")))
 (DFunDef false "regKeyOf" ((PVar "ident")) (EApp (EApp (EVar "RegKey") (EListLit (EApp (EVar "TkIdent") (EVar "ident")))) (EListLit)))
 (DTypeSig false "regKeyN" (TyFun (TyApp (TyCon "List") (TyCon "Ident")) (TyCon "RegKey")))
@@ -1979,7 +1985,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DData Public "HeadKey" () ((variant "HkDecl" (ConPos (TyCon "TabKey"))) (variant "HkRigid" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "HeadKey")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "HkDecl" (PVar "$der$a0")) (PCon "HkDecl" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "HkRigid" (PVar "$der$a0")) (PCon "HkRigid" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Ord" ((TyCon "HeadKey")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "HkDecl" (PVar "$der$a0")) (PCon "HkDecl" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "HkDecl" (PVar "$der$a0")) (PCon "HkRigid" (PVar "$der$b0"))) () (EVar "Lt")) (arm (PTuple (PCon "HkRigid" (PVar "$der$a0")) (PCon "HkDecl" (PVar "$der$b0"))) () (EVar "Gt")) (arm (PTuple (PCon "HkRigid" (PVar "$der$a0")) (PCon "HkRigid" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")))))))
-(DImpl true "Debug" ((TyCon "HeadKey")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "HkDecl" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "HkDecl ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "HkRigid" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "HkRigid ")) (EApp (EVar "$core.derivedShowWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DImpl true "Debug" ((TyCon "HeadKey")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "HkDecl" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "HkDecl ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "HkRigid" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "HkRigid ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig true "headKeyOfCon" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "HeadKey"))))
 (DFunDef false "headKeyOfCon" ((PVar "origin") (PVar "name")) (EApp (EVar "HkDecl") (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "origin")) (EVar "name"))))
 (DTypeSig true "headKeyName" (TyFun (TyCon "HeadKey") (TyCon "String")))
@@ -2017,7 +2023,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DTypeSig false "identSizeIn" (TyFun (TyCon "Ns") (TyCon "Ident")))
 (DFunDef false "identSizeIn" ((PVar "ns")) (EApp (EApp (EApp (EVar "identIn") (EVar "ns")) (ELit (LString "m"))) (ELit (LString "size"))))
 (DTypeSig false "allNsIdents" (TyApp (TyCon "List") (TyCon "Ident")))
-(DFunDef false "allNsIdents" () (EApp (EApp (EMethodRef "map") (EVar "identSizeIn")) (EListLit (EVar "NsType") (EVar "NsIface") (EVar "NsMethod") (EVar "NsCtor") (EVar "NsField") (EVar "NsValue"))))
+(DFunDef false "allNsIdents" () (EApp (EApp (EMethodRef "map") (EVar "identSizeIn")) (EListLit (EVar "NsType") (EVar "NsIface") (EVar "NsMethod") (EVar "NsCtor") (EVar "NsField") (EVar "NsValue") (EVar "NsEffect"))))
 (DTypeSig false "identShiftA" (TyCon "Ident"))
 (DFunDef false "identShiftA" () (EApp (EApp (EApp (EVar "identIn") (EVar "NsType")) (ELit (LString "ab"))) (ELit (LString "c"))))
 (DTypeSig false "identShiftB" (TyCon "Ident"))

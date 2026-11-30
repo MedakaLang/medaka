@@ -111,13 +111,40 @@ doctestRow dir mod expected =
       else
         checkHits mod expected (R.findAll (countRe target) (out ++ err))
 
+-- The pinned count for one module: the golden's own "<label>: P/P passed"
+-- summary line. A golden that cannot be read, holds no such line or
+-- more than one, or whose line has P /= T, is an error naming the golden.
+pinnedCount : String -> String -> <FileRead> Result String String
+pinnedCount golden label = match readFile golden
+  Err e => Err "\{golden}: could not read the golden: \{e}"
+  Ok text => match R.findAll (countRe label) text
+    [m] => match m.groups
+      [Some p, Some q] =>
+        if p.text == q.text then
+          Ok q.text
+        else
+          Err
+            "\{golden}: summary line says \{p.text}/\{q.text} passed, expected P == T"
+      _ => Err "\{golden}: summary line has no capture groups"
+    ms =>
+      Err
+        "\{golden}: found \{intToString (length ms)} '\{label}: P/T passed' summary lines, expected exactly 1"
+
+-- One module's row: its count is read from its golden, and the run must match it.
+pinnedRow : String -> String -> <Exec, IO, FileRead> Expectation
+pinnedRow dir stem =
+  let label = "\{stem}.mdk"
+  match pinnedCount (underRoot "\{stem}.test.golden") label
+    Err e => fail e
+    Ok n => doctestRow dir label n
+
 doctestChecks : String -> <Exec, IO, FileRead> Expectation
 doctestChecks dir = match prebuild dir
   Err e => fail "prebuild failed: \{e}"
   Ok _ => expectEach [
-    ("string", doctestRow dir "stdlib/string.mdk" "133"),
-    ("list", doctestRow dir "stdlib/list.mdk" "150"),
-    ("map", doctestRow dir "stdlib/map.mdk" "59"),
+    ("string", pinnedRow dir "stdlib/string"),
+    ("list", pinnedRow dir "stdlib/list"),
+    ("map", pinnedRow dir "stdlib/map"),
   ]
 
 -- Checks 1-3: each module's doctests pass under both engines with the pinned count.

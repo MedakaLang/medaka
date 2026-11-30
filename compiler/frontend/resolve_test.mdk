@@ -22,14 +22,22 @@
 
 import support.diag_codes.{codeText}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectNone, expectTrue, fail
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
+  expectTrue, fail
 }
-import list.{replicate}
+import list.{last, replicate, sort}
 import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
+import frontend.name_scope.{
+  NameBinding(..),
+  NameRung(..),
+  bareBinding,
+}
 import frontend.resolve.{
   ResError,
+  ResolvedProgram,
+  ResolveWalk(..),
   aliasShadowedCtors,
   bestOfNames,
   filterNsInSetFor,
@@ -42,8 +50,20 @@ import frontend.resolve.{
   resErrorCode,
   resErrorDidYouMean,
   resErrorLoc,
+  resErrorSexp,
+  resolveFile,
+  resolvedScopes,
+  resolveGraph,
+  resolveLastAgain,
   resolveModule,
+  resolveModulesToLines,
   resolveProgram,
+  resolvedErrors,
+  resolvedErrorsByModule,
+  resolvedModules,
+  resolvedRejectedModules,
+  restrictResolved,
+  openWalk,
   sugQueryOf,
   stampDeclWith,
   stampTopScope,
@@ -53,15 +73,18 @@ import frontend.ast.{
   BinderId,
   ConPayload(..),
   DoStmt(..),
+  Ident,
   Expr(..),
   Guard(..),
   GuardArm(..),
   NameRef(..),
   Ns(..),
   PropParam(..),
+  SiblingPair(..),
   TyConOrigin(..),
   mkIdent,
   patBinders,
+  injectIntoLast,
   Decl(..),
   Field(..),
   FunClause(..),
@@ -81,10 +104,12 @@ import frontend.visibility.{
   nsTypes,
   useModId,
 }
-import ir.sexp.{exprSexp}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert}
+import ir.sexp.{exprSexp, programToSexp}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omLookup}
 import support.util.{contains, filterList}
-import string.{indexOf, stripPrefix}
+import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
+import path.{basename, dirname, stem}
+import fs.{fixtureDirs, fixtureFilesIn}
 
 visibilitySourcePath : String
 visibilitySourcePath = "compiler/frontend/visibility.mdk"
@@ -1170,3 +1195,553 @@ interface B a where
   m : a -> Int
 main = 1
 """)
+
+-- ── the resolved program ────────────────────────────────────────────────────
+
+-- The runtime and prelude the resolve fixtures are graded against, as
+-- `entries/resolve_main.mdk` reads them: the runtime desugared, the prelude's
+-- names from its parse.
+fixturePrelude : Unit -> <FileRead> Result String (List Decl, List Decl)
+fixturePrelude _ = do
+  rsrc <- readFile "stdlib/runtime.mdk"
+  csrc <- readFile "stdlib/core.mdk"
+  Ok (desugar (parse rsrc), parse csrc)
+
+nonBlankSorted : List String -> List String
+nonBlankSorted xs = sort (filterList (x => trim x /= "") xs)
+
+-- A fixture's errors as the producer under test reports them (`frProduced`), as
+-- the old entry point reports them (`frOld`) and as its expected file states
+-- them (`frWant`), each sorted.
+data FixtureRow = FixtureRow {
+  frName : String,
+  frProduced : List String,
+  frOld : List String,
+  frWant : List String,
+}
+
+-- One single-file fixture as `resolveFile` reports it, as `resolveProgram`
+-- reports it, and as its `.expected` lines state it, each sorted.
+fileFixtureRow : List Decl ->
+  List Decl ->
+  String ->
+  <FileRead> Result String FixtureRow
+fileFixtureRow rt core path = do
+  src <- readFile path
+  want <- readFile "\{dirname path}/\{stem path}.expected"
+  let prog = desugar (parse src)
+  Ok FixtureRow {
+    frName = stem path,
+    frProduced =
+      resolvedErrors (resolveFile (openWalk rt core) "main" prog)
+        |> map ppResError
+        |> sort,
+    frOld = sort (map ppResError (resolveProgram rt core prog)),
+    frWant = nonBlankSorted (lines want),
+  }
+
+-- One graph fixture (its `order` names its modules dependency-first) as
+-- `resolveGraph` reports it, as `resolveModulesToLines` reports it, and as its
+-- `expected` lines state it, each sorted.
+graphFixtureRow : List Decl ->
+  List Decl ->
+  String ->
+  <FileRead> Result String FixtureRow
+graphFixtureRow rt core dir = do
+  order <- readFile "\{dir}/order"
+  want <- readFile "\{dir}/expected"
+  mods <- fixtureModules dir (words order)
+  Ok FixtureRow {
+    frName = basename dir,
+    frProduced =
+      resolvedErrors (resolveGraph (openWalk rt core) mods)
+        |> map resErrorSexp
+        |> sort,
+    frOld = nonBlankSorted (lines (resolveModulesToLines rt core mods)),
+    frWant = nonBlankSorted (lines want),
+  }
+
+fixtureModules : String ->
+  List String ->
+  <FileRead> Result String (List (String, List Decl))
+fixtureModules dir files = allRows (fixtureModule dir) files
+
+fixtureModule : String -> String -> <FileRead> Result String (String, List Decl)
+fixtureModule dir f = do
+  src <- readFile "\{dir}/\{f}"
+  Ok (stem f, desugar (parse src))
+
+-- Each row's producer errors against the old entry point's and the fixture's
+-- stated ones.
+producerAgrees : FixtureRow -> (String, Expectation)
+producerAgrees row = (
+  row.frName,
+  expectAll [
+    expectEqual row.frOld row.frProduced,
+    expectEqual row.frWant row.frProduced,
+  ],
+)
+
+allRows : (String -> <FileRead> Result String a) ->
+  List String ->
+  <FileRead> Result String (List a)
+allRows _ [] = Ok []
+allRows row (p :: rest) = do
+  here <- row p
+  others <- allRows row rest
+  Ok (here :: others)
+
+-- Every single-file resolve fixture's row.
+fileFixtureRows : Unit -> <FileRead> Result String (List FixtureRow)
+fileFixtureRows _ = do
+  prelude <- fixturePrelude ()
+  files <- fixtureFilesIn "test/resolve_fixtures"
+  allRows
+    (fileFixtureRow (fst prelude) (snd prelude))
+    (filterList (endsWith ".mdk") files)
+
+-- Every multi-module resolve fixture's row.
+graphFixtureRows : Unit -> <FileRead> Result String (List FixtureRow)
+graphFixtureRows _ = do
+  prelude <- fixturePrelude ()
+  dirs <- fixtureDirs "test/resolve_module_fixtures"
+  allRows (graphFixtureRow (fst prelude) (snd prelude)) (sort dirs)
+
+test "the single-file producer reports what resolveProgram and each resolve fixture's .expected state" =
+  match fileFixtureRows ()
+    Err e => fail e
+    Ok rows => expectAll [
+      expectAtLeast 22 (length rows),
+      expectEach (map producerAgrees rows),
+    ]
+
+test "the graph producer reports what resolveModulesToLines and each module fixture's expected state" =
+  match graphFixtureRows ()
+    Err e => fail e
+    Ok rows => expectAll
+      [
+        expectAtLeast 20 (length rows),
+        -- half of them state at least one error, so agreement is not
+        -- agreement on nothing
+        expectAtLeast
+          10
+          (length (filterList (row => not (isEmpty row.frWant)) rows)),
+        expectEach (map producerAgrees rows),
+      ]
+
+-- The errors a graph of (id, source) modules resolves to, as s-expressions.
+graphSexps : List (String, String) -> List String
+graphSexps mods =
+  resolvedErrors
+      (resolveGraph
+        (openWalk [] [])
+        (map ((mid, src) => (mid, desugar (parse src))) mods))
+    |> map resErrorSexp
+
+-- One spelling of each of the four scope-answered namespaces beside values,
+-- declared differently by `a` and by `b`: the modules `name_scope_test.mdk`'s
+-- `spacesA` and `spacesB` declare, kept equal by hand because a test module
+-- imported by another loses its sibling view, so neither can import the other.
+spaceModules : List (String, String)
+spaceModules = [
+  (
+    "a",
+    """public export data T = Node Int
+export interface I x where
+  im : x -> Int
+export effect E
+""",
+  ),
+  (
+    "b",
+    """public export data T = Node String
+export interface I x where
+  jm : x -> Int
+export effect E
+""",
+  ),
+]
+
+-- Expected verdicts are the namespace ladder: `name_scope.importRung` states
+-- the import rungs (an explicit and a wildcard import are one rung) and that a
+-- bare import installs labels; that an own declaration answers silently, and
+-- that a label is reported by its declaring module, are the scope's own.
+test "a constructor, type, interface or label occurrence is decided by its namespace's ladder" =
+  let main src = graphSexps (spaceModules ++ [("main", src)])
+  expectEach [
+    (
+      "constructor and its type, explicit beside wildcard",
+      expectEqual
+        [
+          "(AmbiguousType \"T\" \"a\" \"b\")",
+          "(AmbiguousConstructor \"Node\" \"a\" \"b\")",
+        ]
+        (main """import a.{T(..)}
+import b.*
+
+f : T -> Int
+f (Node n) = n
+"""),
+    ),
+    (
+      "type, explicit beside wildcard",
+      expectEqual
+        ["(AmbiguousType \"T\" \"a\" \"b\")"]
+        (main """import a.{T}
+import b.*
+
+g : T -> Int
+g _ = 0
+"""),
+    ),
+    (
+      "interface, explicit beside wildcard",
+      expectEqual
+        ["(AmbiguousInterface \"I\" \"a\" \"b\")"]
+        (main """import a.{I}
+import b.*
+
+h : I x => x -> Int
+h _ = 0
+"""),
+    ),
+    (
+      "label, explicit beside wildcard",
+      expectEqual
+        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        (main """import a.{E}
+import b.*
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "label, two bare imports",
+      expectEqual
+        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        (main """import a
+import b
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "own constructor and type over both imports",
+      expectEqual
+        []
+        (main
+          """import a.{T(..)}
+import b.*
+
+data T = Node Int
+
+f : T -> Int
+f (Node n) = n
+"""),
+    ),
+    (
+      "own label over both imports",
+      expectEqual
+        []
+        (main
+          """import a.{E}
+import b.*
+
+effect E
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "a label declared twice by the module",
+      expectEqual
+        []
+        (main """effect E
+effect E
+
+k : Int -> <E> Int
+k x = x
+"""),
+    ),
+    (
+      "a label through a hub is reported by its declaring module",
+      expectEqual
+        ["(AmbiguousEffect \"E\" \"a\" \"b\")"]
+        (graphSexps
+          (spaceModules
+            ++ [
+              ("hub", "export import a.*\n"),
+              (
+                "main",
+                """import hub.*
+import b.*
+
+k : Int -> <E> Int
+k x = x
+""",
+              ),
+            ])),
+    ),
+  ]
+
+-- Three modules: `b` imports `a` and names an unbound value; `c` stands alone.
+restrictionGraph : List (String, List Decl)
+restrictionGraph = [
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = 1
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+bv = missing av
+"""),
+  ),
+  ("c", desugar (parse "cv = 3\n")),
+]
+
+test "a restriction keeps exactly the modules it names, in dependency order" =
+  let resolved = resolveGraph (openWalk [] []) restrictionGraph
+  let kept = restrictResolved ["c", "a"] resolved
+  expectEach [
+    (
+      "the graph resolves every module",
+      expectEqual ["a", "b", "c"] (map fst (resolvedModules resolved)),
+    ),
+    (
+      "the unbound name is b's alone",
+      expectEqual
+        [("a", []), ("b", ["unbound variable `missing`"]), ("c", [])]
+        (map
+          ((m, es) => (m, map ppResError es))
+          (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "the restriction keeps a and c",
+      expectEqual ["a", "c"] (map fst (resolvedModules kept)),
+    ),
+    (
+      "and their errors alone",
+      expectEqual
+        [("a", []), ("c", [])]
+        (resolvedErrorsByModule kept |> map ((m, es) => (m, map ppResError es))),
+    ),
+  ]
+
+-- `a` has the one resolve error, `b` imports `a`, `c` imports only `b`, and `d`
+-- imports nothing: the rule rejects `a`, and every module that imports a
+-- rejected one directly (`b`) or through others (`c`), and nothing else.
+rejectionGraph : List (String, List Decl)
+rejectionGraph = [
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = missing
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+export
+bv : Int
+bv = av
+"""),
+  ),
+  (
+    "c",
+    desugar (parse """import b.{bv}
+
+cv : Int
+cv = bv
+"""),
+  ),
+  ("d", desugar (parse "dv : Int\ndv = 3\n")),
+]
+
+test "the rejected set is each module with an error and each importer of one, transitively" =
+  let resolved = resolveGraph (openWalk [] []) rejectionGraph
+  expectEach [
+    (
+      "only a carries a resolve error",
+      expectEqual
+        [("a", 1), ("b", 0), ("c", 0), ("d", 0)]
+        (map ((m, es) => (m, length es)) (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "a, b and c are rejected and d is not",
+      expectEqual ["a", "b", "c"] (sort (resolvedRejectedModules resolved)),
+    ),
+  ]
+
+-- ── the entry resolved again (`resolveLastAgain`) ──────────────────────────
+
+-- A program as the comparison reads it: each module's id and decls (rendered),
+-- and each module's errors (`Decl` has no `Eq`).
+programView : ResolvedProgram ->
+  (List (String, String), List (String, List String))
+programView r = (
+  map ((mid, decls) => (mid, programToSexp decls)) (resolvedModules r),
+  map ((mid, es) => (mid, map ppResError es)) (resolvedErrorsByModule r),
+)
+
+-- The graph [mods] with [extra] appended to its entry, as `resolveLastAgain`
+-- derives it from the written graph's value, beside a whole resolve of the
+-- appended graph.
+againBesideWhole : ResolveWalk ->
+  List (String, List Decl) ->
+  List Decl ->
+  ((List (String, String), List (String, List String)), (List (String, String), List (String, List String)))
+againBesideWhole walk mods extra =
+  let appended = injectIntoLast extra mods
+  let entryDecls = option [] snd (last appended)
+  (
+    programView (resolveLastAgain walk (resolveGraph walk mods) entryDecls),
+    programView (resolveGraph walk appended),
+  )
+
+-- `a` exports a value, `b` imports it and exports one of its own, and the entry
+-- imports both.
+plainGraph : List (String, List Decl)
+plainGraph = [
+  (
+    "a",
+    desugar (parse """export
+av : Int
+av = 1
+"""),
+  ),
+  (
+    "b",
+    desugar (parse """import a.{av}
+
+export
+bv : Int
+bv = av
+"""),
+  ),
+  (
+    "e",
+    desugar (parse """import a.{av}
+import b.{bv}
+
+both x y = x
+"""),
+  ),
+]
+
+-- `bit` keeps `secret` private; its test sibling `bit_test` imports it.
+siblingGraph : List (String, List Decl)
+siblingGraph = [
+  (
+    "bit",
+    desugar
+      (parse """secret : Int
+secret = 1
+
+export
+shown : Int
+shown = 2
+"""),
+  ),
+  (
+    "bit_test",
+    desugar (parse """import bit.{secret}
+
+kept = secret
+"""),
+  ),
+]
+
+bitSibling : List SiblingPair
+bitSibling = [SiblingPair { spSibling = "bit_test", spSubject = "bit" }]
+
+test "the entry resolved again is the appended graph resolved whole" =
+  let walk = openWalk [] []
+  let siblingWalk = { walk | rwSibling = bitSibling }
+  let (plainAgain, plainWhole) =
+    againBesideWhole walk plainGraph (desugar (parse "dt0 = both av bv\n"))
+  let (siblingAgain, siblingWhole) =
+    againBesideWhole siblingWalk siblingGraph (desugar (parse "dt0 = secret\n"))
+  let (errAgain, errWhole) =
+    againBesideWhole walk plainGraph (desugar (parse "dt0 = both av nowhere\n"))
+  expectEach [
+    ("a plain graph", expectEqual plainWhole plainAgain),
+    (
+      "a plain graph's appended binding resolves",
+      expectEqual [("a", []), ("b", []), ("e", [])] (snd plainAgain),
+    ),
+    ("an entry that is a test sibling", expectEqual siblingWhole siblingAgain),
+    (
+      "the sibling reads its subject's private name in the appended binding",
+      expectEqual [("bit", []), ("bit_test", [])] (snd siblingAgain),
+    ),
+    ("an appended binding with a resolve error", expectEqual errWhole errAgain),
+    (
+      "the error is the entry's alone",
+      expectEqual
+        [("a", []), ("b", []), ("e", ["unbound variable `nowhere`"])]
+        (snd errAgain),
+    ),
+  ]
+
+-- The identity of value [n] declared in module [m].
+declIdentOf : String -> String -> Option Ident
+declIdentOf m n = mkIdent NsValue (OriginModule m) n
+
+-- A single file's scope (SHADOW-SEMANTICS L2), as the resolved program keeps it: its
+-- own declaration answers at the own rung under the key its door scoped it by, a
+-- prelude name at the prelude rung.
+test "a single file's scope answers its own value at the own rung under its key and a prelude value at the prelude rung" =
+  let core = desugar (parse """
+optionOr : a -> Option a -> a
+optionOr d _ = d
+""")
+  let prog = desugar (parse """
+baz = 0
+main = baz
+""")
+  match (omLookup
+    "main"
+    (resolvedScopes (resolveFile (openWalk [] core) "main" prog)))
+    None => fail "a single file's resolve scope is not kept under its key"
+    Some scope => expectEach [
+      (
+        "own",
+        expectEqual
+          (map (Bound RungOwn) (declIdentOf "main" "baz"))
+          (bareBinding scope "baz"),
+      ),
+      (
+        "prelude",
+        expectEqual
+          (map (Bound RungPrelude) (declIdentOf "core" "optionOr"))
+          (bareBinding scope "optionOr"),
+      ),
+      ("unbound", expectNone (bareBinding scope "nothing")),
+    ]
+
+test "resolveProgram reports no error for a file's own value and the unbound error for a name it does not declare" = expectEach
+  [
+    ("clean", expectEqual [] (splitGroupMessages """
+baz = 0
+main = baz
+""")),
+    (
+      "unbound",
+      expectEqual
+        ["unbound variable `nothing`"]
+        (splitGroupMessages """
+baz = 0
+main = nothing
+"""),
+    ),
+  ]

@@ -117,14 +117,12 @@ deeper than this measured ~75% rework.
    current largest-files table if the slice might grow one of them.
    The placement must also satisfy the laws in `compiler/ARCHITECTURE.md`
    (layers, output as a value, state lifetime, one fact one producer); a
-   contract that conflicts with a law says why in the row. A slice that
-   touches `compiler/types/typecheck.mdk` leaves it no larger than it found
-   it or carries the `Arch-Growth-Override:` reason (D1, #4200), and that
-   reason names the sibling module the lines will leave to (playbook §10).
-   A module newly over 3,000 code lines needs an `Arch-Pin-Raise:` for
+   contract that conflicts with a law says why in the row. A module newly
+   over 3,000 code lines needs an `Arch-Pin-Raise:` for
    `oversize.golden` and a header reason (law A8). Record
    `make arch-census` at cut; wrap-up diffs against it
    (`compiler/ARCHITECTURE-PLAYBOOK.md` §10).
+   A contract that adds or changes a stdlib module's exports writes its approved rows into `SURFACE.md`, and its exit check is `python3 -I scripts/sprint-surface-check.py <base> <head> <SURFACE.md>`, which must print `verdict: EXACT`.
    **If the sprint belongs to a family in `.claude/dossier/sprint-families.md`**,
    read the section whose heading names your kind of work, or add one at
    retro, before writing the contract.
@@ -142,6 +140,15 @@ deeper than this measured ~75% rework.
    tree (generators, inline test strings, probe renames, every `*_test.mdk`),
    and a packet's refusal list is that run's output, never a count recalled
    from a grep.
+   A packet that adds a refusal (a panic, an error arm) to a shared function
+   lists the function's callers by class (entry, emitter child, oracle probe,
+   test driver, debug entry), each with its expected verdict, from an `rg` of the
+   function name run at dispatch; a class the `rg` shows and the packet omits is
+   a packet defect.
+   A rule about what a verb prints or accepts (a summary line, a refusal, a
+   count) is stated after a census that drives one file per class the verb
+   handles (doctest-bearing, prop-only, test-only, no tests, build error) and
+   prints driven/total per class; a class at 0 driven is listed as uncovered.
 5. **Model** — name the selected harness role, model/reasoning and a one-line
    tier justification. **Claude:** three tiers. `haiku` for a mechanical slice
    whose transform, sites and expected values are all written down (a rename
@@ -184,6 +191,12 @@ labeled by workstream; verify by readback. Then one pass over the contract
 asking: which slice would an implementer refuse, and why? Which §4 fact is
 relayed rather than derived? Which two slices secretly share a decision?
 Fixes are 10× cheaper here than as mid-run refusals.
+
+A contract table cell that says "unchanged" or "unaffected", and a rule's own
+worked example, are each run under the new rule before the cut. A rule that
+adds or deletes a refusal also runs the gates that write manifests or fixtures
+at run time, by name (`packages-one-manifest-reader`; story in
+`.claude/dossier/sprint.md`).
 
 The contract is provisional: contact revises it (the orchestrator edits it and
 logs one line in NOTES.md). A contract that survives unchanged is suspicious.

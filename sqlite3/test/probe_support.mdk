@@ -3,9 +3,9 @@
 
    A test under `medaka test` cannot link a call to an extern, so every check
    that reaches C is a program under `test/probes/`, built here with the
-   project's own manifest (the `[foreign-libraries]` line applies only to the
-   project of the program being built). A missing tool is a failed row naming
-   the tool, never a skipped one. -}
+   project's own manifest (the project of the program being built supplies the
+   `[foreign-libraries]` search directories). A missing tool is a failed row
+   naming the tool, never a skipped one. -}
 
 import list.{head, sort}
 import string.{join, lines, split, trim}

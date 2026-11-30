@@ -1,5 +1,5 @@
 # META
-source_lines=327
+source_lines=321
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_calls.mdk — the shared reader of a discarded call: given a
@@ -48,7 +48,7 @@ import tools.lint_scope.{
   binderOf,
   wildImports,
 }
-import tools.lint_shared.{unwrapLoc}
+import tools.lint_shared.{factFilePath, unwrapLoc}
 
 -- Whether a block is a bare statement block or a `do` block.
 public export data BlockKind = PlainBlock | DoBlock deriving (Eq, Debug)
@@ -148,12 +148,6 @@ plainBlockVisitors stmtFindings idx path facts _ _ = [
       (factScopes facts)
       (factFilePath facts path)),
 ]
-
--- The path the index knows the file by: its canonical path when the caller
--- looked, else the path as typed.
-factFilePath : FileFacts -> String -> String
-factFilePath facts path =
-  if facts.ffCanonPath == "" then path else facts.ffCanonPath
 
 plainBlockAt : (ProjectIndex -> FileScopes -> String -> DoStmt -> List Finding) ->
   ProjectIndex ->
@@ -341,7 +335,7 @@ resultAfter n t
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "rowHasSig" false) (mem "rowSig" false) (mem "indexKnowsModule" false) (mem "projectRowsNamed" false) (mem "rowsIn" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "wildImports" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "factFilePath" false) (mem "unwrapLoc" false))))
 (DData Public "BlockKind" () ((variant "PlainBlock" (ConPos)) (variant "DoBlock" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "BlockKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlainBlock") (PCon "PlainBlock")) () (EVar "True")) (arm (PTuple (PCon "DoBlock") (PCon "DoBlock")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "BlockKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlainBlock") () (ELit (LString "PlainBlock"))) (arm (PCon "DoBlock") () (ELit (LString "DoBlock")))))))
@@ -367,8 +361,6 @@ resultAfter n t
 (DFunDef false "blockOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBlock" (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "PlainBlock") (EVar "stmts")))) (arm (PCon "EDo" PWild (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "DoBlock") (EVar "stmts")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainBlockVisitors" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))
 (DFunDef false "plainBlockVisitors" ((PVar "stmtFindings") (PVar "idx") (PVar "path") (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KBlock"))) (EApp (EApp (EApp (EApp (EVar "plainBlockAt") (EVar "stmtFindings")) (EApp (EVar "projectIndexOf") (EVar "idx"))) (EApp (EVar "factScopes") (EVar "facts"))) (EApp (EApp (EVar "factFilePath") (EVar "facts")) (EVar "path"))))))
-(DTypeSig false "factFilePath" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "factFilePath" ((PVar "facts") (PVar "path")) (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath")))
 (DTypeSig false "plainBlockAt" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "plainBlockAt" ((PVar "stmtFindings") (PVar "ix") (PVar "scopes") (PVar "path") PWild (PVar "e")) (EMatch (EApp (EVar "blockOf") (EVar "e")) (arm (PCon "Some" (PTuple (PCon "PlainBlock") (PVar "stmts"))) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "stmtFindings") (EVar "ix")) (EVar "scopes")) (EVar "path"))) (EVar "stmts"))) (arm PWild () (EListLit))))
 (DTypeSig true "inPlainBlock" (TyFun (TyCon "Ctx") (TyCon "Bool")))
@@ -435,7 +427,7 @@ resultAfter n t
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "rowHasSig" false) (mem "rowSig" false) (mem "indexKnowsModule" false) (mem "projectRowsNamed" false) (mem "rowsIn" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "wildImports" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "factFilePath" false) (mem "unwrapLoc" false))))
 (DData Public "BlockKind" () ((variant "PlainBlock" (ConPos)) (variant "DoBlock" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "BlockKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlainBlock") (PCon "PlainBlock")) () (EVar "True")) (arm (PTuple (PCon "DoBlock") (PCon "DoBlock")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "BlockKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlainBlock") () (ELit (LString "PlainBlock"))) (arm (PCon "DoBlock") () (ELit (LString "DoBlock")))))))
@@ -461,8 +453,6 @@ resultAfter n t
 (DFunDef false "blockOf" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EBlock" (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "PlainBlock") (EVar "stmts")))) (arm (PCon "EDo" PWild (PVar "stmts")) () (EApp (EVar "Some") (ETuple (EVar "DoBlock") (EVar "stmts")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainBlockVisitors" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))
 (DFunDef false "plainBlockVisitors" ((PVar "stmtFindings") (PVar "idx") (PVar "path") (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KBlock"))) (EApp (EApp (EApp (EApp (EVar "plainBlockAt") (EVar "stmtFindings")) (EApp (EVar "projectIndexOf") (EVar "idx"))) (EApp (EVar "factScopes") (EVar "facts"))) (EApp (EApp (EVar "factFilePath") (EVar "facts")) (EVar "path"))))))
-(DTypeSig false "factFilePath" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "factFilePath" ((PVar "facts") (PVar "path")) (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath")))
 (DTypeSig false "plainBlockAt" (TyFun (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Finding")))))) (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "plainBlockAt" ((PVar "stmtFindings") (PVar "ix") (PVar "scopes") (PVar "path") PWild (PVar "e")) (EMatch (EApp (EVar "blockOf") (EVar "e")) (arm (PCon "Some" (PTuple (PCon "PlainBlock") (PVar "stmts"))) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "stmtFindings") (EVar "ix")) (EVar "scopes")) (EVar "path"))) (EVar "stmts"))) (arm PWild () (EListLit))))
 (DTypeSig true "inPlainBlock" (TyFun (TyCon "Ctx") (TyCon "Bool")))

@@ -56,6 +56,20 @@ A set holding the elements of a list, without duplicates.
 3
 ```
 
+### `singleton`
+
+```
+singleton : (Eq a, Hashable a) => a -> HashSet a
+singleton x
+```
+
+A set holding the one element `x`.
+
+```medaka
+> size (singleton 5)
+1
+```
+
 ## Query
 
 ### `size`
@@ -110,6 +124,72 @@ deleteInPlace x _
 Removes `x` from the set, in place.
 
 Nothing happens when `x` is not a member.
+
+## Combining
+
+### `union`
+
+```
+union : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+union a b
+```
+
+A new set holding the elements of both.
+
+The result shares nothing mutable with either argument.
+
+```medaka
+> display (union (fromList [1, 2]) (fromList [2, 3]))
+"HashSet { 1, 2, 3 }"
+```
+
+### `intersection`
+
+```
+intersection : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+intersection a b
+```
+
+A new set holding the elements that are in both.
+
+The result shares nothing mutable with either argument.
+
+```medaka
+> toList (intersection (fromList [1, 2]) (fromList [2, 3]))
+[2]
+```
+
+### `difference`
+
+```
+difference : (Eq a, Hashable a) => HashSet a -> HashSet a -> HashSet a
+difference a b
+```
+
+A new set holding the elements of `a` that are not in `b`.
+
+The result shares nothing mutable with either argument.
+
+```medaka
+> toList (difference (fromList [1, 2]) (fromList [2, 3]))
+[1]
+```
+
+### `isSubsetOf`
+
+```
+isSubsetOf : (Eq a, Hashable a) => HashSet a -> HashSet a -> Bool
+isSubsetOf a b
+```
+
+Whether every element of `a` is in `b`.
+
+```medaka
+> isSubsetOf (fromList [1, 2]) (fromList [1, 2, 3])
+True
+> isSubsetOf (fromList [1, 4]) (fromList [1, 2, 3])
+False
+```
 
 ## Instances
 

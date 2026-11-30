@@ -665,14 +665,14 @@ charAtStr s i = arrayGetUnsafe 0 (toChars (stringSlice i (i + 1) s))
 
 -- The first index in [i, n) whose character is not `blank`, or n.
 firstNonSpaceStr : (Char -> Bool) -> String -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-firstNonSpaceStr blank s i n
-  | i >= n = n
-  -- Bound: one string probed one position at a time over its whitespace run; linear on the native runtime (the one-entry cursor cache resumes the codepoint walk) and quadratic on WasmGC for a long run beside non-ASCII text.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | blank (charAtStr s i) = firstNonSpaceStr blank s (i + 1) n
-  | otherwise = i
+firstNonSpaceStr blank s i0 n = go i0
+  where
+    go i
+      | i >= n = n
+      -- Bound: one string probed one position at a time over its whitespace run; linear on the native runtime (the one-entry cursor cache resumes the codepoint walk) and quadratic on WasmGC for a long run beside non-ASCII text.
+      -- lint-disable-next-line rule-reslice-in-loop
+      | blank (charAtStr s i) = go (i + 1)
+      | otherwise = i
 
 -- The last index in [lo, i] whose character is not `blank`, or lo - 1 when
 -- there is none. Callers pass lo = 0 for a whole string, or a lo that is
@@ -758,16 +758,23 @@ foldedEqualFrom a b n = go 0
       | otherwise =
         let pa = stringCodepointAtByte a i
         let ca = pa / 8
-        if asciiFold ca == asciiFold (stringCodepointAtByte b i / 8) then
+        if asciiLowerCode ca
+          == asciiLowerCode (stringCodepointAtByte b i / 8) then
           go (i + pa - ca * 8)
         else
           False
 
-asciiFold : Int -> Int
--- Spelled apart from lowerCode in sqlite/lib/sqlite.mdk and asciiFoldByte in
--- bytes.mdk: no module exports the fold, and an identical body trips
--- rule-duplicate-body at the sqlite site, which this file cannot suppress.
-asciiFold c = c + (if c >= 65 && c <= 90 then 32 else 0)
+{- | Returns the code of the lower-case ASCII letter for an upper-case one
+   (`A` to `Z`, codes 65 to 90). Every other code, non-ASCII codes included,
+   is returned unchanged.
+
+   > asciiLowerCode 65
+   97
+   > asciiLowerCode 201
+   201 -}
+export
+asciiLowerCode : Int -> Int
+asciiLowerCode c = c + (if c >= 65 && c <= 90 then 32 else 0)
 
 {- | The string with its first character in uppercase.
 

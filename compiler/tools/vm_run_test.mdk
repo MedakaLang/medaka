@@ -12,6 +12,7 @@ import frontend.parser as P
 import frontend.desugar.{desugarIn}
 import frontend.ast.{Decl}
 import types.program_facts.{factsOfElab}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{driveInputsFor, elaborateModulesWithReport}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
@@ -1168,9 +1169,7 @@ checkedAgainst libraries loads source paths = do
       (executedMainInputs (driveInputsFor None False []) driver desugared)
       (valueMainCandidate [] desugared)
       (Some "runAsyncMain")
-      runtime
-      []
-      desugared
+      (resolveGraph (openWalk runtime []) desugared)
   (core, modules) <- executedTrees
     outputs.doEntryOutcome
     driver

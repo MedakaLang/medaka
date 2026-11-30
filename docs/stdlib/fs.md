@@ -19,6 +19,9 @@ letters, digits or `_`, followed by `": "`, as in `"ENOENT: …"`; `errCode`
 reads it. A message that names a path (`editFile`, `copyTree`, `walkDir`,
 `walkFiles`) keeps the token first: `"ENOENT: <path>: …"`.
 
+A path that holds a NUL is refused with `Err "EINVAL: …"` before any grant is
+judged or any file is touched, and `fileExists` answers `False`.
+
 `medaka run`, `medaka test` and a built program touch the real filesystem.
 Only `medaka test --engines eval` and `medaka repl` do not bind the file
 primitives, so a doctest that reaches one is rejected there; see
@@ -193,13 +196,17 @@ Err "ENOENT: No such file or directory"
 ### `mkdirAll`
 
 ```
-mkdirAll : String -> <FileWrite> Result String Unit
+mkdirAll : String -> <FileRead, FileWrite> Result String Unit
 mkdirAll path
 ```
 
 Creates a directory and every missing parent, like `mkdir -p`.
 
-A directory that already exists is not an error.
+A directory that already exists, or a link to one, is not an error. A
+path that holds anything else (a regular file, a dangling link, a link to
+a file) is an `Err` carrying the host's `EEXIST` text, as `mkdir -p`
+reports it. A path below a regular file is an `ENOTDIR` `Err`. A path
+below a dangling link is an `ENOENT` `Err`, not the link's `EEXIST`.
 
 ### `mkdirAllDurably`
 
@@ -212,18 +219,17 @@ Creates a directory and every missing parent, like `mkdirAll`, and
 makes each directory it creates durable by flushing that directory's
 parent right after creating it.
 
-A path that already exists is left alone and nothing is flushed, so a
-call on an existing directory costs one existence check.
+An existing directory is left alone and nothing is flushed. Anything else
+at the path is answered as `mkdirAll` answers it.
 
 Known limit: a directory that already exists is taken to be durable.
 That is false for a directory whose creator stopped between creating it
 and flushing its parent. A later call finds it present and skips the
-flush, so a crash after that can still lose it. Closing the gap would
-mean flushing the parent on every call.
+flush, so a crash after that can still lose it.
 
 ```medaka
 > mkdirAllDurably "/dev/null"
-Ok ()
+Err "EEXIST: File exists"
 > mkdirAllDurably "/dev/null/sub"
 Err "ENOTDIR: Not a directory"
 ```

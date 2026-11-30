@@ -2,15 +2,23 @@ running doctests in stdlib/hash_set.mdk
   ok   stdlib/hash_set.mdk:53: size (new () : HashSet Int)
   ok   stdlib/hash_set.mdk:61: size (fromList [1, 2, 3, 2, 1])
   ok   stdlib/hash_set.mdk:70: size (fromList [1, 2, 3, 4, 5, 6, 7, 8, 8, 1])
-  ok   stdlib/hash_set.mdk:83: size (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:97: has 2 (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:99: has 9 (fromList [1, 2, 3])
-  ok   stdlib/hash_set.mdk:254: length (fromList [3, 1, 2, 1])
-  ok   stdlib/hash_set.mdk:264: toList (fromList [1, 1, 2]) /= []
-  ok   stdlib/hash_set.mdk:276: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
-  ok   stdlib/hash_set.mdk:300: display (fromList [3, 1, 2])
-  ok   stdlib/hash_set.mdk:302: display (new () : HashSet Int)
+  ok   stdlib/hash_set.mdk:81: size (singleton 5)
+  ok   stdlib/hash_set.mdk:91: size (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:105: has 2 (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:107: has 9 (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:213: display (union (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:226: toList (intersection (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:236: toList (difference (fromList [1, 2]) (fromList [2, 3]))
+  ok   stdlib/hash_set.mdk:244: isSubsetOf (fromList [1, 2]) (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:246: isSubsetOf (fromList [1, 4]) (fromList [1, 2, 3])
+  ok   stdlib/hash_set.mdk:307: length (fromList [3, 1, 2, 1])
+  ok   stdlib/hash_set.mdk:317: toList (fromList [1, 1, 2]) /= []
+  ok   stdlib/hash_set.mdk:329: eq (fromList [1, 2, 3]) (fromList [3, 2, 1, 2])
+  ok   stdlib/hash_set.mdk:353: display (fromList [3, 1, 2])
+  ok   stdlib/hash_set.mdk:355: display (new () : HashSet Int)
 
-stdlib/hash_set.mdk: 11/11 passed
+stdlib/hash_set.mdk: 17/17 passed
 Testing "Display HashSet is layout-independent" [eval] ... OK (100 tests passed)
 Testing "Display HashSet agrees with Eq and lists elements ascending" [eval] ... OK (100 tests passed)
+
+stdlib/hash_set.mdk: total 19/19 passed

@@ -17,8 +17,8 @@ it does not know. Guides to writing a project are
 
 A project is a directory that holds a file named `medaka.toml`. The project root
 of a file is the nearest directory at or above the file's own directory that
-holds one (`findManifestDir`, `compiler/driver/package_graph.mdk:104`; exported to
-the other verbs as `findProjectRoot`, `compiler/driver/loader.mdk:192`). With no
+holds one (`findManifestDir`, `compiler/driver/package_graph.mdk:119`; exported to
+the other verbs as `findProjectRoot`, `compiler/driver/loader.mdk:210`). With no
 manifest above it, a file's root is its own directory.
 
 The walk does not stop at the working directory. A file named relative to a
@@ -40,7 +40,7 @@ error: ../y.mdk:3:4: type mismatch: Int vs String
 and `medaka check ../x.mdk` in `sub/deeper/` prints the same text with `../../y.mdk:3:4`.
 
 The canonical manifest is `medaka new`'s template
-(`tomlTemplate`, `compiler/tools/new_cmd.mdk:24`):
+(`tomlTemplate`, `compiler/tools/new_cmd.mdk:26`):
 
 ```toml
 [package]
@@ -59,52 +59,98 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 
 | Section | Key | Value | Read by | Effect |
 |---|---|---|---|---|
-| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:172` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
-| `[package]` | `version` | string | none | Not consulted. `compiler/support/manifest.mdk:43` has an accessor with no caller |
-| `[package]` | `entry` | string | none | Not consulted by any verb. `compiler/support/manifest.mdk:54` has an accessor with no caller |
-| `[workspace]` | `members` | array of strings | none | Not consulted. `compiler/support/manifest.mdk:66` has an accessor with no caller |
-| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:189` | Declares a dependency; see the next section |
-| `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/loader.mdk:282` | Libraries `medaka build` links; see below |
-| `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:86` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
-| `[lint]` | `internal` | the bare token `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1771` | Turns on the linter's internal-scope rules for every file of the project |
-| any section but `[dependencies]` | `allow-internal` | the bare token `true` | `scanAllowInternal`, `compiler/driver/loader.mdk:1701` | Lets the entry project's own modules use internal-only externs |
-| any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `scanSiteRoot`, `compiler/driver/loader.mdk:1736` | The directory a native build names trap sites relative to |
+| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/package_graph.mdk:255` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
+| `[package]` | `version` | string | none | Not consulted: the reader returns the line and no module asks for it |
+| `[package]` | `entry` | string | none | Not consulted by any verb |
+| `[workspace]` | `members` | array of strings | none | Not consulted |
+| `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:266` | Declares a dependency; see the next section |
+| `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `collectLibs`, `compiler/driver/link_libraries.mdk:127` | Libraries `medaka build` links: the names of every package of the build, the directories of the root manifest alone; see below |
+| `[target]` | `profile` | string naming a target profile | `targetProfile`, `compiler/support/manifest.mdk:376` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
+| `[lint]` | `internal` | the boolean `true` | `scanLintInternal`, `compiler/driver/loader.mdk:1827` | Turns on the linter's internal-scope rules for every file of the project |
+| any section but `[dependencies]` | `allow-internal` | the boolean `true` | `scanAllowInternal`, `compiler/driver/loader.mdk:1779` | Lets the entry project's own modules use internal-only externs |
+| any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `scanSiteRoot`, `compiler/driver/loader.mdk:1809` | The directory a native build names trap sites relative to |
 
 `allow-internal` and `site-root` are accepted before any section header, in
 `[package]`, in `[project]` or in `[lint]`; only the `[dependencies]` section is
 skipped, because a dependency line is `name = "path"` and a package may be named
 `allow-internal`. Each is read from the project root of the entry, never from a
 dependency's manifest: a dependency is not trusted for internal externs whatever
-its manifest says (`projectTrustedMods`, `compiler/driver/loader.mdk:1590`).
+its manifest says (`projectTrustedMods`, `compiler/driver/loader.mdk:1673`).
 `internal` is honoured only inside `[lint]`.
 
-A boolean key is true only when its value is the bare token `true`, with at most a
-trailing `#` comment. A quoted `"true"`, `True`, `yes` or any other value declines
-the privilege, and the scanner does not keep looking for a later line.
+A boolean key (`allow-internal`, `[lint] internal`) is true only when its value is the
+boolean `true`, with at most a trailing `#` comment. A quoted `"true"`, `yes`, a number
+or any other value declines the privilege, and the first occurrence of the key decides:
+a later line does not change it. `True` is not a value of any type: it is a refused
+line, which "Unknown content" below says is a manifest fault.
+
+A string key (`site-root`, a `[foreign-libraries]` value, `[target]` `profile`) takes a
+string. A value of another type is an error on the verb that reads the key, not a
+declined privilege: `check`, `run` and `build` refuse `profile = 42`, `build` refuses
+`site-root = 5` and a `[foreign-libraries]` value that is not a string. The first
+occurrence of `site-root` and of `profile` decides.
 
 ## Unknown content
 
-No reader rejects a section or key it does not know. Each of the loader's line
-scanners looks for its own section or key and skips every other line, and none of
-them checks that the rest of the file is TOML. A misspelled key is therefore
-silent, with one exception: `[target]`.
+A manifest is read once, by `compiler/support/manifest.mdk`, through `toml.parse`
+(`stdlib/toml.mdk`), and every reader of a section or key takes its answer from the
+lines that reader produces. So the forms a manifest may use are exactly the forms
+`toml.parse` reads, and nothing else:
 
-- `[target]` is the only section parsed by a TOML reader (`manifestProfileOf`,
-  `compiler/driver/profile_select.mdk:25`, through `toml.parse`). A `[target]`
+- a blank line, or a `#` comment line;
+- a header, `[name]` or `[[name]]`;
+- `key = value`, where the value is a double-quoted string, an array of double-quoted
+  strings on one line, an integer or a boolean, with a `#` comment allowed after it.
+
+Every other line is refused. It is a manifest fault, `R-PACKAGE-MANIFEST`, at its line,
+on every verb that loads the project (`check`, `run` and `build` are pinned; `medaka test`,
+`lint` and `doc` print it as `check` does and exit 1, see "The entry file and the other
+doors"), and the line is never skipped or read as something near it. Refused lines include a bare word, a single-quoted string, an inline table, a dotted
+key, a float or a date, `True`, text after a value, a line with no `=`, and a value that
+runs over several lines. A refused line outside `[dependencies]` is worded as below,
+with the reason `toml.parse` gives for it (`m = vendor` under `[foreign-libraries]`,
+line 4):
+
+<!-- fixture: reader/ffi-unquoted -->
+```
+./medaka.toml:4: the line `m = vendor` is not read (unsupported value for key 'm': vendor (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.
+```
+
+A refused line in `[dependencies]` is worded as that section's lines are, under "What
+the reader accepts". A multi-line value ends the reading, which that section also says.
+
+No reader rejects a section or key it does not know when it is written in a form the
+list allows. A misspelled key is therefore silent, with one exception: `[target]`.
+
+- `[target]` is the one section whose reader states what it must hold. A `[target]`
   section that states keys but no `profile`, a `profile` that is not a string, or
-  a profile the compiler does not know is an error on every verb that typechecks.
-  A manifest that is not valid TOML is an error only when it states a `[target]`
-  header; otherwise it is read as stating no target.
+  a profile the compiler does not know is an error on every verb that typechecks
+  (`manifestProfileOf`, `compiler/driver/profile_select.mdk:31`, over the reader's
+  lines). A line of the manifest that the reader refuses is the package graph's fault
+  at that line, and the target reader reads no profile from it and adds no message
+  of its own.
 
+  <!-- fixture: forms/target-no-profile -->
   ```
   error: cannot read `[target]` in <dir>/medaka.toml: it states no `profile`; write one, such as `profile = "wasmgc/node"`
   ```
 
   (`<dir>` is the absolute path of the project; the text is the one printed for
-  `[target]` holding `profil = "wasmgc/node"`.) An unknown profile name:
+  `[target]` holding `profil = "wasmgc/node"`.) An unknown profile name, here
+  `profile = "nope"` under a byte order mark that the reader drops:
 
+  <!-- fixture: reader/bom-target -->
   ```
   error: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
+  ```
+
+  A profile that holds a control character once decoded (`profile = "nope\u000Aforged: line"`)
+  is refused before the name is printed, as a path is (a newline would print as a line
+  of its own in `unknown target`):
+
+  <!-- fixture: forms/target-control-char -->
+  ```
+  error: cannot read `[target]` in <dir>/medaka.toml: `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape
   ```
 
 - An unknown key in `[package]`, an unknown section, and a key beside `[lint]`'s
@@ -113,21 +159,24 @@ silent, with one exception: `[target]`.
   (`typo = "../x"` declares a dependency named `typo`), and a fault when it
   has none.
 
-Header spelling matters to the scanners. `[dependencies]` is recognised after
-trimming the line, cutting a `#` comment and trimming inside the brackets, so
-`[dependencies] # note` and `[ dependencies ]` are the section.
-`[dependencies.extra]`, `[[dependencies]]`, `["dependencies"]` and a key
-`dependencies` or `dependencies.extra` before any header are faults, and so is every
-quoted or spaced spelling of them: a header or key whose text, with its single quotes,
-double quotes and spaces removed, is `dependencies` or starts with `dependencies.` and
-is not the plain `[dependencies]` (`[["dependencies"]]`, `['dependencies'.json5]`,
-`"dependencies".json5 = "../json5"`; see "What the reader accepts"). A byte order mark
-at the start of the manifest is skipped, so `[dependencies]` on the first line after
-one is the section. A key named `dependencies` inside another section, such as
-`[package]`, is that section's key and is not read. The other
-scanners do not trim inside the brackets: `[ package ]` is not `[package]`.
-`[foreign-libraries]` must be the whole trimmed line; a trailing comment on its
-header is not cut.
+One rule spells every header, whichever section it names. A header is the line with
+its surrounding space trimmed, a `#` comment cut and the text inside the brackets
+trimmed, so `[ dependencies ]` and `[dependencies] # note` are `dependencies`,
+`[ package ]` is `package` and `[foreign-libraries] # libm` is `foreign-libraries`. One
+byte order mark at the start of the manifest is dropped, for every reader: `[dependencies]`
+or `[target]` on the first line after one is the section. A byte order mark before
+`allow-internal = true` is skipped too, so the privilege is granted.
+
+Only the plain `[dependencies]` is the dependencies. `[dependencies.extra]`,
+`[[dependencies]]`, `["dependencies"]` and a key `dependencies` or
+`dependencies.extra` before any header are faults, and so is every quoted or spaced
+spelling of them: a header or key whose text, with its single quotes, double quotes and
+spaces removed, is `dependencies` or starts with `dependencies.` and is not the plain
+`[dependencies]` (`[["dependencies"]]`, `['dependencies'.json5]`,
+`"dependencies".json5 = "../json5"`; see "What the reader accepts"). A key named
+`dependencies` inside another section, such as `[package]`, is that section's key and is
+not read. A comment after a value, `m = "" # libm`, is cut by the same reader and is
+not part of the value.
 
 ## `[dependencies]`
 
@@ -147,19 +196,18 @@ A package is the directory of a manifest. The entry's package is the directory o
 the nearest manifest above the entry file; its dependencies are the lines of its
 `[dependencies]`; a dependency's own dependencies are the lines of its manifest in
 turn. The set of packages of one load is every package reachable through those
-lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:1067`). A directory below a
+lines (`packageGraphOf`, `compiler/driver/package_graph.mdk:1273`). A directory below a
 package's root that holds a manifest of its own is another package and not part of this
 one; I5 says which files belong to which.
 
 ### What the reader accepts
 
-The scanner of this section is `scanDeps` (`compiler/driver/package_graph.mdk:189`).
-A line it cannot mean is a manifest fault at that line, on every verb, and never a
-guess:
+The interpreter of this section is `scanDeps` (`compiler/driver/package_graph.mdk:266`):
+it judges the lines of `[dependencies]` among the lines that `support/manifest.mdk`
+reads, which are the forms "Unknown content" lists and no others. A line it cannot
+mean is a manifest fault at that line, on every verb, and never a guess:
 
-- The section header is recognised as "Header spelling" above says. A blank line and a
-  `#` line are skipped. A line with no `=` (`json5 "../x"`, `json5: "../x"`) is a
-  fault.
+- A line of the section with no `=` (`json5 "../x"`, `json5: "../x"`) is a fault.
 - A dependency is a line of the section, never a table: `[dependencies.json5]` is a
   fault at that header, whatever lines follow it. The other TOML spellings of the same
   table are faults too, so that no dependency is silently ignored: the headers
@@ -167,39 +215,75 @@ guess:
   `dependencies.json5` before any header (`dependencies = { json5 = "../json5" }`),
   each also with quotes round a segment or spaces round the dots and brackets
   (`"dependencies".json5 = "../json5"`, `['dependencies' . 'json5']`).
-  A fault is at the header or the line, and the line under such a header is not read.
-- The key is the text before the first `=`, trimmed. It is one import segment: an
-  identifier, a letter or `_` followed by letters, digits, `_` and `'`. So
-  `a.b = "../x"` and `json-5 = "../x"` are faults. A quoted key such as
-  `"json5" = "../x"`, though TOML reads it as `json5`, is a fault too: a name has one
-  spelling, the bare one. A line with no key (` = "../x"`) or with no `=` names
-  nothing, so no name of it can shadow a module or directory or be replaced by the root
-  manifest: only its form is a fault.
-- The value must start with a double quote and ends at the closing quote. A `#` comment
-  after the closing quote is ignored, and a `#` inside the quotes is part of the value,
-  which is how a git source keeps its commit. A value that is not a double-quoted
-  string is a fault, whether it is a bare word, a single-quoted string, an empty value
-  or an inline table such as `{ git = "…", rev = "…" }`.
+  A fault is at the header or the line, and the line under such a header is not read,
+  except under `["dependencies"]`, whose lines are read as those of `[dependencies]`.
+- A key, in every section, and each segment of a header, is a TOML key: a bare key of
+  letters, digits, `_` and `-`; a basic-quoted key, whose escapes are decoded; or a
+  literal-quoted key. So `"m" = ""` and `'m' = ""` are both the key `m`,
+  and `["target"]` is the table `target`. Any other key text is a refused line, at its
+  line, and the reason says to write the key in quotes (`stdc++ = ""`). A key or segment
+  that decodes to nothing or holds a `.` is refused too (`"" = ""`, `"a.b" = ""`): the
+  reader names a key by its section and its text joined with `.`, which could not tell
+  `"a.b"` from a dotted key. Every reader of a manifest gets the decoded key, so a quoted
+  `"allow-internal" = true` is the privilege `allow-internal`, as it is in TOML. A
+  dependency name is held to more than a key, as the next bullet says.
+- The key is the key `toml.parse` reads. A dependency name is a TOML bare key and one
+  import segment: a letter or `_`, then letters, digits and `_`; not `_` alone, and with
+  no `'`, which a bare key cannot hold. So `a.b = "../x"`, `json-5 = "../x"` and
+  `json5' = "../x"` are faults. A quoted key such as `"json5" = "../x"`, though TOML
+  reads it as `json5`, is a fault too: a name has one spelling, the bare one. A line with
+  no key (` = "../x"`) or with no `=` names nothing, so no name of it can shadow a module
+  or directory or be replaced by the root manifest: only its form is a fault.
+- The value is the string `toml.parse` decodes: its escapes are decoded, so
+  `json5 = "..\u002Fjson5"` is the path `../json5`. A `#` comment after the closing quote is ignored, and a `#` inside the quotes is part
+  of the value, which is how a git source keeps its commit. A value that is not a
+  double-quoted string is a fault, whether it is a bare word, a single-quoted string, an
+  empty value or an inline table such as `{ git = "…", rev = "…" }`, and so is text
+  after the closing quote that is not a comment.
 - A value that starts `git+` is a git source and is read as the next section says. Any
   other value is a path.
 - A path must name a directory that exists. A file is not one.
-- Escape sequences inside the quotes are not interpreted: the scanner is a line
-  scanner and not a TOML parser (MedakaLang/medaka#4863 tracks the places where it and
-  `compiler/support/manifest.mdk` disagree).
+- A value holds no control character (U+0000 to U+001F, or U+007F) once its escapes are
+  decoded, whether it is a path or a git source: the system reads a path up to its first
+  NUL, so `"../json5\u0000/x"` would name `../json5`, and a newline would print as a line
+  of its own in every message that quotes the path. Such a value is a fault at its line,
+  whether or not anything imports the dependency, and whatever its key is: a value
+  holding one is refused before its quoted or dotted key is, and the key is mended after
+  the path. The same holds for `site-root` and a `[foreign-libraries]` directory, which
+  `build` refuses, and for a `[target]` `profile`, a name, on every verb that reads it.
+- A line that opens a multi-line string (`"""` or `'''`), or an array without its `]`
+  on that line, ends the reading of the manifest. The fault is at that line, and no line
+  after it is read or reported, because a line inside the value would be read as what it
+  is not. A `[dependencies]` line inside such a string is no dependency, and the prose
+  under it draws no fault. Write the value on one line. A dependency line that opens one
+  is worded as a value that is not a double-quoted string, and adds `The lines after it
+  are not read.`, whatever its key is, a quoted one included. A line opens such a value
+  exactly when TOML's value starts on it and does not end on it. The text before the
+  line's first `=` outside quotes must be a TOML key for that to hold: a quoted key may
+  hold a `=` (`"a=b" = """` opens a string), but `k # = """` has no key (`k #` is no
+  key), opens nothing, and is refused for that. A multi-line string that opens and closes
+  on its line, closing at the last three of a run of three to five quotes
+  (`k = """a""""`), and an array that holds one (`k = ["""x""""]`, `kw = ["""x"y"""]`)
+  close on their line. Each is refused for its own reason and the reading goes on.
 
 Each fault below is the text `medaka check main.mdk` prints, pasted from the built
 binary, for a project whose `medaka.toml` is a `[package]` section and the lines shown
 and whose `main.mdk` imports `json5.core`, with a package `json5` beside it. The
-`forms:` rows of `test/cross_project_deps_test.mdk` write the same trees, run `check`,
-`run`, `build` and `check --json` on them, and pin the same texts. The key quoted
-(`"json5" = "../json5"`, line 5):
+comment above each block names the tree it is checked against: `forms/<name>` is a
+manifest written by `test/cross_project_deps_test.mdk`, and `reader/<name>` is a tree
+of `test/cross_project_fixtures/reader/`. The `docs:` row of that file runs `check` on
+each tree and fails when a block is not in its output. The `forms:` and `reader:` rows
+run `check`, `run`, `build` and `check --json` on such trees, and pin the same texts.
+The key quoted (`"json5" = "../json5"`, line 5):
 
+<!-- fixture: forms/quoted-key -->
 ```
 ./medaka.toml:5: dependency name `"json5"` is quoted, and a dependency name is written bare, as imports write it. Write `json5 = "../json5"`.
 ```
 
 A table (`[dependencies.json5]`, line 4):
 
+<!-- fixture: forms/table -->
 ```
 ./medaka.toml:4: `[dependencies.json5]` declares dependency `json5` as a table, and a dependency is one line of the `[dependencies]` section. Write it there: `json5 = "../json5"`, or `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id.
 ```
@@ -207,26 +291,109 @@ A table (`[dependencies.json5]`, line 4):
 A line with no `=` (`json5 "../json5"`; `json5: "../json5"` reads the same with its own
 text, line 5):
 
+<!-- fixture: forms/no-equals -->
 ```
 ./medaka.toml:5: the line `json5 "../json5"` of the `[dependencies]` section has no `=`. A dependency is `name = "source"`: the name, `=`, then a double-quoted path or git source, such as `json5 = "../json5"`.
 ```
 
 A name that is not one import segment (`json-5 = "../json5"`, line 5):
 
+<!-- fixture: forms/not-a-name -->
 ```
-./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_` followed by letters, digits, `_` and `'`. Rename the key to such a name.
+./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name.
+```
+
+A name with a `'` (`json5' = "../json5"`, line 4) reads the same with its own name:
+
+<!-- fixture: reader/prime-key -->
+```
+./medaka.toml:4: dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name.
+```
+
+A key that is no TOML key (`stdc++ = ""` under `[foreign-libraries]`, line 5) is a
+refused line, and its reason says to quote the key:
+
+<!-- fixture: reader/key-plus -->
+```
+./medaka.toml:5: the line `stdc++ = ""` is not read (key 'stdc++' is not a bare key (letters, digits, `_` and `-`): write it in quotes). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.
+```
+
+A line without a key (`k # = """` in `[package]`, line 3) opens no string, so the line
+after it (`zz = vendor`, line 4) is read and reported as well:
+
+<!-- fixture: reader/hash-key -->
+```
+./medaka.toml:3: the line `k # = """` is not read (expected '=' in: k). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.
+./medaka.toml:4: the line `zz = vendor` is not read (unsupported value for key 'zz': vendor (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = "value"`, an integer, `true`, `false` or an array of strings, on one line.
+```
+
+A dependency line whose key is quoted and whose value opens a multi-line string
+(`"json5" = '''`, line 5) is worded as an opener, and stops the reading, like an unquoted
+one:
+
+<!-- fixture: reader/quoted-opener -->
+```
+./medaka.toml:5: the value of dependency `json5` is not a double-quoted string: `'''`. A dependency is a path, `json5 = "../json5"`, or a git source, `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id. The lines after it are not read.
+```
+
+A header whose segment is quoted is the table it spells (`["target"]` with `profile =
+"nope"`, in a manifest with no other fault):
+
+<!-- fixture: reader/quoted-target -->
+```
+error: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
+```
+
+A value followed by text that is not a comment (`json5 = "../json5" then more`, line 4):
+
+<!-- fixture: reader/tail-junk -->
+```
+./medaka.toml:4: the value of dependency `json5` is not a double-quoted string: `"../json5" then more`. A dependency is a path, `json5 = "../json5"`, or a git source, `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id.
+```
+
+A value holding a control character once decoded (`json5 = "../json5\u0000"`, line 5; a
+newline, `\n`, reads the same with `U+000A`):
+
+<!-- fixture: forms/control-char -->
+```
+./medaka.toml:5: the value of dependency `json5` holds a control character (U+0000), which a path cannot hold. Write the path without the escape.
+```
+
+A line that opens a multi-line string (`description = """` in `[package]`, line 3, with a
+`[dependencies]` line and its prose inside the string). Nothing after line 3 is read:
+
+<!-- fixture: reader/mlstring-deps -->
+```
+./medaka.toml:3: `description` opens a multi-line string, which medaka.toml does not read; write it on one line. The lines after it are not read.
+```
+
+An array that opens and does not close on its line (`members = [`, line 5) is worded the
+same with `array` in place of `string`:
+
+<!-- fixture: forms/array-opener -->
+```
+./medaka.toml:5: `members` opens a multi-line array, which medaka.toml does not read; write it on one line. The lines after it are not read.
 ```
 
 Another spelling of the section: `dependencies.json5 = "../json5"` on line 1, before
 `[package]`:
 
+<!-- fixture: forms/top-level -->
 ```
 ./medaka.toml:1: `dependencies.json5 = "../json5"` is a TOML spelling of the dependencies that is not read: only the lines of the `[dependencies]` section are. Write each dependency there: `json5 = "../json5"`, or `json5 = "git+https://host/repo#<commit>"` with the commit's full 40-digit hex id.
 ```
 
-`dependencies = { json5 = "../json5" }`, `[[dependencies]]` and `["dependencies"]`, and
-their quoted spellings, read the same with their own text, and `name` in place of `json5` in the example, since the
+`dependencies = { json5 = "../json5" }` and `[[dependencies]]`, and their quoted
+spellings, read the same with their own text, and `name` in place of `json5` in the example, since the
 line names no dependency.
+
+The quoted header `["dependencies"]` (line 4) is the section `dependencies` with its name written in
+quotes, so its lines are read, and judged, as those of `[dependencies]`; the fault says so:
+
+<!-- fixture: forms/quoted-header -->
+```
+./medaka.toml:4: `["dependencies"]` is not the plain `[dependencies]` header, and the lines under it are read as if it were. Write the header as `[dependencies]`.
+```
 
 When the project also has a directory or module of the name `json5`, the key is a
 fault of its own as well (a dependency name owns its namespace, I3), and both faults
@@ -275,12 +442,12 @@ as it reads a path dependency:
 in. It is the first that applies of `$MEDAKA_CACHE_DIR` (used as given; a relative path
 is read from the working directory), `$XDG_CACHE_HOME/medaka` and `$HOME/.cache/medaka`
 (`cacheRootOf`, `compiler/support/path.mdk`; `packageCacheRoot`,
-`compiler/driver/package_graph.mdk:690`, adds `pkg`). `<repo>` is the last segment of the
+`compiler/driver/package_graph.mdk:869`, adds `pkg`). `<repo>` is the last segment of the
 URL's path, or the segment before it when the last is `.git` (a working copy's
 repository, `file:///src/json5/.git` gives `json5`), with a trailing `.git` dropped, each
 character outside `A-Z a-z 0-9 . _ -`
 replaced by `_`, and a `_` put in front of a name that would be empty or all dots
-(`gitCacheEntry`, `compiler/driver/package_graph.mdk:665`). It is never the key the
+(`gitCacheEntry`, `compiler/driver/package_graph.mdk:844`). It is never the key the
 manifest uses for the dependency, and an entry never leaves `<cache>/pkg`. The entry
 holds the repository's files at that commit and nothing else: it has no `.git`, and a
 symlink of the repository is a plain file holding the link's target text, so that an
@@ -483,7 +650,7 @@ The other refusals are one line each: `medaka fetch: unrecognized flag '--zzz' (
 fetches it. It is how a branch or a tag becomes the commit a line pins, and how a
 dependency is moved to a newer one: run it again with the new ref. It is the second
 verb that runs `git` against a remote, under the discipline of `medaka fetch` above, and
-it never creates a manifest (`runAdd`, `compiler/tools/add_cmd.mdk:104`).
+it never creates a manifest (`runAdd`, `compiler/tools/add_cmd.mdk:106`).
 
 **The project.** The manifest is the nearest `medaka.toml` at or above the working
 directory, by the walk of "The file", so `add` works from any subdirectory of the
@@ -591,33 +758,37 @@ message shows the line to write by hand:
 
 ```
 medaka add: the package at file://<dir>/unnamed cannot be named: it has no medaka.toml. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/unnamed#85b238208a06a6823a3e89fae035350420ed76b9"
-medaka add: the package at file://<dir>/noname cannot be named: its medaka.toml has no `[package] name`. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/noname#e81c0809bace4923306ad7d10020bcf00a27ce3e"
+medaka add: the package at file://<dir>/noname cannot be named: its medaka.toml has no `[package] name` line the reader reads; a `name` line must be `name = "<name>"`, in double quotes. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/noname#e81c0809bace4923306ad7d10020bcf00a27ce3e"
 ```
 
-A name that is not one import segment (a dependency name is a letter or `_` followed by
-letters, digits, `_` and `'`) cannot be a key either, and the refusal shows the name as
-the package's manifest wrote it (the packages here have `name = 'json5'`, `name = ""`,
-`name = "a.b"`, `name = "a-b"` and `name = "x\ny"`; the manifest is read as the reader
-reads a dependency line, so an escape is not read and `x\ny` is shown with its backslash):
+A name that is not one import segment (a dependency name is a letter or `_`, then
+letters, digits and `_`; not `_` alone) cannot be a key either, and the refusal shows the
+name as the reader reads it (the packages here have `name = ""`, `name = "a.b"`,
+`name = "a-b"`, `name = "x\ny"` and `name = "foo'"`; an escape is decoded, so `x\ny` is
+shown with a newline in place of the `\n`):
 
 ```
-medaka add: the package's name `'json5'` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
-medaka add: the package's name `` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
-medaka add: the package's name `a.b` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
-medaka add: the package's name `a-b` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
-medaka add: the package's name `x\ny` is not a dependency name (one import segment: a letter or `_`, then letters, digits, `_` and `'`)
+medaka add: the package's name `` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)
+medaka add: the package's name `a.b` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)
+medaka add: the package's name `a-b` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)
+medaka add: the package's name `foo'` is not a dependency name (one import segment: a letter or `_`, then letters, digits and `_`; not `_` alone)
 ```
 
-Two names that the graph accepts are refused as well, and nothing is written, because the
-line `add` would write could not be used outside the compiler: a name that holds a `'`
-(`foo'` is accepted by the dependency name rule but is not a TOML bare key, which allows
-only `A-Za-z0-9_-`), and a reserved word of the language, which no `import <name>.x` can
-spell (`let`, `match`, `mut` and the other keywords; `test`, `data` and `type` are legal in
-an import path and are not refused). Each message shows the name and the line to write by
-hand under a name of one's own choosing, as the unnamed package's does:
+A `name` line the reader does not read, such as `name = 'json5'` (a single-quoted
+string), names no package: the refusal is the unnamed package's, above, and it names the
+line the reader refused:
 
 ```
-medaka add: the package's name `foo'` is not a TOML bare key (it holds a `'`). Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = "git+file://<dir>/pkg1#0ce86ecb3a0705cd5233ae39b4d15ad2df08d1a5"
+medaka add: the package at file://<dir>/n1 cannot be named: its medaka.toml has no `[package] name` line the reader reads (line 2, `name = 'json5'`, is not read); a `name` line must be `name = "<name>"`, in double quotes. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/n1#<commit>"
+```
+
+A reserved word of the language is refused as well, and nothing is written, because no
+`import <name>.x` can spell it (`let`, `match`, `mut` and the other keywords; `test`,
+`data` and `type` are legal in an import path and are not refused). The message shows
+the name and the line to write by hand under a name of one's own choosing, as the
+unnamed package's does:
+
+```
 medaka add: the package's name `let` is a reserved word of the language, so `import let.x` cannot be written. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = "git+file://<dir>/pkg8#179539dd66a880503c0176c10c45dcb6677977eb"
 ```
 
@@ -640,10 +811,11 @@ with its comment), the result is
 A line for the key that already holds that value is left alone. Two lines for the key are
 refused (`add` does not choose which to change), and so is a manifest with a
 `[dependencies]` line the reader refuses, and so is a line to replace that has anything
-after its value that is neither blank nor a `#` comment. The reader takes the value of
-`json5 = "a\"b" # keep` to be `a\` and does not read escapes, so the rest, `b" # keep`, is
-not a comment, and replacing the value would leave it behind; `add` leaves such a line to
-the user. The second prints the fault `check` prints for it:
+after its value that is neither blank nor a `#` comment. The reader reads the value of
+`json5 = "a\"b" # keep` as `a"b`, but the editor, which writes no escapes, ends a value
+at the first quote after the opening one, so the rest, `b" # keep`, is not a comment to
+it, and replacing the value would leave it behind; `add` leaves such a line to the
+user. The second prints the fault `check` prints for it:
 
 ```
 medaka add: a dependency is declared twice in <dir>/app/medaka.toml (lines 7 8): keep one
@@ -802,7 +974,7 @@ up in the list `git` returns, and `ls-remote`'s own patterns are not used.
 ### What a module may import
 
 A module's imports resolve against its own package alone (`contextOf` and
-`resolveImport`, `compiler/driver/package_graph.mdk:1388` and `:1450`):
+`resolveImport`, `compiler/driver/package_graph.mdk:1631` and `:1708`):
 
 - a module of the entry's package sees its own root first, then the load's search
   roots (the directory of the entry file, the project root, the stdlib last), and
@@ -815,10 +987,7 @@ Nothing is inherited along the import chain, and a file under another package's 
 is not the package's to import (I5). The rules below hold on `check`,
 `run`, `build` and `medaka test` alike: the verdict, the exit code and the diagnostic
 code are the same on every verb. Each message is the text `medaka check` prints for the
-case, taken from a run of the probe named beside it, with one exception: the native
-probe of `medaka test` runs the file in a scratch project, so a fault there that names
-the importer's package or its manifest names the scratch project's, which the probe
-deletes. Paths are printed as the loader spells them, so a dependency reached as
+case, taken from a run of the probe named beside it. Paths are printed as the loader spells them, so a dependency reached as
 `../alpha` and then `../gamma1` prints as `app/../alpha/../gamma1`.
 
 **I1. A package imports only what it declares.** `gamma` being a dependency of
@@ -891,7 +1060,7 @@ holds for every package, and the load is accepted (probe `proottie`: `alpha`'s o
 `gamma` line is replaced by `app`'s). The choice is said. Every requirement the entry
 manifest replaced is printed as one note, at the manifest line of the package that
 required it, naming the line that replaced it (`rootOverrides`,
-`compiler/driver/package_graph.mdk:1350`):
+`compiler/driver/package_graph.mdk:1590`):
 
 ```
 proottie/app/../alpha/medaka.toml:6: note: dependency `gamma` of `alpha` (`proottie/app/../alpha/../gamma1`) is replaced by the root manifest's `gamma = "../gamma2"` (proottie/app/medaka.toml:7).
@@ -1035,8 +1204,8 @@ A link into the stdlib's interior is the stdlib's (probe `plinkstd`, `app/cr` li
 the stdlib's `crypto`: the fault ends "belongs to the stdlib, not to `app`. Write
 `import crypto.sha256`."). A link to a directory that lies in no package of the load
 keeps its spelling: the file is read, and its imports resolve, as the spelling says. The
-entry file itself is not judged: an entry that is a link, or that lies behind one into
-another package, loads as its spelling says (untested).
+entry file is judged by its real path too, but it is read in the package its real path
+lies in and is not refused: see "The entry file and the other doors".
 
 An import reaches a file only inside the package whose root it was searched under. The
 search finds the first root under which the spelled file exists; when the file lies
@@ -1178,6 +1347,152 @@ and `medaka test` of a `y_test.mdk` there passes.
 Every manifest fault of a load is reported, not the first; a fault at an import is
 reported where the import is written.
 
+### The entry file and the other doors
+
+An entry file is the file a command line names. Every door into a load, whichever verb
+names it (`check`, `run`, `build`, `medaka test`, `lint`, `doc`, and the language server),
+derives the directory its package is found from with one function, `entryDirOf`
+(`compiler/driver/package_graph.mdk:149`), and the texts below hold on each of them.
+The texts are the output of the verb named in the comment line above each block, run in
+the directory of the entry on the fixture of that comment, a tree of
+`test/cross_project_fixtures/doors` (every link in it is a committed link).
+
+**E1. An entry is read in the package its real path lies in.** When that package is not
+the one its spelling lies in, the entry is read as the file at its real path: its search
+roots, its project root and every manifest fact (the dependencies, `[foreign-libraries]`,
+`allow-internal`, `site-root`, `[lint] internal`, `[target]`) are the real package's, so
+a privilege is never granted by the spelled package's manifest. In probe `e1`,
+`app/lnk.mdk` links to `app/sub/x.mdk`; `app/` and `app/sub/` each hold a manifest and a
+`helper.mdk`, and `x.mdk` imports `helper`. `lnk.mdk` is `sub`'s file, and `check`, `run`
+and `build` print `sub`'s `helper`, as they do for `sub/x.mdk`:
+
+<!-- fixture: doors/e1/app/lnk.mdk run 0 -->
+```
+SUB-helper
+```
+
+A link into a sibling project is read in that project (probe `e2`, `app/run.mdk` linked to
+`other/main.mdk`):
+
+<!-- fixture: doors/e2/app/run.mdk run 0 -->
+```
+OTHER-helper
+```
+
+A dependency of the real package is the entry's own dependency (probe `e8`: `app/d` is a
+link to the directory `other/src`, and `other` declares `g`, which `app` does not):
+
+<!-- fixture: doors/e8/app/d/main.mdk run 0 -->
+```
+G
+```
+
+**E2. A project reached through a link is one package.** When the real path and the
+spelling lie in one package, nothing changes, byte for byte. Probe `e4` reaches a whole
+project through the directory link `alias -> real/proj`, and prints what `real/proj` prints:
+
+<!-- fixture: doors/e4/alias/main.mdk run 0 -->
+```
+PROJ-helper
+```
+
+<!-- fixture: doors/e4/real/proj/main.mdk run 0 -->
+```
+PROJ-helper
+```
+
+**E3. A real path in no package keeps its spelling.** For the entry, a package root is a
+directory that holds a `medaka.toml`, or the stdlib directory: the graph is not decided
+before the entry is, so a dependency directory that has no manifest is not one. A real path
+that lies under no package root, one that cannot be resolved (a dangling link, a link
+loop) and one whose two package roots are one directory keep the spelling. Probe `e5`:
+`app/m.mdk` links to `loose/m.mdk`, outside any package, and is read in `app`:
+
+<!-- fixture: doors/e5/app/m.mdk run 0 -->
+```
+APP-helper
+```
+
+**E4. A link into the stdlib is the stdlib's file.** Its imports are the stdlib's, not the
+project's: probe `e6` links `app/hm.mdk` to `stdlib/hash_map.mdk`, and `app/list.mdk`
+beside it does not answer that file's `import list`. `check` accepts it, and `run` and
+`build` say what they say of any file with no `main`:
+
+<!-- fixture: doors/e6/app/hm.mdk run 1 -->
+```
+error: hm.mdk: no `main` in this file; add `main = ...`
+```
+
+**E5. Spelling.** The paths of a re-rooted entry's package are spelled relative to the
+working directory when the entry was spelled relative, and absolute otherwise, as every
+path is "as the loader spells them". A load error names the entry as it was typed, and a
+type error in an entry that imports a module names the path that reaches the real file.
+Probe `e10`: `app/lnk_load.mdk` links to `app/sub/load.mdk`, which imports a module that
+does not exist, and `app/lnk_type.mdk` links to `app/sub/typ.mdk`, which imports `helper`
+and has a type error. The first line of each, the first up to the list of modules:
+
+<!-- fixture: doors/e10/app/lnk_load.mdk check 1 -->
+```
+error: lnk_load.mdk:1:0: unknown module: nosuch; available modules:
+```
+
+<!-- fixture: doors/e10/app/lnk_type.mdk check 1 -->
+```
+error: sub/typ.mdk:3:7: type mismatch: Int vs String
+```
+
+What is named after the command keeps the user's spelling: `medaka build lnk.mdk` writes
+`lnk`. With `other/medaka.toml` of probe `e8`
+naming a directory `../gx` that does not exist, `check d/main.mdk` run in `app/` prints
+`../other/medaka.toml:5: dependency `g` names a directory that does not exist: `../gx` (as written), `../other/../gx` (resolved).`,
+and `check` of the absolute path prints the same line with the absolute path of that
+manifest.
+
+**D1. `medaka test` words a load fault as `check` does.** An exempt test target is a file
+that declares `test` blocks and no doctests, and `medaka test` does not typecheck it
+(the native build does). It is not exempt from a load fault: a package fault, an import
+fault or an unknown module is printed as `check` prints it, after the line "name error in
+<file>; `medaka test` requires its names to resolve, as `medaka check` reports:" (a parse
+failure is printed as `check` prints it, with no such line), the exit code is 1, and no
+native probe runs, so no message names a scratch project. Probe `t1`: `app` declares `a`, whose `und_test.mdk` imports `b.x`, a dependency
+of `a` that `app` does not declare:
+
+<!-- fixture: doors/t1/app/und_test.mdk test 1 -->
+```
+error: und_test.mdk:1:0: import `b.x` in und_test.mdk: `b` is a dependency of `a` (declared at ./../a/medaka.toml:5); `app` does not declare it. Add `b = "../b"` under `[dependencies]` in ./medaka.toml.
+  |
+1 | import b.x as B
+  | ^
+```
+
+An unknown module in such a file (probe `m2`) is printed as `unknown module: nosuch.mod;
+available modules: ...`, with the list of the modules, and a file of another package
+(probe `t2`) as the `belongs to package` fault of I5. `medaka mcp`'s `medaka_test` returns
+the same diagnostic (`typeError`, with the code `R-MODULE-LOAD`) for such a target.
+
+**D2. `lint` and `doc` word a package fault as `check` does.** When the package graph of
+the project of a linted or documented file has a fault, each fault is printed as `check`
+prints it and the verb exits 1: a manifest line that is refused, a dependency directory
+that does not exist, a git source that is not fetched. Neither verb reads anything past
+the fault. Probe `g2` is a file that imports nothing, in a project whose `x` is a
+directory that does not exist:
+
+<!-- fixture: doors/g2/app/main.mdk lint 1 -->
+```
+./medaka.toml:5: dependency `x` names a directory that does not exist: `../nonexist` (as written), `./../nonexist` (resolved).
+```
+
+<!-- fixture: doors/g2/app/main.mdk doc 1 -->
+```
+./medaka.toml:5: dependency `x` names a directory that does not exist: `../nonexist` (as written), `./../nonexist` (resolved).
+```
+
+`medaka mcp`'s `medaka_lint` returns the same diagnostic, code `R-PACKAGE-MANIFEST`, with
+`isError:true`. Files of several faulty projects give one diagnostic per project, in
+`lint --json` and in `medaka_lint`, each filed under its own manifest; a faulty project
+refuses the whole invocation, so the files of the clean projects in the same run are not
+linted.
+
 ### Codes
 
 A manifest fault (two roots, a shadowing name, a missing directory, and each fault
@@ -1200,7 +1515,7 @@ of its first line, on the document whose load it failed.
   and stays one package (`test/cross_project_fixtures/twonames`, where `app` and
   `mid` declare one directory as `sh` and `core2`). The native test probes depend on this: they declare the
   stdlib under a generated name (`scratchProbeManifest`,
-  `compiler/driver/build_cmd.mdk:830`). `medaka add` writes the package's own name,
+  `compiler/driver/build_cmd.mdk:444`). `medaka add` writes the package's own name,
   so the lines it writes satisfy the rule either way it is decided; a line written
   by hand with another key is still accepted.
 - **A dependency directory need not hold a `medaka.toml`** (design P1). A
@@ -1225,60 +1540,182 @@ mylib = "vendor/lib"
 ```
 
 The key is the linker's library name, the `<name>` of `-l<name>`; the value is an
-optional search directory (`-L`), relative to the project root unless absolute,
-and `""` means wherever the linker already looks (`collectLibs`,
-`compiler/driver/loader.mdk:282`; `readForeignLibs`, `:311`). A line whose key is
-empty is skipped, as is a blank line or a `#` line. The section ends at the next
-line that starts with `[`.
+optional search directory (`-L`), relative to the directory of the root manifest unless
+absolute, and `""` means wherever the linker already looks (`collectLibs`,
+`compiler/driver/link_libraries.mdk:127`; `readForeignLibs`, `:117`). The keys are the lines of
+the section `foreign-libraries`, read from the reader's lines, so a blank line and a
+`#` line are no key; the section ends at the next header. A name that is not a TOML bare
+key is written in quotes: `"stdc++" = ""` declares the library `stdc++` (see "What the
+reader accepts"). A name that holds a `.` cannot be declared.
 
-This section is read from the manifest of the project that is being built, and
-from no other: a dependency's `[foreign-libraries]` is not read, so a library an
-imported dependency needs is declared by the root manifest (design P7;
-MedakaLang/medaka#5329 asks whether the build should say which dependency needs a
-line). `medaka build` reads it at `compiler/driver/build_cmd.mdk:1596`, from the
-project root of the entry.
+### Whose libraries, whose directories
 
-A value is read the way a `[dependencies]` value is: a quoted string up to its closing
-quote, or, unquoted, up to a `#` comment, and a comment after it is ignored. So
+The libraries of a native `medaka build` are the libraries declared by every package of
+the build's graph: the root, and each package its `[dependencies]` reach, directly or
+through another dependency, whether or not a module of that package is imported
+(`linkPlanOf`, `compiler/driver/link_libraries.mdk:85`; design PK45). A dependency that
+is declared and never imported still contributes its libraries, and a package with no
+manifest contributes none. The link line carries one `-l<name>` per name, at its first
+place: the root's lines in order, then each dependency's in the order the graph reaches
+them: nearest the root first, and packages at one distance in the order of their canonical
+paths (PK47).
+
+A search directory is the root manifest's alone. A dependency contributes the names it
+declares and no directory: the value of its line is not searched, because it would name
+either a binary inside a package or a place on its author's disk, and a path dependency
+and a git dependency are to link alike. When the root declares a name, the root's line
+decides it for every package, whatever a dependency wrote for the same name (PK46).
+
+A library that the linker does not find is an error of `build`, reported before anything
+is compiled. It names the library, where it was searched, the manifest and line that
+declared it when a dependency did, and the line to write in the root manifest. In the
+example (`dep`, a path dependency beside `app`, declares `twice = "vendor"`, holds
+`vendor/libtwice.a`, and the root declares nothing; the command is `medaka build
+main.mdk -o app.bin` in `app`) the directory `vendor` of `dep` is not searched, and the
+error says which root line would search it. The comment above each block in this section
+names a tree of `test/cross_project_fixtures/libraries/` and the exit code of its build;
+the `docs:` row of `test/cross_project_deps_test.mdk` copies the tree to a scratch
+directory, makes `libtwice.a` from `libraries/twice.c` where the text says it is, builds
+there, and fails when a block is not in the output:
+
+<!-- fixture: libraries/not-found 1 -->
+```
+error [B-FFI-LIB-NOT-FOUND]: foreign library `twice` not found in the linker's default search path; it is declared at ./../dep/medaka.toml:5, whose directory is not searched; write `twice = "../dep/vendor"` under [foreign-libraries] in ./medaka.toml
+```
+
+The line to write is the dependency's directory spelled from the root project. For a
+dependency whose line holds no directory (`twice = ""`), and for a package fetched into
+the package cache, whose tree is not the user's to point into, the error asks for a
+directory of the user's own instead, such as `twice = "vendor/lib"`; a library the root
+declares names only the root manifest. With that root line added (the `root-line` tree:
+`twice = "../dep/vendor"` under `[foreign-libraries]` in `app`'s manifest) the same
+library is found. The build prints one line, the program prints `42`, and no note is
+printed:
+
+<!-- fixture: libraries/root-line 0 -->
+```
+built main.mdk -> app.bin
+```
+
+A dependency's non-empty directory that the root does not replace draws one note, before
+`built …`, and the build goes on when the library is found some other way. Here `dep`
+declares `twice = "vendor"`, `vendor` holds nothing, and `libtwice.a` is on the linker's
+search path (`LIBRARY_PATH` names its directory); the program prints `42`. One note says
+the directory is not searched and which root line would search it:
+
+<!-- fixture: libraries/unused-dir 0 -->
+```
+./../dep/medaka.toml:5: note: the directory `vendor` of the foreign library `twice` is not searched: a dependency's `[foreign-libraries]` gives library names, and the root manifest gives directories. To link from it, write `twice = "../dep/vendor"` under [foreign-libraries] in ./medaka.toml.
+```
+
+The note is `W-FFI-LIB-DIR-UNUSED` and the error is `B-FFI-LIB-NOT-FOUND`; under
+`build --json` the note is a warning diagnostic carrying that code and the error is the
+`R-BUILD-FAILED` diagnostic carrying its text.
+
+### A value that is not a string
+
+A value is a string, the string `toml.parse` decodes, and a comment after it is cut. So
 `m = "" # libm` is the library `m` with no search directory, and
-`mylib = "vendor/lib" # mine` is `mylib` with the directory `<root>/vendor/lib`. Unlike
-a `[dependencies]` value, an unquoted value here is accepted.
+`mylib = "vendor/lib" # mine` is `mylib` with the directory `<root>/vendor/lib`. A value
+that is not a double-quoted string is not accepted here either: an unquoted `m = vendor`
+is a refused line, a manifest fault at its line (see "Unknown content"), and a value of
+another type that is a form the reader reads, `m = 5`, is an error of `medaka build`,
+which reads the section, before anything is compiled:
+
+<!-- fixture: libraries/not-a-string 1 -->
+```
+error: cannot read `[foreign-libraries]` in ./medaka.toml: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none
+```
+
+Every package's section is read the same way, so a dependency's value that is not a
+string, or a name or a value that holds a control character once its escapes are
+decoded (`"a\u000Ab" = ""`, `twice = "a\u000Ab"`), is an error of `build` naming that
+dependency's manifest, and the verbs that link nothing (`check`, `run`) do not read it
+(design PK49). A name is printed escaped, as TOML writes it, so the fault holds no
+control character itself. Here `dep` holds
+`m = 5`:
+
+<!-- fixture: libraries/dep-not-a-string 1 -->
+```
+error: cannot read `[foreign-libraries]` in ./../dep/medaka.toml: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none
+```
+
+### Order, and two limits
+
+`build` judges the graph, `site-root` and then the libraries (their values, and one probe
+for each, asking the linker) before it runs the emitter, so a fault of any of them prints
+alone and no `[perf] emit-ir` row follows it (PK54). Two limits hold:
+
+- On `build --json` the graph and `site-root` are left to the emitter child, so that
+  the diagnostic keeps its code. A `site-root` fault there comes after `error: emitter
+  failed compiling main.mdk`, and, for a project whose profile is a wasm one when no wasm
+  emitter is built, a graph fault or a `site-root` fault comes after `error: --target
+  wasm needs a wasm emitter`; a graph fault of a native build is the child's
+  `R-PACKAGE-MANIFEST` diagnostic. The libraries are read in-process on both routes of a
+  native build. The plain route judges the graph and `site-root` first on every target.
+- A native `medaka test` of a project that declares a library does not link it. The
+  test engines build each test in a scratch project whose manifest holds
+  `[dependencies]` and no libraries, so a test that calls an extern of such a library
+  fails with `undefined reference` (naming a `medaka_build_` directory). To exercise such
+  a library, build a program that uses it with `medaka build` and run that.
 
 ## Readers
 
 Every place in `compiler/` that reads a `medaka.toml`, found by
 `rg 'medaka\.toml' compiler --type-add 'mdk:*.mdk' -t mdk` and read file by file.
-The loader's scanners are line scanners with no TOML parser; `support/manifest.mdk`
-reads through `stdlib/toml.mdk` and is imported by `profile_select.mdk` alone.
+`compiler/support/manifest.mdk` is the one reader of a manifest's text. It reads
+through `stdlib/toml.mdk` (`readManifestText`, and `readManifestAt` for the file of a
+directory) and returns the lines of the manifest: each a header, a key with its value, or
+a line it refuses, with its line number. It knows TOML and not the schema. Every other
+reader below takes lines from it and decides what a section or key means; none splits a
+manifest into lines itself, so none has a header, comment or escape rule of its own.
 
-| Reader | Reads |
+| Reader | Reads, from the reader's lines |
 |---|---|
-| `compiler/driver/package_graph.mdk:104` `findManifestDir` | the existence of the file: the project root |
-| `compiler/driver/package_graph.mdk:149` `readDepLines`, `:189` `scanDeps` | `[dependencies]` |
-| `compiler/driver/package_graph.mdk:270` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`) |
-| `compiler/driver/package_graph.mdk:164` `readPackageName`, `:172` `packageNameOf` | `[package] name` |
-| `compiler/driver/loader.mdk:311` `readForeignLibs`, `:282` `collectLibs` | `[foreign-libraries]` |
-| `compiler/driver/loader.mdk:1681` `manifestAllowsInternal`, `:1701` `scanAllowInternal` | `allow-internal` |
-| `compiler/driver/loader.mdk:1727` `manifestSiteRoot`, `:1736` `scanSiteRoot` | `site-root` |
-| `compiler/driver/loader.mdk:1760` `manifestLintInternal`, `:1771` `scanLintInternal` | `[lint] internal` |
-| `compiler/driver/profile_select.mdk:25` `manifestProfileOf`, `compiler/support/manifest.mdk:86` `targetProfile`, `:113` `statesTargetSection` | `[target] profile` |
-| `compiler/support/manifest.mdk:32`, `:43`, `:54`, `:66` | accessors for `[package] name`, `version`, `entry` and `[workspace] members`; no caller outside their doctests |
-| `compiler/tools/test_cmd.mdk:613` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
+| `compiler/driver/package_graph.mdk:119` `findManifestDir` | the existence of the file: the project root |
+| `compiler/driver/package_graph.mdk:244` `readDepLines`, `:266` `scanDeps` | `[dependencies]`, and the faults of a refused line outside it |
+| `compiler/driver/package_graph.mdk:427` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`); it reads the result back |
+| `compiler/driver/package_graph.mdk:249` `readPackageName`, `:255` `packageNameOf` | `[package] name`: the first `name` key of `[package]` whose value is a string |
+| `compiler/driver/link_libraries.mdk:85` `linkPlanOf`, `:117` `readForeignLibs`, `:127` `collectLibs` | `[foreign-libraries]` of every package of the build's graph (`graphPackages`, `compiler/driver/package_graph.mdk:1584`: the root, then the packages in reach order); only the root's values are directories |
+| `compiler/driver/loader.mdk:1766` `manifestAllowsInternal`, `:1779` `scanAllowInternal` | `allow-internal` |
+| `compiler/driver/loader.mdk:1803` `manifestSiteRoot`, `:1809` `scanSiteRoot` | `site-root` |
+| `compiler/driver/loader.mdk:1824` `manifestLintInternal`, `:1827` `scanLintInternal` | `[lint] internal` |
+| `compiler/driver/profile_select.mdk:31` `manifestProfileOf`, `compiler/support/manifest.mdk:376` `targetProfile` | `[target] profile` |
+| `compiler/tools/test_cmd.mdk:679` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
 
-`readDeps` (`compiler/driver/loader.mdk:255`) is the loader's projection of the
-`[dependencies]` scanner as `(name, directory)` pairs; for a git line the directory is
+The sentence for a value that holds a control character is one function for every reader
+of a path or a name, `controlCharText` (`compiler/support/manifest.mdk:308`, with
+`codePointText`, `:351`); `link_libraries.mdk` and `scanSiteRoot` use it, and the
+dependency and `[target]` readers use `codePointText`. `build` asks `linkPlanOf` and the
+graph before it runs an emitter (`judgedFirst`, `compiler/driver/build_cmd.mdk:1264`;
+`linkInputsOf`, `:1298`), and probes each library with the C compiler (`foreignLibErr`,
+`:1732`; `missingLibMsg`, `:1772`).
+
+`entryDirOf` (`compiler/driver/package_graph.mdk:149`) is where every door's project root
+starts: the directory of the entry, or the directory of its real path when that lies in
+another package (see "The entry file and the other doors"). `findProjectRoot` and
+`findManifestDir` walk up from it, and the loader's walk starts from the file it reads as
+the entry (`entryFileOf`, `compiler/driver/loader.mdk:454`), which lies in that directory.
+
+`readDeps` (`compiler/driver/loader.mdk:283`) is the loader's projection of the
+`[dependencies]` lines as `(name, directory)` pairs; for a git line the directory is
 its cache entry. Its callers read the declared list and resolve nothing through the
-walk (`compiler/tools/lint_walk.mdk:921`, `compiler/tools/gate_cmd.mdk:2506` and
-`:3224`, `compiler/tools/test_cmd.mdk:2135`, `compiler/driver/diagnostics.mdk:3361`,
-`compiler/driver/build_cmd.mdk:816` and `:836`, and the loader's `projectTrustedMods` and `stdlibOwnedMods`).
+walk (`compiler/tools/lint_walk.mdk:984`, `compiler/tools/gate_cmd.mdk:2512` and
+`:3223`, `compiler/tools/test_cmd.mdk:2489`, `compiler/tools/native_props.mdk:292`,
+`compiler/driver/diagnostics.mdk:3548`, `compiler/driver/vm_probe.mdk:278`,
+`compiler/driver/build_cmd.mdk:430` and `:452`, and the loader's own walk and
+`projectTrustedMods` and `stdlibOwnedMods`, `compiler/driver/loader.mdk:1093`, `:1681`,
+`:1720` and `:2364`).
 
 Writers: `medaka add` edits one line of a manifest (`runAdd`,
-`compiler/tools/add_cmd.mdk:104`; the edit is `setDependencyLine`,
-`compiler/driver/package_graph.mdk:270`, which sits beside the scanner so that the
-section it writes into is the one the scanner reads, and `readPackageName` reads the
-fetched package's name). The other writers produce a manifest and read none:
-`medaka new` (`compiler/tools/new_cmd.mdk:53`) and the scratch manifests of the native test
-probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:830`, called by
-`compiler/tools/native_probe.mdk:213`, `native_doctest.mdk:250`,
-`native_props.mdk:498` and `native_test_decls.mdk:173`). A scratch manifest writes
+`compiler/tools/add_cmd.mdk:106`; the edit is `setDependencyLine`,
+`compiler/driver/package_graph.mdk:427`, which sits beside the interpreter so that the
+section it writes into is the one the interpreter reads, and `readPackageName` reads the
+fetched package's name). The editor keeps a writer's rules for the token it writes and
+the tail of a line it replaces, and it refuses to write into a manifest the reader
+refuses a line of, except a line of the key it writes. The other writers produce a
+manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:68`) and the scratch manifests of the native test
+probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:444`, called by
+`compiler/tools/native_probe.mdk:226`, `native_doctest.mdk:265`,
+`native_props.mdk:546` and `native_test_decls.mdk:185`). A scratch manifest writes
 every dependency as a quoted path, a git line as the path of its cache entry.

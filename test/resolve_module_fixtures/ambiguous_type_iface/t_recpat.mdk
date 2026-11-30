@@ -4,15 +4,15 @@
 -- flagged.  No signature on `sizeOf`, so `Crate` occurs exactly once.
 --
 -- ⚠️ `Crate` is used here because it is the TYPE spelling of the head, which is
--- what `typeAmbiguous` is keyed by.  A record head may equally be a CTOR-ONLY
--- spelling (`data T = MkT { fx : Int }` → head `MkT`); that half is #1253, drained
--- by #1319 unit 1 and pinned by the `k_recpat` / `k_reclit` cells beside this one.
+-- what the type namespace is keyed by.  A record head may equally be a CTOR-ONLY
+-- spelling (`data T = MkT { fx : Int }` → head `MkT`); that half is the constructor
+-- verdict, pinned by the `k_recpat` / `k_reclit` cells beside this one.
 --
--- ⚠️ THIS CELL ALSO PINS THAT THE TWO PEERS DO NOT DOUBLE-REPORT.  `Crate` is in
--- BOTH ambiguity sets — a record's sole variant carries the type's own name — so a
--- record head that concatenated the two verdicts would emit one collision twice and
--- this cell's single row would become two.  `ambiguousHeadErrors` returns exactly
--- one verdict; that is what keeps this golden at one row per occurrence.
+-- This cell also pins that a record head is reported once.  `Crate` is both a
+-- type name and a record's sole variant, which carries the type's own name, so a
+-- head that concatenated the type and constructor verdicts would emit one
+-- collision twice.  `ambiguousHeadErrors` returns the constructor verdict only
+-- when there is no type verdict; that keeps one row per occurrence here.
 import ta.{Crate}
 import tb.{Crate}
 

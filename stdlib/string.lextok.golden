@@ -1517,8 +1517,16 @@ NEWLINE
 IDENT "firstNonSpaceStr"
 IDENT "blank"
 IDENT "s"
-IDENT "i"
+IDENT "i0"
 IDENT "n"
+EQUAL
+IDENT "go"
+IDENT "i0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "i"
 INDENT
 PIPE
 IDENT "i"
@@ -1535,20 +1543,21 @@ IDENT "s"
 IDENT "i"
 RPAREN
 EQUAL
-IDENT "firstNonSpaceStr"
-IDENT "blank"
-IDENT "s"
+IDENT "go"
 LPAREN
 IDENT "i"
 PLUS
 INT 1
 RPAREN
-IDENT "n"
 NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
 IDENT "i"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -1812,10 +1821,10 @@ SLASH
 INT 8
 NEWLINE
 IF
-IDENT "asciiFold"
+IDENT "asciiLowerCode"
 IDENT "ca"
 EQ_EQ
-IDENT "asciiFold"
+IDENT "asciiLowerCode"
 LPAREN
 IDENT "stringCodepointAtByte"
 IDENT "b"
@@ -1851,13 +1860,15 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "asciiFold"
+EXPORT
+NEWLINE
+IDENT "asciiLowerCode"
 COLON
 UPPER "Int"
 ARROW
 UPPER "Int"
 NEWLINE
-IDENT "asciiFold"
+IDENT "asciiLowerCode"
 IDENT "c"
 EQUAL
 IDENT "c"

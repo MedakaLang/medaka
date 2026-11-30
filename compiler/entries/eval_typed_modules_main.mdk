@@ -21,6 +21,7 @@ import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import driver.loader.{loadProgram}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
 import eval.eval.{evalModulesOutputFacts}
 import types.program_facts.{factsOfElab}
@@ -50,7 +51,10 @@ run runtimeP coreP entry roots = match readFile runtimeP
 
 runElab : List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit
 runElab runtimeDecls coreDecls modules =
-  let elab = elaborateModules defaultDriveInputs runtimeDecls coreDecls modules
+  let elab =
+    elaborateModules
+      defaultDriveInputs
+      (resolveGraph (openWalk runtimeDecls coreDecls) modules)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   putStr (evalModulesOutputFacts (factsOfElab elab) coreE modulesE)

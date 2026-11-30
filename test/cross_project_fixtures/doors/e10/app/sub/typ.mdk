@@ -1,0 +1,3 @@
+import helper.{who}
+main : Int
+main = who

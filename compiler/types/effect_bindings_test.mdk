@@ -6,6 +6,10 @@ import test.{expectAll, expectEach, expectEqual, expectNotEqual, expectTrue}
 import frontend.ast.{Loc(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
+import frontend.resolve.{
+  keyedWalk, openWalk, resolveFile, resolveGraph, resolvedErrorsByModule,
+  resErrorCode
+}
 import types.typecheck.{
   defaultDriveInputs, checkOneDiags, checkOneSchemeFullK,
   checkModulesDiagsChain, ModDiags, TcDiag(..), tcCode, tcMsg
@@ -419,19 +423,24 @@ fsync _ = Ok ()
 -- `errorsFor` with [core] as the prelude, which a `do` block binds through.
 errorsUnder : String -> String -> List String
 errorsUnder core source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar
-    (parseLocated core)) (
-    "binding_effects",
-    desugar (parseLocated (effectPrelude ++ source)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parseLocated core)))
+        "binding_effects"
+        (desugar (parseLocated (effectPrelude ++ source))))
   diagCodeTexts errors
 
 errorsFor : String -> List String
 errorsFor source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] [] (
-    "binding_effects",
-    desugar (parseLocated (effectPrelude ++ source)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "binding_effects"
+        (desugar (parseLocated (effectPrelude ++ source))))
   diagCodeTexts errors
 
 -- A `Num` interface with `Int` and `Float` impls, the arithmetic every CLI verb
@@ -443,39 +452,50 @@ numPrelude =
 -- `errorsFor` under `numPrelude`.
 numErrorsFor : String -> List String
 numErrorsFor source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] (desugar
-    (parse numPrelude)) (
-    "binding_effects",
-    desugar (parseLocated (effectPrelude ++ source)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse numPrelude)))
+        "binding_effects"
+        (desugar (parseLocated (effectPrelude ++ source))))
   diagCodeTexts errors
 
 forcingFor : String -> String -> String
 forcingFor source name =
-  let (_, schemes) = checkOneSchemeFullK defaultDriveInputs None [] [] (
-    "binding_effects",
-    desugar (parseLocated (effectPrelude ++ source)),
-  )
+  let (_, schemes) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "binding_effects"
+        (desugar (parseLocated (effectPrelude ++ source))))
   match map (p => p.psScheme) (lookupAssoc name schemes)
     Some (Forall _ _ _ _ force _) => renderAtoms (effrowLabels force)
     None => "<missing binding>"
 
 renderedFor : String -> String -> String
 renderedFor source name =
-  let (_, schemes) = checkOneSchemeFullK defaultDriveInputs None [] [] (
-    "binding_effects",
-    desugar (parseLocated (effectPrelude ++ source)),
-  )
+  let (_, schemes) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "binding_effects"
+        (desugar (parseLocated (effectPrelude ++ source))))
   match map (p => p.psScheme) (lookupAssoc name schemes)
     Some scheme => ppScheme scheme
     None => "<missing binding>"
 
 forcingTailCount : String -> String -> Int
 forcingTailCount source name =
-  let (_, schemes) = checkOneSchemeFullK defaultDriveInputs None [] [] (
-    "binding_effects",
-    desugar (parseLocated (effectPrelude ++ source)),
-  )
+  let (_, schemes) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "binding_effects"
+        (desugar (parseLocated (effectPrelude ++ source))))
   match map (p => p.psScheme) (lookupAssoc name schemes)
     Some (Forall _ _ _ _ force _) => length (snd (rowFlat force))
     None => -1
@@ -483,10 +503,13 @@ forcingTailCount source name =
 -- Drops T-TOPLEVEL-EFFECT for the reason `diagCodeTexts` gives.
 messagesFor : String -> List String
 messagesFor source =
-  let (errors, _) = checkOneDiags defaultDriveInputs [] [] (
-    "binding_effects",
-    desugar (parseLocated (effectPrelude ++ source)),
-  )
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "binding_effects"
+        (desugar (parseLocated (effectPrelude ++ source))))
   map tcMsg (filter (d => codeText (tcCode d) /= "T-TOPLEVEL-EFFECT") errors)
 
 moduleErrors : String -> String -> List String
@@ -500,12 +523,13 @@ moduleErrorsChain sources =
   let results =
     checkModulesDiagsChain
       defaultDriveInputs
-      None
       ""
       (Recording [])
-      []
-      (desugar (parseLocated effectPrelude))
-      (map (entry => (fst entry, desugar (parseLocated (snd entry)))) sources)
+      (resolveGraph
+        (openWalk [] (desugar (parseLocated effectPrelude)))
+        (map
+          (entry => (fst entry, desugar (parseLocated (snd entry))))
+          sources))
   flatMap moduleDiagCodes results
 
 keyedModuleErrors : String -> List (String, String) -> List String
@@ -513,12 +537,13 @@ keyedModuleErrors key sources =
   let results =
     checkModulesDiagsChain
       defaultDriveInputs
-      (Some (1812, 1813))
       "effect-bindings-supplier-tag:\{key}"
       (Recording [Some "provider-v1", Some "relay-v1", None])
-      []
-      (desugar (parseLocated effectPrelude))
-      (map (entry => (fst entry, desugar (parseLocated (snd entry)))) sources)
+      (resolveGraph
+        (keyedWalk [] (desugar (parseLocated effectPrelude)) (1812, 1813))
+        (map
+          (entry => (fst entry, desugar (parseLocated (snd entry))))
+          sources))
   flatMap moduleDiagCodes results
 
 -- These programs observe forcing-row inference through top-level values, whose
@@ -534,11 +559,15 @@ moduleDiagCodes (_, (_, errors, _)) = diagCodeTexts errors
 
 moduleErrorDiags : String -> String -> List TcDiag
 moduleErrorDiags provider entry =
-  let results = checkModulesDiagsChain defaultDriveInputs None "" (Recording
-    []) [] (desugar (parseLocated effectPrelude)) [
-    ("provider", desugar (parseLocated provider)),
-    ("entry", desugar (parseLocated entry)),
-  ]
+  let results =
+    checkModulesDiagsChain
+      defaultDriveInputs
+      ""
+      (Recording [])
+      (resolveGraph (openWalk [] (desugar (parseLocated effectPrelude))) [
+        ("provider", desugar (parseLocated provider)),
+        ("entry", desugar (parseLocated entry)),
+      ])
   flatMap moduleErrorsIn results
 
 moduleErrorsIn : ModDiags -> List TcDiag
@@ -590,12 +619,19 @@ quiet : Unit -> Bool
         (moduleErrors provider (entry ++ "quiet _ = size True\n"))),
   ]
 
+-- A module whose interface method `pick` an `import m.{AliasPick}` does not bind.
+aliasPickMethod : String
+aliasPickMethod =
+  """export interface AliasPick a where
+  pick : Int -> a -> Int
+impl AliasPick String where
+  pick n _ = n
+"""
+
 test "an alias import's method never outranks an explicit standalone, in either import order (L2)" =
-  let method =
-    "export interface AliasPick a where\n  pick : Int -> a -> Int\nimpl AliasPick String where\n  pick n _ = n\n"
   let standalone = "export pick : String -> Int -> Int\npick _ n = n\n"
   let methodFirst = moduleErrorsChain [
-    ("method", method),
+    ("method", aliasPickMethod),
     ("standalone", standalone),
     (
       "entry",
@@ -603,7 +639,7 @@ test "an alias import's method never outranks an explicit standalone, in either 
     ),
   ]
   let standaloneFirst = moduleErrorsChain [
-    ("method", method),
+    ("method", aliasPickMethod),
     ("standalone", standalone),
     (
       "entry",
@@ -613,6 +649,45 @@ test "an alias import's method never outranks an explicit standalone, in either 
   expectEach [
     ("alias first", expectEqual [] methodFirst),
     ("explicit first", expectEqual [] standaloneFirst),
+  ]
+
+test "a method nothing binds in a resolve-rejected module is an unbound-name diagnostic" =
+  -- `import m.{I}` binds the interface, not its method `pick` (L2): resolve
+  -- rejects the bare `pick`, and the drive answers it as it answers a value
+  -- nothing binds (`T-UNBOUND`).
+  let resolved = resolveGraph (openWalk
+    []
+    (desugar (parseLocated effectPrelude))) [
+    ("method", desugar (parseLocated aliasPickMethod)),
+    (
+      "entry",
+      desugar
+        (parseLocated
+          """import method.{AliasPick}
+main : Int
+main = pick 1 "x"
+"""),
+    ),
+  ]
+  let diags =
+    flatMap
+      moduleErrorsIn
+      (checkModulesDiagsChain defaultDriveInputs "" (Recording []) resolved)
+  expectEach [
+    (
+      "resolve names pick",
+      expectEqual
+        [("method", []), ("entry", ["R-UNBOUND"])]
+        (map
+          ((mid, errs) => (mid, map (e => codeText (resErrorCode e)) errs))
+          (resolvedErrorsByModule resolved)),
+    ),
+    (
+      "the drive holds one unbound-name diagnostic",
+      expectEqual
+        [("T-UNBOUND", "unbound variable `pick`")]
+        (map (d => (codeText (tcCode d), tcMsg d)) diags),
+    ),
   ]
 
 test "a shadow-selected standalone application records its inferred interface obligation" =

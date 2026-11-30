@@ -25,6 +25,19 @@ the wrong branch.
 **Parallel writers, serial by default.** selector-identity's throughput was killed by process,
 not by serialization.
 
+**The unnarrowed CI run on GitHub.** This was `sprint-orchestrator` end-of-sprint step 1b until
+2026-11-28; it moved here because a sprint landing on GitLab never dispatches it (the MR pipeline
+and the merge train run the whole suite). When work lands on GitHub again, the orchestrator does
+this once all slices have landed, in parallel with the review round:
+`gh workflow run ci.yml --ref sprint/<stage>`. PR runs are narrowed; this is the only pre-queue
+execution of the whole suite. It costs about 40 min of wall clock off the critical path, and
+runner-minutes are free on this repo. Its concurrency group is keyed on `github.ref`, so it will
+not cancel the PR's own runs, but a second dispatch on the same branch cancels the first, so
+trigger it once. Read it, and fold its reds into the triage: an unread red run is the failure
+this replaces. Two limits when reading it: CI warns on a C3a fixpoint failure where the local
+script hard-fails, and a break it finds must be attributed by `git log` or bisect rather than by
+the slice that owned it.
+
 **Read the unnarrowed CI run.** One sprint dispatched three slices over a standing red nobody
 read for ~3h.
 
@@ -130,3 +143,5 @@ lexical-location slice was refused twice (102 rows, then 1) for list completenes
 **Pre-existing style findings are fixed, not filed (Val 2026-10-23).** Her words: "we fix pre-existing style
 issues as well unless we have a very good reason not to." A finding blocked by a measured constraint or by her taste
 call goes through `decision-triage`; only one blocked by an open decision is filed on the area debt issue.
+
+**A contract cell that says "unchanged" is run under the new rule (`packages-one-manifest-reader`, 2026-11-26, promoted into `sprint-plan` step 4 on 2026-11-28).** T3 contradicted the contract's own "unchanged here" cells and `internal_extern` case 18, and a later rule contradicted its own worked example. `packages-every-door` (2026-11-28) was a second sighting of the cell half: its "non-exempt: as check" row was never run on an `m2`-shaped twin, and S-test-door refused on it. The census half is separate: a name-plus-`dirOf` regex missed `internalActiveFor` (S-entry-home-mech refused), then `readFacts`/`packageNotes`, `isStdlibPath` and `run`'s site base: five sightings of the "every producer and consumer" candidate (routed to MedakaLang/medaka#5411; the fix is a caller listing from the reference index, not prose).

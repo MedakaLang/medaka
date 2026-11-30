@@ -3,22 +3,32 @@
 -- marks with (`constrainedSigNames`, `markDictNames`), the write-back of marked clauses
 -- (`rebuildGroupDecls`), the graph-wide standalone names behind the mark sets
 -- (`buildStandaloneShadowsGraph`), and the mark sets a module may name (`methodMarkCtx`) and
--- those it marks with (`moduleMarkCtx`), and what a module's scope binds an alias key to
--- (`aliasKeyFrom`). The fixtures that build a module marking and read the
+-- those it marks with (`moduleMarkCtx`), what a module's resolve scope binds an alias key and
+-- a bare name to (`scopeAnswersOf`), and the gap the mark sets name for a drive with no scope
+-- answers (`scopeAnswersIn`). The fixtures that build a module marking and read the
 -- marked clauses live in `tc_occurrence_test`, whose own tests read the cells the pass mints;
 -- the shadow fixtures live in `tc_shadow_test`.
 
 import test.{
+  expectAll,
   expectEqual,
+  expectTextContainsAll,
+  fail,
+  labelFail,
 }
 import frontend.ast.{
   Decl(..),
   EvId(..),
   Expr(..),
+  NameRef(..),
   Ns(..),
+  Pat,
   Route(..),
   TyConOrigin(..),
   mkIdent,
+}
+import frontend.ast_walk.{
+  childExprs,
 }
 import frontend.desugar.{
   desugar,
@@ -27,7 +37,15 @@ import frontend.parser.{
   parse,
   parseLocated,
 }
+import frontend.resolve.{
+  openWalk,
+  resolveGraph,
+  resolvedScopes,
+  stampDeclWith,
+  stampTopScope,
+}
 import support.ordmap.{
+  OrdMap,
   omEmpty,
   omInsert,
   omKeys,
@@ -46,8 +64,8 @@ import types.tc_mark.{
   buildStandaloneShadowsGraph,
   methodMarkCtx,
   moduleMarkCtx,
-  aliasKeyFrom,
-  unitScopesOf,
+  scopeAnswersIn,
+  scopeAnswersOf,
 }
 import types.tc_occurrence.{
   siteHeadCell,
@@ -68,7 +86,9 @@ import types.tc_types.{
   GraphCtx(..),
   MarkCtx(..),
   MarkSets(..),
+  ModuleMarking(..),
   ScopeClass(..),
+  ScopeAnswers(..),
   AliasKeyBinding(..),
 }
 import types.tc_grants.{clausesOf}
@@ -83,6 +103,7 @@ import types.tc_occurrence_test.{
   nodesOf,
   routeWord,
   groupedOf,
+  groupedOfDecls,
 }
 import list.{
   sort,
@@ -167,6 +188,100 @@ test "a name in the return-position set becomes a method occurrence with a fresh
       Ok c => expectEqual ("", None) (c.ecIface.value, c.ecArity.value)
       Err message => expectEqual "a minted cell" message
     _ => expectEqual "one method occurrence" "other"
+
+-- ── a stamped occurrence is marked as its spelling is ────────────────────
+
+-- [src]'s clauses with every occurrence of a binder stamped (`ERef`), as the
+-- module driver stamps a module before it marks it.
+stampedAs : ModuleCtx ->
+  ModuleMarking ->
+  List String ->
+  String ->
+  OrdMap (List (List Pat, Expr))
+stampedAs m mm members src =
+  let decls = desugar (parse src)
+  let (top, _) = stampTopScope "m" decls
+  markGroupClauses
+    mm
+    (envFor m)
+    members
+    (groupedOfDecls (map (stampDeclWith top) decls))
+
+-- The same clauses, left spelled with `EVar`.
+spelledAs : ModuleCtx ->
+  ModuleMarking ->
+  List String ->
+  String ->
+  OrdMap (List (List Pat, Expr))
+spelledAs m mm members src =
+  markGroupClauses mm (envFor m) members (groupedOfDecls (desugar (parse src)))
+
+-- The `ERef` occurrences [e] still holds, by the binder each names.
+refsIn : Expr -> List String
+refsIn (ERef _ (Local _)) = ["local"]
+refsIn (ERef _ (Global _)) = ["global"]
+refsIn e = flatMap refsIn (childExprs e)
+
+test "a stamped occurrence of a method name is marked as its EVar spelling is" =
+  let src = """
+make y = y
+f x = make x"""
+  let spelled = spelledAs (scoped ()) (marking ["make"] [] []) ["f"] src
+  let stamped = stampedAs (scoped ()) (marking ["make"] [] []) ["f"] src
+  expectAll [
+    labelFail
+      "the same nodes"
+      (expectEqual
+        (kindsOf (flatMap nodesOf (bodiesOf "f" spelled)))
+        (kindsOf (flatMap nodesOf (bodiesOf "f" stamped)))),
+    labelFail
+      "a method occurrence"
+      (expectEqual
+        ["method"]
+        (kindsOf (flatMap nodesOf (bodiesOf "f" stamped)))),
+  ]
+
+test "a stamped occurrence of a local that shadows a method stays a variable" =
+  let src = "g make = make"
+  let marks = marking ["make"] [] ["make"]
+  let spelled = spelledAs (scoped ()) marks ["g"] src
+  let stamped = stampedAs (scoped ()) marks ["g"] src
+  expectAll [
+    labelFail
+      "no marked node, as for the EVar spelling"
+      (expectEqual
+        (kindsOf (flatMap nodesOf (bodiesOf "g" spelled)))
+        (kindsOf (flatMap nodesOf (bodiesOf "g" stamped)))),
+    labelFail
+      "and the stamp is kept on the occurrence"
+      (expectEqual [["local"]] (map refsIn (bodiesOf "g" stamped))),
+  ]
+
+-- The names the dictionary applications [e] holds carry.
+dictsIn : Expr -> List String
+dictsIn (EDictAt n _) = [n]
+dictsIn e = flatMap dictsIn (childExprs e)
+
+-- For each dictionary application in [f]'s clauses, whether its name is not the
+-- source's `g`.
+renamedIn : OrdMap (List (List Pat, Expr)) -> List Bool
+renamedIn clauses = bodiesOf "f" clauses |> flatMap dictsIn |> map (/= "g")
+
+test "a stamped occurrence of a dictionary-renamed local is a dictionary application" =
+  let src = """
+f y =
+  let g = y
+  g"""
+  let spelled = spelledAs (scoped ()) (marking [] [] []) ["f"] src
+  let stamped = stampedAs (scoped ()) (marking [] [] []) ["f"] src
+  expectAll [
+    labelFail
+      "the same renamed local, as for the EVar spelling"
+      (expectEqual (renamedIn spelled) (renamedIn stamped)),
+    labelFail
+      "one dictionary occurrence, of a name the source does not spell"
+      (expectEqual [True] (renamedIn stamped)),
+  ]
 
 test "a name in the dictionary set becomes a dictionary application unless a parameter binds it" =
   let m = scoped ()
@@ -524,8 +639,15 @@ import ma.{mth as m2}
   ),
 ]
 
+-- What the scopes resolve builds for the graph [units], against [prelude], answer:
+-- the scope answers a drive of [units] fills its inputs with.
+export
+answersOf : List Decl -> List (String, List Decl) -> ScopeAnswers
+answersOf prelude units =
+  scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] prelude) units))
+
 test "L10: an alias key is bound to the declaration its surfaces bind, a method by its identity" =
-  let key = aliasKeyFrom (unitScopesOf [] aliasUnits) "user"
+  let key = (answersOf [] aliasUnits).saAliasKey "user"
   let method = match mkIdent NsMethod (OriginModule "ma") "mth"
     Some i => AliasKeyMethod i
     None => AliasKeyUnknown
@@ -545,4 +667,61 @@ import h as A
     None => []
   expectEqual
     (AliasKeyAmbiguous methods ["h"])
-    (aliasKeyFrom (unitScopesOf [] units) "user" "A.mth")
+    ((answersOf [] units).saAliasKey "user" "A.mth")
+
+test "L2: an alias key the module declares as an interface method is that method's identity" =
+  let units = [("own", parse """
+interface Loc a where
+  loc : a -> String
+""")]
+  let method =
+    optionOrPanic
+      "empty module key"
+      (mkIdent NsMethod (OriginModule "own") "loc")
+  expectEqual
+    (AliasKeyMethod method)
+    ((answersOf [] units).saAliasKey "own" "loc")
+
+-- ── bare names ────────────────────────────────────────────────────────────
+
+-- The prelude declares the method `display`; `lib` exports a value of that spelling, and a
+-- module resolved under the id `core` declares one.
+displayPrelude : List Decl
+displayPrelude =
+  parse """
+export interface Display a where
+  display : a -> String
+"""
+
+test "L2: a value an importer binds over a prelude method's spelling is a value, the prelude's method elsewhere, and core answers nothing" =
+  let units = [
+    ("core", parse """
+display : Int -> String
+display _ = "core"
+"""),
+    ("lib", parse """
+export
+display : Int -> String
+display _ = "lib"
+"""),
+    ("user", parse """
+import lib.{display}
+shown = display 1
+"""),
+    ("other", parse """
+shown = display 1
+"""),
+  ]
+  let scopeClass = (answersOf displayPrelude units).saScopeClass
+  expectEqual
+    [ScopeValue, ScopeMethod, ScopeOther]
+    [
+      scopeClass "user" "display",
+      scopeClass "other" "display",
+      scopeClass "core" "display",
+    ]
+
+test "the mark sets name the gap when a drive's inputs carry no scope answers" =
+  match scopeAnswersIn None
+    Ok _ => fail "a drive with no scope answers was answered"
+    Err gap => expectTextContainsAll ["no scope answers", "withRejected"] gap

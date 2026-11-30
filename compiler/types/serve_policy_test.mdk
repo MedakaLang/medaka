@@ -32,9 +32,8 @@ import types.serve_policy.{
 import types.tc_types.{
   DriveInputs(..), DriveOutputs(..), GraphCtx(..), GraphRun(..), TcConfig(..)
 }
-import types.typecheck.{
-  chainArgs, checkModulesChainReportForGraph, defaultDriveInputs
-}
+import types.typecheck.{checkModulesChainReportForGraph, defaultDriveInputs}
+import frontend.resolve.{keyedWalk, resolveGraph}
 
 -- ── drives ──────────────────────────────────────────────────────────────────
 
@@ -57,14 +56,12 @@ driveOver : Int ->
   ((TcReport, DriveOutputs), GraphCtx)
 driveOver seed chainKey keyed inputs mods =
   checkModulesChainReportForGraph
-    (chainArgs
-      inputs
-      noValueMain
-      (Some (seed, seed + 1))
-      chainKey
-      (keyed (stepKeys mods))
-      []
-      (desugar (parse ""))
+    inputs
+    noValueMain
+    chainKey
+    (keyed (stepKeys mods))
+    (resolveGraph
+      (keyedWalk [] (desugar (parse "")) (seed, seed + 1))
       (map (m => (fst m, desugar (parseLocated (snd m)))) mods))
 
 -- The rendered report of a drive and the number of modules it served.

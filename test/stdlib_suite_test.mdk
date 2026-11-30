@@ -34,6 +34,7 @@
    and `test/CI-COVERAGE-TOOLS.txt` records why it is reached there rather
    than through a `test/gates.toml` row. -}
 
+import compiler_cli_test_support.{stdlibEntries}
 import io.{readLines}
 import list.{lookup, zipWith}
 import test.{Expectation(..)}
@@ -109,8 +110,8 @@ engineLabel EvalAndNative = "eval+native"
    a tautology.
 
    The floors are `summary.passed` counts, not source-text sums of
-   `prop`/`test`/doctest declarations. The two differ: `core` runs 138
-   assertions from 32 `prop` declarations and 106 doctest lines, and reading
+   `prop`/`test`/doctest declarations. The two differ: `core` runs 155
+   assertions from 36 `prop` declarations and 119 doctest lines, and reading
    the declarations alone commits a floor four times too low.
 
    `EvalAndNative` is the column every row carries unless something stops
@@ -131,10 +132,10 @@ engineLabel EvalAndNative = "eval+native"
 
    `core` is `Eval` and must stay `Eval`: `medaka test --native
    stdlib/core.mdk` skips its DOCTESTS with a loud named skip citing #1334,
-   which `test/diff_compiler_test_native.sh` asserts on. Its 32 `prop`
-   declarations do run under the native arm, and only its 106 doctest lines
-   are interpreter-only; the row is `Eval` because a native arm that ran 32
-   of the module's 138 assertions could not be compared with the eval arm's
+   which `test/diff_compiler_test_native.sh` asserts on. Its 36 `prop`
+   declarations do run under the native arm, and only its 119 doctest lines
+   are interpreter-only; the row is `Eval` because a native arm that ran 36
+   of the module's 155 assertions could not be compared with the eval arm's
    count at all.
 
    `async` is `Eval` for a reason that is a bug rather than a policy: its
@@ -156,8 +157,7 @@ suites : List (String, (Int, Engine))
 suites = [
   ("args", (44, EvalAndNative)),
   -- The Array interface impls and their doctest live in `core`, so their
-  -- assertions count there: array 53 + core 135 = 188 before the move,
-  -- array 52 + core 138 = 190 after it (one doctest moved, two props added).
+  -- assertions count there.
   ("array", (52, EvalAndNative)),
   ("async", (10, Eval)),
   ("async_test", (2, NativeCapability)),
@@ -182,9 +182,10 @@ suites = [
   -- reference reading, and the overrun and overlong cases. A sibling, so
   -- importing `bytes` does not import `test` with it.
   ("bytes_test", (7, EvalAndNative)),
-  ("core", (138, Eval)),
-  ("core_stack_test", (2, NativeSpeed)),
-  ("core_test", (45, EvalAndNative)),
+  ("container_alloc_test", (5, EvalAndNative)),
+  ("core", (155, Eval)),
+  ("core_stack_test", (8, NativeSpeed)),
+  ("core_test", (141, EvalAndNative)),
   ("crypto/hmac", (12, EvalAndNative)),
   ("crypto/sha1_test", (3, EvalAndNative)),
   ("crypto/sha256_fast_test", (7, EvalAndNative)),
@@ -196,48 +197,53 @@ suites = [
   ("diff_test", (18, EvalAndNative)),
   ("file_test", (16, NativeCapability)),
   ("fs", (8, NativeCapability)),
-  ("fs_test", (40, NativeCapability)),
+  ("fs_test", (103, NativeCapability)),
   ("grapheme", (5, EvalAndNative)),
   ("grapheme_test", (8, EvalAndNative)),
-  ("hash_map", (24, EvalAndNative)),
-  ("hash_map_test", (4, EvalAndNative)),
-  ("hash_set", (13, EvalAndNative)),
-  ("hash_set_test", (4, EvalAndNative)),
-  -- `encodeBytes`/`decodeBytes` merged into `encode`/`decode` (S-codecs-
-  -- bytes), taking their doctests and prop with them; the floor fell from
-  -- 23 to the assertions the surviving names still carry.
+  ("hash_map", (32, EvalAndNative)),
+  ("hash_map_test", (53, EvalAndNative)),
+  ("hash_set", (19, EvalAndNative)),
+  ("hash_set_test", (25, EvalAndNative)),
+  ("heap", (14, EvalAndNative)),
+  ("heap_test", (36, EvalAndNative)),
   ("hex", (17, EvalAndNative)),
   -- The resource-limit examples. Neither of the two vehicles named in the
   -- header reaches this module, so without this row nothing would run them.
-  ("http", (6, EvalAndNative)),
+  ("http", (8, EvalAndNative)),
   -- The signed fixed-width types: two's complement wrapping, truncating
   -- division, arithmetic shifts, each lowered by its own engine.
   ("i32", (32, EvalAndNative)),
   ("i64", (31, EvalAndNative)),
   ("io", (8, NativeCapability)),
   ("json", (66, EvalAndNative)),
-  ("json_test", (27, EvalAndNative)),
+  ("json_test", (105, EvalAndNative)),
   ("json_decode", (1, EvalAndNative)),
   ("json_decode_test", (12, EvalAndNative)),
   ("list", (158, EvalAndNative)),
   ("list_test", (7, EvalAndNative)),
-  ("map_test", (5, EvalAndNative)),
+  ("map_test", (33, EvalAndNative)),
   ("math", (61, EvalAndNative)),
   ("math_test", (19, EvalAndNative)),
   ("mut_bytes", (16, EvalAndNative)),
   ("net", (3, EvalAndNative)),
-  ("nonempty", (15, EvalAndNative)),
+  ("nonempty", (18, EvalAndNative)),
+  ("nonempty_test", (8, EvalAndNative)),
   ("path", (34, EvalAndNative)),
   ("percent", (8, EvalAndNative)),
   ("percent_test", (9, EvalAndNative)),
+  ("random", (16, EvalAndNative)),
+  -- These rows read OS entropy (`osEntropyBytes`), which the interpreter's
+  -- capability policy does not bind, so the eval arm refuses the whole file.
+  ("random_secure_test", (6, NativeCapability)),
   ("random_state_test", (3, EvalAndNative)),
+  ("random_test", (26, EvalAndNative)),
   ("regex", (94, EvalAndNative)),
   ("regex_test", (10, EvalAndNative)),
   ("runtime", (4, NativeCapability)),
   ("seq", (11, EvalAndNative)),
   ("seq_test", (13, EvalAndNative)),
-  ("set", (64, EvalAndNative)),
-  ("set_test", (3, EvalAndNative)),
+  ("set", (69, EvalAndNative)),
+  ("set_test", (13, EvalAndNative)),
   ("string_test", (21, EvalAndNative)),
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
   -- doctests and props importing it never runs. Neither of the two vehicles
@@ -259,8 +265,8 @@ suites = [
   ("u64", (33, EvalAndNative)),
   ("u8", (29, EvalAndNative)),
   ("validation", (20, EvalAndNative)),
-  ("vector", (32, EvalAndNative)),
-  ("vector_test", (7, EvalAndNative)),
+  ("vector", (34, EvalAndNative)),
+  ("vector_test", (25, EvalAndNative)),
 ]
 
 rosterNames : List String
@@ -342,8 +348,8 @@ modulePath name = underRoot "stdlib/\{name}.mdk"
    compile error instead.
 
    Two spawns rather than one `--engines eval,native` spawn because that
-   form emits only the first engine's object under `--json`, which is the
-   only output `testAssertionCount` can grade. -}
+   form's `summary.passed` adds both engines' rows into one count, and
+   `agreeingArms` must see each engine's count apart. -}
 engineArms : Engine -> List (List String)
 engineArms EvalAndNative = [["--engines", "eval"], ["--native"]]
 engineArms Eval = [engineArgs Eval]
@@ -501,12 +507,15 @@ test "stdlib/bytes.mdk executed >= 87 assertions" = floorExpectation "bytes"
 test "stdlib/bytes_test.mdk executed >= 7 assertions" =
   floorExpectation "bytes_test"
 
-test "stdlib/core.mdk executed >= 138 assertions" = floorExpectation "core"
+test "stdlib/container_alloc_test.mdk executed >= 5 assertions" =
+  floorExpectation "container_alloc_test"
 
-test "stdlib/core_stack_test.mdk executed >= 2 assertions" =
+test "stdlib/core.mdk executed >= 155 assertions" = floorExpectation "core"
+
+test "stdlib/core_stack_test.mdk executed >= 8 assertions" =
   floorExpectation "core_stack_test"
 
-test "stdlib/core_test.mdk executed >= 29 assertions" =
+test "stdlib/core_test.mdk executed >= 141 assertions" =
   floorExpectation "core_test"
 
 test "stdlib/crypto/hmac.mdk executed >= 12 assertions" =
@@ -538,7 +547,7 @@ test "stdlib/file_test.mdk executed >= 16 assertions" =
 
 test "stdlib/fs.mdk executed >= 8 assertions" = floorExpectation "fs"
 
-test "stdlib/fs_test.mdk executed >= 40 assertions" = floorExpectation "fs_test"
+test "stdlib/fs_test.mdk executed >= 103 assertions" = floorExpectation "fs_test"
 
 test "stdlib/grapheme.mdk executed >= 5 assertions" =
   floorExpectation "grapheme"
@@ -546,21 +555,26 @@ test "stdlib/grapheme.mdk executed >= 5 assertions" =
 test "stdlib/grapheme_test.mdk executed >= 8 assertions" =
   floorExpectation "grapheme_test"
 
-test "stdlib/hash_map.mdk executed >= 24 assertions" =
+test "stdlib/hash_map.mdk executed >= 32 assertions" =
   floorExpectation "hash_map"
 
-test "stdlib/hash_map_test.mdk executed >= 4 assertions" =
+test "stdlib/hash_map_test.mdk executed >= 53 assertions" =
   floorExpectation "hash_map_test"
 
-test "stdlib/hash_set.mdk executed >= 13 assertions" =
+test "stdlib/hash_set.mdk executed >= 19 assertions" =
   floorExpectation "hash_set"
 
-test "stdlib/hash_set_test.mdk executed >= 4 assertions" =
+test "stdlib/hash_set_test.mdk executed >= 25 assertions" =
   floorExpectation "hash_set_test"
+
+test "stdlib/heap.mdk executed >= 14 assertions" = floorExpectation "heap"
+
+test "stdlib/heap_test.mdk executed >= 36 assertions" =
+  floorExpectation "heap_test"
 
 test "stdlib/hex.mdk executed >= 17 assertions" = floorExpectation "hex"
 
-test "stdlib/http.mdk executed >= 6 assertions" = floorExpectation "http"
+test "stdlib/http.mdk executed >= 8 assertions" = floorExpectation "http"
 
 test "stdlib/i32.mdk executed >= 32 assertions" = floorExpectation "i32"
 
@@ -570,7 +584,7 @@ test "stdlib/io.mdk executed >= 8 assertions" = floorExpectation "io"
 
 test "stdlib/json.mdk executed >= 66 assertions" = floorExpectation "json"
 
-test "stdlib/json_test.mdk executed >= 27 assertions" =
+test "stdlib/json_test.mdk executed >= 105 assertions" =
   floorExpectation "json_test"
 
 test "stdlib/json_decode.mdk executed >= 1 assertions" =
@@ -584,7 +598,7 @@ test "stdlib/list.mdk executed >= 158 assertions" = floorExpectation "list"
 test "stdlib/list_test.mdk executed >= 7 assertions" =
   floorExpectation "list_test"
 
-test "stdlib/map_test.mdk executed >= 5 assertions" =
+test "stdlib/map_test.mdk executed >= 33 assertions" =
   floorExpectation "map_test"
 
 test "stdlib/math.mdk executed >= 61 assertions" = floorExpectation "math"
@@ -597,8 +611,11 @@ test "stdlib/mut_bytes.mdk executed >= 16 assertions" =
 
 test "stdlib/net.mdk executed >= 3 assertions" = floorExpectation "net"
 
-test "stdlib/nonempty.mdk executed >= 15 assertions" =
+test "stdlib/nonempty.mdk executed >= 18 assertions" =
   floorExpectation "nonempty"
+
+test "stdlib/nonempty_test.mdk executed >= 8 assertions" =
+  floorExpectation "nonempty_test"
 
 test "stdlib/path.mdk executed >= 34 assertions" = floorExpectation "path"
 
@@ -607,8 +624,16 @@ test "stdlib/percent.mdk executed >= 8 assertions" = floorExpectation "percent"
 test "stdlib/percent_test.mdk executed >= 9 assertions" =
   floorExpectation "percent_test"
 
+test "stdlib/random.mdk executed >= 16 assertions" = floorExpectation "random"
+
+test "stdlib/random_secure_test.mdk executed >= 6 assertions" =
+  floorExpectation "random_secure_test"
+
 test "stdlib/random_state_test.mdk executed >= 3 assertions" =
   floorExpectation "random_state_test"
+
+test "stdlib/random_test.mdk executed >= 26 assertions" =
+  floorExpectation "random_test"
 
 test "stdlib/regex.mdk executed >= 94 assertions" = floorExpectation "regex"
 
@@ -622,9 +647,9 @@ test "stdlib/seq.mdk executed >= 11 assertions" = floorExpectation "seq"
 test "stdlib/seq_test.mdk executed >= 13 assertions" =
   floorExpectation "seq_test"
 
-test "stdlib/set.mdk executed >= 64 assertions" = floorExpectation "set"
+test "stdlib/set.mdk executed >= 69 assertions" = floorExpectation "set"
 
-test "stdlib/set_test.mdk executed >= 3 assertions" =
+test "stdlib/set_test.mdk executed >= 13 assertions" =
   floorExpectation "set_test"
 
 test "stdlib/string_test.mdk executed >= 21 assertions" =
@@ -669,9 +694,9 @@ test "stdlib/u8.mdk executed >= 29 assertions" = floorExpectation "u8"
 test "stdlib/validation.mdk executed >= 20 assertions" =
   floorExpectation "validation"
 
-test "stdlib/vector.mdk executed >= 32 assertions" = floorExpectation "vector"
+test "stdlib/vector.mdk executed >= 34 assertions" = floorExpectation "vector"
 
-test "stdlib/vector_test.mdk executed >= 7 assertions" =
+test "stdlib/vector_test.mdk executed >= 25 assertions" =
   floorExpectation "vector_test"
 
 -- # The zero-assertion pins
@@ -750,18 +775,6 @@ test "stdlib in-language suite ran at least one assertion" =
    own import surface. A directory entry that is not a
    Medaka module (`README.md`, the `.lextok.golden` and `.test.golden`
    files) names no unit and is skipped. -}
-
--- Every `stdlib/` entry, with a subdirectory replaced by its own entries
--- spelled `dir/name`, so `crypto/hmac.mdk` names the unit `crypto/hmac`.
-stdlibEntries : Unit -> <FileRead, IO> Result String (List String)
-stdlibEntries () = match listDir (underRoot "stdlib")
-  Err e => Err "could not list stdlib: \{e}"
-  Ok names => Ok (flatMap subdirEntriesOrSelf names)
-
-subdirEntriesOrSelf : String -> <FileRead, IO> List String
-subdirEntriesOrSelf name = match listDir (underRoot "stdlib/\{name}")
-  Ok inner => map (n => "\{name}/\{n}") inner
-  Err _ => [name]
 
 unrosteredModules : Unit -> <FileRead, IO> Result String (List String)
 unrosteredModules () =

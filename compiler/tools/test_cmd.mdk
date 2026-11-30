@@ -59,22 +59,29 @@ import tools.target_parse.{
   targetDesugared,
   targetExamples,
 }
-import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{
   ResError,
-  ResolveWalk(..),
+  ResolvedProgram,
+  openWalk,
   ppResError,
   resErrorLoc,
-  resolveModulesErrorsByFile,
+  resolveFile,
+  ResolveWalk,
+  resolveGraph,
+  resolveLastAgain,
   resolveProgramG2,
+  resolvedCore,
+  resolvedErrorsByFile,
+  resolvedErrorsByModule,
+  resolvedModules,
 }
 import driver.loader.{
   loadProgramFilesLocatedCachedSourcesE,
   modIdToPath,
   loadErrorMessage,
-  loadErrorSite,
   LoadError(..),
-  entrySearchRoots,
+  targetSearchRoots,
   canonicalPathId,
   readDeps,
   findProjectRoot,
@@ -82,6 +89,7 @@ import driver.loader.{
   readSource,
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
+import driver.package_graph.{entryDirOfRoots}
 import driver.interface_files.{
   loadPreludeInterface,
   loadPreludeElab,
@@ -111,7 +119,7 @@ import types.target_profile.{selectedProfile}
 import driver.main_autoprint.{valueMainCandidate}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{ProgramFacts, factsOfElab, withSibling}
-import frontend.ast.{SiblingPair}
+import frontend.ast.{SiblingPair, programIsCore, injectIntoLast}
 import eval.eval.{
   Value(..),
   EvalEnv,
@@ -159,6 +167,7 @@ import tools.native_probe.{
   NativePropLeaf,
   runMergedNativeArms,
 }
+import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
 import tools.prop_plan.{
   PlanModule(..),
   CustomPlan(..),
@@ -174,6 +183,7 @@ import tools.prop_runner.{
   runAllPlannedPropRequestsResults,
   preparePlannedPropRequests,
   runPreparedPropRequestsResults,
+  streamPreparedPropRequests,
   PreparedPropRequest(..),
   PropHelper(..),
   PropResult(..),
@@ -193,9 +203,12 @@ import tools.prop_runner.{
 }
 import tools.prop_helpers.{PropHelpers(..), propHelpersForPlans}
 import tools.eval_props.{
+  emitEvalPropPrepared,
+  emitEvalPropRow,
   emitEvalPropRows,
+  emitEvalPropEnd,
   decodeEvalPropRows,
-  propResultJson,
+  decodeEvalPropPrefix,
   propFailureKindJson,
   startEvalPropWorker,
   takeEvalPropBootstrap,
@@ -244,6 +257,7 @@ import driver.diagnostics.{
   FrontOutput(..),
   FrontPolicy(..),
   FrontProgram(..),
+  FrontNaming(..),
   ChainSteps(..),
   noStdlibExports,
   siblingPairsOf,
@@ -253,16 +267,20 @@ import driver.diagnostics.{
   desugaredModPairs,
   mkDiag,
   Severity(..),
+  DiagId(..),
+  loadErrorDiag,
+  ppDiagOrBare,
   ppDiagCliSrc,
   ppDiagCliLines,
   srcLinesArr,
   parseErrDiag,
-  Diag,
+  Diag(..),
   diagIsError,
   diagOfResError,
   hintResErrors,
   hintResErrorPairs,
   stdlibExportsReader,
+  internalFrontWalk,
   cjAllToJsonWith,
   abortEnvelopeFields,
 }
@@ -289,16 +307,15 @@ import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
 }
 import json.{Json(..), jObject, jArray, stringify}
-import string.{toInt, replaceAll, trimAscii, split}
-import list.{take}
+import string.{toInt, replaceAll, trimAscii, split, words}
+import list.{take, drop, nub}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
 
 -- `medaka test --filter <substring>`: does `needle` occur anywhere in
--- `haystack`? Same tiny definition as `prop_runner.mdk`'s copy — not shared
--- via support/util.mdk to keep this slice's snapshot bless scoped to the
--- files it names.
+-- `haystack`? Same tiny definition as `prop_runner.mdk`'s copy, kept local to
+-- each module rather than added to support/util.mdk.
 substringMatch : String -> String -> Bool
 substringMatch needle haystack = isSome (stringIndexOf needle haystack)
 
@@ -331,11 +348,35 @@ runTest engines runtimeP coreP target roots cases filterOpt
     ePutStrLn
       "error: `core.mdk` must be the one beside `runtime.mdk`, got `\{coreP}`"
     False
-  | otherwise = match carryProjectProfile None target
-    Err m =>
-      ePutStrLn ("error: " ++ m)
+  | otherwise = match prepareTarget engines (dirOf runtimeP) target
+    Err line =>
+      ePutStrLn line
       False
     Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
+
+-- What a target needs before anything is built, in the order it is checked:
+-- every selected engine's tools, then the target's project profile, read with
+-- the stdlib directory [stdlibDir].  The first failure, as the error line to
+-- print.
+prepareTarget : List Engine -> String -> String -> <IO> Result String Unit
+prepareTarget engines stdlibDir target = match enginesReady engines
+  Err m => Err (engineNotReady target m)
+  Ok _ => match carryProjectProfile None stdlibDir target
+    Err m => Err ("error: " ++ m)
+    Ok _ => Ok ()
+
+-- Every tool the selected engines need, checked before anything is built: the
+-- first missing one, as the sentence that says how to supply it.
+enginesReady : List Engine -> <IO> Result String Unit
+enginesReady [] = Ok ()
+enginesReady (engine :: rest) = match probeBackendOf engine
+  Some backend => do
+    _ <- probeBackendReady backend
+    enginesReady rest
+  None => enginesReady rest
+
+engineNotReady : String -> String -> String
+engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 
 -- Is [coreP] the `core.mdk` in the directory [runtimeP] is in?  The directories
 -- are compared resolved, so `//`, `.` and a symlinked directory name the same
@@ -526,8 +567,9 @@ pinIndexForTarget target userDecls = do
 -- The exemption suppresses the typechecker's VERDICT, not the typecheck: the
 -- phases evaluate trees that come out of an elaboration, so an exempt module
 -- is still elaborated and its type diagnostics are simply not rendered.  It is
--- not exempt from resolve: a name error refuses the module (exit 1) before any
--- engine runs it (`exemptResolveGate`).
+-- not exempt from the load or from resolve: a load fault (`loadGate`) or a name
+-- error refuses the module (exit 1) before any engine runs it
+-- (`exemptResolveGate`).
 --
 -- #1445/#2513: the exemption is narrowed by PATH, not just by decl shape —
 -- `isNewVehiclePath` below excludes the `[P-TEST-SIBLING]` `*_test.mdk`
@@ -700,6 +742,7 @@ singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
       None,
     )
 singleFileGateParts False runtimeDecls coreDecls rsrc csrc _ target tsrc roots userDecls =
+  let rootId = singleRootId roots target
   let front = perfRow "test-gate" "single" (_ =>
     frontEnd
       noStdlibExports
@@ -709,7 +752,8 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc _ target tsrc roots u
           coreDecls
           target
           roots
-          (frontUserDecls d userDecls))
+          (frontUserDecls d userDecls)
+          d.fdResolved)
       FrontInput {
         fiInputs = testDriveInputs [] coreDecls,
         fiAllowInternal = True,
@@ -717,7 +761,10 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc _ target tsrc roots u
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = NeverDriveRejected,
-        fiProgram = FrontFile ("", "", targetRaw tsrc),
+        fiProgram =
+          FrontNamedFile
+            FrontNaming { fnDriveName = rootId, fnStampedUnder = "" }
+            ("", "", targetRaw tsrc),
       })
   let diags = flatMap snd front.foDiags
   if isNonEmptyL (filter diagIsError diags) then
@@ -751,8 +798,20 @@ singleFileGate exempt runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roo
       userDecls
   (map renderTestReportError err, held)
 
--- The prelude a single-file elaboration runs against (none when the file under test is the
--- prelude) and the module id it is elaborated under, which is also pointed at `target`.
+-- The prelude a single-file elaboration runs against: none when the file under
+-- test is the prelude.
+livePreludeOf : List Decl -> List Decl -> List Decl
+livePreludeOf coreDecls userDecls =
+  if programIsCore userDecls then [] else coreDecls
+
+-- [decls] as the single file [rootId], resolved against [runtimeDecls] and
+-- [livePrelude] with no module guarded.
+resolveSingle : List Decl -> List Decl -> String -> List Decl -> ResolvedProgram
+resolveSingle runtimeDecls livePrelude rootId decls =
+  resolveFile (openWalk runtimeDecls livePrelude) rootId decls
+
+-- The prelude a single-file elaboration runs against and the module id it is
+-- elaborated under, which is also pointed at `target`.
 singleRootScope : List Decl ->
   String ->
   List String ->
@@ -761,13 +820,13 @@ singleRootScope : List Decl ->
 singleRootScope coreDecls target roots userDecls =
   let rootId = singleRootId roots target
   modulePathMap := [(rootId, target)]
-  (if programIsCore userDecls then [] else coreDecls, rootId)
+  (livePreludeOf coreDecls userDecls, rootId)
 
 -- The tree the front end desugared from the located parse of the target: the
 -- drive must read it, because a caller's own `userDecls` may come from an
 -- unlocated parse, and a diagnostic raised against that tree has no range.
 frontUserDecls : FrontDriveIn -> List Decl -> List Decl
-frontUserDecls d fallback = match d.fdPairs
+frontUserDecls d fallback = match resolvedModules d.fdResolved
   (_, decls) :: _ => decls
   [] => fallback
 
@@ -780,16 +839,20 @@ singlePairDrive : List Decl ->
   String ->
   List String ->
   List Decl ->
+  ResolvedProgram ->
   <IO> (TestPair, TcReport, DriveOutputs)
-singlePairDrive runtimeDecls coreDecls target roots userDecls =
+singlePairDrive runtimeDecls coreDecls target roots userDecls resolved =
   let (livePrelude, rootId) = singleRootScope coreDecls target roots userDecls
   let rawM = [(rootId, userDecls)]
+  -- [resolved] reads the whole prelude; the prelude under test resolves against
+  -- none, so that one program is resolved again.
+  let driven =
+    if programIsCore userDecls then
+      resolveSingle runtimeDecls livePrelude rootId userDecls
+    else
+      resolved
   let ((coreM, modsM), factsM, _, report, outputs) =
-    elaborateModulesMangledReport
-      (valueMainCandidate coreDecls rawM)
-      runtimeDecls
-      livePrelude
-      rawM
+    elaborateModulesMangledReport (valueMainCandidate coreDecls rawM) driven
   (TestPair runtimeDecls livePrelude coreM rawM modsM factsM, report, outputs)
 
 -- The doctest phase elaborates its own tree under its own module path, after
@@ -812,24 +875,26 @@ singleDoctestPhase phase =
 -- loaded, with [drive] as its typecheck, so resolve runs before any drive.  A
 -- graph resolve rejects is judged as `check --json` judges it: its resolve
 -- errors, then a check drive of the modules the rejection does not block
--- (`DriveUnblocked`).  [drive] never sees such a graph, because a tree drive
--- reaches inference on a method name resolve left unbound and panics there
--- (#1897).  An admitted graph is driven by [drive], and its per-module
--- diagnostics are bucketed by the fold `check` uses.  The elaboration is `None`
--- exactly when resolve rejected the graph, and the gate is then an error.
+-- (`DriveUnblocked`).  [drive] never sees such a graph, because its resolve
+-- errors already are the verdict and a drive would add nothing to them.  An
+-- admitted graph is driven by [drive], and its per-module diagnostics are
+-- bucketed by the fold `check` uses.  The elaboration is `None` exactly when
+-- resolve rejected the graph, and the gate is then an error.  The verdict is
+-- read off [written], the graph as `prepareMultiParts` resolved it once.
 gatedDrive : List SiblingPair ->
   String ->
   String ->
   String ->
   OrdMap String ->
   List (String, String, List Decl) ->
-  (List (String, List Decl) -> (ElabResult, TcReport, DriveOutputs)) ->
+  ResolvedProgram ->
+  (ResolvedProgram -> (ElabResult, TcReport, DriveOutputs)) ->
   <IO> (Option TestReportError, Option ElabResult)
-gatedDrive sibling rsrc csrc chainKey sources mods drive =
+gatedDrive sibling rsrc csrc chainKey sources mods written drive =
   let front =
     frontEnd
       noStdlibExports
-      (d => drive d.fdPairs)
+      (d => drive d.fdResolved)
       FrontInput {
         fiInputs = { driveInputsFor !selectedProfile False [] |
           diSibling = sibling,
@@ -838,32 +903,22 @@ gatedDrive sibling rsrc csrc chainKey sources mods drive =
         fiTrusted = [],
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
-        fiPolicy = DriveUnblocked chainKey NoSteps,
+        fiPolicy = DriveUnblockedOf chainKey NoSteps written,
         fiProgram = FrontGraph mods (desugaredModPairs mods),
       }
   (diagnosticGate sources front.foDiags, front.foDriven)
 
 -- A load failure reaches the gate as the diagnostic `analyzeProject` attributes
 -- to it: a parse failure to the module that owns it, anything else (unknown
--- module, cycle, unreadable file) to the entry.
-loadGate : Bool -> String -> LoadError -> <IO> Option TestReportError
-loadGate True _ _ = None
-loadGate False target le =
-  let sources = match le
-    LoadParseFailed path src _ => omInsert path src omEmpty
-    _ => match loadErrorSite target le
-      Some (_, _, file, Some src, _) => omInsert file src omEmpty
-      _ => omEmpty
-  diagnosticGate sources (loadErrorDiags target le)
-
-loadErrorDiags : String -> LoadError -> List (String, List Diag)
-loadErrorDiags _ (LoadParseFailed mpath _ pe) =
-  [(mpath, [parseErrDiag mpath pe])]
-loadErrorDiags target (LoadMsg e) =
-  [(target, [mkDiag SevError RModuleLoad e None])]
-loadErrorDiags target le = match loadErrorSite target le
-  Some (code, e, file, _, loc) => [(file, [mkDiag SevError code e loc])]
-  None => []
+-- module, cycle, unreadable file, package fault) to the entry.  An exempt
+-- target is refused here too: the exemption suppresses the typechecker's
+-- verdict, and a load that failed gives the native probe's scratch project
+-- nothing true to report.
+loadGate : String -> String -> LoadError -> <IO> Option TestReportError
+loadGate stdlibDir target le =
+  let tsrc = resultOr "" (readSource target)
+  let (file, src, d) = loadErrorDiag (Some stdlibDir) tsrc target le
+  diagnosticGate (omInsert file src omEmpty) [(file, [d])]
 
 diagnosticGate : OrdMap String ->
   List (String, List Diag) ->
@@ -885,7 +940,9 @@ diagnosticGate sources results =
 renderFileErrors : (String, String, List Diag) -> List String
 renderFileErrors (path, src, diags) =
   -- #2044: split the source ONCE, not once per diagnostic.
-  map (ppDiagCliLines (srcLinesArr src) path) (filter diagIsError diags)
+  map
+    (ppDiagOrBare (ppDiagCliLines (srcLinesArr src) path))
+    (filter diagIsError diags)
 
 typecheckGateFail : String -> String -> String
 typecheckGateFail target errText =
@@ -901,103 +958,114 @@ gateFail : Bool -> String -> String -> String
 gateFail True target errText = exemptGateFail target errText
 gateFail False target errText = typecheckGateFail target errText
 
--- The exempt gate over a loaded graph: resolve's errors, each against its own
--- file, with the guard and sibling view the gated arm's `frontEnd` run uses.
--- The typechecker's verdict and `R-CANNOT-DERIVE` stay exempt, so this reads
--- resolve alone; nothing is elaborated, so a graph resolve rejected never
--- reaches an elaboration.
+-- The exempt gate over a loaded graph: the errors of [written], the graph as
+-- `prepareMultiParts` resolved it with the gated arm's guard and sibling view,
+-- each against its own file.  The typechecker's verdict and `R-CANNOT-DERIVE`
+-- stay exempt, so this reads resolve alone; nothing is elaborated, so a graph
+-- resolve rejected never reaches an elaboration, and an exempt module's one
+-- elaboration drives [written] as it is.
 -- An unbound name carries `check`'s import remedy (`hintResErrorPairs`).
-exemptResolveGate : List SiblingPair ->
-  String ->
-  String ->
-  String ->
+exemptResolveGate : String ->
   OrdMap String ->
   List (String, String, List Decl) ->
+  ResolvedProgram ->
   <IO> Option TestReportError
-exemptResolveGate sibling rsrc csrc stdlibDir sources mods =
+exemptResolveGate stdlibDir sources mods written =
   diagnosticGate
     sources
     (map
       ((file, errs) => (file, map diagOfResError errs))
       (hintResErrorPairs
         (stdlibExportsReader stdlibDir)
-        (resolveModulesErrorsByFile
-          (map modIdToPath mods)
-          (gateWalk sibling rsrc csrc)
-          (desugaredModPairs mods))))
-
--- The resolve walk of the gated arm's `frontEnd` run: internal externs allowed,
--- the graph's sibling subject view, the prelude generation as its key.
-gateWalk : List SiblingPair -> String -> String -> ResolveWalk
-gateWalk sibling rsrc csrc = ResolveWalk {
-  rwAllowInternal = True,
-  rwTrusted = [],
-  rwSibling = sibling,
-  rwPreludeKey = Some (preludeGeneration rsrc csrc),
-  rwRuntime = desugaredPrelude rsrc,
-  rwPrelude = desugaredPrelude csrc,
-}
+        (resolvedErrorsByFile (map modIdToPath mods) written)))
 
 -- The doctest examples of a loaded graph, each resolved in its module's own
 -- scope: the synth bindings, under names no module can declare
--- (`buildSynthResults`), are appended to the entry and the graph is resolved
--- with the gate's walk.  A graph with no example to run is not resolved again.
-examplesResolved : List SiblingPair ->
+-- (`buildSynthResults`), are appended to the entry of [written], the graph as
+-- resolved under [walk], and the entry alone is resolved again
+-- (`injectedResolved`).  A graph with no example to run is not resolved again.
+-- The program is the injected drive's (`forceInjected`) when it is handed on.
+examplesResolved : ResolveWalk ->
+  ResolvedProgram ->
   String ->
-  String ->
-  String ->
-  List (String, String, List Decl) ->
   List Example ->
   List (Result String (List Decl)) ->
-  <IO> List (Result String (List Decl))
-examplesResolved sibling rsrc csrc stdlibDir mods examples synthResults = examplesJudged
-  stdlibDir
-  examples
-  synthResults
-  (synthDecls =>
-    let perFile =
-      resolveModulesErrorsByFile
-        (map modIdToPath mods)
-        (gateWalk sibling rsrc csrc)
-        (injectIntoLast synthDecls (desugaredModPairs mods))
-    match reverseL perFile
-      (_, errs) :: _ => errs
-      [] => [])
+  <IO> (List (Result String (List Decl)), Option ResolvedProgram)
+examplesResolved walk written stdlibDir examples synthResults =
+  examplesJudged stdlibDir examples synthResults (injectedResolved walk written)
+
+-- [written], resolved under [walk], with [synthDecls] appended to its entry,
+-- its last module, and the entry alone resolved again (`resolveLastAgain`):
+-- every module before it resolves as in [written].  With no binding to append
+-- the program is [written] itself.
+injectedResolved : ResolveWalk ->
+  ResolvedProgram ->
+  List Decl ->
+  ResolvedProgram
+injectedResolved _ written [] = written
+injectedResolved walk written synthDecls =
+  match reverseL (resolvedModules written)
+    (_, entryDecls) :: _ =>
+      resolveLastAgain walk written (entryDecls ++ synthDecls)
+    [] => written
 
 -- The single-file arm's `examplesResolved`: the target with its synth bindings,
--- resolved as the gate resolves it.  The prelude under test resolves against
--- its own declarations alone, as `runChosen` elaborates it.
+-- resolved under the module id `runChosen` elaborates it as.  The prelude under
+-- test resolves against its own declarations alone, as `runChosen` elaborates
+-- it.
 singleExamplesResolved : List Decl ->
   List Decl ->
   String ->
+  String ->
+  List String ->
   List Decl ->
   List Example ->
-  <IO> List (Result String (List Decl))
-singleExamplesResolved runtimeDecls coreDecls stdlibDir userDecls examples =
-  let livePrelude = if programIsCore userDecls then [] else coreDecls
+  <IO> (List (Result String (List Decl)), Option ResolvedProgram)
+singleExamplesResolved runtimeDecls coreDecls stdlibDir target roots userDecls examples =
+  let livePrelude = livePreludeOf coreDecls userDecls
   let synthResults = buildSynthResults userDecls examples
   examplesJudged stdlibDir examples synthResults (synthDecls =>
-    resolveProgramG2 [] runtimeDecls livePrelude (userDecls ++ synthDecls))
+    resolveSingle
+      runtimeDecls
+      livePrelude
+      (singleRootId roots target)
+      (userDecls ++ synthDecls))
 
--- [synthResults] with resolve's verdict on the examples folded in: [resolve]
--- judges the program the synth bindings are appended to.  An example resolve
+-- [synthResults] with resolve's verdict on the examples folded in, beside the
+-- program [resolve] made when the examples' drive runs that same tree.
+-- [resolve] judges the program the synth bindings are appended to, by the
+-- errors of its entry, the module they are appended to.  An example resolve
 -- rejects carries resolve's message, with `check`'s import remedy, from here
--- on, so no engine runs it.  With no binding to judge, resolve is not run.
+-- on, so no engine runs it; its binding is then not in the tree the drive runs,
+-- so the program is not handed on.  With no binding to judge, resolve is not
+-- run.
 examplesJudged : String ->
   List Example ->
   List (Result String (List Decl)) ->
-  (List Decl -> List ResError) ->
-  <IO> List (Result String (List Decl))
+  (List Decl -> <IO> ResolvedProgram) ->
+  <IO> (List (Result String (List Decl)), Option ResolvedProgram)
 examplesJudged stdlibDir examples synthResults resolve =
   match buildSynthDecls synthResults
-    [] => synthResults
+    [] => (synthResults, None)
     synthDecls =>
-      withLineErrors
-        (resErrorLines
+      let resolved = resolve synthDecls
+      let judged =
+        withLineErrors
+          (resErrorLines
+            examples
+            (hintResErrors
+              (stdlibExportsReader stdlibDir)
+              (entryResErrors resolved)))
           examples
-          (hintResErrors (stdlibExportsReader stdlibDir) (resolve synthDecls)))
-        examples
-        synthResults
+          synthResults
+      let whole = map isOk judged == map isOk synthResults
+      (judged, if whole then Some resolved else None)
+
+-- The errors of [resolved]'s entry, its last module.
+entryResErrors : ResolvedProgram -> List ResError
+entryResErrors resolved = match reverseL (resolvedErrorsByModule resolved)
+  (_, errs) :: _ => errs
+  [] => []
 
 -- Resolve's first message on each line, the line an example's binding is
 -- parsed on.  An error with no location rejects every example that has no
@@ -1036,19 +1104,22 @@ typecheckSkipNotice engines target userDecls =
 -- runs the file untyped, so only that clause may say so.
 skipEngineClause : List Engine -> String
 skipEngineClause engines
-  | hasInterpEngine engines && hasNative =
-    "`medaka test` runs it untyped under `--engines eval`, and the native build typechecks it strictly, so a runtime error below may be an uncaught type error"
+  | hasInterpEngine engines && isSome built =
+    "`medaka test` runs it untyped under `--engines eval`, and the \{builtName} build typechecks it strictly, so a runtime error below may be an uncaught type error"
   | hasInterpEngine engines =
     "`medaka test` runs it untyped and a runtime error below may be an uncaught type error"
   | otherwise =
-    "the native build typechecks it strictly and reports a type error below as a build error"
+    "the \{builtName} build typechecks it strictly and reports a type error below as a build error"
   where
-    hasNative =
-      any
-        (e => match e
-          EngNative => True
-          EngInterp => False)
-        engines
+    built = compiledBuildName engines
+    builtName = engineName (optionOr EngNative built)
+
+-- The build the notice names: the native one when it runs, else the wasm one.
+compiledBuildName : List Engine -> Option Engine
+compiledBuildName engines
+  | anyList (e => probeBackendOf e == Some NativeProbe) engines = Some EngNative
+  | anyList (e => probeBackendOf e == Some WasmProbe) engines = Some EngWasm
+  | otherwise = None
 
 -- Which disjunct of the exemption predicate fired.  Both are reported when both
 -- hold: the two are independent reasons and a reader debugging one should not be
@@ -1114,10 +1185,12 @@ data HelperValidation =
 --
 -- `DtSingle` carries the INPUTS, not a tree: the single-file elaboration must
 -- not happen for a module that declares no doctests, and `runChosen` is the
--- first point that knows there are examples to run.
+-- first point that knows there are examples to run.  The program is the
+-- examples' resolve of the tree it elaborates, when `singleExamplesResolved`
+-- handed it on.
 data DoctestTrees =
   | DtPair TestPair
-  | DtSingle (List Decl) (List Decl) String (List String) (List Decl)
+  | DtSingle (List Decl) (List Decl) String (List String) (List Decl) (Option ResolvedProgram)
 
 -- What `prepareMulti` hands back beside the gate verdict. Without injection,
 -- and on a load failure, the trees are already in hand: the elaboration
@@ -1136,7 +1209,46 @@ data DoctestTrees =
 -- exempt), so the filter cannot move a module's verdict.
 data Prepared =
   | PreparedPair TestPair
-  | PreparedInject (List SiblingPair) String (List (String, String, List Decl)) (List Decl)
+  | PreparedInject (List SiblingPair) String (List (String, String, List Decl)) (List Decl) ResolvedProgram (Option ResolvedProgram)
+
+-- One import-bearing target as `prepareMulti` is asked to prepare it: the
+-- stdlib directory and the prelude sources, the target and its search roots,
+-- the three facts that choose the gate's arm (below), and the examples with
+-- their synth bindings.
+data MultiRequest = MultiRequest {
+  mrStdlibDir : String,
+  mrRuntimeSrc : String,
+  mrCoreSrc : String,
+  mrTarget : String,
+  mrRoots : List String,
+  mrExempt : Bool,
+  mrTreesUnread : Bool,
+  mrInjectDoctests : Bool,
+  mrExamples : List Example,
+  mrSynthResults : List (Result String (List Decl)),
+}
+
+-- A request for [target] that reads its trees and injects nothing, with no
+-- examples: a run that only drives the module graph.
+multiRequestOf : String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  Bool ->
+  MultiRequest
+multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
+  mrStdlibDir = stdlibDir,
+  mrRuntimeSrc = rsrc,
+  mrCoreSrc = csrc,
+  mrTarget = target,
+  mrRoots = roots,
+  mrExempt = exempt,
+  mrTreesUnread = False,
+  mrInjectDoctests = False,
+  mrExamples = [],
+  mrSynthResults = [],
+}
 
 -- Load + elaborate, once, for an import-bearing target: the gate text (None when
 -- the module type-checks, or is exempt) beside the trees the three phases share.
@@ -1163,25 +1275,23 @@ data Prepared =
 --
 -- On either arm a graph resolve rejects is never elaborated (`gatedDrive`,
 -- `exemptResolveGate`); an exempt module's gate is resolve alone.
--- `injectDoctests` uses unfiltered doctest presence and the selected engines:
+-- `mrInjectDoctests` uses unfiltered doctest presence and the selected engines:
 -- native doctests compile their own probe and do not read the injected tree.
 -- Unfiltered presence keeps `--filter` from moving the interpreter's gate.
 --
--- `unread` is `treesUnread` for the run. An exempt target needing no injection has
--- no tree reader, so the elaboration is skipped and only its resolve gate runs;
--- the load and `modulePathMap` still happen.
-prepareMultiParts : String ->
-  String ->
-  String ->
-  String ->
-  List String ->
-  Bool ->
-  Bool ->
-  Bool ->
-  List Example ->
-  List (Result String (List Decl)) ->
+-- `mrTreesUnread` is `treesUnread` for the run. An exempt target needing no
+-- injection has no tree reader, so the elaboration is skipped and only its
+-- resolve gate runs; the load and `modulePathMap` still happen.
+prepareMultiParts : MultiRequest ->
   <IO> (Option TestReportError, Prepared, List (Result String (List Decl)))
-prepareMultiParts stdlibDir rsrc csrc target roots exempt unread injectDoctests examples synthResults =
+prepareMultiParts request =
+  let target = request.mrTarget
+  let roots = request.mrRoots
+  let exempt = request.mrExempt
+  let injectDoctests = request.mrInjectDoctests
+  let rsrc = request.mrRuntimeSrc
+  let csrc = request.mrCoreSrc
+  let stdlibDir = request.mrStdlibDir
   let (loaded, sources) = perfRow "test-load" target (_ =>
     loadProgramFilesLocatedCachedSourcesE
       (Ref omEmpty)
@@ -1190,18 +1300,27 @@ prepareMultiParts stdlibDir rsrc csrc target roots exempt unread injectDoctests 
       roots)
   match loaded
     Err le => (
-      loadGate exempt target le,
+      loadGate stdlibDir target le,
       PreparedPair (TestPairErr (loadErrorMessage le)),
-      synthResults,
+      request.mrSynthResults,
     )
     Ok mods =>
       modulePathMap := map modIdToPath mods
       let sibling = siblingPairsOf roots mods
-      let resolved =
-        examplesResolved sibling rsrc csrc stdlibDir mods examples synthResults
-      if exempt && unread && not injectDoctests then
+      -- The graph as written is resolved once, and every reader of it (the gate,
+      -- the exempt gate, the examples, the injected drive) reads this value.
+      let walk = internalFrontWalk sibling rsrc csrc
+      let written = resolveGraph walk (desugaredModPairs mods)
+      let (resolved, injectedProgram) =
+        examplesResolved
+          walk
+          written
+          stdlibDir
+          request.mrExamples
+          request.mrSynthResults
+      if exempt && request.mrTreesUnread && not injectDoctests then
         (
-          exemptResolveGate sibling rsrc csrc stdlibDir sources mods,
+          exemptResolveGate stdlibDir sources mods written,
           PreparedPair unreadTrees,
           resolved,
         )
@@ -1212,58 +1331,36 @@ prepareMultiParts stdlibDir rsrc csrc target roots exempt unread injectDoctests 
             (if injectDoctests then "check" else "elaborate")
             (_ =>
               elaborateFor
-                stdlibDir
-                rsrc
-                csrc
-                target
-                roots
+                request
                 sources
                 mods
-                exempt
-                injectDoctests
-                (buildSynthDecls resolved))
+                written
+                (buildSynthDecls resolved)
+                injectedProgram)
         (gate, prepared, resolved)
 
-prepareMulti : String ->
-  String ->
-  String ->
-  String ->
-  List String ->
-  Bool ->
-  Bool ->
-  Bool ->
-  List Example ->
-  List (Result String (List Decl)) ->
+prepareMulti : MultiRequest ->
   <IO> (Option String, Prepared, List (Result String (List Decl)))
-prepareMulti stdlibDir rsrc csrc target roots exempt unread injectDoctests examples synthResults =
-  let (gate, prepared, resolved) =
-    prepareMultiParts
-      stdlibDir
-      rsrc
-      csrc
-      target
-      roots
-      exempt
-      unread
-      injectDoctests
-      examples
-      synthResults
+prepareMulti request =
+  let (gate, prepared, resolved) = prepareMultiParts request
   (map renderTestReportError gate, prepared, resolved)
 
-elaborateFor : String ->
-  String ->
-  String ->
-  String ->
-  List String ->
+elaborateFor : MultiRequest ->
   OrdMap String ->
   List (String, String, List Decl) ->
-  Bool ->
-  Bool ->
+  ResolvedProgram ->
   List Decl ->
+  Option ResolvedProgram ->
   <IO> (Option TestReportError, Prepared)
-elaborateFor stdlibDir rsrc csrc target roots sources mods exempt injectDoctests synthDecls =
+elaborateFor request sources mods written synthDecls injectedProgram =
+  let stdlibDir = request.mrStdlibDir
+  let rsrc = request.mrRuntimeSrc
+  let csrc = request.mrCoreSrc
+  let target = request.mrTarget
+  let roots = request.mrRoots
+  let exempt = request.mrExempt
   let sibling = siblingPairsOf roots mods
-  if injectDoctests then
+  if request.mrInjectDoctests then
     (
       gateOfVerbatim
         sibling
@@ -1272,20 +1369,21 @@ elaborateFor stdlibDir rsrc csrc target roots sources mods exempt injectDoctests
         csrc
         (chainKeyOf target roots)
         sources
-        mods,
-      PreparedInject sibling (chainKeyOf target roots) mods synthDecls,
+        mods
+        written,
+      PreparedInject
+        sibling
+        (chainKeyOf target roots)
+        mods
+        synthDecls
+        written
+        injectedProgram,
     )
   else
     let rawModules = desugaredModPairs mods
-    if exempt then match (exemptResolveGate
-      sibling
-      rsrc
-      csrc
-      stdlibDir
-      sources
-      mods)
+    if exempt then match exemptResolveGate stdlibDir sources mods written
       None =>
-        let (elaborated, _, _) = oneShotElab sibling rsrc csrc rawModules
+        let (elaborated, _, _) = oneShotElab sibling written
         (
           None,
           PreparedPair (pairOfElab sibling rsrc csrc rawModules elaborated),
@@ -1300,7 +1398,8 @@ elaborateFor stdlibDir rsrc csrc target roots sources mods exempt injectDoctests
           (chainKeyOf target roots)
           sources
           mods
-          (oneShotElab sibling rsrc csrc)
+          written
+          (oneShotElab sibling)
       (
         gate,
         PreparedPair
@@ -1313,19 +1412,15 @@ elaborateFor stdlibDir rsrc csrc target roots sources mods exempt injectDoctests
 -- The no-doctest arm's drive of [pairs].  It is the only drive of its
 -- invocation, so it is unkeyed and records nothing.
 oneShotElab : List SiblingPair ->
-  String ->
-  String ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
-oneShotElab sibling rsrc csrc pairs =
-  let coreDecls = desugaredPrelude csrc
+oneShotElab sibling resolved =
+  let coreDecls = resolvedCore resolved
   elaborateModulesWithReport
     (testDriveInputs sibling coreDecls)
-    (valueMainCandidate coreDecls pairs)
+    (valueMainCandidate coreDecls (resolvedModules resolved))
     None
-    (desugaredPrelude rsrc)
-    coreDecls
-    pairs
+    resolved
 
 -- The phases' trees: [modules] paired with their elaboration.
 pairOfElab : List SiblingPair ->
@@ -1356,25 +1451,19 @@ unelaboratedTrees =
 -- cache keeps the interfaces of this graph's modules and no others.
 keyedElab : List SiblingPair ->
   String ->
-  String ->
-  String ->
   List (String, String, List Decl) ->
   Bool ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs)
-keyedElab sibling rsrc csrc chainKey mods valueMain pairs =
-  let coreDecls = desugaredPrelude csrc
+keyedElab sibling chainKey mods valueMain resolved =
   retainModuleInterfaces (map ((mid, _, _) => mid) mods)
   elaborateModulesChainReport
-    (testDriveInputs sibling coreDecls)
+    (testDriveInputs sibling (resolvedCore resolved))
     valueMain
     None
-    (preludeGeneration rsrc csrc)
     chainKey
     (Recording (graphIdOf mods).giSteps)
-    (desugaredPrelude rsrc)
-    coreDecls
-    pairs
+    resolved
 
 -- Build the phases' trees.  The injected elaboration runs AFTER the gate, so it
 -- is still the last writer of the typechecker's whole-graph state — the position
@@ -1383,10 +1472,19 @@ forcePrepared : String -> String -> Prepared -> <IO> TestPair
 forcePrepared _ _ (PreparedPair pair) =
   injectedExampleDiags := omEmpty
   pair
-forcePrepared rsrc csrc (PreparedInject sibling chainKey mods synthDecls) = perfRow
+forcePrepared rsrc csrc (PreparedInject sibling chainKey mods synthDecls written injectedProgram) = perfRow
   "test-elab"
   "injected"
-  (_ => forceInjected sibling rsrc csrc chainKey mods synthDecls)
+  (_ =>
+    forceInjected
+      sibling
+      rsrc
+      csrc
+      chainKey
+      mods
+      synthDecls
+      written
+      injectedProgram)
 
 -- The doctest-injected elaboration's own errors on the examples, by doctest line
 -- (`exampleDiagLines`), written by the elaboration that built the trees the
@@ -1424,16 +1522,25 @@ firstMessagePerLine lineMsgs =
     omEmpty
     lineMsgs
 
+-- The injected elaboration drives [injectedProgram], the examples' resolve of
+-- this same tree, when `examplesResolved` handed it on; otherwise it derives
+-- the tree from [written] by resolving the entry alone again.
 forceInjected : List SiblingPair ->
   String ->
   String ->
   String ->
   List (String, String, List Decl) ->
   List Decl ->
+  ResolvedProgram ->
+  Option ResolvedProgram ->
   <IO> TestPair
-forceInjected sibling rsrc csrc chainKey mods synthDecls =
+forceInjected sibling rsrc csrc chainKey mods synthDecls written injectedProgram =
   let injected = injectIntoLast synthDecls (desugaredModPairs mods)
-  let (elab, _, _) = keyedElab sibling rsrc csrc chainKey mods False injected
+  let resolved = match injectedProgram
+    Some program => program
+    None =>
+      injectedResolved (internalFrontWalk sibling rsrc csrc) written synthDecls
+  let (elab, _, _) = keyedElab sibling chainKey mods False resolved
   match elab
     ElabResult { erPerModule = perModule, ... } =>
       injectedExampleDiags := exampleDiagLines perModule
@@ -1449,9 +1556,10 @@ gateOfVerbatim : List SiblingPair ->
   String ->
   OrdMap String ->
   List (String, String, List Decl) ->
+  ResolvedProgram ->
   <IO> Option TestReportError
-gateOfVerbatim _ True _ _ _ _ _ = None
-gateOfVerbatim sibling False rsrc csrc chainKey sources mods =
+gateOfVerbatim _ True _ _ _ _ _ _ = None
+gateOfVerbatim sibling False rsrc csrc chainKey sources mods written =
   let coreDecls = desugaredPrelude csrc
   let rawModules = desugaredModPairs mods
   let (gate, _) =
@@ -1462,10 +1570,9 @@ gateOfVerbatim sibling False rsrc csrc chainKey sources mods =
       chainKey
       sources
       mods
+      written
       (keyedElab
         sibling
-        rsrc
-        csrc
         chainKey
         mods
         (valueMainCandidate coreDecls rawModules))
@@ -1644,18 +1751,13 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
   currentEvalFile := target
   let allExamples = targetExamples tsrc
   let examples = filterExamplesByName filterOpt allExamples
-  let gated =
-    prepareMulti
-      stdlibDir
-      rsrc
-      csrc
-      target
-      roots
-      exempt
-      (treesUnread engines userDecls)
-      (hasInterpEngine engines && isNonEmptyL allExamples)
-      examples
-      (buildSynthResults userDecls examples)
+  let gated = prepareMulti
+    { multiRequestOf stdlibDir rsrc csrc target roots exempt |
+      mrTreesUnread = treesUnread engines userDecls,
+      mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
+      mrExamples = examples,
+      mrSynthResults = buildSynthResults userDecls examples,
+    }
   match gated
     (Some errText, _, _) =>
       ePutStrLn (gateFail exempt target errText)
@@ -1681,7 +1783,7 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
             file
             index
         armAbortReport engines
-        let doctestsOk =
+        let (doctestsOk, doctestsTally) =
           runDoctests
             engines
             (DtPair pair)
@@ -1691,7 +1793,7 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
             userDecls
             examples
             synthResults
-        let propsOk =
+        let (propsOk, propsTally) =
           runPropsPinned
             engines
             pair
@@ -1704,7 +1806,7 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
             filterOpt
             file
             index
-        let testsOk =
+        let (testsOk, testsTally) =
           runTestDeclsPinned
             engines
             pair
@@ -1716,6 +1818,7 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
             filterOpt
             file
             index
+        printTotalLine engines target [doctestsTally, propsTally, testsTally]
         seedHintUnless (doctestsOk && propsOk && testsOk)
 
 -- The prelude-only arm.  Its doctest phase evaluates a flat `elaborateOne` tree
@@ -1743,8 +1846,15 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
     filterMatchedNothingNotice target
     False
   else
-    let synthResults =
-      singleExamplesResolved runtimeDecls coreDecls stdlibDir userDecls examples
+    let (synthResults, examplesProgram) =
+      singleExamplesResolved
+        runtimeDecls
+        coreDecls
+        stdlibDir
+        target
+        roots
+        userDecls
+        examples
     let laterPhases = hasProps userDecls || hasTests userDecls
     let trees =
       _ =>
@@ -1772,10 +1882,10 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
         file
         index
     armAbortReport engines
-    let doctestsOk = singleDoctestPhase (_ =>
+    let (doctestsOk, doctestsTally) = singleDoctestPhase (_ =>
       runDoctests
         engines
-        (DtSingle runtimeDecls coreDecls target roots userDecls)
+        (DtSingle runtimeDecls coreDecls target roots userDecls examplesProgram)
         native
         target
         tsrc
@@ -1786,7 +1896,7 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
       let pair = match early
         Some p => p
         None => trees ()
-      let propsOk =
+      let (propsOk, propsTally) =
         runPropsPinned
           engines
           pair
@@ -1799,7 +1909,7 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
           filterOpt
           file
           index
-      let testsOk =
+      let (testsOk, testsTally) =
         runTestDeclsPinned
           engines
           pair
@@ -1811,8 +1921,10 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
           filterOpt
           file
           index
+      printTotalLine engines target [doctestsTally, propsTally, testsTally]
       seedHintUnless (doctestsOk && propsOk && testsOk)
     else
+      printTotalLine engines target [doctestsTally]
       seedHintUnless doctestsOk
 
 -- The prelude-only arm's prop/`test "…"` pair, or `unreadTrees` when no phase
@@ -1833,8 +1945,8 @@ singlePhaseTrees engines runtimeDecls coreDecls target roots userDecls held =
     Some pair => pair
     None => prepareSingle runtimeDecls coreDecls target roots userDecls
 
--- The native arms share one merged probe when the native engine runs alone, the
--- file is not the prelude, and its arms would otherwise build two probes or
+-- The compiled arms share one merged probe when one compiled engine runs alone,
+-- the file is not the prelude, and its arms would otherwise build two probes or
 -- more.  The prelude keeps one probe per arm: its doctest arm is never built
 -- (`nativeSkipReason`) and its property arm drops the spliced source.  A file
 -- with a smoke example also keeps them.  A smoke example is a unit function its
@@ -1853,11 +1965,13 @@ mergesNativeArms : List Engine ->
   String ->
   PinIndex ->
   Bool
-mergesNativeArms [EngNative] target tsrc userDecls examples includeTests filterOpt file index =
-  not (programIsCore userDecls)
+mergesNativeArms [engine] target tsrc userDecls examples includeTests filterOpt file index =
+  isSome (probeBackendOf engine)
+    && not (programIsCore userDecls)
     && baseOf target /= "core.mdk"
     && not (anyList (e => isNone (exampleExpected e)) examples)
     && nativeProbeCount
+        engine
         tsrc
         userDecls
         examples
@@ -1868,10 +1982,11 @@ mergesNativeArms [EngNative] target tsrc userDecls examples includeTests filterO
       >= 2
 mergesNativeArms _ _ _ _ _ _ _ _ _ = False
 
--- The probes the native arms build one per arm: the doctests, the batch of
--- ordinary tests, each test pinned as an expected native error, and the
+-- The probes the compiled arms build one per arm: the doctests, the batch of
+-- ordinary tests, each test pinned as an expected error of [engine], and the
 -- properties.
-nativeProbeCount : String ->
+nativeProbeCount : Engine ->
+  String ->
   List Decl ->
   List Example ->
   Bool ->
@@ -1879,26 +1994,35 @@ nativeProbeCount : String ->
   String ->
   PinIndex ->
   Int
-nativeProbeCount tsrc userDecls examples includeTests filterOpt file index =
+nativeProbeCount engine tsrc userDecls examples includeTests filterOpt file index =
   let doctests = if isNonEmptyL examples then 1 else 0
   let tests =
-    match nativeTestArmsOf includeTests userDecls tsrc filterOpt file index
+    match (nativeTestArmsOf
+      engine
+      includeTests
+      userDecls
+      tsrc
+      filterOpt
+      file
+      index)
       Some (_, pinned) => 1 + listLen pinned
       None => 0
   let props = if hasProps userDecls then 1 else 0
   doctests + tests + props
 
-nativeTestArmsOf : Bool ->
+nativeTestArmsOf : Engine ->
+  Bool ->
   List Decl ->
   String ->
   Option String ->
   String ->
   PinIndex ->
   Option (List (String, Int, Expr), List (String, Int, Expr))
-nativeTestArmsOf includeTests userDecls tsrc filterOpt file index =
+nativeTestArmsOf engine includeTests userDecls tsrc filterOpt file index =
   if includeTests && hasTests userDecls then
     Some
       (nativeTestArms
+        engine
         index
         file
         (filterTestsByName filterOpt (nativeRawTests tsrc)))
@@ -1931,6 +2055,7 @@ multiNativeRuns engines pair target tsrc userDecls examples synthResults include
       filterOpt
       file
       index)
+    engines
     pair
     target
     tsrc
@@ -1979,6 +2104,7 @@ singleNativeRuns engines trees target tsrc userDecls examples synthResults later
     early,
     nativeRunsFor
       merges
+      engines
       (optionOr unreadTrees early)
       target
       tsrc
@@ -1992,11 +2118,12 @@ singleNativeRuns engines trees target tsrc userDecls examples synthResults later
       index,
   )
 
--- The native arms' results from one merged probe (`tools/native_probe.mdk`)
+-- The compiled arms' results from one merged probe (`tools/native_probe.mdk`)
 -- run before the phases, or None when each arm runs on a probe of its own.
--- `merges` is `mergesNativeArms`'s verdict; `pair` the trees the property phase
--- reads.
+-- `merges` is `mergesNativeArms`'s verdict, which holds only for one compiled
+-- engine; `pair` the trees the property phase reads.
 nativeRunsFor : Bool ->
+  List Engine ->
   TestPair ->
   String ->
   String ->
@@ -2009,20 +2136,40 @@ nativeRunsFor : Bool ->
   String ->
   PinIndex ->
   <IO> Option NativeArmResults
-nativeRunsFor False _ _ _ _ _ _ _ _ _ _ _ = None
-nativeRunsFor True pair target tsrc userDecls examples synthResults includeTests cases filterOpt file index =
-  Some
-    (runMergedNativeArms
-      target
-      tsrc
-      userDecls
-      (if isNonEmptyL examples then Some (examples, synthResults) else None)
-      (nativeTestArmsOf includeTests userDecls tsrc filterOpt file index)
-      (nativePropPhase pair target tsrc userDecls cases filterOpt file index))
+nativeRunsFor True [engine] pair target tsrc userDecls examples synthResults includeTests cases filterOpt file index =
+  map
+    (backend =>
+      runMergedNativeArms
+        backend
+        target
+        tsrc
+        userDecls
+        (if isNonEmptyL examples then Some (examples, synthResults) else None)
+        (nativeTestArmsOf
+          engine
+          includeTests
+          userDecls
+          tsrc
+          filterOpt
+          file
+          index)
+        (nativePropPhase
+          engine
+          pair
+          target
+          tsrc
+          userDecls
+          cases
+          filterOpt
+          file
+          index))
+    (probeBackendOf engine)
+nativeRunsFor _ _ _ _ _ _ _ _ _ _ _ _ _ = None
 
--- The native property phase on the leaf the merged probe hands it: the path
--- `propsReportEngines` takes for the native engine.
-nativePropPhase : TestPair ->
+-- The compiled property phase on the leaf the merged probe hands it: the path
+-- `propsReportEngines` takes for a compiled engine.
+nativePropPhase : Engine ->
+  TestPair ->
   String ->
   String ->
   List Decl ->
@@ -2032,14 +2179,14 @@ nativePropPhase : TestPair ->
   PinIndex ->
   NativePropLeaf ->
   <IO> List PropResult
-nativePropPhase pair target tsrc userDecls cases filterOpt file index leaf
+nativePropPhase engine pair target tsrc userDecls cases filterOpt file index leaf
   | not (hasProps userDecls) = []
   | otherwise = match pair
     TestPairErr _ => []
     TestPair runtimeM rawCoreM coreM rawM modsM factsM =>
       propsReportEnginesInProcess
         leaf
-        [EngNative]
+        [engine]
         runtimeM
         rawCoreM
         coreM
@@ -2054,16 +2201,30 @@ nativePropPhase pair target tsrc userDecls cases filterOpt file index leaf
         file
         index
 
-nativePropRowsOr : Option NativeArmResults ->
+-- The merged probe's property rows when [engines] is the one engine that built
+-- it, else the rows [run] computes.
+nativePropRowsOr : List Engine ->
+  Option NativeArmResults ->
   (Unit -> <IO> List PropResult) ->
   <IO> List PropResult
-nativePropRowsOr (Some (NativeArmResults _ rows _ _)) _ = rows
-nativePropRowsOr None run = run ()
+nativePropRowsOr [engine] native run = match armResultsFor engine native
+  Some (NativeArmResults _ _ rows _ _) => rows
+  None => run ()
+nativePropRowsOr _ _ run = run ()
+
+-- The merged probe's results when [engine] built it.  A probe one backend
+-- built never stands for another engine's run.
+armResultsFor : Engine -> Option NativeArmResults -> Option NativeArmResults
+armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
+  | probeBackendOf engine == Some backend = Some arms
+armResultsFor _ _ = None
+
+filterMatchedNothingText : String -> String
+filterMatchedNothingText target =
+  "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
 
 filterMatchedNothingNotice : String -> <IO> Unit
-filterMatchedNothingNotice target =
-  ePutStrLn
-    "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
+filterMatchedNothingNotice target = ePutStrLn (filterMatchedNothingText target)
 
 -- ── doctest phase ────────────────────────────────────────────────────────────
 
@@ -2083,13 +2244,13 @@ runDoctests : List Engine ->
   List Decl ->
   List Example ->
   List (Result String (List Decl)) ->
-  <IO> Bool
+  <IO> (Bool, Tally)
 runDoctests engines trees native target tsrc userDecls examples synthResults =
   putStrLn ("running doctests in " ++ target)
   match examples
     [] =>
       putStrLn "  (no doctests found)"
-      True
+      (True, noTally)
     _ =>
       runEngines
         engines
@@ -2114,7 +2275,7 @@ runEngines : List Engine ->
   List Decl ->
   List Example ->
   List (Result String (List Decl)) ->
-  <IO> Bool
+  <IO> (Bool, Tally)
 runEngines [e] trees native target tsrc userDecls examples synthResults =
   reportDoctests
     target
@@ -2138,18 +2299,18 @@ runEnginesTagged : List Engine ->
   List Decl ->
   List Example ->
   List (Result String (List Decl)) ->
-  <IO> Bool
+  <IO> (Bool, Tally)
 -- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
 -- lint-disable-next-line rule-threaded-invariant
-runEnginesTagged [] _ _ _ _ _ _ _ = True
+runEnginesTagged [] _ _ _ _ _ _ _ = (True, noTally)
 runEnginesTagged (e :: rest) trees native target tsrc userDecls examples synthResults =
   putStrLn ""
   putStrLn "-- \{engineName e} --"
-  let ok =
+  let (ok, tally) =
     reportDoctests
       target
       (runChosenOn e trees native target tsrc userDecls examples synthResults)
-  let restOk =
+  let (restOk, restTally) =
     runEnginesTagged
       rest
       trees
@@ -2159,16 +2320,16 @@ runEnginesTagged (e :: rest) trees native target tsrc userDecls examples synthRe
       userDecls
       examples
       synthResults
-  ok && restOk
+  (ok && restOk, tallyAdd tally restTally)
 
 -- ── engine dispatch (#81 Stage 3) ────────────────────────────────────────────
 -- The SINGLE call site that picks an execution engine. `EngInterp` runs
 -- `runChosen` (today's interpreter path, verbatim); `EngNative` compiles the
 -- module to a real native binary via `tools.native_doctest` (Stage 2) and runs
--- that. Both arms judge through the SAME `buildDetailsFrom` seam (one inside
--- `runChosen`, the other inside `runNativeDoctests` itself) — extraction, synth
--- generation, and judging are never duplicated here, only the execution engine
--- differs.
+-- that, and `EngWasm` builds the same probe for `wasmgc/node`.  All three judge
+-- through the SAME `buildDetailsFrom` seam (one inside `runChosen`, the others
+-- inside `runNativeDoctests` itself) — extraction, synth generation, and
+-- judging are never duplicated here, only the execution engine differs.
 export
 runChosenOn : Engine ->
   DoctestTrees ->
@@ -2179,12 +2340,36 @@ runChosenOn : Engine ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> RunResult
-runChosenOn EngInterp trees _native _target _tsrc _userDecls examples synthResults =
-  runChosen trees examples synthResults
-runChosenOn EngNative _trees (Some (NativeArmResults result _ _ _)) _target _tsrc _userDecls _examples _synthResults =
-  result
-runChosenOn EngNative _trees None target tsrc userDecls examples synthResults =
-  runNativeDoctests target tsrc userDecls examples synthResults
+runChosenOn engine trees native target tsrc userDecls examples synthResults =
+  match probeBackendOf engine
+    None => runChosen trees examples synthResults
+    Some backend =>
+      compiledDoctests
+        engine
+        backend
+        native
+        target
+        tsrc
+        userDecls
+        examples
+        synthResults
+
+-- A compiled engine's doctests: the merged probe's result when that engine
+-- built it, else a doctest probe of its own.
+compiledDoctests : Engine ->
+  ProbeBackend ->
+  Option NativeArmResults ->
+  String ->
+  String ->
+  List Decl ->
+  List Example ->
+  List (Result String (List Decl)) ->
+  <IO> RunResult
+compiledDoctests engine backend native target tsrc userDecls examples synthResults =
+  match armResultsFor engine native
+    Some (NativeArmResults _ result _ _ _) => result
+    None =>
+      runNativeDoctests backend target tsrc userDecls examples synthResults
 
 -- The interpreter arm.  `DtPair` is the one elaboration the whole invocation
 -- shares; `DtSingle` elaborates HERE — this is the first point that knows the
@@ -2212,17 +2397,16 @@ runChosen (DtPair (TestPair _runtimeM _rawCoreM coreM _rawM modsM facts)) exampl
     let env = evalModulesRootEnvFacts facts (testCapableExterns ()) coreM modsM
     renderExamples env injectedExampleDiags.value synthResults examples
   buildDetailsFrom (Ok rendered) synthResults examples
-runChosen (DtSingle runtimeDecls coreDecls target roots userDecls) examples synthResults =
+runChosen (DtSingle runtimeDecls coreDecls target roots userDecls examplesProgram) examples synthResults =
   let allUser = userDecls ++ buildSynthDecls synthResults
   let isCore = programIsCore userDecls
-  let livePrelude = if isCore then [] else coreDecls
-  let rootId = singleRootId roots target
+  let livePrelude = livePreludeOf coreDecls userDecls
+  let resolved = match examplesProgram
+    Some program => program
+    None =>
+      resolveSingle runtimeDecls livePrelude (singleRootId roots target) allUser
   modulePathMap := [("__main__", target)]
-  let elab = elaborateModules (testDriveInputs
-    []
-    livePrelude) runtimeDecls livePrelude [
-    (rootId, allUser),
-  ]
+  let elab = elaborateModules (testDriveInputs [] livePrelude) resolved
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let perModule = elab.erPerModule
@@ -2295,9 +2479,8 @@ renderOneExample env diags (Ok _) i ex =
 
 -- The loader-derived id for a single-file test target — shared by the
 -- prelude-only doctest arm and `prepareSingle`.  `deps` mirrors
--- `loadProgramFilesE`'s own `readDeps (findProjectRootOrSelf (parentDir entry))`
--- (`dirOf` here is that same "parent directory of the target" computation, just
--- imported from `support.path` rather than loader's private copy).
+-- the loader's own `readDeps` of the project found from the directory the
+-- target's package is found from (`entryDirOfRoots`).
 --
 -- Exported so a caller derives the id through this function: an id recomputed
 -- inline can drift from it silently.  The doctest module identity this id feeds
@@ -2305,7 +2488,8 @@ renderOneExample env diags (Ok _) i ex =
 export
 singleRootId : List String -> String -> <IO> String
 singleRootId roots target =
-  let deps = readDeps (findProjectRootOrSelf (dirOf target))
+  let home = entryDirOfRoots roots target
+  let deps = readDeps (findProjectRootOrSelf home)
   canonicalPathId deps roots target
 
 -- Note on the dict-set: the single-file arms take no externally-built
@@ -2313,57 +2497,99 @@ singleRootId roots target =
 -- return-position dict-set via its own `moduleDictNames`.  The
 -- `medaka test stdlib/core.mdk` canary guards the neq-hang.
 
--- Mirror of compiler/frontend/ast.mdk's
--- programIsCore: the prelude is the unique program declaring BOTH the
--- `Ordering` data type and the `Foldable` interface.
-programIsCore : List Decl -> Bool
-programIsCore prog = pcHasOrdering prog && pcHasFoldable prog
-
-pcHasOrdering : List Decl -> Bool
-pcHasOrdering [] = False
-pcHasOrdering ((DData { dataName = "Ordering" }) :: _) = True
-pcHasOrdering (_ :: rest) = pcHasOrdering rest
-
-pcHasFoldable : List Decl -> Bool
-pcHasFoldable [] = False
-pcHasFoldable ((DInterface { name = "Foldable", ... }) :: _) = True
-pcHasFoldable (_ :: rest) = pcHasFoldable rest
-
--- Append synth decls to the ROOT (last) module in the loaded list.  The
--- loader returns modules in dependency-first order, so the entry (target)
--- is always last.  Using the last module avoids having to recompute the
--- module id from the target path + roots (which is how the loader keyed it),
--- making the injection robust to both relative and absolute target paths and
--- to nested module ids like "lib.probe" vs bare ids like "probe".
---
--- The position, not a recomputed key, because it must match the key the loader
--- already gave the multi-module entry (`mintEntry`, first-root), which
--- `canonicalPathId`'s outermost-root key does not for a target below its own
--- `medaka.toml`; a mismatch would inject into the wrong module or none.  The
--- single-file arm's `rootId` has no key to match, so it takes the key a
--- sibling's import of the same file gets (`singleRootId`, above).
-injectIntoLast : List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl)
-injectIntoLast _ [] = []
-injectIntoLast synthDecls [(mid, decls)] = [(mid, decls ++ synthDecls)]
-injectIntoLast synthDecls (x :: rest) = x :: injectIntoLast synthDecls rest
-
 -- ── doctest reporting ─────────────────────────────────────────────────────
 
 -- The per-example lines and the `(F failed, E errors)` suffix live in
 -- `compiler/tools/doctest.mdk` (#81 Stage 2), beside `RunResult`: a native engine must
 -- report a `RunResult` identically to this one, and three copies of the printer
 -- is how that silently stops being true.
-reportDoctests : String -> RunResult -> <IO> Bool
+reportDoctests : String -> RunResult -> <IO> (Bool, Tally)
 reportDoctests target result =
   printDoctestDetails target (runDetails result)
   let total = runPassed result + runFailed result + runErrors result
-  putStr
-    "\n\{target}: \{intToString (runPassed result)}/\{intToString total} passed"
+  putStr ("\n" ++ summaryLineText target plainKind (runPassed result) total)
   putStr (doctestFailSuffix result)
   putStr "\n"
-  runFailed result == 0 && runErrors result == 0
+  (
+    runFailed result == 0 && runErrors result == 0,
+    Tally {
+      tallyPassed = runPassed result,
+      tallyFailed = runFailed result + runErrors result,
+      tallyKnownRed = 0,
+    },
+  )
+
+-- One phase's rows as the report's total line counts them: passed, failed
+-- (failures and errors), known-red.  They are the numbers `--json` `summary`
+-- carries, so the two cannot disagree.
+data Tally = Tally { tallyPassed : Int, tallyFailed : Int, tallyKnownRed : Int }
+
+noTally : Tally
+noTally = Tally { tallyPassed = 0, tallyFailed = 0, tallyKnownRed = 0 }
+
+tallyAdd : Tally -> Tally -> Tally
+tallyAdd (Tally p f k) (Tally p2 f2 k2) = Tally {
+  tallyPassed = p + p2,
+  tallyFailed = f + f2,
+  tallyKnownRed = k + k2,
+}
+
+tallyRows : Tally -> Int
+tallyRows (Tally p f k) = p + f + k
+
+-- Closes a report that shows more than one section, or one section under more
+-- than one engine: those print several summary lines, and a failure that
+-- belongs to no summary line (a prop that did not build) is counted only here.
+-- `total` keeps the line out of the `<file>: P/T passed` shape the per-engine
+-- summaries have.
+printTotalLine : List Engine -> String -> List Tally -> <IO> Unit
+printTotalLine engines target tallies =
+  let shown = count (t => tallyRows t > 0) tallies
+  let several = shown >= 2 || shown >= 1 && listLen engines >= 2
+  if several then
+    putStrLn ("\n" ++ totalLineText target (fold tallyAdd noTally tallies))
+
+totalLineText : String -> Tally -> String
+totalLineText target (Tally p f k) =
+  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix f k
+
+-- The `<target>: P/T passed` line: `plainKind` for one section's summary,
+-- `totalKind` for the closing total.
+-- `childDied` recognises a finished report by these same pieces.
+summaryLineText : String -> String -> Int -> Int -> String
+summaryLineText target kind passed total =
+  summaryLead target kind ++ summaryCounts passed total
+
+summaryLead : String -> String -> String
+summaryLead target kind = "\{target}: \{kind}"
+
+plainKind : String
+plainKind = ""
+
+totalKind : String
+totalKind = "total "
+
+summaryCounts : Int -> Int -> String
+summaryCounts passed total =
+  "\{intToString passed}\{countsSep}\{intToString total} passed"
+
+countsSep : String
+countsSep = "/"
+
+-- A property result row opens with this prefix and carries no file name.
+propRowPrefix : String -> String -> String
+propRowPrefix name engine = "\{propRowLead}\{name}\" [\{engine}\{propRowArrow}"
+
+propRowLead : String
+propRowLead = "Testing \""
+
+propRowArrow : String
+propRowArrow = "] ... "
+
+totalLineSuffix : Int -> Int -> String
+totalLineSuffix 0 0 = ""
+totalLineSuffix f 0 = " (\{intToString f} failed)"
+totalLineSuffix f k = " (\{intToString f} failed, \{intToString k} known-red)"
 
 -- ── prop phase ───────────────────────────────────────────────────────────────
 -- Only runs (and prints) if the file declares props — mirrors the OCaml short
@@ -2373,8 +2599,8 @@ reportDoctests target result =
 -- rationale as `testLineTests` below (the elaborated body loses its ELoc, so
 -- recover each prop's line from the located raw parse). Matched by
 -- name (not position, unlike (b)'s `test "…"` fix): props are scoped to a name
--- match, not to (b)'s duplicate-name repair — a duplicate prop name is not
--- this slice's problem.
+-- match, not to (b)'s duplicate-name repair — a duplicate prop name is left
+-- as is.
 propLineTests : String -> List (String, Int)
 propLineTests tsrc = collectPropLines (targetDesugared tsrc)
 
@@ -2393,31 +2619,24 @@ collectPropLines (_ :: rest) = collectPropLines rest
 -- cell the rename has moved.  Applying it here renames env and bodies together;
 -- the driver's own call is then an idempotent no-op.  The elaboration's facts and
 -- its error diagnostics, each keyed by its module, come back beside the trees.
-elaborateModulesMangled : List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+elaborateModulesMangled : ResolvedProgram ->
   ((List Decl, List (String, List Decl)), ProgramFacts, List (String, TcDiag))
-elaborateModulesMangled runtimeDecls coreDecls modules =
-  let (trees, facts, diags, _, _) =
-    elaborateModulesMangledReport False runtimeDecls coreDecls modules
+elaborateModulesMangled resolved =
+  let (trees, facts, diags, _, _) = elaborateModulesMangledReport False resolved
   (trees, facts, diags)
 
 -- `elaborateModulesMangled` beside its drive's report and outputs, with the
 -- value-main obligation [valueMain] posed.
 elaborateModulesMangledReport : Bool ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  ResolvedProgram ->
   ((List Decl, List (String, List Decl)), ProgramFacts, List (String, TcDiag), TcReport, DriveOutputs)
-elaborateModulesMangledReport valueMain runtimeDecls coreDecls modules =
+elaborateModulesMangledReport valueMain resolved =
   let (elab, report, outputs) =
     elaborateModulesWithReport
-      (testDriveInputs [] coreDecls)
+      (testDriveInputs [] (resolvedCore resolved))
       valueMain
       None
-      runtimeDecls
-      coreDecls
-      modules
+      resolved
   match elab
     ElabResult { erCore = coreE, erModules = modulesE, erPerModule = perModule, erResidual = residual, ... } => (
       mangleCtorCollisionsPair [] (coreE, modulesE),
@@ -2445,19 +2664,19 @@ runPropsPinned : List Engine ->
   Option String ->
   String ->
   PinIndex ->
-  <IO> Bool
+  <IO> (Bool, Tally)
 runPropsPinned engines pair native stdlibDir target tsrc userDecls cases filterOpt file index
-  | not (hasProps userDecls) = True
+  | not (hasProps userDecls) = (True, noTally)
   | otherwise = match pair
     TestPairErr err =>
       ePutStrLn err
-      False
+      (False, noTally)
     TestPair runtimeM rawCoreM coreM rawM modsM factsM =>
-      printGradedPropRows
-        (gradeProps
+      let rows =
+        gradeProps
           index
           file
-          (nativePropRowsOr native (_ =>
+          (nativePropRowsOr engines native (_ =>
             propsReportEngines
               engines
               stdlibDir
@@ -2473,7 +2692,16 @@ runPropsPinned engines pair native stdlibDir target tsrc userDecls cases filterO
               cases
               filterOpt
               file
-              index)))
+              index))
+      let ok = printGradedPropRows rows
+      (
+        ok,
+        Tally {
+          tallyPassed = cliCountPassedGradedProps rows,
+          tallyFailed = cliCountFailedGradedProps rows,
+          tallyKnownRed = knownRedCountProps rows,
+        },
+      )
 
 printGradedPropRows : List GradedProp -> <IO> Bool
 printGradedPropRows [] = True
@@ -2488,7 +2716,7 @@ printGradedPropRows (row :: rest) =
     else
       rawDetail
   putStrLn
-    "Testing \"\{propResultName raw}\" [\{propResultEngine raw}] ... \{gradedPropHumanStatus row} (\{detail})"
+    "\{propRowPrefix (propResultName raw) (propResultEngine raw)}\{gradedPropHumanStatus row} (\{detail})"
   let _ =
     if gradedPropStatus row == "pass" then
       ()
@@ -2539,14 +2767,12 @@ runTestDeclsPinned : List Engine ->
   Option String ->
   String ->
   PinIndex ->
-  <IO> Bool
+  <IO> (Bool, Tally)
 runTestDeclsPinned engines pair native runtimeDecls target tsrc userDecls filterOpt file index
-  | not (hasTests userDecls) = True
+  | not (hasTests userDecls) = (True, noTally)
   | otherwise =
-    printGradedTestRows
-      engines
-      target
-      (gradeTests
+    let rows =
+      gradeTests
         index
         file
         (testRowsForPins
@@ -2560,7 +2786,16 @@ runTestDeclsPinned engines pair native runtimeDecls target tsrc userDecls filter
             userDecls
             filterOpt
             file
-            index)))
+            index))
+    let ok = printGradedTestRows engines target rows
+    (
+      ok,
+      Tally {
+        tallyPassed = cliCountPassedGradedTests rows,
+        tallyFailed = cliCountFailedGradedTests rows,
+        tallyKnownRed = knownRedCountTests rows,
+      },
+    )
 
 printGradedTestRows : List Engine -> String -> List GradedTest -> <IO> Bool
 printGradedTestRows [] _ _ = True
@@ -2600,7 +2835,7 @@ printGradedTestGroup target rows =
   let (failedCount, errorCount) = gradedTestHumanFailureCounts rows
   let knownRed = knownRedCountTests rows
   let total = listLen rows
-  putStr "\n\{target}: \{intToString passedCount}/\{intToString total} passed"
+  putStr ("\n" ++ summaryLineText target plainKind passedCount total)
   putStr (gradedTestSummarySuffix failedCount errorCount knownRed)
   putStr "\n"
   passed
@@ -2805,8 +3040,7 @@ printTestVerdict target line name result =
 -- unqualified pass.
 --
 -- #2295 (d): the return tuple carries a 4th element, the `test "…"` phase's
--- structured results (`testDeclsReportPinned`, above) — §4 of this slice's packet
--- licenses extending this shape (not reverting it) — plus a 5th, whether the
+-- structured results (`testDeclsReportPinned`, above), plus a 5th, whether the
 -- module was exempted from typechecking (`typecheckExempt`, F7: #1680/#1443's
 -- skip marker would otherwise be human-arm-stderr-only, invisible to `--json`/MCP).
 --
@@ -2864,7 +3098,7 @@ runTestReportPinned engines runtimeSrc coreSrc target tsrc userDecls stdlibDir c
   -- The prelude halves come from the content-keyed `desugaredPrelude` memo.
   let runtimeDecls = desugaredPrelude runtimeSrc
   let coreDecls = desugaredPrelude coreSrc
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir target
   let exempt = typecheckExempt target userDecls tsrc
   -- A panic during a graded run names the target, as `driveSingle`/`driveMulti`
   -- do for the printing arm.
@@ -2960,8 +3194,8 @@ runTestGradedReportParts : List Engine ->
   Bool ->
   <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
 runTestGradedReportParts engines runtimeSrc coreSrc target tsrc userDecls stdlibDir cases filterOpt includeTestDecls =
-  match carryProjectProfile None target
-    Err m => (Some (TestSetupError ("error: " ++ m)), [], [], [], False)
+  match prepareTarget engines stdlibDir target
+    Err line => (Some (TestSetupError line), [], [], [], False)
     Ok _ =>
       gradedReportUnderProfile
         engines
@@ -3054,18 +3288,13 @@ reportMulti : List Engine ->
 reportMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filterOpt includeTestDecls userDecls exempt file index =
   let allExamples = targetExamples tsrc
   let examples = filterExamplesByName filterOpt allExamples
-  let prepared =
-    prepareMultiParts
-      stdlibDir
-      rsrc
-      csrc
-      target
-      roots
-      exempt
-      (treesUnread engines userDecls)
-      (hasInterpEngine engines && isNonEmptyL allExamples)
-      examples
-      (buildSynthResults userDecls examples)
+  let prepared = prepareMultiParts
+    { multiRequestOf stdlibDir rsrc csrc target roots exempt |
+      mrTreesUnread = treesUnread engines userDecls,
+      mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
+      mrExamples = examples,
+      mrSynthResults = buildSynthResults userDecls examples,
+    }
   match prepared
     (Some errText, _, _) => (Some errText, [], [], [], False)
     (None, prepared, synthResults) =>
@@ -3144,8 +3373,15 @@ reportSingle : List Engine ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
 reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases filterOpt includeTestDecls userDecls exempt held file index =
   let examples = filterExamplesByName filterOpt (targetExamples tsrc)
-  let synthResults =
-    singleExamplesResolved runtimeDecls coreDecls stdlibDir userDecls examples
+  let (synthResults, examplesProgram) =
+    singleExamplesResolved
+      runtimeDecls
+      coreDecls
+      stdlibDir
+      target
+      roots
+      userDecls
+      examples
   let laterPhases = hasProps userDecls || includeTestDecls && hasTests userDecls
   let trees =
     _ =>
@@ -3176,7 +3412,7 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
   let doctestRuns = singleDoctestPhase (_ =>
     doctestReport
       engines
-      (DtSingle runtimeDecls coreDecls target roots userDecls)
+      (DtSingle runtimeDecls coreDecls target roots userDecls examplesProgram)
       native
       target
       tsrc
@@ -3331,6 +3567,7 @@ propsReportPinned engines pair native stdlibDir target tsrc userDecls cases filt
   | otherwise = match pair
     TestPairErr _ => []
     TestPair runtimeM rawCoreM coreM rawM modsM factsM => nativePropRowsOr
+      engines
       native
       (_ =>
         propsReportEngines
@@ -3455,44 +3692,31 @@ propsReportEngines : List Engine ->
 -- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
 -- lint-disable-next-line rule-threaded-invariant
 propsReportEngines [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ = []
-propsReportEngines (EngInterp :: rest) stdlibDir runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  superviseEvalProps
-      (propWorkerCli stdlibDir)
-      target
-      (propRequestsFor index file "eval" userDecls cases filterOpt)
-    ++ propsReportEngines
-      rest
-      stdlibDir
-      runtimeM
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
-propsReportEngines (EngNative :: rest) stdlibDir runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  propsReportEnginesInProcess
-      runNativePlannedPropRequests
-      [EngNative]
-      runtimeM
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
+propsReportEngines (engine :: rest) stdlibDir runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
+  let here = match probeBackendOf engine
+    None =>
+      superviseEvalProps
+        (propWorkerCli stdlibDir)
+        target
+        (propRequestsFor index file "eval" userDecls cases filterOpt)
+    Some backend =>
+      propsReportEnginesInProcess
+        (runNativePlannedPropRequests backend)
+        [engine]
+        runtimeM
+        rawCoreM
+        coreM
+        rawM
+        modsM
+        factsM
+        target
+        tsrc
+        userDecls
+        cases
+        filterOpt
+        file
+        index
+  here
     ++ propsReportEngines
       rest
       stdlibDir
@@ -3510,11 +3734,14 @@ propsReportEngines (EngNative :: rest) stdlibDir runtimeM rawCoreM coreM rawM mo
       file
       index
 
--- The evaluator child is deliberately one process per target, not per property:
--- refs and memoized globals remain shared between every selected law and case.
--- Its executable must be the compiler CLI, not whichever native entry called
--- this shared library. The caller's concrete stdlib path identifies that CLI's
--- install root even when a frozen test entry runs with no MEDAKA_ROOT.
+-- The evaluator child runs every selected law of a batch in one process, so
+-- refs and memoized globals stay shared between them. A panic aborts the
+-- process: the rows it finished stand, the first request without one takes the
+-- abort detail, and the rest run in a fresh child with a fresh root
+-- environment. Its executable must be the compiler CLI, not whichever native
+-- entry called this shared library. The caller's concrete stdlib path
+-- identifies that CLI's install root even when a frozen test entry runs with no
+-- MEDAKA_ROOT.
 propWorkerCli : String -> <IO> String
 propWorkerCli stdlibDir = envOr "MEDAKA" (joinPath (dirOf stdlibDir) "medaka")
 
@@ -3539,17 +3766,34 @@ superviseEvalProps medaka target requests =
           else
             workerRuntimeRows requests (workerAbortDetail code stderr)
         Ok (nonce, transcript) =>
-          match decodeEvalPropRows nonce requests transcript
-            Ok rows =>
-              if code == 0 then
-                rows
-              else
-                workerRuntimeRows requests (workerAbortDetail code stderr)
-            Err message =>
-              if code == 0 then
-                workerProtocolRows requests message
-              else
-                workerRuntimeRows requests (workerAbortDetail code stderr)
+          if code == 0 then match decodeEvalPropRows nonce requests transcript
+            Ok rows => rows
+            Err message => workerProtocolRows requests message
+          else
+            abortedEvalProps
+              medaka
+              target
+              requests
+              (workerAbortDetail code stderr)
+              (decodeEvalPropPrefix nonce requests transcript)
+
+-- [finished] is what the aborted child printed before it died, None when it
+-- never prepared. The first request after the finished rows ran when the child
+-- died; the ones behind it never started and run again.
+abortedEvalProps : String ->
+  String ->
+  List PropRequest ->
+  String ->
+  Option (List PropResult) ->
+  <IO> List PropResult
+abortedEvalProps _ _ requests detail None = workerRuntimeRows requests detail
+abortedEvalProps medaka target requests detail (Some finished) =
+  match drop (length finished) requests
+    [] => workerRuntimeRows requests detail
+    culprit :: later =>
+      finished
+        ++ workerRuntimeRows [culprit] detail
+        ++ superviseEvalProps medaka target later
 
 workerAbortDetail : Int -> String -> String
 workerAbortDetail code stderr =
@@ -3637,58 +3881,61 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
   holdTestPrelude False prelude
   let runtimeDecls = desugaredPrelude runtimeSrc
   let coreDecls = desugaredPrelude coreSrc
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir target
   let exempt = typecheckExempt target userDecls tsrc
   currentEvalFile := target
   if hasUseDecls userDecls then
     let prepared =
       prepareMulti
-        stdlibDir
-        runtimeSrc
-        coreSrc
-        target
-        roots
-        exempt
-        False
-        False
-        []
-        []
+        (multiRequestOf stdlibDir runtimeSrc coreSrc target roots exempt)
     match prepared
       (Some message, _, _) => evalWorkerDie (gateFail exempt target message)
       (None, work, _) =>
-        let rows =
-          runEvalRequestRows
-            (forcePrepared runtimeSrc coreSrc work)
-            None
-            target
-            tsrc
-            userDecls
-            requests
-        emitEvalPropRows nonce rows
+        runEvalRequestRows
+          nonce
+          (forcePrepared runtimeSrc coreSrc work)
+          None
+          target
+          tsrc
+          userDecls
+          requests
+        emitEvalPropEnd nonce
   else
     -- No gate here: the parent refused an ill-typed target before spawning
     -- this worker (`driveAll`).
-    let rows =
-      let (pair, diags) =
-        prepareSingleDiags runtimeDecls coreDecls target roots userDecls
-      runEvalRequestRows pair (Some diags) target tsrc userDecls requests
-    emitEvalPropRows nonce rows
+    let (pair, diags) =
+      prepareSingleDiags runtimeDecls coreDecls target roots userDecls
+    runEvalRequestRows nonce pair (Some diags) target tsrc userDecls requests
+    emitEvalPropEnd nonce
+
+emitWorkerRuntimeRows : String -> List PropRequest -> String -> <IO> Unit
+emitWorkerRuntimeRows nonce requests detail =
+  emitEvalPropRows nonce (workerRuntimeRows requests detail)
+
+emitPlanErrorRows : String -> PlanError -> List PropRequest -> <IO> Unit
+emitPlanErrorRows nonce err requests =
+  emitEvalPropRows
+    nonce
+    (preparedResults (map (preparedPlanError "eval" err) requests))
 
 -- `held` is the diagnostics of the elaboration that built the pair, when that
 -- elaboration had the input a helper baseline needs (`helperElabDiags`); None
--- makes helper validation drive its own baseline.
-runEvalRequestRows : TestPair ->
+-- makes helper validation drive its own baseline. Every row reaches stdout
+-- through [nonce]'s framing, one at a time as it is known.
+runEvalRequestRows : String ->
+  TestPair ->
   Option (List (String, TcDiag)) ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
-  <IO> List PropResult
-runEvalRequestRows (TestPairErr message) _ _ _ _ requests =
-  workerRuntimeRows
+  <IO> Unit
+runEvalRequestRows nonce (TestPairErr message) _ _ _ _ requests =
+  emitWorkerRuntimeRows
+    nonce
     requests
     "interpreter property worker could not prepare properties: \{message}"
-runEvalRequestRows (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
+runEvalRequestRows nonce (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
   let root = rootPlanModuleId rawM target
   let modules = planModules rawCoreM coreM rawM modsM
   match (planPropRequestsTimed
@@ -3696,15 +3943,16 @@ runEvalRequestRows (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held tar
     modules
     requests
     (elaboratedRootProps modsM userDecls))
-    Err err => preparedResults (map (preparedPlanError "eval" err) requests)
+    Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, rows) =>
       match customPlansReachable planEnv (preparedPlans rows)
-        [] => runEvalPreparedRows planEnv [] rows tsrc coreM modsM factsM
+        [] => runEvalPreparedRows nonce planEnv [] rows tsrc coreM modsM factsM
         _ =>
           let baseline = match held
             Some diags => diags
             None => helperElabDiags runtimeM rawCoreM rawM
           runValidatedEvalRequests
+            nonce
             (validateHelperPlans
               planEnv
               baseline
@@ -3717,53 +3965,52 @@ runEvalRequestRows (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held tar
             userDecls
             requests
 
-runValidatedEvalRequests : HelperValidation ->
+runValidatedEvalRequests : String ->
+  HelperValidation ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
-  <IO> List PropResult
-runValidatedEvalRequests (HelperValidation pair helpers rejected protocol) target tsrc userDecls requests =
+  <IO> Unit
+runValidatedEvalRequests nonce (HelperValidation pair helpers rejected protocol) target tsrc userDecls requests =
   match protocol
     Some message =>
-      runEvalProtocolRequests pair message target tsrc userDecls requests
-    None => match pair
-      TestPairErr message =>
-        workerRuntimeRows
-          requests
-          "interpreter property helpers could not prepare: \{message}"
-      TestPair _runtimeM rawCoreM coreM rawM modsM factsM =>
-        let root = rootPlanModuleId rawM target
-        let modules = planModules rawCoreM coreM rawM modsM
-        match (planPropRequestsTimed
-          root
-          modules
-          requests
-          (elaboratedRootProps modsM userDecls))
-          Err err =>
-            preparedResults (map (preparedPlanError "eval" err) requests)
-          Ok (planEnv, rows) =>
-            runEvalPreparedRows
-              planEnv
-              helpers
-              (rejectPreparedHelpers planEnv "eval" rejected rows)
-              tsrc
-              coreM
-              modsM
-              factsM
+      runPlannedEvalRequests
+        nonce
+        pair
+        []
+        (env rows => rejectPreparedProtocolCustom env "eval" message rows)
+        target
+        tsrc
+        userDecls
+        requests
+    None =>
+      runPlannedEvalRequests
+        nonce
+        pair
+        helpers
+        (env rows => rejectPreparedHelpers env "eval" rejected rows)
+        target
+        tsrc
+        userDecls
+        requests
 
-runEvalProtocolRequests : TestPair ->
-  String ->
+-- [reject] marks the requests the helper validation ruled out; the rest run.
+runPlannedEvalRequests : String ->
+  TestPair ->
+  List PropHelper ->
+  (PlanEnv -> List PreparedPropRequest -> List PreparedPropRequest) ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
-  <IO> List PropResult
-runEvalProtocolRequests (TestPairErr message) _ _ _ _ requests =
-  workerRuntimeRows
+  <IO> Unit
+runPlannedEvalRequests nonce (TestPairErr message) _ _ _ _ _ requests =
+  emitWorkerRuntimeRows
+    nonce
     requests
     "interpreter property helpers could not prepare: \{message}"
-runEvalProtocolRequests (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) message target tsrc userDecls requests =
+runPlannedEvalRequests nonce (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) helpers reject target tsrc userDecls requests =
   let root = rootPlanModuleId rawM target
   let modules = planModules rawCoreM coreM rawM modsM
   match (planPropRequestsTimed
@@ -3771,37 +4018,43 @@ runEvalProtocolRequests (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) me
     modules
     requests
     (elaboratedRootProps modsM userDecls))
-    Err err => preparedResults (map (preparedPlanError "eval" err) requests)
+    Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, rows) =>
       runEvalPreparedRows
+        nonce
         planEnv
-        []
-        (rejectPreparedProtocolCustom planEnv "eval" message rows)
+        helpers
+        (reject planEnv rows)
         tsrc
         coreM
         modsM
         factsM
 
-runEvalPreparedRows : PlanEnv ->
+-- The marker goes out once the root environment exists and before the first
+-- law runs; each row follows as its law finishes.
+runEvalPreparedRows : String ->
+  PlanEnv ->
   List PropHelper ->
   List PreparedPropRequest ->
   String ->
   List Decl ->
   List (String, List Decl) ->
   ProgramFacts ->
-  <IO> List PropResult
-runEvalPreparedRows env helpers rows tsrc coreM modsM factsM = withRootEvalEnv
+  <IO> Unit
+runEvalPreparedRows nonce env helpers rows tsrc coreM modsM factsM = withRootEvalEnv
   factsM
   coreM
   modsM
   (evalEnv =>
-    runPreparedPropRequestsResults
+    emitEvalPropPrepared nonce
+    streamPreparedPropRequests
       env
       helpers
       rows
       (propLineTests tsrc)
       evalEnv
-      (coreM ++ flatMap snd modsM))
+      (coreM ++ flatMap snd modsM)
+      (emitEvalPropRow nonce))
 
 -- [consume] over the root environment of [coreM] and [modsM], inside the bracket
 -- of [facts], the facts of the elaboration that produced them.
@@ -3857,12 +4110,12 @@ propsReportEnginesPlain leaf (EngInterp :: rest) rawCoreM coreM rawM modsM facts
       filterOpt
       file
       index
-propsReportEnginesPlain leaf (EngNative :: rest) rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
+propsReportEnginesPlain leaf (engine :: rest) rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
   leaf
       target
       tsrc
       (planModules rawCoreM coreM rawM modsM)
-      (propRequestsFor index file "native" userDecls cases filterOpt)
+      (propRequestsFor index file (engineName engine) userDecls cases filterOpt)
     ++ propsReportEnginesPlain
       leaf
       rest
@@ -3973,7 +4226,7 @@ helperElaboration : List Decl ->
 helperElaboration runtimeM rawCoreM rawM decls =
   let injected = injectIntoLast decls rawM
   let ((coreM, modsM), factsM, diags) =
-    elaborateModulesMangled runtimeM rawCoreM injected
+    elaborateModulesMangled (resolveGraph (openWalk runtimeM rawCoreM) injected)
   (TestPair runtimeM rawCoreM coreM injected modsM factsM, diags)
 
 -- The program's own elaboration diagnostics: the baseline a helper pass is
@@ -3984,7 +4237,11 @@ helperElabDiags : List Decl ->
   List (String, List Decl) ->
   List (String, TcDiag)
 helperElabDiags runtimeM rawCoreM rawM =
-  match elaborateModules (testDriveInputs [] rawCoreM) runtimeM rawCoreM rawM
+  let elab =
+    elaborateModules
+      (testDriveInputs [] rawCoreM)
+      (resolveGraph (openWalk runtimeM rawCoreM) rawM)
+  match elab
     ElabResult { erPerModule = perModule, erResidual = residual, ... } =>
       residual ++ perModuleErrors perModule []
 
@@ -4198,8 +4455,8 @@ runProtocolHelperEnginesGo leaf (engine :: rest) message rawCoreM coreM rawM mod
       preparedResults (map (preparedPlanError engineText err) requests) ++ next
     Ok (env, prepared) =>
       let rows = rejectPreparedProtocolCustom env engineText message prepared
-      let here = match engine
-        EngInterp => withRootEvalEnv factsM coreM modsM (evalEnv =>
+      let here = match probeBackendOf engine
+        None => withRootEvalEnv factsM coreM modsM (evalEnv =>
           runPreparedPropRequestsResults
             env
             []
@@ -4207,7 +4464,7 @@ runProtocolHelperEnginesGo leaf (engine :: rest) message rawCoreM coreM rawM mod
             (propLineTests tsrc)
             evalEnv
             (coreM ++ flatMap snd modsM))
-        EngNative => runPreparedNativeRows leaf rows target tsrc modules
+        Some _ => runPreparedNativeRows engineText leaf rows target tsrc modules
       here ++ next
 
 runValidatedPropEnginesGo : NativePropLeaf ->
@@ -4262,8 +4519,8 @@ runValidatedPropEnginesGo leaf (engine :: rest) helpers rejected rawCoreM coreM 
           index
     Ok (env, prepared) =>
       let rows = rejectPreparedHelpers env engineText rejected prepared
-      let here = match engine
-        EngInterp => withRootEvalEnv factsM coreM modsM (evalEnv =>
+      let here = match probeBackendOf engine
+        None => withRootEvalEnv factsM coreM modsM (evalEnv =>
           runPreparedPropRequestsResults
             env
             helpers
@@ -4271,7 +4528,7 @@ runValidatedPropEnginesGo leaf (engine :: rest) helpers rejected rawCoreM coreM 
             (propLineTests tsrc)
             evalEnv
             (coreM ++ flatMap snd modsM))
-        EngNative => runPreparedNativeRows leaf rows target tsrc modules
+        Some _ => runPreparedNativeRows engineText leaf rows target tsrc modules
       here
         ++ runValidatedPropEnginesGo
           leaf
@@ -4291,14 +4548,16 @@ runValidatedPropEnginesGo leaf (engine :: rest) helpers rejected rawCoreM coreM 
           file
           index
 
-runPreparedNativeRows : NativePropLeaf ->
+runPreparedNativeRows : String ->
+  NativePropLeaf ->
   List PreparedPropRequest ->
   String ->
   String ->
   List PlanModule ->
   <IO> List PropResult
-runPreparedNativeRows leaf rows target tsrc modules =
+runPreparedNativeRows engine leaf rows target tsrc modules =
   mergeNativePreparedRows
+    engine
     rows
     (leaf target tsrc modules (preparedRequests rows))
 
@@ -4314,17 +4573,20 @@ preparedResults ((PreparedResult result) :: rest) =
   result :: preparedResults rest
 preparedResults (_ :: rest) = preparedResults rest
 
-mergeNativePreparedRows : List PreparedPropRequest ->
+mergeNativePreparedRows : String ->
+  List PreparedPropRequest ->
   List PropResult ->
   List PropResult
-mergeNativePreparedRows [] [] = []
-mergeNativePreparedRows [] (_ :: _) = [unexpectedNativeProtocolResult]
-mergeNativePreparedRows ((PreparedResult result) :: rest) native =
-  propResultForEngine "native" result :: mergeNativePreparedRows rest native
-mergeNativePreparedRows ((PreparedRun request _ _) :: rest) [] =
-  nativeProtocolResult request :: mergeNativePreparedRows rest []
-mergeNativePreparedRows ((PreparedRun _ _ _) :: rest) (native :: nativeRest) =
-  native :: mergeNativePreparedRows rest nativeRest
+mergeNativePreparedRows _ [] [] = []
+mergeNativePreparedRows engine [] (_ :: _) =
+  [unexpectedNativeProtocolResult engine]
+mergeNativePreparedRows engine ((PreparedResult result) :: rest) native =
+  propResultForEngine engine result
+    :: mergeNativePreparedRows engine rest native
+mergeNativePreparedRows engine ((PreparedRun request _ _) :: rest) [] =
+  nativeProtocolResult engine request :: mergeNativePreparedRows engine rest []
+mergeNativePreparedRows engine ((PreparedRun _ _ _) :: rest) (native :: nativeRest) =
+  native :: mergeNativePreparedRows engine rest nativeRest
 
 preparedPlanError : String -> PlanError -> PropRequest -> PreparedPropRequest
 preparedPlanError engine err (PropRequest name seed cases) =
@@ -4420,25 +4682,25 @@ firstRejectedCarrier rejected ((custom@(CustomPlan _ _ word)) :: rest)
   | omHasKey word rejected = Some custom
   | otherwise = firstRejectedCarrier rejected rest
 
-nativeProtocolResult : PropRequest -> PropResult
-nativeProtocolResult (PropRequest name seed cases) =
+nativeProtocolResult : String -> PropRequest -> PropResult
+nativeProtocolResult engine (PropRequest name seed cases) =
   PropResult
-    "native"
+    engine
     name
     PropErroredResult
     (Some PropProtocolError)
-    "native property runner returned no selected result"
+    "\{engine} property runner returned no selected result"
     seed
     cases
 
-unexpectedNativeProtocolResult : PropResult
-unexpectedNativeProtocolResult =
+unexpectedNativeProtocolResult : String -> PropResult
+unexpectedNativeProtocolResult engine =
   PropResult
-    "native"
-    "<native property runner>"
+    engine
+    "<\{engine} property runner>"
     PropErroredResult
     (Some PropProtocolError)
-    "native property runner returned an unexpected selected result"
+    "\{engine} property runner returned an unexpected selected result"
     0
     0
 
@@ -4643,9 +4905,24 @@ testDeclsReportOn : Engine ->
   String ->
   PinIndex ->
   <IO> List (String, Int, ExResult)
-testDeclsReportOn EngInterp (TestPairErr _) _native _runtimeDecls _target _tsrc _userDecls _filterOpt _file _index =
+testDeclsReportOn engine pair native runtimeDecls target tsrc userDecls filterOpt file index =
+  match probeBackendOf engine
+    None =>
+      interpTestDeclsReport pair runtimeDecls target tsrc userDecls filterOpt
+    Some backend =>
+      compiledTestsReport engine backend native target tsrc filterOpt file index
+
+-- The interpreter's `test "…"` results.
+interpTestDeclsReport : TestPair ->
+  List Decl ->
+  String ->
+  String ->
+  List Decl ->
+  Option String ->
+  <IO> List (String, Int, ExResult)
+interpTestDeclsReport (TestPairErr _) _runtimeDecls _target _tsrc _userDecls _filterOpt =
   []
-testDeclsReportOn EngInterp (TestPair _runtimeM _rawCoreM coreM _rawM modsM factsM) _native runtimeDecls target tsrc userDecls filterOpt _file _index = withRootEvalEnv
+interpTestDeclsReport (TestPair _runtimeM _rawCoreM coreM _rawM modsM factsM) runtimeDecls target tsrc userDecls filterOpt = withRootEvalEnv
   factsM
   coreM
   modsM
@@ -4655,45 +4932,74 @@ testDeclsReportOn EngInterp (TestPair _runtimeM _rawCoreM coreM _rawM modsM fact
       (runtimeDecls ++ coreM ++ flatMap snd modsM)
       evalEnv
       (rootTestsOf filterOpt tsrc modsM userDecls))
-testDeclsReportOn EngNative _pair native _runtimeDecls target tsrc _userDecls filterOpt file index =
+
+-- A compiled engine's `test "…"` results: the merged probe's when that engine
+-- built it, else the batch probe and one probe per pinned test.
+compiledTestsReport : Engine ->
+  ProbeBackend ->
+  Option NativeArmResults ->
+  String ->
+  String ->
+  Option String ->
+  String ->
+  PinIndex ->
+  <IO> List (String, Int, ExResult)
+compiledTestsReport engine backend native target tsrc filterOpt file index =
   let tests = filterTestsByName filterOpt (nativeRawTests tsrc)
-  match native
-    Some (NativeArmResults _ _ ordinary pinned) =>
-      nativeTestsWithPinnedErrors index file tests ordinary pinned
+  let engineText = engineName engine
+  match armResultsFor engine native
+    Some (NativeArmResults _ _ _ ordinary pinned) =>
+      nativeTestsWithPinnedErrors engineText index file tests ordinary pinned
     None =>
-      let (ordinary, pinned) = nativeTestArms index file tests
-      let ordinaryResults = runNativeTests target tsrc ordinary
-      let pinnedResults = map (t => runNativeTests target tsrc [t]) pinned
-      nativeTestsWithPinnedErrors index file tests ordinaryResults pinnedResults
+      let (ordinary, pinned) = nativeTestArms engine index file tests
+      let ordinaryResults = runNativeTests backend target tsrc ordinary
+      let pinnedResults =
+        map (t => runNativeTests backend target tsrc [t]) pinned
+      nativeTestsWithPinnedErrors
+        engineText
+        index
+        file
+        tests
+        ordinaryResults
+        pinnedResults
 
-notExpectedNativeError : PinIndex -> String -> (String, Int, Expr) -> Bool
-notExpectedNativeError index file (name, _, _) =
-  not (isExpectedNativeError index file name)
+notExpectedNativeError : String ->
+  PinIndex ->
+  String ->
+  (String, Int, Expr) ->
+  Bool
+notExpectedNativeError engine index file (name, _, _) =
+  not (isExpectedNativeError engine index file name)
 
-isExpectedNativeError : PinIndex -> String -> String -> Bool
-isExpectedNativeError index file name =
-  match pinFromIndex index file TestPin name "native"
+-- Is [name] pinned as an expected error of the engine named [engine]?
+isExpectedNativeError : String -> PinIndex -> String -> String -> Bool
+isExpectedNativeError engine index file name =
+  match pinFromIndex index file TestPin name engine
     Some pin => match pin.pinExpected
       Some (ExpectError _) => True
       _ => False
     None => False
 
 -- The ordinary tests, which run as one batch, and the tests pinned as an
--- expected native error, each of which runs on its own so that its abort
+-- expected error of [engine], each of which runs on its own so that its abort
 -- cannot end the batch.
-nativeTestArms : PinIndex ->
+nativeTestArms : Engine ->
+  PinIndex ->
   String ->
   List (String, Int, Expr) ->
   (List (String, Int, Expr), List (String, Int, Expr))
-nativeTestArms index file tests = (
-  filterList (notExpectedNativeError index file) tests,
-  filterList (t => isExpectedNativeError index file (fst3 t)) tests,
+nativeTestArms engine index file tests = (
+  filterList (notExpectedNativeError (engineName engine) index file) tests,
+  filterList
+    (t => isExpectedNativeError (engineName engine) index file (fst3 t))
+    tests,
 )
 
 -- Recombine the batch's results and each pinned test's own by source tuple, so
 -- later ordinary tests cannot vanish behind the known abort and duplicate
 -- unpinned names stay ordered.
-nativeTestsWithPinnedErrors : PinIndex ->
+nativeTestsWithPinnedErrors : String ->
+  PinIndex ->
   String ->
   List (String, Int, Expr) ->
   List ExResult ->
@@ -4701,28 +5007,47 @@ nativeTestsWithPinnedErrors : PinIndex ->
   List (String, Int, ExResult)
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-nativeTestsWithPinnedErrors _ _ [] _ _ = []
-nativeTestsWithPinnedErrors index file ((name, line, _) :: rest) ordinary pinned =
-  if isExpectedNativeError index file name then match pinned
+nativeTestsWithPinnedErrors _ _ _ [] _ _ = []
+nativeTestsWithPinnedErrors engine index file ((name, line, _) :: rest) ordinary pinned =
+  if isExpectedNativeError engine index file name then match pinned
     [result] :: pinnedRest =>
       (name, line, result)
-        :: nativeTestsWithPinnedErrors index file rest ordinary pinnedRest
+        :: nativeTestsWithPinnedErrors
+          engine
+          index
+          file
+          rest
+          ordinary
+          pinnedRest
     _ :: pinnedRest =>
-      (name, line, noSelectedResult)
-        :: nativeTestsWithPinnedErrors index file rest ordinary pinnedRest
+      (name, line, noSelectedResult engine)
+        :: nativeTestsWithPinnedErrors
+          engine
+          index
+          file
+          rest
+          ordinary
+          pinnedRest
     [] =>
-      (name, line, noSelectedResult)
-        :: nativeTestsWithPinnedErrors index file rest ordinary []
+      (name, line, noSelectedResult engine)
+        :: nativeTestsWithPinnedErrors engine index file rest ordinary []
   else match ordinary
     [] =>
-      (name, line, noSelectedResult)
-        :: nativeTestsWithPinnedErrors index file rest [] pinned
+      (name, line, noSelectedResult engine)
+        :: nativeTestsWithPinnedErrors engine index file rest [] pinned
     result :: ordinaryRest =>
       (name, line, result)
-        :: nativeTestsWithPinnedErrors index file rest ordinaryRest pinned
+        :: nativeTestsWithPinnedErrors
+          engine
+          index
+          file
+          rest
+          ordinaryRest
+          pinned
 
-noSelectedResult : ExResult
-noSelectedResult = Errored "native test runner returned no selected result"
+noSelectedResult : String -> ExResult
+noSelectedResult engine =
+  Errored "\{engine} test runner returned no selected result"
 
 -- The `--json` twin of the human arm's capability gate: the capability refusal reaches this
 -- surface as one `Errored` per test carrying the same message, so a machine
@@ -4763,14 +5088,17 @@ export
 testHelpText : String
 testHelpText = stringConcat [
   "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
-  "  medaka test [--native | --engines eval,native] [--json] [--filter <substring>]\n",
-  "              [--seed <n>] [--cases <n>] [file.mdk | dir]\n", "\n",
+  "  medaka test [--native | --engines eval,native,wasm] [--json]\n",
+  "              [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk | dir]\n",
+  "\n",
   "  --native            run doctests, properties and `test \"…\"` decls through a\n",
   "                      compiled native binary (the default; shorthand\n",
   "                      for --engines native)\n",
-  "  --engines e1,e2,...  run the listed engine set (known: eval, native);\n",
-  "                      exit code is the AND across engines. `eval` is\n",
-  "                      the interpreter; property tests follow this selection\n",
+  "  --engines e1,e2,...  run the listed engine set (known: eval, native,\n",
+  "                      wasm); exit code is the AND across engines. `eval`\n",
+  "                      is the interpreter; `wasm` builds each probe for\n",
+  "                      wasmgc/node and runs it under node; property tests\n",
+  "                      follow this selection\n",
   "  --json               emit a {\"file\":...,\"engine\":...,\"doctests\":...,\n",
   "                      \"properties\":...,\"tests\":...,\"summary\":...} JSON\n",
   "                      object instead of human text (single file.mdk target\n",
@@ -4797,18 +5125,21 @@ testHelpText = stringConcat [
   "(nothing on stdout).\n", "\n",
   "--native and --engines are mutually exclusive. With neither, the default\n",
   "is the native backend alone.\n", "\n",
+  "--engines wasm needs MEDAKA_WASM_EMITTER set to a wasm emitter (build one\n",
+  "with `sh test/wasm/build_wasm_oracle.sh`), wasm-tools and node on PATH, and\n",
+  "<root>/test/wasm/run.js, where <root> is MEDAKA_ROOT, else the directory of\n",
+  "the medaka binary. A missing piece is reported once per file, before\n",
+  "anything is built, and that file fails.\n", "\n",
   "With no target, tests the project containing the current directory: the\n",
   "nearest directory at or above it with a medaka.toml, walked like a dir\n",
   "target. Outside any project, pass a file.mdk or dir target.\n"
 ]
 
--- #2316: any `--`-prefixed token must be one of the known `medaka test`
--- flags. The pre-#2316 `testTargets` fallthrough (`startsWith "--" x =
--- testTargets rest`) dropped ANY unrecognized `--`-shaped token
--- unconditionally — so `--engines=native` (the `=`-form, which nothing then
--- parsed as `--engines`) silently vanished, `parseTestEngines` saw no
--- `--engines`/`--native` at all, and the run fell back to the default engine and
--- exited 0 with no diagnostic.  The spec below is what rejects it now.
+-- Any `--`-prefixed token must be one of the known `medaka test` flags.
+-- Dropping an unrecognized `--`-shaped token would let `--engines=native` (the
+-- `=`-form, which nothing parses as `--engines`) vanish, so the run would fall
+-- back to the default engine and exit 0 with no diagnostic.  The spec below
+-- rejects it instead.
 -- Declaration order is the roster order, reproducing the old
 -- `testBoolFlags ++ testValueFlags` rendering.
 --
@@ -4825,7 +5156,10 @@ testArgSpec =
     (spec "test" [
       switch ["--native"] "shorthand for --engines native",
       switch ["--json"] "emit the structured-diagnostics envelope",
-      value ["--engines"] "eval,native" "engines to run each example under",
+      value
+        ["--engines"]
+        "eval,native,wasm"
+        "engines to run each example under",
       value ["--filter"] "SUBSTRING" "run only matching examples",
       value ["--seed"] "N" "seed the property RNG",
       value ["--cases"] "N" "property cases per test",
@@ -4881,25 +5215,27 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
   (None, True) => Ok [EngNative]
   (None, False) => Ok [EngNative]
 
--- Comma list of engine names (`eval`/`native`) — mirrors `medaka snapshot
+-- Comma list of engine names (`eval`/`native`/`wasm`) — mirrors `medaka snapshot
 -- --stages a,b`'s `parseStages`: an unknown name is a hard error naming the
--- known set, not a silent drop.
+-- known set, not a silent drop.  The list is a set that keeps first-occurrence
+-- order: a repeated engine would run, and be counted, twice.
 parseEngineList : String -> Result String (List Engine)
 parseEngineList spec =
-  let names = filterList (/= "") (map trimAscii (split "," spec))
+  let names = split "," spec |> map trimAscii |> filterList (/= "") |> nub
   match names
-    [] => Err "--engines requires at least one of: eval, native"
+    [] => Err "--engines requires at least one of: eval, native, wasm"
     _ => parseEngineNames names
 
 parseEngineNames : List String -> Result String (List Engine)
 parseEngineNames [] = Ok []
 parseEngineNames (n :: rest) = match engineOfName n
-  None => Err "unknown engine `\{n}` (known: eval, native)"
+  None => Err "unknown engine `\{n}` (known: eval, native, wasm)"
   Some e => map (e :: _) (parseEngineNames rest)
 
 engineOfName : String -> Option Engine
 engineOfName "eval" = Some EngInterp
 engineOfName "native" = Some EngNative
+engineOfName "wasm" = Some EngWasm
 engineOfName _ = None
 
 -- The hand-rolled flag and target readers are gone: `Args.positionals` is exactly the
@@ -5000,96 +5336,53 @@ runTestOne engines cases filterOpt target =
   let rtPath = root ++ "/stdlib/runtime.mdk"
   let corePath = root ++ "/stdlib/core.mdk"
   let stdlibDir = root ++ "/stdlib"
-  let roots = entrySearchRoots (dirOf target) ++ [stdlibDir]
+  let roots = targetSearchRoots stdlibDir target
   let ok = runTest engines rtPath corePath target roots cases filterOpt
   if ok then () else stageExit 1
-
-export
-cliTestReportOk : Option String ->
-  List (Engine, RunResult) ->
-  List PropResult ->
-  List (Engine, String, Int, ExResult) ->
-  Bool
-cliTestReportOk typeError runs props tests =
-  isNone typeError
-    && cliAllDoctestRunsOk runs
-    && cliAllPropsPass props
-    && cliAllTestsPass tests
 
 cliAllDoctestRunsOk : List (Engine, RunResult) -> Bool
 cliAllDoctestRunsOk [] = True
 cliAllDoctestRunsOk ((_, run) :: rest) =
   runFailed run == 0 && runErrors run == 0 && cliAllDoctestRunsOk rest
 
-cliAllPropsPass : List PropResult -> Bool
-cliAllPropsPass [] = True
-cliAllPropsPass (p :: rest) = propResultPassed p && cliAllPropsPass rest
+-- Every engine's doctest run as one: the counts add, the examples follow in
+-- engine order.  The `doctests` block and the `summary` count a row once per
+-- engine that ran it.
+cliMergedDoctestRun : List (Engine, RunResult) -> RunResult
+cliMergedDoctestRun runs = fold addRun (RunResult 0 0 0 0 []) runs
+  where
+    addRun (RunResult t p f e d) (_, RunResult t2 p2 f2 e2 d2) =
+      RunResult (t + t2) (p + p2) (f + f2) (e + e2) (d ++ d2)
 
-cliAllTestsPass : List (Engine, String, Int, ExResult) -> Bool
-cliAllTestsPass [] = True
-cliAllTestsPass ((_, _, _, Pass _ _) :: rest) = cliAllTestsPass rest
-cliAllTestsPass (_ :: _) = False
-
-cliPrimaryDoctestRun : List (Engine, RunResult) -> RunResult
-cliPrimaryDoctestRun [] = RunResult 0 0 0 0 []
-cliPrimaryDoctestRun ((_, run) :: _) = run
-
-cliCountPassProps : List PropResult -> Int
-cliCountPassProps [] = 0
-cliCountPassProps (p :: rest) =
-  (if propResultPassed p then 1 else 0) + cliCountPassProps rest
-
-cliCountFailProps : List PropResult -> Int
-cliCountFailProps [] = 0
-cliCountFailProps (p :: rest) =
-  (if propResultPassed p then 0 else 1) + cliCountFailProps rest
-
-cliCountPassTests : List (Engine, String, Int, ExResult) -> Int
-cliCountPassTests [] = 0
-cliCountPassTests ((_, _, _, Pass _ _) :: rest) = 1 + cliCountPassTests rest
-cliCountPassTests (_ :: rest) = cliCountPassTests rest
-
-cliCountFailTests : List (Engine, String, Int, ExResult) -> Int
-cliCountFailTests [] = 0
-cliCountFailTests ((_, _, _, Pass _ _) :: rest) = cliCountFailTests rest
-cliCountFailTests (_ :: rest) = 1 + cliCountFailTests rest
-
-cliExampleJson : (Example, ExResult) -> Json
--- Structurally identical to mcp.mdk's `exampleJson` now that both render an
--- `ExResult` through the shared `exResultJsonFields`; the part worth sharing
--- already lives in tools/doctest.mdk, and each module owns its own `--json`
--- envelope.
--- lint-disable-next-line rule-duplicate-body
-cliExampleJson (ex, res) =
-  jObject
-    ([("line", JInt (exampleLine ex)), ("input", JString (exampleInput ex))]
-      ++ exResultJsonFields res)
-
-cliDoctestsJson : RunResult -> Json
-cliDoctestsJson run = jObject [
-  ("total", JInt (runPassed run + runFailed run + runErrors run)),
-  ("passed", JInt (runPassed run)),
-  ("failed", JInt (runFailed run)),
-  ("errors", JInt (runErrors run)),
-  ("examples", jArray (map cliExampleJson (runDetails run))),
-]
-
-cliPropJson : PropResult -> Json
-cliPropJson = propResultJson
-
--- #2588: every `test "…"` result names the engine that produced it. Under
--- `--engines eval,native` the same test appears twice, once per engine, and the
--- field is what tells the two apart; under the default single engine it still
--- says which one ran, so a reader never has to infer it from the flags.
-cliTestJson : (Engine, String, Int, ExResult) -> Json
-cliTestJson (engine, name, line, result) =
+-- The same rows as mcp.mdk's `exampleJson` plus the row's `engine`, which the
+-- MCP envelope leaves out because an `mcp` call runs one engine.
+cliExampleJson : Engine -> (Example, ExResult) -> Json
+cliExampleJson engine (ex, res) =
   jObject
     ([
-        ("name", JString name),
-        ("line", JInt line),
+        ("line", JInt (exampleLine ex)),
+        ("input", JString (exampleInput ex)),
         ("engine", JString (engineName engine)),
       ]
-      ++ exResultJsonFields result)
+      ++ exResultJsonFields res)
+
+cliDoctestsJson : List (Engine, RunResult) -> Json
+-- mcp.mdk's `doctestsJson` builds the same four counts from its one run;
+-- sharing them would add an export to tools/doctest.mdk for two four-line
+-- bodies.
+cliDoctestsJson runs =
+  let run = cliMergedDoctestRun runs
+  jObject [
+    ("total", JInt (runPassed run + runFailed run + runErrors run)),
+    ("passed", JInt (runPassed run)),
+    ("failed", JInt (runFailed run)),
+    ("errors", JInt (runErrors run)),
+    ("examples", jArray (flatMap cliEngineExamplesJson runs)),
+  ]
+
+cliEngineExamplesJson : (Engine, RunResult) -> List Json
+cliEngineExamplesJson (engine, run) =
+  map (cliExampleJson engine) (runDetails run)
 
 cliTypeErrorField : Option String -> List (String, Json)
 cliTypeErrorField None = []
@@ -5117,68 +5410,6 @@ cliDoctestRunEngineNames ((e, _) :: rest) = e :: cliDoctestRunEngineNames rest
 cliPrimaryEngineName : List Engine -> String
 cliPrimaryEngineName [] = "unknown"
 cliPrimaryEngineName (e :: _) = engineName e
-
--- The full envelope: doctests + properties (same shape medaka_test's
--- `testReportJson` uses) PLUS a `tests` array for `test "…"` decls, and a
--- `summary` folding all three phases together — this is the field
--- `testReportJson` cannot provide (it never runs this phase, by its own
--- documented scope), and the one this slice's acceptance check depends on.
---
--- `engine` names the doctest phase's PRIMARY (first-requested) engine, the
--- same field medaka_test's envelope already carries (#2341) — read
--- alongside each `tests[]` entry's own per-result `engine` (#2588) and each
--- doctest `--engines` block already being labelled on the human arm, this is
--- shape parity, not new information: under multiple engines the `doctests`
--- block itself still reports only the primary engine's examples, same as
--- medaka_test. No separate `note` caveat is added — unlike medaka_test,
--- which has no other channel to say so, the CLI's own `--engines` flag is
--- the caller's own input, and each engine's block is already labelled on the
--- human arm.
-export
-cliTestReportJson : String ->
-  Option String ->
-  List Engine ->
-  List (Engine, RunResult) ->
-  List PropResult ->
-  List (Engine, String, Int, ExResult) ->
-  Bool ->
-  Json
-cliTestReportJson path typeError engines runs props tests typecheckSkipped =
-  let runEngines =
-    if isNone typeError then cliDoctestRunEngineNames runs else engines
-  jObject
-    ([
-        ("file", JString path),
-        ("engine", JString (cliPrimaryEngineName runEngines)),
-      ]
-      ++ cliTypeErrorField typeError
-      ++ cliTypecheckSkippedField typecheckSkipped
-      ++ [
-        ("doctests", cliDoctestsJson (cliPrimaryDoctestRun runs)),
-        ("properties", jArray (map cliPropJson props)),
-        ("tests", jArray (map cliTestJson tests)),
-        (
-          "summary",
-          jObject [
-            (
-              "passed",
-              JInt
-                (runPassed (cliPrimaryDoctestRun runs)
-                  + cliCountPassProps props
-                  + cliCountPassTests tests),
-            ),
-            (
-              "failed",
-              JInt
-                (runFailed (cliPrimaryDoctestRun runs)
-                  + runErrors (cliPrimaryDoctestRun runs)
-                  + cliCountFailProps props
-                  + cliCountFailTests tests),
-            ),
-            ("ok", JBool (cliTestReportOk typeError runs props tests)),
-          ],
-        ),
-      ])
 
 -- Ledger-aware JSON keeps raw operands/detail and only changes the reported
 -- status for a held pin. Drained and changed pins remain failures with their
@@ -5285,6 +5516,16 @@ cliCountFailedGradedTests [] = 0
 cliCountFailedGradedTests (row :: rest) =
   (if gradedTestPassed row then 0 else 1) + cliCountFailedGradedTests rest
 
+-- The full envelope: doctests + properties (same shape medaka_test's
+-- `testReportJson` uses) PLUS a `tests` array for `test "…"` decls, and a
+-- `summary` folding all three phases together — the field `testReportJson`
+-- cannot provide, because it never runs the `test "…"` phase.
+--
+-- A row is counted once per engine that ran it: the `doctests` block and the
+-- `summary` add every engine's examples, and each example, property and test
+-- row names its own `engine`, so the same row under two engines can be told
+-- apart.  The top-level `engine` is the first-requested engine, the field
+-- medaka_test's envelope carries.
 export
 cliGradedTestReportJson : String ->
   Option String ->
@@ -5298,6 +5539,7 @@ cliGradedTestReportJson path reportError engines runs props tests typecheckSkipp
   let runEngines =
     if isNone reportError then cliDoctestRunEngineNames runs else engines
   let known = knownRedCountProps props + knownRedCountTests tests
+  let merged = cliMergedDoctestRun runs
   jObject
     ([
         ("file", JString path),
@@ -5306,7 +5548,7 @@ cliGradedTestReportJson path reportError engines runs props tests typecheckSkipp
       ++ cliTypeErrorField reportError
       ++ cliTypecheckSkippedField typecheckSkipped
       ++ [
-        ("doctests", cliDoctestsJson (cliPrimaryDoctestRun runs)),
+        ("doctests", cliDoctestsJson runs),
         ("properties", jArray (map cliGradedPropJson props)),
         ("tests", jArray (map cliGradedTestJson tests)),
         (
@@ -5315,15 +5557,15 @@ cliGradedTestReportJson path reportError engines runs props tests typecheckSkipp
             (
               "passed",
               JInt
-                (runPassed (cliPrimaryDoctestRun runs)
+                (runPassed merged
                   + cliCountPassedGradedProps props
                   + cliCountPassedGradedTests tests),
             ),
             (
               "failed",
               JInt
-                (runFailed (cliPrimaryDoctestRun runs)
-                  + runErrors (cliPrimaryDoctestRun runs)
+                (runFailed merged
+                  + runErrors merged
                   + cliCountFailedGradedProps props
                   + cliCountFailedGradedTests tests),
             ),
@@ -5461,10 +5703,23 @@ testFilesGo engines _ _ _ cases filterOpt seedOpt files acc =
     childJobsPrefix (min jobs (length files)) jobs
       ++ childGcMarkersPrefix (envOr "GC_MARKERS" "") jobs
   let argvs = map (seedEnvArgs () ++ prefix ++ [medaka] ++ _) childArgvs
-  if jobs <= 1 then
-    testFilesSerial "env" files argvs acc
-  else
-    testFilesReport files (runCommandBatch "env" jobs argvs) acc
+  let (failedSoFar, seenSoFar) = acc
+  let (WalkOutcome failed seen notMissed) =
+    if jobs <= 1 then
+      testFilesSerial
+        "env"
+        files
+        argvs
+        (WalkOutcome failedSoFar seenSoFar False)
+    else
+      testFilesReport
+        files
+        (runCommandBatch "env" jobs argvs)
+        (WalkOutcome failedSoFar seenSoFar False)
+  -- With `--filter`, a directory run fails when no file matched anything: a
+  -- file whose tests all miss the filter is not a failure, but a filter that
+  -- misses every file is as much an error as it is for a single file.
+  (failed || isSome filterOpt && not notMissed, seen)
 
 -- The `env` assignment that splits the core budget (an explicit
 -- MEDAKA_TEST_JOBS, else every core) between the `outer` children that run at
@@ -5480,32 +5735,47 @@ childGcMarkersPrefix : String -> Int -> List String
 childGcMarkersPrefix caller budget =
   if caller /= "" || budget <= 1 then [] else ["GC_MARKERS=1"]
 
+-- What a directory walk has found so far: some file failed, some child printed
+-- a seed line, and some child was not a filter miss. A child that did not start
+-- or that died is not a miss, so only a child that ran and matched nothing
+-- leaves the last field False.
+data WalkOutcome = WalkOutcome {
+  walkFailed : Bool,
+  walkSeed : Bool,
+  walkNotMissed : Bool,
+}
+
+walkJoin : WalkOutcome -> WalkOutcome -> WalkOutcome
+walkJoin (WalkOutcome f s n) (WalkOutcome f2 s2 n2) =
+  WalkOutcome (f || f2) (s || s2) (n || n2)
+
 -- One child at a time, each file's result printed as it completes, so a hang
 -- or kill part-way keeps the earlier files' output. A batch prints nothing
 -- until every file finishes.
 testFilesSerial : String ->
   List String ->
   List (List String) ->
-  (Bool, Bool) ->
-  <IO> (Bool, Bool)
-testFilesSerial medaka (f :: rest) (argv :: argvs) (failedSoFar, seenSoFar) =
-  let (failed, seen) =
-    testFilesReport [f] [runCommand medaka argv] (False, False)
-  testFilesSerial medaka rest argvs (failedSoFar || failed, seenSoFar || seen)
+  WalkOutcome ->
+  <IO> WalkOutcome
+testFilesSerial medaka (f :: rest) (argv :: argvs) acc =
+  let one =
+    testFilesReport [f] [runCommand medaka argv] (WalkOutcome False False False)
+  testFilesSerial medaka rest argvs (walkJoin acc one)
 testFilesSerial _ _ _ acc = acc
 
 -- Prints each file's captured child result in input order, so a concurrent
--- batch reads exactly like the serial walk it replaces. The result is (some
--- file failed, some child printed a seed line).
+-- batch reads exactly like the serial walk it replaces. A child that matched
+-- nothing under `--filter` is neither a failure nor a dead runner; its own
+-- notice line still prints.
 testFilesReport : List String ->
   List (Result String (Int, String, String)) ->
-  (Bool, Bool) ->
-  <IO> (Bool, Bool)
-testFilesReport (f :: rest) (r :: results) (failedSoFar, seenSoFar) =
-  let (ok, seen) = match r
+  WalkOutcome ->
+  <IO> WalkOutcome
+testFilesReport (f :: rest) (r :: results) acc =
+  let one = match r
     Err e =>
       ePutStrLn "medaka test: \{f}: failed to start test runner: \{e}"
-      (False, False)
+      WalkOutcome True False True
     Ok (code, out, err) =>
       let (shown, seenLine) = dropSeedLine out
       putStr shown
@@ -5518,12 +5788,56 @@ testFilesReport (f :: rest) (r :: results) (failedSoFar, seenSoFar) =
       -- before any stderr write for it (or the next file) can occur.
       flushStdout ()
       if code == 0 then
-        (True, seenLine)
+        WalkOutcome False seenLine True
       else
         let (shownErr, seenNote) = dropSeedLine err
         ePutStr shownErr
-        ePutStrLn
-          "medaka test: \{f}: test runner died (child exited \{intToString code})"
-        (False, seenLine || seenNote)
-  testFilesReport rest results (failedSoFar || not ok, seenSoFar || seen)
+        let missed = childMatchedNothing f code out err
+        if not missed && childDied f code out then
+          ePutStrLn
+            "medaka test: \{f}: test runner died (child exited \{intToString code})"
+        WalkOutcome (not missed) (seenLine || seenNote) (not missed)
+  testFilesReport rest results (walkJoin acc one)
 testFilesReport _ _ acc = acc
+
+-- A child matched nothing iff it printed the one notice for its file, closed no
+-- report and exited 1. The notice is the child's only signal, and a file of
+-- `test "…"` decls without doctests skips the whole-file typecheck, so an
+-- unselected ill-typed or panicking test is a miss too; a parse error or a
+-- failed typecheck gate prints no notice and keeps its death line.
+childMatchedNothing : String -> Int -> String -> String -> Bool
+childMatchedNothing file code out err =
+  code == 1
+    && not (anyList (reportClosingLine file) (splitNl out))
+    && anyList (== filterMatchedNothingText file) (splitNl err)
+
+-- A child that exits 1 after closing its report only found failing tests; any
+-- other status, or no closing line on its stdout, means it did not finish.
+-- A closing line is any section's summary, so a child whose engine dies after
+-- one section's summary (the eval engine on a panic in a later section) is read
+-- as finished and gets no notice.
+childDied : String -> Int -> String -> Bool
+childDied file code out =
+  code /= 0
+    && (code /= 1 || not (anyList (reportClosingLine file) (splitNl out)))
+
+-- A summary line for `file`, or a property result row (the prop phase prints
+-- no summary line, and its rows are the report).
+reportClosingLine : String -> String -> Bool
+reportClosingLine file line =
+  anyList
+      (kind => summaryLineFor (summaryLead file kind) line)
+      [plainKind, totalKind]
+    || startsWith propRowLead line && substringMatch propRowArrow line
+
+summaryLineFor : String -> String -> Bool
+summaryLineFor lead line
+  | not (startsWith lead line) = False
+  | otherwise =
+    let rest = stringSlice (stringLength lead) (stringLength line) line
+    match words rest
+      [] => False
+      count :: _ => match map toInt (split countsSep count)
+        [Some passed, Some total] =>
+          startsWith (summaryCounts passed total) rest
+        _ => False

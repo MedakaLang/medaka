@@ -225,7 +225,18 @@ derivedShowWrap s
 ```
 
 Parenthesizes a rendered field unless it is a single token. Exported for
-the code the compiler generates for `deriving (Debug, Display)`.
+the code the compiler generates for `deriving (Display)`.
+
+### `derivedDebugWrap`
+
+```
+derivedDebugWrap : String -> String
+derivedDebugWrap s
+```
+
+Parenthesizes a rendered `Debug` field unless it is a single token, skipping
+string and char literals when it looks for the first top-level space.
+Exported for the code the compiler generates for `deriving (Debug)`.
 
 ## Hashing
 

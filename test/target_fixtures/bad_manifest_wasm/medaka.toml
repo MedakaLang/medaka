@@ -1,0 +1,7 @@
+[package]
+name = "bad_manifest_wasm"
+
+[target]
+profile = "wasmgc/node"
+
+[dependencies

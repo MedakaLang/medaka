@@ -1,12 +1,12 @@
 # META
-source_lines=398
+source_lines=460
 stages=DESUGAR,MARK
 # SOURCE
 import async.{Async, runAsync, sleep, expiredNow, spawn, liftIO, yield}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
   OutputStream(..), ProcessError(..), closeStdin, dispose, submit, abortStart,
-  LaunchProgress(..), StartError(..)
+  LaunchProgress(..), StartError(..), ProcessSignal(..), signal
 }
 import process_async.{
   newCancelToken, cancel, cancelled, after, deadlineWait, startUntil, waitUntil,
@@ -17,7 +17,7 @@ import process_async.{
 import bytes.{encodeUtf8, decodeUtf8}
 import string.{repeat, trim}
 import time.{millis, monotonic}
-import test.{expectEqual, expectTrue}
+import test.{expectEqual, expectTrue, fail, labelFail}
 
 options : SpawnOptions
 options = SpawnOptions {
@@ -337,15 +337,47 @@ test "a backpressured worker does not prevent another worker or status progress"
 sleeper : SpawnOptions
 sleeper = { options | argv = ["30"] }
 
+-- The bound, in milliseconds, that every start and every cleanup wait ends at.
+boundMs : Int
+boundMs = 5000
+
+deadlineIn : Int -> <Clock | e> Deadline <Clock | e>
+deadlineIn ms = runAsync (after (millis ms))
+
+-- A child the stop left running (`KillTimedOut`, or a stop that errored) is
+-- sent `Kill` and waited for under `boundMs`, so a failing test leaks no
+-- process. A child the stop already ended is left alone.
+reapAfterStop : Process p ->
+  Result ProcessError StopResult ->
+  <Clock, Exec p> Unit
+reapAfterStop _ (Ok (Stopped _)) = ()
+reapAfterStop _ (Ok (Killed _)) = ()
+reapAfterStop p _ =
+  bestEffort "the child may already be gone" (signal p Kill)
+  bestEffort
+    "the wait only reaps; dispose reports whether the child ended"
+    (runAsync (waitUntil p (deadlineIn boundMs) (newCancelToken ())))
+
+-- The stop's answer, the milliseconds the stop took, and the dispose's answer,
+-- each reported apart. Only the stop is timed.
+stopAndDispose : Process p ->
+  Int ->
+  Deadline <Clock, Exec p | e> ->
+  <Clock, Exec p | e> (Result ProcessError StopResult, Int, Result ProcessError Unit)
+stopAndDispose p graceMs deadline =
+  let t0 = monotonic ()
+  let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
+  let ms = floatToInt ((monotonic () - t0) * 1000.0)
+  reapAfterStop p stopped
+  (stopped, ms, dispose p)
+
 stopSleeper : Int -> <Clock, Exec "/bin/sleep"> Option StopResult
 stopSleeper graceMs =
-  let deadline = runAsync (after (millis 5000))
+  let deadline = deadlineIn boundMs
   match runAsync (startUntil "/bin/sleep" sleeper deadline (newCancelToken ()))
-    Ok (Started p) =>
-      let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
-      match (stopped, dispose p)
-        (Ok result, Ok _) => Some result
-        _ => None
+    Ok (Started p) => match stopAndDispose p graceMs deadline
+      (Ok result, _, Ok _) => Some result
+      _ => None
     _ => None
 
 test "terminate on a disposed handle is ProcessClosed" =
@@ -370,44 +402,75 @@ test "zero grace goes straight to Kill" = expectTrue (match stopSleeper 0
   _ => False)
 
 stubborn : SpawnOptions
-stubborn =
-  { options | argv = ["-c", "trap '' TERM; exec sleep 30"], group = OwnGroup }
+stubborn = { options |
+  argv = ["-c", "trap '' TERM; echo ready; exec sleep 30"],
+  stdout = Piped,
+  group = OwnGroup,
+}
 
-deadlineIn : Int -> <Clock, Exec "/bin/sh"> Deadline <Clock, Exec "/bin/sh">
-deadlineIn ms = runAsync (after (millis ms))
-
-stopStubborn : (Int, Int) -> <Clock, Exec "/bin/sh"> Option StopResult
+-- The child reports readiness once its TERM trap is installed, so a Terminate
+-- sent after the read cannot land before the trap. A child that never reports
+-- ends the start at its `boundMs` deadline, is killed, and gives an `Err`.
+-- A stop that ends in `KillTimedOut` is still an `Ok`, so the row can name it.
+stopStubborn : (Int, Int) ->
+  <Clock, Exec "/bin/sh"> Result String (StopResult, Int)
 stopStubborn (deadlineMs, graceMs) =
-  let start = deadlineIn 5000
+  let start = deadlineIn boundMs
   match runAsync (startUntil "/bin/sh" stubborn start (newCancelToken ()))
     Ok (Started p) =>
-      let deadline = deadlineIn deadlineMs
-      let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
-      match (stopped, dispose p)
-        (Ok result, Ok _) => Some result
-        _ => None
-    _ => None
+      match runAsync (readUntil p ChildStdout 100 start (newCancelToken ()))
+        Ok (Read _) => match stopAndDispose p graceMs (deadlineIn deadlineMs)
+          (Ok KillTimedOut, ms, _) => Ok (KillTimedOut, ms)
+          (Ok result, ms, Ok _) => Ok (result, ms)
+          (Ok result, ms, Err _) =>
+            Err
+              "\{showResult result} after \{intToString ms} ms, then dispose failed"
+          (Err _, _, _) => Err "the stop answered an error"
+        _ =>
+          match stopAndDispose p 0 (deadlineIn boundMs)
+            (_, _, disposed) =>
+              bestEffort "the child is being abandoned" disposed
+          Err "the child never reported ready within \{intToString boundMs} ms"
+    _ => Err "the child did not start"
+
+showStatus : ExitStatus -> String
+showStatus (Exited code) = "Exited \{intToString code}"
+showStatus (Signalled sig core) = "Signalled \{intToString sig} \{debug core}"
+
+showResult : StopResult -> String
+showResult (Stopped status) = "Stopped \{showStatus status}"
+showResult (Killed status) = "Killed \{showStatus status}"
+showResult KillTimedOut = "KillTimedOut"
 
 test "the Terminate grace wait ends at the caller deadline" =
-  let t0 = monotonic ()
-  let result = stopStubborn (1000, 3000)
-  let ms = floatToInt ((monotonic () - t0) * 1000.0)
-  expectTrue (match result
-    Some (Killed _) => ms < 2500
-    _ => False)
+  let grace = 10000
+  match stopStubborn (1000, grace)
+    Ok (result, ms) =>
+      labelFail
+        "\{showResult result} after \{intToString ms} ms"
+        (expectTrue (match result
+          Killed _ => ms < grace
+          _ => False))
+    Err why => fail why
 
-test "an expired deadline still observes the child reaped by Kill" = expectTrue
-  (match stopStubborn (-1, 0)
-    Some (Killed _) => True
-    _ => False)
+test "an expired deadline still observes the child reaped by Kill" =
+  match stopStubborn (-1, 0)
+    Ok (result, ms) =>
+      labelFail
+        "\{showResult result} after \{intToString ms} ms"
+        (expectTrue (match result
+          Killed _ => True
+          _ => False))
+    Err why => fail why
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "sleep" false) (mem "expiredNow" false) (mem "spawn" false) (mem "liftIO" false) (mem "yield" false))))
-(DUse false (UseGroup ("process") ((mem "SpawnOptions" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ExitStatus" true) (mem "OutputStream" true) (mem "ProcessError" true) (mem "closeStdin" false) (mem "dispose" false) (mem "submit" false) (mem "abortStart" false) (mem "LaunchProgress" true) (mem "StartError" true))))
+(DUse false (UseGroup ("process") ((mem "SpawnOptions" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ExitStatus" true) (mem "OutputStream" true) (mem "ProcessError" true) (mem "closeStdin" false) (mem "dispose" false) (mem "submit" false) (mem "abortStart" false) (mem "LaunchProgress" true) (mem "StartError" true) (mem "ProcessSignal" true) (mem "signal" false))))
 (DUse false (UseGroup ("process_async") ((mem "newCancelToken" false) (mem "cancel" false) (mem "cancelled" false) (mem "after" false) (mem "deadlineWait" false) (mem "startUntil" false) (mem "waitUntil" false) (mem "Deadline" false) (mem "WaitResult" true) (mem "readUntil" false) (mem "ReadResult" true) (mem "writeUntil" false) (mem "WriteResult" true) (mem "StartResult" true) (mem "LaunchStop" true) (mem "terminateUntil" false) (mem "StopResult" true))))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "decodeUtf8" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trim" false))))
 (DUse false (UseGroup ("time") ((mem "millis" false) (mem "monotonic" false))))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "labelFail" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit)) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "pipedOptions" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SpawnOptions")))
@@ -440,27 +503,43 @@ test "an expired deadline still observes the child reaped by Kill" = expectTrue
 (DTest false "a backpressured worker does not prevent another worker or status progress" (EBlock (DoLet false false (PVar "stalled") (EApp (EVar "pipedOptions") (EListLit (ELit (LString "-c")) (ELit (LString "sleep 0.3; wc -c"))))) (DoLet false false (PVar "echo") (EApp (EVar "pipedOptions") (EListLit))) (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoLet false false (PVar "first") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stalled")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "second") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/cat"))) (EVar "echo")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "result") (EMatch (ETuple (EVar "first") (EVar "second")) (arm (PTuple (PCon "Ok" (PCon "Started" (PVar "a"))) (PCon "Ok" (PCon "Started" (PVar "b")))) () (EBlock (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoLet false false (PVar "progress") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "status") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "offset") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "writing") (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EApp (EVar "writeUntil") (EVar "a")) (EApp (EVar "encodeUtf8") (EApp (EApp (EVar "repeat") (ELit (LInt 1000000))) (ELit (LString "x"))))) (EVar "deadline")) (EVar "token"))) (ELam ((PVar "outcome")) (EApp (EVar "liftIO") (ELam (PWild) (EMatch (EVar "outcome") (arm (PCon "Ok" (PCon "WriteCancelled" (PVar "n"))) () (EApp (EApp (EVar "setRef") (EVar "offset")) (EVar "n"))) (arm PWild () (ELit LUnit)))))))) (DoLet false false (PVar "concurrent") (EApp (EApp (EVar "deferThen") (EApp (EVar "spawn") (EVar "writing"))) (ELam (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "setRef") (EVar "status")) (EVar "True")))))))) (ELam (PWild) (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EApp (EVar "writeUntil") (EVar "b")) (EApp (EVar "encodeUtf8") (ELit (LString "ready")))) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (ELam ((PVar "sent")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "b")) (EVar "ChildStdout")) (ELit (LInt 100))) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (ELam ((PVar "received")) (EApp (EApp (EVar "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 100))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "progress")) (EBinOp "&&" (EUnOp "!" (EVar "status")) (EMatch (ETuple (EVar "sent") (EVar "received")) (arm (PTuple (PCon "Ok" (PCon "Written" (PLit (LInt 5)))) (PCon "Ok" (PCon "Read" (PVar "bytes")))) () (EBinOp "==" (EApp (EVar "decodeUtf8") (EVar "bytes")) (EApp (EVar "Some") (ELit (LString "ready"))))) (arm PWild () (EVar "False")))))) (DoExpr (EApp (EVar "cancel") (EVar "token"))))))))))))))))) (DoExpr (EApp (EVar "runAsync") (EVar "concurrent"))) (DoLet false false (PVar "closedA") (EApp (EVar "closeStdin") (EVar "a"))) (DoLet false false (PVar "closedB") (EApp (EVar "closeStdin") (EVar "b"))) (DoLet false false (PVar "observed") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "a")) (EVar "ChildStdout")) (ELit (LInt 100))) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "exitedA") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "a")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "exitedB") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "b")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "disposedA") (EApp (EVar "dispose") (EVar "a"))) (DoLet false false (PVar "disposedB") (EApp (EVar "dispose") (EVar "b"))) (DoExpr (EMatch (ETuple (EVar "observed") (EVar "exitedA") (EVar "exitedB") (EVar "disposedA") (EVar "disposedB") (EVar "closedA") (EVar "closedB")) (arm (PTuple (PCon "Ok" (PCon "Read" (PVar "count"))) (PCon "Ok" (PCon "ChildExited" (PCon "Exited" (PLit (LInt 0))))) (PCon "Ok" (PCon "ChildExited" (PCon "Exited" (PLit (LInt 0))))) (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EUnOp "!" (EVar "progress")) (EUnOp "!" (EVar "status"))) (EBinOp ">" (EUnOp "!" (EVar "offset")) (ELit (LInt 0)))) (EBinOp "<" (EUnOp "!" (EVar "offset")) (ELit (LInt 1000000)))) (EBinOp "==" (EApp (EApp (EVar "map") (EVar "trim")) (EApp (EVar "decodeUtf8") (EVar "count"))) (EApp (EVar "Some") (EApp (EVar "intToString") (EUnOp "!" (EVar "offset"))))))) (arm PWild () (EVar "False")))))) (arm PWild () (EBlock (DoLet false false (PVar "cleanupDeadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoLet false false PWild (EApp (EApp (EVar "cleanupStart") (EVar "first")) (EVar "cleanupDeadline"))) (DoLet false false PWild (EApp (EApp (EVar "cleanupStart") (EVar "second")) (EVar "cleanupDeadline"))) (DoExpr (EVar "False")))))) (DoExpr (EApp (EVar "expectTrue") (EVar "result")))))
 (DTypeSig false "sleeper" (TyCon "SpawnOptions"))
 (DFunDef false "sleeper" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "30")))))))
+(DTypeSig false "boundMs" (TyCon "Int"))
+(DFunDef false "boundMs" () (ELit (LInt 5000)))
+(DTypeSig false "deadlineIn" (TyFun (TyCon "Int") (TyEffect ("Clock") (Some "e") (TyApp (TyCon "Deadline") (TyRow ("Clock") (Some "e"))))))
+(DFunDef false "deadlineIn" ((PVar "ms")) (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (EVar "ms")))))
+(DTypeSig false "reapAfterStop" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult")) (TyEffect ("Clock" (atom "Exec" (name "p"))) None (TyCon "Unit")))))
+(DFunDef false "reapAfterStop" (PWild (PCon "Ok" (PCon "Stopped" PWild))) (ELit LUnit))
+(DFunDef false "reapAfterStop" (PWild (PCon "Ok" (PCon "Killed" PWild))) (ELit LUnit))
+(DFunDef false "reapAfterStop" ((PVar "p") PWild) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child may already be gone"))) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Kill")))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the wait only reaps; dispose reports whether the child ended"))) (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "p")) (EApp (EVar "deadlineIn") (EVar "boundMs"))) (EApp (EVar "newCancelToken") (ELit LUnit))))))))
+(DTypeSig false "stopAndDispose" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyEffect ("Clock" (atom "Exec" (name "p"))) (Some "e") (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult")) (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Unit"))))))))
+(DFunDef false "stopAndDispose" ((PVar "p") (PVar "graceMs") (PVar "deadline")) (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonic") (ELit LUnit))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoLet false false (PVar "ms") (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EApp (EVar "monotonic") (ELit LUnit)) (EVar "t0")) (ELit (LFloat 1000.0))))) (DoExpr (EApp (EApp (EVar "reapAfterStop") (EVar "p")) (EVar "stopped"))) (DoExpr (ETuple (EVar "stopped") (EVar "ms") (EApp (EVar "dispose") (EVar "p"))))))
 (DTypeSig false "stopSleeper" (TyFun (TyCon "Int") (TyEffect ("Clock" (atom "Exec" "/bin/sleep")) None (TyApp (TyCon "Option") (TyCon "StopResult")))))
-(DFunDef false "stopSleeper" ((PVar "graceMs")) (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sleep"))) (EVar "sleeper")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoExpr (EMatch (ETuple (EVar "stopped") (EApp (EVar "dispose") (EVar "p"))) (arm (PTuple (PCon "Ok" (PVar "result")) (PCon "Ok" PWild)) () (EApp (EVar "Some") (EVar "result"))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))))
+(DFunDef false "stopSleeper" ((PVar "graceMs")) (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "deadlineIn") (EVar "boundMs"))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sleep"))) (EVar "sleeper")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EMatch (EApp (EApp (EApp (EVar "stopAndDispose") (EVar "p")) (EVar "graceMs")) (EVar "deadline")) (arm (PTuple (PCon "Ok" (PVar "result")) PWild (PCon "Ok" PWild)) () (EApp (EVar "Some") (EVar "result"))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))))
 (DTest false "terminate on a disposed handle is ProcessClosed" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "options")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "exited") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "p")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "disposed") (EApp (EVar "dispose") (EVar "p"))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (ELit (LInt 100)))) (EVar "deadline")))) (DoExpr (EApp (EVar "expectTrue") (EMatch (ETuple (EVar "exited") (EVar "disposed") (EVar "stopped")) (arm (PTuple (PCon "Ok" (PCon "ChildExited" PWild)) (PCon "Ok" PWild) (PCon "Err" (PCon "ProcessClosed"))) () (EVar "True")) (arm PWild () (EVar "False"))))))) (arm PWild () (EApp (EVar "expectTrue") (EVar "False")))))))
 (DTest false "a child that honours Terminate within grace is Stopped" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopSleeper") (ELit (LInt 2000))) (arm (PCon "Some" (PCon "Stopped" (PCon "Signalled" PWild PWild))) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTest false "zero grace goes straight to Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopSleeper") (ELit (LInt 0))) (arm (PCon "Some" (PCon "Killed" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTypeSig false "stubborn" (TyCon "SpawnOptions"))
-(DFunDef false "stubborn" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "trap '' TERM; exec sleep 30")))) (fa "group" (EVar "OwnGroup")))))
-(DTypeSig false "deadlineIn" (TyFun (TyCon "Int") (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" "/bin/sh")) None)))))
-(DFunDef false "deadlineIn" ((PVar "ms")) (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (EVar "ms")))))
-(DTypeSig false "stopStubborn" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Option") (TyCon "StopResult")))))
-(DFunDef false "stopStubborn" ((PTuple (PVar "deadlineMs") (PVar "graceMs"))) (EBlock (DoLet false false (PVar "start") (EApp (EVar "deadlineIn") (ELit (LInt 5000)))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stubborn")) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "deadlineIn") (EVar "deadlineMs"))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoExpr (EMatch (ETuple (EVar "stopped") (EApp (EVar "dispose") (EVar "p"))) (arm (PTuple (PCon "Ok" (PVar "result")) (PCon "Ok" PWild)) () (EApp (EVar "Some") (EVar "result"))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))))
-(DTest false "the Terminate grace wait ends at the caller deadline" (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonic") (ELit LUnit))) (DoLet false false (PVar "result") (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (ELit (LInt 3000))))) (DoLet false false (PVar "ms") (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EApp (EVar "monotonic") (ELit LUnit)) (EVar "t0")) (ELit (LFloat 1000.0))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Some" (PCon "Killed" PWild)) () (EBinOp "<" (EVar "ms") (ELit (LInt 2500)))) (arm PWild () (EVar "False")))))))
-(DTest false "an expired deadline still observes the child reaped by Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Some" (PCon "Killed" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
+(DFunDef false "stubborn" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "trap '' TERM; echo ready; exec sleep 30")))) (fa "stdout" (EVar "Piped")) (fa "group" (EVar "OwnGroup")))))
+(DTypeSig false "stopStubborn" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "StopResult") (TyCon "Int"))))))
+(DFunDef false "stopStubborn" ((PTuple (PVar "deadlineMs") (PVar "graceMs"))) (EBlock (DoLet false false (PVar "start") (EApp (EVar "deadlineIn") (EVar "boundMs"))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stubborn")) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "p")) (EVar "ChildStdout")) (ELit (LInt 100))) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Read" PWild)) () (EMatch (EApp (EApp (EApp (EVar "stopAndDispose") (EVar "p")) (EVar "graceMs")) (EApp (EVar "deadlineIn") (EVar "deadlineMs"))) (arm (PTuple (PCon "Ok" (PCon "KillTimedOut")) (PVar "ms") PWild) () (EApp (EVar "Ok") (ETuple (EVar "KillTimedOut") (EVar "ms")))) (arm (PTuple (PCon "Ok" (PVar "result")) (PVar "ms") (PCon "Ok" PWild)) () (EApp (EVar "Ok") (ETuple (EVar "result") (EVar "ms")))) (arm (PTuple (PCon "Ok" (PVar "result")) (PVar "ms") (PCon "Err" PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms, then dispose failed"))))) (arm (PTuple (PCon "Err" PWild) PWild PWild) () (EApp (EVar "Err") (ELit (LString "the stop answered an error")))))) (arm PWild () (EBlock (DoExpr (EMatch (EApp (EApp (EApp (EVar "stopAndDispose") (EVar "p")) (ELit (LInt 0))) (EApp (EVar "deadlineIn") (EVar "boundMs"))) (arm (PTuple PWild PWild (PVar "disposed")) () (EApp (EApp (EVar "bestEffort") (ELit (LString "the child is being abandoned"))) (EVar "disposed"))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the child never reported ready within ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "boundMs")))) (ELit (LString " ms"))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the child did not start"))))))))
+(DTypeSig false "showStatus" (TyFun (TyCon "ExitStatus") (TyCon "String")))
+(DFunDef false "showStatus" ((PCon "Exited" (PVar "code"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Exited ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ""))))
+(DFunDef false "showStatus" ((PCon "Signalled" (PVar "sig") (PVar "core"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Signalled ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sig")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "core")))) (ELit (LString ""))))
+(DTypeSig false "showResult" (TyFun (TyCon "StopResult") (TyCon "String")))
+(DFunDef false "showResult" ((PCon "Stopped" (PVar "status"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Stopped ")) (EApp (EVar "$core.display") (EApp (EVar "showStatus") (EVar "status")))) (ELit (LString ""))))
+(DFunDef false "showResult" ((PCon "Killed" (PVar "status"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Killed ")) (EApp (EVar "$core.display") (EApp (EVar "showStatus") (EVar "status")))) (ELit (LString ""))))
+(DFunDef false "showResult" ((PCon "KillTimedOut")) (ELit (LString "KillTimedOut")))
+(DTest false "the Terminate grace wait ends at the caller deadline" (EBlock (DoLet false false (PVar "grace") (ELit (LInt 10000))) (DoExpr (EMatch (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (EVar "grace"))) (arm (PCon "Ok" (PTuple (PVar "result") (PVar "ms"))) () (EApp (EApp (EVar "labelFail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms")))) (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Killed" PWild) () (EBinOp "<" (EVar "ms") (EVar "grace"))) (arm PWild () (EVar "False")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "fail") (EVar "why")))))))
+(DTest false "an expired deadline still observes the child reaped by Kill" (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Ok" (PTuple (PVar "result") (PVar "ms"))) () (EApp (EApp (EVar "labelFail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms")))) (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Killed" PWild) () (EVar "True")) (arm PWild () (EVar "False")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "fail") (EVar "why")))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "runAsync" false) (mem "sleep" false) (mem "expiredNow" false) (mem "spawn" false) (mem "liftIO" false) (mem "yield" false))))
-(DUse false (UseGroup ("process") ((mem "SpawnOptions" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ExitStatus" true) (mem "OutputStream" true) (mem "ProcessError" true) (mem "closeStdin" false) (mem "dispose" false) (mem "submit" false) (mem "abortStart" false) (mem "LaunchProgress" true) (mem "StartError" true))))
+(DUse false (UseGroup ("process") ((mem "SpawnOptions" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ExitStatus" true) (mem "OutputStream" true) (mem "ProcessError" true) (mem "closeStdin" false) (mem "dispose" false) (mem "submit" false) (mem "abortStart" false) (mem "LaunchProgress" true) (mem "StartError" true) (mem "ProcessSignal" true) (mem "signal" false))))
 (DUse false (UseGroup ("process_async") ((mem "newCancelToken" false) (mem "cancel" false) (mem "cancelled" false) (mem "after" false) (mem "deadlineWait" false) (mem "startUntil" false) (mem "waitUntil" false) (mem "Deadline" false) (mem "WaitResult" true) (mem "readUntil" false) (mem "ReadResult" true) (mem "writeUntil" false) (mem "WriteResult" true) (mem "StartResult" true) (mem "LaunchStop" true) (mem "terminateUntil" false) (mem "StopResult" true))))
 (DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false) (mem "decodeUtf8" false))))
 (DUse false (UseGroup ("string") ((mem "repeat" false) (mem "trim" false))))
 (DUse false (UseGroup ("time") ((mem "millis" false) (mem "monotonic" false))))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "fail" false) (mem "labelFail" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "argv" (EListLit)) (fa "cwd" (ELit (LString "/tmp"))) (fa "env" (EListLit)) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "pipedOptions" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "SpawnOptions")))
@@ -493,16 +572,31 @@ test "an expired deadline still observes the child reaped by Kill" = expectTrue
 (DTest false "a backpressured worker does not prevent another worker or status progress" (EBlock (DoLet false false (PVar "stalled") (EApp (EVar "pipedOptions") (EListLit (ELit (LString "-c")) (ELit (LString "sleep 0.3; wc -c"))))) (DoLet false false (PVar "echo") (EApp (EVar "pipedOptions") (EListLit))) (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoLet false false (PVar "first") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stalled")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "second") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/cat"))) (EVar "echo")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "result") (EMatch (ETuple (EVar "first") (EVar "second")) (arm (PTuple (PCon "Ok" (PCon "Started" (PVar "a"))) (PCon "Ok" (PCon "Started" (PVar "b")))) () (EBlock (DoLet false false (PVar "token") (EApp (EVar "newCancelToken") (ELit LUnit))) (DoLet false false (PVar "progress") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "status") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "offset") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "writing") (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EApp (EVar "writeUntil") (EVar "a")) (EApp (EVar "encodeUtf8") (EApp (EApp (EVar "repeat") (ELit (LInt 1000000))) (ELit (LString "x"))))) (EVar "deadline")) (EVar "token"))) (ELam ((PVar "outcome")) (EApp (EVar "liftIO") (ELam (PWild) (EMatch (EVar "outcome") (arm (PCon "Ok" (PCon "WriteCancelled" (PVar "n"))) () (EApp (EApp (EVar "setRef") (EVar "offset")) (EVar "n"))) (arm PWild () (ELit LUnit)))))))) (DoLet false false (PVar "concurrent") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawn") (EVar "writing"))) (ELam (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawn") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "setRef") (EVar "status")) (EVar "True")))))))) (ELam (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EApp (EVar "writeUntil") (EVar "b")) (EApp (EVar "encodeUtf8") (ELit (LString "ready")))) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (ELam ((PVar "sent")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "b")) (EVar "ChildStdout")) (ELit (LInt 100))) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (ELam ((PVar "received")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 100))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "progress")) (EBinOp "&&" (EUnOp "!" (EVar "status")) (EMatch (ETuple (EVar "sent") (EVar "received")) (arm (PTuple (PCon "Ok" (PCon "Written" (PLit (LInt 5)))) (PCon "Ok" (PCon "Read" (PVar "bytes")))) () (EBinOp "==" (EApp (EVar "decodeUtf8") (EVar "bytes")) (EApp (EVar "Some") (ELit (LString "ready"))))) (arm PWild () (EVar "False")))))) (DoExpr (EApp (EVar "cancel") (EVar "token"))))))))))))))))) (DoExpr (EApp (EVar "runAsync") (EVar "concurrent"))) (DoLet false false (PVar "closedA") (EApp (EVar "closeStdin") (EVar "a"))) (DoLet false false (PVar "closedB") (EApp (EVar "closeStdin") (EVar "b"))) (DoLet false false (PVar "observed") (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "a")) (EVar "ChildStdout")) (ELit (LInt 100))) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "exitedA") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "a")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "exitedB") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "b")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "disposedA") (EApp (EVar "dispose") (EVar "a"))) (DoLet false false (PVar "disposedB") (EApp (EVar "dispose") (EVar "b"))) (DoExpr (EMatch (ETuple (EVar "observed") (EVar "exitedA") (EVar "exitedB") (EVar "disposedA") (EVar "disposedB") (EVar "closedA") (EVar "closedB")) (arm (PTuple (PCon "Ok" (PCon "Read" (PVar "count"))) (PCon "Ok" (PCon "ChildExited" (PCon "Exited" (PLit (LInt 0))))) (PCon "Ok" (PCon "ChildExited" (PCon "Exited" (PLit (LInt 0))))) (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EUnOp "!" (EVar "progress")) (EUnOp "!" (EVar "status"))) (EBinOp ">" (EUnOp "!" (EVar "offset")) (ELit (LInt 0)))) (EBinOp "<" (EUnOp "!" (EVar "offset")) (ELit (LInt 1000000)))) (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "trim")) (EApp (EVar "decodeUtf8") (EDictApp "count"))) (EApp (EVar "Some") (EApp (EVar "intToString") (EUnOp "!" (EVar "offset"))))))) (arm PWild () (EVar "False")))))) (arm PWild () (EBlock (DoLet false false (PVar "cleanupDeadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoLet false false PWild (EApp (EApp (EVar "cleanupStart") (EVar "first")) (EVar "cleanupDeadline"))) (DoLet false false PWild (EApp (EApp (EVar "cleanupStart") (EVar "second")) (EVar "cleanupDeadline"))) (DoExpr (EVar "False")))))) (DoExpr (EApp (EVar "expectTrue") (EVar "result")))))
 (DTypeSig false "sleeper" (TyCon "SpawnOptions"))
 (DFunDef false "sleeper" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "30")))))))
+(DTypeSig false "boundMs" (TyCon "Int"))
+(DFunDef false "boundMs" () (ELit (LInt 5000)))
+(DTypeSig false "deadlineIn" (TyFun (TyCon "Int") (TyEffect ("Clock") (Some "e") (TyApp (TyCon "Deadline") (TyRow ("Clock") (Some "e"))))))
+(DFunDef false "deadlineIn" ((PVar "ms")) (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (EVar "ms")))))
+(DTypeSig false "reapAfterStop" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult")) (TyEffect ("Clock" (atom "Exec" (name "p"))) None (TyCon "Unit")))))
+(DFunDef false "reapAfterStop" (PWild (PCon "Ok" (PCon "Stopped" PWild))) (ELit LUnit))
+(DFunDef false "reapAfterStop" (PWild (PCon "Ok" (PCon "Killed" PWild))) (ELit LUnit))
+(DFunDef false "reapAfterStop" ((PVar "p") PWild) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child may already be gone"))) (EApp (EApp (EVar "signal") (EVar "p")) (EVar "Kill")))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the wait only reaps; dispose reports whether the child ended"))) (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "p")) (EApp (EVar "deadlineIn") (EVar "boundMs"))) (EApp (EVar "newCancelToken") (ELit LUnit))))))))
+(DTypeSig false "stopAndDispose" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" (name "p"))) (Some "e"))) (TyEffect ("Clock" (atom "Exec" (name "p"))) (Some "e") (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "StopResult")) (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Unit"))))))))
+(DFunDef false "stopAndDispose" ((PVar "p") (PVar "graceMs") (PVar "deadline")) (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonic") (ELit LUnit))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoLet false false (PVar "ms") (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EApp (EVar "monotonic") (ELit LUnit)) (EVar "t0")) (ELit (LFloat 1000.0))))) (DoExpr (EApp (EApp (EVar "reapAfterStop") (EVar "p")) (EVar "stopped"))) (DoExpr (ETuple (EVar "stopped") (EVar "ms") (EApp (EVar "dispose") (EVar "p"))))))
 (DTypeSig false "stopSleeper" (TyFun (TyCon "Int") (TyEffect ("Clock" (atom "Exec" "/bin/sleep")) None (TyApp (TyCon "Option") (TyCon "StopResult")))))
-(DFunDef false "stopSleeper" ((PVar "graceMs")) (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sleep"))) (EVar "sleeper")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoExpr (EMatch (ETuple (EVar "stopped") (EApp (EVar "dispose") (EVar "p"))) (arm (PTuple (PCon "Ok" (PVar "result")) (PCon "Ok" PWild)) () (EApp (EVar "Some") (EVar "result"))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))))
+(DFunDef false "stopSleeper" ((PVar "graceMs")) (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "deadlineIn") (EVar "boundMs"))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sleep"))) (EVar "sleeper")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EMatch (EApp (EApp (EApp (EVar "stopAndDispose") (EVar "p")) (EVar "graceMs")) (EVar "deadline")) (arm (PTuple (PCon "Ok" (PVar "result")) PWild (PCon "Ok" PWild)) () (EApp (EVar "Some") (EVar "result"))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))))
 (DTest false "terminate on a disposed handle is ProcessClosed" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (ELit (LInt 5000)))))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/true"))) (EVar "options")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "exited") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "waitUntil") (EVar "p")) (EVar "deadline")) (EApp (EVar "newCancelToken") (ELit LUnit))))) (DoLet false false (PVar "disposed") (EApp (EVar "dispose") (EVar "p"))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (ELit (LInt 100)))) (EVar "deadline")))) (DoExpr (EApp (EVar "expectTrue") (EMatch (ETuple (EVar "exited") (EVar "disposed") (EVar "stopped")) (arm (PTuple (PCon "Ok" (PCon "ChildExited" PWild)) (PCon "Ok" PWild) (PCon "Err" (PCon "ProcessClosed"))) () (EVar "True")) (arm PWild () (EVar "False"))))))) (arm PWild () (EApp (EVar "expectTrue") (EVar "False")))))))
 (DTest false "a child that honours Terminate within grace is Stopped" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopSleeper") (ELit (LInt 2000))) (arm (PCon "Some" (PCon "Stopped" (PCon "Signalled" PWild PWild))) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTest false "zero grace goes straight to Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopSleeper") (ELit (LInt 0))) (arm (PCon "Some" (PCon "Killed" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTypeSig false "stubborn" (TyCon "SpawnOptions"))
-(DFunDef false "stubborn" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "trap '' TERM; exec sleep 30")))) (fa "group" (EVar "OwnGroup")))))
-(DTypeSig false "deadlineIn" (TyFun (TyCon "Int") (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Deadline") (TyRow ("Clock" (atom "Exec" "/bin/sh")) None)))))
-(DFunDef false "deadlineIn" ((PVar "ms")) (EApp (EVar "runAsync") (EApp (EVar "after") (EApp (EVar "millis") (EVar "ms")))))
-(DTypeSig false "stopStubborn" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyCon "Option") (TyCon "StopResult")))))
-(DFunDef false "stopStubborn" ((PTuple (PVar "deadlineMs") (PVar "graceMs"))) (EBlock (DoLet false false (PVar "start") (EApp (EVar "deadlineIn") (ELit (LInt 5000)))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stubborn")) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "deadlineIn") (EVar "deadlineMs"))) (DoLet false false (PVar "stopped") (EApp (EVar "runAsync") (EApp (EApp (EApp (EVar "terminateUntil") (EVar "p")) (EApp (EVar "millis") (EVar "graceMs"))) (EVar "deadline")))) (DoExpr (EMatch (ETuple (EVar "stopped") (EApp (EVar "dispose") (EVar "p"))) (arm (PTuple (PCon "Ok" (PVar "result")) (PCon "Ok" PWild)) () (EApp (EVar "Some") (EVar "result"))) (arm PWild () (EVar "None")))))) (arm PWild () (EVar "None"))))))
-(DTest false "the Terminate grace wait ends at the caller deadline" (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonic") (ELit LUnit))) (DoLet false false (PVar "result") (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (ELit (LInt 3000))))) (DoLet false false (PVar "ms") (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EApp (EVar "monotonic") (ELit LUnit)) (EVar "t0")) (ELit (LFloat 1000.0))))) (DoExpr (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Some" (PCon "Killed" PWild)) () (EBinOp "<" (EVar "ms") (ELit (LInt 2500)))) (arm PWild () (EVar "False")))))))
-(DTest false "an expired deadline still observes the child reaped by Kill" (EApp (EVar "expectTrue") (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Some" (PCon "Killed" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
+(DFunDef false "stubborn" () (ERecordUpdate (EVar "options") ((fa "argv" (EListLit (ELit (LString "-c")) (ELit (LString "trap '' TERM; echo ready; exec sleep 30")))) (fa "stdout" (EVar "Piped")) (fa "group" (EVar "OwnGroup")))))
+(DTypeSig false "stopStubborn" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock" (atom "Exec" "/bin/sh")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "StopResult") (TyCon "Int"))))))
+(DFunDef false "stopStubborn" ((PTuple (PVar "deadlineMs") (PVar "graceMs"))) (EBlock (DoLet false false (PVar "start") (EApp (EVar "deadlineIn") (EVar "boundMs"))) (DoExpr (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EVar "startUntil") (ELit (LString "/bin/sh"))) (EVar "stubborn")) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Started" (PVar "p"))) () (EMatch (EApp (EVar "runAsync") (EApp (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "p")) (EVar "ChildStdout")) (ELit (LInt 100))) (EVar "start")) (EApp (EVar "newCancelToken") (ELit LUnit)))) (arm (PCon "Ok" (PCon "Read" PWild)) () (EMatch (EApp (EApp (EApp (EVar "stopAndDispose") (EVar "p")) (EVar "graceMs")) (EApp (EVar "deadlineIn") (EVar "deadlineMs"))) (arm (PTuple (PCon "Ok" (PCon "KillTimedOut")) (PVar "ms") PWild) () (EApp (EVar "Ok") (ETuple (EVar "KillTimedOut") (EVar "ms")))) (arm (PTuple (PCon "Ok" (PVar "result")) (PVar "ms") (PCon "Ok" PWild)) () (EApp (EVar "Ok") (ETuple (EVar "result") (EVar "ms")))) (arm (PTuple (PCon "Ok" (PVar "result")) (PVar "ms") (PCon "Err" PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms, then dispose failed"))))) (arm (PTuple (PCon "Err" PWild) PWild PWild) () (EApp (EVar "Err") (ELit (LString "the stop answered an error")))))) (arm PWild () (EBlock (DoExpr (EMatch (EApp (EApp (EApp (EVar "stopAndDispose") (EVar "p")) (ELit (LInt 0))) (EApp (EVar "deadlineIn") (EVar "boundMs"))) (arm (PTuple PWild PWild (PVar "disposed")) () (EApp (EApp (EVar "bestEffort") (ELit (LString "the child is being abandoned"))) (EVar "disposed"))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the child never reported ready within ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "boundMs")))) (ELit (LString " ms"))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the child did not start"))))))))
+(DTypeSig false "showStatus" (TyFun (TyCon "ExitStatus") (TyCon "String")))
+(DFunDef false "showStatus" ((PCon "Exited" (PVar "code"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Exited ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ""))))
+(DFunDef false "showStatus" ((PCon "Signalled" (PVar "sig") (PVar "core"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Signalled ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "sig")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "core")))) (ELit (LString ""))))
+(DTypeSig false "showResult" (TyFun (TyCon "StopResult") (TyCon "String")))
+(DFunDef false "showResult" ((PCon "Stopped" (PVar "status"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Stopped ")) (EApp (EVar "$core.display") (EApp (EVar "showStatus") (EVar "status")))) (ELit (LString ""))))
+(DFunDef false "showResult" ((PCon "Killed" (PVar "status"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Killed ")) (EApp (EVar "$core.display") (EApp (EVar "showStatus") (EVar "status")))) (ELit (LString ""))))
+(DFunDef false "showResult" ((PCon "KillTimedOut")) (ELit (LString "KillTimedOut")))
+(DTest false "the Terminate grace wait ends at the caller deadline" (EBlock (DoLet false false (PVar "grace") (ELit (LInt 10000))) (DoExpr (EMatch (EApp (EVar "stopStubborn") (ETuple (ELit (LInt 1000)) (EVar "grace"))) (arm (PCon "Ok" (PTuple (PVar "result") (PVar "ms"))) () (EApp (EApp (EVar "labelFail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms")))) (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Killed" PWild) () (EBinOp "<" (EVar "ms") (EVar "grace"))) (arm PWild () (EVar "False")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "fail") (EVar "why")))))))
+(DTest false "an expired deadline still observes the child reaped by Kill" (EMatch (EApp (EVar "stopStubborn") (ETuple (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (arm (PCon "Ok" (PTuple (PVar "result") (PVar "ms"))) () (EApp (EApp (EVar "labelFail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "showResult") (EVar "result")))) (ELit (LString " after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ms")))) (ELit (LString " ms")))) (EApp (EVar "expectTrue") (EMatch (EVar "result") (arm (PCon "Killed" PWild) () (EVar "True")) (arm PWild () (EVar "False")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "fail") (EVar "why")))))

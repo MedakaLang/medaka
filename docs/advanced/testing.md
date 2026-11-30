@@ -305,7 +305,14 @@ Testing "total of one expense is its amount" [native] ... OK (100 tests passed)
   ok   ledger_test.mdk:9: valid accepts an ordinary expense [native]
 
 ledger_test.mdk: 3/3 passed
+
+ledger_test.mdk: total 4/4 passed
 ```
+
+A report with more than one section, or with more than one engine, closes with that
+`total` line, before any seed line. Its numbers are the `passed`, `failed` and
+`knownRed` of the `--json` summary: the line reads `P/T passed`, where T is
+`passed` + `failed` + `knownRed`.
 
 Three rules keep the privilege from leaking:
 
@@ -345,7 +352,10 @@ running doctests in ledger.mdk
 ledger.mdk: 1/1 passed
 ```
 
-A filter that matches nothing is an error, not a pass.
+A filter that matches nothing is an error, not a pass. On a directory, a file
+that matches nothing prints its own note and is not a failure; the run fails
+when a file failed or could not be run (its runner died, or it did not parse),
+or when the filter matched no file at all.
 
 ## Which engine runs the tests
 
@@ -354,8 +364,10 @@ compiles the file and runs the tests in the compiled program, so tests run the
 code your users will run, with access to files, subprocesses and the clock.
 
 `--engines eval` runs them in the interpreter instead, and `--engines
-eval,native` runs them under both and fails if either does. The interpreter used
-for tests is deliberately closed off from the machine: file and environment
-primitives are refused there, and printed output is captured.
+eval,native` runs them under both and fails if either does. `--engines wasm`
+runs them as WebAssembly under Node; it needs a Wasm emitter
+(`MEDAKA_WASM_EMITTER`), `wasm-tools` and `node`. The interpreter used for tests
+is deliberately closed off from the machine: file and environment primitives are
+refused there, and printed output is captured.
 [Engines and Targets](engines-and-targets.md) explains the difference and how to
 look up what each engine does with a given primitive.

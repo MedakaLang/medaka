@@ -64,6 +64,7 @@ import types.tc_types.{
   PredicateSlot(..), PredicateSlotArgs(..), MethodPredicateSlot(..),
   CDeclaredPrefix(..), BuiltinClasses(..)
 }
+import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   checkModulesChainReportFor, checkModulesEntryFullReportK, defaultDriveInputs,
   driveInputsFor, entrySplit
@@ -199,12 +200,11 @@ stdlibRows dir = do
     checkModulesChainReportFor
       (driveInputsFor None flat owned)
       False
-      None
       ""
       (Recording [])
-      runtimeDecls
-      coreDecls
-      (map (p => (fst p, desugarIn (fst p) (snd p))) pairs)
+      (resolveGraph
+        (openWalk runtimeDecls coreDecls)
+        (map (p => (fst p, desugarIn (fst p) (snd p))) pairs))
   graphRows <- publishedRows report
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   runtimeRows <- flatRows (driveInputsFor None True []) rsrc
@@ -217,13 +217,14 @@ flatRows : DriveInputs ->
   <IO, FileRead> Result String (List (String, PubScheme))
 flatRows inputs src = do
   (runtimeDecls, coreDecls) <- prelude ()
-  let (report, _) = checkModulesEntryFullReportK
-    inputs
-    False
-    None
-    runtimeDecls
-    coreDecls
-    [("__user__", desugar (parseLocated src))]
+  let (report, _) =
+    checkModulesEntryFullReportK
+      inputs
+      False
+      (resolveFile
+        (openWalk runtimeDecls coreDecls)
+        "__user__"
+        (desugar (parseLocated src)))
   match entrySplit report
     (_, rows, [], _) => Ok rows
     (_, _, errs, _) => Err "the file has \{length errs} type error(s)"
@@ -640,12 +641,15 @@ preludeInterface () = match !preludeInterfaceCell
   None =>
     let v = do
       (runtimeDecls, coreDecls) <- prelude ()
-      let _ = checkModulesChainReportFor defaultDriveInputs False (Some (
-        4364,
-        3,
-      )) "" (Recording []) runtimeDecls coreDecls [
-        ("m", desugarIn "m" (parseLocated "x = 1")),
-      ]
+      let _ =
+        checkModulesChainReportFor
+          defaultDriveInputs
+          False
+          ""
+          (Recording [])
+          (resolveGraph (keyedWalk runtimeDecls coreDecls (4364, 3)) [
+            ("m", desugarIn "m" (parseLocated "x = 1")),
+          ])
       match currentPreludeInterface ()
         [(_, pi)] => Ok pi
         sections => Err "expected one section, got \{length sections}"
@@ -1030,7 +1034,7 @@ identIn m ns name =
     (mkIdent ns (OriginModule m) name)
 
 allNs : List Ns
-allNs = [NsType, NsIface, NsMethod, NsCtor, NsField, NsValue]
+allNs = [NsType, NsIface, NsMethod, NsCtor, NsField, NsValue, NsEffect]
 
 hiddenDecl : (TabKey, (DataVis, List String, List Variant))
 hiddenDecl = (
@@ -1412,7 +1416,7 @@ test "a malformed component is refused at its path" =
       expectEqual
         (Some (
           "tabkey/tkbare.1",
-          "kind: unknown head; expected one of type, iface, method, ctor, field, value",
+          "kind: unknown head; expected one of type, iface, method, ctor, field, value, effect",
         ))
         (refusal (tabKeyOfSExp (node ["tkbare", "kind", "X"]))),
     ),

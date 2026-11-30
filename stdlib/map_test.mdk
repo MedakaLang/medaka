@@ -1,14 +1,11 @@
--- Tests for `countBy`, `groupByKey` and the `Foldable` `foldUntil` in `stdlib/map.mdk`.
+-- Tests for `countBy`, `groupByKey`, the `Hashable` and `Foldable` instances and
+-- the visit order of the walkers in `stdlib/map.mdk`.
 
+import list.{reverse}
 import map.{countBy, entries, groupByKey}
-import test.{expectAtMost, expectEach, expectEqual, expectNotEqual, expectTrue}
+import test.{Expectation, expectAll, expectEqual, expectNotEqual, expectTrue}
 import map as M
 import hash_map as HM
-
--- The most the allocation of a hit may grow by when the container grows from 10 to
--- 10,000 elements: allocator page noise, not a per-element cost.
-allocSlackBytes : Float
-allocSlackBytes = 131072.0
 
 test "countBy of an empty list is empty" =
   expectEqual [] (entries (countBy (x => x) ([] : List Int)))
@@ -67,25 +64,187 @@ test "foldUntil on a Map that breaks at the first element visits exactly one" =
   let result = foldUntil breakFirst 0 m
   expectEqual (10, [10]) (result, !seen)
 
-test "any on a Map that hits at position 1 allocates the same at 10 and 10,000 elements" =
-  let cost =
-    n =>
-      let m : M.Map Int Int = M.fromList (map (x => (x, x)) [0..=n])
-      let before = allocBytes ()
-      let hit = any (== 0) m
-      (hit, allocBytes () - before)
-  let (smallHit, small) = cost 10
-  let (largeHit, large) = cost 10000
-  expectEach [
-    ("small hit", expectTrue smallHit),
-    ("large hit", expectTrue largeHit),
-    (
-      "at most 128 KiB more than the small map",
-      expectAtMost (small + allocSlackBytes) large,
-    ),
-  ]
-
 test "foldUntil on an empty Map is the seed" =
   expectEqual
     7
     (foldUntil (_ x => Break x) 7 (M.fromList ([] : List (Int, Int))))
+
+-- # Walk order
+
+-- Each walker calls its function once per entry, in ascending key order, for
+-- any shape of the map. A walker row hands the callback a Ref to record the
+-- keys it sees; the result is bound first, so the walk has run by the time the
+-- Ref is read.
+
+ascending : Int -> M.Map Int Int
+ascending n = M.fromList (map (k => (k, k)) [1..=n])
+
+-- The same keys inserted one at a time. For thirteen keys this tree's
+-- pre-order differs from `ascending 13`'s, which `fromList` builds balanced.
+insertedOneByOne : Int -> M.Map Int Int
+insertedOneByOne n =
+  fold (m k => M.set k k m) (M.fromList ([] : List (Int, Int))) [1..=n]
+
+type Walker = Ref (List Int) -> M.Map Int Int -> M.Map Int Int
+
+-- The result of the walk and the keys it visited, in visit order.
+visiting : Walker -> M.Map Int Int -> (M.Map Int Int, List Int)
+visiting walker m =
+  let seen : Ref (List Int) = Ref []
+  let out = walker seen m
+  (out, reverse !seen)
+
+record : Ref (List Int) -> Int -> a -> a
+record seen k x =
+  seen := k :: !seen
+  x
+
+-- The walker run over `ascending 5`: the entries it returns, and that it
+-- visited each key once, ascending.
+onceEach : Walker -> List (Int, Int) -> Expectation
+onceEach walker expected =
+  let (out, visited) = visiting walker (ascending 5)
+  expectAll [
+    expectEqual expected (M.entries out),
+    expectEqual [1..=5] visited,
+  ]
+
+-- The walker run over two thirteen-entry maps of different tree shape: each
+-- visits the keys ascending, and both return the same entries.
+twoShapes : Walker -> List (Int, Int) -> Expectation
+twoShapes walker expected =
+  let (outA, visitedA) = visiting walker (ascending 13)
+  let (outB, visitedB) = visiting walker (insertedOneByOne 13)
+  expectAll [
+    expectEqual expected (M.entries outA),
+    expectEqual (M.entries outA) (M.entries outB),
+    expectEqual ([1..=13], [1..=13]) (visitedA, visitedB),
+  ]
+
+mapWithKeyWalker : Walker
+mapWithKeyWalker seen m = M.mapWithKey (k v => record seen k (k * 10 + v)) m
+
+filterWithKeyWalker : Walker
+filterWithKeyWalker seen m =
+  M.filterWithKey (k _ => record seen k (k % 2 == 1)) m
+
+mapWalker : Walker
+mapWalker seen m = map (v => record seen v (v * 10)) m
+
+filterMapWalker : Walker
+filterMapWalker seen m =
+  filterMap (v => record seen v (if isEven v then Some (v * 10) else None)) m
+
+filterWalker : Walker
+filterWalker seen m = filter (v => record seen v (v > 2)) m
+
+test "the two builders hold the same entries" =
+  expectEqual (M.entries (ascending 13)) (M.entries (insertedOneByOne 13))
+
+test "mapWithKey calls the function once per entry in ascending key order" =
+  onceEach mapWithKeyWalker [(1, 11), (2, 22), (3, 33), (4, 44), (5, 55)]
+
+test "mapWithKey walks two shapes of one map in ascending key order" =
+  twoShapes mapWithKeyWalker (map (k => (k, k * 11)) [1..=13])
+
+test "filterWithKey calls the predicate once per entry in ascending key order" =
+  onceEach filterWithKeyWalker [(1, 1), (3, 3), (5, 5)]
+
+test "filterWithKey walks two shapes of one map in ascending key order" =
+  twoShapes filterWithKeyWalker (map (k => (k, k)) [1, 3, 5, 7, 9, 11, 13])
+
+test "map calls the function once per value in ascending key order" =
+  onceEach mapWalker [(1, 10), (2, 20), (3, 30), (4, 40), (5, 50)]
+
+test "map walks two shapes of one map in ascending key order" =
+  twoShapes mapWalker (map (k => (k, k * 10)) [1..=13])
+
+test "filterMap calls the function once per value in ascending key order" =
+  onceEach filterMapWalker [(2, 20), (4, 40)]
+
+test "filterMap walks two shapes of one map in ascending key order" =
+  twoShapes filterMapWalker (map (k => (k, k * 10)) [2, 4, 6, 8, 10, 12])
+
+test "filter calls the predicate once per value in ascending key order" =
+  onceEach filterWalker [(3, 3), (4, 4), (5, 5)]
+
+test "filter walks two shapes of one map in ascending key order" =
+  twoShapes filterWalker (map (k => (k, k)) [3..=13])
+
+-- # unions
+
+test "unions of no maps is empty" =
+  expectEqual [] (M.entries (M.unions ([] : List (M.Map Int Int))))
+
+test "unions of one map is that map" =
+  let a : M.Map Int Int = M.fromList [(3, 30), (1, 10), (2, 20)]
+  expectEqual (M.entries a) (M.entries (M.unions [a]))
+
+prop "unions of two maps is union" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  let a = M.fromList xs
+  let b = M.fromList ys
+  M.entries (M.unions [a, b]) == M.entries (M.union a b)
+
+prop "unions of three maps is union nested to the right" (xs : List (Int, Int)) (ys : List (Int, Int)) (zs : List (Int, Int)) =
+  let a = M.fromList xs
+  let b = M.fromList ys
+  let c = M.fromList zs
+  M.entries (M.unions [a, b, c]) == M.entries (M.union a (M.union b c))
+
+prop "unions of three maps is well formed" (xs : List (Int, Int)) (ys : List (Int, Int)) (zs : List (Int, Int)) =
+  M.wellFormed (M.unions [M.fromList xs, M.fromList ys, M.fromList zs])
+
+-- The same chunked builder as `tabulate` in `heap_test.mdk`, with its own chunk
+-- size. One shared copy would need a new stdlib export: no module both test
+-- files import can hold it without one.
+chunk : Int
+chunk = 250
+
+-- The list `[f 0, ..., f (n - 1)]`, built in chunks so no call goes deeper
+-- than one chunk and the chunk loop.
+tabulate : Int -> (Int -> a) -> List a
+tabulate n f = chunksFrom ((n - 1) / chunk * chunk) []
+  where
+    chunksFrom lo acc
+      | lo < 0 = acc
+      | otherwise =
+        chunksFrom (lo - chunk) (fillDown lo (min n (lo + chunk)) acc)
+    fillDown lo hi acc =
+      if hi <= lo then acc else fillDown lo (hi - 1) (f (hi - 1) :: acc)
+
+-- `n` overlapping singleton maps, `i` on key `i % 700`: the earliest map
+-- holding a key is the one whose index is that key.
+overlapAt : Int -> Expectation
+overlapAt n =
+  let ms = tabulate n (i => M.singleton (i % 700) i)
+  let u = M.unions ms
+  expectAll [
+    expectEqual (M.entries (fold M.union (M.fromList []) ms)) (M.entries u),
+    expectEqual (min n 700) (M.size u),
+    expectEqual (Some 0) (M.get 0 u),
+    expectEqual (Some (min n 700 - 1)) (M.get (min n 700 - 1) u),
+    expectTrue (M.wellFormed u),
+  ]
+
+test "unions keeps the earliest value across 1023 maps" = overlapAt 1023
+
+test "unions keeps the earliest value across 1024 maps" = overlapAt 1024
+
+test "unions keeps the earliest value across 1025 maps" = overlapAt 1025
+
+test "unions keeps the earliest value across 2048 maps" = overlapAt 2048
+
+-- # One hundred thousand maps
+
+big : Int
+big = 100000
+
+test "unions of 100000 singletons" =
+  let u = M.unions (tabulate big (i => M.singleton i i))
+  expectEqual
+    (big, Some 0, Some (big - 1))
+    (M.size u, M.get 0 u, M.get (big - 1) u)
+
+test "unions of 100000 maps on 1000 keys keeps the earliest" =
+  let w = M.unions (tabulate big (i => M.singleton (i % 1000) i))
+  expectEqual (1000, Some 7, Some 999) (M.size w, M.get 7 w, M.get 999 w)

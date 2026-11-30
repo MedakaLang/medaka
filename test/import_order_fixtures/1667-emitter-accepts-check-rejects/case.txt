@@ -31,15 +31,12 @@ So `check`/`run`/`build` are order-INVARIANT for this program (both orderings
 reject identically) -- this case needs NO row in test/IMPORT-ORDER-LEDGER.txt and
 is graded there as an ordinary invariant case.
 
-The RAW EMITTER (`./medaka_emitter <runtime> <core> main.mdk <workdir>`),
-independently invoked outside the gate, in BOTH orderings: exit 0, a complete
-362890-byte LLVM IR module on stdout, empty stderr. That is the #1667 disagreement
-this fixture exists to enroll: the emitter accepts what all three front-end-facing
-drivers (`check`/`run`/`build`) reject, and it does so REGARDLESS of import order
--- i.e. this case is expected to classify DISAGREE in
-test/EMITTER-VERDICT-LEDGER.txt, not AGREE, and its pinned set has exactly one
-distinct signature (both orderings agree with each other; only the FRONT vs
-EMITTER halves disagree).
+The shape this fixture enrolls is #1667's: a RAW EMITTER
+(`./medaka_emitter <runtime> <core> main.mdk <workdir>`) that accepts, with IR on
+stdout, what all three front-end-facing drivers (`check`/`run`/`build`) reject.
+The emitter rejects it in both orderings (`check=1;emit=3:noir`), so the case
+AGREES and test/EMITTER-VERDICT-LEDGER.txt carries no row for it: the gate fails
+by name if the emitter accepts it again.
 
 See #1667 (emitter accepts a program check/run/build reject) and
 test/EMITTER-VERDICT-LEDGER.txt's own header.

@@ -40,6 +40,7 @@ import driver.diagnostics.{
 }
 import driver.front_gate.{cliStdlibExports}
 import frontend.desugar_cache.{desugaredPrelude}
+import frontend.resolve.{openWalk, resolveGraph}
 import frontend.parser.{parseLocated}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey, omFromNames}
 import support.stage_count.{stageExit}
@@ -253,9 +254,9 @@ elaborateCore runtimeSrc coreSrc =
       defaultDriveInputs
       False
       None
-      (desugaredPrelude runtimeSrc)
-      (desugaredPrelude coreSrc)
-      []
+      (resolveGraph
+        (openWalk (desugaredPrelude runtimeSrc) (desugaredPrelude coreSrc))
+        [])
   match report.trChecked
     None =>
       Err "medaka interface write: the elaboration left no checked program"

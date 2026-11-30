@@ -409,7 +409,7 @@ mapWithKey _f _
 ```
 
 The map with the function applied to every value, where the function also
-receives the key.
+receives the key. The function runs once per entry, in ascending key order.
 
 `map` is the form whose function sees only the value.
 
@@ -427,7 +427,8 @@ filterWithKey : Ord k => (k -> v -> <e> Bool) -> Map k v -> <e> Map k v
 filterWithKey _p _
 ```
 
-The entries whose key and value satisfy the predicate.
+The entries whose key and value satisfy the predicate. The predicate runs
+once per entry, in ascending key order.
 
 `filter` is the form whose predicate sees only the value.
 
@@ -452,6 +453,21 @@ The entries of both maps. On a shared key, the first map's value wins.
 ```medaka
 > getOr 0 1 (union (fromList [(1, 1)]) (fromList [(1, 2), (2, 2)]))
 1
+```
+
+### `unions`
+
+```
+unions : Ord k => List (Map k v) -> Map k v
+unions ms
+```
+
+The entries of every map in the list. On a key in more than one map, the
+earliest map's value wins, so `unions [a, b]` is `union a b`.
+
+```medaka
+> entries (unions [fromList [(1, "a")], fromList [(1, "b"), (2, "b")]])
+[(1, "a"), (2, "b")]
 ```
 
 ### `unionWith`
@@ -583,7 +599,8 @@ this is `index m k` where `get` is `get k m`.
 impl Mappable (Map k)
 ```
 
-`map` applies a function to every value, keeping the keys.
+`map` applies a function to every value, keeping the keys. The function
+runs once per entry, in ascending key order.
 
 ```medaka
 > values (map (n => n * 10) (fromList [(1, 1), (2, 2)]))
@@ -597,8 +614,8 @@ impl Filterable (Map k)
 ```
 
 `filter` and `filterMap` test each value, keeping the keys of the
-entries that survive. `filterWithKey` is the form that also sees the
-key.
+entries that survive. The function runs once per entry, in ascending key
+order. `filterWithKey` is the form that also sees the key.
 
 ### `Foldable (Map k)`
 

@@ -1,0 +1,6 @@
+[package]
+name = "app"
+description = """
+[dependencies]
+like this, then run fetch
+"""

@@ -42,6 +42,7 @@ hasFoldable : List Decl -> Bool
 hasOrdering : List Decl -> Bool
 hostRows : String -> List (String, (List (String, String), a)) -> List (String, (String, a))
 hostSymbol : String -> List (String, String) -> Option String
+identModule : Ident -> String
 identOriginBuiltin : IdentOrigin
 identOriginFold : a -> (String -> a) -> IdentOrigin -> a
 identOriginOf : TyConOrigin -> Option IdentOrigin
@@ -49,6 +50,7 @@ ifaceIdMatches : String -> String -> Bool
 ifaceIdentity : TyConOrigin -> String -> String
 ifaceMethodName : IfaceMethod -> String
 implMethodName : ImplMethod -> String
+injectIntoLast : List Decl -> List (String, List Decl) -> List (String, List Decl)
 intMinLiteralHelp : String
 intMinLiteralMsg : String
 isBoxed64Head : String -> Bool

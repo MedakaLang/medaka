@@ -14,8 +14,9 @@ shrinking and issue-linked pins. Measured at `ed8859d99`: `--engines` appears in
 `Makefile` recipe and in no `.github/workflows/ci.yml` step, so the `make test` suite itself
 runs one engine (#3207).
 Exactly one gate asks for both, `test/diff_compiler_test_native.sh`, over three named
-modules (`stdlib/string.mdk`, `stdlib/list.mdk`, `stdlib/map.mdk`). Wasm stays deferred by
-decision. Do not cite §4.2 as the unit tier's anti-circularity
+modules (`stdlib/string.mdk`, `stdlib/list.mdk`, `stdlib/map.mdk`). `--engines wasm` exists as an
+opt-in third engine; nothing in `make test` passes it, and the stdlib suites' Wasm gate is
+its one consumer. Do not cite §4.2 as the unit tier's anti-circularity
 compensator; the differential/fixpoint floor (§4.4) is what actually supplies independence
 (TESTING-ARCHITECTURE §4). Original status line follows.
 
@@ -506,7 +507,8 @@ read "because the same assertions run on all three engines (§4.4)". They do not
 and `prop` run on the engine you ask for, and the
 default is the native backend alone.
 `medaka test --engines eval,native` (#2588) runs two and ANDs the exit codes, but nothing
-in `Makefile` or `ci.yml` passes it (#3207), and wasm is deferred by decision. What
+in `Makefile` or `ci.yml` passes it (#3207). `--engines wasm` is an opt-in third engine that
+nothing in `make test` passes; the stdlib suites' Wasm gate is its one consumer. What
 actually keeps the unit tier from being the sole oracle is the independent
 differential/fixpoint floor — `test/lib_engines_differential.sh` and the self-compile
 fixpoint — which is a separate tier that would catch the miscompile whether or not a

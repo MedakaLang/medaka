@@ -8,7 +8,8 @@ occurrence), and all of `Names: NM4` and `Names: NM5`, cite its sections. The
 decisions in §9 were run through the `decision-triage` skill; none is brought to Val, and
 she can overturn any of them on the epic.
 
-Every `file:line` below was read at `8d1488718`.
+Every `file:line` below was read at `8d1488718`, except in the last paragraph of §5.3,
+§5.4, §5.5 and decisions N8 to N13, which were read at `c1d78cb4d` (2026-11-27).
 
 ## 1. What exists
 
@@ -20,10 +21,10 @@ every stage that needs to know what the string means keeps a scope of its own.
 | stage | how it decides what a spelling means | sites |
 |---|---|---|
 | resolve, the check | a `Scope` of local names plus an `Env` of bare-name sets; returns errors, no tree | `checkExpr`, `frontend/resolve.mdk` |
-| resolve, the stamps | a second scope walk, `stampExpr`, called from the typechecker per binding group; a local gets the sentinel `0` | `resolve.mdk:4790`, `types/tc_module.mdk:624` |
-| `name_scope` | the ladder for values and methods, rungs 2 to 5; names its own module `""` | `frontend/name_scope.mdk` |
-| the typechecker | re-reads the import declarations: about fifty functions in `tc_scope`, `tc_env`, `tc_module`, `tc_decls`, `tc_init`, `tc_unify` and `typecheck` take a `DUse` list | `importFormRows` (`tc_scope.mdk:240`), `importDefinersOf` (`tc_module.mdk:2795`) |
-| the mark pass | its own `bound` map; renames local `let` binders; asks `name_scope` through the mangler's surfaces, not resolve's | `rewriteArgScoped` (`tc_mark.mdk:377`), `unitScopesOf` (`tc_mark.mdk:715`), `scopeClassFrom` (`tc_mark.mdk:729`) |
+| resolve, the stamps | a second scope walk, `stampExpr`, called from the typechecker per binding group; a local gets the sentinel `0` | `resolve.mdk:4790`, `checkBodyImpl` in `types/tc_module.mdk` |
+| `name_scope` | the ladder for values and methods, rungs 2 to 5, and each other namespace's rule (constructors, types, interfaces, effect labels: `namespaceBinding`); told its module's key, so its answers are `Ident`s | `frontend/name_scope.mdk` |
+| the typechecker | re-reads the import declarations: about fifty functions in `tc_scope`, `tc_env`, `tc_module`, `tc_decls`, `tc_init`, `tc_unify` and `typecheck` take a `DUse` list | `importFormRows` (`tc_scope.mdk:240`), `importDefinersOf` (`tc_module.mdk`) |
+| the mark pass | its own `bound` map; renames local `let` binders; asks the drive's scope answers, which are built from resolve's `NameScope` of each module, not a scope of its own | `rewriteArgScoped`, `scopeClassFrom` and `scopeAnswersOf` (`tc_mark.mdk`) |
 | the dependency graph | its own `bound` set | `freeEVars` (`tc_groups.mdk:1054`) |
 | inference | `teVars` keyed by name, with a separate `teIsLocal` flag | `tc_env.mdk:1796` |
 | the mangler | a `bound` set of local names; rewrites every other `EVar` to `m<hex>__name`; appends `$pm` to a local that spells a mangled target | `renameScoped` (`types/private_mangle.mdk:1713`) |
@@ -212,18 +213,9 @@ neither is one:
 
 ### 3.8 The type of the boundary
 
-Resolve's output is a value of a type only resolve can construct:
+Resolve's output is a value of a type only resolve can construct. `ResolvedModule` is one module's declarations, resolve errors and exports; `ResolvedProgram` is the prelude key, the runtime and core it resolved against, and the modules in dependency order. Both are `export data` in `compiler/frontend/resolve.mdk` and their constructors are private to it. The producers are `resolveFile`, `resolveGraph`, `resolveModuleIn` (the pass cache's one module), `assembleResolved` and `restrictResolved`; the readers are `resolvedModules`, `resolvedErrorsByModule`, `resolvedModuleErrors`, `resolvedExports` and `resolvedRejectedModules`.
 
-```medaka-nocheck: a proposed boundary type and its accessors, not yet declared
-export data ResolvedModule   -- constructor private to frontend/resolve.mdk
-resolvedDecls : ResolvedModule -> List Decl
-resolveErrors : ResolvedModule -> List ResError
-```
-
-Every typecheck driver takes `ResolvedModule`. Today none requires a resolved tree
-(`typecheck.mdk:943`), which is how #4956 (the resolve-less driver panics on an unbound
-method) and #3934 (`test --engines eval` resolves a user's `empty` to the prelude's)
-are possible. With the type, a front door that skips resolve does not compile.
+Every typecheck drive in `compiler/types/typecheck.mdk` takes a `ResolvedProgram`. A front door that skips resolve has no input to give a drive, so it does not compile. #4956 (the resolve-less driver panics on an unbound method) and #3934 (`test --engines eval` resolves a user's `empty` to the prelude's) were possible because the drives took raw trees. A method nothing binds in a module resolve rejected is a `T-UNBOUND` diagnostic; a miss in a module resolve accepted still panics (#1897).
 
 ## 4. Where the answer lives: the measurement
 
@@ -300,7 +292,7 @@ differential and by the selfhost fixpoint.
 | step | change | issue | reads the answer |
 |---|---|---|---|
 | a | `ERef` replaces `EVarId`. The existing stamp walk, still called from the typechecker, gives every local occurrence its `BinderId`. `PropParam` gains one. The validator's clauses 2 and 4 run. The two dead stampers are deleted. | #5261 | nothing new; `ERef n _` is read as `EVar n` was |
-| b | The stamp walk takes the module's `NameScope` and gives every top-level occurrence its `Ident`. `name_scope` covers the remaining namespaces. Constructors in patterns gain their origin field. Clauses 1 and 3 run. | #5262 | nothing new |
+| b | The stamp walk takes the module's `NameScope` and gives every top-level occurrence its `Ident`. `name_scope` covers the remaining namespaces. Constructors in patterns gain their origin field. Clauses 1 and 3 run. Cut into sub-steps b1 to b7 in §5.4. | #5262 | nothing new |
 | c | The walk moves in front of the typechecker and merges with the check walk. `ResolvedModule` is the typecheck drivers' input. The mark pass reads `Global (Ident NsMethod …)` instead of asking `scopeClassIn`. | #5263 | the mark pass |
 | d | `refindex`, the LSP and rename read the tree. | #5264 | tooling |
 
@@ -311,28 +303,91 @@ see: they read `EVar` today and will read `ERef`.
 
 ### 5.3 Every front door
 
-Every door that reaches the typechecker, with the function that runs resolve for it or
-`none`:
+Every door that reaches the typechecker, with the producer that makes the `ResolvedProgram` its drive takes. `internalFrontWalk` and `guardedFrontWalk` (`driver/diagnostics.mdk`) build the walk; `openWalk` is the no-guard walk and `keyedWalk` the same with a prelude key.
 
 | door | driver | resolve |
 |---|---|---|
-| the test engines' emitter child | `runEmitAsked`, `entries/entry_support.mdk` | none in the child (`ResolvedByGate`); the parent resolves: the module source by the gate, the examples by the doctest fold below |
-| `test`, exempt modules | `singleFileGateParts` (`resolveProgramG2`) and `exemptResolveGate` (`resolveModulesErrorsByFile`), `tools/test_cmd.mdk` | resolving (`exemptGateFail` refuses on resolve's errors) |
-| `test`, the doctest phase | `examplesResolved`, `singleExamplesResolved`, `tools/test_cmd.mdk`; synth bindings by `buildSynthDecls`, `tools/doctest.mdk` | resolving; `runChosen` runs only the examples these resolved |
-| LSP hover and completion | `projectEntryAnalysisOr`, `driver/diagnostics.mdk` | none on its drive (`checkModulesPartialK`); a kept analysis it reuses was resolved by the publish that kept it |
-| the playground | `queryResult`, `entries/playground_main.mdk` | none; the analyze before it resolved its own buffer |
-| `interface write` | `elaborateCore`, `tools/interface_cmd.mdk` | none |
-| the VM package harness | `runVmPackage` → `frontGate` (`driver/front_gate.mdk`) | resolving: it runs build's front gate (`resolveRefusal`) |
-| the REPL | `runPipeline`, `tools/repl.mdk` | resolving (`resolveProgram` before the drive) |
-| `medaka snapshot` | `workerRender` → `workerStages`, `tools/snapshot.mdk` (the types, IR and eval sections of one fixture) | none |
-| `entries/native_doctest_probe_main.mdk` | `runProbe` → `runNativeDoctests`, from raw `buildSynthResults` | none; not a door of `medaka test`: no gate, script or Makefile target builds it, and it exists so `test/typecheck_compiler_source.sh` typechecks `tools.native_doctest`; the doctest verdict is `examplesResolved` and `singleExamplesResolved` in `tools/test_cmd.mdk` |
+| `check`, `run`, `check-policy`, the LSP and `check --json` faces | `frontEnd`, `driver/diagnostics.mdk` | `resolveFile` (one file) or `resolveGraph`; the `DriveUnblocked` policy resolves per module through the pass cache (`resolveModuleIn`, `assembleResolved`) and drives `restrictResolved` of the modules a rejection does not block |
+| `build`'s gate, the VM package harness | `frontGate`, `driver/front_gate.mdk`; `runVmPackage` | `gateResolve` (`resolveFile` or `resolveGraph`); the value is `FrontGraph.fgResolved`, handed to the child as `ResolvedByGate` |
+| the test engines' emitter child | `runEmitAsked`, `driveModulesGo`, `entries/entry_support.mdk` | gated: the gate's value (`ResolvedByGate`). Ungated: `resolveGraph` once, and `refuseResolved` refuses a program that resolve rejected before any drive, with the text and exit code `build`'s gate gives (`resolveRefusal`, `driver/front_gate.mdk`) |
+| `test`, exempt modules | `singleFileGateParts`'s exempt arm and `exemptResolveGate`, `tools/test_cmd.mdk` | the single-file arm resolves with `resolveProgramG2` (no walk); `exemptResolveGate` reads the errors of the written graph, which `prepareMultiParts` resolved once with `resolveGraph` over `internalFrontWalk`; `exemptGateFail` refuses on resolve's errors |
+| `test`, the single-file gate's drive | `singlePairDrive`, `tools/test_cmd.mdk` | the gate's `FrontNamedFile` value, driven under the loader's module id; a target that is the prelude is resolved again against an empty prelude |
+| `test`, the graph arm's gate | `gatedDrive`, `tools/test_cmd.mdk` | `DriveUnblockedOf` over the written graph, the value `prepareMultiParts` resolved once; no pass cache |
+| `test`, the doctest phase | `examplesResolved`, `singleExamplesResolved`, `tools/test_cmd.mdk`; synth bindings by `buildSynthDecls`, `tools/doctest.mdk` | the graph arm resolves only the entry again, over the written graph's value (`injectedResolved`, `resolveLastAgain`: the entry's decls with the synth bindings appended, against the exports of the modules before it); the single-file arm resolves the injected tree once. The value serves the examples' verdict and the interpreter's drive of that tree (`forceInjected`, `runChosen`'s `DtSingle`). When an example is rejected the drive resolves the judged tree itself |
+| LSP project hover miss | `projectEntryAnalysisOr`, `driver/diagnostics.mdk` | `servedResolve`, through the pass cache the publish filled |
+| LSP single-document hover miss | `docEnv`, `tools/lsp.mdk` | `resolveFile` over `internalFrontWalk` |
+| the playground | `queryResult` (hover), `analyzeSingle`, `analyzeMulti`, `doEmit`, `entries/playground_main.mdk` | `queryResult`: `resolveFile` over `internalFrontWalk`; the multi-module emit drives the value its analyze resolved (`analyzeProjectResolved`, `driver/diagnostics.mdk`) and resolves nothing again; the single-module emit resolves the loader's module itself, because its analyze drives the file as `__user__`, a name `originPhrase` and `qualifiedIfaceLabel` (`types/tc_diag_text.mdk`) read, and driving it under the loader's id changes the playground's wording |
+| `interface write` | `elaborateCore`, `tools/interface_cmd.mdk` | a value with no module, over `openWalk` |
+| the REPL | `runPipeline`, `tools/repl.mdk` | a producer over `openWalk` |
+| `medaka snapshot` | `workerRender` → `workerStages`, `tools/snapshot.mdk` | each of the four sections resolves its own tree over `openWalk`; the sections render no resolve output |
+| `check-policy`, `package_build`, `package_fixture`, `vm_probe.checkVm` | `analyzeLoaded`, `driver/medaka_cli.mdk`; `tools/package_build.mdk`; `tools/package_fixture.mdk`; `driver/vm_probe.mdk` | `check-policy` takes the front end's value (`analyzeProgram`, `tools/check_policy.mdk`); the others resolve their program with a producer over `openWalk` (`package_build` over the keyed walk) |
+| the entries (`check_batch`, `profile_main`, the typed emit and probe drivers) | `compiler/entries/*` | a producer over `openWalk`, once per drive |
+| `entries/native_doctest_probe_main.mdk` | `runProbe` → `runNativeDoctests`, from raw `buildSynthResults` | none: it is not a door of `medaka test` and exists so `test/typecheck_compiler_source.sh` typechecks `tools.native_doctest`; the doctest verdict is `examplesResolved` and `singleExamplesResolved` |
 
-The doors that remain are the LSP miss path, the playground, `interface write`, `medaka
-snapshot` and the probe entry, the rows that say `none` without a parent. Step c closes
-them by type (§3.8): a drive takes a `ResolvedModule`, so a door with no resolve has no
-input to give it. The gated build child keeps running the front end
-itself (Architecture D4); it stops resolving twice once its gate hands `ResolvedModule`
-to the drive.
+No door reaches a drive without a `ResolvedProgram`: the drives take one (§3.8), so a door with none calls a producer. Two doors still resolve one tree twice in one process: `medaka test --engines eval stdlib/core.mdk`, where `singlePairDrive` resolves the written prelude again against an empty prelude, and the playground's single-module emit (the analyze and the emit read the file under two module ids; MedakaLang/medaka#5432). It stays: the executing drives (`run`, `vm`, `build`; the snapshot evaluator and the typed entries were not probed) need the prelude for a core-shaped target, so the rule cannot move into `resolveFile` (MedakaLang/medaka#5430). The ungated emitter child resolves in its own process and refuses a program resolve rejects; its resolve costs about 3% of the instructions of a native `medaka test` over `stdlib/string.mdk`, because its drive reads its trees from the value.
+
+The doors that resolve one file (`resolveFile`: `check` of one file, the LSP's `docEnv`, the playground's hover, `medaka snapshot`, the test command's single-file arm) build no `NameScope`: `buildEnv` sets `bareScope = None`, where the graph path keeps the scope `buildEnvMM` built. The mark pass does build one for such a file, so at `c1d78cb4d` a single file has a mark-pass scope and no resolve scope. Sub-step b3 (§5.4) gives these doors resolve's scope; until it lands, no reader may move from the mark pass's scope to resolve's.
+
+### 5.4 Step b in sub-steps
+
+**What step b starts from.** The typechecker marks before it stamps. `checkBodyImpl` mints the stamp's top-level table and begins marking (`checkBodyImpl`, `types/tc_module.mdk`); each binding group is marked, then its marked clauses are stamped into a twin that inference reads (`markGroupClauses`, then `stampGroupClauses`, in `processSCC`); the tail declarations are stamped after they are marked (`stampTailDecls`, in `checkBodyImpl`). The tree the typechecker returns is the marked, unstamped one; the stamped twin is read by inference and dropped. The mark pass turns a method or dictionary name `EVar n` into `EMethodAt n` or `EDictAt n` (`rewriteArgScoped`, `types/tc_mark.mdk`) and has no `ERef` arm, because no stamped occurrence reaches it (the comment in `rewriteArgScoped`); the stamp passes the marked nodes through (`stampExpr`, `frontend/resolve.mdk`). The mark pass is per group because the dictionary-name set grows as groups generalize, and it marks a group a second time after inference for the recursive calls the group promoted (`markRecursiveOccurrences`, `tc_mark.mdk`). Two scopes answer rungs 2 to 5: resolve's, built in `buildEnvMM` on the graph path only, and the mark pass's, built per unit from the mangler's surfaces (`unitScopesOf`, `tc_mark.mdk`).
+
+**The measurement that decides N8.** Two arms were built on scratch trees from `c1d78cb4d`, each with its own `make medaka`:
+
+- **stamp first:** `checkBodyImpl` stamps the whole module once, before any group is marked (`map (stampDeclWith top) prog`); `rewriteArgScoped` gains an `ERef n _` arm that marks a stamped occurrence exactly as it marks `EVar n`; `stampGroupClauses` and `stampTailDecls` are no longer called, so inference reads the one marked, stamped tree and the typechecker returns it. The tree that leaves the typechecker now carries `ERef` occurrences, which every later stage already reads as `EVar` (`eval/eval.mdk:1526`, `ir/core_ir_lower.mdk:206`, `types/private_mangle.mdk:1731`). One reader did not: the interface writer's binder census counts every `BinderId` the relocation walk visits (`binderSpan`, `binderRunIs`, `types/prelude_elab.mdk:568-619`), and that walk visits an occurrence's `Local b` as well as its binder (`relocExpr`, `prelude_elab.mdk:525`), so `medaka interface write stdlib/core.mdk` refused the arm's prelude ("the trees' binder ordinals are not one contiguous run", `tools/interface_cmd.mdk:258`). The arm counts each ordinal once; the sub-step counts binder sites only.
+- **the marked node carries an identity found by the mark pass:** marking stays first, and each `EMethodAt` or `EDictAt` the mark pass mints looks up the `Ident` it would carry in the mark pass's own scope. The arm adds the lookup and counts its answers; it adds no field, so it costs less than the real arm.
+
+`medaka check compiler/driver/medaka_cli.mdk` on each arm's binary, allocation read from the collector at exit (`GC_get_total_bytes`, two runs each, the compiler's source identical in every tree, base `c1d78cb4d`):
+
+| arm | allocation | against base | IR of the compiler, same source |
+|---|---|---|---|
+| base | 11,477.9 MB | | |
+| stamp first | 11,467.5 MB | -0.09% | byte-identical to base |
+| marked node carries an identity | 11,483.2 MB | +0.05% | byte-identical to base (no tree changes) |
+
+Each arm's binary built the compiler's entry from one source tree and one `stdlib/` (`MEDAKA_ROOT` set to it), so the three IR files are comparable byte for byte. The stamp-first arm builds no per-group stamped twin. The same arm's binary gives the base's output on `check`, `run`, `run --engine vm` and `build` for the sprint's probe programs: one program per rung of the value, constructor and type ladders, and the reproductions of #4313 and #2640.
+
+The second arm found an identity for only some of the markings on that check. Of the misses, some are the module's own declarations, which the mark pass's scope names under module `""` and `mkIdent` refuses (`frontend/ast.mdk:399-402`), and the others are spellings its `bareBinding` (`frontend/name_scope.mdk`, rungs 2 to 5) binds to nothing. An identity found that way is a second answer to the question the stamp answers, from a second scope (law A4), and it needs that scope to stay; the stamp already holds the own module's top level (`stampTopScope`, `frontend/resolve.mdk`) and reads resolve's scope from b5 on.
+
+Steps b and c need not merge: the stamp-first arm reaches identity with the walk still called from the typechecker, and the pre-inference analyses still read the unstamped `prog` (`checkBodyImpl`, before it mints the stamp's top-level table). Moving the walk into resolve is what changes their input, and it stays step c.
+
+**The sub-steps.** Each leaves the emitted IR identical to its base. "Census" is `check --json` over every tracked `.mdk` outside `compiler/` and `medaka test --engines eval` over every file with an example, a property or a `test` block, base against head, each arm in its own tree; it covers the four file classes the typechecker's module driver reaches (doctest, property, `test` block, no example).
+
+| sub-step | change | issue | validator clause | proved by | reads |
+|---|---|---|---|---|---|
+| b1 | Stamp first (N8): the module is stamped once before it is marked; the mark pass reads `ERef n _` where it reads `EVar n`; one tree is inferred and returned; the binder census counts binder sites | #5262 | none new: clauses 2 and 4 run over the one tree (`groupRefFaults`, `tailRefFaults`) | same-source IR identity of the compiler build; `medaka interface write stdlib/core.mdk`; the census; allocation of `check` on the compiler at or below base | the mark pass reads a stamped occurrence by its spelling |
+| b2 | The scope travels in `ResolvedModule` (N9): resolve keeps the `NameScope` `buildEnvMM` built; the drive's arguments hold the `ResolvedProgram` in place of its three projections (`driveArgs`, `types/typecheck.mdk:2342-2351`) | #5262 | none | IR identity; `lsp_warm_session` (the pass cache serves a `ResolvedModule`, `driver/diagnostics.mdk:2349-2369`) | nothing new |
+| b3 | The single-file path builds a scope (`buildEnv`), reporting no error the graph path's `importOwnNameErrors` would not | #5262 | none | the census, single-file programs included; verdict parity | nothing new |
+| b4 | The mark pass reads resolve's scopes (N11): `unitScopesOf`, `scopeOfUnit` and `unitScope` are deleted and `msScopeClass` and `msAliasKey` are built from the drive's scopes; a test sibling's view of its subject is built from the subject's written declarations | #5262 (law A4) | none | IR identity; the census; `diff_compiler_dict_semantics`, `_ir`, `_permute` | the mark pass reads resolve's scope |
+| b5 | The stamp reads the scope: the stamp's top table answers rungs 2 to 5 and the qualified spellings from the module's `NameScope`, so an imported, prelude, generated (`$core.n`) or qualified value or method occurrence, and a bare constructor in an expression, becomes `ERef n (Global i)` | #5262 | 3 | IR identity; the census; no clause-3 fault on the compiler's own graph | nothing new |
+| b6 | The marked nodes keep the reference they consumed: `EMethodAt` and `EDictAt` gain the `NameRef` of the `ERef` the mark pass read, never one looked up in a scope | #5262; #5266 reads it | 3, over the marked nodes | IR identity | nothing new |
+| b7 | The origin field of §3.3 on `PCon`, `PRec`, `ERecordCreate` and `EVariantUpdate`, written `OriginUnresolved` by the parser and filled by resolve's origin stamp (`stampGraphTyOrigins`), in one merge (N10) | #5262 (N5) | 1 | IR identity; clause 1 over the census | nothing new |
+
+b5 needs `name_scope` to answer an `Ident` for the module's own declarations and to answer constructors (the names-nm8 sprint's changes to `name_scope`, merged before step b). b4 needs b2 and b3. b1 needs nothing and can be cut first.
+
+**b1 at slice depth.** Files: `compiler/types/tc_module.mdk` (`checkBodyImpl`'s stamp; `processSCC`'s stamp of each group; the stamp of the tail; `stampGroupClauses` and `stampTailDecls` deleted), `compiler/types/tc_mark.mdk` (`rewriteArgScoped`'s `ERef` arm; the comment on that arm and the `ERef` leaf go), `compiler/types/prelude_elab.mdk` (`binderSpan`, `binderRunIs`), `compiler/frontend/resolve.mdk` (`stampClauseWith` loses its only caller, and deleting it is a removal from the LEG A golden of `frontend.resolve` that the packet must license; the stamp's header says where it runs). No new export. The shared functions it changes and their callers: `rewriteArgScoped` is reached through `markClauseWith` from `markGroupClauses` (the schedule), `recMarkMembers` (`markRecursiveOccurrences`, after inference) and `markTailDecls` (the tail and `tc_mark_test.mdk:487`), each fed by every typecheck drive, so by the census; `binderSpan` and `binderRunIs` are called by `medaka interface write` (`tools/interface_cmd.mdk:255`), by `preludeDeclsOf` and its check (`types/prelude_decls.mdk:64`, `:168-169`), by `preludeElabOf` (`prelude_elab.mdk:85-87`) and by `driver/interface_files_test.mdk:92`, fed by `diff_interface_onoff` and the build's own `interface write` of the prelude. Gates: `./medaka gate explain` on `tc_mark.mdk`, `tc_module.mdk` and `prelude_elab.mdk` names, among others, `diff_compiler_dict_semantics` (and `_ir`, `_permute`), `diff_compiler_selfproc`, `diff_compiler_engines_part1` to `_part3`, `diff_compiler_vm_parity`, `diff_interface_onoff`, `diff_compiler_shadow_semantics`, `diff_compiler_import_order` and `lsp_warm_session`. LEG A: `types.tc_mark` moves only if a top-level binding's type changes, which b1 does not intend. The prelude's interface files change bytes: the arm's `stdlib/core.mdke` grew, because its trees now hold occurrence references, which `ast_codec` already writes; the compiler fingerprint keys the files (§7.1). Refusal moment: a marked tree whose stamped occurrence the mark pass decides differently from its spelling (the arm found none on the compiler); an occurrence the stamp gives `Local` that the mark pass's `bound` map does not hold, or the reverse; a reader after the typechecker that matches `EVar` and not `ERef`.
+
+### 5.5 The next two names sprints
+
+Each is sized for one review; each slice leaves the compiler's IR identical (same source, one `stdlib/`) and runs the census of §5.4.
+
+**First: one scope, stamped first.** Question: does the typechecker stamp a module once, before it marks it, and read the one scope resolve built? Depends on: the names-nm8 sprint merged (it changes `name_scope`'s answers to `Ident`s). It landed as names-nm9-one-scope-stamped-first: b1, then b2, b3 and b4 as ONE slice (the single file's scope reports nothing and cost +2.16% of `check` alone, so only the mark pass's own scope going pays for it; the sum measured below base on every small workload), and the scope reaches the mark pass as answer functions on a `DriveInputs` field (`diScopeAnswers`), because `types/tc_types` cannot import `frontend.resolve`.
+
+| slice | surface | acceptance | depends on |
+|---|---|---|---|
+| b1 stamp first | `types/tc_module.mdk`, `types/tc_mark.mdk` (+ `tc_mark_test.mdk`: a stamped occurrence marked as its spelling), `types/prelude_elab.mdk` (+ a binder-census cell with an occurrence reference), `frontend/resolve.mdk` (the stamp's header) | §5.4's b1 row; allocation of `check` on the compiler at or below base | none |
+| b2 the scope travels | `frontend/resolve.mdk` (`ResolvedModule` keeps the scope; the constructor stays private, §3.8; a reader by module id), `types/typecheck.mdk` (`DriveArgs` holds the `ResolvedProgram`: lines leave, D1), `types/tc_mark.mdk` (`markSetsOf` takes the scopes) | IR identity; `lsp_warm_session`; `typecheck.mdk` does not grow (D1) | b1 |
+| b3 the single-file scope | `frontend/resolve.mdk` (`buildEnv`) | the census over every single-file door's programs: no verdict, code or message moves; `check --json` and the LSP `docEnv` give the same answer for one file | b2 |
+| b4 the mark pass reads resolve's scope | `types/tc_mark.mdk` (`unitScopesOf`, `scopeOfUnit`, `unitScope` deleted), `types/tc_scope.mdk` if a reader of `msAliasKey` moves | IR identity; the census; `diff_compiler_dict_semantics`, `_ir`, `_permute`; `check` instructions on the compiler at or below base; the test-sibling cells of `tc_mark_test.mdk` | b2, b3 |
+
+**Second: every top-level occurrence carries its identity.** Question: after resolve's scope is read by the stamp, does every value, method and constructor occurrence carry its `Ident`, and do validator clauses 1 and 3 hold on every verb? Depends on: the first sprint.
+
+| slice | surface | acceptance | depends on |
+|---|---|---|---|
+| the namespace rules (N13) with MedakaLang/medaka#5443 | `name_scope.importRung`, `frontend/visibility.mdk` (the newtype's type name is not a constructor binding of an import), `docs/spec/SHADOW-SEMANTICS.md` lines 9-14 (where the ladder lives) | a fixture per row of the names-nm8 census rule table (every effect-label row and the explicit-beside-wildcard rows for constructors and types are unpinned today); a per-engine census class, because the change turns a rejection into an acceptance; `diff_compiler_shadow_semantics`, `diff_compiler_import_order` | the first sprint |
+| b5 the stamp reads the scope | `frontend/resolve.mdk` (`StampEnv`, `stampTopScope`), `frontend/name_scope.mdk` if a query is missing, `types/tc_module.mdk` (the scope handed to the stamp) | IR identity; the census; validator clause 3 on the compiler's graph and the census; the probe programs of §5.4 unchanged on `check`, `run`, `run --engine vm`, `build` | first sprint |
+| b6 the marked nodes keep their reference | `frontend/ast.mdk` and every match over the two nodes | IR identity; clause 3 over the marked nodes | b5 |
+| b7 the origin field | `frontend/ast.mdk`, `frontend/parser.mdk`, `frontend/resolve.mdk` (`stampGraphTyOrigins` fills it), the match sites (`git grep -w` over `compiler/` for each of the four constructors) | IR identity; validator clause 1 on every verb over the census | b5 |
 
 ## 6. The consumers
 
@@ -466,15 +521,71 @@ Adopted under decision-triage, 2026-11-12. Val can overturn any of them on the e
 - **N7. The typecheck drivers take `ResolvedModule`.** Settled by Q1: law A2, and
   Architecture D4.
 
+Adopted under decision-triage, 2026-11-27, for step b (§5.4 holds the evidence). Val can overturn any of them on #5262.
+
+- **N8. A method occurrence gets its identity because the stamp runs before the mark
+  pass.** Settled by Q1 and a measurement: law A4 (one producer of "which declaration"),
+  and the stamp-first prototype built the compiler with byte-identical IR at -0.09%
+  allocation. Rejected: the marked nodes carrying an identity the mark pass looks up,
+  which keeps the mark pass's scope as a second producer and at `c1d78cb4d` finds none
+  for the own-module markings; and merging steps b and c, which the prototype shows is
+  not needed. The marked nodes do keep the reference the stamp gave them (b6), so no
+  later stage derives it again.
+- **N9. The scope travels in `ResolvedModule`; the stamp moves into resolve only in
+  step c.** Settled by Q1: resolve builds the scope once per module (`buildEnvMM`),
+  carrying it keeps one producer (law A4), and the pass cache already keys a
+  `ResolvedModule` on what the scope reads (`driver/diagnostics.mdk:2349-2369`). Moving
+  the stamp now would change the input of the pre-inference analyses, which §5.2 orders
+  last. The single-file doors get a scope in b3, before any reader moves to it.
+- **N10. The origin field of §3.3 lands with its filler, in one merge, with no
+  constructor-function migration first.** Settled by Q1 and Q3: a field no stamp fills is
+  dead plumbing; Medaka has no pattern synonyms, so every match site changes whatever a
+  construction helper would save, and `PCon`'s match sites include `*_test.mdk` files.
+- **N11. The mark pass's own scope is deleted in step b (b4), after b2 and b3.** Settled
+  by Q1: law A4, on §5.4's census, where the two scopes agree on every own-module
+  row and on every other row but two classes, both a test
+  sibling's view of its subject. The mark pass builds that view from the declarations
+  after the typechecker's `deAliasMethodImports` appended an import of every core method
+  (`types/typecheck.mdk:1215-1226`); resolve builds it from the declarations the subject
+  wrote. The written declarations are right: `writtenImportsOf`
+  (`frontend/visibility.mdk:240-246`) exists to keep the appended import from witnessing
+  a declaration, and `unitScope` applies it to the module's own declarations but
+  `withSubjectView` (`visibility.mdk:1103-1110`) not to the subject's. No verdict moves.
+- **N12. Step b changes neither #4313 nor #2640.** Settled by Q1: b5 stamps
+  `F.derivedArgNeedsParens` as `Global (Ident NsValue core derivedArgNeedsParens)`,
+  because both scopes bind it, and no consumer reads the identity in step b, whose every
+  sub-step keeps the IR identical. #4313 is two readers of core's surface disagreeing:
+  the scopes bind every core binding (`preludeBindings`, `frontend/name_scope.mdk`),
+  the mangler's alias table only what core exports (`unitFnSyms`,
+  `types/private_mangle.mdk:646-657`). #2640 decides which answer is right; #4313 closes
+  when one reader remains, which is the mangler reading the identity under `Names: NM4`
+  (§6 deletes `unitSurfaces`), with #2640's answer applied to it: a loud rejection if
+  private core values are not bindable, an acceptance on every engine if they are.
+- **N13. Constructors, types, interfaces and effect labels take Rust's rule, option B
+  (Val, 2026-11-28).** An explicit import beats a wildcard import of one spelling, and an
+  explicit import of a name the module declares is an error, in these four namespaces as
+  in values (SHADOW-SEMANTICS L3 and L4). The prelude row and the bare-`import m` effect-label
+  row keep their rules (`pds/lib/credential.mdk` imports `lib.pbkdf2.{int32Be,
+  pbkdf2HmacSha256}` and writes `<Kdf>`). It is one slice, in the second sprint of §5.5; until
+  it lands `name_scope` reproduces each namespace's rule as it stands.
+
 ## 10. What this changes in the epic
 
 - #5260: the sketch's `Method` arm is dropped (N2); the measurement is §4.
 - #5261: also covers the `PropParam` binder. `EVarAt`, `annotateProgram` and `Addr` leave under `Names: NM4`
   with #5266 (Core IR carries the identity).
 - #5262: `name_scope` is told its module's `ModuleId`, so it depends on #5259 for the
-  type and can start on the dotted string.
-- #5263: the gated build child already runs resolve's check; the issue's subject is the
-  doors of §5.3 and the `ResolvedModule` type.
+  type and can start on the dotted string. Its remaining work is sub-steps b1 to b7
+  (§5.4), cut as two sprints in §5.5: the stamp runs before the mark pass (N8), the scope
+  travels in `ResolvedModule` (N9), the mark pass's own scope goes in b4 (N11), and the
+  origin field lands with its filler (N10).
+- #4313 and #2640 stay open; step b changes neither (N12). #4313 is retitled to its
+  mechanism, two readers of core's surface, and closes with the mangler's table under
+  `Names: NM4` once #2640 has answered whether a private core value is bindable.
+- A namespace's rule (constructors, types, interfaces and effect labels against the value
+  ladder) is decided (N13: Rust's rule, option B, Val 2026-11-28); its slice is in §5.5's second sprint.
+- #5263: every front door resolves (§5.3) and every drive takes a `ResolvedProgram` (§3.8).
+  Open: the stamp move, the prelude target's double resolve (MedakaLang/medaka#5430) and the playground's single-module double resolve (MedakaLang/medaka#5432).
 - #5270: the grammar is §7.3; the "before the format freezes" constraint is restated in
   §7.1.
 - #4677 and #4080 are not scope faults (§3.7): the first is a parser arm, the second is

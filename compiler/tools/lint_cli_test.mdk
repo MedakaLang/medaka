@@ -6,7 +6,13 @@
 -- `[lint] internal = true`, `p5` has none.  Every case runs the binary from a
 -- chosen directory and reads the exit code and the merged output.
 import test.{Expectation, expectEach, expectEqual, expectTrue, fail}
-import test_process.{boundedVerb, medakaBin, withScratchDir}
+import test_process.{
+  boundedVerb,
+  makeSymlink,
+  medakaBin,
+  medakaRoot,
+  withScratchDir,
+}
 import string.{concat, contains, split, unwords}
 import list.{replicate}
 import support.path.{canonicalOrSelf}
@@ -78,6 +84,30 @@ test "internal activation follows the target's project, not the working director
           0
           (out => not (reportsMatchOnParam out))
           (lintIn "\{dir}/p5" ["user.mdk"]),
+      ),
+    ])
+
+stageNestedLink : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageNestedLink dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/app/sub"]
+  _ <- writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"
+  _ <- writeFile "\{dir}/app/sub/medaka.toml" manifestOn
+  _ <- writeFile "\{dir}/app/sub/x.mdk" fixtureSrc
+  makeSymlink "sub/x.mdk" "\{dir}/app/lnk.mdk"
+
+-- A file that is a link into a nested package is linted by that package's
+-- manifest: `app/lnk.mdk` points at `app/sub/x.mdk`, and only `sub` opts in.
+test "internal activation follows a link into a nested package" = withScratchDir
+  (dir => match stageNestedLink dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ => expectEach [
+      (
+        "the file in the nested package",
+        graded 0 reportsMatchOnParam (lintIn "\{dir}/app" ["sub/x.mdk"]),
+      ),
+      (
+        "the link to it from the enclosing package",
+        graded 0 reportsMatchOnParam (lintIn "\{dir}/app" ["lnk.mdk"]),
       ),
     ])
 
@@ -334,24 +364,391 @@ unitDiscardSrc =
 reportsUnitDiscard : String -> Bool
 reportsUnitDiscard out = contains "[rule-let-underscore-unit]" out
 
+stageDirLink : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageDirLink dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/q2"]
+  _ <- writeFile "\{dir}/q2/main.mdk" unitDiscardSrc
+  makeSymlink "\{dir}/q2" "\{dir}/q2link"
+
 test "a dot-dot or symlinked path to the file gets the same discard verdict as the plain path" = withScratchDir
-  (dir => match boundedVerb "mkdir" ["-p", "\{dir}/q2"]
+  (dir => match stageDirLink dir
     Err e => fail "could not stage the scratch tree: \{e}"
-    Ok _ => match writeFile "\{dir}/q2/main.mdk" unitDiscardSrc
-      Err e => fail "could not stage the scratch tree: \{e}"
-      Ok _ => match boundedVerb "ln" ["-s", "\{dir}/q2", "\{dir}/q2link"]
-        Err e => fail "could not stage the symlink: \{e}"
-        Ok _ =>
-          let run =
-            path => lintIn "\{dir}/q2" ["--only=rule-let-underscore-unit", path]
-          expectEach [
-            ("the plain path", graded 0 reportsUnitDiscard (run "main.mdk")),
-            (
-              "a dot-dot path",
-              graded 0 reportsUnitDiscard (run "../q2/main.mdk"),
-            ),
-            (
-              "a symlinked path",
-              graded 0 reportsUnitDiscard (run "../q2link/main.mdk"),
-            ),
-          ])
+    Ok _ =>
+      let run =
+        path => lintIn "\{dir}/q2" ["--only=rule-let-underscore-unit", path]
+      expectEach [
+        ("the plain path", graded 0 reportsUnitDiscard (run "main.mdk")),
+        (
+          "a dot-dot path",
+          graded 0 reportsUnitDiscard (run "../q2/main.mdk"),
+        ),
+        (
+          "a symlinked path",
+          graded 0 reportsUnitDiscard (run "../q2link/main.mdk"),
+        ),
+      ])
+
+-- A project whose package graph is rejected is not linted: each fault prints as
+-- `medaka check` prints it and the run exits 1, whatever the roster needs.
+-- `fault/` names a dependency directory that does not exist, `ok/` is clean.
+stageFault : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageFault dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/fault", "\{dir}/ok"]
+  _ <- writeFile
+    "\{dir}/fault/medaka.toml"
+    "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+  _ <- writeFile "\{dir}/fault/main.mdk" "main = println \"hi\"\n"
+  _ <- writeFile "\{dir}/ok/medaka.toml" "[package]\nname = \"app\"\n"
+  writeFile "\{dir}/ok/main.mdk" "main = println \"hi\"\n"
+
+missingDep : String
+missingDep = "names a directory that does not exist"
+
+test "lint of a project whose dependency directory is missing prints the fault and exits 1" = withScratchDir
+  (dir => match stageFault dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ => expectEach [
+      (
+        "the fault is check's line, and the walk's own message is gone",
+        graded
+          1
+          (out =>
+            contains "./medaka.toml:5: dependency `x` \{missingDep}" out
+              && not (contains "cannot list directory" out))
+          (lintIn "\{dir}/fault" ["main.mdk"]),
+      ),
+      (
+        "a roster that reads no index is refused too",
+        graded
+          1
+          (contains missingDep)
+          (lintIn "\{dir}/fault" ["--only=rule-not-eq", "main.mdk"]),
+      ),
+      (
+        "--json carries the fault as R-PACKAGE-MANIFEST",
+        graded
+          1
+          (out => contains "R-PACKAGE-MANIFEST" out && contains missingDep out)
+          (lintIn "\{dir}/fault" ["--json", "main.mdk"]),
+      ),
+      (
+        "a clean project is linted as before",
+        graded
+          0
+          (out => not (contains "medaka.toml" out))
+          (lintIn "\{dir}/ok" ["main.mdk"]),
+      ),
+    ])
+
+stageUnfetched : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageUnfetched dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/g1"]
+  _ <- writeFile
+    "\{dir}/g1/medaka.toml"
+    "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567\"\n"
+  writeFile "\{dir}/g1/main.mdk" "main = println \"hi\"\n"
+
+test "lint of a project with a git dependency that is not fetched says to fetch it" = withScratchDir
+  (dir => match stageUnfetched dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      graded
+        1
+        (out =>
+          contains "dependency `json5`" out
+            && contains "is not fetched" out
+            && contains "Run `medaka fetch` here to fetch it." out
+            && not (contains "cannot list directory" out))
+        (lintIn "\{dir}/g1" ["main.mdk"]))
+
+stageRefusedLine : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageRefusedLine dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/r1"]
+  _ <- writeFile
+    "\{dir}/r1/medaka.toml"
+    "[package]\nname = \"app\"\nkey = \"\"\"\nabc\n\"\"\"\n"
+  writeFile "\{dir}/r1/main.mdk" "main = println \"hi\"\n"
+
+test "lint of a project whose manifest line is refused prints the refusal and exits 1" = withScratchDir
+  (dir => match stageRefusedLine dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      graded
+        1
+        (contains "`key` opens a multi-line string")
+        (lintIn "\{dir}/r1" ["main.mdk"]))
+
+-- Faults in several projects are one diagnostic per faulty project, each filed
+-- under its own manifest, as `medaka check` files them.
+stageTwoFaults : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageTwoFaults dir = do
+  _ <- stageFault dir
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/fault2"]
+  _ <- writeFile
+    "\{dir}/fault2/medaka.toml"
+    "[package]\nname = \"app2\"\n\n[dependencies]\ny = \"../nonexist2\"\n"
+  writeFile "\{dir}/fault2/main.mdk" "main = println \"hi\"\n"
+
+occurrences : String -> String -> Int
+occurrences needle out = length (split needle out) - 1
+
+test "lint --json files each faulty project's fault under its own manifest" = withScratchDir
+  (dir => match stageTwoFaults dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ => expectEach [
+      (
+        "two diagnostics, one per manifest, each with its own project's text",
+        graded
+          1
+          (out =>
+            occurrences "\"code\":\"R-PACKAGE-MANIFEST\"" out == 2
+              && contains "\"file\":\"fault/medaka.toml\"" out
+              && contains "\"file\":\"fault2/medaka.toml\"" out
+              && contains "dependency `x` \{missingDep}" out
+              && contains "dependency `y` \{missingDep}" out)
+          (lintIn dir ["--json", "fault/main.mdk", "fault2/main.mdk"]),
+      ),
+      (
+        "the text form prints both faults",
+        graded
+          1
+          (out =>
+            contains "fault/medaka.toml:5: dependency `x` \{missingDep}" out
+              && contains
+                "fault2/medaka.toml:5: dependency `y` \{missingDep}"
+                out)
+          (lintIn dir ["fault/main.mdk", "fault2/main.mdk"]),
+      ),
+    ])
+
+-- A link into the stdlib is the stdlib's file (`doors/e6/app/hm.mdk` links to
+-- `stdlib/hash_map.mdk`), so the rules that exempt the stdlib exempt it too;
+-- `own/shape.mdk` is the control that the rule fires on a file of a project.
+derivableSrc : String
+derivableSrc =
+  "data Shape = Circle | Square\n\nimpl Eq Shape where\n  eq Circle Circle = True\n  eq Square Square = True\n  eq _ _ = False\n"
+
+reportsDerivable : String -> Bool
+reportsDerivable out = contains "[rule-hand-rolled-derivable]" out
+
+stageOwnShape : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageOwnShape dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/own"]
+  writeFile "\{dir}/own/shape.mdk" derivableSrc
+
+test "lint scopes the stdlib-path rules by the real file of a link into the stdlib" = withScratchDir
+  (dir => match stageOwnShape dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let door = "\{medakaRoot ()}/test/cross_project_fixtures/doors/e6/app"
+      expectEach [
+        (
+          "the link is silent",
+          graded 0 (out => not (reportsDerivable out)) (lintIn door ["hm.mdk"]),
+        ),
+        (
+          "the link is not denied",
+          graded
+            0
+            (out => not (reportsDerivable out))
+            (lintIn door ["--deny=rule-hand-rolled-derivable", "hm.mdk"]),
+        ),
+        (
+          "a file of a project is still reported",
+          graded
+            0
+            reportsDerivable
+            (lintIn "\{dir}/own" [
+              "--only=rule-hand-rolled-derivable", "shape.mdk"
+            ]),
+        ),
+      ])
+
+-- A directory named `stdlib` among a project's own ancestors does not make the
+-- project the stdlib: the rules still read its files.  The typed path decides
+-- too, so a file typed under `stdlib/` stays exempt.
+reimplSrc : String
+reimplSrc =
+  "reverse : List a -> List a\nreverse xs = foldl (acc x => x :: acc) [] xs\n"
+
+reportsReimpl : String -> Bool
+reportsReimpl out = contains "[rule-stdlib-reimpl]" out
+
+-- Spelled apart from the path it begins so the doc-link gate does not read the
+-- typed argument as a citation of a file that exists only in the scratch tree.
+stdlibSegment : String
+stdlibSegment = "stdlib"
+
+stageUnderStdlibDir : String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+stageUnderStdlibDir dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/stdlib/proj"]
+  _ <- writeFile "\{dir}/stdlib/proj/shape.mdk" derivableSrc
+  writeFile "\{dir}/stdlib/proj/list.mdk" reimplSrc
+
+test "lint scopes the stdlib-path rules by the stdlib directory, not by any ancestor named stdlib" = withScratchDir
+  (dir => match stageUnderStdlibDir dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let proj = "\{dir}/stdlib/proj"
+      expectEach [
+        (
+          "a project under a directory named stdlib is reported",
+          graded
+            0
+            reportsDerivable
+            (lintIn proj ["--only=rule-hand-rolled-derivable", "shape.mdk"]),
+        ),
+        (
+          "and is denied",
+          graded
+            1
+            reportsDerivable
+            (lintIn proj ["--deny=rule-hand-rolled-derivable", "shape.mdk"]),
+        ),
+        (
+          "its list.mdk does not own list.reverse",
+          graded
+            0
+            reportsReimpl
+            (lintIn proj ["--only=rule-stdlib-reimpl", "list.mdk"]),
+        ),
+        (
+          "a file typed under stdlib/ stays the stdlib's",
+          graded
+            0
+            (out => not (reportsDerivable out))
+            (lintIn dir [
+              "--only=rule-hand-rolled-derivable",
+              "\{stdlibSegment}/proj/shape.mdk",
+            ]),
+        ),
+        (
+          "the same file typed as an absolute path stays the stdlib's",
+          graded
+            0
+            (out => not (reportsDerivable out))
+            (lintIn dir [
+              "--only=rule-hand-rolled-derivable",
+              "\{proj}/shape.mdk",
+            ]),
+        ),
+      ])
+
+-- `lintIn` with `env` (`NAME=value` words) set for the run.
+lintEnvIn : String ->
+  List String ->
+  List String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA", FileRead> Result String (Int, String)
+lintEnvIn dir env args =
+  let bin = canonicalOrSelf (medakaBin ())
+  let cmd =
+    "cd \{dir} && exec env \{unwords env} \{bin} lint \{unwords args} 2>&1"
+  map ((code, out, _) => (code, out)) (boundedVerb "sh" ["-c", cmd])
+
+-- Whether a link's findings are the stdlib's depends on the stdlib directory
+-- the binary reads (`MEDAKA_ROOT`) and on where the link points, and neither
+-- is in the file's bytes or its typed path.  `proj/lnk.mdk` links to the
+-- stdlib's `hash_map.mdk`; `other/stdlib` is a second, empty stdlib directory,
+-- so under `MEDAKA_ROOT=other` the same link is a project file.  A cached run
+-- must answer as an uncached one does, whichever run warmed the shard.
+stageCacheLink : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageCacheLink dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/proj", "\{dir}/other/stdlib"]
+  _ <- writeFile "\{dir}/proj/medaka.toml" "[package]\nname = \"cproj\"\n"
+  makeSymlink
+    "\{canonicalOrSelf (medakaRoot ())}/stdlib/hash_map.mdk"
+    "\{dir}/proj/lnk.mdk"
+
+derivableArgs : List String -> List String
+derivableArgs extra =
+  ["--only=rule-hand-rolled-derivable", "--deny=rule-hand-rolled-derivable"]
+    ++ extra
+    ++ ["lnk.mdk"]
+
+silentOnDerivable : String -> Bool
+silentOnDerivable out = not (reportsDerivable out)
+
+test "a cached lint warmed under the default stdlib directory is not served under another" = withScratchDir
+  (dir => match stageCacheLink dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let proj = "\{dir}/proj"
+      let cacheEnv = "MEDAKA_LINT_CACHE_DIR=\{dir}/cache"
+      let otherEnv = ["MEDAKA_ROOT=\{dir}/other", cacheEnv]
+      let warm = lintEnvIn proj [cacheEnv] (derivableArgs ["--cache"])
+      let cached = lintEnvIn proj otherEnv (derivableArgs ["--cache"])
+      let fresh = lintEnvIn proj otherEnv (derivableArgs [])
+      expectEach [
+        (
+          "warming run: the link is the stdlib's",
+          graded 0 silentOnDerivable warm,
+        ),
+        (
+          "cached run under the other root is denied",
+          graded 1 reportsDerivable cached,
+        ),
+        (
+          "uncached run under the other root is denied",
+          graded 1 reportsDerivable fresh,
+        ),
+      ])
+
+test "a cached lint warmed under another stdlib directory is not served under the default" = withScratchDir
+  (dir => match stageCacheLink dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let proj = "\{dir}/proj"
+      let cacheEnv = "MEDAKA_LINT_CACHE_DIR=\{dir}/cache"
+      let otherEnv = ["MEDAKA_ROOT=\{dir}/other", cacheEnv]
+      let warm = lintEnvIn proj otherEnv (derivableArgs ["--cache"])
+      let cached = lintEnvIn proj [cacheEnv] (derivableArgs ["--cache"])
+      let fresh = lintEnvIn proj [cacheEnv] (derivableArgs [])
+      expectEach [
+        (
+          "warming run: the link is a project file",
+          graded 1 reportsDerivable warm,
+        ),
+        (
+          "cached run under the default root is silent",
+          graded 0 silentOnDerivable cached,
+        ),
+        (
+          "uncached run under the default root is silent",
+          graded 0 silentOnDerivable fresh,
+        ),
+      ])
+
+test "a cached lint of a link retargeted to a byte-identical copy is not served stale" = withScratchDir
+  (dir => match stageCacheLink dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let proj = "\{dir}/proj"
+      let cacheEnv = "MEDAKA_LINT_CACHE_DIR=\{dir}/cache"
+      let warm = lintEnvIn proj [cacheEnv] (derivableArgs ["--cache"])
+      let copied = boundedVerb "cp" [
+        "\{canonicalOrSelf (medakaRoot ())}/stdlib/hash_map.mdk",
+        "\{proj}/copy.mdk",
+      ]
+      let removed = boundedVerb "rm" ["-f", "\{proj}/lnk.mdk"]
+      let relinked = makeSymlink "\{proj}/copy.mdk" "\{proj}/lnk.mdk"
+      let cached = lintEnvIn proj [cacheEnv] (derivableArgs ["--cache"])
+      let fresh = lintEnvIn proj [cacheEnv] (derivableArgs [])
+      expectEach [
+        (
+          "warming run: the link is the stdlib's",
+          graded 0 silentOnDerivable warm,
+        ),
+        (
+          "the copy is made and the link retargeted",
+          expectTrue (isOk copied && isOk removed && isOk relinked),
+        ),
+        (
+          "cached run after the retarget is denied",
+          graded 1 reportsDerivable cached,
+        ),
+        (
+          "uncached run after the retarget is denied",
+          graded 1 reportsDerivable fresh,
+        ),
+      ])

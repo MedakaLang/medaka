@@ -1,5 +1,5 @@
 # META
-source_lines=1752
+source_lines=1761
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -1054,9 +1054,11 @@ genVarsGo prefix i n
 -- Bind a variant's fields to the positional binder vars the derived body uses.
 -- A positional (ConPos) variant yields `PCon C [PVar v0, …]`. A named-field
 -- (ConNamed / record-shaped) variant yields a record pattern
--- `PRec C { f0 = v0, … }`: eval represents a named-field constructor value as
--- VRecord, which a positional `PCon` cannot match (only `PRec` can), whereas the
--- emitter accepts both — so PRec makes the derived match work in BOTH pipelines.
+-- `PRec C { f0 = v0, … }`: eval builds a constructor that `ctorFieldOrdersRef`
+-- does not hold (a driver that has not seeded the table) as a by-name VRecord,
+-- which only `PRec` matches.  `PRec` also matches the positional VCon a held
+-- constructor builds, and the emitter rewrites it to `PCon`, so the derived match
+-- works on every value shape.
 conBindPat : Variant -> List String -> Pat
 conBindPat (Variant cname (ConPos _)) vars = PCon cname (map genPVar vars)
 conBindPat (Variant cname (ConNamed fs _)) vars =
@@ -1102,19 +1104,26 @@ showFieldParts _ _ [] = []
 showFieldParts callName i (v :: vs) =
   showFieldPart callName i v ++ showFieldParts callName (i + 1) vs
 
--- Nested field args are wrapped through the prelude's `derivedShowWrap`
--- (`core.mdk`) so a nested constructor application stays parenthesized —
+-- Nested field args are wrapped through the prelude's `derivedDebugWrap` (for
+-- `debug`) or `derivedShowWrap` (for `display`), both in `core.mdk`, so a
+-- nested constructor application stays parenthesized —
 -- `Branch (Branch (Leaf 1) (Leaf 2)) (Leaf 3)`, not
--- `Branch Branch Leaf 1 Leaf 2 Leaf 3`. See `core.mdk` for the full rationale
--- (shared unchanged by both `Debug` and `Display`, since they run through
--- this exact same generator and neither documents a different contract here).
+-- `Branch Branch Leaf 1 Leaf 2 Leaf 3`. See `core.mdk` for the rationale of
+-- each; `Debug` skips string and char literals when it looks for a top-level
+-- space, as the prelude's own `Debug` impls do, and `Display` does not.
 showFieldPart : String -> Int -> String -> List Expr
 showFieldPart callName 0 v = [wrappedFieldCall callName v]
 showFieldPart callName _ v = [ELit (LString " "), wrappedFieldCall callName v]
 
 wrappedFieldCall : String -> String -> Expr
 wrappedFieldCall callName v =
-  EApp (preludeRef "derivedShowWrap") (EApp (preludeRef callName) (EVar v))
+  EApp
+    (preludeRef (fieldWrapName callName))
+    (EApp (preludeRef callName) (EVar v))
+
+fieldWrapName : String -> String
+fieldWrapName "debug" = "derivedDebugWrap"
+fieldWrapName _ = "derivedShowWrap"
 
 -- ` f0 = <call> a0, f1 = <call> a1, …` inside the record braces.
 showNamedParts : String -> Int -> List Field -> List String -> List Expr
@@ -2142,7 +2151,10 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "showFieldPart" ((PVar "callName") (PLit (LInt 0)) (PVar "v")) (EListLit (EApp (EApp (EVar "wrappedFieldCall") (EVar "callName")) (EVar "v"))))
 (DFunDef false "showFieldPart" ((PVar "callName") PWild (PVar "v")) (EListLit (EApp (EVar "ELit") (EApp (EVar "LString") (ELit (LString " ")))) (EApp (EApp (EVar "wrappedFieldCall") (EVar "callName")) (EVar "v"))))
 (DTypeSig false "wrappedFieldCall" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Expr"))))
-(DFunDef false "wrappedFieldCall" ((PVar "callName") (PVar "v")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "derivedShowWrap")))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EVar "callName"))) (EApp (EVar "EVar") (EVar "v")))))
+(DFunDef false "wrappedFieldCall" ((PVar "callName") (PVar "v")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EApp (EVar "fieldWrapName") (EVar "callName")))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EVar "callName"))) (EApp (EVar "EVar") (EVar "v")))))
+(DTypeSig false "fieldWrapName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "fieldWrapName" ((PLit (LString "debug"))) (ELit (LString "derivedDebugWrap")))
+(DFunDef false "fieldWrapName" (PWild) (ELit (LString "derivedShowWrap")))
 (DTypeSig false "showNamedParts" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Field")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Expr")))))))
 (DFunDef false "showNamedParts" (PWild PWild (PList) PWild) (EListLit))
 (DFunDef false "showNamedParts" (PWild PWild PWild (PList)) (EListLit))
@@ -2790,7 +2802,10 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "showFieldPart" ((PVar "callName") (PLit (LInt 0)) (PVar "v")) (EListLit (EApp (EApp (EVar "wrappedFieldCall") (EVar "callName")) (EVar "v"))))
 (DFunDef false "showFieldPart" ((PVar "callName") PWild (PVar "v")) (EListLit (EApp (EVar "ELit") (EApp (EVar "LString") (ELit (LString " ")))) (EApp (EApp (EVar "wrappedFieldCall") (EVar "callName")) (EVar "v"))))
 (DTypeSig false "wrappedFieldCall" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Expr"))))
-(DFunDef false "wrappedFieldCall" ((PVar "callName") (PVar "v")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "derivedShowWrap")))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EVar "callName"))) (EApp (EVar "EVar") (EVar "v")))))
+(DFunDef false "wrappedFieldCall" ((PVar "callName") (PVar "v")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EApp (EVar "fieldWrapName") (EVar "callName")))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EVar "callName"))) (EApp (EVar "EVar") (EVar "v")))))
+(DTypeSig false "fieldWrapName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "fieldWrapName" ((PLit (LString "debug"))) (ELit (LString "derivedDebugWrap")))
+(DFunDef false "fieldWrapName" (PWild) (ELit (LString "derivedShowWrap")))
 (DTypeSig false "showNamedParts" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Field")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Expr")))))))
 (DFunDef false "showNamedParts" (PWild PWild (PList) PWild) (EListLit))
 (DFunDef false "showNamedParts" (PWild PWild PWild (PList)) (EListLit))

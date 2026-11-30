@@ -20,6 +20,7 @@ import frontend.parser.{parseLocatedResult}
 import list.{filter, sort}
 import support.sexp_value.{SExp(..), SexpError(..), renderSExp, cursorOf}
 import types.publish.{CheckedProgram(..), TcReport(..)}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 import string as S
 
@@ -113,7 +114,11 @@ elaborated : List Decl ->
   Option Elaborated
 elaborated rt core mods =
   let (_, report, _) =
-    elaborateModulesWithReport defaultDriveInputs False None rt core mods
+    elaborateModulesWithReport
+      defaultDriveInputs
+      False
+      None
+      (resolveGraph (openWalk rt core) mods)
   do
     c <- report.trChecked
     map
@@ -254,6 +259,7 @@ nsCode NsMethod = 2
 nsCode NsCtor = 3
 nsCode NsField = 4
 nsCode NsValue = 5
+nsCode NsEffect = 6
 
 ctorTag : String
 ctorTag = "ctor:"

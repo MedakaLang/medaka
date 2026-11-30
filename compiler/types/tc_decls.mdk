@@ -275,7 +275,7 @@ declEnvAccOf gctx (m :: rest) a =
 -- Must run AFTER the driver's `stampGraphTyOrigins`, for the same reason
 -- `meExports` must: identity lives on the decls, so an envelope built
 -- from the unstamped tree would carry a different one.  Both current call sites
--- (`checkModulesPreambleK`, `elaborateModules`) sit after their driver's stamp.
+-- (`graphPreamble`, `elaborateModules`) sit after their driver's stamp.
 --
 -- `coreRow` is the CALLER'S row even when `acc` is a resumed prefix: it is what
 -- `deModules`/`deAllDecls` publish, and those must name the decls this analyze

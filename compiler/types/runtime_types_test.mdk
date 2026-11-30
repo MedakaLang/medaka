@@ -16,6 +16,7 @@ import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.ast.{BinderId(..)}
+import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
 import types.tc_types.{ElabFacts(..), ElabResult(..)}
 import types.runtime_types.{
@@ -41,11 +42,11 @@ rowsOf modules = do
   let ElabResult { erFacts = facts, ... } =
     elaborateModules
       defaultDriveInputs
-      (desugar (parse rsrc))
-      (desugar (parse csrc))
-      (map
-        (m => (fst m, desugarIn (fst m) (parseLocated (joinNl (snd m)))))
-        modules)
+      (resolveGraph
+        (openWalk (desugar (parse rsrc)) (desugar (parse csrc)))
+        (map
+          (m => (fst m, desugarIn (fst m) (parseLocated (joinNl (snd m)))))
+          modules))
   Ok (values facts.efBinders)
 
 -- The table holding exactly [rows].

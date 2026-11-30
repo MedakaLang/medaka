@@ -27,6 +27,7 @@ import types.tc_types.{
   TcEnv(..),
   ModuleSeed(..),
   ScopeClass(..),
+  ScopeAnswers(..),
   AliasKeyBinding(..),
 }
 import types.tc_mono.{
@@ -67,7 +68,7 @@ import frontend.ast.{
   FunClause(..),
   Guard(..),
   GuardArm(..),
-  Ident,
+  Ident(..),
   IfaceMethod(..),
   ImplMethod(..),
   InterpPart(..),
@@ -75,21 +76,19 @@ import frontend.ast.{
   MethodDefault(..),
   Pat(..),
   Route(..),
-  SiblingPair,
   isUnminted,
   UsePath(..),
   Ns(..),
-  TyConOrigin(..),
-  mkIdent,
+  identModule,
 }
 import types.repr.{
   Mono(..),
   Scheme(..),
 }
 import support.ordmap.{
+  omDelete,
   omEmpty,
   omFromNames,
-  omFromPairs,
   omHasKey,
   omInsert,
   omLookup,
@@ -111,27 +110,11 @@ import list.{
   reverse,
 }
 import map as IdMap
-import types.private_mangle.{
-  unitSurfaces,
-}
-import frontend.visibility.{
-  ModuleExports(..),
-  coreExports,
-  subjectOf,
-  withSubjectView,
-  writtenImportsOf,
-}
 import frontend.name_scope.{
-  ImportedSurface(..),
   NameBinding(..),
   NameScope,
-  NameTarget(..),
-  PreludeNames,
   bareBinding,
-  importedSurfaces,
-  nameScopeWith,
   occurrenceBinding,
-  preludeNamesOf,
 }
 import types.tc_foreign.{
   declExternNames,
@@ -376,7 +359,8 @@ boundOfList : List String -> OrdMap String
 boundOfList ns = boundInsert ns omEmpty
 
 -- the core scope-threaded rewrite.  `bound` is the set of names in scope as
--- locals at this node.  At an EVar: the rp arm is scope-blind (unchanged); the
+-- locals at this node.  An `ERef n _` (the module is stamped before it is marked) is
+-- marked as `EVar n` is.  At that occurrence: the rp arm is scope-blind (unchanged); the
 -- arg-position (`an`) and constrained-fn (`dn`) arms fire only when the name is
 -- NOT shadowed by a local.  Binders
 -- (ELam/ELet/ELetGroup/EMatch arms/EBlock/EDo + the where/do/guard
@@ -385,15 +369,15 @@ boundOfList ns = boundInsert ns omEmpty
 rewriteArgScoped : ModuleCtx -> ArgRw -> OrdMap String -> Expr -> Expr
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (EVar n)
+rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (e@(EVar n | ERef n _))
   | omHasKey n bound = match omLookup n bound
-    Some "" => EVar n
+    Some "" => e
     Some renamed => EDictAt renamed (freshEvId mctx ())
-    None => EVar n
+    None => e
   | omHasKey n rp || omHasKey n an = EMethodAt n (mintMethodCell mctx)
   | omHasKey n dn = mintDictAt mctx onDict n
   | granted n = mintGrantOnly mctx n
-  | otherwise = EVar n
+  | otherwise = e
 -- A grant-only use of a member its group has just promoted becomes that member's
 -- dictionary application, under the same id.
 rewriteArgScoped mctx (ArgRw _ dn _ onDict _) _ (EDictAt n ev)
@@ -402,9 +386,6 @@ rewriteArgScoped mctx (ArgRw _ dn _ onDict _) _ (EDictAt n ev)
     onDict n ev
     EDictAt n ev
   | otherwise = EDictAt n ev
--- No `ERef` arm: every marker runs BEFORE resolve's binding-id stamp (the Flat
--- arm's whole-program pre-pass, and the schedule's per-group `markGroupClauses` →
--- `stampGroupClauses`), so a stamped occurrence never reaches this rewrite.
 -- binders
 rewriteArgScoped mctx rw bound (ELam ps body) =
   ELam ps (rewriteArgScoped mctx rw (boundInsert (patVarsListTc ps) bound) body)
@@ -523,7 +504,7 @@ rewriteArgScoped mctx _ _ (ENumLit n ev lx) =
 rewriteArgScoped mctx _ _ (EWideLit hi lo ev lx) =
   EWideLit hi lo (mintedOr (mintOpSite mctx) ev) lx
 -- leaves (ELit / EMethodRef / EDictApp / EVarAt / EMethodAt / EDictAt / SecBare)
-rewriteArgScoped _mctx _ _ (e@(ESection _ | ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _)) =
+rewriteArgScoped _mctx _ _ (e@(ESection _ | ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _)) =
   e
 
 rewriteArgField : ModuleCtx ->
@@ -672,15 +653,20 @@ markClauseWith mctx rw (ps, e) =
 -- `argDispatchIndices`, `argDispatchIndicesById`), so `f (xs ++ ys)` is
 -- `f xs ++ f ys` for each.  That is what makes the prelude half separable WITHOUT
 -- changing the order any of them produces, and the order is observable: `dedup`
--- keeps the first occurrence.
+-- keeps the first occurrence.  [answers] is what the program's module scopes
+-- answer (`DriveInputs.diScopeAnswers`); a drive that never filled it is refused.
 export
 markSetsOf : GraphCtx ->
   PreludeMarkFacts ->
   List Decl ->
   List (String, List Decl) ->
   List Decl ->
+  Option ScopeAnswers ->
   MarkSets
-markSetsOf gctx pmf coreDecls modules allDecls =
+markSetsOf gctx pmf coreDecls modules allDecls answers =
+  let scopes = match scopeAnswersIn answers
+    Ok found => found
+    Err gap => panic gap
   let units = ("core", coreDecls) :: modules
   let userDecls = flatMap snd modules
   gctx.argDispatchIdxByIdRef :=
@@ -690,7 +676,6 @@ markSetsOf gctx pmf coreDecls modules allDecls =
     dedup
       (rpNames ++ pmf.pmfMethodConstraints ++ methodConstraintNames userDecls)
   let graphShadowNames = buildStandaloneShadowsGraph allDecls userDecls
-  let scopes = unitScopesOf gctx.config.value.tcSibling units
   let ms = MarkSets {
     msMarkRpNames = dedup (markSharedNames ++ graphShadowNames),
     msMarkSharedNames = markSharedNames,
@@ -698,32 +683,32 @@ markSetsOf gctx pmf coreDecls modules allDecls =
     msArgNames = map fst (pmf.pmfArgDispatch ++ argDispatchIndices userDecls),
     msBareDictNames = dedup (moduleDictNames pmf.pmfConstrainedNames modules),
     msUnits = units,
-    msScopeClass = scopeClassFrom scopes,
-    msAliasKey = aliasKeyFrom scopes,
+    msScopeClass = scopes.saScopeClass,
+    msAliasKey = scopes.saAliasKey,
   }
   gctx.markSetsRef := Some ms
   ms
 
--- Each user module's scope, by module id, from the units' export surfaces
--- (`unitSurfaces`, one `coreExports` per drive) and the imports each module's
--- source wrote (`writtenImportsOf`).  A test sibling reads its subject through
--- the subject's full view (TEST-SIBLING-ACCESS-DESIGN.md §3.1), so its import of
--- a private name binds that name at rung 3.  The prelude is rung 5 with its
--- values and its methods, so a name only the prelude binds has the class of the
--- prelude declaration (docs/spec/SHADOW-SEMANTICS.md L2).  Core itself has no
--- scope here: it marks its own names without a scope class.
-unitScopesOf : List SiblingPair -> List (String, List Decl) -> OrdMap NameScope
-unitScopesOf siblings units =
-  let surfaces = unitSurfaces units
-  let byMid = omFromPairs surfaces omEmpty
-  let prelude = optionOrElse (_ => coreExports []) (lookupAssoc "core" surfaces)
-  let subjectUnit mid = do
-    subj <- subjectOf siblings mid
-    map (decls => (subj, decls)) (lookupAssoc subj units)
-  let viewsOf mid = withSubjectView prelude byMid (subjectUnit mid)
-  let outerNames = preludeNamesOf prelude
-  let scopeOf unit = scopeOfUnit (viewsOf (fst unit)) outerNames unit
-  omFromPairs (map scopeOf (filterList (not << isCoreUnit) units)) omEmpty
+-- What the program's module scopes answer, from the scope resolve built for each
+-- module (`frontend.resolve.resolvedScopes`).  Core has no scope here: it marks
+-- its own names without a scope class, whichever module resolve scoped as `core`.
+export
+scopeAnswersOf : OrdMap NameScope -> ScopeAnswers
+scopeAnswersOf scopes =
+  let userScopes = omDelete "core" scopes
+  ScopeAnswers {
+    saScopeClass = scopeClassFrom userScopes,
+    saAliasKey = aliasKeyFrom userScopes,
+  }
+
+-- The drive's scope answers, or the gap that left a drive without them.  It is
+-- `toResult` with the panic's text, a function of its own so a test can read that
+-- text: a `test` cannot catch the panic `markSetsOf` raises on the gap.
+scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
+scopeAnswersIn (Some found) = Ok found
+scopeAnswersIn None =
+  Err
+    "markSetsOf: drive entered with no scope answers (no `withRejected` filled its inputs)"
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5.
 scopeClassFrom : OrdMap NameScope -> String -> String -> ScopeClass
@@ -739,52 +724,31 @@ aliasKeyFrom scopes mid k = match omLookup mid scopes
   Some scope => aliasKeyOf (occurrenceBinding scope k)
   None => AliasKeyUnknown
 
--- A method target's identity is minted from its declaring module, the origin
--- its interface was stamped with; a target the scope's own module declares has
--- no module id and so no identity, and answers nothing.
+-- A method answers as its own identity, the module's own methods included; a
+-- value answers as a value.
 aliasKeyOf : Option NameBinding -> AliasKeyBinding
-aliasKeyOf (Some (Bound _ (TargetValue _ _))) = AliasKeyValue
-aliasKeyOf (Some (Bound _ (TargetMethod m n))) =
-  match mkIdent NsMethod (OriginModule m) n
-    Some i => AliasKeyMethod i
-    None => AliasKeyUnknown
-aliasKeyOf (Some (Ambiguous _ ts)) =
-  let methods = filterMap methodIdentOf ts
-  let values = filterMap valueModuleOf ts
-  if listLen methods + listLen values == listLen ts then
+aliasKeyOf (Some (Bound _ (i@(Ident NsMethod _ _)))) = AliasKeyMethod i
+aliasKeyOf (Some (Bound _ _)) = AliasKeyValue
+aliasKeyOf (Some (Ambiguous _ ids)) =
+  let methods = filterMap methodIdentOf ids
+  let values = filterMap valueModuleOf ids
+  if listLen methods + listLen values == listLen ids then
     AliasKeyAmbiguous methods values
   else
     AliasKeyUnknown
 aliasKeyOf None = AliasKeyUnknown
 
-methodIdentOf : NameTarget -> Option Ident
-methodIdentOf (TargetMethod m n) = mkIdent NsMethod (OriginModule m) n
-methodIdentOf (TargetValue _ _) = None
+methodIdentOf : Ident -> Option Ident
+methodIdentOf (i@(Ident NsMethod _ _)) = Some i
+methodIdentOf _ = None
 
-valueModuleOf : NameTarget -> Option String
-valueModuleOf (TargetValue m _) = Some m
-valueModuleOf (TargetMethod _ _) = None
-
-isCoreUnit : (String, List Decl) -> Bool
-isCoreUnit (mid, _) = mid == "core"
-
-scopeOfUnit : OrdMap ModuleExports ->
-  PreludeNames ->
-  (String, List Decl) ->
-  (String, NameScope)
-scopeOfUnit byMid outer (mid, decls) = (mid, unitScope byMid outer decls)
-
-unitScope : OrdMap ModuleExports -> PreludeNames -> List Decl -> NameScope
-unitScope byMid prelude decls =
-  let written = writtenImportsOf decls
-  nameScopeWith
-    prelude
-    written
-    (flatMap (importedSurfaces (mid => omLookup mid byMid)) written)
+valueModuleOf : Ident -> Option String
+valueModuleOf (Ident NsMethod _ _) = None
+valueModuleOf i = Some (identModule i)
 
 scopeClassOf : Option NameBinding -> ScopeClass
-scopeClassOf (Some (Bound _ (TargetValue _ _))) = ScopeValue
-scopeClassOf (Some (Bound _ (TargetMethod _ _))) = ScopeMethod
+scopeClassOf (Some (Bound _ (Ident NsMethod _ _))) = ScopeMethod
+scopeClassOf (Some (Bound _ _)) = ScopeValue
 scopeClassOf _ = ScopeOther
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5, once the drive's

@@ -1,14 +1,16 @@
 # META
-source_lines=855
+source_lines=1109
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
 
 import array as A
 import bytes as B
+import file as F
 import fs.{
   copyFile, copyTree, editFile, errCode, fixtureFilesIn, glob, isDir, isFile,
-  mkdirAll, namePath, stat, walkDir, walkFiles, walkFilesSkipping
+  mkdirAll, mkdirAllDurably, namePath, stat, walkDir, walkFiles,
+  walkFilesSkipping
 }
 import list.{sort}
 import string.{contains, drop, endsWith}
@@ -17,7 +19,7 @@ import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
   expectFalse, expectOkThen, fail, pass
 }
-import io.{runVerb}
+import io.{ownerOnlyMode, runVerb}
 import test_process.{scratchDir, withScratchDir}
 
 -- `readFile` refuses a file that is not UTF-8 rather than decoding it lossily,
@@ -45,7 +47,7 @@ readUnderCfg : String -> <FileRead "cfg/*"> Result String String
 readUnderCfg name = readFile ("cfg/" ++ name)
 
 -- `f.txt`, `bad.bin` (not UTF-8) and `full/inner`, a directory that is not empty.
-buildErrorFixtures : String -> <FileWrite> Result String Unit
+buildErrorFixtures : String -> <FileRead, FileWrite> Result String Unit
 buildErrorFixtures root = do
   () <- writeFile (joinPath root "f.txt") "x"
   () <- writeFileBytes (joinPath root "bad.bin") [|0x61, 0xc0, 0xae|]
@@ -69,9 +71,122 @@ test "file externs open an Err with the errno token of the failure" = withScratc
 test "mkdirAll of a directory that exists is Ok" =
   withScratchDir (dir => expectEqual (Ok ()) (mkdirAll dir))
 
+-- `file.txt`, a regular file; `adir`, a directory; and links `dangling`,
+-- `tofile` and `todir`.
+buildMkdirFixtures : String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+buildMkdirFixtures root = do
+  () <- writeFile (joinPath root "file.txt") "x"
+  () <- mkdirAll (joinPath root "adir")
+  _ <- runVerb "ln" ["-s", "nowhere", joinPath root "dangling"]
+  _ <- runVerb "ln" ["-s", joinPath root "file.txt", joinPath root "tofile"]
+  _ <- runVerb "ln" ["-s", joinPath root "adir", joinPath root "todir"]
+  Ok ()
+
+-- Runs `check` on a fresh scratch directory that `build` has filled.
+withBuilt : (String -> <Exec, IO, FileRead, FileWrite> Result String Unit) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withBuilt build check = withScratchDir (dir => match build dir
+  Err e => fail "could not build the fixtures: \{e}"
+  Ok _ => check dir)
+
+withMkdirFixtures : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withMkdirFixtures check = withBuilt buildMkdirFixtures check
+
+test "mkdirAll of a regular file is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (codeOf (mkdirAll (joinPath dir "file.txt"))))
+
+test "mkdirAll of a dangling link is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (codeOf (mkdirAll (joinPath dir "dangling"))))
+
+test "mkdirAll of a link to a file is an EEXIST Err" = withMkdirFixtures (dir =>
+  expectEqual "EEXIST" (codeOf (mkdirAll (joinPath dir "tofile"))))
+
+test "mkdirAll of a link to a directory is Ok" = withMkdirFixtures (dir =>
+  expectEqual (Ok ()) (mkdirAll (joinPath dir "todir")))
+
+test "mkdirAll of an existing directory named with a trailing slash is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAll (joinPath dir "adir/")))
+
+test "mkdirAll of a new nested path is Ok and creates it" = withMkdirFixtures
+  (dir =>
+    let nested = joinPath dir "n1/n2/n3"
+    expectEqual (Ok (), Ok True) (mkdirAll nested, isDir nested))
+
+test "mkdirAll of a path below a regular file is an ENOTDIR Err" = withMkdirFixtures
+  (dir =>
+    expectEqual
+      (Err "ENOTDIR: Not a directory")
+      (mkdirAll (joinPath dir "file.txt/sub")))
+
+test "mkdirAll of a path below a dangling link is an ENOENT Err" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual "ENOENT" (codeOf (mkdirAll (joinPath dir "dangling/x"))),
+    expectEqual "ENOENT" (codeOf (mkdirAll (joinPath dir "dangling/x/y"))),
+  ])
+
+-- `mkdirAllDurably` answers a path that is not an existing directory as
+-- `mkdirAll` does, and `isDir` is not `Ok True` at a dangling link (it answers
+-- `ENOENT`), so the link reaches `mkdirAll` and its `EEXIST`.
+test "mkdirAllDurably of a dangling link is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "dangling"))))
+
+test "mkdirAllDurably of a regular file is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "file.txt"))))
+
+test "mkdirAllDurably of a link to a file is an EEXIST Err" = withMkdirFixtures
+  (dir =>
+    expectEqual "EEXIST" (codeOf (mkdirAllDurably (joinPath dir "tofile"))))
+
+test "mkdirAllDurably of /dev/null is an EEXIST Err" =
+  expectEqual "EEXIST" (codeOf (mkdirAllDurably "/dev/null"))
+
+test "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual "ENOENT" (codeOf (mkdirAllDurably (joinPath dir "dangling/x"))),
+    expectEqual
+      (Err "ENOENT: No such file or directory")
+      (mkdirAllDurably (joinPath dir "dangling/x")),
+  ])
+
+test "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdirAll" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual
+      "ENOENT"
+      (codeOf (mkdirAllDurably (joinPath dir "dangling/x/y"))),
+    expectEqual
+      (Err "ENOENT: No such file or directory")
+      (mkdirAllDurably (joinPath dir "dangling/x/y")),
+  ])
+
+test "mkdirAllDurably of an existing directory is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAllDurably (joinPath dir "adir")))
+
+test "mkdirAllDurably of a link to a directory is Ok" = withMkdirFixtures
+  (dir => expectEqual (Ok ()) (mkdirAllDurably (joinPath dir "todir")))
+
+test "mkdirAllDurably of a new nested path is Ok and creates it" = withMkdirFixtures
+  (dir =>
+    let nested = joinPath dir "n1/n2/n3"
+    expectEqual (Ok (), Ok True) (mkdirAllDurably nested, isDir nested))
+
+test "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" = withMkdirFixtures
+  (dir => expectAll [
+    expectEqual
+      (Err "ENOTDIR: Not a directory")
+      (mkdirAllDurably (joinPath dir "file.txt/sub")),
+    expectEqual
+      (Err "ENOTDIR: Not a directory")
+      (mkdirAllDurably (joinPath dir "tofile/x/y")),
+  ])
+
 -- A nested tree: two directories under the root, one of them holding a
 -- directory of its own, several files in each.
-buildTree : String -> <FileWrite> Result String Unit
+buildTree : String -> <FileRead, FileWrite> Result String Unit
 buildTree root = do
   () <- mkdirAll (joinPath root "sub/deep")
   () <- mkdirAll (joinPath root "zed")
@@ -128,7 +243,7 @@ writeEmptyFiles dir n
     Ok _ => writeEmptyFiles dir (n - 1)
 
 -- `dirs` directories `d1`..`dn` of `files` empty files each under `root`.
-buildWide : String -> Int -> Int -> <FileWrite> Result String Unit
+buildWide : String -> Int -> Int -> <FileRead, FileWrite> Result String Unit
 buildWide root dirs0 files = go dirs0
   where
     go dirs
@@ -239,7 +354,7 @@ test "editFile on a missing file is an Err naming the path" = withScratchDir
 
 -- Files `a.txt`, `m.mdk`, `sub/b.txt`, `sub/x.mdk`, `sub/deep/d.mdk`,
 -- `zed/e.txt`, and an `empty/inner` directory holding no file.
-buildGlobTree : String -> <FileWrite> Result String Unit
+buildGlobTree : String -> <FileRead, FileWrite> Result String Unit
 buildGlobTree root = do
   () <- mkdirAll (joinPath root "sub/deep")
   () <- mkdirAll (joinPath root "zed")
@@ -255,9 +370,7 @@ buildGlobTree root = do
 -- Runs `check` on a fresh tree under a scratch directory.
 withGlobTree : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withGlobTree check = withScratchDir (dir => match buildGlobTree dir
-  Err e => fail "could not build the tree: \{e}"
-  Ok _ => check dir)
+withGlobTree check = withBuilt buildGlobTree check
 
 rooted : String -> List String -> List String
 rooted dir names = map (joinPath dir) names
@@ -328,9 +441,7 @@ buildDangling root = do
 
 withDangling : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withDangling check = withScratchDir (dir => match buildDangling dir
-  Err e => fail "could not build the tree: \{e}"
-  Ok _ => check dir)
+withDangling check = withBuilt buildDangling check
 
 -- The dangling link lies below the depth the pattern can reach, so a walk
 -- that examined it would be an `Err`.
@@ -386,7 +497,7 @@ test "walkFiles orders by whole path when a name sorts before the slash" = withS
         (Ok (rooted dir ["a b", "a-d", "a.c", "a/x"]))
         (walkFiles dir))
 
-buildTricky : String -> <FileWrite> Result String Unit
+buildTricky : String -> <FileRead, FileWrite> Result String Unit
 buildTricky dir = do
   () <- mkdirAll (joinPath dir "a")
   () <- writeFile (joinPath dir "a/x") ""
@@ -400,7 +511,7 @@ buildTricky dir = do
 -- Files `.env`, `a.mdk`, `.git/config`, `.git/objects/x`, `.git/.hidden/y`,
 -- `.venv/lib/z.mdk`, `sub/b.mdk`, `sub/inner/c.mdk`, `sub/inner/.hid`,
 -- `sub/.dot/d.mdk`, and the directory `empty/nested`, which holds no file.
-buildDotTree : String -> <FileWrite> Result String Unit
+buildDotTree : String -> <FileRead, FileWrite> Result String Unit
 buildDotTree root = do
   () <- mkdirAll (joinPath root ".git/objects")
   () <- mkdirAll (joinPath root ".git/.hidden")
@@ -422,9 +533,7 @@ buildDotTree root = do
 
 withDotTree : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withDotTree check = withScratchDir (dir => match buildDotTree dir
-  Err e => fail "could not build the tree: \{e}"
-  Ok _ => check dir)
+withDotTree check = withBuilt buildDotTree check
 
 -- Every file and every directory under `root` (a directory with a trailing
 -- slash, `root` itself included), as the unpruned walk of `walkDir`.
@@ -857,16 +966,162 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
       after <- contents inside
       Ok (before, after)
     expectOkThen ((before, after) => expectEqual before after) outcome)
+
+-- A path holding a NUL is refused with `EINVAL` by every path-taking builtin,
+-- before any grant is judged and before any system call, so none of them acts
+-- on the prefix the system call would stop at.  The scratch directory holds a
+-- file `a` and a directory `d`; the paths below name them (or a name that must
+-- stay absent) followed by a NUL and more text.
+nulPath : String -> String -> String
+nulPath dir name = joinPath dir (name ++ "\0x")
+
+nulSetup : String -> <FileWrite> Result String Unit
+nulSetup dir = do
+  () <- writeFile (joinPath dir "a") "keep"
+  makeDir (joinPath dir "d")
+
+nulFixture : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nulFixture body = withBuilt nulSetup body
+
+-- Nothing the refused calls could have made exists, and `a` is as it was.
+nulUntouched : String -> <FileRead> Expectation
+nulUntouched dir = expectAll [
+  expectEqual (Ok "keep") (readFile (joinPath dir "a")),
+  expectEqual (Ok ["a", "d"]) (map sort (listDir dir)),
+]
+
+-- One refused call on `name`'s path, then the check that nothing it could have
+-- made exists.
+nulRefuses : (String -> <Exec, IO, FileRead, FileWrite> Result String a) ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+nulRefuses call dir name = expectAll [
+  expectEqual "EINVAL" (codeOf (call (nulPath dir name))),
+  nulUntouched dir,
+]
+
+test "readFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses readFile dir "a")
+
+test "readFileBytes refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses readFileBytes dir "a")
+
+test "hashFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses hashFile dir "a")
+
+test "canonicalizePath refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses canonicalizePath dir "a")
+
+test "statFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses statFile dir "a")
+
+test "fileMode refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses fileMode dir "a")
+
+test "listDir refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses listDir dir "d")
+
+test "fsync refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses fsync dir "a")
+
+test "fileExists answers False for a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectFalse (fileExists (nulPath dir "a")),
+    expectFalse (fileExists (nulPath dir "d")),
+    nulUntouched dir,
+  ])
+
+test "writeFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (writeFile (nulPath dir "w") "v")),
+  expectEqual "EINVAL" (codeOf (writeFile (nulPath dir "a") "v")),
+  nulUntouched dir,
+])
+
+test "appendFile refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "EINVAL" (codeOf (appendFile (nulPath dir "w") "v")),
+  expectEqual "EINVAL" (codeOf (appendFile (nulPath dir "a") "v")),
+  nulUntouched dir,
+])
+
+test "appendFileExceptStdout refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (appendFileExceptStdout (nulPath dir "w") "v")),
+    nulUntouched dir,
+  ])
+
+test "writeFileBytes refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (writeFileBytes (nulPath dir "w") [|1, 2|])),
+    expectEqual "EINVAL" (codeOf (writeFileBytes (nulPath dir "a") [|1, 2|])),
+    nulUntouched dir,
+  ])
+
+test "writeFileMode refuses a path holding a NUL" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (writeFileMode (nulPath dir "w") ownerOnlyMode "v")),
+    nulUntouched dir,
+  ])
+
+test "makeDir refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses makeDir dir "m")
+
+test "removeFile refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses removeFile dir "a")
+
+test "removeDir refuses a path holding a NUL" =
+  nulFixture (dir => nulRefuses removeDir dir "d")
+
+test "rename refuses a path holding a NUL, as source or as destination" = nulFixture
+  (dir => expectAll [
+    expectEqual "EINVAL" (codeOf (rename (nulPath dir "a") (joinPath dir "c"))),
+    expectEqual "EINVAL" (codeOf (rename (joinPath dir "a") (nulPath dir "c"))),
+    nulUntouched dir,
+  ])
+
+-- The kind a stream opener's `FileError` carries, `"Ok"` for a success.
+openKind : Result F.FileError a -> String
+openKind (Ok _) = "Ok"
+openKind (Err e) = debug e.kind
+
+test "openReader refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "InvalidInput" (openKind (F.openReader (nulPath dir "a"))),
+  expectEqual "InvalidInput" (openKind (F.openReader (nulPath dir "w"))),
+  nulUntouched dir,
+])
+
+test "openWriter refuses a path holding a NUL" = nulFixture (dir => expectAll [
+  expectEqual "InvalidInput" (openKind (F.openWriter (nulPath dir "w"))),
+  expectEqual "InvalidInput" (openKind (F.openWriter (nulPath dir "a"))),
+  nulUntouched dir,
+])
+
+test "copyFile refuses a path holding a NUL, as source or as destination" = nulFixture
+  (dir => expectAll [
+    expectEqual
+      "EINVAL"
+      (codeOf (copyFile (nulPath dir "a") (joinPath dir "c"))),
+    expectEqual
+      "EINVAL"
+      (codeOf (copyFile (joinPath dir "a") (nulPath dir "w"))),
+    nulUntouched dir,
+  ])
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseAlias ("file") "F"))
+(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
-(DUse false (UseGroup ("io") ((mem "runVerb" false))))
+(DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "runVerb" false))))
 (DUse false (UseGroup ("test_process") ((mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
 (DTypeSig false "codeOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyCon "String")))
@@ -874,11 +1129,35 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DFunDef false "codeOf" ((PCon "Err" (PVar "e"))) (EApp (EVar "errCode") (EVar "e")))
 (DTypeSig false "readUnderCfg" (TyFun (TyCon "String") (TyEffect ((atom "FileRead" "cfg/*")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "readUnderCfg" ((PVar "name")) (EApp (EVar "readFile") (EBinOp "++" (ELit (LString "cfg/")) (EVar "name"))))
-(DTypeSig false "buildErrorFixtures" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildErrorFixtures" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildErrorFixtures" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "f.txt")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "bad.bin")))) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "full/inner"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))
 (DTest false "file externs open an Err with the errno token of the failure" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildErrorFixtures") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EISDIR"))) (EApp (EVar "codeOf") (EApp (EVar "readFile") (EVar "dir")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EILSEQ"))) (EApp (EVar "codeOf") (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "bad.bin")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "makeDir") (EVar "dir")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOTEMPTY"))) (EApp (EVar "codeOf") (EApp (EVar "removeDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "full")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOTDIR"))) (EApp (EVar "codeOf") (EApp (EVar "listDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "f.txt")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOTCAPABLE"))) (EApp (EVar "codeOf") (EApp (EVar "readUnderCfg") (ELit (LString "../f.txt"))))))))))))
 (DTest false "mkdirAll of a directory that exists is Ok" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAll") (EVar "dir"))))))
-(DTypeSig false "buildTree" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildMkdirFixtures" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "buildMkdirFixtures" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "adir"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "nowhere")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tofile")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "adir"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "todir")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))
+(DTypeSig false "withBuilt" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))) (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation")))))
+(DFunDef false "withBuilt" ((PVar "build") (PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "build") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the fixtures: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "check") (EVar "dir")))))))
+(DTypeSig false "withMkdirFixtures" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "withMkdirFixtures" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildMkdirFixtures")) (EVar "check")))
+(DTest false "mkdirAll of a regular file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt")))))))))
+(DTest false "mkdirAll of a dangling link is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling")))))))))
+(DTest false "mkdirAll of a link to a file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile")))))))))
+(DTest false "mkdirAll of a link to a directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "todir"))))))))
+(DTest false "mkdirAll of an existing directory named with a trailing slash is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "adir/"))))))))
+(DTest false "mkdirAll of a new nested path is Ok and creates it" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "n1/n2/n3")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Ok") (EVar "True")))) (ETuple (EApp (EVar "mkdirAll") (EVar "nested")) (EApp (EVar "isDir") (EVar "nested")))))))))
+(DTest false "mkdirAll of a path below a regular file is an ENOTDIR Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt/sub"))))))))
+(DTest false "mkdirAll of a path below a dangling link is an ENOENT Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y")))))))))))
+(DTest false "mkdirAllDurably of a dangling link is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling")))))))))
+(DTest false "mkdirAllDurably of a regular file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt")))))))))
+(DTest false "mkdirAllDurably of a link to a file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile")))))))))
+(DTest false "mkdirAllDurably of /dev/null is an EEXIST Err" (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (ELit (LString "/dev/null"))))))
+(DTest false "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x"))))))))))
+(DTest false "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y"))))))))))
+(DTest false "mkdirAllDurably of an existing directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "adir"))))))))
+(DTest false "mkdirAllDurably of a link to a directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "todir"))))))))
+(DTest false "mkdirAllDurably of a new nested path is Ok and creates it" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "n1/n2/n3")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Ok") (EVar "True")))) (ETuple (EApp (EVar "mkdirAllDurably") (EVar "nested")) (EApp (EVar "isDir") (EVar "nested")))))))))
+(DTest false "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt/sub"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile/x/y"))))))))))
+(DTypeSig false "buildTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.txt")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/b.txt")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/c.txt")))) (ELit (LString "c")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep/d.txt")))) (ELit (LString "d")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/e.txt")))) (ELit (LString "e")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/f.txt")))) (ELit (LString "f")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "g.txt")))) (ELit (LString "g")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))))))))))))))))))
 (DTypeSig false "expectedWalk" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "expectedWalk" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "listDir") (EVar "dir"))) (ELam ((PVar "names")) (EApp (EApp (EVar "expectedEntries") (EVar "dir")) (EVar "names")))))
@@ -890,7 +1169,7 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "walkDir lists a nested tree in document order, each directory before its contents" (EApp (EVar "withScratchDir") (EVar "walkOrderCheck")))
 (DTypeSig false "writeEmptyFiles" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "writeEmptyFiles" ((PVar "dir") (PVar "n")) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (ELit (LString ""))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "writeEmptyFiles") (EVar "dir")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "buildWide" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DTypeSig false "buildWide" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "buildWide" ((PVar "root") (PVar "dirs0") (PVar "files")) (ELetGroup ((lgb "go" (clause ((PVar "dirs")) (EIf (EBinOp "==" (EVar "dirs") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EVar "root")) (EBinOp "++" (EBinOp "++" (ELit (LString "d")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "dirs")))) (ELit (LString ""))))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeEmptyFiles") (EVar "dir")) (EVar "files")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EVar "go") (EBinOp "-" (EVar "dirs") (ELit (LInt 1)))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "dirs0"))))
 (DTypeSig false "wideCheck" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))))
 (DFunDef false "wideCheck" ((PVar "count") (PVar "walk") (PVar "dir")) (EMatch (EApp (EApp (EApp (EVar "buildWide") (EVar "dir")) (ELit (LInt 30))) (ELit (LInt 1000))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "count"))) (EApp (EApp (EVar "map") (EVar "length")) (EApp (EVar "walk") (EVar "dir")))))))
@@ -906,10 +1185,10 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "editFile of a file that is not UTF-8 names the path once" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (ELam (PWild) (ELit LUnit))) (EApp (EVar "readFile") (EVar "path")))) (EApp (EApp (EVar "editFile") (EVar "path")) (EVar "Ok"))))))))))
 (DTest false "editFile on a write failure names the path" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "readonly.txt")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "abc"))) (EApp (EApp (EVar "runVerb") (ELit (LString "chmod"))) (EListLit (ELit (LString "444")) (EVar "path"))) (EApp (EApp (EVar "runVerb") (ELit (LString "id"))) (EListLit (ELit (LString "-u"))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "uid") PWild))) () (EIf (EBinOp "==" (EVar "uid") (ELit (LString "0\n"))) (EVar "pass") (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": ")))) (EApp (EApp (EVar "editFile") (EVar "path")) (ELam (PWild) (EApp (EVar "Ok") (ELit (LString "x")))))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "setup failed"))))))))))
 (DTest false "editFile on a missing file is an Err naming the path" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectErrContains") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent.txt")))) (EApp (EApp (EVar "editFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent.txt")))) (EVar "Ok"))))))
-(DTypeSig false "buildGlobTree" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildGlobTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildGlobTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "empty/inner"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/e.txt")))) (ELit (LString "e")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep/d.mdk")))) (ELit (LString "d")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/x.mdk")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/b.txt")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "m.mdk")))) (ELit (LString "m")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.txt")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))))))))))))))))))
 (DTypeSig false "withGlobTree" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
-(DFunDef false "withGlobTree" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildGlobTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "check") (EVar "dir")))))))
+(DFunDef false "withGlobTree" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildGlobTree")) (EVar "check")))
 (DTypeSig false "rooted" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "rooted" ((PVar "dir") (PVar "names")) (EApp (EApp (EVar "map") (EApp (EVar "joinPath") (EVar "dir"))) (EVar "names")))
 (DTest false "walkFiles lists only files, in sorted order" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "m.mdk")) (ELit (LString "sub/b.txt")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")) (ELit (LString "zed/e.txt")))))) (EApp (EVar "walkFiles") (EVar "dir"))))))
@@ -927,7 +1206,7 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTypeSig false "buildDangling" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildDangling" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dang/deep"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dang/top.txt")))) (ELit (LString "t")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "nowhere")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dang/deep/broken")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))))))))))
 (DTypeSig false "withDangling" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
-(DFunDef false "withDangling" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildDangling") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "check") (EVar "dir")))))))
+(DFunDef false "withDangling" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildDangling")) (EVar "check")))
 (DTest false "glob does not examine entries below the depth its pattern reaches" (EApp (EVar "withDangling") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/top.txt")))))) (EApp (EVar "glob") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/*.txt"))))))))
 (DTest false "glob with a ** segment walks the whole tree and meets the dangling link" (EApp (EVar "withDangling") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectErrContains") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/deep/broken: ")))) (EApp (EVar "glob") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/**/*.txt"))))))))
 (DTest false "walkDir names the entry it cannot examine" (EApp (EVar "withDangling") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectErrContains") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/deep/broken: ")))) (EApp (EVar "walkDir") (EVar "dir"))))))
@@ -940,12 +1219,12 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "glob with an empty prefix reads as the pattern does, without ./" (EMatch (EApp (EVar "listDir") (ELit (LString "."))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "listDir failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (EVar "sort")) (EApp (EVar "topFiles") (EVar "names")))) (EApp (EVar "glob") (ELit (LString "*")))))))
 (DTest false "walkFiles returns every file of a tree of 30030 entries" (EApp (EVar "withScratchDir") (EApp (EApp (EVar "wideCheck") (ELit (LInt 30000))) (EVar "walkFiles"))))
 (DTest false "walkFiles orders by whole path when a name sorts before the slash" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildTricky") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a b")) (ELit (LString "a-d")) (ELit (LString "a.c")) (ELit (LString "a/x")))))) (EApp (EVar "walkFiles") (EVar "dir"))))))))
-(DTypeSig false "buildTricky" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildTricky" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildTricky" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a/x")))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a b")))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a-d")))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.c")))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))
-(DTypeSig false "buildDotTree" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildDotTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildDotTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/objects"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/.hidden"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".venv/lib"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/inner"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/.dot"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "empty/nested"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".env")))) (ELit (LString "e")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.mdk")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/config")))) (ELit (LString "c")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/objects/x")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/.hidden/y")))) (ELit (LString "y")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".venv/lib/z.mdk")))) (ELit (LString "z")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/b.mdk")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/inner/c.mdk")))) (ELit (LString "c")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/inner/.hid")))) (ELit (LString "h")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/.dot/d.mdk")))) (ELit (LString "d")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 (DTypeSig false "withDotTree" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
-(DFunDef false "withDotTree" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildDotTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "check") (EVar "dir")))))))
+(DFunDef false "withDotTree" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildDotTree")) (EVar "check")))
 (DTypeSig false "everyCandidate" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "everyCandidate" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkDir") (EVar "root"))) (ELam ((PVar "paths")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EVar "$sec$s")))) (EApp (EVar "slashDirs") (EVar "paths"))))))
 (DTypeSig false "slashDirs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1001,16 +1280,51 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "copyTree of a file src is not a directory and creates no dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "a.txt")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTDIR: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": not a directory"))))) (EApp (EApp (EVar "copyTree") (EVar "file")) (EVar "dst"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "dst"))))))))))
 (DTest false "copyTree creates the missing parents of dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dst")) (ELit (LString "p/q/copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "nested"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "entries") (EVar "nested"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "treeEntries"))) (EVar "outcome")))))))
 (DTest false "copyTree into a directory inside src copies src as it was" (EApp (EVar "withSourceTree") (ELam ((PVar "src") PWild) (EBlock (DoLet false false (PVar "inside") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "src"))) (ELam ((PVar "before")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "inside"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "inside"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ETuple (EVar "before") (EVar "after")))))))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "before") (PVar "after"))) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EVar "after")))) (EVar "outcome")))))))
+(DTypeSig false "nulPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "nulPath" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EVar "name") (ELit (LString "\0x")))))
+(DTypeSig false "nulSetup" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "nulSetup" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "keep")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "makeDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "d")))))))))
+(DTypeSig false "nulFixture" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "nulFixture" ((PVar "body")) (EApp (EApp (EVar "withBuilt") (EVar "nulSetup")) (EVar "body")))
+(DTypeSig false "nulUntouched" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Expectation"))))
+(DFunDef false "nulUntouched" ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "keep")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "d"))))) (EApp (EApp (EVar "map") (EVar "sort")) (EApp (EVar "listDir") (EVar "dir")))))))
+(DTypeSig false "nulRefuses" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))))
+(DFunDef false "nulRefuses" ((PVar "call") (PVar "dir") (PVar "name")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EVar "call") (EApp (EApp (EVar "nulPath") (EVar "dir")) (EVar "name"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))
+(DTest false "readFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "readFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "readFileBytes refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "readFileBytes")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "hashFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "hashFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "canonicalizePath refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "canonicalizePath")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "statFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "statFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "fileMode refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "fileMode")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "listDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "listDir")) (EVar "dir")) (ELit (LString "d"))))))
+(DTest false "fsync refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "fsync")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "fileExists answers False for a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a"))))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "d"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "appendFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "appendFileExceptStdout refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFileExceptStdout") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFileBytes refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFileMode refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EApp (EVar "writeFileMode") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (EVar "ownerOnlyMode")) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "makeDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "makeDir")) (EVar "dir")) (ELit (LString "m"))))))
+(DTest false "removeFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "removeFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "removeDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "removeDir")) (EVar "dir")) (ELit (LString "d"))))))
+(DTest false "rename refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "rename") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "rename") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTypeSig false "openKind" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyVar "a")) (TyCon "String")))
+(DFunDef false "openKind" ((PCon "Ok" PWild)) (ELit (LString "Ok")))
+(DFunDef false "openKind" ((PCon "Err" (PVar "e"))) (EApp (EVar "debug") (EFieldAccess (EVar "e") "kind")))
+(DTest false "openReader refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "openWriter refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "copyFile refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseAlias ("file") "F"))
+(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
-(DUse false (UseGroup ("io") ((mem "runVerb" false))))
+(DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "runVerb" false))))
 (DUse false (UseGroup ("test_process") ((mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
 (DTypeSig false "codeOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyCon "String")))
@@ -1018,11 +1332,35 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DFunDef false "codeOf" ((PCon "Err" (PVar "e"))) (EApp (EVar "errCode") (EVar "e")))
 (DTypeSig false "readUnderCfg" (TyFun (TyCon "String") (TyEffect ((atom "FileRead" "cfg/*")) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "readUnderCfg" ((PVar "name")) (EApp (EVar "readFile") (EBinOp "++" (ELit (LString "cfg/")) (EVar "name"))))
-(DTypeSig false "buildErrorFixtures" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildErrorFixtures" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildErrorFixtures" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "f.txt")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "bad.bin")))) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "full/inner"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))
 (DTest false "file externs open an Err with the errno token of the failure" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildErrorFixtures") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EISDIR"))) (EApp (EVar "codeOf") (EApp (EVar "readFile") (EVar "dir")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EILSEQ"))) (EApp (EVar "codeOf") (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "bad.bin")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "makeDir") (EVar "dir")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOTEMPTY"))) (EApp (EVar "codeOf") (EApp (EVar "removeDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "full")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOTDIR"))) (EApp (EVar "codeOf") (EApp (EVar "listDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "f.txt")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOTCAPABLE"))) (EApp (EVar "codeOf") (EApp (EVar "readUnderCfg") (ELit (LString "../f.txt"))))))))))))
 (DTest false "mkdirAll of a directory that exists is Ok" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAll") (EVar "dir"))))))
-(DTypeSig false "buildTree" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildMkdirFixtures" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "buildMkdirFixtures" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "adir"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "nowhere")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dangling")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "file.txt"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "tofile")))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "adir"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "todir")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))
+(DTypeSig false "withBuilt" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))) (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation")))))
+(DFunDef false "withBuilt" ((PVar "build") (PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "build") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the fixtures: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "check") (EVar "dir")))))))
+(DTypeSig false "withMkdirFixtures" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "withMkdirFixtures" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildMkdirFixtures")) (EVar "check")))
+(DTest false "mkdirAll of a regular file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt")))))))))
+(DTest false "mkdirAll of a dangling link is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling")))))))))
+(DTest false "mkdirAll of a link to a file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile")))))))))
+(DTest false "mkdirAll of a link to a directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "todir"))))))))
+(DTest false "mkdirAll of an existing directory named with a trailing slash is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "adir/"))))))))
+(DTest false "mkdirAll of a new nested path is Ok and creates it" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "n1/n2/n3")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Ok") (EVar "True")))) (ETuple (EApp (EVar "mkdirAll") (EVar "nested")) (EApp (EVar "isDir") (EVar "nested")))))))))
+(DTest false "mkdirAll of a path below a regular file is an ENOTDIR Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt/sub"))))))))
+(DTest false "mkdirAll of a path below a dangling link is an ENOENT Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y")))))))))))
+(DTest false "mkdirAllDurably of a dangling link is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling")))))))))
+(DTest false "mkdirAllDurably of a regular file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt")))))))))
+(DTest false "mkdirAllDurably of a link to a file is an EEXIST Err" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile")))))))))
+(DTest false "mkdirAllDurably of /dev/null is an EEXIST Err" (EApp (EApp (EVar "expectEqual") (ELit (LString "EEXIST"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (ELit (LString "/dev/null"))))))
+(DTest false "mkdirAllDurably below a dangling link is the ENOENT Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x"))))))))))
+(DTest false "mkdirAllDurably two levels below a dangling link is the ENOENT Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ENOENT"))) (EApp (EVar "codeOf") (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOENT: No such file or directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dangling/x/y"))))))))))
+(DTest false "mkdirAllDurably of an existing directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "adir"))))))))
+(DTest false "mkdirAllDurably of a link to a directory is Ok" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "todir"))))))))
+(DTest false "mkdirAllDurably of a new nested path is Ok and creates it" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "n1/n2/n3")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Ok") (EVar "True")))) (ETuple (EApp (EVar "mkdirAllDurably") (EVar "nested")) (EApp (EVar "isDir") (EVar "nested")))))))))
+(DTest false "mkdirAllDurably below a regular file is the ENOTDIR Err of mkdirAll" (EApp (EVar "withMkdirFixtures") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "file.txt/sub"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "ENOTDIR: Not a directory")))) (EApp (EVar "mkdirAllDurably") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "tofile/x/y"))))))))))
+(DTypeSig false "buildTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.txt")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/b.txt")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/c.txt")))) (ELit (LString "c")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep/d.txt")))) (ELit (LString "d")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/e.txt")))) (ELit (LString "e")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/f.txt")))) (ELit (LString "f")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "g.txt")))) (ELit (LString "g")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))))))))))))))))))
 (DTypeSig false "expectedWalk" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "expectedWalk" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "listDir") (EVar "dir"))) (ELam ((PVar "names")) (EApp (EApp (EVar "expectedEntries") (EVar "dir")) (EVar "names")))))
@@ -1034,7 +1372,7 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "walkDir lists a nested tree in document order, each directory before its contents" (EApp (EVar "withScratchDir") (EVar "walkOrderCheck")))
 (DTypeSig false "writeEmptyFiles" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "writeEmptyFiles" ((PVar "dir") (PVar "n")) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (ELit (LString ""))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "writeEmptyFiles") (EVar "dir")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "buildWide" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DTypeSig false "buildWide" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "buildWide" ((PVar "root") (PVar "dirs0") (PVar "files")) (ELetGroup ((lgb "go" (clause ((PVar "dirs")) (EIf (EBinOp "==" (EVar "dirs") (ELit (LInt 0))) (EApp (EVar "Ok") (ELit LUnit)) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EVar "root")) (EBinOp "++" (EBinOp "++" (ELit (LString "d")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "dirs")))) (ELit (LString ""))))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeEmptyFiles") (EVar "dir")) (EVar "files")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EVar "go") (EBinOp "-" (EVar "dirs") (ELit (LInt 1)))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "dirs0"))))
 (DTypeSig false "wideCheck" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))))
 (DFunDef false "wideCheck" ((PVar "count") (PVar "walk") (PVar "dir")) (EMatch (EApp (EApp (EApp (EVar "buildWide") (EVar "dir")) (ELit (LInt 30))) (ELit (LInt 1000))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EDictApp "count"))) (EApp (EApp (EMethodRef "map") (EMethodRef "length")) (EApp (EVar "walk") (EVar "dir")))))))
@@ -1050,10 +1388,10 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "editFile of a file that is not UTF-8 names the path once" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (ELam (PWild) (ELit LUnit))) (EApp (EVar "readFile") (EVar "path")))) (EApp (EApp (EVar "editFile") (EVar "path")) (EVar "Ok"))))))))))
 (DTest false "editFile on a write failure names the path" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "readonly.txt")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "writeFile") (EVar "path")) (ELit (LString "abc"))) (EApp (EApp (EVar "runVerb") (ELit (LString "chmod"))) (EListLit (ELit (LString "444")) (EVar "path"))) (EApp (EApp (EVar "runVerb") (ELit (LString "id"))) (EListLit (ELit (LString "-u"))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "uid") PWild))) () (EIf (EBinOp "==" (EVar "uid") (ELit (LString "0\n"))) (EVar "pass") (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": ")))) (EApp (EApp (EVar "editFile") (EVar "path")) (ELam (PWild) (EApp (EVar "Ok") (ELit (LString "x")))))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "setup failed"))))))))))
 (DTest false "editFile on a missing file is an Err naming the path" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectErrContains") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent.txt")))) (EApp (EApp (EVar "editFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "absent.txt")))) (EVar "Ok"))))))
-(DTypeSig false "buildGlobTree" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildGlobTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildGlobTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "empty/inner"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "zed/e.txt")))) (ELit (LString "e")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/deep/d.mdk")))) (ELit (LString "d")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/x.mdk")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/b.txt")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "m.mdk")))) (ELit (LString "m")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.txt")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))))))))))))))))))
 (DTypeSig false "withGlobTree" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
-(DFunDef false "withGlobTree" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildGlobTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "check") (EVar "dir")))))))
+(DFunDef false "withGlobTree" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildGlobTree")) (EVar "check")))
 (DTypeSig false "rooted" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "rooted" ((PVar "dir") (PVar "names")) (EApp (EApp (EMethodRef "map") (EApp (EVar "joinPath") (EVar "dir"))) (EVar "names")))
 (DTest false "walkFiles lists only files, in sorted order" (EApp (EVar "withGlobTree") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a.txt")) (ELit (LString "m.mdk")) (ELit (LString "sub/b.txt")) (ELit (LString "sub/deep/d.mdk")) (ELit (LString "sub/x.mdk")) (ELit (LString "zed/e.txt")))))) (EApp (EVar "walkFiles") (EVar "dir"))))))
@@ -1071,7 +1409,7 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTypeSig false "buildDangling" (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildDangling" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dang/deep"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dang/top.txt")))) (ELit (LString "t")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runVerb") (ELit (LString "ln"))) (EListLit (ELit (LString "-s")) (ELit (LString "nowhere")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "dang/deep/broken")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))))))))))))
 (DTypeSig false "withDangling" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
-(DFunDef false "withDangling" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildDangling") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "check") (EVar "dir")))))))
+(DFunDef false "withDangling" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildDangling")) (EVar "check")))
 (DTest false "glob does not examine entries below the depth its pattern reaches" (EApp (EVar "withDangling") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/top.txt")))))) (EApp (EVar "glob") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/*.txt"))))))))
 (DTest false "glob with a ** segment walks the whole tree and meets the dangling link" (EApp (EVar "withDangling") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectErrContains") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/deep/broken: ")))) (EApp (EVar "glob") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/**/*.txt"))))))))
 (DTest false "walkDir names the entry it cannot examine" (EApp (EVar "withDangling") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectErrContains") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "dang/deep/broken: ")))) (EApp (EVar "walkDir") (EVar "dir"))))))
@@ -1084,12 +1422,12 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "glob with an empty prefix reads as the pattern does, without ./" (EMatch (EApp (EVar "listDir") (ELit (LString "."))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "listDir failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (EVar "sort")) (EApp (EVar "topFiles") (EVar "names")))) (EApp (EVar "glob") (ELit (LString "*")))))))
 (DTest false "walkFiles returns every file of a tree of 30030 entries" (EApp (EVar "withScratchDir") (EApp (EApp (EVar "wideCheck") (ELit (LInt 30000))) (EVar "walkFiles"))))
 (DTest false "walkFiles orders by whole path when a name sorts before the slash" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildTricky") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EVar "rooted") (EVar "dir")) (EListLit (ELit (LString "a b")) (ELit (LString "a-d")) (ELit (LString "a.c")) (ELit (LString "a/x")))))) (EApp (EVar "walkFiles") (EVar "dir"))))))))
-(DTypeSig false "buildTricky" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildTricky" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildTricky" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a/x")))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a b")))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a-d")))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.c")))) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))
-(DTypeSig false "buildDotTree" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DTypeSig false "buildDotTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "buildDotTree" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/objects"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/.hidden"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".venv/lib"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/inner"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/.dot"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "mkdirAll") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "empty/nested"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".env")))) (ELit (LString "e")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "a.mdk")))) (ELit (LString "a")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/config")))) (ELit (LString "c")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/objects/x")))) (ELit (LString "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".git/.hidden/y")))) (ELit (LString "y")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString ".venv/lib/z.mdk")))) (ELit (LString "z")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/b.mdk")))) (ELit (LString "b")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/inner/c.mdk")))) (ELit (LString "c")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/inner/.hid")))) (ELit (LString "h")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "sub/.dot/d.mdk")))) (ELit (LString "d")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (ELit LUnit)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 (DTypeSig false "withDotTree" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
-(DFunDef false "withDotTree" ((PVar "check")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EMatch (EApp (EVar "buildDotTree") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the tree: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "check") (EVar "dir")))))))
+(DFunDef false "withDotTree" ((PVar "check")) (EApp (EApp (EVar "withBuilt") (EVar "buildDotTree")) (EVar "check")))
 (DTypeSig false "everyCandidate" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "everyCandidate" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "walkDir") (EVar "root"))) (ELam ((PVar "paths")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EVar "$sec$s")))) (EApp (EVar "slashDirs") (EVar "paths"))))))
 (DTypeSig false "slashDirs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1145,3 +1483,37 @@ test "copyTree into a directory inside src copies src as it was" = withSourceTre
 (DTest false "copyTree of a file src is not a directory and creates no dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "a.txt")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "ENOTDIR: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": not a directory"))))) (EApp (EApp (EVar "copyTree") (EVar "file")) (EVar "dst"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "dst"))))))))))
 (DTest false "copyTree creates the missing parents of dst" (EApp (EVar "withSourceTree") (ELam ((PVar "src") (PVar "dst")) (EBlock (DoLet false false (PVar "nested") (EApp (EApp (EVar "joinPath") (EVar "dst")) (ELit (LString "p/q/copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "nested"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "entries") (EVar "nested"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "treeEntries"))) (EVar "outcome")))))))
 (DTest false "copyTree into a directory inside src copies src as it was" (EApp (EVar "withSourceTree") (ELam ((PVar "src") PWild) (EBlock (DoLet false false (PVar "inside") (EApp (EApp (EVar "joinPath") (EVar "src")) (ELit (LString "copy")))) (DoLet false false (PVar "outcome") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "src"))) (ELam ((PVar "before")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "copyTree") (EVar "src")) (EVar "inside"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "contents") (EVar "inside"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ETuple (EVar "before") (EVar "after")))))))))))) (DoExpr (EApp (EApp (EVar "expectOkThen") (ELam ((PTuple (PVar "before") (PVar "after"))) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EVar "after")))) (EVar "outcome")))))))
+(DTypeSig false "nulPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "nulPath" ((PVar "dir") (PVar "name")) (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EVar "name") (ELit (LString "\0x")))))
+(DTypeSig false "nulSetup" (TyFun (TyCon "String") (TyEffect ("FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "nulSetup" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "keep")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "makeDir") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "d")))))))))
+(DTypeSig false "nulFixture" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))
+(DFunDef false "nulFixture" ((PVar "body")) (EApp (EApp (EVar "withBuilt") (EVar "nulSetup")) (EVar "body")))
+(DTypeSig false "nulUntouched" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyCon "Expectation"))))
+(DFunDef false "nulUntouched" ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "keep")))) (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "d"))))) (EApp (EApp (EMethodRef "map") (EVar "sort")) (EApp (EVar "listDir") (EVar "dir")))))))
+(DTypeSig false "nulRefuses" (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation"))))))
+(DFunDef false "nulRefuses" ((PVar "call") (PVar "dir") (PVar "name")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EVar "call") (EApp (EApp (EVar "nulPath") (EVar "dir")) (EVar "name"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))
+(DTest false "readFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "readFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "readFileBytes refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "readFileBytes")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "hashFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "hashFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "canonicalizePath refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "canonicalizePath")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "statFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "statFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "fileMode refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "fileMode")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "listDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "listDir")) (EVar "dir")) (ELit (LString "d"))))))
+(DTest false "fsync refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "fsync")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "fileExists answers False for a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a"))))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "d"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "appendFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "appendFileExceptStdout refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "appendFileExceptStdout") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFileBytes refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "writeFileBytes") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EArrayLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "writeFileMode refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EApp (EVar "writeFileMode") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))) (EVar "ownerOnlyMode")) (ELit (LString "v"))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "makeDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "makeDir")) (EVar "dir")) (ELit (LString "m"))))))
+(DTest false "removeFile refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "removeFile")) (EVar "dir")) (ELit (LString "a"))))))
+(DTest false "removeDir refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EApp (EApp (EVar "nulRefuses") (EVar "removeDir")) (EVar "dir")) (ELit (LString "d"))))))
+(DTest false "rename refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "rename") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "rename") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTypeSig false "openKind" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "F.FileError")) (TyVar "a")) (TyCon "String")))
+(DFunDef false "openKind" ((PCon "Ok" PWild)) (ELit (LString "Ok")))
+(DFunDef false "openKind" ((PCon "Err" (PVar "e"))) (EApp (EMethodRef "debug") (EFieldAccess (EVar "e") "kind")))
+(DTest false "openReader refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "openWriter refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "copyFile refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))

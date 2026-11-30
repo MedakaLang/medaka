@@ -11,8 +11,10 @@ import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import driver.diagnostics.{
   analyzeProject, stdlibExportsReader, Diag(..), freshLoad, openQuery
 }
-import driver.profile_select.{carryProjectProfile}
+import driver.profile_select.{carryProjectProfile, selectProjectProfile}
+import string.{contains, endsWith, startsWith}
 import test.{Expectation, expectAll, expectEqual, fail}
+import types.target_profile.{profileName}
 
 -- Reads a file the program never reads under the profile `wasmgc/edge`.
 program : String
@@ -40,7 +42,7 @@ analyzedIn rsrc csrc manifestText = do
   let written = andThen (writeFile (dir ++ "/medaka.toml") manifestText) (_ =>
     writeFile entry program)
   let stdlibDir = "stdlib"
-  let selected = carryProjectProfile None entry
+  let selected = carryProjectProfile None stdlibDir entry
   let results =
     analyzeProject
       (stdlibExportsReader stdlibDir)
@@ -78,3 +80,40 @@ check () = match readFile "stdlib/runtime.mdk"
       ]
 
 test "the memoized project check follows each project's own [target]" = check ()
+
+-- What the profile of a project whose manifest is [manifestText] selects, by
+-- name, `none` when it selects nothing, or why it cannot be selected.
+selectionIn : String -> <IO> Result String String
+selectionIn manifestText = do
+  dir <- makeTempDir ()
+  let entry = dir ++ "/medaka.toml"
+  let written = writeFile entry manifestText
+  let selected = andThen written (_ => selectProjectProfile None "stdlib" entry)
+  let _ = cleanupTempDir dir
+  map (p => optionOr "none" (map profileName p)) selected
+
+-- Whether [why] is the refusal of a profile holding U+000A, on one line.
+refusesNewline : String -> Bool
+refusesNewline why =
+  endsWith
+      ": `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape"
+      why
+    && not (contains "\n" why)
+
+-- A profile is a name: one holding a control character is refused before its
+-- name is printed, and a name no profile has still says `unknown target`.
+test "a profile that holds a control character is refused by name" = expectAll [
+  expectEqual
+    (Ok "wasmgc/edge")
+    (selectionIn "[target]\nprofile = \"wasmgc/edge\"\n"),
+  expectEqual
+    (Err True)
+    (mapErr
+      (startsWith "unknown target `nope` (known: ")
+      (selectionIn "[target]\nprofile = \"nope\"\n")),
+  expectEqual
+    (Err True)
+    (mapErr
+      refusesNewline
+      (selectionIn "[target]\nprofile = \"nope\\u000Aforged: line\"\n")),
+]

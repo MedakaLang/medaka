@@ -328,6 +328,7 @@ initialGraphCtx ctors run = GraphCtx {
   effectDomains = Ref [],
   config = Ref emptyTcConfig,
   trace = None,
+  graphRejected = [],
   graphAdmittedMethodsRef = Ref omEmpty,
   declEnvsRef = Ref emptyDeclEnvs,
   abstractRecordTypesRef = Ref omEmpty,
@@ -1062,6 +1063,7 @@ mintGraphCtx inputs admitted =
   let base = initialGraphCtx builtinCtors (graphLineageRun carried.lineage)
   let gctx = GraphCtx { base |
     trace = inputs.diTrace,
+    graphRejected = inputs.diRejected,
     graphAdmittedMethodsRef = Ref admitted,
     builtinExternNamesRef = carried.externCatalog,
   }

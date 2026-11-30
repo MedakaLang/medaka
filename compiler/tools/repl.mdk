@@ -33,7 +33,7 @@ import frontend.parser.{
   parseResult, ParseError, parseErrorLine, parseErrorCol, parseErrorMessage
 }
 import frontend.desugar.{desugar}
-import frontend.resolve.{resolveProgram, ppResError}
+import frontend.resolve.{openWalk, resolveFile, resolvedErrors, ppResError}
 import types.repr.{Mono(..), ppScheme, Scheme(..), normalize}
 import types.typecheck.{
   driveInputsFor, elaborateModulesWithSchemes, pubSchemes, tcMsg
@@ -245,21 +245,22 @@ runPipeline : List Decl ->
 runPipeline combined =
   let runtimeDecls = !runtimeDeclsRef
   let preludeDecls = !preludeDeclsRef
-  let resErrs = resolveProgram runtimeDecls preludeDecls combined
+  let resolved =
+    resolveFile (openWalk runtimeDecls preludeDecls) "__repl__" combined
+  let resErrs = resolvedErrors resolved
   match resErrs
     e :: _ => (map ppResError resErrs, [], [])
     [] =>
       -- One drive yields the diagnostics, the entry's own schemes and the
       -- elaborated trees.  The prelude stays whole: a session definition
       -- shadows a core name only for session code, never inside core.
-      let (elab, _, allSchemes) = elaborateModulesWithSchemes (withHeldPrelude
-        preludeDecls
-        (driveInputsFor
-          !selectedProfile
+      let (elab, _, allSchemes) =
+        elaborateModulesWithSchemes
+          (withHeldPrelude
+            preludeDecls
+            (driveInputsFor !selectedProfile False []))
           False
-          [])) False runtimeDecls preludeDecls [
-        ("__repl__", combined),
-      ]
+          resolved
       let coreE = elab.erCore
       let modulesE = elab.erModules
       let diagsE = elab.erPerModule
