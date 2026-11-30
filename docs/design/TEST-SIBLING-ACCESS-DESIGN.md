@@ -65,9 +65,13 @@ Val, 2026-10-18: follow Rust's decisions, and deviate only with a good reason.
 | Gate-tests under `test/`, and a `*_test.mdk` with no subject beside it | Exported names only, as today | Integration tests under `tests/` |
 | What a module interface records | `ModuleInterface` (`compiler/ARCHITECTURE.md` A7, D6) carries the private surface too, so a sibling can be checked against an interface | `.rmeta` |
 
-An interface the subject imports comes with its methods: the sibling's `A.empty` (through
-`import subject as A`) or `wt` (through `import subject.{weight as wt}`) is that interface's
-method, dispatched at its type as if the sibling had imported the interface itself.
+A plain import of the subject's is carried to its sibling as an `export import` of the same
+path would be. An interface the subject imports by name therefore comes with its methods:
+the sibling's `A.empty` (through `import subject as A`) or `wt` (through
+`import subject.{weight as wt}`) is that interface's method, dispatched at its type, even
+where the subject itself could write the method only after importing it by name. A member
+the subject imports under another name (`import m.{a as b}`) is not carried, because an
+`export import` cannot rename.
 
 ### 3.2 Deviations
 

@@ -1,5 +1,5 @@
 # META
-source_lines=2061
+source_lines=2070
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -176,18 +176,24 @@ ownMethodIdent ((DInterface { methods, ifaceOrigin, ... }) :: rest) n =
     ownMethodIdent rest n
 ownMethodIdent (_ :: rest) n = ownMethodIdent rest n
 
--- The MEMBER filter combined with the `depExportsMethodIdent` identity conjunct
+-- The MEMBER filter combined with the `depRowCarriesMethodIdent` identity conjunct
 -- prevents #1275 bystander cases: a same-named interface in another module is refused
 -- because its spelling passes the member filter but its `Ident` does not appear in
--- `dep`'s export row. `[wide]` is False at `methodScopeAt`'s rung 1
--- (method-name imports decide when they say anything) and True only at rung 2, where
--- rung 1 admitted nothing. See the ladder argument at `methodScopeAt`, and
+-- `dep`'s export row. [reach] is `MethodNameOnly` at `methodScopeAt`'s rung 1
+-- (method-name imports decide when they say anything) and `MethodOrIfaceName` only
+-- at rung 2, where rung 1 admitted nothing. See the ladder argument at
+-- `methodScopeAt`, and
 -- docs/spec/DICT-SEMANTICS.md § "8. Identity, arity, and cross-module elaboration"
 -- (I8) for why widening this filter is safe while deciding a declaration by spelling
 -- is not.
-usePathAdmitsDecl : UsePath -> Bool -> String -> IfaceRef -> Bool
-usePathAdmitsDecl path wide n iface =
-  usePathBindsName path n || wide && usePathBindsName path iface.irName
+usePathAdmitsDecl : UsePath -> NameReach -> String -> IfaceRef -> Bool
+usePathAdmitsDecl path MethodNameOnly n _ = usePathBindsName path n
+usePathAdmitsDecl path MethodOrIfaceName n iface =
+  usePathBindsName path n || usePathBindsName path iface.irName
+
+-- Which names of an import witness a method candidate: the method's own name
+-- (rung 1 of `methodScopeAt`), or also its interface's (rung 2).
+data NameReach = MethodNameOnly | MethodOrIfaceName
 
 -- `None` from importedBindings is the WILDCARD form (`import m.*`), which binds every
 -- name the dependency exports — and that is safe: the export test above still admits only
@@ -310,7 +316,7 @@ methodCandsAt n cur env =
 -- which L2 and L3 leave to the ladder's rungs.
 --
 -- [me] is the reading module's id: a rung's witness reads each dependency's row as
--- [me] sees it (`depExportsMethodIdent`), so a test sibling's import of its subject
+-- [me] sees it (`depRowCarriesMethodIdent`), so a test sibling's import of its subject
 -- witnesses what the subject's plain imports carry.
 methodScopeAt : GraphCtx ->
   String ->
@@ -333,11 +339,10 @@ methodOwnScope : GraphCtx ->
   String ->
   List MethodRow ->
   MethodScope
-methodOwnScope gctx me standalone prog n cs = match ownMethodIdent prog n
-  Some ident => match methodRowById ident cs
+methodOwnScope gctx me standalone prog n cs =
+  match andThen (ownMethodIdent prog n) (i => methodRowById i cs)
     Some r => MsOne r
     None => methodImportedScope gctx me standalone prog n cs
-  None => methodImportedScope gctx me standalone prog n cs
 
 methodImportedScope : GraphCtx ->
   String ->
@@ -396,10 +401,10 @@ aliasMethodNames decls names =
 --
 -- No alias spelling is resolved here, module or member.  The alias spelling is what
 -- makes the occurrence decidable.  Erasing `A.area` makes it the same name as an
--- unrelated imported standalone `area`, and the standalone shadow wins (#1386 Repro B);
--- erasing a member alias `import m.{area as computeArea}` makes the alias and a bare
--- `area` one name, so the import's method captures an `area` that resolve bound to
--- another declaration (#3708).  Inference gets the spelling supplied to it
+-- unrelated imported standalone `area`, and the standalone shadow wins; erasing a
+-- member alias `import m.{area as computeArea}` makes the alias and a bare `area`
+-- one name, so the import's method captures an `area` that resolve bound to
+-- another declaration.  Inference gets the spelling supplied to it
 -- (`aliasQualifiedMethodEntries`, `moduleMarkCtx`, `originMethodName`) and
 -- `resolveAliasMethodSpellings` puts the occurrence back under its origin name once
 -- inference is done, so every stage after elaboration still sees an ordinary method
@@ -468,17 +473,14 @@ synthesizedAdmissions mm (_ :: rest) = synthesizedAdmissions mm rest
 -- dependency-first (loader) order so a re-export resolves against its source's
 -- already-computed set (and a >1-hop chain still resolves).
 --
--- The `++ reexportedMethodNames` half closes a run≠build divergence that predates
--- core re-exports and is NOT core-specific: with a module's set limited to its own
--- `declMethodNames`, a module that re-exports a method did not list it, so at an
--- importer's `import reExporter.{method as alias}` neither half of the rewrite fired
--- — the alias was not dropped from the DUse (b) and references were not renamed to the
--- origin (a).  `run` still worked (eval's import frame binds the alias to the origin's
--- cell), but a method is global-by-name with no per-module symbol, so EMIT had nothing
--- to bind `alias` to and died with `unbound variable '<alias>'`.  Observed on a pure
--- user-module chain (b defines `area`; c re-exports it; main imports `area as surface`
--- → run prints 16, build fails), and on `import list.{filter as f}` once
--- `export import core.{filter}` began re-exporting at all.
+-- The `++ reexportedMethodNames` half is needed for every re-exporter, core or not:
+-- with a set limited to the module's own `declMethodNames`, a re-exported method is not
+-- listed, so at an importer's `import reExporter.{method as alias}` neither half of the
+-- rewrite fires — the alias is not dropped from the DUse (b) and references are not
+-- renamed to the origin (a).  `run` would still work (eval's import frame binds the
+-- alias to the origin's cell), but a method is global-by-name with no per-module symbol,
+-- so EMIT would have nothing to bind `alias` to and `build` would die with
+-- `unbound variable '<alias>'`.
 -- [ifaces] folds each module's interface rows beside, for `export import m.{I}`.
 -- Each row is (module, exported set, full set); the full set differs only for a test
 -- subject, whose sibling also reads what its plain imports carry.
@@ -628,7 +630,7 @@ aliasWitnessesMethod gctx me sites n ident =
   anyList
     (s =>
       let dep = joinDot s.asQuals
-      dep /= "core" && depExportsMethodIdent gctx me dep n ident)
+      dep /= "core" && depRowCarriesMethodIdent gctx me dep n ident)
     sites
 
 -- THIS module's answer for [n]: the reading module's declarations and ordinal are
@@ -1152,15 +1154,16 @@ aliasRowMethodOf ((_, m, _, _, _) :: _) = m
 
 -- Is candidate [c] the declaration of [n] that one of THIS module's imports brings in?
 -- Rung 1 of `methodScopeAt`'s ladder: the METHOD name must come through the
--- path.  [wide] = False, so a path that names only the candidate's interface does
--- NOT witness it here.
+-- path.  The reach is `MethodNameOnly`, so a path that names only the candidate's
+-- interface does NOT witness it here.
 methodCandImported : GraphCtx ->
   String ->
   List Decl ->
   String ->
   (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) ->
   Bool
-methodCandImported gctx me prog n c = anyUsePathBinds gctx me prog False n c
+methodCandImported gctx me prog n c =
+  anyUsePathBinds gctx me prog MethodNameOnly n c
 
 -- RUNG 2 (F23): the same question with the INTERFACE-nameability reading also
 -- admitted.  Reached only when rung 1 admitted nothing — see `methodScopeAt`,
@@ -1172,21 +1175,22 @@ methodCandAdmitted : GraphCtx ->
   String ->
   (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) ->
   Bool
-methodCandAdmitted gctx me prog n c = anyUsePathBinds gctx me prog True n c
+methodCandAdmitted gctx me prog n c =
+  anyUsePathBinds gctx me prog MethodOrIfaceName n c
 
 anyUsePathBinds : GraphCtx ->
   String ->
   List Decl ->
-  Bool ->
+  NameReach ->
   String ->
   (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) ->
   Bool
-anyUsePathBinds gctx me xs0 wide n c = go xs0
+anyUsePathBinds gctx me xs0 reach n c = go xs0
   where
     go [] = False
     go ((DAttrib _ d) :: rest) = go [d] || go rest
     go ((DUse _ path _) :: rest) =
-      usePathWitnesses gctx me path wide n c || go rest
+      usePathWitnesses gctx me path reach n c || go rest
     go (_ :: rest) = go rest
 
 -- ── the witness reads IDENTITY, not spelling ──
@@ -1231,7 +1235,7 @@ anyUsePathBinds gctx me xs0 wide n c = go xs0
 --
 -- CONVERGENCE UNDER #1280 (identity SUPPLY), stated because the direction is not
 -- obvious: a declaration with no module id mints no `Ident` and so contributes NO row
--- (`ifaceMethodIdentPair`).  Every such gap today makes `depExportsMethodIdent` answer
+-- (`ifaceMethodIdentPair`).  Every such gap today makes `depRowCarriesMethodIdent` answer
 -- False, i.e. the index is an UNDER-approximation and the overlay declines more often
 -- than it should.  When #1280 makes supply total, rows appear that are missing now, so
 -- the overlay STRENGTHENS — strictly more candidates witnessed, never fewer.  A shape
@@ -1241,15 +1245,15 @@ anyUsePathBinds gctx me xs0 wide n c = go xs0
 usePathWitnesses : GraphCtx ->
   String ->
   UsePath ->
-  Bool ->
+  NameReach ->
   String ->
   (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) ->
   Bool
-usePathWitnesses gctx me path wide n (ident, (iface, _, _, _)) =
+usePathWitnesses gctx me path reach n (ident, (iface, _, _, _)) =
   let dep = useModId path
   dep /= "core"
-    && usePathAdmitsDecl path wide n iface
-    && depExportsMethodIdent gctx me dep n ident
+    && usePathAdmitsDecl path reach n iface
+    && depRowCarriesMethodIdent gctx me dep n ident
 
 -- Does [dep]'s row, as module [me] reads it (`importerMethodRows`), carry a method
 -- spelled [n] whose DECLARATION is [ident]?
@@ -1263,8 +1267,13 @@ usePathWitnesses gctx me path wide n (ident, (iface, _, _, _)) =
 -- "1 → that one".  A wholesale miss — the index absent — is a programming error;
 -- `meExports` lives on `DeclEnvs`, which the one Module-mode driver entry
 -- (`graphPreamble`) overwrites whole and nothing resets in between.
-depExportsMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
-depExportsMethodIdent gctx me dep n ident =
+depRowCarriesMethodIdent : GraphCtx ->
+  String ->
+  String ->
+  String ->
+  Ident ->
+  Bool
+depRowCarriesMethodIdent gctx me dep n ident =
   exportsIdentFor n ident (importerMethodRows gctx me dep)
 
 -- Grow the constructor population by THIS module's PUBLIC data decls.
@@ -2095,8 +2104,10 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "ownMethodIdent" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "n")) (EMatch (EApp (EApp (EVar "ownMethodIdent") (EListLit (EVar "d"))) (EVar "n")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EVar "i"))) (arm (PCon "None") () (EApp (EApp (EVar "ownMethodIdent") (EVar "rest")) (EVar "n")))))
 (DFunDef false "ownMethodIdent" ((PCons (PRec "DInterface" ((rf "methods" None) (rf "ifaceOrigin" None)) true) (PVar "rest")) (PVar "n")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EVar "ifaceMethodNames") (EVar "methods"))) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EVar "ifaceOrigin")) (EVar "n")) (EApp (EApp (EVar "ownMethodIdent") (EVar "rest")) (EVar "n"))))
 (DFunDef false "ownMethodIdent" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "ownMethodIdent") (EVar "rest")) (EVar "n")))
-(DTypeSig false "usePathAdmitsDecl" (TyFun (TyCon "UsePath") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))))
-(DFunDef false "usePathAdmitsDecl" ((PVar "path") (PVar "wide") (PVar "n") (PVar "iface")) (EBinOp "||" (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EVar "n")) (EBinOp "&&" (EVar "wide") (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EFieldAccess (EVar "iface") "irName")))))
+(DTypeSig false "usePathAdmitsDecl" (TyFun (TyCon "UsePath") (TyFun (TyCon "NameReach") (TyFun (TyCon "String") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))))
+(DFunDef false "usePathAdmitsDecl" ((PVar "path") (PCon "MethodNameOnly") (PVar "n") PWild) (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EVar "n")))
+(DFunDef false "usePathAdmitsDecl" ((PVar "path") (PCon "MethodOrIfaceName") (PVar "n") (PVar "iface")) (EBinOp "||" (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EVar "n")) (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EFieldAccess (EVar "iface") "irName"))))
+(DData Private "NameReach" () ((variant "MethodNameOnly" (ConPos)) (variant "MethodOrIfaceName" (ConPos))) ())
 (DTypeSig false "usePathBindsName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "usePathBindsName" ((PVar "path") (PVar "n")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "bs")) () (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "bs"))))))
 (DTypeSig false "exportsIdentFor" (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyCon "Bool")))))
@@ -2112,7 +2123,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "methodScopeAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvs") (TyCon "MethodScope")))))))))
 (DFunDef false "methodScopeAt" ((PVar "gctx") (PVar "me") (PVar "standalone") (PVar "prog") (PVar "n") (PVar "cur") (PVar "envs")) (EMatch (EApp (EApp (EApp (EVar "methodCandsAt") (EVar "n")) (EVar "cur")) (EFieldAccess (EVar "envs") "deMethods")) (arm (PList) () (EVar "MsAbsent")) (arm (PList (PVar "only")) () (EApp (EVar "MsOne") (EVar "only"))) (arm (PVar "cs") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodOwnScope") (EVar "gctx")) (EVar "me")) (EVar "standalone")) (EVar "prog")) (EVar "n")) (EVar "cs")))))
 (DTypeSig false "methodOwnScope" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyCon "MethodScope"))))))))
-(DFunDef false "methodOwnScope" ((PVar "gctx") (PVar "me") (PVar "standalone") (PVar "prog") (PVar "n") (PVar "cs")) (EMatch (EApp (EApp (EVar "ownMethodIdent") (EVar "prog")) (EVar "n")) (arm (PCon "Some" (PVar "ident")) () (EMatch (EApp (EApp (EVar "methodRowById") (EVar "ident")) (EVar "cs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "MsOne") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodImportedScope") (EVar "gctx")) (EVar "me")) (EVar "standalone")) (EVar "prog")) (EVar "n")) (EVar "cs"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodImportedScope") (EVar "gctx")) (EVar "me")) (EVar "standalone")) (EVar "prog")) (EVar "n")) (EVar "cs")))))
+(DFunDef false "methodOwnScope" ((PVar "gctx") (PVar "me") (PVar "standalone") (PVar "prog") (PVar "n") (PVar "cs")) (EMatch (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "ownMethodIdent") (EVar "prog")) (EVar "n"))) (ELam ((PVar "i")) (EApp (EApp (EVar "methodRowById") (EVar "i")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "MsOne") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodImportedScope") (EVar "gctx")) (EVar "me")) (EVar "standalone")) (EVar "prog")) (EVar "n")) (EVar "cs")))))
 (DTypeSig false "methodImportedScope" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyCon "MethodScope"))))))))
 (DFunDef false "methodImportedScope" ((PVar "gctx") (PVar "me") (PVar "standalone") (PVar "prog0") (PVar "n") (PVar "cs")) (EBlock (DoLet false false (PVar "prog") (EApp (EVar "writtenImportsOf") (EVar "prog0"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "methodRungOne") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "n")) (EVar "cs")) (arm (PList (PVar "only")) () (EApp (EVar "MsOne") (EVar "only"))) (arm (PList) () (EMatch (EIf (EVar "standalone") (EVar "None") (EApp (EApp (EVar "methodPreludeRow") (EVar "n")) (EVar "cs"))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "MsOne") (EVar "r"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "methodCandAdmitted") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "n")) (EApp (EVar "methodRowCand") (EVar "r"))))) (EVar "cs")) (arm (PList (PVar "only")) () (EApp (EVar "MsOne") (EVar "only"))) (arm (PVar "rung2") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodUndecided") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "n")) (EVar "cs")) (EVar "rung2"))))))) (arm (PVar "rung1") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodUndecided") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "n")) (EVar "cs")) (EVar "rung1")))))))
 (DTypeSig false "methodRungOne" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyApp (TyCon "List") (TyCon "MethodRow"))))))))
@@ -2159,7 +2170,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "methodAliasedScope" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyCon "MethodScope")))))))
 (DFunDef false "methodAliasedScope" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "cs")) (EBlock (DoLet false false (PVar "sites") (EApp (EVar "aliasImportSites") (EVar "prog"))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "aliasWitnessesMethod") (EVar "gctx")) (EVar "me")) (EVar "sites")) (EVar "n")) (EFieldAccess (EVar "r") "mrIdent")))) (EVar "cs")) (arm (PList) () (EVar "MsAbsent")) (arm (PList (PVar "only")) () (EApp (EVar "MsOne") (EVar "only"))) (arm (PVar "aliased") () (EApp (EVar "MsMany") (EApp (EVar "sortIfaceRefs") (EApp (EApp (EVar "map") (EVar "methodRowIface")) (EVar "aliased")))))))))
 (DTypeSig false "aliasWitnessesMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "AliasSite")) (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
-(DFunDef false "aliasWitnessesMethod" ((PVar "gctx") (PVar "me") (PVar "sites") (PVar "n") (PVar "ident")) (EApp (EApp (EVar "anyList") (ELam ((PVar "s")) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "joinDot") (EFieldAccess (EVar "s") "asQuals"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EApp (EApp (EVar "depExportsMethodIdent") (EVar "gctx")) (EVar "me")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))) (EVar "sites")))
+(DFunDef false "aliasWitnessesMethod" ((PVar "gctx") (PVar "me") (PVar "sites") (PVar "n") (PVar "ident")) (EApp (EApp (EVar "anyList") (ELam ((PVar "s")) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "joinDot") (EFieldAccess (EVar "s") "asQuals"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EApp (EApp (EVar "depRowCarriesMethodIdent") (EVar "gctx")) (EVar "me")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))) (EVar "sites")))
 (DTypeSig false "methodScopeHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "MethodScope"))))
 (DFunDef false "methodScopeHere" ((PVar "mctx") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodScopeCtxRef") "value") (arm (PCon "None") () (EVar "MsAbsent")) (arm (PCon "Some" (PTuple (PVar "prog") (PVar "cur"))) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodScopeMemoRef") "value")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodScopeAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "standaloneValuesRef") "value"))) (EVar "prog")) (EVar "n")) (EVar "cur")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodScopeMemoRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "s")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodScopeMemoRef") "value")))) (DoExpr (EVar "s"))))))))
 (DTypeSig true "methodEntryHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "MethodEntry")))))
@@ -2252,15 +2263,15 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "aliasRowMethodOf" ((PList)) (ELit (LString "")))
 (DFunDef false "aliasRowMethodOf" ((PCons (PTuple PWild (PVar "m") PWild PWild PWild) PWild)) (EVar "m"))
 (DTypeSig false "methodCandImported" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool")))))))
-(DFunDef false "methodCandImported" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBinds") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "False")) (EVar "n")) (EVar "c")))
+(DFunDef false "methodCandImported" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBinds") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "MethodNameOnly")) (EVar "n")) (EVar "c")))
 (DTypeSig false "methodCandAdmitted" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool")))))))
-(DFunDef false "methodCandAdmitted" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBinds") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "True")) (EVar "n")) (EVar "c")))
-(DTypeSig false "anyUsePathBinds" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool"))))))))
-(DFunDef false "anyUsePathBinds" ((PVar "gctx") (PVar "me") (PVar "xs0") (PVar "wide") (PVar "n") (PVar "c")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "usePathWitnesses") (EVar "gctx")) (EVar "me")) (EVar "path")) (EVar "wide")) (EVar "n")) (EVar "c")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "usePathWitnesses" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool"))))))))
-(DFunDef false "usePathWitnesses" ((PVar "gctx") (PVar "me") (PVar "path") (PVar "wide") (PVar "n") (PTuple (PVar "ident") (PTuple (PVar "iface") PWild PWild PWild))) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EApp (EVar "usePathAdmitsDecl") (EVar "path")) (EVar "wide")) (EVar "n")) (EVar "iface"))) (EApp (EApp (EApp (EApp (EApp (EVar "depExportsMethodIdent") (EVar "gctx")) (EVar "me")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))
-(DTypeSig false "depExportsMethodIdent" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
-(DFunDef false "depExportsMethodIdent" ((PVar "gctx") (PVar "me") (PVar "dep") (PVar "n") (PVar "ident")) (EApp (EApp (EApp (EVar "exportsIdentFor") (EVar "n")) (EVar "ident")) (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "me")) (EVar "dep"))))
+(DFunDef false "methodCandAdmitted" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBinds") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "MethodOrIfaceName")) (EVar "n")) (EVar "c")))
+(DTypeSig false "anyUsePathBinds" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "NameReach") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool"))))))))
+(DFunDef false "anyUsePathBinds" ((PVar "gctx") (PVar "me") (PVar "xs0") (PVar "reach") (PVar "n") (PVar "c")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "usePathWitnesses") (EVar "gctx")) (EVar "me")) (EVar "path")) (EVar "reach")) (EVar "n")) (EVar "c")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "usePathWitnesses" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyCon "NameReach") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool"))))))))
+(DFunDef false "usePathWitnesses" ((PVar "gctx") (PVar "me") (PVar "path") (PVar "reach") (PVar "n") (PTuple (PVar "ident") (PTuple (PVar "iface") PWild PWild PWild))) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EApp (EVar "usePathAdmitsDecl") (EVar "path")) (EVar "reach")) (EVar "n")) (EVar "iface"))) (EApp (EApp (EApp (EApp (EApp (EVar "depRowCarriesMethodIdent") (EVar "gctx")) (EVar "me")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))
+(DTypeSig false "depRowCarriesMethodIdent" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
+(DFunDef false "depRowCarriesMethodIdent" ((PVar "gctx") (PVar "me") (PVar "dep") (PVar "n") (PVar "ident")) (EApp (EApp (EApp (EVar "exportsIdentFor") (EVar "n")) (EVar "ident")) (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "me")) (EVar "dep"))))
 (DTypeSig true "insertCtorPop" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))))))
 (DFunDef false "insertCtorPop" ((PVar "_env") (PList) (PVar "pop")) (EVar "pop"))
 (DFunDef false "insertCtorPop" ((PVar "env") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "pop")) (EApp (EApp (EApp (EVar "insertCtorPop") (EVar "env")) (EVar "rest")) (EApp (EApp (EApp (EVar "insertCtorPop") (EVar "env")) (EListLit (EVar "d"))) (EVar "pop"))))
@@ -2425,8 +2436,10 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "ownMethodIdent" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "n")) (EMatch (EApp (EApp (EVar "ownMethodIdent") (EListLit (EVar "d"))) (EVar "n")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EVar "i"))) (arm (PCon "None") () (EApp (EApp (EVar "ownMethodIdent") (EVar "rest")) (EVar "n")))))
 (DFunDef false "ownMethodIdent" ((PCons (PRec "DInterface" ((rf "methods" None) (rf "ifaceOrigin" None)) true) (PVar "rest")) (PVar "n")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EVar "ifaceMethodNames") (EVar "methods"))) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EVar "ifaceOrigin")) (EVar "n")) (EApp (EApp (EVar "ownMethodIdent") (EVar "rest")) (EVar "n"))))
 (DFunDef false "ownMethodIdent" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "ownMethodIdent") (EVar "rest")) (EVar "n")))
-(DTypeSig false "usePathAdmitsDecl" (TyFun (TyCon "UsePath") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))))
-(DFunDef false "usePathAdmitsDecl" ((PVar "path") (PVar "wide") (PVar "n") (PVar "iface")) (EBinOp "||" (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EVar "n")) (EBinOp "&&" (EVar "wide") (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EFieldAccess (EVar "iface") "irName")))))
+(DTypeSig false "usePathAdmitsDecl" (TyFun (TyCon "UsePath") (TyFun (TyCon "NameReach") (TyFun (TyCon "String") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))))
+(DFunDef false "usePathAdmitsDecl" ((PVar "path") (PCon "MethodNameOnly") (PVar "n") PWild) (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EVar "n")))
+(DFunDef false "usePathAdmitsDecl" ((PVar "path") (PCon "MethodOrIfaceName") (PVar "n") (PVar "iface")) (EBinOp "||" (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EVar "n")) (EApp (EApp (EVar "usePathBindsName") (EVar "path")) (EFieldAccess (EVar "iface") "irName"))))
+(DData Private "NameReach" () ((variant "MethodNameOnly" (ConPos)) (variant "MethodOrIfaceName" (ConPos))) ())
 (DTypeSig false "usePathBindsName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "usePathBindsName" ((PVar "path") (PVar "n")) (EMatch (EApp (EVar "importedBindings") (EVar "path")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "bs")) () (EApp (EApp (EVar "contains") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "bs"))))))
 (DTypeSig false "exportsIdentFor" (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyCon "Bool")))))
@@ -2442,7 +2455,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "methodScopeAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvs") (TyCon "MethodScope")))))))))
 (DFunDef false "methodScopeAt" ((PVar "gctx") (PVar "me") (PVar "standalone") (PVar "prog") (PVar "n") (PVar "cur") (PVar "envs")) (EMatch (EApp (EApp (EApp (EVar "methodCandsAt") (EVar "n")) (EVar "cur")) (EFieldAccess (EVar "envs") "deMethods")) (arm (PList) () (EVar "MsAbsent")) (arm (PList (PVar "only")) () (EApp (EVar "MsOne") (EVar "only"))) (arm (PVar "cs") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodOwnScope") (EVar "gctx")) (EVar "me")) (EVar "standalone")) (EVar "prog")) (EVar "n")) (EVar "cs")))))
 (DTypeSig false "methodOwnScope" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyCon "MethodScope"))))))))
-(DFunDef false "methodOwnScope" ((PVar "gctx") (PVar "me") (PVar "standalone") (PVar "prog") (PVar "n") (PVar "cs")) (EMatch (EApp (EApp (EVar "ownMethodIdent") (EVar "prog")) (EVar "n")) (arm (PCon "Some" (PVar "ident")) () (EMatch (EApp (EApp (EVar "methodRowById") (EVar "ident")) (EVar "cs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "MsOne") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodImportedScope") (EVar "gctx")) (EVar "me")) (EVar "standalone")) (EVar "prog")) (EVar "n")) (EVar "cs"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodImportedScope") (EVar "gctx")) (EVar "me")) (EVar "standalone")) (EVar "prog")) (EVar "n")) (EVar "cs")))))
+(DFunDef false "methodOwnScope" ((PVar "gctx") (PVar "me") (PVar "standalone") (PVar "prog") (PVar "n") (PVar "cs")) (EMatch (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "ownMethodIdent") (EVar "prog")) (EVar "n"))) (ELam ((PVar "i")) (EApp (EApp (EVar "methodRowById") (EVar "i")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "MsOne") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodImportedScope") (EVar "gctx")) (EVar "me")) (EVar "standalone")) (EVar "prog")) (EVar "n")) (EVar "cs")))))
 (DTypeSig false "methodImportedScope" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyCon "MethodScope"))))))))
 (DFunDef false "methodImportedScope" ((PVar "gctx") (PVar "me") (PVar "standalone") (PVar "prog0") (PVar "n") (PVar "cs")) (EBlock (DoLet false false (PVar "prog") (EApp (EVar "writtenImportsOf") (EVar "prog0"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "methodRungOne") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "n")) (EVar "cs")) (arm (PList (PVar "only")) () (EApp (EVar "MsOne") (EVar "only"))) (arm (PList) () (EMatch (EIf (EVar "standalone") (EVar "None") (EApp (EApp (EVar "methodPreludeRow") (EVar "n")) (EVar "cs"))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "MsOne") (EVar "r"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "methodCandAdmitted") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "n")) (EApp (EVar "methodRowCand") (EVar "r"))))) (EVar "cs")) (arm (PList (PVar "only")) () (EApp (EVar "MsOne") (EVar "only"))) (arm (PVar "rung2") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodUndecided") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "n")) (EVar "cs")) (EVar "rung2"))))))) (arm (PVar "rung1") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodUndecided") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "n")) (EVar "cs")) (EVar "rung1")))))))
 (DTypeSig false "methodRungOne" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyApp (TyCon "List") (TyCon "MethodRow"))))))))
@@ -2489,7 +2502,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "methodAliasedScope" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyCon "MethodScope")))))))
 (DFunDef false "methodAliasedScope" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "cs")) (EBlock (DoLet false false (PVar "sites") (EApp (EVar "aliasImportSites") (EVar "prog"))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "aliasWitnessesMethod") (EVar "gctx")) (EVar "me")) (EVar "sites")) (EVar "n")) (EFieldAccess (EVar "r") "mrIdent")))) (EVar "cs")) (arm (PList) () (EVar "MsAbsent")) (arm (PList (PVar "only")) () (EApp (EVar "MsOne") (EVar "only"))) (arm (PVar "aliased") () (EApp (EVar "MsMany") (EApp (EVar "sortIfaceRefs") (EApp (EApp (EMethodRef "map") (EVar "methodRowIface")) (EVar "aliased")))))))))
 (DTypeSig false "aliasWitnessesMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "AliasSite")) (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
-(DFunDef false "aliasWitnessesMethod" ((PVar "gctx") (PVar "me") (PVar "sites") (PVar "n") (PVar "ident")) (EApp (EApp (EVar "anyList") (ELam ((PVar "s")) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "joinDot") (EFieldAccess (EVar "s") "asQuals"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EApp (EApp (EVar "depExportsMethodIdent") (EVar "gctx")) (EVar "me")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))) (EVar "sites")))
+(DFunDef false "aliasWitnessesMethod" ((PVar "gctx") (PVar "me") (PVar "sites") (PVar "n") (PVar "ident")) (EApp (EApp (EVar "anyList") (ELam ((PVar "s")) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "joinDot") (EFieldAccess (EVar "s") "asQuals"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EApp (EApp (EVar "depRowCarriesMethodIdent") (EVar "gctx")) (EVar "me")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))) (EVar "sites")))
 (DTypeSig false "methodScopeHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "MethodScope"))))
 (DFunDef false "methodScopeHere" ((PVar "mctx") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodScopeCtxRef") "value") (arm (PCon "None") () (EVar "MsAbsent")) (arm (PCon "Some" (PTuple (PVar "prog") (PVar "cur"))) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodScopeMemoRef") "value")) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "methodScopeAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "standaloneValuesRef") "value"))) (EVar "prog")) (EVar "n")) (EVar "cur")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodScopeMemoRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "s")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "methodScopeMemoRef") "value")))) (DoExpr (EVar "s"))))))))
 (DTypeSig true "methodEntryHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "MethodEntry")))))
@@ -2582,15 +2595,15 @@ nameableIfaceRowsIn idx prog =
 (DFunDef false "aliasRowMethodOf" ((PList)) (ELit (LString "")))
 (DFunDef false "aliasRowMethodOf" ((PCons (PTuple PWild (PVar "m") PWild PWild PWild) PWild)) (EVar "m"))
 (DTypeSig false "methodCandImported" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool")))))))
-(DFunDef false "methodCandImported" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBinds") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "False")) (EVar "n")) (EVar "c")))
+(DFunDef false "methodCandImported" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBinds") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "MethodNameOnly")) (EVar "n")) (EVar "c")))
 (DTypeSig false "methodCandAdmitted" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool")))))))
-(DFunDef false "methodCandAdmitted" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBinds") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "True")) (EVar "n")) (EVar "c")))
-(DTypeSig false "anyUsePathBinds" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool"))))))))
-(DFunDef false "anyUsePathBinds" ((PVar "gctx") (PVar "me") (PVar "xs0") (PVar "wide") (PVar "n") (PVar "c")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "usePathWitnesses") (EVar "gctx")) (EVar "me")) (EVar "path")) (EVar "wide")) (EVar "n")) (EVar "c")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "usePathWitnesses" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool"))))))))
-(DFunDef false "usePathWitnesses" ((PVar "gctx") (PVar "me") (PVar "path") (PVar "wide") (PVar "n") (PTuple (PVar "ident") (PTuple (PVar "iface") PWild PWild PWild))) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EApp (EVar "usePathAdmitsDecl") (EVar "path")) (EVar "wide")) (EVar "n")) (EVar "iface"))) (EApp (EApp (EApp (EApp (EApp (EVar "depExportsMethodIdent") (EVar "gctx")) (EVar "me")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))
-(DTypeSig false "depExportsMethodIdent" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
-(DFunDef false "depExportsMethodIdent" ((PVar "gctx") (PVar "me") (PVar "dep") (PVar "n") (PVar "ident")) (EApp (EApp (EApp (EVar "exportsIdentFor") (EVar "n")) (EVar "ident")) (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "me")) (EVar "dep"))))
+(DFunDef false "methodCandAdmitted" ((PVar "gctx") (PVar "me") (PVar "prog") (PVar "n") (PVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBinds") (EVar "gctx")) (EVar "me")) (EVar "prog")) (EVar "MethodOrIfaceName")) (EVar "n")) (EVar "c")))
+(DTypeSig false "anyUsePathBinds" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "NameReach") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool"))))))))
+(DFunDef false "anyUsePathBinds" ((PVar "gctx") (PVar "me") (PVar "xs0") (PVar "reach") (PVar "n") (PVar "c")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "usePathWitnesses") (EVar "gctx")) (EVar "me")) (EVar "path")) (EVar "reach")) (EVar "n")) (EVar "c")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "usePathWitnesses" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyCon "NameReach") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyCon "Bool"))))))))
+(DFunDef false "usePathWitnesses" ((PVar "gctx") (PVar "me") (PVar "path") (PVar "reach") (PVar "n") (PTuple (PVar "ident") (PTuple (PVar "iface") PWild PWild PWild))) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EApp (EVar "usePathAdmitsDecl") (EVar "path")) (EVar "reach")) (EVar "n")) (EVar "iface"))) (EApp (EApp (EApp (EApp (EApp (EVar "depRowCarriesMethodIdent") (EVar "gctx")) (EVar "me")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))
+(DTypeSig false "depRowCarriesMethodIdent" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
+(DFunDef false "depRowCarriesMethodIdent" ((PVar "gctx") (PVar "me") (PVar "dep") (PVar "n") (PVar "ident")) (EApp (EApp (EApp (EVar "exportsIdentFor") (EVar "n")) (EVar "ident")) (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "me")) (EVar "dep"))))
 (DTypeSig true "insertCtorPop" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))))))
 (DFunDef false "insertCtorPop" ((PVar "_env") (PList) (PVar "pop")) (EVar "pop"))
 (DFunDef false "insertCtorPop" ((PVar "env") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "pop")) (EApp (EApp (EApp (EVar "insertCtorPop") (EVar "env")) (EVar "rest")) (EApp (EApp (EApp (EVar "insertCtorPop") (EVar "env")) (EListLit (EVar "d"))) (EVar "pop"))))
