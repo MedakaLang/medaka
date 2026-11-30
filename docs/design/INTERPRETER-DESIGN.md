@@ -849,10 +849,11 @@ decision in §11 (D10 to D13); each changes `docs/spec/` and is filed as its own
 - **L2. Proper tail calls are a language guarantee.** The VM replaces its current
   frame on every Core-marked tail call (§3.2). Native ABI v3 uses `tailcc` and
   `musttail` for exact boxed calls, including differing arities and closure/dictionary
-  forwarding. SysV C calling conventions cannot provide that guarantee across
-  different prototypes. The remaining runtime-apply slow paths and representation
-  conversions are still tracked by #4789; this is not a claim that the full
-  cross-engine guarantee has shipped. The wasm implementation must use `return_call` to meet the same guarantee.
+  forwarding. A tail call that saturates a partial application of a runtime-selected
+  native function can also jump to its registered tail adapter. The engine
+  boundaries and pending representation conversions are recorded in
+  [the native space laws](../spec/EMITTER-SEMANTICS.md#6-space-and-tail-call-laws).
+  The cross-engine guarantee remains tracked by MedakaLang/medaka#4789.
 - **L3. A session module may shadow an import.** The REPL's "each input is a module that
   imports every earlier one" needs a definition in input N to shadow the same name
   imported from input N-1, which the selective-import shadow rule (#4624) refuses in an
@@ -932,7 +933,7 @@ named so overturning is cheap.
 
 | milestone | delivers | done when | issues | state 2026-11-11 |
 |---|---|---|---|---|
-| Interp: V0 (the ABI is a contract) | the layout header, the conformance test, the ABI version, method-table dictionaries, stable type and site ids, strict ordered initialisation with per-module initialisers (L1), `RUNTIME-DESIGN.md` §8 re-derived | both physical backends emit the new layout; every engines gate green; the header is the only definition of the layout | #4783 #4784 #4785 #4786 #4787 #4788 #4789; #4790 found by the census | done except #4789: a dynamic partial-application path still grows the native stack |
+| Interp: V0 (the ABI is a contract) | the layout header, the conformance test, the ABI version, method-table dictionaries, stable type and site ids, strict ordered initialisation with per-module initialisers (L1), `RUNTIME-DESIGN.md` §8 re-derived | both physical backends emit the new layout; every engines gate green; the header is the only definition of the layout | #4783 #4784 #4785 #4786 #4787 #4788 #4789; #4790 found by the census | done except #4789: representation-changing calls and engine boundaries remain |
 | Interp: V1 (the stdlib is a package) | per-module interface files (D6 completed), the package emission mode, the symbol table, `make medaka` links the package | no stdlib module is typechecked in a `check`, `run` or `build` process (`stage_counts.golden`); the four-import probe starts under 0.1 s | #4791 #4792 #4793 #4794 | not started; `package_plan` exists with no production caller |
 | Interp: V2 (the VM runs pure programs) | `bc_isa`, `bc_frames`, `bc_emit`, `bc_object`, the generated opcode header, `interp`, `stack`, the probes | the pure fixture corpora agree with `eval` through `vm_main`; a million-element reverse and a million-deep non-tail recursion complete | #4795 #4796 #4797 #4798 #4799 | done; one closed object per program rather than one per module |
 | Interp: V3 (the VM and native code call each other) | `link`, `enter`, the extern table, method tables for user impls, VM globals | every `run`-capable corpus agrees across all four engines; `run --engine vm` runs the survey ports | #4800 #4801 #4802 #4803 #5209 | native code calls VM closures; the VM cannot yet call compiled closures, read native globals or share dictionaries with native code; nothing links against a package |
