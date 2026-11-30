@@ -362,7 +362,11 @@ disagrees; `MEDAKA_VM_LINK=auto|require|closed` selects the policy and
 collector-scanned opaque `VmProgram` handle owns the loaded program after its
 temporary C root is released. The handle also owns its validated program-argument
 list; initialization and each entry call install that list in a thread-local
-scope and restore the previous scope on return. Dropping the handle permits collection; no global
+scope and restore the previous scope on return. A linked object retains its
+packed native source-file ids as sorted rows pointing into its own image.
+Initialization, entry calls and callbacks select those rows for the executing
+thread, then restore the caller's rows. Native host file ids continue to name
+the binary's own files. Dropping the handle permits collection; no global
 handle registry or manual language-level disposal is required. Loading copies
 and validates the ByteBlock, then initializes the program before publishing it.
 

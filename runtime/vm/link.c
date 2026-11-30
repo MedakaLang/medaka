@@ -757,6 +757,11 @@ void mdk_vm_program_destroy(mdk_vm_program *p) {
   GC_free(root);
 }
 
+static int site_file_order(const void *a, const void *b) {
+  const struct mdk_site_file *left = a, *right = b;
+  return (left->id > right->id) - (left->id < right->id);
+}
+
 /* The two header checks run before any reference is resolved, so an object of
    the wrong package is refused by its digest and not by a missing symbol. */
 static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *library) {
@@ -784,17 +789,22 @@ static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *l
   if (!r->failed && mdk_vm_package_repeat(library, p->needed, n)) reject(r, "duplicate required module");
   p->needed_count = n;
   if (!digest || r->failed) return;
-  /* The files the program's native traps name. Their ids sit above the binary's
-     own table, which only the install can check. */
   uint32_t files = count(r, 8);
-  p->site_files = heap_table(r, files, sizeof(*p->site_files), 0);
+  if (!files) return;
+  size_t binary_files = mdk_binary_site_file_count();
+  struct mdk_site_file *rows = heap_table(r, files, sizeof(*rows), 0);
   for (uint32_t i = 0; i < files && !r->failed; ++i) {
-    p->site_files[i].id = word(r);
-    p->site_files[i].path = identity(r, &p->site_files[i].size);
-    if (!r->failed && (!p->site_files[i].id || p->site_files[i].id >= 1u << 16))
-      reject(r, "site file id out of range");
+    rows[i].id = word(r);
+    rows[i].path = identity(r, &rows[i].size);
+    if (r->failed) return;
+    if (!rows[i].id || rows[i].id >= 1u << 16) reject(r, "site file id out of range");
+    else if (rows[i].id <= binary_files) reject(r, "site file id is at or below the binary's own files");
   }
-  p->site_file_count = files;
+  if (r->failed) return;
+  qsort(rows, files, sizeof(*rows), site_file_order);
+  for (uint32_t i = 1; i < files; ++i)
+    if (rows[i - 1].id == rows[i].id) { reject(r, "site file id repeated"); return; }
+  p->site_files = (struct mdk_site_file_table){files, rows};
 }
 
 static mdk_vm_program *load_object(const void *bytes, size_t length,
@@ -922,16 +932,5 @@ mdk_vm_program *mdk_vm_load_with_package(const void *bytes, size_t length,
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid package");
     return NULL;
   }
-  mdk_vm_program *program =
-    load_with_index(bytes, length, package->exports, package->export_count, package, fault);
-  if (!program) return NULL;
-  /* After the digest and needs checks and before any initialiser can trap. */
-  const char *reason =
-    mdk_vm_package_install_site_files(program->site_files, program->site_file_count);
-  if (reason) {
-    mdk_vm_error(fault, UINT32_MAX, 0, reason);
-    mdk_vm_program_destroy(program);
-    return NULL;
-  }
-  return program;
+  return load_with_index(bytes, length, package->exports, package->export_count, package, fault);
 }

@@ -889,6 +889,7 @@ int mdk_vm_initialize(mdk_vm_program *program, mdk_vm_limits limits, mdk_vm_faul
   program->init_state = MDK_VM_INITIALIZING;
   mdk_vm_result result = {0};
   int ok = 1;
+  const struct mdk_site_file_table *previous = mdk_swap_site_files(&program->site_files);
   mdk_vm_package_initialize(program->library, program->needed, program->needed_count);
   if (program->initializer != UINT32_MAX) {
     ok = execute(program, program->initializer, 0, NULL, 0, limits, &result, fault);
@@ -906,6 +907,7 @@ int mdk_vm_initialize(mdk_vm_program *program, mdk_vm_limits limits, mdk_vm_faul
         program->references[i].global->written = 0;
       }
   program->init_state = ok ? MDK_VM_READY : MDK_VM_INIT_FAILED;
+  mdk_swap_site_files(previous);
   return ok;
 }
 
@@ -921,10 +923,19 @@ static int public_entry(const mdk_vm_program *program, uint32_t entry,
   return 1;
 }
 
+static int execute_entry(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
+                         const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
+                         mdk_vm_result *result, mdk_vm_fault *fault) {
+  const struct mdk_site_file_table *previous = mdk_swap_site_files(&program->site_files);
+  int ok = execute(program, entry, closure, arguments, count, limits, result, fault);
+  mdk_swap_site_files(previous);
+  return ok;
+}
+
 int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limits,
                mdk_vm_result *result, mdk_vm_fault *fault) {
   if (!public_entry(program, entry, result, fault)) return 0;
-  return execute(program, entry, 0, NULL, 0, limits, result, fault);
+  return execute_entry(program, entry, 0, NULL, 0, limits, result, fault);
 }
 
 int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
@@ -941,5 +952,5 @@ int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
     if (info.owner->init_state != MDK_VM_READY && !mdk_vm_budget_initializing(info.owner))
       return mdk_vm_error(fault, info.target, 0, "VM program is not initialized");
   } else if (!public_entry(info.owner, info.target, result, fault)) return 0;
-  return execute(info.owner, info.target, closure, arguments, count, limits, result, fault);
+  return execute_entry(info.owner, info.target, closure, arguments, count, limits, result, fault);
 }
