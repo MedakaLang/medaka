@@ -34,6 +34,8 @@ import types.tc_types.{
   MethodRow,
   MethodSchemeRow,
   ModuleCtx,
+  ModuleSeed(..),
+  ExportBinding(..),
   RecordInfo,
   TcEnv,
   AliasKeyBinding(..),
@@ -113,7 +115,8 @@ import types.registry.{
   HeadKey(..), Registry, spCollided, SpellingPop, spInsert, spRows
 }
 import support.ordmap.{
-  omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, OrdMap
+  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup,
+  OrdMap
 }
 import types.disposition.{MethodDisposition(..)}
 import types.route_key.{ifaceWordOf}
@@ -248,6 +251,33 @@ importFormRows : UsePath -> List (String, a) -> List (String, a)
 importFormRows path depRows = match importedBindings path
   None => depRows
   Some bindings => flatMap (b => resolveMemberRows b depRows) bindings
+
+-- Each local spelling carries the facts of the binding its import selected.
+export
+seedFromBindings : List (String, Scheme) ->
+  List (String, ExportBinding) ->
+  ModuleSeed
+seedFromBindings base selected = ModuleSeed {
+  msSchemes =
+    base ++ map ((name, binding) => (name, binding.xbScheme)) selected,
+  msImportedValues =
+    omFromPairs
+      (flatMap
+        ((name, binding) => match binding.xbStandalone
+          Some scheme => [(name, scheme)]
+          None => [])
+        selected)
+      omEmpty,
+  msImportedDictNames =
+    map fst (filterList (b => (snd b).xbDictionary) selected),
+  msImportedNames = omFromNames (map fst selected) omEmpty,
+  msImportedExterns =
+    omFromNames
+      (flatMap
+        ((name, binding) => if binding.xbExtern then [name] else [])
+        selected)
+      omEmpty,
+}
 
 -- The declarations of [n] visible at ordinal [cur], in ordinal order.
 methodCandsAt : String -> Int -> MethodEnv -> List MethodRow
@@ -1599,83 +1629,6 @@ aliasEntriesFor defs mid (UseAlias _ a) qual
 aliasEntriesFor _defs mid (UseGroup _ ms) qual =
   flatMap (memberAliasEntry mid qual) ms
 aliasEntriesFor _defs _ _ _ = []
-
--- IMPORT ALIASING: the LOCAL names, across every module, under which a CONSTRAINED
--- function is reachable through an alias.  These must join dictNames or the aliased
--- call site is never marked as a dict application (see the call site of this fn).
---
--- [bare] is the un-aliased dictNames; [unitDecls] is (mid, decls) for core + every
--- module, used to ask which fns a given module actually DEFINES — so `import m as A`
--- contributes `A.<n>` only for m's own constrained fns, never for a same-named
--- constrained fn belonging to some other module.
--- [bare] is a SET below this line: the walk asks `is this name constrained?` once per
--- name a dependency defines and once per name it re-exports, so a `contains` over the
--- graph's whole dict-name list was O(names x dictNames) per alias import.
--- [defsFor] answers an importing module's view of a dependency's export table
--- (`tc_decls.importerDefiners`), the importer's id first.
-export
-aliasDictNames : (String -> String -> List (String, (String, String))) ->
-  List String ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
-  List String
-aliasDictNames defsFor bare unitDecls modules =
-  let bareSet = namesToSet bare omEmpty
-  flatMap
-    (u => aliasDictNamesOfUnit (defsFor (fst u)) bareSet unitDecls (snd u))
-    modules
-
-aliasDictNamesOfUnit : (String -> List (String, (String, String))) ->
-  OrdMap Unit ->
-  List (String, List Decl) ->
-  List Decl ->
-  List String
-aliasDictNamesOfUnit defs bare unitDecls decls =
-  flatMap (aliasDictNamesOfDecl defs bare unitDecls) decls
-
-aliasDictNamesOfDecl : (String -> List (String, (String, String))) ->
-  OrdMap Unit ->
-  List (String, List Decl) ->
-  Decl ->
-  List String
-aliasDictNamesOfDecl defs bare unitDecls x0 = go x0
-  where
-    go (DAttrib _ d) = go d
-    go (DUse _ path _) =
-      aliasDictNamesOfPath defs bare unitDecls (useModId path) path
-    go _ = []
-
-aliasDictNamesOfPath : (String -> List (String, (String, String))) ->
-  OrdMap Unit ->
-  List (String, List Decl) ->
-  String ->
-  UsePath ->
-  List String
--- #2840: the alias arm answers off the GRAPH as well as off `mid`'s own decls.
--- `declTopFnNames` alone asks what the SPELLED module DEFINES, and a pure
--- re-exporter (`export import lib.decl.{f}`) defines nothing — so `R.f` never
--- joined the set, the call site was never marked, and the aliased constrained
--- callee ran with no dictionary (`run` read the dict where an `Int` belonged).
--- `graphPubDefiners` chases the re-export to its true definer, the same
--- identity-off-the-graph resolution `aliasEntriesFor` makes for the dict-ARITY
--- table; a row counts when the DEFINER's own name is in [bare].  The
--- decl-derived half stays because the graph is empty on the loader-less Flat
--- drivers, where a directly-imported definer must still contribute.
-aliasDictNamesOfPath defs bare unitDecls mid (UseAlias _ a) =
-  let own = match lookupAssoc mid unitDecls
-    Some ds => filter (n => omHasKey n bare) (declTopFnNames ds)
-    None => []
-  let reexported =
-    map fst (filterList (r => omHasKey (snd (snd r)) bare) (defs mid))
-  map (qualifiedLocal a) (dedup (own ++ reexported))
-aliasDictNamesOfPath _defs bare _ _ (UseGroup _ ms) =
-  flatMap (memberDictName bare) ms
-aliasDictNamesOfPath _defs _ _ _ _ = []
-
-memberDictName : OrdMap Unit -> UseMember -> List String
-memberDictName bare m = match useMemberAlias m
-  Some local => if omHasKey (useMemberOrigin m) bare then [local] else []
-  None => []
 
 -- B-2.2-f (#1113): payload generalized `List a` -> `a` along with `aliasEntriesFor`
 -- above (a bare `a` there cannot flow into a `List a` parameter here).  Every existing

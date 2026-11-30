@@ -309,7 +309,7 @@ passedModules rows promoted names mods =
   m.mcGraph.graphRun.evTable := rows
   m.mcGraph.crossRun.crossModuleFunPredicateSlotsQualRef :=
     map (p => (p, [slotOf])) promoted
-  snd (dictPassModulesIfEnabled m names True [] mods)
+  snd (dictPassModulesIfEnabled m (_ _ => names) True [] mods)
 
 -- The declarations of the one module "m" among [prog], dict-passed as in `passedModules`;
 -- `None` when the pass does not hand back exactly that module.
@@ -423,7 +423,8 @@ test "every clause of a constrained let-group member takes the dictionary parame
 
 test "a prelude tree handed over already passed is returned as it came, an unpassed one is passed from its signatures" =
   let core = [constrainedSig "g", defOf "g" [pvar "x"] (EVar "x")]
-  let run corePassed = dictPassModulesIfEnabled (fresh ()) [] corePassed core []
+  let run corePassed =
+    dictPassModulesIfEnabled (fresh ()) (_ _ => []) corePassed core []
   expectAll [
     expectEqual (programToSexp core) (programToSexp (fst (run True))),
     expectEqual
@@ -559,7 +560,12 @@ abstractsOver m x params =
 -- The body of `g = body` as the module "m" dict-passed in the graph of [m].
 bodyIn : ModuleCtx -> Expr -> Option String
 bodyIn m body =
-  match dictPassModulesIfEnabled m [] True [] [("m", [defOf "g" [] body])]
+  match (dictPassModulesIfEnabled
+    m
+    (_ _ => [])
+    True
+    []
+    [("m", [defOf "g" [] body])])
     (_, [("m", [DFunDef _ _ _ out _ _])]) => Some (shape out)
     _ => None
 

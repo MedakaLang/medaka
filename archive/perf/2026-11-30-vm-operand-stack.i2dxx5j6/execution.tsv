@@ -1,0 +1,13 @@
+arm	shape	result	steps	peak_frames	peak_words	instructions	instructions_per_step
+runtime-base	fib	75025	3034812	26	79	349743120	115.24
+runtime-base	tail	8000	120015	2	9	13073115	108.93
+runtime-base	depth	8000	104012	8002	32006	13229057	127.19
+runtime-base	list	8000	440037	2	17	46712586	106.16
+runtime-replace	fib	75025	3034812	26	79	332990999	109.72
+runtime-replace	tail	8000	120015	2	9	12433093	103.6
+runtime-replace	depth	8000	104012	8002	32006	12557032	120.73
+runtime-replace	list	8000	440037	2	17	44288424	100.65
+runtime-inline	fib	75025	3034812	26	79	274237069	90.36
+runtime-inline	tail	8000	120015	2	9	10064795	83.86
+runtime-inline	depth	8000	104012	8002	32006	10501030	100.96
+runtime-inline	list	8000	440037	2	17	36599731	83.17

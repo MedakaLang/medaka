@@ -1,8 +1,6 @@
 -- The parts of the module-chain memo key that cover what a recorded step reads
--- from modules outside its own prefix.  Every instance head is visible to the whole
--- graph whether or not a module imports its definer, and every constrained
--- signature's bare name joins every module's dict-name set (`chainGraphKey`).  An
--- interface declaration's method names are read by bare name by every module
+-- from modules outside its own prefix. The key includes the graph's instance
+-- heads (`chainGraphKey`). An interface's method names are read by every module
 -- checked after its declarer, whether or not it imports it, so a step's key carries
 -- the interface rows of the modules before it (`interfaceRows`).  A step's own
 -- source key cannot see any of them when another module declares them.
@@ -34,7 +32,7 @@ declRow mid (DImpl { iface, tys, reqs, methods, implOrigin }) =
     "\{mid} impl \{implRouteKeyWord implOrigin iface tys None} requires \{joinWith "," reqWords} with \{joinWith "," names}",
   ]
 declRow mid (DAttrib _ d) = declRow mid d
-declRow mid d = map (n => "\{mid} dict \{n}") (constrainedSigName d)
+declRow _ _ = []
 
 -- Module [mid]'s interface declarations, each with its method names.
 export

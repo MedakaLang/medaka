@@ -34,16 +34,8 @@
 -- which serves each unchanged module before the entry from its recorded interface
 -- (`types/module_interface.mdk`) instead of checking it.
 --
--- One thing the selections still differ on by construction, and it is observable:
--- `GOutTrees` promotes (inferred-constraint user fns join the dict-name set).  So
--- acceptance under one selection is still not proof about the other for a program that
--- promotes an inferred-constraint fn across modules; its consequence for the gate over
--- this compiler's own source is #1811.  `renameAliasedMethods` is NOT a second such
--- difference: it runs on both selections, because half (b) of it decides which
--- declaration a bare method name binds to, so skipping it on one selection would make
--- that selection typecheck a different program
--- (`test/run_check_agreement_fixtures/accept_1812_alias_import_order.mdk` and
--- `accept_1812_alias_first_then_explicit.mdk`, both accepted, printing 99).
+-- Both selections carry a definition's dictionary requirement through imports,
+-- including inferred constraints and names selected through aliases.
 --
 -- Single-file consumers are one-module projections of the same graph driver. There
 -- is no second stamper order; `checkOne*` and `elaborateOne`
@@ -137,7 +129,7 @@ import types.tc_types.{
   InvocationView(..),
   ModuleBindings(..),
   ExportBinding(..),
-  ModuleSeed(..),
+  ModuleSeed,
   PreludePreamble(..),
   GraphOut(..),
   ModuleServe(..),
@@ -372,6 +364,7 @@ import types.tc_scope.{
   memberAliasSpellings,
   qualifiedAliasSpellings,
   seedExplicitOverWild,
+  seedFromBindings,
 }
 import types.tc_unify.{
   openScope,
@@ -674,11 +667,8 @@ bindingGrantArity o _ sch =
 -- (ARGSTAMP-UNIFY Phase 4), so the return-position constrained-fn dict layer is
 -- present here too.
 --
--- The dict-name set is the module path's own: elaborateModules computes it via
--- `moduleDictNames` (the prelude's constrained names followed by the module graph's
--- FULL `constrainedSigNames`), rather than taking an externally built list.  This
--- wrapper therefore takes `coreDecls` SEPARATE (not pre-flattened into prog),
--- exactly as elaborateModules expects.  The grader for the Flat-vs-Module relation
+-- The wrapper keeps the prelude separate so its implicit bindings obey the
+-- same selection rules as a multi-module run. The one-module comparison
 -- is test/diff_compiler_flat_vs_onemodule.sh (ARCH B-2.1-a): it now pins the
 -- own acceptance and diagnostics, and grades the relation only through a clause
 -- true on both sides of the #1564 fix — every arm that ACCEPTS must compute the
@@ -949,33 +939,7 @@ ambiguousImportBinding mctx _ =
     xbScheme = Forall [ambiguousImportTyvarId] [] [] [] pureRow (TVar cell),
     xbStandalone = None,
     xbExtern = False,
-  }
-
-moduleImportSeed : ModuleCtx ->
-  List (String, Scheme) ->
-  List (String, (Option String, ExportBinding)) ->
-  ModuleSeed
-moduleImportSeed mctx base imported =
-  let selected =
-    importedBindingWinners mctx imported omEmpty (ambiguousImports imported)
-  ModuleSeed {
-    msSchemes =
-      base ++ map ((name, binding) => (name, binding.xbScheme)) selected,
-    msImportedValues =
-      omFromPairs
-        (flatMap
-          ((name, binding) => match binding.xbStandalone
-            Some scheme => [(name, scheme)]
-            None => [])
-          selected)
-        omEmpty,
-    msImportedNames = omFromNames (map fst selected) omEmpty,
-    msImportedExterns =
-      omFromNames
-        (flatMap
-          ((name, binding) => if binding.xbExtern then [name] else [])
-          selected)
-        omEmpty,
+    xbDictionary = False,
   }
 
 -- `import m as A` binds EVERY value m exports under `A.name` — so it enumerates the
@@ -1322,7 +1286,7 @@ declMethodNamesOf _ = []
 -- site, which is what #95 measured for six years.
 -- Each row a use-path BINDS carries the declaration it denotes
 -- (`importSupplierKey`), the same identity the resolver's value ambiguity check
--- keys on (`frontend/name_scope.mdk`), so `moduleImportSeed` can refuse to pick a winner
+-- keys on (`frontend/name_scope.mdk`), so `moduleSeedFor` can refuse to pick a winner
 -- by import order for a name the resolver has already rejected, and still
 -- accept one declaration reached through two imports. A row the form admits
 -- without binding its name (a bare method row admitted for dispatch, a mangled
@@ -1523,8 +1487,12 @@ workModules plan serve (depEnv, privEnv) oracleAcc accAll done prev ((mid, prog)
       let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
       let (schemes, extra, next) =
         plan.fpWorker prev mid seed oracleAcc accAll prog
-      let own = publicModuleExports prog schemes
-      let priv = privateModuleExports prog schemes own
+      let dictionaries =
+        omFromNames
+          (constrainedSigNames prog ++ next.mcCells.promotedRef.value)
+          omEmpty
+      let own = publicModuleExports dictionaries prog schemes
+      let priv = privateModuleExports dictionaries prog schemes own
       match step
         Some (ServeCheck after) =>
           let (done3, policy) = after next own priv ((mid, extra) :: done)
@@ -1561,13 +1529,14 @@ moduleSeedFor : ModuleCtx ->
   List (String, List (String, ExportBinding)) ->
   ModuleSeed
 moduleSeedFor prev baseSeed coreV mid prog depEnv =
-  moduleImportSeed
-    prev
-    baseSeed
-    (seedExplicitOverWild
+  let rows =
+    seedExplicitOverWild
       (importSeed prev.mcGraph mid coreV (admittedIn prev.mcGraph mid))
       prog
-      depEnv)
+      depEnv
+  seedFromBindings
+    baseSeed
+    (importedBindingWinners prev rows omEmpty (ambiguousImports rows))
 
 -- The right fold of `collect` over the payloads [done] (newest first): the last module
 -- first, the only one `collect` sees as last, onto [base].
@@ -1834,7 +1803,7 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- the harvest cleared at the entry of every drive, which `maybeInferConstraint`
   -- reads.
   setDictEligible gctx (moduleUserFnNames modules)
-  gctx.promotionHarvestRef := []
+  gctx.promotionHarvestRef := omEmpty
   -- The core pass.  The diags arm continues from the prelude interface, cached
   -- under the caller's prelude key (see `checkCoreMemoized`, which drains core's
   -- stamping context before it freezes).  The tree arm needs core's dict-passed
@@ -1976,10 +1945,8 @@ checkModules : DriveInputs ->
   ResolvedProgram ->
   List (String, List (String, PubScheme))
 checkModules inputs resolved =
-  -- This schemes-only driver neither marks trees nor reads the mark sets back, so
-  -- it reads three of the preamble's components.
   let (modules, pre) = schemesPreamble inputs resolved
-  fst (cmFold pre.gpRuntimeSeed pre.gpCoreSchemes pre.gpCoreCtx modules)
+  fst (cmFold pre modules)
 
 -- `checkModules` also handing back what its drive left for the last module it
 -- checked (its locals and import seed), taken at the drive's end.  It returns no
@@ -1997,9 +1964,9 @@ checkModulesPartialLast : DriveInputs ->
   (PartialAnalysis, ModuleCtx)
 checkModulesPartialLast inputs resolved =
   let (modules, pre) = schemesPreamble inputs resolved
-  let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreCtx = coreCtx, ... } =
+  let GraphPreamble { gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, ... } =
     pre
-  let (rows, lastCtx) = cmFold runtimeSeed coreSchemes coreCtx modules
+  let (rows, lastCtx) = cmFold pre modules
   (
     partialAnalysis
       rows
@@ -2010,12 +1977,12 @@ checkModulesPartialLast inputs resolved =
 
 -- [coreCtx] is the record the core pass left current; the last module's record comes
 -- back beside the rows.
-cmFold : List (String, Scheme) ->
-  ModuleBindings ->
-  ModuleCtx ->
+cmFold : GraphPreamble ->
   List (String, List Decl) ->
   (List (String, List (String, PubScheme)), ModuleCtx)
-cmFold runtimeSeed coreSchemes coreCtx modules =
+cmFold pre modules =
+  let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCoreCtx = coreCtx, gpMarkSets = ms, ... } =
+    pre
   -- cmCheckWorker reads NEITHER accumulator, so AccumulateNone threads them unchanged
   -- (no copy) and the empty initials keep the dead values empty → the whole
   -- perf-gate `checkModules` path is O(N).  #2705: this
@@ -2029,7 +1996,10 @@ cmFold runtimeSeed coreSchemes coreCtx modules =
         fpCollect = _place mid schemes rest => (mid, schemes) :: rest,
         fpBaseSeed = runtimeSeed ++ coreSchemes.mbSchemes,
         fpCoreV =
-          tagModuleExports coreSchemes.mbStandaloneSchemes coreSchemes.mbSchemes,
+          tagModuleExports
+            ms.msPreludeDictNames
+            coreSchemes.mbStandaloneSchemes
+            coreSchemes.mbSchemes,
       }
       None
       []
@@ -2063,7 +2033,7 @@ cmFold runtimeSeed coreSchemes coreCtx modules =
 -- consequence of dict-passing rather than of checking: `mainSchemeRef` is written
 -- Some-only so the last module binding
 -- `main` wins (the diags arm's `collect` writes it SET-OR-CLEAR on the entry module
--- instead), and the promotion harvest unions THIS module's inferred-constraint
+-- instead), and the promotion harvest records this module's inferred-constraint
 -- promotions before the next module's `freshModuleCtx` wipes `promotedRef` —
 -- `foldModules` calls the worker HEAD-first, which is what makes that read safe.
 --
@@ -2111,9 +2081,10 @@ graphModuleWorker capture sel prev mid seed oracleAcc accAll prog =
         Some sc => prev.mcGraph.mainSchemeRef := Some sc
         None => ()
       prev.mcGraph.promotionHarvestRef :=
-        dedup
-          (prev.mcGraph.promotionHarvestRef.value
-            ++ mctx.mcCells.promotedRef.value)
+        omInsert
+          mid
+          mctx.mcCells.promotedRef.value
+          prev.mcGraph.promotionHarvestRef.value
       marked
     GOutDiags => []
   let view =
@@ -2590,7 +2561,10 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
         fpCollect = graphCollect coreCtx.mcGraph sel,
         fpBaseSeed = runtimeSeed ++ coreSchemes.mbSchemes,
         fpCoreV =
-          tagModuleExports coreSchemes.mbStandaloneSchemes coreSchemes.mbSchemes,
+          tagModuleExports
+            ms.msPreludeDictNames
+            coreSchemes.mbStandaloneSchemes
+            coreSchemes.mbSchemes,
       }
       serve
       ([], [], [])
@@ -2694,17 +2668,6 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
         { driveOutputsNow lastCtx outcome | doServedModules = servedCount },
     }
     GOutTrees =>
-      -- The set `dictPass` prepends dict params for: the bare set plus every
-      -- promotion the sweep made, with the import aliases of both — the union of
-      -- what every module was marked with (`beginModuleMarking`,
-      -- `markRecursiveOccurrences`).
-      let dictNames =
-        markDictNames
-          lastCtx.mcGraph
-          (dedup
-            (ms.msBareDictNames ++ lastCtx.mcGraph.promotionHarvestRef.value))
-          coreDecls
-          modules
       -- On a hit (`treeArmHit`: the core pass closed core) core's trees arrive
       -- dict-passed, and core's evidence and binder rows join the drive's.
       let shipped = do
@@ -2713,7 +2676,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
       let (coreD, modules3) =
         dictPassModulesIfEnabled
           lastCtx
-          dictNames
+          (markDictNames lastCtx.mcGraph)
           (isSome shipped)
           coreTree
           modules2

@@ -18,6 +18,7 @@
 -- import those, and its fixtures need the same tables.  `recordKindsOf` reads `tc_decls`'
 -- own `kindIsDeclared`, so the registration test it serves cannot disagree with it.
 
+import support.ordmap.{omEmpty}
 import support.diag_codes.{codeText}
 import list.{drop, range, reverse, zip}
 import test.{Expectation, expectEqual}
@@ -105,8 +106,7 @@ placeholderMarkSets = MarkSets {
   msMarkSharedNames = [],
   msGraphShadowNames = [],
   msArgNames = [],
-  msBareDictNames = [],
-  msUnits = [],
+  msPreludeDictNames = omEmpty,
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
   msReference = _ _ => None,

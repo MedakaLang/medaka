@@ -1,0 +1,46 @@
+{
+  "checked": {
+    "ms": [
+      520.6,
+      522.2,
+      514.2
+    ],
+    "Ir": 2192850064,
+    "stdout": "hi\n",
+    "status": 0,
+    "stages": {
+      "desugar": "12",
+      "exhaust.guards": "12",
+      "exhaust.oracle": "25",
+      "lex.pairs": "12",
+      "load.located": "1",
+      "parse.prescan": "12",
+      "read.source": "12",
+      "resolve": "12",
+      "typecheck.drive": "1",
+      "typecheck.module": "12"
+    }
+  },
+  "served": {
+    "ms": [
+      308.5,
+      312.9,
+      311.5
+    ],
+    "Ir": 1637409784,
+    "stdout": "hi\n",
+    "status": 0,
+    "stages": {
+      "desugar": "12",
+      "exhaust.guards": "12",
+      "exhaust.oracle": "14",
+      "lex.pairs": "12",
+      "load.located": "1",
+      "parse.prescan": "12",
+      "read.source": "12",
+      "resolve": "12",
+      "typecheck.drive": "1",
+      "typecheck.module": "1"
+    }
+  }
+}

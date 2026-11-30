@@ -18,7 +18,7 @@ int mdk_vm_stack_init(mdk_vm_stack *stack, size_t words, size_t frames) {
   return 1;
 }
 
-static int reserve_words(mdk_vm_stack *stack, size_t need) {
+int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
   if (need > stack->word_limit) return 0;
   if (need <= stack->word_capacity) return 1;
   size_t capacity = capacity_for(stack->word_capacity, need, stack->word_limit);
@@ -37,7 +37,7 @@ static int reserve_words(mdk_vm_stack *stack, size_t need) {
 }
 
 int mdk_vm_stack_resize(mdk_vm_stack *stack, size_t words) {
-  if (!reserve_words(stack, words)) return 0;
+  if (!mdk_vm_stack_reserve(stack, words)) return 0;
   if (words < stack->word_count)
     memset(stack->words + words, 0,
            (stack->word_count - words) * sizeof(*stack->words));
@@ -46,15 +46,6 @@ int mdk_vm_stack_resize(mdk_vm_stack *stack, size_t words) {
            (words - stack->word_count) * sizeof(*stack->words));
   stack->word_count = words;
   if (words > stack->peak_words) stack->peak_words = words;
-  return 1;
-}
-
-int mdk_vm_stack_push(mdk_vm_stack *stack, mdk_vm_word word) {
-  size_t at = stack->word_count;
-  if (at == stack->word_limit || !reserve_words(stack, at + 1)) return 0;
-  stack->words[at] = word;
-  stack->word_count = at + 1;
-  if (stack->word_count > stack->peak_words) stack->peak_words = stack->word_count;
   return 1;
 }
 

@@ -2498,11 +2498,6 @@ singleRootId roots target =
   let deps = readDeps (findProjectRootOrSelf home)
   canonicalPathId deps roots target
 
--- Note on the dict-set: the single-file arms take no externally-built
--- dict-set; they route through elaborateModules, which OWNS the
--- return-position dict-set via its own `moduleDictNames`.  The
--- `medaka test stdlib/core.mdk` canary guards the neq-hang.
-
 -- ── doctest reporting ─────────────────────────────────────────────────────
 
 -- The per-example lines and the `(F failed, E errors)` suffix live in

@@ -34,6 +34,8 @@ import types.tc_types.{
   DeclEnvs(..),
   RecordInfo(..),
   ModuleCtx(..),
+  ModuleBindings(..),
+  ExportBinding(..),
 }
 import types.tc_env.{
   declEnvKindEntries,
@@ -64,6 +66,7 @@ import types.tc_decls.{
   graphAliasRow,
   isAliasDecl,
   pubTopFnNames,
+  publicModuleExports,
   registerAllData,
   rejectCyclicAliases,
   sigToScheme,
@@ -93,7 +96,7 @@ import frontend.ast.{
   Field(..), Ident(..), TabKey(..), Variant(..), noBinderId, noDeclLoc,
   tyConBuiltin
 }
-import support.ordmap.{OrdMap, omFromNames}
+import support.ordmap.{OrdMap, omFromNames, omFromPairs}
 import types.tc_env.{aliasUniverseAt}
 import types.tc_state.{emptyDataEnv}
 import support.util.{joinWith, listLen, lookupAssoc, reverseL}
@@ -445,6 +448,33 @@ test "pubTopFnNames lists the exported functions that have a definition" =
             export lonely : Int
             hidden x = x
             """)))
+
+test "a private constrained function cannot give its dictionary to an exported method of the same name" = withFirstSig
+  "example : Int -> Bool"
+  (t =>
+    let prog =
+      parse
+        """
+      export interface Selected a where
+        selected : a -> Bool
+      selected : Eq a => a -> Bool
+      selected x = x == x
+      export written : Eq a => a -> Bool
+      written x = x == x
+      """
+    let sc = sigToScheme (fresh ()) t
+    let schemes = [("selected", sc), ("written", sc)]
+    let exports = publicModuleExports (omFromNames
+      (map fst schemes)
+      omEmpty) prog ModuleBindings {
+      mbSchemes = schemes,
+      mbStandaloneSchemes = omFromPairs schemes omEmpty,
+    }
+    let flagged name = map (b => b.xbDictionary) (lookupAssoc name exports)
+    expectAll [
+      expectEqual (Some False) (flagged "selected"),
+      expectEqual (Some True) (flagged "written"),
+    ])
 
 test "tyConNamesInTy collects every constructor name of a written type, in order" = withFirstSig
   "f : Int -> List Bool\n"

@@ -229,6 +229,7 @@ plainModuleSeed schemes = ModuleSeed {
   msImportedValues = omEmpty,
   msImportedNames = omEmpty,
   msImportedExterns = omEmpty,
+  msImportedDictNames = [],
 }
 
 -- ── A-3.2a (#1112): the `DataEnv` slice ─────────────────────────────────────
@@ -336,7 +337,7 @@ initialGraphCtx ctors run = GraphCtx {
   dictEligibleRef = Ref [],
   dictEligibleSetRef = Ref omEmpty,
   builtinExternNamesRef = Ref omEmpty,
-  promotionHarvestRef = Ref [],
+  promotionHarvestRef = Ref omEmpty,
   mainSchemeRef = Ref None,
   markSetsRef = Ref None,
   typeErrorsSticky = Ref False,
@@ -389,6 +390,24 @@ raiseToHighWater gctx =
   let r = gctx.graphRun
   r.tyvarCounter := max r.tyvarCounter.value lineage.lnTyvarHigh.value
   r.effvarCounter := max r.effvarCounter.value lineage.lnEffvarHigh.value
+
+-- A tree file carries authority cells in addition to schemes and existential
+-- ids. A reader must start above the variable ids allocated by this drive.
+-- Reserve before mintGraphCtx so the served evidence lies below the new
+-- drive's cell arrays and above any held prelude segment.
+export
+reserveModuleEvidence : Int -> Int -> Int
+reserveModuleEvidence floor count =
+  let counter = interners.value.lineage.lnEvCounter
+  let first = max floor counter.value
+  counter := first + count
+  first
+
+export
+interfaceHighWater : Unit -> Int
+interfaceHighWater _ =
+  let lineage = interners.value.lineage
+  max lineage.lnTyvarHigh.value lineage.lnEffvarHigh.value
 
 -- Interfaces read from files hold existential and pattern-authority ids no drive of
 -- this process minted; those ids come from the effect-variable counter, and a file's

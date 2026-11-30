@@ -81,6 +81,7 @@ import frontend.visibility.{
 }
 import list.{last}
 import support.ordmap.{
+  omFromNames,
   OrdMap,
   omEmpty,
   omInsert,
@@ -2081,11 +2082,13 @@ stepKeysFor : ChainSteps ->
   List (String, String, List Decl) ->
   StepKeys
 stepKeysFor RecordSteps _ mods = Recording (map moduleStepKey mods)
-stepKeysFor NoSteps owned mods =
-  ReadOnly
-    (map
-      (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
-      mods)
+stepKeysFor NoSteps owned mods = ReadOnly (fileStepKeys owned mods)
+
+fileStepKeys : OrdMap Unit ->
+  List (String, String, List Decl) ->
+  List (Option String)
+fileStepKeys owned =
+  map (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
 
 -- The keys of a drive of [d]'s graph that serves the stdlib modules a seed read
 -- (`interface_files.seedStdlibFiles`) and records nothing, as `check`'s does; None
@@ -2098,6 +2101,15 @@ servingKeys d = match d.fdMods
     map
       (_ => stepKeysFor NoSteps d.fdInputs.diStdlibOwned mods)
       (resolvedPreludeKey d.fdResolved)
+
+-- Only tree files loaded for this drive have binders in its desugared graph.
+export
+servingTreeKeys : List String -> FrontDriveIn -> Option StepKeys
+servingTreeKeys [] _ = None
+servingTreeKeys seeded d =
+  map
+    (_ => ReadOnlyTrees (fileStepKeys (omFromNames seeded omEmpty) d.fdMods))
+    (resolvedPreludeKey d.fdResolved)
 
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a
 -- driver already produced: fold in each module's guard-exhaustiveness, `deriving`

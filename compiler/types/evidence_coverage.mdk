@@ -105,14 +105,24 @@ site idx (ev@(EvId m i)) want acc
       let got = evShapeOf v
       if got == want then acc else WrongShape m i want got :: acc
 
-type VisitSite a = EvId -> EvShape -> a -> a
+type VisitSite a = EvId -> EvShape -> String -> a -> a
 
 -- Every evidence-bearing expression in tree order, including unminted sites.
 export
 foldEvidenceSites : (EvId -> EvShape -> a -> a) -> List Decl -> a -> a
-foldEvidenceSites _ [] acc = acc
-foldEvidenceSites visit (d :: rest) acc =
-  foldEvidenceSites visit rest (foldDeclSites visit d acc)
+foldEvidenceSites visit =
+  foldNamedEvidenceSites (ev shape _ acc => visit ev shape acc)
+
+-- Before elaboration a marked dictionary use can still become a plain
+-- variable. Its spelling distinguishes a local with no abstraction.
+export
+foldNamedEvidenceSites : (EvId -> EvShape -> String -> a -> a) ->
+  List Decl ->
+  a ->
+  a
+foldNamedEvidenceSites _ [] acc = acc
+foldNamedEvidenceSites visit (d :: rest) acc =
+  foldNamedEvidenceSites visit rest (foldDeclSites visit d acc)
 
 -- Every `Decl` that holds an expression.
 foldDeclSites : VisitSite a -> Decl -> a -> a
@@ -169,13 +179,13 @@ foldExprSites visit (EMatch e0 arms) acc =
 foldExprSites visit (EIf c t el) acc =
   foldExprSites visit el (foldExprSites visit t (foldExprSites visit c acc))
 foldExprSites visit (EBinOp _ a b ev) acc =
-  visit ev ShapeOne (foldExprSites visit b (foldExprSites visit a acc))
+  visit ev ShapeOne "" (foldExprSites visit b (foldExprSites visit a acc))
 foldExprSites visit (EUnOp _ a ev) acc =
-  visit ev ShapeOne (foldExprSites visit a acc)
+  visit ev ShapeOne "" (foldExprSites visit a acc)
 foldExprSites visit (EInfix _ a b) acc =
   foldExprSites visit b (foldExprSites visit a acc)
 foldExprSites visit (EFieldAccess e0 _ ev) acc =
-  visit ev ShapeHead (foldExprSites visit e0 acc)
+  visit ev ShapeHead "" (foldExprSites visit e0 acc)
 foldExprSites visit (ETuple es) acc = foldExprsSites visit es acc
 foldExprSites visit (EListLit es) acc = foldExprsSites visit es acc
 foldExprSites visit (EArrayLit es) acc = foldExprsSites visit es acc
@@ -200,7 +210,7 @@ foldExprSites visit (EStringInterp parts) acc = foldInterpSites visit parts acc
 foldExprSites visit (EGuards arms) acc = foldGuardArmsSites visit arms acc
 foldExprSites visit (ERecordCreate _ fs) acc = foldFieldsSites visit fs acc
 foldExprSites visit (ERecordUpdate e0 fs ev) acc =
-  visit ev ShapeHead (foldFieldsSites visit fs (foldExprSites visit e0 acc))
+  visit ev ShapeHead "" (foldFieldsSites visit fs (foldExprSites visit e0 acc))
 foldExprSites visit (EVariantUpdate _ e0 fs) acc =
   foldFieldsSites visit fs (foldExprSites visit e0 acc)
 foldExprSites visit (EMapLit _ kvs) acc = foldKvsSites visit kvs acc
@@ -211,12 +221,12 @@ foldExprSites _ (EMethodRef _) acc = acc
 foldExprSites _ (EDictApp _) acc = acc
 foldExprSites _ (EVarAt _ _) acc = acc
 foldExprSites _ (ERef _ _) acc = acc
-foldExprSites visit (EMethodAt _ ev) acc = visit ev ShapeMethod acc
-foldExprSites visit (EDictAt _ ev) acc = visit ev ShapeMany acc
+foldExprSites visit (EMethodAt _ ev) acc = visit ev ShapeMethod "" acc
+foldExprSites visit (EDictAt name ev) acc = visit ev ShapeMany name acc
 foldExprSites visit (ELoc _ e0) acc = foldExprSites visit e0 acc
 foldExprSites visit (EDoOrigin _ e0) acc = foldExprSites visit e0 acc
-foldExprSites visit (ENumLit _ ev _) acc = visit ev ShapeLit acc
-foldExprSites visit (EWideLit _ _ ev _) acc = visit ev ShapeOne acc
+foldExprSites visit (ENumLit _ ev _) acc = visit ev ShapeLit "" acc
+foldExprSites visit (EWideLit _ _ ev _) acc = visit ev ShapeOne "" acc
 
 foldArmsSites : VisitSite a -> List Arm -> a -> a
 foldArmsSites _ [] acc = acc
