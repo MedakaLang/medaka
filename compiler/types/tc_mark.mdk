@@ -1161,23 +1161,26 @@ beginModuleMarking mctx mid prog top seed =
     optionOrPanic
       "checkBodyImpl: Module arm entered with no mark sets (no driver preamble ran)"
       mctx.mcGraph.markSetsRef.value
-  -- Core imports nothing, so the dict names nameable in it are its own `=>`
-  -- signatures, the set its `dictPass` gives parameters to.  A user definition that
-  -- shares a bare name with a core one is a different definition.
-  let known = match mid
-    "" => constrainedSigNames prog
-    _ => dedup (ms.msBareDictNames ++ mctx.mcGraph.promotionHarvestRef.value)
-  let aliases = aliasDictNames (importerDefiners
-    mctx.mcGraph) known ms.msUnits [
-    (mid, prog),
-  ]
+  -- A name in the module's own top scope shadows every imported spelling. Its
+  -- signature can require dictionaries now, or its group can infer them later.
+  let inherited = match mid
+    "" => []
+    _ =>
+      let names =
+        dedup (ms.msBareDictNames ++ mctx.mcGraph.promotionHarvestRef.value)
+      let aliases = aliasDictNames (importerDefiners
+        mctx.mcGraph) names ms.msUnits [
+        (mid, prog),
+      ]
+      filterList (n => not (omHasKey n top)) (names ++ aliases)
   mctx.mcGraph.graphRun.localAbs.lasNext := (mid, 0)
   mctx.mcGraph.graphRun.localAbs.lasMinted := []
   let candidates = moduleMarkCtx mctx.mcGraph ms mid prog
   mctx.mcCells.markingRef := Some ModuleMarking {
     mmCtx = ladderMarkCtx (ms.msScopeClass mid) candidates,
     mmTop = top,
-    mmDictSet = Ref (omFromNames (known ++ aliases) omEmpty),
+    mmDictSet =
+      Ref (omFromNames (constrainedSigNames prog ++ inherited) omEmpty),
     mmUserNames = omFromNames (declTopFnNames prog) seed.msImportedNames,
     mmExterns = omFromNames (declExternNames prog) seed.msImportedExterns,
   }
