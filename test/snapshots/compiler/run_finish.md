@@ -1,5 +1,5 @@
 # META
-source_lines=147
+source_lines=177
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{RunEngine(..)}
@@ -11,12 +11,17 @@ import tools.vm_report.{VmReportSpec(..)}
 import eval.eval.{
   evalModulesOutputRunFacts, currentEvalFile, runJsonMode, pendingRunDiags
 }
+import driver.main_autoprint.{executedFromReport}
+import types.capability_manifest.{EntryKey}
+import types.program_facts.{factsOfChecked, withSibling}
+import types.publish.{TcReport(..)}
 import driver.diagnostics.{
-  Diag, Severity(..), readFileSafe, mainEntryError, ppMainEntryError,
-  renderTripleWarnings, flushRunEnvelope, peekRunEnvelopeFields, mkDiag
+  FrontOutput(..), Diag, Severity(..), readFileSafe, mainEntryError,
+  ppMainEntryError, renderTripleWarnings, flushRunEnvelope,
+  peekRunEnvelopeFields, mkDiag
 }
 import support.diag_codes.{DiagCode(..)}
-import frontend.ast.{Decl}
+import frontend.ast.{Decl, SiblingPair}
 import string.{join}
 
 -- What the `run` verb was asked for: the engine, the stdlib root the loader read
@@ -86,6 +91,31 @@ servedFor ServeStdlib modules fullDrive = Some ServedStdlib {
   fullDrive = fullDrive,
 }
 
+-- A full redrive and a served drive both execute the trees and use the facts
+-- from their own report.
+export
+checkedRunProgram : List (String, String) ->
+  List Decl ->
+  List SiblingPair ->
+  EntryKey ->
+  (List Decl, List (String, List Decl)) ->
+  FrontOutput a ->
+  Result String RunProgram
+checkedRunProgram paths runtime siblings driver source front =
+  match front.foReport.trChecked
+    None =>
+      Err "internal error: the typecheck published no checked program to run"
+    Some checked => do
+      (core, modules) <- executedFromReport front.foReport driver source
+      Ok RunProgram {
+        paths = paths,
+        outputs = front.foOutputs,
+        runtime = runtime,
+        facts = withSibling siblings (factsOfChecked front.foOutputs checked),
+        core = core,
+        modules = modules,
+      }
+
 -- The caller supplies the checked program and its accumulated warnings.
 -- Abort callbacks retain the CLI's exit and deferred-notice policy.
 export
@@ -150,13 +180,18 @@ finishRun options program entry cohWarns abort abortJson postPerf =
   -- Runtime aborts do not return; only clean execution reaches this flush.
   if jsonMode then flushRunEnvelope !pendingRunDiags
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "RunProgram" true) (mem "runVmProgram" false) (mem "LinkVerdict" true) (mem "ServedStdlib" true) (mem "VmPath" true) (mem "vmPathFor" false) (mem "vmLinkVerdict" false))))
 (DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" true))))
 (DUse false (UseGroup ("eval" "eval") ((mem "evalModulesOutputRunFacts" false) (mem "currentEvalFile" false) (mem "runJsonMode" false) (mem "pendingRunDiags" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "Severity" true) (mem "readFileSafe" false) (mem "mainEntryError" false) (mem "ppMainEntryError" false) (mem "renderTripleWarnings" false) (mem "flushRunEnvelope" false) (mem "peekRunEnvelopeFields" false) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedFromReport" false))))
+(DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" false))))
+(DUse false (UseGroup ("types" "program_facts") ((mem "factsOfChecked" false) (mem "withSibling" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontOutput" true) (mem "Diag" false) (mem "Severity" true) (mem "readFileSafe" false) (mem "mainEntryError" false) (mem "ppMainEntryError" false) (mem "renderTripleWarnings" false) (mem "flushRunEnvelope" false) (mem "peekRunEnvelopeFields" false) (mem "mkDiag" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "SiblingPair" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DData Public "RunOptions" () ((variant "RunOptions" (ConNamed (field "engine" (TyCon "RunEngine")) (field "stdlibRoot" (TyCon "String")) (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "target" (TyCon "String")) (field "jsonMode" (TyCon "Bool")) (field "link" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict"))) (field "served" (TyApp (TyCon "Option") (TyCon "ServedStdlib")))))) ())
 (DData Public "RunDrive" () ((variant "ServeStdlib" (ConPos)) (variant "CheckAll" (ConPos))) ())
@@ -171,16 +206,23 @@ finishRun options program entry cohWarns abort abortJson postPerf =
 (DTypeSig true "servedFor" (TyFun (TyCon "RunDrive") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))) (TyApp (TyCon "Option") (TyCon "ServedStdlib"))))))
 (DFunDef false "servedFor" ((PCon "CheckAll") PWild PWild) (EVar "None"))
 (DFunDef false "servedFor" ((PCon "ServeStdlib") (PVar "modules") (PVar "fullDrive")) (EApp (EVar "Some") (ERecordCreate "ServedStdlib" ((fa "stampedModules" (EVar "modules")) (fa "fullDrive" (EVar "fullDrive"))))))
+(DTypeSig true "checkedRunProgram" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyApp (TyCon "FrontOutput") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))))))))
+(DFunDef false "checkedRunProgram" ((PVar "paths") (PVar "runtime") (PVar "siblings") (PVar "driver") (PVar "source") (PVar "front")) (EMatch (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trChecked") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "internal error: the typecheck published no checked program to run")))) (arm (PCon "Some" (PVar "checked")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "executedFromReport") (EFieldAccess (EVar "front") "foReport")) (EVar "driver")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "core") (PVar "modules")) () (EApp (EVar "Ok") (ERecordCreate "RunProgram" ((fa "paths" (EVar "paths")) (fa "outputs" (EFieldAccess (EVar "front") "foOutputs")) (fa "runtime" (EVar "runtime")) (fa "facts" (EApp (EApp (EVar "withSibling") (EVar "siblings")) (EApp (EApp (EVar "factsOfChecked") (EFieldAccess (EVar "front") "foOutputs")) (EVar "checked")))) (fa "core" (EVar "core")) (fa "modules" (EVar "modules"))))))))))))
 (DTypeSig true "finishRun" (TyFun (TyCon "RunOptions") (TyFun (TyCon "RunProgram") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "finishRun" ((PVar "options") (PVar "program") (PVar "entry") (PVar "cohWarns") (PVar "abort") (PVar "abortJson") (PVar "postPerf")) (EBlock (DoLet false false (PVar "target") (EFieldAccess (EVar "options") "target")) (DoLet false false (PVar "jsonMode") (EFieldAccess (EVar "options") "jsonMode")) (DoLet false false (PVar "tsrc") (EApp (EVar "readFileSafe") (EVar "target"))) (DoLet false false PWild (EMatch (EVar "entry") (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EMatch (EApp (EVar "mainEntryError") (EVar "edecls")) (arm (PCon "Some" (PVar "d")) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "abortJson") (EListLit (ETuple (EVar "target") (EVar "tsrc") (EListLit (EVar "d")))))) (arm (PCon "False") () (EApp (EVar "abort") (EApp (EApp (EApp (EVar "ppMainEntryError") (EVar "tsrc")) (EVar "target")) (EVar "d")))))) (arm (PCon "None") () (ELit LUnit)))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false PWild (EIf (EVar "jsonMode") (EApp (EApp (EVar "setRef") (EVar "pendingRunDiags")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild PWild (PVar "diags"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "diags"))))) (EVar "cohWarns"))) (EMatch (EApp (EApp (EVar "flatMap") (EVar "renderTripleWarnings")) (EVar "cohWarns")) (arm (PList) () (ELit LUnit)) (arm (PVar "lines") () (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "lines"))))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "runJsonMode")) (EVar "jsonMode"))) (DoExpr (EMatch (EFieldAccess (EVar "options") "engine") (arm (PCon "EvalEngine") () (EApp (EVar "putStr") (EApp (EApp (EApp (EVar "evalModulesOutputRunFacts") (EFieldAccess (EVar "program") "facts")) (EFieldAccess (EVar "program") "core")) (EFieldAccess (EVar "program") "modules")))) (arm (PCon "VmEngine") () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runVmProgram") (EFieldAccess (EVar "options") "stdlibRoot")) (EFieldAccess (EVar "options") "link")) (EFieldAccess (EVar "options") "served")) (EVar "program")) (EIf (EVar "jsonMode") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "VmReportSpec") (EVar "target")) (EUnOp "!" (EVar "pendingRunDiags"))) (EApp (EVar "peekRunEnvelopeFields") (ELit LUnit)))) (EVar "None"))) (EFieldAccess (EVar "options") "arguments")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EIf (EVar "jsonMode") (EApp (EVar "abortJson") (EBinOp "++" (EUnOp "!" (EVar "pendingRunDiags")) (EListLit (ETuple (EVar "target") (EVar "tsrc") (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EVmFailure")) (EBinOp "++" (ELit (LString "VM: ")) (EVar "reason"))) (EVar "None"))))))) (EApp (EVar "abort") (EBinOp "++" (ELit (LString "VM: ")) (EVar "reason"))))))))) (DoLet false false PWild (EApp (EVar "postPerf") (ELit LUnit))) (DoExpr (EIf (EVar "jsonMode") (EApp (EVar "flushRunEnvelope") (EUnOp "!" (EVar "pendingRunDiags"))) (ELit LUnit)))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "RunProgram" true) (mem "runVmProgram" false) (mem "LinkVerdict" true) (mem "ServedStdlib" true) (mem "VmPath" true) (mem "vmPathFor" false) (mem "vmLinkVerdict" false))))
 (DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" true))))
 (DUse false (UseGroup ("eval" "eval") ((mem "evalModulesOutputRunFacts" false) (mem "currentEvalFile" false) (mem "runJsonMode" false) (mem "pendingRunDiags" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "Severity" true) (mem "readFileSafe" false) (mem "mainEntryError" false) (mem "ppMainEntryError" false) (mem "renderTripleWarnings" false) (mem "flushRunEnvelope" false) (mem "peekRunEnvelopeFields" false) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedFromReport" false))))
+(DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" false))))
+(DUse false (UseGroup ("types" "program_facts") ((mem "factsOfChecked" false) (mem "withSibling" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontOutput" true) (mem "Diag" false) (mem "Severity" true) (mem "readFileSafe" false) (mem "mainEntryError" false) (mem "ppMainEntryError" false) (mem "renderTripleWarnings" false) (mem "flushRunEnvelope" false) (mem "peekRunEnvelopeFields" false) (mem "mkDiag" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "SiblingPair" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DData Public "RunOptions" () ((variant "RunOptions" (ConNamed (field "engine" (TyCon "RunEngine")) (field "stdlibRoot" (TyCon "String")) (field "arguments" (TyApp (TyCon "List") (TyCon "String"))) (field "target" (TyCon "String")) (field "jsonMode" (TyCon "Bool")) (field "link" (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LinkVerdict"))) (field "served" (TyApp (TyCon "Option") (TyCon "ServedStdlib")))))) ())
 (DData Public "RunDrive" () ((variant "ServeStdlib" (ConPos)) (variant "CheckAll" (ConPos))) ())
@@ -195,5 +237,7 @@ finishRun options program entry cohWarns abort abortJson postPerf =
 (DTypeSig true "servedFor" (TyFun (TyCon "RunDrive") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))) (TyApp (TyCon "Option") (TyCon "ServedStdlib"))))))
 (DFunDef false "servedFor" ((PCon "CheckAll") PWild PWild) (EVar "None"))
 (DFunDef false "servedFor" ((PCon "ServeStdlib") (PVar "modules") (PVar "fullDrive")) (EApp (EVar "Some") (ERecordCreate "ServedStdlib" ((fa "stampedModules" (EVar "modules")) (fa "fullDrive" (EVar "fullDrive"))))))
+(DTypeSig true "checkedRunProgram" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyApp (TyCon "FrontOutput") (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunProgram")))))))))
+(DFunDef false "checkedRunProgram" ((PVar "paths") (PVar "runtime") (PVar "siblings") (PVar "driver") (PVar "source") (PVar "front")) (EMatch (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trChecked") (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "internal error: the typecheck published no checked program to run")))) (arm (PCon "Some" (PVar "checked")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "executedFromReport") (EFieldAccess (EVar "front") "foReport")) (EVar "driver")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "core") (PVar "modules")) () (EApp (EVar "Ok") (ERecordCreate "RunProgram" ((fa "paths" (EVar "paths")) (fa "outputs" (EFieldAccess (EVar "front") "foOutputs")) (fa "runtime" (EVar "runtime")) (fa "facts" (EApp (EApp (EVar "withSibling") (EVar "siblings")) (EApp (EApp (EVar "factsOfChecked") (EFieldAccess (EVar "front") "foOutputs")) (EVar "checked")))) (fa "core" (EVar "core")) (fa "modules" (EVar "modules"))))))))))))
 (DTypeSig true "finishRun" (TyFun (TyCon "RunOptions") (TyFun (TyCon "RunProgram") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))) (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "finishRun" ((PVar "options") (PVar "program") (PVar "entry") (PVar "cohWarns") (PVar "abort") (PVar "abortJson") (PVar "postPerf")) (EBlock (DoLet false false (PVar "target") (EFieldAccess (EVar "options") "target")) (DoLet false false (PVar "jsonMode") (EFieldAccess (EVar "options") "jsonMode")) (DoLet false false (PVar "tsrc") (EApp (EVar "readFileSafe") (EVar "target"))) (DoLet false false PWild (EMatch (EVar "entry") (arm (PCon "Some" (PTuple PWild (PVar "edecls"))) () (EMatch (EApp (EVar "mainEntryError") (EVar "edecls")) (arm (PCon "Some" (PVar "d")) () (EMatch (EVar "jsonMode") (arm (PCon "True") () (EApp (EVar "abortJson") (EListLit (ETuple (EVar "target") (EVar "tsrc") (EListLit (EVar "d")))))) (arm (PCon "False") () (EApp (EVar "abort") (EApp (EApp (EApp (EVar "ppMainEntryError") (EVar "tsrc")) (EVar "target")) (EVar "d")))))) (arm (PCon "None") () (ELit LUnit)))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false PWild (EIf (EVar "jsonMode") (EApp (EApp (EVar "setRef") (EVar "pendingRunDiags")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild PWild (PVar "diags"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "diags"))))) (EVar "cohWarns"))) (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "renderTripleWarnings")) (EVar "cohWarns")) (arm (PList) () (ELit LUnit)) (arm (PVar "lines") () (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "lines"))))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "target"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "runJsonMode")) (EVar "jsonMode"))) (DoExpr (EMatch (EFieldAccess (EVar "options") "engine") (arm (PCon "EvalEngine") () (EApp (EVar "putStr") (EApp (EApp (EApp (EVar "evalModulesOutputRunFacts") (EFieldAccess (EVar "program") "facts")) (EFieldAccess (EVar "program") "core")) (EFieldAccess (EVar "program") "modules")))) (arm (PCon "VmEngine") () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runVmProgram") (EFieldAccess (EVar "options") "stdlibRoot")) (EFieldAccess (EVar "options") "link")) (EFieldAccess (EVar "options") "served")) (EVar "program")) (EIf (EVar "jsonMode") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "VmReportSpec") (EVar "target")) (EUnOp "!" (EVar "pendingRunDiags"))) (EApp (EVar "peekRunEnvelopeFields") (ELit LUnit)))) (EVar "None"))) (EFieldAccess (EVar "options") "arguments")) (arm (PCon "Ok" (PLit LUnit)) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EIf (EVar "jsonMode") (EApp (EVar "abortJson") (EBinOp "++" (EUnOp "!" (EVar "pendingRunDiags")) (EListLit (ETuple (EVar "target") (EVar "tsrc") (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EVmFailure")) (EBinOp "++" (ELit (LString "VM: ")) (EVar "reason"))) (EVar "None"))))))) (EApp (EVar "abort") (EBinOp "++" (ELit (LString "VM: ")) (EVar "reason"))))))))) (DoLet false false PWild (EApp (EVar "postPerf") (ELit LUnit))) (DoExpr (EIf (EVar "jsonMode") (EApp (EVar "flushRunEnvelope") (EUnOp "!" (EVar "pendingRunDiags"))) (ELit LUnit)))))

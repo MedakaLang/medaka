@@ -39,7 +39,7 @@ set of entries (#4141).
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
 | `run_args.mdk` | Run prefix flags, engine selection, and program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
-| `run_finish.mdk` | Checked program execution and diagnostic-envelope completion; the choice, made before `run`'s drive, between serving the stdlib modules from their interface files (a VM run linked against the package) and checking every module | `finishRun`, `runDriveFor`, `runLinkVerdict`, `servedFor` |
+| `run_finish.mdk` | Selects the typecheck drive for `run`, assembles the executable program from its checked report, and completes execution and diagnostics for the selected engine. | `finishRun`, `checkedRunProgram`, `runDriveFor`, `runLinkVerdict`, `servedFor` |
 | `vm_report.mdk` | Pre-rendered VM runtime diagnostic templates | `VmReportSpec`, `VmReport`, `prepareVmReport` |
 | `vm_run.mdk` | Compiles and executes checked run trees, closed or linked against the package in the binary. The linker normally lowers only user modules. For stdlib modules served from interfaces, it uses declaration identities from the same typecheck drive. Named whole-program cases request a full drive. | `PreparedVm`, `ClosedVmInput`, `compilePreparedVm`, `prepareExecutedVm`, `prepareExternalVm`, `LinkCounts`, `LinkLowering`, `runPreparedVm`, `runExecutedVm`, `runVmProgram`, `VmLinkPolicy`, `LinkVerdict`, `vmLinkVerdict`, `ServedStdlib`, `runScalarObject` |
 | `repl.mdk` | The self-hosted REPL | REPL loop |

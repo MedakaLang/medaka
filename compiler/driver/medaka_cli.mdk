@@ -3,9 +3,8 @@ import tools.run_args.{
 }
 import tools.run_finish.{
   finishRun, RunOptions(..), RunDrive(..), DriveFacts(..), runDriveFor,
-  runLinkVerdict, servedFor
+  runLinkVerdict, servedFor, checkedRunProgram
 }
-import tools.vm_run.{RunProgram(..)}
 import support.diag_codes.{DiagCode(..), codeText}
 import driver.main_autoprint.{executedMainInputs}
 import fs.{errCode, isDir}
@@ -238,7 +237,6 @@ import json.{
   asString,
 }
 import types.publish.{TcReport(..), tcCode}
-import types.program_facts.{ProgramFacts, factsOfChecked, withSibling}
 import types.typecheck.{
   TcDiag,
   driveInputsFor,
@@ -248,7 +246,6 @@ import driver.main_autoprint.{
   asyncMainShapeError,
   shouldAutoPrintMain,
   valueMainCandidate,
-  executedFromReport,
 }
 import eval.eval.{
   modulePathMap,
@@ -2939,19 +2936,12 @@ runRunCmd sources argv =
           }
       let front = frontOf drive
       let report = front.foReport
-      let programOf fo (core, modules) = RunProgram {
-        paths = pathMap,
-        outputs = fo.foOutputs,
-        runtime = rtD,
-        facts =
-          withSibling inputs.diSibling (checkedFacts fo.foOutputs fo.foReport),
-        core = core,
-        modules = modules,
-      }
-      let programFrom fo =
-        map
-          (programOf fo)
-          (executedFromReport fo.foReport executionDriver (coreD, modsD))
+      let programFrom = checkedRunProgram
+        pathMap
+        rtD
+        inputs.diSibling
+        executionDriver
+        (coreD, modsD)
       let options = RunOptions {
         engine = engine,
         stdlibRoot = stdlibDir,
@@ -3125,15 +3115,6 @@ elaborateRun drive d executionDriver =
     Some msg => runAbort msg
     None => ()
   (analysis, report, outputs)
-
--- The facts of the checked program [report] judged, published by the drive whose
--- outputs are [outputs].  `executedFromReport` has already refused a report
--- without one, so the absent arm is unreachable.
-checkedFacts : DriveOutputs -> TcReport -> ProgramFacts
-checkedFacts outputs report = match report.trChecked
-  Some checked => factsOfChecked outputs checked
-  None =>
-    panic "internal error: the typecheck published no checked program to run"
 
 -- ── test ──────────────────────────────────────────────────────────────────
 -- Mirrors bin/main.ml's `test` arm + test_main.mdk: read <MEDAKA_ROOT>/stdlib/
