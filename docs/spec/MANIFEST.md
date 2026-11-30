@@ -1523,16 +1523,23 @@ What the language server shows, whether or not the open file imports anything:
 - Every open file is judged with its project's package graph, so a manifest fault is
   published for a file that imports nothing as it is for one that does.
 - A fault of the graph (and a `[target]` fault) is shown on the manifest and, at the
-  start of the open document's first line, on the document. Each project's latest
-  judgement replaces the manifest's faults, so a fault fixed on disk is cleared
-  (published as `[]`) on the manifest when any open file of the project is analysed
-  again; a document's own copy is cleared when that document is analysed again.
-- A document shows its own analysis. A file that is not open shows the union of the
-  analyses that produced a diagnostic on it.
+  start of the open document's first line, on the document. A document that does not
+  parse is judged with the graph too, and its parse error stays its own.
+- A document shows its own analysis. A file that is not open shows, for each question
+  asked of it, the most recent judgement that stated it: its diagnostics as a module,
+  the package graph's judgement of it as a manifest (its faults, or the notes of the
+  requirements the root manifest replaced), and its `[target]`. So a manifest fault
+  fixed on disk is cleared (published as `[]`) when any analysis that judges the graph
+  holding that manifest runs again, whichever project or open file it is for, and a
+  manifest two projects depend on shows one copy of a fault, the latest. A
+  document's own copy is cleared when that document is analysed again. A closed
+  document's analysis is no longer shown for any file.
 - A file the client has open is named by the URI the client opened it under (decoded,
   so `%20` is a space); every other file is named by its real path, links resolved, so
   no published URI holds a `..` and a dependency reached through a directory link is
-  named at the link's target.
+  named at the link's target. When a file's URI changes because it was opened under
+  another spelling, the URI it was published under is cleared in that step; when it is
+  closed, the URI it was open under is cleared the next time the file is published.
 - The editor places a graph fault at the start of the manifest's first line, and a
   `[target]` fault at its line (0-based line 4 for a fault on line 5); the message of
   either carries the manifest line.

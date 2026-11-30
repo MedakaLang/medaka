@@ -1,5 +1,5 @@
 # META
-source_lines=2593
+source_lines=2594
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -2197,6 +2197,7 @@ public export data OverrideNote = OverrideNote {
 
 -- The notes of the requirements the root manifest of [graph] replaced.  The
 -- package's name is read from its manifest, as the wording of a fault reads it.
+export
 overrideNotesOf : PackageGraph -> <IO> List OverrideNote
 overrideNotesOf graph = map overrideNote (rootOverrides graph)
 
@@ -3037,7 +3038,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DTypeSig false "citedManifests" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "citedManifests" ((PVar "err")) (EBlock (DoLet false false (PVar "atFaults") (EApp (EVar "faultManifests") (EVar "err"))) (DoExpr (EMatch (EVar "err") (arm (PCon "ShadowingName" PWild (PVar "what")) () (EMatch (EFieldAccess (EVar "what") "shOwner") (arm (PCon "RootPackage") () (EBinOp "++" (EVar "atFaults") (EListLit (EApp (EVar "shadowedManifest") (EFieldAccess (EVar "what") "shPath"))))) (arm PWild () (EVar "atFaults")))) (arm PWild () (EVar "atFaults"))))))
 (DData Public "OverrideNote" () ((variant "OverrideNote" (ConNamed (field "onFile" (TyCon "String")) (field "onLine" (TyCon "Int")) (field "onText" (TyCon "String"))))) ())
-(DTypeSig false "overrideNotesOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "OverrideNote")))))
+(DTypeSig true "overrideNotesOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "OverrideNote")))))
 (DFunDef false "overrideNotesOf" ((PVar "graph")) (EApp (EApp (EVar "map") (EVar "overrideNote")) (EApp (EVar "rootOverrides") (EVar "graph"))))
 (DTypeSig false "overrideNote" (TyFun (TyTuple (TyCon "DepLine") (TyCon "DepLine")) (TyEffect ("IO") None (TyCon "OverrideNote"))))
 (DFunDef false "overrideNote" ((PTuple (PVar "replaced") (PVar "chosen"))) (ERecordCreate "OverrideNote" ((fa "onFile" (EFieldAccess (EVar "replaced") "dlManifest")) (fa "onLine" (EFieldAccess (EVar "replaced") "dlLine")) (fa "onText" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "replaced")))) (ELit (LString ": note: dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "replaced") "dlName"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EApp (EVar "packageNameIn") (EApp (EVar "dirOf") (EFieldAccess (EVar "replaced") "dlManifest"))))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EApp (EVar "sourceText") (EVar "replaced")))) (ELit (LString "`) is replaced by the root manifest's `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "chosen") "dlName"))) (ELit (LString " = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "chosen") "dlPath"))) (ELit (LString "\"` ("))) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "chosen")))) (ELit (LString ").")))))))
@@ -3535,7 +3536,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parseCacheRef read entry roots =
 (DTypeSig false "citedManifests" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "citedManifests" ((PVar "err")) (EBlock (DoLet false false (PVar "atFaults") (EApp (EVar "faultManifests") (EVar "err"))) (DoExpr (EMatch (EVar "err") (arm (PCon "ShadowingName" PWild (PVar "what")) () (EMatch (EFieldAccess (EVar "what") "shOwner") (arm (PCon "RootPackage") () (EBinOp "++" (EVar "atFaults") (EListLit (EApp (EVar "shadowedManifest") (EFieldAccess (EVar "what") "shPath"))))) (arm PWild () (EVar "atFaults")))) (arm PWild () (EVar "atFaults"))))))
 (DData Public "OverrideNote" () ((variant "OverrideNote" (ConNamed (field "onFile" (TyCon "String")) (field "onLine" (TyCon "Int")) (field "onText" (TyCon "String"))))) ())
-(DTypeSig false "overrideNotesOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "OverrideNote")))))
+(DTypeSig true "overrideNotesOf" (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "OverrideNote")))))
 (DFunDef false "overrideNotesOf" ((PVar "graph")) (EApp (EApp (EMethodRef "map") (EVar "overrideNote")) (EApp (EVar "rootOverrides") (EVar "graph"))))
 (DTypeSig false "overrideNote" (TyFun (TyTuple (TyCon "DepLine") (TyCon "DepLine")) (TyEffect ("IO") None (TyCon "OverrideNote"))))
 (DFunDef false "overrideNote" ((PTuple (PVar "replaced") (PVar "chosen"))) (ERecordCreate "OverrideNote" ((fa "onFile" (EFieldAccess (EVar "replaced") "dlManifest")) (fa "onLine" (EFieldAccess (EVar "replaced") "dlLine")) (fa "onText" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "replaced")))) (ELit (LString ": note: dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "replaced") "dlName"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EApp (EVar "packageNameIn") (EApp (EVar "dirOf") (EFieldAccess (EVar "replaced") "dlManifest"))))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EApp (EVar "sourceText") (EVar "replaced")))) (ELit (LString "`) is replaced by the root manifest's `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "chosen") "dlName"))) (ELit (LString " = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "chosen") "dlPath"))) (ELit (LString "\"` ("))) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "chosen")))) (ELit (LString ").")))))))

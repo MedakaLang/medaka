@@ -1,7 +1,7 @@
 import frontend.ast.{Loc}
 import support.diag_codes.{DiagCode, DiagKind(..), codeKind, codeText, kindText}
 
-public export data Severity = SevError | SevWarning
+public export data Severity = SevError | SevWarning deriving (Eq)
 
 -- A structured diagnostic: severity + human-readable message + an optional
 -- source span (B.10.2b).  `Some` for type errors (expr-level span from the
@@ -21,7 +21,10 @@ public export data Severity = SevError | SevWarning
 -- `Loc` span with the replacement string.
 -- `FixEdits` is a lint fix: an applicability name ("safe", "unsafe",
 -- "suggest") and several span edits that apply together.
-public export data Fix = Fix Loc String | FixEdits String (List (Loc, String))
+public export data Fix =
+  | Fix Loc String
+  | FixEdits String (List (Loc, String))
+  deriving (Eq)
 
 -- A diagnostic id is a compiler code or a lint rule name, two sources that share the one
 -- `Diag`; neither is the other's failure case, so `Result` does not fit.
@@ -30,6 +33,7 @@ public export data DiagId = Coded DiagCode | LintRule String deriving (Eq)
 
 public export data Diag =
   Diag Severity DiagId String (Option Loc) (Option String) (Option Fix)
+  deriving (Eq)
 
 -- The text of [i] as `--json`, the LSP and the baselines carry it.
 export

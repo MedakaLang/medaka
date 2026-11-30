@@ -1757,6 +1757,7 @@ overrideDiag n =
 
 -- [buckets] with the notes of the replaced requirements added, each to the
 -- bucket of its manifest.
+export
 withOverrideNotes : List OverrideNote ->
   List (String, List Diag) ->
   List (String, List Diag)

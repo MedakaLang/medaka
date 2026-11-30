@@ -2193,6 +2193,7 @@ public export data OverrideNote = OverrideNote {
 
 -- The notes of the requirements the root manifest of [graph] replaced.  The
 -- package's name is read from its manifest, as the wording of a fault reads it.
+export
 overrideNotesOf : PackageGraph -> <IO> List OverrideNote
 overrideNotesOf graph = map overrideNote (rootOverrides graph)
 

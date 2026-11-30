@@ -1,45 +1,125 @@
 {- Which URI names a file, and what each URI shows.
 
    A file is named by its real path as a percent-encoded `file:` URI, except an
-   open document, which keeps the URI the client opened it under. A diagnostic
-   belongs to the owner whose judgement produced it, and an owner's latest
-   judgement replaces its previous one. An open document shows its own
-   analysis's diagnostics; any other file shows the union of its owners'. A URI
-   is published when what it shows changes, `[]` once it is empty, and whenever
-   an owner restates its file. Real paths are the caller's: nothing here reads
-   the file system. -}
+   open document, which keeps the URI the client opened it under. An open
+   document shows its own analysis's diagnostics. Any other file shows, for each
+   question asked of it, what the most recent judgement that stated it says: a
+   module's diagnostics, its project's package graph and its project's
+   `[target]` are three questions, shown together. An owner that leaves a file
+   it stated states it clean, and a closed document is no longer an owner. A URI
+   is published when what it shows changes, `[]` once it is empty or no longer
+   names its file, and whenever an owner restates its file. Real paths are the
+   caller's: nothing here reads the file system. -}
 
-import driver.diagnostic_value.{Diag(..), Fix(..), Severity(..)}
+import driver.diagnostic_value.{Diag}
 import map as M
 import set as S
-import list.{sortBy}
+import list.{lookup, sortOn}
 import percent.{decodeString, encodeString}
 import string.{join, split, stripPrefix}
+import support.util.{dedupBy}
 
 -- An open document by the URI the client opened it under; a project's package
 -- graph judgement and its `[target]` judgement by the project's real root
--- directory. The two project judgements are separate owners because an
--- analysis can make one without the other.
+-- directory.
 public export data Owner =
   | OwnerDoc String
   | OwnerProject String
   | OwnerTarget String
   deriving (Eq, Ord, Debug)
 
+-- The question an owner's judgement of a file answers. A statement replaces the
+-- previous statement of its question whichever owner made that one; a file that
+-- is not open shows its questions' answers in this order.
+data Question = OfModule | OfGraph | OfTarget deriving (Eq, Ord, Debug)
+
+questionOf : Owner -> Question
+questionOf (OwnerDoc _) = OfModule
+questionOf (OwnerProject _) = OfGraph
+questionOf (OwnerTarget _) = OfTarget
+
 -- Every owner's latest judgement by real path, stamped with the turn that
--- stated it: a file an owner restated after an earlier ledger's turn is
--- published even when what it shows did not change.
-export data Ledger = Ledger Int (M.Map Owner (Int, List (String, List Diag)))
+-- stated it; each file's latest statement of each question, with the owner that
+-- made it; and each file's URIs that hold a non-empty publication of it, with
+-- what each holds.
+export data Ledger = Ledger {
+  lgTurn : Int,
+  lgOwners : M.Map Owner (Int, List (String, List Diag)),
+  lgLatest : M.Map String (M.Map Question (Owner, List Diag)),
+  lgShown : M.Map String (List (String, List Diag)),
+}
 
 export
 emptyLedger : Ledger
-emptyLedger = Ledger 0 (M.fromList [])
+emptyLedger = Ledger {
+  lgTurn = 0,
+  lgOwners = M.fromList [],
+  lgLatest = M.fromList [],
+  lgShown = M.fromList [],
+}
 
--- [owner]'s new diagnostics by real path, replacing everything it stated before.
+-- [owner]'s new diagnostics by real path, replacing everything it stated
+-- before: each file it states gets its question's latest statement, and a file
+-- it stated before and leaves is stated clean.
 export
 withOwned : Owner -> List (String, List Diag) -> Ledger -> Ledger
-withOwned owner files (Ledger turn owners) =
-  Ledger (turn + 1) (M.set owner (turn + 1, mergePaths files) owners)
+withOwned owner files ledger =
+  let turn = ledger.lgTurn + 1
+  let stated = mergePaths files
+  let statedPaths = S.fromList (map fst stated)
+  let left =
+    ownedFiles owner ledger
+      |> filter (b => not (S.has (fst b) statedPaths))
+      |> map (b => (fst b, []))
+  { ledger |
+    lgTurn = turn,
+    lgOwners = M.set owner (turn, stated) ledger.lgOwners,
+    lgLatest =
+      fold
+        (acc (path, ds) => stating owner path ds acc)
+        ledger.lgLatest
+        (stated ++ left),
+  }
+
+-- [ledger] with [owner] no longer an owner: its judgement and every latest
+-- statement it made are dropped. Nothing is published for it.
+export
+withoutOwner : Owner -> Ledger -> Ledger
+withoutOwner owner ledger = { ledger |
+  lgOwners = M.delete owner ledger.lgOwners,
+  lgLatest =
+    fold
+      (acc (path, _) => unstating owner path acc)
+      ledger.lgLatest
+      (ownedFiles owner ledger),
+}
+
+ownedFiles : Owner -> Ledger -> List (String, List Diag)
+ownedFiles owner ledger = snd (M.getOr (0, []) owner ledger.lgOwners)
+
+stating : Owner ->
+  String ->
+  List Diag ->
+  M.Map String (M.Map Question (Owner, List Diag)) ->
+  M.Map String (M.Map Question (Owner, List Diag))
+stating owner path ds latest =
+  let questions = M.getOr (M.fromList []) path latest
+  M.set path (M.set (questionOf owner) (owner, ds) questions) latest
+
+unstating : Owner ->
+  String ->
+  M.Map String (M.Map Question (Owner, List Diag)) ->
+  M.Map String (M.Map Question (Owner, List Diag))
+unstating owner path latest =
+  let question = questionOf owner
+  let questions = M.getOr (M.fromList []) path latest
+  match M.get question questions
+    Some (by, _) =>
+      if by == owner then
+        M.set path (M.delete question questions) latest
+      else
+        latest
+    None => latest
 
 -- One entry per path, in first-seen order, holding every diagnostic stated for it.
 mergePaths : List (String, List Diag) -> List (String, List Diag)
@@ -47,117 +127,76 @@ mergePaths files =
   let byPath = M.groupByKey fst files
   map
     (path => (path, flatMap snd (M.getOr [] path byPath)))
-    (distinct (map fst files))
-
-distinct : List String -> List String
-distinct xs0 = go (S.fromList []) xs0
-  where
-    go _ [] = []
-    go seen (x :: rest)
-      | S.has x seen = go seen rest
-      | otherwise = x :: go (S.insert x seen) rest
+    (dedupBy (s => s) (map fst files))
 
 -- The URIs to publish, and what each shows, going from [before] to [after]
--- with [opens] the open documents as (real path, client URI). Restated files
--- come first, in the order their owners stated them.
+-- with [opens] the open documents as (real path, client URI); and [after]
+-- recording what each URI then holds. The files looked at are those an owner
+-- judged since [before] states or left: restated files first, in the order
+-- their owners stated them.
 export
 publications : Ledger ->
   Ledger ->
   List (String, String) ->
-  List (String, List Diag)
-publications (Ledger turn before) (Ledger _ after) opens =
+  (List (String, List Diag), Ledger)
+publications before after opens =
   let open = M.groupByKey fst opens
-  let shownBefore = byPath before
-  let shownAfter = byPath after
-  let restated = restatedPaths turn after
+  let judged =
+    M.entries after.lgOwners
+      |> filter (entry => fst (snd entry) > before.lgTurn)
+      |> sortOn (entry => fst (snd entry))
+  let restated =
+    dedupBy (s => s) (flatMap (entry => map fst (snd (snd entry))) judged)
   let restatedSet = S.fromList restated
-  let others =
-    filter
-      (path => not (S.has path restatedSet))
-      (M.keys (M.union shownBefore shownAfter))
-  let published =
-    path =>
-      flatMap
-        ((uri, old, new) =>
-          if S.has path restatedSet || not (sameDiags old new) then
-            [(uri, new)]
-          else
-            [])
-        (shownAt open shownBefore shownAfter path)
-  flatMap published (restated ++ others)
+  let left =
+    judged
+      |> flatMap (entry => map fst (ownedFiles (fst entry) before))
+      |> filter (path => not (S.has path restatedSet))
+      |> dedupBy (s => s)
+  let looked =
+    map
+      (path => (path, publishedAt open after (S.has path restatedSet) path))
+      (restated ++ left)
+  let shown =
+    fold
+      (acc (path, (_, holding)) =>
+        if isEmpty holding then M.delete path acc else M.set path holding acc)
+      after.lgShown
+      looked
+  (flatMap (b => fst (snd b)) looked, { after | lgShown = shown })
 
--- What [path] shows before and after, under each URI that names it.
-shownAt : M.Map String (List (String, String)) ->
-  M.Map String (List (Owner, List Diag)) ->
-  M.Map String (List (Owner, List Diag)) ->
+-- What [path] publishes, and what each URI that names it then holds: a URI that
+-- names it, when what it shows changed or [restated]; `[]` on a URI that held
+-- it and no longer names it.
+publishedAt : M.Map String (List (String, String)) ->
+  Ledger ->
+  Bool ->
   String ->
-  List (String, List Diag, List Diag)
-shownAt open before after path = match M.get path open
-  Some docs =>
-    map ((_, uri) => (uri, ownAt uri before path, ownAt uri after path)) docs
-  None => [(fileUri path, unionAt before path, unionAt after path)]
+  (List (String, List Diag), List (String, List Diag))
+publishedAt open ledger restated path =
+  let uris = match M.get path open
+    Some docs => map snd docs
+    None => [fileUri path]
+  let held = M.getOr [] path ledger.lgShown
+  let showing = map (uri => (uri, shownAt open ledger path uri)) uris
+  let changed =
+    filter
+      ((uri, ds) => restated || optionOr [] (lookup uri held) /= ds)
+      showing
+  let gone =
+    held
+      |> filter ((uri, _) => not (elem uri uris))
+      |> map ((uri, _) => (uri, []))
+  (changed ++ gone, filter ((_, ds) => not (isEmpty ds)) showing)
 
-ownAt : String -> M.Map String (List (Owner, List Diag)) -> String -> List Diag
-ownAt uri shown path =
-  flatMap
-    ((owner, ds) => if owner == OwnerDoc uri then ds else [])
-    (M.getOr [] path shown)
-
--- Each owner's diagnostics that no earlier owner states; one owner's own list
--- is kept as it stated it.
-unionAt : M.Map String (List (Owner, List Diag)) -> String -> List Diag
-unionAt shown path = go [] (M.getOr [] path shown)
-  where
-    go _ [] = []
-    go earlier ((_, ds) :: rest) =
-      filter (d => not (any (sameDiag d) earlier)) ds ++ go (ds ++ earlier) rest
-
-byPath : M.Map Owner (Int, List (String, List Diag)) ->
-  M.Map String (List (Owner, List Diag))
-byPath owners =
-  M.foldrWithKey
-    (owner (_, files) acc =>
-      foldRight
-        ((path, ds) m => M.insertWith (++) path [(owner, ds)] m)
-        acc
-        files)
-    (M.fromList [])
-    owners
-
-restatedPaths : Int ->
-  M.Map Owner (Int, List (String, List Diag)) ->
-  List String
-restatedPaths turn owners =
-  M.values owners
-    |> filter (stated => fst stated > turn)
-    |> sortBy (a b => compare (fst a) (fst b))
-    |> flatMap (stated => map fst (snd stated))
-    |> distinct
-
-sameDiags : List Diag -> List Diag -> Bool
-sameDiags [] [] = True
-sameDiags (x :: xs) (y :: ys) = sameDiag x y && sameDiags xs ys
-sameDiags _ _ = False
-
-sameDiag : Diag -> Diag -> Bool
-sameDiag (Diag s1 id1 m1 l1 h1 f1) (Diag s2 id2 m2 l2 h2 f2) =
-  sameSeverity s1 s2
-    && id1 == id2
-    && m1 == m2
-    && l1 == l2
-    && h1 == h2
-    && sameFix f1 f2
-
-sameSeverity : Severity -> Severity -> Bool
-sameSeverity SevError SevError = True
-sameSeverity SevWarning SevWarning = True
-sameSeverity _ _ = False
-
-sameFix : Option Fix -> Option Fix -> Bool
-sameFix None None = True
-sameFix (Some (Fix l1 r1)) (Some (Fix l2 r2)) = l1 == l2 && r1 == r2
-sameFix (Some (FixEdits a1 e1)) (Some (FixEdits a2 e2)) = a1 == a2 && e1 == e2
-sameFix _ _ = False
+shownAt : M.Map String (List (String, String)) ->
+  Ledger ->
+  String ->
+  String ->
+  List Diag
+shownAt open ledger path uri = match M.get path open
+  Some _ => optionOr [] (lookup path (ownedFiles (OwnerDoc uri) ledger))
+  None => flatMap snd (M.values (M.getOr (M.fromList []) path ledger.lgLatest))
 
 -- [path] as a `file:` URI: each segment percent-encoded (RFC 3986), every byte
 -- but an unreserved one escaped, as editors spell the URIs they send.

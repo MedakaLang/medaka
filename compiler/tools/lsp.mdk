@@ -74,6 +74,7 @@ import driver.diagnostics.{
   FrontOutput(..),
   analyzeProjectKeyedSources,
   loadErrorDiag,
+  withOverrideNotes,
   projectEntryAnalysisOr,
   ProjectLoad(..),
   openQuery,
@@ -85,7 +86,8 @@ import driver.diagnostics.{
 }
 import driver.loader.{
   LoadError(..), entryFileOf, findProjectRootOrSelf, parseCachedLocated,
-  retainParsed, clearLoadedSourceRecords, packageFaultsOf, targetSearchRoots
+  retainParsed, clearLoadedSourceRecords, packageGraphOfTyped, overrideNotesOf,
+  targetSearchRoots
 }
 import driver.package_graph.{entryDirOf, faultSites}
 import support.ordmap.{
@@ -94,7 +96,8 @@ import support.ordmap.{
 import support.stage_count.{stageBump}
 import support.path.{canonicalOrSelf, baseName, dirOf}
 import tools.lsp_publish.{
-  Owner(..), Ledger, emptyLedger, withOwned, publications, fileUri, uriPath
+  Owner(..), Ledger, emptyLedger, withOwned, withoutOwner, publications,
+  fileUri, uriPath
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -1938,7 +1941,8 @@ withDocFaults uri faults judged =
     judged
 
 -- The single-document or project analysis of a freshly-edited buffer.  A
--- buffer that does not parse is its parse error alone.
+-- buffer that does not parse is its parse error and its project's package
+-- graph judgement.
 analyzeDocument : String ->
   String ->
   String ->
@@ -1950,8 +1954,10 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
   let own = ds => [(OwnerDoc uri, [(pathOfUri uri, ds)])]
   match parseCachedLocated projectParseCache text
     Err e =>
+      let (project, atDoc) = graphJudgement stdlibDir uri text
       Analysis
-        (own [parseDiagnosticToDiag "" (parseErrorDiagnostic e)])
+        (project
+          ++ own (parseDiagnosticToDiag "" (parseErrorDiagnostic e) :: atDoc))
         omEmpty
         None
     Ok decls =>
@@ -1971,11 +1977,12 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
         let (project, atDoc) = graphJudgement stdlibDir uri text
         Analysis (project ++ own (diags ++ atDoc)) omEmpty kept
 
--- The judgement of the package graph of the project holding a document that
--- imports nothing, which is what the project path states for one that does: the
--- project's own owner holds the manifest the faults name, and the document is
--- given the same faults at the start of its first line. A valid graph states
--- the project's manifests clean.
+-- The judgement of the package graph of the project holding a document the
+-- project path does not analyse, which is what the project path states for one
+-- it does: the project's own owner holds the manifest the faults name, and the
+-- document is given the same faults at the start of its first line. A valid
+-- graph states the notes of the requirements its root manifest replaced, each
+-- on the manifest that holds it, and every other manifest clean.
 graphJudgement : String ->
   String ->
   String ->
@@ -1983,9 +1990,10 @@ graphJudgement : String ->
 graphJudgement stdlibDir uri text =
   let rootFile = pathOfUri uri
   let owner = OwnerProject (canonicalOrSelf (lspProjectDir stdlibDir rootFile))
-  match packageFaultsOf rootFile (targetSearchRoots stdlibDir rootFile)
-    None => ([(owner, [])], [])
-    Some fault =>
+  match packageGraphOfTyped (targetSearchRoots stdlibDir rootFile) rootFile
+    Ok (_, graph) =>
+      ([(owner, withOverrideNotes (overrideNotesOf graph) [])], [])
+    Err fault =>
       let (file, _, d) = loadErrorDiag (Some stdlibDir) text rootFile fault
       ([(owner, [(file, [d])])], atEntry rootFile False d)
 
@@ -2022,8 +2030,9 @@ publishJudged docs sources judged =
       located
   let (Docs xs _ _ _ _ _ _) = docs
   let opens = map ((uri, _) => (canonicalOrSelf (pathOfUri uri), uri)) xs
-  publishShown docs texts (publications before after opens)
-  docsSetLedger after docs
+  let (shown, published) = publications before after opens
+  publishShown docs texts shown
+  docsSetLedger published docs
 
 -- Publish each URI's diagnostics, measured against the text it shows: its open
 -- buffer, else the text the load read, else the file on disk.
@@ -2676,7 +2685,7 @@ dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs =
           (Some u, Docs xs ledger kept versions generations next cache) =>
             Docs
               (docsRemove u xs)
-              ledger
+              (withoutOwner (OwnerDoc u) ledger)
               (docsRemove u kept)
               (docsRemove u versions)
               (docsRemove u generations)
