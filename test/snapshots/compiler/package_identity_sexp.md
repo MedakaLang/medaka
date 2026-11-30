@@ -1,5 +1,5 @@
 # META
-source_lines=151
+source_lines=149
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{
@@ -9,9 +9,7 @@ import backend.runtime_layout.{abiVersion}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp, atomInt}
 import map.{entries}
-import crypto.sha256_fast.{sha256Fast}
-import bytes.{encodeUtf8}
-import hex as Hex
+import support.content_digest.{sha256Hex}
 
 public export data PackageIdentityError =
   | MalformedMetadata
@@ -54,7 +52,7 @@ renderPackageIdentityError (InvalidPackage defects) =
 
 export
 hash : String -> String
-hash text = Hex.encode (sha256Fast (encodeUtf8 text))
+hash = sha256Hex
 
 rows : List (String, Int) -> SExp
 rows pairs =
@@ -160,9 +158,7 @@ readEnvelope expected text = do
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "parseSExp" false) (mem "renderSExp" false) (mem "atomInt" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
-(DUse false (UseAlias ("hex") "Hex"))
+(DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DData Public "PackageIdentityError" () ((variant "MalformedMetadata" (ConPos)) (variant "MalformedEnvelope" (ConPos)) (variant "IntegrityFailure" (ConPos)) (variant "MalformedPayload" (ConPos)) (variant "IncompatibleFormat" (ConPos)) (variant "InvalidAbi" (ConPos)) (variant "IncompatibleAbi" (ConPos)) (variant "StaleFingerprint" (ConPos)) (variant "InvalidTypeHigh" (ConPos)) (variant "InvalidFileHigh" (ConPos)) (variant "ExpectedRows" (ConPos)) (variant "InvalidRow" (ConPos)) (variant "InvalidNumber" (ConPos)) (variant "DuplicateName" (ConPos)) (variant "InvalidPackage" (ConPos (TyApp (TyCon "List") (TyCon "IdentityDefect"))))) ())
 (DImpl true "Eq" ((TyCon "PackageIdentityError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "MalformedMetadata") (PCon "MalformedMetadata")) () (EVar "True")) (arm (PTuple (PCon "MalformedEnvelope") (PCon "MalformedEnvelope")) () (EVar "True")) (arm (PTuple (PCon "IntegrityFailure") (PCon "IntegrityFailure")) () (EVar "True")) (arm (PTuple (PCon "MalformedPayload") (PCon "MalformedPayload")) () (EVar "True")) (arm (PTuple (PCon "IncompatibleFormat") (PCon "IncompatibleFormat")) () (EVar "True")) (arm (PTuple (PCon "InvalidAbi") (PCon "InvalidAbi")) () (EVar "True")) (arm (PTuple (PCon "IncompatibleAbi") (PCon "IncompatibleAbi")) () (EVar "True")) (arm (PTuple (PCon "StaleFingerprint") (PCon "StaleFingerprint")) () (EVar "True")) (arm (PTuple (PCon "InvalidTypeHigh") (PCon "InvalidTypeHigh")) () (EVar "True")) (arm (PTuple (PCon "InvalidFileHigh") (PCon "InvalidFileHigh")) () (EVar "True")) (arm (PTuple (PCon "ExpectedRows") (PCon "ExpectedRows")) () (EVar "True")) (arm (PTuple (PCon "InvalidRow") (PCon "InvalidRow")) () (EVar "True")) (arm (PTuple (PCon "InvalidNumber") (PCon "InvalidNumber")) () (EVar "True")) (arm (PTuple (PCon "DuplicateName") (PCon "DuplicateName")) () (EVar "True")) (arm (PTuple (PCon "InvalidPackage" (PVar "$der$a0")) (PCon "InvalidPackage" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "PackageIdentityError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "MalformedMetadata") () (ELit (LString "MalformedMetadata"))) (arm (PCon "MalformedEnvelope") () (ELit (LString "MalformedEnvelope"))) (arm (PCon "IntegrityFailure") () (ELit (LString "IntegrityFailure"))) (arm (PCon "MalformedPayload") () (ELit (LString "MalformedPayload"))) (arm (PCon "IncompatibleFormat") () (ELit (LString "IncompatibleFormat"))) (arm (PCon "InvalidAbi") () (ELit (LString "InvalidAbi"))) (arm (PCon "IncompatibleAbi") () (ELit (LString "IncompatibleAbi"))) (arm (PCon "StaleFingerprint") () (ELit (LString "StaleFingerprint"))) (arm (PCon "InvalidTypeHigh") () (ELit (LString "InvalidTypeHigh"))) (arm (PCon "InvalidFileHigh") () (ELit (LString "InvalidFileHigh"))) (arm (PCon "ExpectedRows") () (ELit (LString "ExpectedRows"))) (arm (PCon "InvalidRow") () (ELit (LString "InvalidRow"))) (arm (PCon "InvalidNumber") () (ELit (LString "InvalidNumber"))) (arm (PCon "DuplicateName") () (ELit (LString "DuplicateName"))) (arm (PCon "InvalidPackage" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidPackage ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -184,7 +180,7 @@ readEnvelope expected text = do
 (DFunDef false "renderPackageIdentityError" ((PCon "DuplicateName")) (ELit (LString "identity: duplicate name")))
 (DFunDef false "renderPackageIdentityError" ((PCon "InvalidPackage" (PVar "defects"))) (EApp (EApp (EVar "stringJoin") (ELit (LString "; "))) (EApp (EApp (EVar "map") (EVar "renderIdentityDefect")) (EVar "defects"))))
 (DTypeSig true "hash" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "hash" ((PVar "text")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EVar "text")))))
+(DFunDef false "hash" () (EVar "sha256Hex"))
 (DTypeSig false "rows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "SExp")))
 (DFunDef false "rows" ((PVar "pairs")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "n"))))))) (EVar "pairs"))))
 (DTypeSig false "payload" (TyFun (TyCon "PackageIdentity") (TyCon "SExp")))
@@ -218,9 +214,7 @@ readEnvelope expected text = do
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "parseSExp" false) (mem "renderSExp" false) (mem "atomInt" false))))
 (DUse false (UseGroup ("map") ((mem "entries" false))))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
-(DUse false (UseAlias ("hex") "Hex"))
+(DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DData Public "PackageIdentityError" () ((variant "MalformedMetadata" (ConPos)) (variant "MalformedEnvelope" (ConPos)) (variant "IntegrityFailure" (ConPos)) (variant "MalformedPayload" (ConPos)) (variant "IncompatibleFormat" (ConPos)) (variant "InvalidAbi" (ConPos)) (variant "IncompatibleAbi" (ConPos)) (variant "StaleFingerprint" (ConPos)) (variant "InvalidTypeHigh" (ConPos)) (variant "InvalidFileHigh" (ConPos)) (variant "ExpectedRows" (ConPos)) (variant "InvalidRow" (ConPos)) (variant "InvalidNumber" (ConPos)) (variant "DuplicateName" (ConPos)) (variant "InvalidPackage" (ConPos (TyApp (TyCon "List") (TyCon "IdentityDefect"))))) ())
 (DImpl true "Eq" ((TyCon "PackageIdentityError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "MalformedMetadata") (PCon "MalformedMetadata")) () (EVar "True")) (arm (PTuple (PCon "MalformedEnvelope") (PCon "MalformedEnvelope")) () (EVar "True")) (arm (PTuple (PCon "IntegrityFailure") (PCon "IntegrityFailure")) () (EVar "True")) (arm (PTuple (PCon "MalformedPayload") (PCon "MalformedPayload")) () (EVar "True")) (arm (PTuple (PCon "IncompatibleFormat") (PCon "IncompatibleFormat")) () (EVar "True")) (arm (PTuple (PCon "InvalidAbi") (PCon "InvalidAbi")) () (EVar "True")) (arm (PTuple (PCon "IncompatibleAbi") (PCon "IncompatibleAbi")) () (EVar "True")) (arm (PTuple (PCon "StaleFingerprint") (PCon "StaleFingerprint")) () (EVar "True")) (arm (PTuple (PCon "InvalidTypeHigh") (PCon "InvalidTypeHigh")) () (EVar "True")) (arm (PTuple (PCon "InvalidFileHigh") (PCon "InvalidFileHigh")) () (EVar "True")) (arm (PTuple (PCon "ExpectedRows") (PCon "ExpectedRows")) () (EVar "True")) (arm (PTuple (PCon "InvalidRow") (PCon "InvalidRow")) () (EVar "True")) (arm (PTuple (PCon "InvalidNumber") (PCon "InvalidNumber")) () (EVar "True")) (arm (PTuple (PCon "DuplicateName") (PCon "DuplicateName")) () (EVar "True")) (arm (PTuple (PCon "InvalidPackage" (PVar "$der$a0")) (PCon "InvalidPackage" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "PackageIdentityError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "MalformedMetadata") () (ELit (LString "MalformedMetadata"))) (arm (PCon "MalformedEnvelope") () (ELit (LString "MalformedEnvelope"))) (arm (PCon "IntegrityFailure") () (ELit (LString "IntegrityFailure"))) (arm (PCon "MalformedPayload") () (ELit (LString "MalformedPayload"))) (arm (PCon "IncompatibleFormat") () (ELit (LString "IncompatibleFormat"))) (arm (PCon "InvalidAbi") () (ELit (LString "InvalidAbi"))) (arm (PCon "IncompatibleAbi") () (ELit (LString "IncompatibleAbi"))) (arm (PCon "StaleFingerprint") () (ELit (LString "StaleFingerprint"))) (arm (PCon "InvalidTypeHigh") () (ELit (LString "InvalidTypeHigh"))) (arm (PCon "InvalidFileHigh") () (ELit (LString "InvalidFileHigh"))) (arm (PCon "ExpectedRows") () (ELit (LString "ExpectedRows"))) (arm (PCon "InvalidRow") () (ELit (LString "InvalidRow"))) (arm (PCon "InvalidNumber") () (ELit (LString "InvalidNumber"))) (arm (PCon "DuplicateName") () (ELit (LString "DuplicateName"))) (arm (PCon "InvalidPackage" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "InvalidPackage ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -242,7 +236,7 @@ readEnvelope expected text = do
 (DFunDef false "renderPackageIdentityError" ((PCon "DuplicateName")) (ELit (LString "identity: duplicate name")))
 (DFunDef false "renderPackageIdentityError" ((PCon "InvalidPackage" (PVar "defects"))) (EApp (EApp (EVar "stringJoin") (ELit (LString "; "))) (EApp (EApp (EMethodRef "map") (EVar "renderIdentityDefect")) (EVar "defects"))))
 (DTypeSig true "hash#shadow" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "hash#shadow" ((PVar "text")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EVar "text")))))
+(DFunDef false "hash#shadow" () (EVar "sha256Hex"))
 (DTypeSig false "rows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "SExp")))
 (DFunDef false "rows" ((PVar "pairs")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "n"))))))) (EVar "pairs"))))
 (DTypeSig false "payload" (TyFun (TyCon "PackageIdentity") (TyCon "SExp")))

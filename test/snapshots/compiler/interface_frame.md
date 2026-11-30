@@ -1,5 +1,5 @@
 # META
-source_lines=280
+source_lines=273
 stages=DESUGAR,MARK
 # SOURCE
 -- The framing every on-disk interface file shares: one header line, then the
@@ -15,10 +15,8 @@ stages=DESUGAR,MARK
 -- its body looked at.  A kind whose body is several independently read parts
 -- frames it with `framedFilePrefix`: the digest covers the body's first line
 -- only, and that line carries a digest per part.
-import crypto.sha256_fast.{sha256Fast}
-import hex as Hex
+export import support.content_digest.{sha256Hex}
 import list.{take, drop}
-import bytes.{encodeUtf8}
 import string as S
 import support.sexp_value.{
   SExp(..), SexpError(..), atomInt, expectAtom, parseSExp, renderSExp
@@ -41,11 +39,6 @@ export type KeyGate = InterfaceKey -> Option String
 export
 noGate : KeyGate
 noGate _ = None
-
--- The SHA-256 of a text, in lower-case hex.
-export
-sha256Hex : String -> String
-sha256Hex text = Hex.encode (sha256Fast (encodeUtf8 text))
 
 -- What the digest covers: the file's text after its first line.
 export
@@ -284,10 +277,8 @@ gated gate key = match gate key
   None => Ok ()
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseAlias ("hex") "Hex"))
+(DUse true (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false))))
-(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "expectAtom" false) (mem "parseSExp" false) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true))))
@@ -295,8 +286,6 @@ gated gate key = match gate key
 (DTypeAlias true "KeyGate" () (TyFun (TyCon "InterfaceKey") (TyApp (TyCon "Option") (TyCon "String"))))
 (DTypeSig true "noGate" (TyCon "KeyGate"))
 (DFunDef false "noGate" (PWild) (EVar "None"))
-(DTypeSig true "sha256Hex" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "sha256Hex" ((PVar "text")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EVar "text")))))
 (DTypeSig true "bodyOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "bodyOf" ((PVar "text")) (EMatch (EApp (EApp (EVar "S.indexOf") (ELit (LString "\n"))) (EVar "text")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "text"))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "refuse" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyVar "a")))))
@@ -354,10 +343,8 @@ gated gate key = match gate key
 (DFunDef false "gated" ((PVar "gate") (PVar "key")) (EMatch (EApp (EVar "gate") (EVar "key")) (arm (PCon "Some" (PVar "component")) () (EApp (EVar "Err") (EApp (EVar "StaleKey") (EVar "component")))) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("crypto" "sha256_fast") ((mem "sha256Fast" false))))
-(DUse false (UseAlias ("hex") "Hex"))
+(DUse true (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false))))
-(DUse false (UseGroup ("bytes") ((mem "encodeUtf8" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "expectAtom" false) (mem "parseSExp" false) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true))))
@@ -365,8 +352,6 @@ gated gate key = match gate key
 (DTypeAlias true "KeyGate" () (TyFun (TyCon "InterfaceKey") (TyApp (TyCon "Option") (TyCon "String"))))
 (DTypeSig true "noGate" (TyCon "KeyGate"))
 (DFunDef false "noGate" (PWild) (EVar "None"))
-(DTypeSig true "sha256Hex" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "sha256Hex" ((PVar "text")) (EApp (EVar "Hex.encode") (EApp (EVar "sha256Fast") (EApp (EVar "encodeUtf8") (EVar "text")))))
 (DTypeSig true "bodyOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "bodyOf" ((PVar "text")) (EMatch (EApp (EApp (EVar "S.indexOf") (ELit (LString "\n"))) (EVar "text")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "text"))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "refuse" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyVar "a")))))
