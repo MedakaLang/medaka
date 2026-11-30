@@ -355,7 +355,10 @@ ledger.mdk: 1/1 passed
 A filter that matches nothing is an error, not a pass. On a directory, a file
 that matches nothing prints its own note and is not a failure; the run fails
 when a file failed or could not be run (its runner died, or it did not parse),
-or when the filter matched no file at all.
+or when the filter matched no file at all. On a compiled engine (`native` or
+`wasm`) a filtered run typechecks a file of `test` and `prop` declarations whole,
+as `medaka check` does, before it selects tests, so a type error fails that file
+whatever the filter matched; `--engines eval` alone does not.
 
 ## Which engine runs the tests
 
