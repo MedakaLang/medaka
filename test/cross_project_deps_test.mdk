@@ -53,10 +53,11 @@
 
 import array as A
 import compiler_cli_test_support.{
-  chompNewlines, emitterBin, fixtureIn, runMedaka
+  chompNewlines, decodeFrames, dig, diagsOf, emitterBin, fixtureIn, publishes,
+  resultTo, runMedaka, uriOf
 }
 import json.{Json(..), get, parse}
-import list.{break, drop, dropWhile, lookup, reverse, takeWhile}
+import list.{break, drop, dropWhile, lookup, takeWhile}
 import path.{basename, dirname}
 import string.{
   contains, lines, replaceAll, startsWith, stripPrefix, stripSuffix, toInt,
@@ -3129,7 +3130,7 @@ test "sources: the language server and the MCP server run no networked git" = wi
         (expectEqual [] (filter networked (callsIn log))),
     ]))
 
--- # server pins: the package-fault door of each server (SV1-SV5)
+-- # server pins: the package-fault door of each server
 --
 -- Each row writes its trees into scratch and drives a server over them as an
 -- editor does: the language server runs in the project, its working
@@ -3159,74 +3160,6 @@ svOpenStream project file text =
       "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}",
     ])
 
--- The JSON objects of a framed stream [out], decoded strictly: each frame's
--- declared byte count is consumed exactly.  The shape of `decodeFrames` in
--- test/diff_compiler_lsp_test.mdk, which this file does not import.
-svFrames : String -> Result String (List Json)
-svFrames out = svFramesFrom (stringToUtf8Bytes out) 0 []
-
-svHeader : Array Int
-svHeader = stringToUtf8Bytes "Content-Length: "
-
-svSeparator : Array Int
-svSeparator = stringToUtf8Bytes "\r\n\r\n"
-
-svFramesFrom : Array Int -> Int -> List Json -> Result String (List Json)
-svFramesFrom bs i acc
-  | i >= arrayLength bs = Ok (reverse acc)
-  | not (svMatchesAt bs i svHeader) =
-    Err "byte \{intToString i}: expected a Content-Length header"
-  | otherwise = match svDigitsAt bs (i + arrayLength svHeader)
-    None => Err "byte \{intToString i}: Content-Length carries no digits"
-    Some (declared, afterDigits) =>
-      if not (svMatchesAt bs afterDigits svSeparator) then
-        Err
-          "byte \{intToString afterDigits}: Content-Length is not followed by a blank line"
-      else
-        svBodyFrom bs declared (afterDigits + arrayLength svSeparator) acc
-
-svBodyFrom : Array Int -> Int -> Int -> List Json -> Result String (List Json)
-svBodyFrom bs declared start acc =
-  let stop = start + declared
-  if stop > arrayLength bs then
-    Err
-      "byte \{intToString start}: the frame declares \{intToString declared} bytes past the end"
-  else match parse (stringFromUtf8Bytes (A.sliceClamped start stop bs))
-    Err e =>
-      Err "byte \{intToString start}: the frame is not one JSON value: \{e}"
-    Ok j => svFramesFrom bs stop (j :: acc)
-
--- The byte at [i], or -1 past either end.
-svByteAt : Array Int -> Int -> Int
-svByteAt bs i = match A.get i bs
-  Some b => b
-  None => -1
-
-svMatchesAt : Array Int -> Int -> Array Int -> Bool
-svMatchesAt bs i pat = svMatchesFrom bs i pat 0
-
-svMatchesFrom : Array Int -> Int -> Array Int -> Int -> Bool
-svMatchesFrom bs i pat j
-  | j >= arrayLength pat = True
-  | svByteAt bs (i + j) /= svByteAt pat j = False
-  | otherwise = svMatchesFrom bs i pat (j + 1)
-
--- The decimal run at [i] and the index just past it, or None at a non-digit.
-svDigitsAt : Array Int -> Int -> Option (Int, Int)
-svDigitsAt bs i =
-  if svIsDigit (svByteAt bs i) then Some (svDigitsFrom bs i 0) else None
-
-svDigitsFrom : Array Int -> Int -> Int -> (Int, Int)
-svDigitsFrom bs i acc =
-  let b = svByteAt bs i
-  if svIsDigit b then
-    svDigitsFrom bs (i + 1) (acc * 10 + (b - 48))
-  else
-    (acc, i)
-
-svIsDigit : Int -> Bool
-svIsDigit b = b >= 48 && b <= 57
-
 -- The JSON objects on each line of [out] that parse as one.
 svObjectsIn : String -> List Json
 svObjectsIn out = flatMap svObjectOf (lines out)
@@ -3236,13 +3169,6 @@ svObjectOf l = match parse l
   Ok j => [j]
   Err _ => []
 
--- The value at the path [path] of object keys, when every key is there.
-svAt : List String -> Json -> Option Json
-svAt [] j = Some j
-svAt (k :: ks) j = match get k j
-  None => None
-  Some v => svAt ks v
-
 -- A string field of [j], or "" when it is absent or not a string.
 svStr : String -> Json -> String
 svStr key j = match get key j
@@ -3251,39 +3177,23 @@ svStr key j = match get key j
 
 -- The integer at [path], as text, or "?" when it is absent.
 svIntAt : List String -> Json -> String
-svIntAt path j = match svAt path j
+svIntAt path j = match dig path j
   Some (JInt n) => intToString n
   _ => "?"
 
 -- A diagnostic's range start as `line:character`, or `null` without a range.
 svPos : Json -> String
-svPos d = match svAt ["range", "start", "line"] d
+svPos d = match dig ["range", "start", "line"] d
   None => "null"
   Some _ =>
     "\{svIntAt ["range", "start", "line"] d}:\{svIntAt ["range", "start", "character"] d}"
-
-svPublication : Json -> Bool
-svPublication o =
-  get "method" o == Some (JString "textDocument/publishDiagnostics")
-
--- The URI a publication names, or "".
-svUri : Json -> String
-svUri o = match svAt ["params", "uri"] o
-  Some (JString u) => u
-  _ => ""
-
--- The diagnostics a publication carries.
-svDiagnosticsOf : Json -> List Json
-svDiagnosticsOf o = match svAt ["params", "diagnostics"] o
-  Some (JArray a) => toList a
-  _ => []
 
 -- Each diagnostic published on the document [uri] as (position, code, message),
 -- in the order the server sent them.
 svShown : String -> List Json -> List (String, String, String)
 svShown uri objs =
-  let pubs = filter (o => svPublication o && svUri o == uri) objs
-  map svTriple (flatMap svDiagnosticsOf pubs)
+  let pubs = filter (o => uriOf o == uri) (publishes objs)
+  map svTriple (flatMap diagsOf pubs)
 
 svTriple : Json -> (String, String, String)
 svTriple d = (svPos d, svStr "code" d, svStr "message" d)
@@ -3300,19 +3210,17 @@ svMessageOf (_, _, m) = m
 -- The message of every diagnostic any publication of [objs] carries.
 svAllMessages : List Json -> List String
 svAllMessages objs =
-  map
-    (d => svStr "message" d)
-    (flatMap svDiagnosticsOf (filter svPublication objs))
+  map (d => svStr "message" d) (flatMap diagsOf (publishes objs))
 
 -- Each diagnostic of a `check --json` document, or of an MCP `check` result's
 -- document, as (file, position, code, message).
 svDocDiags : Json -> List (String, String, String, String)
-svDocDiags doc = match svAt ["files"] doc
+svDocDiags doc = match dig ["files"] doc
   Some (JArray fs) => flatMap svFileDiags (toList fs)
   _ => []
 
 svFileDiags : Json -> List (String, String, String, String)
-svFileDiags f = match svAt ["diagnostics"] f
+svFileDiags f = match dig ["diagnostics"] f
   Some (JArray ds) =>
     map
       (d => (svStr "file" f, svPos d, svStr "code" d, svStr "message" d))
@@ -3325,21 +3233,15 @@ svDocShape (f, p, c, _) = (f, p, c)
 svDocMessage : (String, String, String, String) -> String
 svDocMessage (_, _, _, m) = m
 
--- The result of the reply to request [idn], when the server answered it.
-svResultOf : Int -> List Json -> Option Json
-svResultOf idn objs = match filter (o => get "id" o == Some (JInt idn)) objs
-  o :: _ => get "result" o
-  [] => None
-
 -- The `check` document an MCP tool result carries as its first text.
 svToolDoc : Json -> Result String Json
-svToolDoc result = match svAt ["content"] result
+svToolDoc result = match dig ["content"] result
   Some (JArray items) => svFirstText (toList items)
   _ => Err "the tool result has no content array"
 
 svFirstText : List Json -> Result String Json
 svFirstText [] = Err "the tool result has no content"
-svFirstText (c :: _) = match svAt ["text"] c
+svFirstText (c :: _) = match dig ["text"] c
   Some (JString t) => parse t
   _ => Err "the first content item has no text"
 
@@ -3373,7 +3275,7 @@ svExited code out k =
 svFramed : String ->
   (List Json -> <Exec, IO> Expectation) ->
   <Exec, IO> Expectation
-svFramed out k = match svFrames out
+svFramed out k = match decodeFrames out
   Err e => fail e
   Ok objs => k objs
 
@@ -3385,7 +3287,11 @@ svAlphaManifest =
 
 svStdlibMain : String
 svStdlibMain =
-  "import list.{reverse}\nimport alpha.api as A\n\nmain = println (A.describe ++ intToString (length (reverse [1, 2])))\n"
+  """import list.{reverse}
+import alpha.api as A
+
+main = println (A.describe ++ intToString (length (reverse [1, 2])))
+"""
 
 svNoImportMain : String
 svNoImportMain = "main = println \"hi\"\n"
@@ -3399,13 +3305,51 @@ svConflictManifest =
 
 svConflictMain : String
 svConflictMain =
-  "import alpha.a as A\nimport beta.b as B\n\nmain = println (A.x ++ B.y)\n"
+  """import alpha.a as A
+import beta.b as B
+
+main = println (A.x ++ B.y)
+"""
+
+svAlphaApi : String
+svAlphaApi = """export
+describe : String
+describe = "a"
+"""
+
+svAlphaA : String
+svAlphaA = """import gamma.g as G
+
+export
+x : String
+x = G.g
+"""
+
+svBetaB : String
+svBetaB = """import gamma.g as G
+
+export
+y : String
+y = G.g
+"""
+
+svGamma1 : String
+svGamma1 = """export
+g : String
+g = "g1"
+"""
+
+svGamma2 : String
+svGamma2 = """export
+g : String
+g = "g2"
+"""
 
 -- The dependency `alpha` at [dir]/alpha, exporting `describe`.
 svAlpha : String -> <Exec, IO> Result String Unit
 svAlpha dir = putFiles "\{dir}/alpha" [
   ("medaka.toml", "[package]\nname = \"alpha\"\n"),
-  ("api.mdk", "export\ndescribe : String\ndescribe = \"a\"\n"),
+  ("api.mdk", svAlphaApi),
 ]
 
 -- The project `app` at [dir]/app with the manifest [manifest] and the entry
@@ -3415,7 +3359,7 @@ svApp dir manifest main = do
   _ <- putFiles "\{dir}/app" [("medaka.toml", manifest), ("main.mdk", main)]
   Ok "\{dir}/app"
 
--- The tree of a P2 conflict: `app` depends on `alpha` and `beta`, and both
+-- The tree of a dependency conflict: `app` depends on `alpha` and `beta`, and both
 -- depend on a different `gamma`.  Its project `app`'s directory.
 svConflictTree : String -> <Exec, IO> Result String String
 svConflictTree dir = do
@@ -3424,22 +3368,22 @@ svConflictTree dir = do
       "medaka.toml",
       "[package]\nname = \"alpha\"\n\n[dependencies]\ngamma = \"../gamma1\"\n",
     ),
-    ("a.mdk", "import gamma.g as G\n\nexport\nx : String\nx = G.g\n"),
+    ("a.mdk", svAlphaA),
   ]
   _ <- putFiles "\{dir}/beta" [
     (
       "medaka.toml",
       "[package]\nname = \"beta\"\n\n[dependencies]\ngamma = \"../gamma2\"\n",
     ),
-    ("b.mdk", "import gamma.g as G\n\nexport\ny : String\ny = G.g\n"),
+    ("b.mdk", svBetaB),
   ]
   _ <- putFiles "\{dir}/gamma1" [
     ("medaka.toml", "[package]\nname = \"gamma\"\n"),
-    ("g.mdk", "export\ng : String\ng = \"g1\"\n"),
+    ("g.mdk", svGamma1),
   ]
   _ <- putFiles "\{dir}/gamma2" [
     ("medaka.toml", "[package]\nname = \"gamma\"\n"),
-    ("g.mdk", "export\ng : String\ng = \"g2\"\n"),
+    ("g.mdk", svGamma2),
   ]
   svApp dir svConflictManifest svConflictMain
 
@@ -3449,7 +3393,7 @@ svConflictTree dir = do
 svRealUri : String -> <FileRead> String
 svRealUri path = "file://" ++ resultOr path (canonicalizePath path)
 
--- The package fault of a buffer that imports nothing (SV2): published on the
+-- The package fault of a buffer that imports nothing: published on the
 -- manifest at 0:0, and at 0:0 on the buffer, with the same message on both.
 svPackageFaultRows : String -> List Json -> String -> <FileRead> Expectation
 svPackageFaultRows app objs located =
@@ -3508,7 +3452,7 @@ svMcpRows app = match serving [] "mcp" (mcpStream app)
   Ok (code, out, _) => svMcpReply app code out
 
 svMcpReply : String -> Int -> String -> <Exec, IO> Expectation
-svMcpReply app code out = match svResultOf 2 (svObjectsIn out)
+svMcpReply app code out = match resultTo 2 (svObjectsIn out)
   None => fail "the server answered no tools/call: \{debug out}"
   Some result => expectAll [
     labelFail "exit" (expectEqual 0 code),
@@ -3545,9 +3489,9 @@ svTargetLspRows app objs =
         (unlines (map svMessageOf (manifest ++ buffer)))),
   ]
 
--- SV1: a server started in a project, with `MEDAKA_ROOT` unset, finds the
+-- A server started in a project, with `MEDAKA_ROOT` unset, finds the
 -- stdlib beside its binary, so a stdlib import is no `unknown module`.
-test "server pins SV1: a stdlib import resolves for a server started in a project with a dependency" = withScratchDir
+test "server pins: a stdlib import resolves for a server started in a project with a dependency" = withScratchDir
   (dir => needs (svAlpha dir) (_ => needs (svApp
     dir
     svAlphaManifest
@@ -3565,8 +3509,8 @@ test "server pins SV1: a stdlib import resolves for a server started in a projec
       (expectEqual [] (svShown "file://\{app}/main.mdk" objs)),
   ]))))
 
--- SV2 (d1): a refused manifest line is faulted at 0:0 on a buffer that imports nothing.
-test "server pins SV2 (d1): a refused manifest line is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
+-- A refused manifest line is faulted at 0:0 on a buffer that imports nothing.
+test "server pins: a refused manifest line is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
   (dir => needs (svApp
     dir
     "[package]\nname = \"app\"\nx = junk\n"
@@ -3579,8 +3523,8 @@ test "server pins SV2 (d1): a refused manifest line is published on the manifest
       objs
       "medaka.toml:3: the line `x = junk` is not read")))
 
--- SV2 (d10): a missing path dependency is faulted at 0:0 on a buffer that imports nothing.
-test "server pins SV2 (d10): a missing path dependency is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
+-- A missing path dependency is faulted at 0:0 on a buffer that imports nothing.
+test "server pins: a missing path dependency is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
   (dir => needs (svApp
     dir
     "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
@@ -3593,9 +3537,9 @@ test "server pins SV2 (d10): a missing path dependency is published on the manif
       objs
       "medaka.toml:5: dependency `x` names a directory that does not exist")))
 
--- SV3/SV4 (d5): a dependency reached as `../alpha` is published under its real
+-- A dependency reached as `../alpha` is published under its real
 -- path, and no published URI spells `/../`.
-test "server pins SV3/SV4 (d5): a dependency reached as ../alpha is published at its real path, and no URI spells /../" = withScratchDir
+test "server pins: a dependency reached as ../alpha is published at its real path, and no URI spells /../" = withScratchDir
   (dir => needs (svConflictTree dir) (app => svServe app (svOpenStream
     app
     "\{app}/main.mdk"
@@ -3604,9 +3548,7 @@ test "server pins SV3/SV4 (d5): a dependency reached as ../alpha is published at
       "no published URI contains /../"
       (expectEqual
         []
-        (filter
-          (u => contains "/../" u)
-          (map svUri (filter svPublication objs)))),
+        (filter (u => contains "/../" u) (map uriOf (publishes objs)))),
     labelFail
       "the fault is on alpha's real path"
       (expectTextContainsAll
@@ -3615,16 +3557,16 @@ test "server pins SV3/SV4 (d5): a dependency reached as ../alpha is published at
           (map svCodeOf (svShown (svRealUri "\{dir}/alpha/medaka.toml") objs)))),
   ])))
 
--- SV5 (d4): the [target] fault, through `check --json`.
-test "server pins SV5 (d4): check --json prints the [target] fault as one manifest document" = withScratchDir
+-- The [target] fault, through `check --json`.
+test "server pins: check --json prints the [target] fault as one manifest document" = withScratchDir
   (dir => needs (svApp dir svTargetManifest svNoImportMain) svCheckJsonRows)
 
--- SV5 (d4): the same fault through MCP `medaka_check`, as an error result.
-test "server pins SV5 (d4): MCP medaka_check returns the same manifest document, as an error" = withScratchDir
+-- The same fault through MCP `medaka_check`, as an error result.
+test "server pins: MCP medaka_check returns the same manifest document, as an error" = withScratchDir
   (dir => needs (svApp dir svTargetManifest svNoImportMain) svMcpRows)
 
--- SV5 (d4): the same fault through the language server.
-test "server pins SV5 (d4): the language server publishes the [target] fault on the manifest and at 0:0 on main.mdk" = withScratchDir
+-- The same fault through the language server.
+test "server pins: the language server publishes the [target] fault on the manifest and at 0:0 on main.mdk" = withScratchDir
   (dir => needs (svApp
     dir
     svTargetManifest
