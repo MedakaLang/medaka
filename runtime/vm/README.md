@@ -50,6 +50,9 @@ changes. Frames contain indices into the movable word buffer. Boehm scans that
 buffer through `GC_malloc_uncollectable`; resizing clears dead words and freeing
 the stack releases it explicitly. Each frame has a hidden scanned closure word
 after its local slots. Metadata frames contain no language values.
+Returning from a bytecode call writes the result at the callee's base and
+clears the surplus words before the caller resumes.
+[Frame return measurements](../../archive/perf/2026-11-30-vm-frame-return.8bbgt5u1/REPORT.md)
 
 Word and frame limits must be positive. A zero instruction limit means unlimited;
 nonzero limits count dispatched instructions. Loader and resource failures return
