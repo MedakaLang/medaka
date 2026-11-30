@@ -1,8 +1,12 @@
 import test.{expectEqual, expectEach}
+import driver.diagnostics.{fileFront}
+import frontend.parser.{parse}
+import types.capability_manifest.{EntryKey(..)}
 import tools.run_args.{RunEngine(..)}
-import tools.vm_run.{LinkVerdict(..), VmLinkPolicy(..)}
+import tools.vm_run.{LinkVerdict(..), VmLinkPolicy(..), ServedStdlib(..)}
 import tools.run_finish.{
-  RunDrive(..), DriveFacts(..), runDriveFor, runLinkVerdict
+  RunDrive(..), DriveFacts(..), runDriveFor, runLinkVerdict, checkedRunProgram,
+  servedFor
 }
 
 -- A link verdict under [policy] whose package applies when [applies] says so.
@@ -119,3 +123,26 @@ test "the eval engine reads no link verdict" =
       (_ => ())
       (runLinkVerdict EvalEngine "/nonexistent" (_ =>
         panic "eval read package sources")))
+
+test "a rejected entry cannot become an executable run program" =
+  let decls = parse "main = missingBinding\n"
+  let front = fileFront (_ => []) "app" False "" "" decls
+  let program =
+    checkedRunProgram
+      [("app", "app.mdk")]
+      []
+      []
+      (EntryKey "async" "runAsyncMain")
+      ([], [("app", decls)])
+      front
+  expectEqual
+    (Err "internal error: the typecheck published no checked program to run")
+    (map (_ => ()) program)
+
+test "only the served drive supplies stamped modules to the linker" =
+  let modules = [("library", parse "data Box = Box Int\n")]
+  let names drive =
+    map
+      (served => map fst served.stampedModules)
+      (servedFor drive modules (_ => panic "unexpected full drive"))
+  expectEqual (None, Some ["library"]) (names CheckAll, names ServeStdlib)
