@@ -1477,15 +1477,21 @@ hoverAnswers rsrc csrc dir =
     (Ok _, Ok _) => expectEach [
       (
         "level6",
-        expectEqual (Some "level6 : Int") (typeAtPoint rsrc csrc entry src 4 2),
+        expectEqual
+          (Some "level6 : Int")
+          (typeAtPoint rsrc csrc "stdlib" entry src 4 2),
       ),
       (
         "base, imported",
-        expectEqual (Some "base : Int") (typeAtPoint rsrc csrc entry src 4 11),
+        expectEqual
+          (Some "base : Int")
+          (typeAtPoint rsrc csrc "stdlib" entry src 4 11),
       ),
       (
         "w, a local",
-        expectEqual (Some "w : a") (typeAtPoint rsrc csrc entry src 8 21),
+        expectEqual
+          (Some "w : a")
+          (typeAtPoint rsrc csrc "stdlib" entry src 8 21),
       ),
     ]
     _ => fail "could not write the modules"
@@ -1508,7 +1514,7 @@ typeErrorBuffer =
 test "hover answers on a single-file buffer with a resolve or type error" =
   match (readFile "stdlib/runtime.mdk", readFile "stdlib/core.mdk")
     (Ok rsrc, Ok csrc) =>
-      let at = src l c => typeAtPoint rsrc csrc "buf.mdk" src l c
+      let at = src l c => typeAtPoint rsrc csrc "stdlib" "buf.mdk" src l c
       expectEach [
         (
           "resolve error, local y",

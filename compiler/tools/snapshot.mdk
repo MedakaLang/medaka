@@ -219,7 +219,8 @@ import support.util.{
   reverseL,
   filterList,
 }
-import driver.profile_select.{carryProjectProfile}
+import driver.profile_select.{carryManifestProfile}
+import driver.loader.{loadErrorMessage}
 import regex.{Regex, mustCompile, isFullMatch}
 import string.{
   split,
@@ -795,8 +796,8 @@ workerOne : String ->
   <IO> Unit
 workerOne root sel runtimeDecls coreDecls path =
   putLineFlush "BEGIN \{path}"
-  let _ = match carryProjectProfile None "\{root}/stdlib" path
-    Err msg => emitDiagSection root "CRASH" "\{msg}\n"
+  let _ = match carryManifestProfile "\{root}/stdlib" path
+    Err le => emitDiagSection root "CRASH" "\{loadErrorMessage le}\n"
     Ok _ => ()
   workerRender root sel runtimeDecls coreDecls path
   putLineFlush "END \{path}"

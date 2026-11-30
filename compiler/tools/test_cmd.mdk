@@ -107,7 +107,7 @@ import driver.interface_files.{
   preludeDeclsVerdict,
   reportStaleLine,
 }
-import driver.profile_select.{carryProjectProfile}
+import driver.profile_select.{carryManifestProfile}
 import types.typecheck.{
   TcDiag(..),
   driveInputsFor,
@@ -355,20 +355,24 @@ runTest engines runtimeP coreP target roots cases filterOpt
       "error: `core.mdk` must be the one beside `runtime.mdk`, got `\{coreP}`"
     False
   | otherwise = match prepareTarget engines (dirOf runtimeP) target
-    Err line =>
-      ePutStrLn line
+    Err failure =>
+      ePutStrLn (renderTestReportError failure)
       False
     Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
 
 -- What a target needs before anything is built, in the order it is checked:
 -- every selected engine's tools, then the target's project profile, read with
--- the stdlib directory [stdlibDir].  The first failure, as the error line to
--- print.
-prepareTarget : List Engine -> String -> String -> <IO> Result String Unit
+-- the stdlib directory [stdlibDir].  The first failure: a missing tool as the
+-- error line to print, a manifest whose `[target]` cannot be read as the
+-- manifest's fault, as a failed load reports it.
+prepareTarget : List Engine ->
+  String ->
+  String ->
+  <IO> Result TestReportError Unit
 prepareTarget engines stdlibDir target = match enginesReady engines
-  Err m => Err (engineNotReady target m)
-  Ok _ => match carryProjectProfile None stdlibDir target
-    Err m => Err ("error: " ++ m)
+  Err m => Err (TestSetupError (engineNotReady target m))
+  Ok _ => match carryManifestProfile stdlibDir target
+    Err le => Err (loadFailure stdlibDir target le)
     Ok _ => Ok ()
 
 -- Every tool the selected engines need, checked before anything is built: the
@@ -916,10 +920,13 @@ gatedDrive sibling rsrc csrc chainKey sources mods written drive =
 -- verdict, and a load that failed gives the native probe's scratch project
 -- nothing true to report.
 loadGate : String -> String -> LoadError -> <IO> Option TestReportError
-loadGate stdlibDir target le =
+loadGate stdlibDir target le = Some (loadFailure stdlibDir target le)
+
+loadFailure : String -> String -> LoadError -> <IO> TestReportError
+loadFailure stdlibDir target le =
   let tsrc = resultOr "" (readSource target)
   let (file, src, d) = loadErrorDiag (Some stdlibDir) tsrc target le
-  diagnosticGate (omInsert file src omEmpty) [(file, [d])]
+  TestDiagnosticError [(file, src, [d])]
 
 diagnosticGate : OrdMap String ->
   List (String, List Diag) ->
@@ -3168,7 +3175,7 @@ runTestGradedReportParts : List Engine ->
   <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
 runTestGradedReportParts engines runtimeSrc coreSrc target tsrc userDecls stdlibDir cases filterOpt includeTestDecls =
   match prepareTarget engines stdlibDir target
-    Err line => (Some (TestSetupError line), [], [], [], False)
+    Err failure => (Some failure, [], [], [], False)
     Ok _ =>
       gradedReportUnderProfile
         engines

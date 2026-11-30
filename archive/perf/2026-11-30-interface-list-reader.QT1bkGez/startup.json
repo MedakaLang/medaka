@@ -1,0 +1,286 @@
+{
+  "2_GiB": {
+    "vm": {
+      "parent": {
+        "counts": {
+          "desugar": 12,
+          "exhaust.guards": 12,
+          "exhaust.oracle": 14,
+          "lex.pairs": 1,
+          "load.located": 1,
+          "parse.prescan": 1,
+          "read.source": 12,
+          "resolve": 12,
+          "typecheck.drive": 1,
+          "typecheck.module": 1
+        },
+        "ms": [
+          388.582,
+          347.71,
+          391.788,
+          402.081,
+          317.752,
+          338.474,
+          325.253,
+          308.143,
+          316.739
+        ],
+        "instructions": [
+          1022610071,
+          1022613065,
+          1022617099,
+          1022607460,
+          1022615303
+        ]
+      },
+      "candidate": {
+        "counts": {
+          "desugar": 12,
+          "exhaust.guards": 12,
+          "exhaust.oracle": 14,
+          "lex.pairs": 1,
+          "load.located": 1,
+          "parse.prescan": 1,
+          "read.source": 12,
+          "resolve": 12,
+          "typecheck.drive": 1,
+          "typecheck.module": 1
+        },
+        "ms": [
+          418.572,
+          358.756,
+          414.881,
+          333.262,
+          290.649,
+          298.244,
+          332.245,
+          351.459,
+          350.021
+        ],
+        "instructions": [
+          1021479586,
+          1021481396,
+          1021490612,
+          1021482560,
+          1021480043
+        ]
+      }
+    },
+    "eval": {
+      "parent": {
+        "counts": {
+          "desugar": 12,
+          "exhaust.guards": 12,
+          "exhaust.oracle": 14,
+          "lex.pairs": 1,
+          "load.located": 1,
+          "parse.prescan": 1,
+          "read.source": 12,
+          "resolve": 12,
+          "typecheck.drive": 1,
+          "typecheck.module": 1
+        },
+        "ms": [
+          486.152,
+          580.208,
+          658.701,
+          477.127,
+          403.326,
+          377.383,
+          438.568,
+          371.666,
+          531.009
+        ],
+        "instructions": [
+          1204302980,
+          1204308448,
+          1204307746,
+          1204302131,
+          1204307161
+        ]
+      },
+      "candidate": {
+        "counts": {
+          "desugar": 12,
+          "exhaust.guards": 12,
+          "exhaust.oracle": 14,
+          "lex.pairs": 1,
+          "load.located": 1,
+          "parse.prescan": 1,
+          "read.source": 12,
+          "resolve": 12,
+          "typecheck.drive": 1,
+          "typecheck.module": 1
+        },
+        "ms": [
+          474.021,
+          510.937,
+          425.946,
+          476.611,
+          429.638,
+          507.061,
+          434.169,
+          487.606,
+          448.735
+        ],
+        "instructions": [
+          1202570645,
+          1202561675,
+          1202557927,
+          1202566104,
+          1202554651
+        ]
+      }
+    }
+  },
+  "default": {
+    "vm": {
+      "parent": {
+        "counts": {
+          "desugar": 12,
+          "exhaust.guards": 12,
+          "exhaust.oracle": 14,
+          "lex.pairs": 1,
+          "load.located": 1,
+          "parse.prescan": 1,
+          "read.source": 12,
+          "resolve": 12,
+          "typecheck.drive": 1,
+          "typecheck.module": 1
+        },
+        "ms": [
+          310.283,
+          283.545,
+          302.041,
+          309.153,
+          278.713,
+          328.165,
+          306.446,
+          382.288,
+          281.402,
+          313.445,
+          308.333,
+          328.328,
+          310.984
+        ],
+        "instructions": [
+          1041705280,
+          1041764438,
+          1041753479,
+          1041784640,
+          1041708859
+        ]
+      },
+      "candidate": {
+        "counts": {
+          "desugar": 12,
+          "exhaust.guards": 12,
+          "exhaust.oracle": 14,
+          "lex.pairs": 1,
+          "load.located": 1,
+          "parse.prescan": 1,
+          "read.source": 12,
+          "resolve": 12,
+          "typecheck.drive": 1,
+          "typecheck.module": 1
+        },
+        "ms": [
+          365.695,
+          280.177,
+          286.014,
+          307.933,
+          333.609,
+          307.232,
+          307.584,
+          451.366,
+          281.252,
+          313.341,
+          368.345,
+          330.984,
+          314.022
+        ],
+        "instructions": [
+          1042072123,
+          1042065636,
+          1042063114,
+          1042071088,
+          1042063910
+        ]
+      }
+    },
+    "eval": {
+      "parent": {
+        "counts": {
+          "desugar": 12,
+          "exhaust.guards": 12,
+          "exhaust.oracle": 14,
+          "lex.pairs": 1,
+          "load.located": 1,
+          "parse.prescan": 1,
+          "read.source": 12,
+          "resolve": 12,
+          "typecheck.drive": 1,
+          "typecheck.module": 1
+        },
+        "ms": [
+          343.073,
+          322.728,
+          328.355,
+          304.548,
+          306.161,
+          366.112,
+          332.162,
+          369.362,
+          318.55,
+          321.288,
+          300.868,
+          318.371,
+          341.896
+        ],
+        "instructions": [
+          1338311262,
+          1338215867,
+          1338231102,
+          1338105758,
+          1338290991
+        ]
+      },
+      "candidate": {
+        "counts": {
+          "desugar": 12,
+          "exhaust.guards": 12,
+          "exhaust.oracle": 14,
+          "lex.pairs": 1,
+          "load.located": 1,
+          "parse.prescan": 1,
+          "read.source": 12,
+          "resolve": 12,
+          "typecheck.drive": 1,
+          "typecheck.module": 1
+        },
+        "ms": [
+          374.55,
+          365.164,
+          338.268,
+          307.468,
+          340.939,
+          362.376,
+          358.963,
+          352.776,
+          329.697,
+          315.809,
+          313.94,
+          315.059,
+          322.583
+        ],
+        "instructions": [
+          1337360451,
+          1337635348,
+          1337489801,
+          1337559330,
+          1337567267
+        ]
+      }
+    }
+  }
+}
