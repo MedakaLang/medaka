@@ -385,7 +385,7 @@ runs:
         fi
         echo "artifact provenance OK: emitter stamp matches this checkout ($stamped)"
 
-    # Generate each module's .mdki and .mdke and the prelude's core.mdkd
+    # Generate each module's .mdki, .mdke and .mdkd
     # from this checkout with its verified compiler.
     - name: Write the stdlib interface files (derived from this checkout)
       if: inputs.binary == 'artifact'

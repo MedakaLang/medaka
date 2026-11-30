@@ -1,5 +1,5 @@
 # META
-source_lines=213
+source_lines=259
 stages=DESUGAR,MARK
 # SOURCE
 -- The prelude's desugared declarations as a file.
@@ -24,7 +24,7 @@ stages=DESUGAR,MARK
 -- `frontend.ast_codec`, never built as an `SExp`.
 
 import frontend.ast.{Decl}
-import frontend.ast_codec.{declsSExp, readDecls}
+import frontend.ast_codec.{declsSExp, readDecls, decodeDecls}
 import string as S
 import support.sexp_value.{
   SExp(..), SexpError(..), atomInt, cursorAtEnd, cursorOf, cursorOffset,
@@ -35,7 +35,7 @@ import types.interface_frame.{
   keyFields, noGate, refuse, renderFramedFault
 }
 import types.prelude_elab.{BinderRun(..), binderRunIs, binderSpan}
-import types.prelude_interface.{InterfaceKey(..)}
+import types.prelude_interface.{InterfaceKey(..), interfaceKeyOf, keysMatch}
 
 -- ── the value ───────────────────────────────────────────────────────────────
 
@@ -215,15 +215,61 @@ decodeBody (rr, cr) body
 
 negativeRun : BinderRun -> Bool
 negativeRun run = run.brFirst < 0 || run.brCount < 0
+
+-- A library module's located parser output, before the loader rewrites any
+-- imports. Parsing depends only on the source bytes and the parser version.
+export
+moduleDeclsTag : String
+moduleDeclsTag = "medaka-module-syntax"
+
+moduleDeclsVersion : Int
+moduleDeclsVersion = 1
+
+export
+moduleDeclsKey : String -> String -> String -> InterfaceKey
+moduleDeclsKey mid digest compiler =
+  interfaceKeyOf moduleDeclsVersion [(mid, digest)] compiler
+
+export
+encodeModuleDecls : InterfaceKey -> List Decl -> String
+encodeModuleDecls key decls =
+  framedFile
+    moduleDeclsTag
+    moduleDeclsVersion
+    (keyFields key)
+    (renderSExp (declsSExp decls))
+
+export
+readModuleDecls : KeyGate ->
+  String ->
+  Result InterfaceFault (InterfaceKey, List Decl)
+readModuleDecls gate text = do
+  (key, body) <- checkedFramed moduleDeclsTag moduleDeclsVersion gate text
+  decls <- mapErr Malformed (decodeDecls body)
+  Ok (key, decls)
+
+-- A newer text of the same module is an ordinary parser-cache miss. A file
+-- installed under another module's name is a misplaced artifact.
+export
+moduleDeclsGate : String -> String -> String -> KeyGate
+moduleDeclsGate mid digest compiler key = match key.ikSources
+  [(name, _)] if name == mid =>
+    keysMatch (moduleDeclsKey mid digest compiler) key
+  _ => Some "module"
+
+export
+renderModuleDeclsFault : InterfaceFault -> String
+renderModuleDeclsFault =
+  renderFramedFault "module declarations" moduleDeclsVersion
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
-(DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "readDecls" false))))
+(DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "readDecls" false) (mem "decodeDecls" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "cursorAtEnd" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true) (mem "KeyGate" false) (mem "checkedFramed" false) (mem "failure" false) (mem "firstLine" false) (mem "framedFile" false) (mem "keyFields" false) (mem "noGate" false) (mem "refuse" false) (mem "renderFramedFault" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "BinderRun" true) (mem "binderRunIs" false) (mem "binderSpan" false))))
-(DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true))))
+(DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true) (mem "interfaceKeyOf" false) (mem "keysMatch" false))))
 (DData Public "PreludeTree" () ((variant "PreludeTree" (ConNamed (field "ptDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "ptBinders" (TyCon "Int")) (field "ptBase" (TyCon "Int"))))) ())
 (DData Public "PreludeDecls" () ((variant "PreludeDecls" (ConNamed (field "pdRuntime" (TyCon "PreludeTree")) (field "pdCore" (TyCon "PreludeTree"))))) ())
 (DTypeSig false "treeOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "BinderRun") (TyCon "PreludeTree"))))
@@ -263,15 +309,29 @@ negativeRun run = run.brFirst < 0 || run.brCount < 0
 (DFunDef false "decodeBody" ((PTuple (PVar "rr") (PVar "cr")) (PVar "body")) (EIf (EBinOp "||" (EApp (EVar "negativeRun") (EVar "rr")) (EApp (EVar "negativeRun") (EVar "cr"))) (EApp (EApp (EVar "refuse") (ELit (LString "counters"))) (ELit (LString "a counter is negative"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "cur") (EApp (EVar "cursorOf") (EVar "body"))) (DoExpr (EMatch (EApp (EVar "readDecls") (EVar "cur")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failure") (EVar "e"))) (arm (PCon "Ok" (PVar "runtime")) () (EMatch (EApp (EVar "readDecls") (EVar "cur")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failure") (EVar "e"))) (arm (PCon "Ok" (PVar "core")) () (EIf (EApp (EVar "cursorAtEnd") (EVar "cur")) (EApp (EVar "Ok") (ERecordCreate "PreludeDecls" ((fa "pdRuntime" (EApp (EApp (EVar "treeOf") (EVar "runtime")) (EVar "rr"))) (fa "pdCore" (EApp (EApp (EVar "treeOf") (EVar "core")) (EVar "cr")))))) (EApp (EVar "failure") (ERecordCreate "SexpError" ((fa "seOffset" (EApp (EVar "cursorOffset") (EVar "cur"))) (fa "sePath" (ELit (LString ""))) (fa "seWhat" (ELit (LString "trailing text after the core declarations"))))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "negativeRun" (TyFun (TyCon "BinderRun") (TyCon "Bool")))
 (DFunDef false "negativeRun" ((PVar "run")) (EBinOp "||" (EBinOp "<" (EFieldAccess (EVar "run") "brFirst") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "run") "brCount") (ELit (LInt 0)))))
+(DTypeSig true "moduleDeclsTag" (TyCon "String"))
+(DFunDef false "moduleDeclsTag" () (ELit (LString "medaka-module-syntax")))
+(DTypeSig false "moduleDeclsVersion" (TyCon "Int"))
+(DFunDef false "moduleDeclsVersion" () (ELit (LInt 1)))
+(DTypeSig true "moduleDeclsKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "InterfaceKey")))))
+(DFunDef false "moduleDeclsKey" ((PVar "mid") (PVar "digest") (PVar "compiler")) (EApp (EApp (EApp (EVar "interfaceKeyOf") (EVar "moduleDeclsVersion")) (EListLit (ETuple (EVar "mid") (EVar "digest")))) (EVar "compiler")))
+(DTypeSig true "encodeModuleDecls" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "encodeModuleDecls" ((PVar "key") (PVar "decls")) (EApp (EApp (EApp (EApp (EVar "framedFile") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EApp (EVar "keyFields") (EVar "key"))) (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EVar "decls")))))
+(DTypeSig true "readModuleDecls" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "readModuleDecls" ((PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkedFramed") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "decodeDecls") (EVar "body")))) (ELam ((PVar "decls")) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "decls"))))))))))
+(DTypeSig true "moduleDeclsGate" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "KeyGate")))))
+(DFunDef false "moduleDeclsGate" ((PVar "mid") (PVar "digest") (PVar "compiler") (PVar "key")) (EMatch (EFieldAccess (EVar "key") "ikSources") (arm (PList (PTuple (PVar "name") PWild)) ((GBool (EBinOp "==" (EVar "name") (EVar "mid")))) (EApp (EApp (EVar "keysMatch") (EApp (EApp (EApp (EVar "moduleDeclsKey") (EVar "mid")) (EVar "digest")) (EVar "compiler"))) (EVar "key"))) (arm PWild () (EApp (EVar "Some") (ELit (LString "module"))))))
+(DTypeSig true "renderModuleDeclsFault" (TyFun (TyCon "InterfaceFault") (TyCon "String")))
+(DFunDef false "renderModuleDeclsFault" () (EApp (EApp (EVar "renderFramedFault") (ELit (LString "module declarations"))) (EVar "moduleDeclsVersion")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
-(DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "readDecls" false))))
+(DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "readDecls" false) (mem "decodeDecls" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "cursorAtEnd" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "InterfaceFault" true) (mem "KeyGate" false) (mem "checkedFramed" false) (mem "failure" false) (mem "firstLine" false) (mem "framedFile" false) (mem "keyFields" false) (mem "noGate" false) (mem "refuse" false) (mem "renderFramedFault" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "BinderRun" true) (mem "binderRunIs" false) (mem "binderSpan" false))))
-(DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true))))
+(DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true) (mem "interfaceKeyOf" false) (mem "keysMatch" false))))
 (DData Public "PreludeTree" () ((variant "PreludeTree" (ConNamed (field "ptDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "ptBinders" (TyCon "Int")) (field "ptBase" (TyCon "Int"))))) ())
 (DData Public "PreludeDecls" () ((variant "PreludeDecls" (ConNamed (field "pdRuntime" (TyCon "PreludeTree")) (field "pdCore" (TyCon "PreludeTree"))))) ())
 (DTypeSig false "treeOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "BinderRun") (TyCon "PreludeTree"))))
@@ -311,3 +371,17 @@ negativeRun run = run.brFirst < 0 || run.brCount < 0
 (DFunDef false "decodeBody" ((PTuple (PVar "rr") (PVar "cr")) (PVar "body")) (EIf (EBinOp "||" (EApp (EVar "negativeRun") (EVar "rr")) (EApp (EVar "negativeRun") (EVar "cr"))) (EApp (EApp (EVar "refuse") (ELit (LString "counters"))) (ELit (LString "a counter is negative"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "cur") (EApp (EVar "cursorOf") (EVar "body"))) (DoExpr (EMatch (EApp (EVar "readDecls") (EVar "cur")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failure") (EVar "e"))) (arm (PCon "Ok" (PVar "runtime")) () (EMatch (EApp (EVar "readDecls") (EVar "cur")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failure") (EVar "e"))) (arm (PCon "Ok" (PVar "core")) () (EIf (EApp (EVar "cursorAtEnd") (EVar "cur")) (EApp (EVar "Ok") (ERecordCreate "PreludeDecls" ((fa "pdRuntime" (EApp (EApp (EVar "treeOf") (EVar "runtime")) (EVar "rr"))) (fa "pdCore" (EApp (EApp (EVar "treeOf") (EVar "core")) (EVar "cr")))))) (EApp (EVar "failure") (ERecordCreate "SexpError" ((fa "seOffset" (EApp (EVar "cursorOffset") (EVar "cur"))) (fa "sePath" (ELit (LString ""))) (fa "seWhat" (ELit (LString "trailing text after the core declarations"))))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "negativeRun" (TyFun (TyCon "BinderRun") (TyCon "Bool")))
 (DFunDef false "negativeRun" ((PVar "run")) (EBinOp "||" (EBinOp "<" (EFieldAccess (EVar "run") "brFirst") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "run") "brCount") (ELit (LInt 0)))))
+(DTypeSig true "moduleDeclsTag" (TyCon "String"))
+(DFunDef false "moduleDeclsTag" () (ELit (LString "medaka-module-syntax")))
+(DTypeSig false "moduleDeclsVersion" (TyCon "Int"))
+(DFunDef false "moduleDeclsVersion" () (ELit (LInt 1)))
+(DTypeSig true "moduleDeclsKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "InterfaceKey")))))
+(DFunDef false "moduleDeclsKey" ((PVar "mid") (PVar "digest") (PVar "compiler")) (EApp (EApp (EApp (EVar "interfaceKeyOf") (EVar "moduleDeclsVersion")) (EListLit (ETuple (EVar "mid") (EVar "digest")))) (EVar "compiler")))
+(DTypeSig true "encodeModuleDecls" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "encodeModuleDecls" ((PVar "key") (PVar "decls")) (EApp (EApp (EApp (EApp (EVar "framedFile") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EApp (EVar "keyFields") (EVar "key"))) (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EVar "decls")))))
+(DTypeSig true "readModuleDecls" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "readModuleDecls" ((PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkedFramed") (EVar "moduleDeclsTag")) (EVar "moduleDeclsVersion")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "body")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "decodeDecls") (EVar "body")))) (ELam ((PVar "decls")) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "decls"))))))))))
+(DTypeSig true "moduleDeclsGate" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "KeyGate")))))
+(DFunDef false "moduleDeclsGate" ((PVar "mid") (PVar "digest") (PVar "compiler") (PVar "key")) (EMatch (EFieldAccess (EVar "key") "ikSources") (arm (PList (PTuple (PVar "name") PWild)) ((GBool (EBinOp "==" (EVar "name") (EVar "mid")))) (EApp (EApp (EVar "keysMatch") (EApp (EApp (EApp (EVar "moduleDeclsKey") (EVar "mid")) (EVar "digest")) (EVar "compiler"))) (EVar "key"))) (arm PWild () (EApp (EVar "Some") (ELit (LString "module"))))))
+(DTypeSig true "renderModuleDeclsFault" (TyFun (TyCon "InterfaceFault") (TyCon "String")))
+(DFunDef false "renderModuleDeclsFault" () (EApp (EApp (EVar "renderFramedFault") (ELit (LString "module declarations"))) (EVar "moduleDeclsVersion")))

@@ -45,6 +45,11 @@ export
 readEvEntries : SexpCursor -> Result SexpError (List EvEntry)
 readEvEntries cur = checked "evidence" cur (cursorList readEvEntry cur)
 
+-- Read exactly one list of declarations from a complete file payload.
+export
+decodeDecls : String -> Result SexpError (List Decl)
+decodeDecls = decodeAll readDecls
+
 -- The whole of `text` is one list of evidence rows.
 export
 decodeEvEntries : String -> Result SexpError (List EvEntry)
