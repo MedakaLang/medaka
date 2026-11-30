@@ -363,9 +363,9 @@ variant_check:
   }
   goto next_instruction;
 test_tag:
-  value = mdk_vm_constructor_test(pop(&stack),
+  value = mdk_vm_constructor_test(stack.words[stack.word_count - 1],
       program->references[program->constants[args[0]].reference].constructor) ? 3 : 1;
-  goto push;
+  goto replace_top;
 switch_header:
   frame->pc = mdk_vm_switch_target(program->constants[args[0]].table, pop(&stack));
   goto next_instruction;
@@ -377,16 +377,16 @@ new_cell:
     mdk_vm_word initial = opcode == MDK_BC_CELL_NEW ? 1 : stack.words[stack.word_count - 1];
     value = mdk_vm_make_cell(MDK_REF_TAG, 1, &initial);
     if (!value) { reason = "reference allocation failed"; goto failed; }
-    if (opcode == MDK_BC_REF) (void)pop(&stack);
+    if (opcode == MDK_BC_REF) goto replace_top;
   }
   goto push;
 get_cell:
   {
-    mdk_vm_word *cell = mdk_vm_heap_cell(pop(&stack), 2);
+    mdk_vm_word *cell = mdk_vm_heap_cell(stack.words[stack.word_count - 1], 2);
     if (!cell || cell[0] != MDK_REF_TAG) { reason = "invalid reference cell"; goto failed; }
     value = cell[1];
   }
-  goto push;
+  goto replace_top;
 set_cell:
   {
     size_t base = stack.word_count - 2;
@@ -435,7 +435,7 @@ branch:
   if (value == 1) frame->pc = args[0];
   goto next_instruction;
 test_literal:
-  value = pop(&stack);
+  value = stack.words[stack.word_count - 1];
   if (program->constants[args[0]].value & 1)
     value = value == program->constants[args[0]].value ? 3 : 1;
   else if (mdk_vm_string(program->constants[args[0]].value))
@@ -445,24 +445,23 @@ test_literal:
     unsigned kind = header == MDK_FLOAT_TAG ? MDK_BC_KIND_FLOAT : header == MDK_U64_TAG ? MDK_BC_KIND_U64 : MDK_BC_KIND_I64;
     if (!mdk_vm_number_binary(MDK_BC_EQ, kind, value, program->constants[args[0]].value, &value)) value = 1;
   }
-  goto push;
+  goto replace_top;
 test_unit:
-  value = pop(&stack) == 1 ? 3 : 1;
-  goto push;
+  value = stack.words[stack.word_count - 1] == 1 ? 3 : 1;
+  goto replace_top;
 logical_not:
-  value = pop(&stack);
+  value = stack.words[stack.word_count - 1];
   if (value != 1 && value != 3) { reason = "not operand is not Bool"; goto failed; }
   value ^= 2;
-  goto push;
+  goto replace_top;
 negate:
   if (args[0] != MDK_BC_KIND_INT) {
     if (!mdk_vm_number_negate(args[0], stack.words[stack.word_count - 1], &value)) {
       reason = "invalid numeric negation operand or allocation failure"; goto failed;
     }
-    (void)pop(&stack);
-    goto push;
+    goto replace_top;
   }
-  value = pop(&stack);
+  value = stack.words[stack.word_count - 1];
   if (!(value & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
   {
     long long a = (value - 1) / 2;
@@ -470,31 +469,27 @@ negate:
       shape->operands == 2 ? &program->sites[args[1]] : NULL);
     value = tag(-a);
   }
-  goto push;
+  goto replace_top;
 binary:
-  if (args[0] != MDK_BC_KIND_INT && args[0] <= MDK_BC_KIND_I64) {
-    size_t base = stack.word_count - 2;
-    if (!mdk_vm_number_binary_source(opcode, args[0], stack.words[base], stack.words[base + 1], &value,
-        shape->operands == 2 ? &program->sites[args[1]] : NULL)) {
-      reason = "invalid numeric operands or allocation failure"; goto failed;
-    }
-    if (!mdk_vm_stack_resize(&stack, base)) goto failed;
-    goto push;
-  }
   {
-    mdk_vm_word right = pop(&stack), left = pop(&stack);
-    if (args[0] == MDK_BC_KIND_STRING) {
+    mdk_vm_word right = stack.words[stack.word_count - 1];
+    mdk_vm_word left = stack.words[stack.word_count - 2];
+    const struct mdk_source_location *source = shape->operands == 2 ? &program->sites[args[1]] : NULL;
+    if (args[0] != MDK_BC_KIND_INT && args[0] <= MDK_BC_KIND_I64) {
+      if (!mdk_vm_number_binary_source(opcode, args[0], left, right, &value, source)) {
+        reason = "invalid numeric operands or allocation failure"; goto failed;
+      }
+    } else if (args[0] == MDK_BC_KIND_STRING) {
       if (!mdk_vm_string(left) || !mdk_vm_string(right)) {
         reason = "comparison operand is not String"; goto failed;
       }
       value = arithmetic(opcode, mdk_string_compare_raw(left, right), 0, NULL);
-      goto push;
+    } else {
+      if (!(right & 1) || !(left & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
+      value = arithmetic(opcode, (left - 1) / 2, (right - 1) / 2, source);
     }
-    if (!(right & 1) || !(left & 1)) { reason = "arithmetic operand is not scalar"; goto failed; }
-    value = arithmetic(opcode, (left - 1) / 2, (right - 1) / 2,
-      shape->operands == 2 ? &program->sites[args[1]] : NULL);
   }
-  goto push;
+  goto replace_pair;
 integer:
   {
     size_t base = stack.word_count - (size_t)shape->pops;
@@ -529,34 +524,32 @@ list_builder_finish:
                                   stack.words[stack.word_count - 1], &value)) {
     reason = "invalid list builder or final tail"; goto failed;
   }
-  if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
-  goto push;
+  goto replace_pair;
 cons:
   value = mdk_vm_make_cell(MDK_TAG_CONS, 2, stack.words + stack.word_count - 2);
   if (!value) { reason = "list allocation failed"; goto failed; }
-  if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
-  goto push;
+  goto replace_pair;
 nil:
   value = mdk_nil();
   goto push;
 test_tuple:
-  value = mdk_vm_tuple(pop(&stack), args[0]) ? 3 : 1;
-  goto push;
+  value = mdk_vm_tuple(stack.words[stack.word_count - 1], args[0]) ? 3 : 1;
+  goto replace_top;
 test_cons:
-  value = mdk_vm_cons(pop(&stack)) ? 3 : 1;
-  goto push;
+  value = mdk_vm_cons(stack.words[stack.word_count - 1]) ? 3 : 1;
+  goto replace_top;
 test_nil:
-  value = pop(&stack) == mdk_nil() ? 3 : 1;
-  goto push;
+  value = stack.words[stack.word_count - 1] == mdk_nil() ? 3 : 1;
+  goto replace_top;
 field_get:
-  value = pop(&stack);
+  value = stack.words[stack.word_count - 1];
   /* A dictionary is tried last, so a tuple, cons or constructor cell reads as before. */
   if (!mdk_vm_field(value, args[0], &value) &&
       !mdk_vm_constructor_field(program, value, args[0], &value) &&
       !mdk_vm_dictionary_field(program, value, args[0], 0, &value)) {
     reason = "invalid field projection"; goto failed;
   }
-  goto push;
+  goto replace_top;
 append_sequence:
   {
     mdk_vm_word left = stack.words[stack.word_count - 2], right = stack.words[stack.word_count - 1];
@@ -565,9 +558,8 @@ append_sequence:
       reason = "append operands are not matching String or List values"; goto failed;
     }
     value = mdk_list_append(left, right);
-    if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
   }
-  goto push;
+  goto replace_pair;
 append:
   {
     mdk_vm_word left = stack.words[stack.word_count - 2], right = stack.words[stack.word_count - 1];
@@ -578,9 +570,8 @@ append:
       reason = "string length exceeds representation"; goto failed;
     }
     value = mdk_string_append(left, right);
-    if (!mdk_vm_stack_resize(&stack, stack.word_count - 2)) goto failed;
   }
-  goto push;
+  goto replace_pair;
 file_bound:
   {
     size_t source = stack.word_count - 2;
@@ -621,10 +612,10 @@ array_make_with:
 array_length:
   {
     size_t length;
-    if (!mdk_vm_array(pop(&stack), &length)) { reason = "invalid array"; goto failed; }
+    if (!mdk_vm_array(stack.words[stack.word_count - 1], &length)) { reason = "invalid array"; goto failed; }
     value = tag((long long)length);
   }
-  goto push;
+  goto replace_top;
 array_access:
   {
     size_t count = opcode == MDK_BC_ARRAY_SET_UNSAFE ? 3 : 2;
@@ -644,10 +635,10 @@ array_access:
   }
   goto push;
 string_length:
-  value = pop(&stack);
+  value = stack.words[stack.word_count - 1];
   if (!mdk_vm_string(value)) { reason = "length operand is not String"; goto failed; }
   value = tag(((mdk_vm_word *)(uintptr_t)value)[opcode == MDK_BC_STRING_LENGTH ? 2 : 1]);
-  goto push;
+  goto replace_top;
 make_dictionary:
   {
     size_t base = stack.word_count - args[1];
@@ -664,12 +655,12 @@ null_dictionary:
   value = 0;
   goto push;
 dictionary_slot:
-  value = pop(&stack);
+  value = stack.words[stack.word_count - 1];
   if (!value) mdk_dispatch_no_impl();
   if (!mdk_vm_dictionary_field(program, value, args[0], 1, &value)) {
     reason = "invalid dictionary method slot"; goto failed;
   }
-  goto push;
+  goto replace_top;
 number_conversion:
   {
     size_t base = stack.word_count - (size_t)shape->pops;
@@ -683,12 +674,12 @@ char_bound:
   value = tag(opcode == MDK_BC_CHAR_MIN ? 0 : 0x10ffff);
   goto push;
 char_code:
-  value = pop(&stack);
+  value = stack.words[stack.word_count - 1];
   if (!(value & 1) || (value - 1) / 2 < 0 || (value - 1) / 2 > 0x10ffff ||
       ((value - 1) / 2 >= 0xd800 && (value - 1) / 2 <= 0xdfff)) {
     reason = "invalid Char operand"; goto failed;
   }
-  goto push;
+  goto replace_top;
 int_bound:
   value = tag(opcode == MDK_BC_INT_MIN ? INT_LOW : INT_HIGH);
   goto push;
@@ -836,6 +827,11 @@ let_refuted:
   mdk_let_refute_source(&program->sites[args[0]]);
 variant_miss:
   mdk_variant_update_miss_source((long long)pop(&stack), &program->sites[args[0]]);
+replace_pair:
+  (void)pop(&stack);
+replace_top:
+  stack.words[stack.word_count - 1] = value;
+  goto next_instruction;
 push:
   if (!mdk_vm_stack_push(&stack, value)) goto failed;
   goto next_instruction;

@@ -96,6 +96,10 @@ and writing pushed words once reduced the tail-recursion workload from 175 to
 `fib 35` fell from 3.70 s to 2.98 s, about 63 times native. The ten-times-native
 criterion for the default switch remains open. [Measurements and method](../../archive/perf/2026-11-30-vm-dispatch.03GJJk/REPORT.md)
 
+A second measurement reduced the linked VM's `fib 35` time from 2.79 s to
+2.58 s by reusing operand slots and inlining the push and budget checks. The
+native control took 0.0449 s. [Measurements and method](../../archive/perf/2026-11-30-vm-operand-stack.i2dxx5j6/REPORT.md)
+
 ## 2. The decision
 
 **`medaka run` becomes a bytecode VM that executes on the native value layout, in the
