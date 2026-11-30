@@ -1,5 +1,5 @@
 # META
-source_lines=1662
+source_lines=1674
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -257,6 +257,10 @@ schemeNode (Forall ids effIds authIds residuals row t) = tagged "forall" [
 pubNode : PubScheme -> SExp
 pubNode p =
   tagged "pub" [schemeNode p.psScheme, SList (map oblNode p.psContext)]
+
+export
+monoSExp : Mono -> SExp
+monoSExp m = monoNode (snd (zonkMono emptyZonk m))
 
 export
 effRowSExp : EffRow -> SExp
@@ -852,6 +856,14 @@ atomOfSExp = rooted decAtom "atom"
 export
 effLabelOfSExp : SExp -> Result SexpError EffLabel
 effLabelOfSExp = decLabel "label"
+
+export
+monoOfSExp : SExp -> Result SexpError Mono
+monoOfSExp = rooted decMono "mono"
+
+export
+effRowOfSExp : SExp -> Result SexpError EffRow
+effRowOfSExp = rooted decRow "row"
 
 export
 authorityOfSExp : SExp -> Result SexpError Authority
@@ -1741,6 +1753,8 @@ decodeParsed _ _ top =
 (DFunDef false "schemeNode" ((PCon "Forall" (PVar "ids") (PVar "effIds") (PVar "authIds") (PVar "residuals") (PVar "row") (PVar "t"))) (EApp (EApp (EVar "tagged") (ELit (LString "forall"))) (EListLit (EApp (EVar "idsNode") (EVar "ids")) (EApp (EVar "idsNode") (EVar "effIds")) (EApp (EVar "idsNode") (EVar "authIds")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "residualNode")) (EVar "residuals"))) (EApp (EVar "rowNode") (EVar "row")) (EApp (EVar "monoNode") (EVar "t")))))
 (DTypeSig false "pubNode" (TyFun (TyCon "PubScheme") (TyCon "SExp")))
 (DFunDef false "pubNode" ((PVar "p")) (EApp (EApp (EVar "tagged") (ELit (LString "pub"))) (EListLit (EApp (EVar "schemeNode") (EFieldAccess (EVar "p") "psScheme")) (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "oblNode")) (EFieldAccess (EVar "p") "psContext"))))))
+(DTypeSig true "monoSExp" (TyFun (TyCon "Mono") (TyCon "SExp")))
+(DFunDef false "monoSExp" ((PVar "m")) (EApp (EVar "monoNode") (EApp (EVar "snd") (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "m")))))
 (DTypeSig true "effRowSExp" (TyFun (TyCon "EffRow") (TyCon "SExp")))
 (DFunDef false "effRowSExp" ((PVar "row")) (EApp (EVar "rowNode") (EApp (EVar "snd") (EApp (EApp (EVar "zonkRow") (EVar "emptyZonk")) (EVar "row")))))
 (DTypeSig true "atomSExp" (TyFun (TyCon "Atom") (TyCon "SExp")))
@@ -1976,6 +1990,10 @@ decodeParsed _ _ top =
 (DFunDef false "atomOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAtom")) (ELit (LString "atom"))))
 (DTypeSig true "effLabelOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffLabel"))))
 (DFunDef false "effLabelOfSExp" () (EApp (EVar "decLabel") (ELit (LString "label"))))
+(DTypeSig true "monoOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Mono"))))
+(DFunDef false "monoOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decMono")) (ELit (LString "mono"))))
+(DTypeSig true "effRowOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffRow"))))
+(DFunDef false "effRowOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decRow")) (ELit (LString "row"))))
 (DTypeSig true "authorityOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Authority"))))
 (DFunDef false "authorityOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAuth")) (ELit (LString "authority"))))
 (DTypeSig true "authResidualOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthResidual"))))
@@ -2298,6 +2316,8 @@ decodeParsed _ _ top =
 (DFunDef false "schemeNode" ((PCon "Forall" (PVar "ids") (PVar "effIds") (PVar "authIds") (PVar "residuals") (PVar "row") (PVar "t"))) (EApp (EApp (EVar "tagged") (ELit (LString "forall"))) (EListLit (EApp (EVar "idsNode") (EVar "ids")) (EApp (EVar "idsNode") (EVar "effIds")) (EApp (EVar "idsNode") (EVar "authIds")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "residualNode")) (EVar "residuals"))) (EApp (EVar "rowNode") (EVar "row")) (EApp (EVar "monoNode") (EVar "t")))))
 (DTypeSig false "pubNode" (TyFun (TyCon "PubScheme") (TyCon "SExp")))
 (DFunDef false "pubNode" ((PVar "p")) (EApp (EApp (EVar "tagged") (ELit (LString "pub"))) (EListLit (EApp (EVar "schemeNode") (EFieldAccess (EVar "p") "psScheme")) (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "oblNode")) (EFieldAccess (EVar "p") "psContext"))))))
+(DTypeSig true "monoSExp" (TyFun (TyCon "Mono") (TyCon "SExp")))
+(DFunDef false "monoSExp" ((PVar "m")) (EApp (EVar "monoNode") (EApp (EVar "snd") (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "m")))))
 (DTypeSig true "effRowSExp" (TyFun (TyCon "EffRow") (TyCon "SExp")))
 (DFunDef false "effRowSExp" ((PVar "row")) (EApp (EVar "rowNode") (EApp (EVar "snd") (EApp (EApp (EVar "zonkRow") (EVar "emptyZonk")) (EVar "row")))))
 (DTypeSig true "atomSExp" (TyFun (TyCon "Atom") (TyCon "SExp")))
@@ -2533,6 +2553,10 @@ decodeParsed _ _ top =
 (DFunDef false "atomOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAtom")) (ELit (LString "atom"))))
 (DTypeSig true "effLabelOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffLabel"))))
 (DFunDef false "effLabelOfSExp" () (EApp (EVar "decLabel") (ELit (LString "label"))))
+(DTypeSig true "monoOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Mono"))))
+(DFunDef false "monoOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decMono")) (ELit (LString "mono"))))
+(DTypeSig true "effRowOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "EffRow"))))
+(DFunDef false "effRowOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decRow")) (ELit (LString "row"))))
 (DTypeSig true "authorityOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Authority"))))
 (DFunDef false "authorityOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAuth")) (ELit (LString "authority"))))
 (DTypeSig true "authResidualOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthResidual"))))

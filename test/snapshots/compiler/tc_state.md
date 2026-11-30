@@ -1,5 +1,5 @@
 # META
-source_lines=1075
+source_lines=1094
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -233,6 +233,7 @@ plainModuleSeed schemes = ModuleSeed {
   msImportedValues = omEmpty,
   msImportedNames = omEmpty,
   msImportedExterns = omEmpty,
+  msImportedDictNames = [],
 }
 
 -- ── A-3.2a (#1112): the `DataEnv` slice ─────────────────────────────────────
@@ -342,7 +343,7 @@ initialGraphCtx ctors run = GraphCtx {
   dictEligibleRef = Ref [],
   dictEligibleSetRef = Ref omEmpty,
   builtinExternNamesRef = Ref omEmpty,
-  promotionHarvestRef = Ref [],
+  promotionHarvestRef = Ref omEmpty,
   mainSchemeRef = Ref None,
   markSetsRef = Ref None,
   typeErrorsSticky = Ref False,
@@ -395,6 +396,24 @@ raiseToHighWater gctx =
   let r = gctx.graphRun
   r.tyvarCounter := max r.tyvarCounter.value lineage.lnTyvarHigh.value
   r.effvarCounter := max r.effvarCounter.value lineage.lnEffvarHigh.value
+
+-- A tree file carries authority cells in addition to schemes and existential
+-- ids. A reader must start above the variable ids allocated by this drive.
+-- Reserve before mintGraphCtx so the served evidence lies below the new
+-- drive's cell arrays and above any held prelude segment.
+export
+reserveModuleEvidence : Int -> Int -> Int
+reserveModuleEvidence floor count =
+  let counter = interners.value.lineage.lnEvCounter
+  let first = max floor counter.value
+  counter := first + count
+  first
+
+export
+interfaceHighWater : Unit -> Int
+interfaceHighWater _ =
+  let lineage = interners.value.lineage
+  max lineage.lnTyvarHigh.value lineage.lnEffvarHigh.value
 
 -- Interfaces read from files hold existential and pattern-authority ids no drive of
 -- this process minted; those ids come from the effect-variable counter, and a file's
@@ -1110,7 +1129,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
 (DFunDef false "emptyDeclEnvSeedAcc" () (ERecordCreate "DeclEnvSeedAcc" ((fa "dsKAcc" (EListLit)) (fa "dsOAcc" (EVar "omEmpty")) (fa "dsNAcc" (EVar "omEmpty")) (fa "dsKinds" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EListLit)) (EVar "omEmpty"))) (fa "dsOwners" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EVar "omEmpty")) (EVar "omEmpty"))) (fa "dsNames" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EVar "omEmpty")) (EVar "omEmpty"))))))
 (DTypeSig true "plainModuleSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "ModuleSeed")))
-(DFunDef false "plainModuleSeed" ((PVar "schemes")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EVar "schemes")) (fa "msImportedValues" (EVar "omEmpty")) (fa "msImportedNames" (EVar "omEmpty")) (fa "msImportedExterns" (EVar "omEmpty")))))
+(DFunDef false "plainModuleSeed" ((PVar "schemes")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EVar "schemes")) (fa "msImportedValues" (EVar "omEmpty")) (fa "msImportedNames" (EVar "omEmpty")) (fa "msImportedExterns" (EVar "omEmpty")) (fa "msImportedDictNames" (EListLit)))))
 (DTypeSig true "emptyDataEnv" (TyCon "DataEnv"))
 (DFunDef false "emptyDataEnv" () (ERecordCreate "DataEnv" ((fa "deTypes" (EListLit)) (fa "deCtorIdents" (EVar "omEmpty")) (fa "deRecordIdents" (EVar "omEmpty")) (fa "deFieldOwnerIdents" (EVar "omEmpty")) (fa "deAliases" (EListLit)) (fa "deCtorExports" (EVar "omEmpty")))))
 (DTypeSig true "emptyImplEnv" (TyCon "ImplEnv"))
@@ -1122,7 +1141,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig false "emptyTcConfig" (TyCon "TcConfig"))
 (DFunDef false "emptyTcConfig" () (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EListLit)) (fa "tcIoJoinProfile" (ELit (LString ""))) (fa "tcStdlibOwned" (EVar "omEmpty")) (fa "tcFlatEntryIsStdlib" (EVar "False")) (fa "tcOwnershipKnown" (EVar "False")) (fa "tcKey" (ELit (LString "\n\n"))) (fa "tcSibling" (EListLit)))))
 (DTypeSig true "initialGraphCtx" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyFun (TyCon "GraphRun") (TyCon "GraphCtx"))))
-(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "graphAdmittedMethodsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EListLit))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "graphAdmittedMethodsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "interners" (TyApp (TyCon "Ref") (TyCon "Interners")))
 (DFunDef false "interners" () (EApp (EVar "Ref") (EApp (EVar "internersOf") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig true "internersOf" (TyFun (TyCon "GraphCtx") (TyCon "Interners")))
@@ -1131,6 +1150,10 @@ mintGraphCtx inputs admitted =
 (DFunDef false "noteInterners" ((PVar "c")) (EBlock (DoLet false false (PVar "high") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "next") (EApp (EVar "internersOf") (EVar "c"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "interners")) (EVariantUpdate "Interners" (EVar "next") ((fa "lineage" (EVariantUpdate "Lineage" (EFieldAccess (EVar "next") "lineage") ((fa "lnTyvarHigh" (EFieldAccess (EVar "high") "lnTyvarHigh")) (fa "lnEffvarHigh" (EFieldAccess (EVar "high") "lnEffvarHigh")))))))))))
 (DTypeSig true "raiseToHighWater" (TyFun (TyCon "GraphCtx") (TyCon "Unit")))
 (DFunDef false "raiseToHighWater" ((PVar "gctx")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "r") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "tyvarCounter")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "r") "tyvarCounter") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "effvarCounter")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "r") "effvarCounter") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value"))))))
+(DTypeSig true "reserveModuleEvidence" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "reserveModuleEvidence" ((PVar "floor") (PVar "count")) (EBlock (DoLet false false (PVar "counter") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage") "lnEvCounter")) (DoLet false false (PVar "first") (EApp (EApp (EVar "max") (EVar "floor")) (EFieldAccess (EVar "counter") "value"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "counter")) (EBinOp "+" (EVar "first") (EVar "count")))) (DoExpr (EVar "first"))))
+(DTypeSig true "interfaceHighWater" (TyFun (TyCon "Unit") (TyCon "Int")))
+(DFunDef false "interfaceHighWater" (PWild) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")))))
 (DTypeSig true "raiseHighWaterTo" (TyFun (TyCon "Int") (TyCon "Unit")))
 (DFunDef false "raiseHighWaterTo" ((PVar "high")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnTyvarHigh")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EVar "high")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnEffvarHigh")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")) (EVar "high"))))))
 (DTypeSig true "noteHighWater" (TyFun (TyCon "GraphCtx") (TyCon "Unit")))
@@ -1255,7 +1278,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
 (DFunDef false "emptyDeclEnvSeedAcc" () (ERecordCreate "DeclEnvSeedAcc" ((fa "dsKAcc" (EListLit)) (fa "dsOAcc" (EVar "omEmpty")) (fa "dsNAcc" (EVar "omEmpty")) (fa "dsKinds" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EListLit)) (EVar "omEmpty"))) (fa "dsOwners" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EVar "omEmpty")) (EVar "omEmpty"))) (fa "dsNames" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EVar "omEmpty")) (EVar "omEmpty"))))))
 (DTypeSig true "plainModuleSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "ModuleSeed")))
-(DFunDef false "plainModuleSeed" ((PVar "schemes")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EVar "schemes")) (fa "msImportedValues" (EVar "omEmpty")) (fa "msImportedNames" (EVar "omEmpty")) (fa "msImportedExterns" (EVar "omEmpty")))))
+(DFunDef false "plainModuleSeed" ((PVar "schemes")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EVar "schemes")) (fa "msImportedValues" (EVar "omEmpty")) (fa "msImportedNames" (EVar "omEmpty")) (fa "msImportedExterns" (EVar "omEmpty")) (fa "msImportedDictNames" (EListLit)))))
 (DTypeSig true "emptyDataEnv" (TyCon "DataEnv"))
 (DFunDef false "emptyDataEnv" () (ERecordCreate "DataEnv" ((fa "deTypes" (EListLit)) (fa "deCtorIdents" (EVar "omEmpty")) (fa "deRecordIdents" (EVar "omEmpty")) (fa "deFieldOwnerIdents" (EVar "omEmpty")) (fa "deAliases" (EListLit)) (fa "deCtorExports" (EVar "omEmpty")))))
 (DTypeSig true "emptyImplEnv" (TyCon "ImplEnv"))
@@ -1267,7 +1290,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig false "emptyTcConfig" (TyCon "TcConfig"))
 (DFunDef false "emptyTcConfig" () (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EListLit)) (fa "tcIoJoinProfile" (ELit (LString ""))) (fa "tcStdlibOwned" (EVar "omEmpty")) (fa "tcFlatEntryIsStdlib" (EVar "False")) (fa "tcOwnershipKnown" (EVar "False")) (fa "tcKey" (ELit (LString "\n\n"))) (fa "tcSibling" (EListLit)))))
 (DTypeSig true "initialGraphCtx" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyFun (TyCon "GraphRun") (TyCon "GraphCtx"))))
-(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "graphAdmittedMethodsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EListLit))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "graphAdmittedMethodsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "interners" (TyApp (TyCon "Ref") (TyCon "Interners")))
 (DFunDef false "interners" () (EApp (EVar "Ref") (EApp (EVar "internersOf") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig true "internersOf" (TyFun (TyCon "GraphCtx") (TyCon "Interners")))
@@ -1276,6 +1299,10 @@ mintGraphCtx inputs admitted =
 (DFunDef false "noteInterners" ((PVar "c")) (EBlock (DoLet false false (PVar "high") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "next") (EApp (EVar "internersOf") (EVar "c"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "interners")) (EVariantUpdate "Interners" (EVar "next") ((fa "lineage" (EVariantUpdate "Lineage" (EFieldAccess (EVar "next") "lineage") ((fa "lnTyvarHigh" (EFieldAccess (EVar "high") "lnTyvarHigh")) (fa "lnEffvarHigh" (EFieldAccess (EVar "high") "lnEffvarHigh")))))))))))
 (DTypeSig true "raiseToHighWater" (TyFun (TyCon "GraphCtx") (TyCon "Unit")))
 (DFunDef false "raiseToHighWater" ((PVar "gctx")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "r") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "tyvarCounter")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "r") "tyvarCounter") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "r") "effvarCounter")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "r") "effvarCounter") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value"))))))
+(DTypeSig true "reserveModuleEvidence" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "reserveModuleEvidence" ((PVar "floor") (PVar "count")) (EBlock (DoLet false false (PVar "counter") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage") "lnEvCounter")) (DoLet false false (PVar "first") (EApp (EApp (EMethodRef "max") (EVar "floor")) (EFieldAccess (EVar "counter") "value"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "counter")) (EBinOp "+" (EVar "first") (EDictApp "count")))) (DoExpr (EVar "first"))))
+(DTypeSig true "interfaceHighWater" (TyFun (TyCon "Unit") (TyCon "Int")))
+(DFunDef false "interfaceHighWater" (PWild) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")))))
 (DTypeSig true "raiseHighWaterTo" (TyFun (TyCon "Int") (TyCon "Unit")))
 (DFunDef false "raiseHighWaterTo" ((PVar "high")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnTyvarHigh")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EVar "high")))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "lineage") "lnEffvarHigh")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")) (EVar "high"))))))
 (DTypeSig true "noteHighWater" (TyFun (TyCon "GraphCtx") (TyCon "Unit")))

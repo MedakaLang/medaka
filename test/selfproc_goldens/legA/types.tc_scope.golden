@@ -2,10 +2,6 @@ admittedIfaceWord : ModuleCtx -> String -> String
 admittedRowFor : ModuleCtx -> String -> Registry MethodSchemeRow -> Option MethodSchemeRow
 aliasAmbiguityMsg : String -> List (String, String, String, Ident, Loc) -> String
 aliasConstraintEntries : (String -> List (String, (String, String))) -> List Decl -> List ((String, String), a) -> List (String, a)
-aliasDictNames : (String -> String -> List (String, (String, String))) -> List String -> List (String, List Decl) -> List (String, List Decl) -> List String
-aliasDictNamesOfDecl : (String -> List (String, (String, String))) -> Map String Unit -> List (String, List Decl) -> Decl -> List String
-aliasDictNamesOfPath : (String -> List (String, (String, String))) -> Map String Unit -> List (String, List Decl) -> String -> UsePath -> List String
-aliasDictNamesOfUnit : (String -> List (String, (String, String))) -> Map String Unit -> List (String, List Decl) -> List Decl -> List String
 aliasEntriesFor : (String -> List (String, (String, String))) -> String -> UsePath -> List ((String, String), a) -> List (String, a)
 aliasKeyIn : GraphCtx -> String -> String -> AliasKeyBinding
 aliasMethodKeyApply : ModuleCtx -> String -> Map String (List (String, String, String, Ident, Loc)) -> List String -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
@@ -69,7 +65,6 @@ memberAliasKeys : GraphCtx -> String -> UsePath -> Loc -> List (String, String, 
 memberAliasMethodKeys : GraphCtx -> String -> String -> Loc -> UseMember -> List (String, String, String, Ident, Loc)
 memberAliasSpellings : GraphCtx -> String -> List Decl -> List (String, String)
 memberBindsCtorName : String -> String -> UseMember -> Bool
-memberDictName : Map String Unit -> UseMember -> List String
 memberSchemeOblEntry : String -> List ((String, String), List VecObl) -> UseMember -> List (String, List VecObl)
 memberSuffix : String -> String
 methodAdmissionHere : ModuleCtx -> String -> Option (List IfaceRef)
@@ -111,6 +106,7 @@ schemeOblEntriesFor : String -> UsePath -> List ((String, String), List VecObl) 
 scopedCtorEntry : GraphCtx -> List Decl -> String -> List (Ident, String, Scheme) -> Option Scheme
 scopedRecordEntry : GraphCtx -> List Decl -> String -> List (Ident, String, RecordInfo) -> Option RecordInfo
 seedExplicitOverWild : (List Decl -> a -> List (String, (Option String, b))) -> List Decl -> a -> List (String, (Option String, b))
+seedFromBindings : List (String, Scheme) -> List (String, ExportBinding) -> ModuleSeed
 seededRow : (String, (Bool, Option a)) -> List a
 sortIfaceRefs : List IfaceRef -> List IfaceRef
 sortIfaceRefsGo : List IfaceRef -> List IfaceRef -> List IfaceRef

@@ -48,8 +48,8 @@ types.tc_init DUse	2
 types.tc_mark DUse	1
 types.tc_module DUse	21
 types.tc_module UseMember	3
-types.tc_scope DUse	17
-types.tc_scope UseMember	11
+types.tc_scope DUse	16
+types.tc_scope UseMember	10
 types.tc_stamp UseMember	1
 types.tc_state DUse	1
 types.tc_types DUse	2

@@ -418,8 +418,8 @@ test "stage_counts: per-verb stage counts match stage_counts.golden" = withScrat
         fixture "three_mod/main.mdk",
       ],
       probeRows "run_hello" ["run", fixture "hello.mdk"],
-      -- four stdlib imports: `check` serves each from its module file, `run`
-      -- (the tree arm) checks them all
+      -- Both drives check only the entry. The interpreter also reads the
+      -- marked declarations and evidence of each stdlib import.
       probeRows "check_startup4" ["check", fixture "startup4.mdk"],
       probeRows "run_startup4" ["run", fixture "startup4.mdk"],
       -- the linked VM serves them as `check` does; its second `typecheck.drive`
@@ -431,6 +431,9 @@ test "stage_counts: per-verb stage counts match stage_counts.golden" = withScrat
         ["MEDAKA_VM_LINK=require"]
         ["run", "--engine", "vm", fixture "startup4.mdk"],
       probeRows "build_hello" ["build", fixture "hello.mdk", "-o", "\{dir}/h"],
+      probeRows
+        "build_startup4"
+        ["build", fixture "startup4.mdk", "-o", "\{dir}/startup4"],
       -- the native child's probe and runtime dependency are not the parent's modules
       probeRows "test_probe" ["test", fixture "test_probe.mdk"],
       lintProbe dir,

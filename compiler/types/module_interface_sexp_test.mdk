@@ -13,7 +13,7 @@ import frontend.ast.{BinderId(..)}
 import list.{zip}
 import string as S
 import support.sexp_value.{SExp(..), SexpError(..), parseSExp, renderSExp}
-import support.util.{joinNl, initList}
+import support.util.{joinNl, initList, lookupAssoc}
 import types.framed_test_support.{withDigestOf}
 import types.interface_frame.{InterfaceFault(..), sha256Hex}
 import types.module_interface_test.{
@@ -193,6 +193,11 @@ roundTripRows mi seed = match readAny mi.miKey (fileOf mi)
         "the bindings print alike"
         (expectEqual (map renderBinding exports1) (map renderBinding exports2)),
       labelFail
+        "the same exported bindings take dictionaries"
+        (expectEqual
+          (map ((n, b) => (n, b.xbDictionary)) exports1)
+          (map ((n, b) => (n, b.xbDictionary)) exports2)),
+      labelFail
         "the frozen exports print alike"
         (expectEqual
           (map renderFrozenBinding mi.miExports)
@@ -278,6 +283,16 @@ test "an interface with constructors, a record, an interface and an impl round-t
         "dispatch rows"
         (expectGreaterThan 0 (length lib.miDispatchIdx)),
       labelFail "exports" (expectGreaterThan 2 (length lib.miExports)),
+      labelFail
+        "the constrained export takes a dictionary"
+        (expectEqual
+          (Some True)
+          (map (e => e.feDictionary) (lookupAssoc "total" lib.miExports))),
+      labelFail
+        "the plain export takes none"
+        (expectEqual
+          (Some False)
+          (map (e => e.feDictionary) (lookupAssoc "birthday" lib.miExports))),
       labelFail
         "existentials"
         (expectGreaterThan 0 (length lib.miExistentials)),

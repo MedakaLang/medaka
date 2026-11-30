@@ -1,5 +1,5 @@
 # META
-source_lines=3363
+source_lines=3362
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -2349,8 +2349,7 @@ moduleRefNameSet decls = namesToSet (flatMap declRefNames decls) omEmpty
 -- counterexample (stubbing `declOwnedBy` to `True` regresses it to `7.0`, an answer
 -- pristine `main` gets right).  `declOwnedBy` compares the decl's own identity against
 -- `OriginModule <this import's module id>`; `useModId` yields exactly the loader
--- mid that `stampDeclOrigins` stamped with (see `aliasDictNamesOfPath`'s note, which
--- states the same equality for the qual tables).
+-- mid that `stampDeclOrigins` stamped with.
 --
 -- PERF (issue #154) — the real bound, stated for the WORK and not just the RESULT.
 -- The RESULT is bounded by import count x per-module public decl count: at most one

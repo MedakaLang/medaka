@@ -5,7 +5,8 @@ import list.{take, zip, reverse}
 import string as S
 import support.path.{joinPath, dirOf, stripMdk, hostText}
 import support.ordmap.{
-  OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames
+  OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames, omFromPairs,
+  omKeys
 }
 import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith, initList}
 import driver.loader.{
@@ -16,14 +17,16 @@ import io.{runCommandOk}
 import frontend.visibility.{useModuleIds}
 import types.effect_rows.{Atom}
 import types.module_interface.{
-  FileKey(..), ModuleKey(..), fileKeysOf, moduleInterfaceIdentity,
-  moduleSourceKey, seedModuleInterfaces
+  FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..), fileKeysOf,
+  moduleInterfaceIdentity, moduleSourceKey, seedModuleInterfaces
 }
 import types.module_interface_sexp.{
-  moduleFormatVersion, readModuleFileKey, keyDifference,
-  decodeModuleSectionGated
+  moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
+  decodeModuleSectionGatedWith, decodeModuleFileGatedWith, readModuleFileKeyWith
 }
-import types.tc_state.{probeGraphCtx, raiseHighWaterTo}
+import types.module_tree_ids.{relocateTreeInterface}
+import types.module_tree_sexp.{treeFileCodec}
+import types.tc_state.{probeGraphCtx, raiseHighWaterTo, reserveModuleEvidence}
 import types.tc_decls_types.{populateEffectDomainsGraph}
 import types.target_profile.{selectedProfile}
 import types.typecheck.{driveInputsFor, tcConfigOf}
@@ -43,7 +46,7 @@ import types.prelude_interface.{
 }
 import types.prelude_elab.{
   PreludeElab, elabKeyOf, readElabFileGated, readElabKeyGated, relocDecls,
-  seedPreludeElab
+  seedPreludeElab, heldPreludeEvCounter, binderSpan, BinderRun(..)
 }
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), acceptedDeclsBody, declsKeyOf,
@@ -597,13 +600,19 @@ moduleFileKeys inputs mods =
 export
 moduleFileVerdict : FileKey -> String -> <IO> FileVerdict
 moduleFileVerdict key modulePath =
-  match readFile (moduleInterfacePath modulePath)
-    Err _ => FileMissing
-    Ok text => match readModuleFileKey text
-      Err fault => FileStale (faultComponent fault)
-      Ok stored => match keyDifference key stored
-        Some component => FileStale component
-        None => FileLoaded
+  headerVerdict factsFileCodec key (moduleInterfacePath modulePath)
+
+headerVerdict : ModuleFileCodec -> FileKey -> String -> <IO> FileVerdict
+headerVerdict codec key path = match readFile path
+  Err _ => FileMissing
+  Ok text => headerVerdictOf codec key text
+
+headerVerdictOf : ModuleFileCodec -> FileKey -> String -> FileVerdict
+headerVerdictOf codec key text = match readModuleFileKeyWith codec text
+  Err fault => FileStale (faultComponent fault)
+  Ok stored => match keyDifference key stored
+    Some component => FileStale component
+    None => FileLoaded
 
 -- How each of [modulePaths] (modules below the stdlib [root]) stands now, from
 -- one load of their closures.  When that load fails, each path is loaded alone,
@@ -642,7 +651,27 @@ verdictAmong keys root path = match moduleIdUnder root path
   None => FileStale "source"
   Some mid => match lookupAssoc mid keys
     None => FileStale "source"
-    Some key => moduleFileVerdict key path
+    Some key => match readFile (moduleInterfacePath path)
+      Err _ => FileMissing
+      Ok facts => match headerVerdictOf factsFileCodec key facts
+        FileLoaded => match readFile (path ++ "e")
+          Err _ => FileStale "marked trees (.mdke) missing"
+          Ok text =>
+            let receiver = ModuleKey {
+              mkModule = mid,
+              mkSource = "",
+              mkImports = [],
+              mkGraph = "",
+            }
+            match (decodeModuleFileGatedWith
+              (treeFileCodec facts)
+              (keyDifference key)
+              receiver
+              text)
+              Err fault =>
+                FileStale "marked trees (.mdke) \{faultComponent fault}"
+              Ok _ => FileLoaded
+        other => other
 
 -- ---- serving a program's stdlib modules ----
 -- A `check`, and a `run --engine vm` that links the package, seed the process
@@ -658,6 +687,7 @@ verdictAmong keys root path = match moduleIdUnder root path
 -- over the builtin effect domains, as the drive's configuration computes it
 -- (`tcConfigOf`).  A label a program declares registers under its module's name,
 -- so no declaration moves it; a join that differed anyway would only miss.
+export
 driveJoin : Unit -> List Atom
 driveJoin _ =
   let gctx = probeGraphCtx ()
@@ -669,7 +699,7 @@ driveJoin _ =
 -- The stdlib module files of a drive that serves them, once [loaded] are: seed
 -- the module cache from each fresh one and report the stale ones in one line,
 -- through [stop] under MEDAKA_STRICT (`reportStaleLine`).  `check`, `check --json`
--- and a `run` whose drive serves the stdlib (`tools.run_finish.runDriveFor`) call
+-- and a `run` whose drive serves the stdlib (`tools.run_drive.runDriveFor`) call
 -- this: the LSP, the MCP server and every other verb seed no module file.
 export
 seedStdlibFiles : (String -> <IO> Unit) ->
@@ -693,18 +723,54 @@ seedModuleFiles : PreludeInputs ->
   List String ->
   List LoadedDecls ->
   <IO> List (String, FileVerdict)
-seedModuleFiles inputs owned loaded
-  | interfacesDisabled () = []
-  | otherwise = match stdlibModulesOf inputs.pnStdlibDir owned loaded
-    [] => []
+seedModuleFiles inputs owned loaded =
+  reverse (seedFilesFrom FactFiles inputs owned loaded).sdVerdicts
+
+data SeedFiles = FactFiles | TreeFiles Int (OrdMap (List Decl))
+
+-- The returned module ids are the only tree files relocated onto this drive's
+-- binders. A missing dependency prevents a dependent's complete read.
+export
+seedStdlibTreeFiles : (String -> <IO> Unit) ->
+  PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  List (String, List Decl) ->
+  <IO> List String
+seedStdlibTreeFiles stop inputs owned loaded desugared =
+  match heldPreludeEvCounter ()
+    None => []
+    Some floor =>
+      let done =
+        seedFilesFrom
+          (TreeFiles floor (omFromPairs desugared omEmpty))
+          inputs
+          owned
+          loaded
+      reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
+      omKeys done.sdSeeded
+
+seedFilesFrom : SeedFiles ->
+  PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> SeedState
+seedFilesFrom source inputs owned loaded =
+  let seed = SeedState { sdSeeded = omEmpty, sdHigh = 0, sdVerdicts = [] }
+  if interfacesDisabled () then
+    seed
+  else match stdlibModulesOf inputs.pnStdlibDir owned loaded
+    [] => seed
     mods =>
       let join = driveJoin ()
       let ids = omFromNames (map (m => m.lmId) mods) omEmpty
-      let seed = SeedState { sdSeeded = omEmpty, sdHigh = 0, sdVerdicts = [] }
       let done =
-        fold (seedOne join ids) seed (zip mods (moduleFileKeys inputs mods))
+        fold
+          (seedOne source join ids)
+          seed
+          (zip mods (moduleFileKeys inputs mods))
       raiseHighWaterTo done.sdHigh
-      reverse done.sdVerdicts
+      done
 
 -- Source digests from the actual load, including the two prelude texts.
 -- A missing source in the loader cache makes the caller use the full fingerprint.
@@ -767,19 +833,37 @@ data SeedState = SeedState {
   sdVerdicts : List (String, FileVerdict),
 }
 
-seedOne : List Atom ->
+seedOne : SeedFiles ->
+  List Atom ->
   OrdMap Unit ->
   SeedState ->
   (LoadedModule, FileKey) ->
   <IO> SeedState
-seedOne join ids st (m, key)
-  | all
-    (i => omHasKey i st.sdSeeded || not (omHasKey i ids))
-    m.lmImports = match readFile (moduleInterfacePath m.lmPath)
+seedOne source join ids st (m, key) =
+  let path = match source
+    FactFiles => moduleInterfacePath m.lmPath
+    TreeFiles _ _ => m.lmPath ++ "e"
+  if not
+    (all (i => omHasKey i st.sdSeeded || not (omHasKey i ids)) m.lmImports) then
+    let header = match source
+      FactFiles => factsFileCodec
+      TreeFiles _ _ => treeFileCodec ""
+    withVerdict st m (headerVerdict header key path)
+  else match readFile path
     Err _ => withVerdict st m FileMissing
     Ok text =>
-      let decoded =
-        decodeModuleSectionGated
+      let codec = match source
+        FactFiles => Ok factsFileCodec
+        TreeFiles _ _ =>
+          map
+            treeFileCodec
+            (mapErr
+              (_ => StaleKey "interface (.mdki) missing")
+              (readFile (moduleInterfacePath m.lmPath)))
+      let decoded = do
+        chosen <- codec
+        decodeModuleSectionGatedWith
+          chosen
           (keyDifference key)
           (joins => any (j => joinKey j == joinKey join) joins)
           (receiverKey join st m)
@@ -787,17 +871,34 @@ seedOne join ids st (m, key)
       match decoded
         Err fault => withVerdict st m (FileStale (faultComponent fault))
         Ok (_, None) => withVerdict st m FileMissing
-        Ok (high, Some mi) =>
-          seedModuleInterfaces [mi]
-          withVerdict
-            { st |
-              sdSeeded =
-                omInsert m.lmId (moduleInterfaceIdentity mi) st.sdSeeded,
-              sdHigh = max st.sdHigh high,
-            }
-            m
-            FileLoaded
-  | otherwise = withVerdict st m (moduleFileVerdict key m.lmPath)
+        Ok (high, Some stored) => match seedValue source m stored
+          None => withVerdict st m (FileStale "binder span")
+          Some mi =>
+            seedModuleInterfaces [mi]
+            withVerdict
+              { st |
+                sdSeeded =
+                  omInsert m.lmId (moduleInterfaceIdentity mi) st.sdSeeded,
+                sdHigh = max st.sdHigh high,
+              }
+              m
+              FileLoaded
+
+seedValue : SeedFiles ->
+  LoadedModule ->
+  ModuleInterface ->
+  Option ModuleInterface
+seedValue FactFiles _ mi = Some mi
+seedValue (TreeFiles floor declarations) m mi = do
+  trees <- mi.miTrees
+  decls <- omLookup m.lmId declarations
+  source <- binderSpan trees.mtMarked
+  target <- binderSpan decls
+  if source.brCount /= target.brCount then
+    None
+  else
+    let first = reserveModuleEvidence floor trees.mtEvCount
+    Some (relocateTreeInterface m.lmId source target first mi trees)
 
 withVerdict : SeedState -> LoadedModule -> FileVerdict -> SeedState
 withVerdict st m verdict =
