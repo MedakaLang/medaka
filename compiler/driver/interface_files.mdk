@@ -9,8 +9,8 @@ import support.ordmap.{
 }
 import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith, initList}
 import driver.loader.{
-  LoadedDecls, loadProgramFilesLocatedCachedSourcesE, loadErrorMessage,
-  loadedSourceOf, availableModuleIds
+  LoadedDecls, ModuleParser, loadProgramFilesLocatedCachedSourcesE,
+  loadErrorMessage, loadedSourceOf, availableModuleIds
 }
 import io.{runCommandOk}
 import frontend.visibility.{useModuleIds}
@@ -34,6 +34,7 @@ import frontend.desugar_cache.{
 }
 import frontend.desugar.{reserveBinderOrdinals}
 import frontend.ast.{Decl}
+import frontend.parser.{parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
 import types.interface_frame.{InterfaceFault(..), KeyGate, sha256Hex}
 import types.interface_sexp.{
@@ -50,7 +51,7 @@ import types.prelude_elab.{
 }
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), acceptedDeclsBody, declsKeyOf,
-  readDeclsFramedGated
+  readDeclsFramedGated, readModuleDecls, moduleDeclsGate
 }
 
 -- ---- the prelude interface file ----
@@ -497,6 +498,48 @@ moduleIdUnder root modulePath =
   else
     None
 
+-- Only physical library sources can supply saved syntax. A different source
+-- key is a parse memo miss, including when a caller supplies an edited buffer.
+export
+stdlibModuleParser : Bool ->
+  (String -> <IO> Unit) ->
+  PreludeInputs ->
+  <IO> ModuleParser
+stdlibModuleParser enabled stop inputs =
+  let source = _ src => parseLocatedResult src
+  if not enabled || inputs.pnCompiler == "" || interfacesDisabled () then
+    source
+  else match canonicalizePath inputs.pnStdlibDir
+    Err _ => source
+    Ok root =>
+      path src => match savedSyntax stop root inputs.pnCompiler path src
+        Some decls => Ok decls
+        None => parseLocatedResult src
+
+savedSyntax : (String -> <IO> Unit) ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <IO> Option (List Decl)
+savedSyntax stop root compiler path src = do
+  file <- fromResult (canonicalizePath path)
+  mid <- moduleIdUnder root file
+  if mid == "core" then
+    None
+  else do
+    text <- fromResult (readFile (file ++ "d"))
+    match readModuleDecls (moduleDeclsGate mid (sha256Hex src) compiler) text
+      Ok (_, decls) => Some decls
+      Err (StaleKey "sources") => None
+      Err fault =>
+        reportStaleLine
+          stop
+          None
+          (Some
+            "stdlib/\{S.replace "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source")
+        None
+
 -- One module of a load: its id, path and source text, and the ids it imports
 -- directly, each once.
 public export data LoadedModule = LoadedModule {
@@ -670,8 +713,19 @@ verdictAmong keys root path = match moduleIdUnder root path
               text)
               Err fault =>
                 FileStale "marked trees (.mdke) \{faultComponent fault}"
-              Ok _ => FileLoaded
+              Ok _ => syntaxVerdict key path
         other => other
+
+syntaxVerdict : FileKey -> String -> <IO> FileVerdict
+syntaxVerdict key path = match readFile (path ++ "d")
+  Err _ => FileStale "parsed declarations (.mdkd) missing"
+  Ok syntax =>
+    match (readModuleDecls
+      (moduleDeclsGate key.fkModule key.fkSource key.fkCompiler)
+      syntax)
+      Err fault =>
+        FileStale "parsed declarations (.mdkd) \{faultComponent fault}"
+      Ok _ => FileLoaded
 
 -- ---- serving a program's stdlib modules ----
 -- A `check`, and a `run --engine vm` that links the package, seed the process

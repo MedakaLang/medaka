@@ -16,7 +16,7 @@ import driver.interface_files.{
   staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
-  stdlibModulePaths
+  stdlibModulePaths, stdlibModuleParser, shippedInputsFor
 }
 import types.module_interface.{FileKey(..), fileKeyText}
 import types.module_interface_sexp.{encodeModuleFile}
@@ -27,12 +27,51 @@ import frontend.ast.{Decl(..), Ty(..), noDeclLoc}
 import frontend.desugar.{desugar, reserveBinderOrdinals}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parse_cache.{parsePrelude}
+import frontend.parser.{parseLocated}
+import types.interface_frame.{sha256Hex}
 import types.framed_test_support.{treeText, withDigestOf}
 import types.prelude_decls.{
-  PreludeDecls(..), PreludeTree(..), encodeDeclsFile, readDeclsFile
+  PreludeDecls(..), PreludeTree(..), encodeDeclsFile, readDeclsFile,
+  moduleDeclsKey, moduleDeclsGate, encodeModuleDecls
 }
 import types.prelude_interface.{InterfaceKey(..)}
 import types.prelude_elab.{binderSpan, relocDecls}
+
+test "saved module syntax uses the caller's exact text and source spans" = withScratchDir
+  (dir =>
+    let path = "\{dir}/a.mdk"
+    let original = "answer x = x + 1\n"
+    let edited = "\n\nanswer x = x + 2\n"
+    let digest = sha256Hex original
+    let key = moduleDeclsKey "a" digest "test-compiler"
+    let saved = do
+      _ <- writeFile path original
+      writeFile (path ++ "d") (encodeModuleDecls key (parseLocated original))
+    match saved
+      Err e => fail e
+      Ok _ =>
+        let parser =
+          stdlibModuleParser
+            True
+            ePutStrLn
+            (shippedInputsFor "test-compiler" dir "" "")
+        expectAll [
+          expectEqual
+            (Some (treeText (parseLocated original)))
+            (map treeText (fromResult (parser path original))),
+          expectEqual
+            (Some (treeText (parseLocated edited)))
+            (map treeText (fromResult (parser path edited))),
+          expectEqual
+            None
+            (map treeText (fromResult (parser path "answer = ("))),
+          expectEqual
+            (Some "module")
+            (moduleDeclsGate "b" digest "test-compiler" key),
+          expectEqual
+            (Some "compiler")
+            (moduleDeclsGate "a" digest "other-compiler" key),
+        ])
 
 -- ── the prelude texts' loader ───────────────────────────────────────────────
 -- Each case copies the stdlib's prelude files into a directory of its own with
