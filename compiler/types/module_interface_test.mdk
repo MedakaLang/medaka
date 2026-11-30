@@ -828,8 +828,17 @@ test "a local helper acquires no dictionary evidence from a same-named function 
   match preludePair ()
     Some (runtime, core) =>
       let mods = [
-        ("dict_plain", "wrapValue x = x\nexport answer = wrapValue 17"),
-        ("dict_entry", "import dict_plain.{answer}\nmain = println answer"),
+        ("dict_plain", "export wrapValue x = x\nexport answer = wrapValue 17"),
+        ("dict_reexport", "export import dict_plain.{wrapValue}"),
+        (
+          "dict_consumer",
+          joinNl [
+            "import dict_plain.{answer, wrapValue as viaMember}",
+            "import dict_reexport as R",
+            "export answer2 = R.wrapValue (viaMember answer)",
+          ],
+        ),
+        ("dict_entry", "import dict_consumer.{answer2}\nmain = println answer2"),
       ]
       let other = (
         "dict_other",
@@ -838,17 +847,21 @@ test "a local helper acquires no dictionary evidence from a same-named function 
       let readEvidence seed graph =
         let (_, output, _) =
           treeDrive seed ("dict-owner-" ++ intToString seed) runtime core graph
-        (
-          output,
-          map
-            (mi => count emptyDictEntry mi.miEvTable)
-            (interfaceOf "dict_plain"),
-        )
+        let countRows mid =
+          map (mi => count emptyDictEntry mi.miEvTable) (interfaceOf mid)
+        (output, (countRows "dict_plain", countRows "dict_consumer"))
       let plain = readEvidence 4711 mods
+      let (_, reusedOutput, reused) =
+        treeDrive 4711 "dict-owner-4711" runtime core (other :: mods)
       let alongside = readEvidence 4713 (other :: mods)
       expectEach [
         ("the plain helper runs", expectEqual "17\n" (fst plain)),
-        ("its interface was recorded", expectTrue (isSome (snd plain))),
+        ("the original three libraries are reused", expectEqual 3 reused),
+        ("the served program runs", expectEqual "17\n" reusedOutput),
+        (
+          "both interfaces were recorded",
+          expectTrue (isSome (fst (snd plain)) && isSome (snd (snd plain))),
+        ),
         (
           "the unrelated declaration changes neither output nor evidence",
           expectEqual plain alongside,
@@ -872,7 +885,7 @@ treeRows g = [
       (k =>
         "\{k}=\{debug (optionOr [] (omLookup k g.graphRun.grants.gsTopIds.value))}")
       (omKeys g.graphRun.grants.gsTopIds.value)),
-  joinNl (sort g.promotionHarvestRef.value),
+  debug g.promotionHarvestRef.value,
 ]
 
 test "applying a frozen tree record twice yields the recorded trees and the same rows" =

@@ -95,7 +95,7 @@ methodRowNumObservation : ModuleCtx -> String -> List Decl -> List Decl -> NumAn
 methodSchemeRows : ModuleCtx -> List (String, List Kind) -> IfaceRef -> List String -> List IfaceMethod -> List MethodSchemeRow
 methodSchemesPure : ModuleCtx -> List (String, List Kind) -> List IfaceMethod -> List (String, Scheme)
 mintParamReprs : ModuleCtx -> List String -> List Kind -> List Mono
-moduleBindingsUnder : ExportView -> List String -> List Decl -> ModuleBindings -> List (String, ExportBinding)
+moduleBindingsUnder : Map String Unit -> ExportView -> List String -> List Decl -> ModuleBindings -> List (String, ExportBinding)
 moduleDefinersUnder : ExportView -> Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
 modulePubDefiners : Map String (List (String, (String, String))) -> String -> List Decl -> List (String, (String, String))
 overlayIndexDecl : DeclEnvModule -> Map String (List OverlayHit) -> Decl -> Map String (List OverlayHit)
@@ -108,9 +108,9 @@ paramRowAtomOccs : GraphCtx -> String -> Ty -> List (List Atom)
 paramRowAtomsFor : GraphCtx -> String -> List String -> List EffAtomTy -> List (List Atom)
 paramRowAtomsOf : ModuleCtx -> TabKey -> Option (List (List Atom))
 pickNumLitRow : IfaceRef -> String -> List MethodSchemeRow -> Option MethodSchemeRow
-privateModuleExports : List Decl -> ModuleBindings -> List (String, ExportBinding) -> List (String, ExportBinding)
+privateModuleExports : Map String Unit -> List Decl -> ModuleBindings -> List (String, ExportBinding) -> List (String, ExportBinding)
 pubTopFnNames : List Decl -> List String
-publicModuleExports : List Decl -> ModuleBindings -> List (String, ExportBinding)
+publicModuleExports : Map String Unit -> List Decl -> ModuleBindings -> List (String, ExportBinding)
 recordCtors : GraphCtx -> TyConOrigin -> String -> DataVis -> List String -> List Variant -> Unit
 recordDeclKinds : ModuleCtx -> List Decl -> Unit
 recordDeclKindsAs : ModuleCtx -> Option (TabKey, List Kind) -> Decl -> Unit
@@ -152,7 +152,7 @@ sigVarsFor : ModuleCtx -> Ty -> List String -> SigVars
 sigVarsForWith : ModuleCtx -> Ty -> List String -> List (String, Param) -> SigVars
 stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 tabKeyModule : TabKey -> Option String
-tagModuleExports : Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
+tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
 takeUntilInclusiveS : String -> List String -> List String
 topFnNamesUnder : ExportView -> List Decl -> List String
 tyAliasNormalForm : List (TabKey, (List String, Ty)) -> List TabKey -> Ty -> Ty

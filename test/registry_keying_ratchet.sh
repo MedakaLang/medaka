@@ -279,9 +279,9 @@ argDispatchIdxByIdRef -- arg-position dispatch index table, seeded once over all
 dictEligibleRef -- dict-eligible fn NAME list, module-path scratch set fresh per elaboration
 dictEligibleSetRef -- dict-eligible fn NAME set, OrdMap mirror of dictEligibleRef for O(log) membership
 
-promotionHarvestRef -- accumulated directly-promoted fn names across modules (#194 harvest)
+promotionHarvestRef -- inferred dictionary functions indexed by defining module
 mainSchemeRef -- the entry module inferred `main` scheme; last writer (dependency-order last) wins
-markSetsRef -- ARCH E (marking on the schedule): the graph's mark sets (`markSetsOf` -- return-position / method-constrained / shadow / arg-dispatch name sets, the bare dict-name set, the unit list, and `msCoreShadowMap`, the definer-shadow map filtered to what core can name -- one fixed module, never a cross-module lookup), written once per Module-arm driver entry beside the three graph*Ref peers and under the SAME two-part conjunction (unconditional whole-value overwrite at both entries; no reset point on GraphCtx), read by `checkBodyImpl` to mark each module's binding groups as the schedule reaches them. NOT a bare-name-keyed cross-module table: it is name SETS derived from the whole graph's declaration heads, consumed as membership tests by the marker, never keyed by module and never looked up by a bare name across modules.
+markSetsRef -- The graph preamble replaces the whole marker configuration for each module drive. It holds shared method-name sets, the auto-prelude's dictionary names, and resolution queries scoped by module. Dictionary requirements of imported functions come from selected export bindings.
 builtinExternNamesRef -- #2074 (FFI crossable-set guard, S-crossable-guard): the set of stdlib/runtime.mdk extern NAMES, recorded once by externSchemes (the catalog builder, whose eight call sites all pass runtimeDecls) and read by ffiIsBuiltinExternName. Not a bare-name-keyed CROSS-MODULE table in the sense this ratchet pins: it is a flat name SET over one fixed file's catalog, never a per-module map, and its only question is "does the extern catalog already own this exact name?" -- which is itself keyed on the bare name by construction (the extern catalog has one row per exact name, with no notion of which module declared it), so keying the mirror any other way would answer a DIFFERENT question than the one the emitter asks. Union-not-replace on write, so a driver that seeds the catalog more than once per process (medaka test runs several engines) cannot shrink the set a guard is reading. Process-lived: the mint takes this Ref from the interners (the `externCatalog` field of `Interners`, the catalog of the record installed last), so the union spans drives. NOTE: this entry was owed by S-crossable-guard and is added here by S-ffi-lowering, which found the ratchet red on the sprint branch.
 typeErrorsSticky -- the sticky type-error flag: armed by every recorded type error (`recordTypeError`, the one funnel), read by `hadTypeErrors` to abort `build`/`run`, and by `requiresRouteWalkCut`. A Bool, not keyed by name at all. Per drive: `mintGraphCtx` starts it False, so an earlier drive's errors never arm a later drive. `checkGraphFinish` and `captureTypeErrors` roll it back around a drain
 typeErrorsStickyDiags -- the diagnostics behind `typeErrorsSticky`, newest first, each tagged with the module it was recorded in (the module is payload, not a key; readers dedup per goal by module, code, location and text, `tcDiagGoalKey`). Same single writer, same per-drive lifetime and the same rollback pairing as the flag one row up; `driveGraphK` returns the drive's own list, in push order and deduplicated per goal, as the tree arm`s residual
@@ -923,7 +923,7 @@ echo "  ok: CE block is $ce_n line(s), no elaboration-machinery call, no exclude
 #   seedAbstractRecordTypes      -- abstract-record TYPE names; #2791's own missing row
 #   mark sets                    -- markSetsOf -- ONE fact (ARCH §E marking-on-the-
 #                                    schedule), and after the consolidation ONE spelling
-#   promotionHarvestRef := []    -- the harvest is cleared at the entry (#194)
+#   promotionHarvestRef := omEmpty    -- the harvest is cleared at the entry (#194)
 #
 # REMEDY WHEN ANY ROW FIRES: add the missing writer/seed call to `graphPreamble`
 # (compiler/types/typecheck.mdk) -- or, if a row genuinely no longer applies, add a
@@ -1032,7 +1032,7 @@ check_parity_row "seedAbstractRecordTypes" "seedAbstractRecordTypes gctx coreDec
 # The harvest CLEAR is the entry-only fact; `graphModuleWorker`'s per-module
 # accumulation writes the same ref and is not a second copy of it, so this row's
 # sole-site half keys on the cleared spelling rather than on the bare ref name.
-check_parity_row "promotionHarvestRef :=" "promotionHarvestRef := []" "promotionHarvestRef := []"
+check_parity_row "promotionHarvestRef :=" "promotionHarvestRef := omEmpty" "promotionHarvestRef := omEmpty"
 
 # The last argument is the drive's own scope answers: answers built from another
 # program are a mark set that disagrees with resolve, with no diagnostic.
