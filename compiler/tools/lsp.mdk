@@ -91,7 +91,10 @@ import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
 import support.stage_count.{stageBump}
-import support.path.{canonicalOrSelf}
+import support.path.{canonicalOrSelf, baseName, dirOf}
+import tools.lsp_publish.{
+  Owner(..), Ledger, emptyLedger, withOwned, publications, fileUri, uriPath
+}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
   offsetToUtf16Position
@@ -99,7 +102,6 @@ import support.source_index.{
 import tools.lsp_positions.{locToLspRange, lspPositionToOffset, jRangeOfLoc}
 import driver.profile_select.{carryProjectProfile, manifestPathOf}
 import frontend.parser.{
-  ParseError,
   parseResult,
   parseLocatedResult,
   parseErrorDiagnostic,
@@ -115,7 +117,7 @@ import frontend.parser.{
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import frontend.resolve.{userModuleId, resolveFile}
 import support.char.{isIdentChar}
-import support.util.{utf8Len, startsWith, contains, allList}
+import support.util.{utf8Len, startsWith, allList}
 import string.{stripCR, toInt}
 import regex.{Regex, Match, mustCompile, escape, findAll, find}
 import frontend.desugar.{desugar}
@@ -134,7 +136,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{sortBy, zipWith}
+import list.{partition, sortBy, zipWith}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -152,13 +154,13 @@ import frontend.ast.{
 
 -- ── open-document store ─────────────────────────────────────────────────────
 -- uri → source text.  A plain association list; LSP sessions open a handful of
--- files, so linear scan is fine.  The second field is the project manifests
--- whose `[target]` diagnostic is currently published, so a repaired manifest
--- gets it cleared.  The third is what each buffer's last publish kept for
--- hover, completion and inlay to answer from (`Kept`).
+-- files, so linear scan is fine.  The second field is what every owner last
+-- published (`Ledger`), so a diagnostic that has gone is cleared.  The third
+-- is what each buffer's last publish kept for hover, completion and inlay to
+-- answer from (`Kept`).
 
 public export data Docs =
-  Docs (List (String, String)) (List String) (List (String, Kept)) (List (String, Option Int)) (List (String, Int)) Int SyntaxCache
+  Docs (List (String, String)) Ledger (List (String, Kept)) (List (String, Option Int)) (List (String, Int)) Int SyntaxCache
 
 -- What the last publish of a buffer kept, with the buffer source it analyzed.
 -- A single-document publish keeps the env its drive gave.  A project publish
@@ -174,14 +176,15 @@ export data Kept =
 -- SAME code path the LSP handler runs, per #254's "one code path" design.
 export
 emptyDocs : Docs
-emptyDocs = Docs [] [] [] [] [] 0 (emptySyntaxCache defaultSyntaxCacheLimits)
+emptyDocs =
+  Docs [] emptyLedger [] [] [] 0 (emptySyntaxCache defaultSyntaxCacheLimits)
 
 export
 docsPut : String -> String -> Docs -> Docs
-docsPut uri src (Docs xs flagged kept versions generations next cache) =
+docsPut uri src (Docs xs ledger kept versions generations next cache) =
   Docs
     ((uri, src) :: docsRemove uri xs)
-    flagged
+    ledger
     kept
     versions
     ((uri, next) :: docsRemove uri generations)
@@ -190,12 +193,12 @@ docsPut uri src (Docs xs flagged kept versions generations next cache) =
 
 -- Replace what `uri`'s publish kept; `None` drops the previous entry.
 docsKeep : String -> Option Kept -> Docs -> Docs
-docsKeep uri k (Docs xs flagged kept versions generations next cache) =
+docsKeep uri k (Docs xs ledger kept versions generations next cache) =
   let rest = docsRemove uri kept
   let kept2 = match k
     Some v => (uri, v) :: rest
     None => rest
-  Docs xs flagged kept2 versions generations next cache
+  Docs xs ledger kept2 versions generations next cache
 
 docsKept : String -> Docs -> Option Kept
 docsKept uri (Docs _ _ kept _ _ _ _) = docsLookup uri kept
@@ -211,10 +214,10 @@ docsVersion uri (Docs _ _ _ versions _ _ _) =
   optionOr None (docsLookup uri versions)
 
 docsSetVersion : String -> Option Int -> Docs -> Docs
-docsSetVersion uri version (Docs xs flagged kept versions generations next cache) =
+docsSetVersion uri version (Docs xs ledger kept versions generations next cache) =
   Docs
     xs
-    flagged
+    ledger
     kept
     ((uri, version) :: docsRemove uri versions)
     generations
@@ -245,7 +248,7 @@ docsPrepare : String -> Docs -> Docs
 docsPrepare uri docs = fst (docsPrepareResult uri docs)
 
 docsPrepareResult : String -> Docs -> (Docs, Option PreparedSyntax)
-docsPrepareResult uri (docs@(Docs xs flagged kept versions generations next cache)) =
+docsPrepareResult uri (docs@(Docs xs ledger kept versions generations next cache)) =
   match (docsResident uri docs, docsRevision uri docs)
     (Some prepared, _) => (docs, Some prepared)
     (_, None) => (docs, None)
@@ -260,7 +263,7 @@ docsPrepareResult uri (docs@(Docs xs flagged kept versions generations next cach
       (
         Docs
           xs
-          flagged
+          ledger
           kept
           versions
           generations
@@ -301,6 +304,23 @@ docsLookup _ [] = None
 docsLookup uri ((k, v) :: rest)
   | k == uri = Some v
   | otherwise = docsLookup uri rest
+
+-- The key an open document at [path] is held under, else [path]'s own URI.
+-- A client may spell a URI raw or encoded, so keys are compared decoded.
+docsKeyOf : String -> Docs -> String
+docsKeyOf path (Docs xs _ _ _ _ _ _) = go xs
+  where
+    go [] = uriOfPath path
+    go ((uri, _) :: rest)
+      | pathOfUri uri == path = uri
+      | otherwise = go rest
+
+docsLedger : Docs -> Ledger
+docsLedger (Docs _ ledger _ _ _ _ _) = ledger
+
+docsSetLedger : Ledger -> Docs -> Docs
+docsSetLedger ledger (Docs xs _ kept versions generations next cache) =
+  Docs xs ledger kept versions generations next cache
 
 -- ── textDocument/formatting ─────────────────────────────────────────────────
 fullDocRangeFmt : String -> Json
@@ -1633,38 +1653,18 @@ initializeResultFor serverVersion = jObject [
   ),
 ]
 
-parseErrorDiags : SourceSnapshot -> String -> ParseError -> List Json
-parseErrorDiags snapshot src e =
-  let diagnostic = parseErrorDiagnostic e
-  [
-    parseDiagnosticJson
-      snapshot
-      (wholeDocRange src)
-      (parseDiagnosticToDiag "" diagnostic)
-      diagnostic,
-  ]
-
-publishDiagnosticsList : String -> List Json -> <IO> Unit
-publishDiagnosticsList uri diags =
-  let params = jObject [("uri", JString uri), ("diagnostics", jArray diags)]
-  writeMessage (notificationMsg "textDocument/publishDiagnostics" params)
-
 -- Single-document diagnostics over the buffer's located decls, through
--- `frontEnd` unguarded.  Returns the typecheck drive's report, `None` when
+-- `frontEnd` unguarded, with the typecheck drive's report: `None` when
 -- resolve rejected the buffer and nothing was driven.
-publishDiagnosticsFrom : String ->
-  String ->
-  String ->
+singleDocumentDiagnostics : String ->
   String ->
   String ->
   List Decl ->
-  <IO> Option TcReport
-publishDiagnosticsFrom runtimeSrc coreSrc stdlibDir uri src decls =
+  <IO> (List Diag, Option TcReport)
+singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir decls =
   let front =
     fileFront (stdlibExportsReader stdlibDir) "" True runtimeSrc coreSrc decls
-  let diags = flatMap snd front.foDiags
-  publishDiagnosticsList uri (diagsToJson src diags)
-  map (_ => front.foReport) front.foDriven
+  (flatMap snd front.foDiags, map (_ => front.foReport) front.foDriven)
 
 -- ── B.10.5: project-wide (multi-file) diagnostics ───────────────────────────
 --
@@ -1706,23 +1706,14 @@ clearSessionSourceOwners () =
   clearLoadedSourceRecords ()
   clearProjectPassEntries ()
 
--- file:// URI ↔ filesystem path.  LSP clients send `file://<abs-path>`; the
--- loader works in plain paths.  pathOfUri strips the scheme; uriOfPath re-adds
--- it (so a loader file path maps back to the Docs key for the read override).
+-- file:// URI ↔ filesystem path, percent-decoded and percent-encoded
+-- (`tools.lsp_publish`); the loader works in plain paths.
 pathOfUri : String -> String
-pathOfUri uri =
-  if stringLength uri >= 7 && stringSlice 0 7 uri == "file://" then
-    stringSlice 7 (stringLength uri) uri
-  else
-    uri
+pathOfUri uri = uriPath uri
 
 export
 uriOfPath : String -> String
-uriOfPath path =
-  if stringLength path >= 7 && stringSlice 0 7 path == "file://" then
-    path
-  else
-    stringConcat ["file://", path]
+uriOfPath path = fileUri path
 
 -- True when the buffer has a non-core `import` (→ project / multi-file path).
 bufferHasImports : String -> Bool
@@ -1750,28 +1741,35 @@ headOr : String -> List String -> String
 headOr d [] = d
 headOr _ (x :: _) = x
 
--- Run analyzeProject over the graph rooted at the edited file and publish one
--- notification per file in the result (clean files → []).  `docs` already holds
--- the just-edited buffer; the read override maps a loader file path back to the
--- Docs buffer for that uri (unsaved buffers shadow disk).
+-- One analysis of an open document: each owner's diagnostics by the path the
+-- load names the file at (clean files → []), the texts the load read by that
+-- path, and what the analysis keeps for requests.
+data Analysis =
+  Analysis (List (Owner, List (String, List Diag))) (OrdMap String) (Option Kept)
+
+-- Run analyzeProject over the graph rooted at the edited file.  `docs` already
+-- holds the just-edited buffer; the read override maps a loader file path back
+-- to the Docs buffer for that uri (unsaved buffers shadow disk).  The package
+-- graph's faults on a manifest are the project's; every other diagnostic, the
+-- at-entry copy included, is the document's.
 --
 -- Roots mirror the build/run loader (`medaka_cli` runRunCmd): the edited file's
 -- directory first (user modules shadow stdlib), then MEDAKA_ROOT/stdlib so an
 -- `import json` / other stdlib module resolves (without this, a buffer importing
 -- a stdlib module reports a spurious `UnknownModule`).
-publishProjectDiagnostics : String ->
+projectAnalysis : String ->
   String ->
   String ->
   String ->
   String ->
   Docs ->
-  <IO> Option Kept
-publishProjectDiagnostics runtimeSrc coreSrc stdlibDir uri text docs =
+  <IO> Analysis
+projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
   let rootFile = pathOfUri uri
   let projectDir = lspProjectDir stdlibDir rootFile
   let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
   let read = readIn docs
-  -- #1362: the single-doc path (`publishDiagnosticsFrom`) runs `fileFront` UNGUARDED
+  -- #1362: the single-doc path (`singleDocumentDiagnostics`) runs `fileFront` UNGUARDED
   -- (no internal-extern restriction, no `--allow-internal` concept in the
   -- LSP); kept unguarded here too (`openQuery`: allowInternal set, no trusted modules)
   -- so a live-edit session never flags what a build-time `check` wouldn't.
@@ -1787,21 +1785,28 @@ publishProjectDiagnostics runtimeSrc coreSrc stdlibDir uri text docs =
         plRuntimeSrc = runtimeSrc,
         plCoreSrc = coreSrc,
       })
-  publishEach
-    docs
-    sources
-    (withEntryFault
+  let files =
+    withEntryFault
       rootFile
       projectDir
-      (map (b => if fst b == entryFile then (rootFile, snd b) else b) results))
+      (map (b => if fst b == entryFile then (rootFile, snd b) else b) results)
+  let (manifests, documents) =
+    partition (b => baseName (fst b) == "medaka.toml") files
   -- A resolve-blocked entry is not the last module the drive checked, so its
   -- report holds another module's locals and seed: nothing is kept.
-  do
+  let kept = do
     ((report, _), graph) <- keyed
     if report.trPartial.paModule == graph.giEntry then
       Some (KeptGraph text graph report.trPartial)
     else
       None
+  Analysis
+    [
+      (OwnerProject (canonicalOrSelf projectDir), manifests),
+      (OwnerDoc uri, documents),
+    ]
+    sources
+    kept
 -- A package fault, and an import fault raised in a module of a dependency, are
 -- published on the file they belong to; the document whose load they failed
 -- gets them too, at the start of its first line, because that is the buffer an
@@ -1860,7 +1865,8 @@ lspEntryRead stdlibDir rootFile =
     entryFileOf [lspProjectDir stdlibDir rootFile, stdlibDir] rootFile
   (
     entryFile,
-    docs path => docsGet (uriOfPath (bufferPath rootFile entryFile path)) docs,
+    docs path =>
+      docsGet (docsKeyOf (bufferPath rootFile entryFile path) docs) docs,
   )
 
 -- [path] as the open documents are keyed: a file the load reads at the real
@@ -1869,135 +1875,150 @@ bufferPath : String -> String -> String -> String
 bufferPath rootFile entryFile path =
   if path == entryFile then rootFile else path
 
--- Publish a publishDiagnostics notification for each (file, diags) bucket,
--- mapping the loader file path back to a file:// uri (mirror DocumentUri.of_path).
-hasParseDiagnosticFix : Diag -> Bool
-hasParseDiagnosticFix (Diag _ code _ _ _ (Some _)) = diagIdIsSyntax code
-hasParseDiagnosticFix _ = False
-
-publishEach : Docs -> OrdMap String -> List (String, List Diag) -> <IO> Unit
-publishEach docs sources xs0 = go xs0
-  where
-    go [] = ()
-    go ((file, ds) :: rest) =
-      let uri = uriOfPath file
-      -- Disk reads must only run when neither in-memory source is available.
-      -- lint-disable-next-line rule-orelse-staircase
-      let src = match docsGet uri docs
-        Some text => Some text
-        None => match omLookup file sources
-          Some text => Some text
-          None => sourceForPath (p => docsGet (uriOfPath p) docs) file
-      let params = jObject [
-        ("uri", JString uri),
-        (
-          "diagnostics",
-          jArray (match src
-            Some text =>
-              if not (any hasParseDiagnosticFix ds) then
-                diagsToJson text ds
-              else match docsSnapshot uri docs
-                Some snapshot => match parseLocatedResult text
-                  Err e =>
-                    map
-                      (d =>
-                        parseDiagnosticJson
-                          snapshot
-                          (wholeDocRange text)
-                          d
-                          (parseErrorDiagnostic e))
-                      ds
-                  Ok _ => diagsToJson text ds
-                None => diagsToJson text ds
-            None => map (diagnosticWithRange (jRange 0 0 0 0)) ds),
-        ),
-      ]
-      writeMessage (notificationMsg "textDocument/publishDiagnostics" params)
-      go rest
-
--- Choose the single-document or project path for a freshly-edited buffer.
+-- Analyze a freshly-edited buffer under its project's profile and publish
+-- what changed: the `[target]` judgement first, then the analysis's.
 publishFor : String -> String -> String -> String -> String -> Docs -> <IO> Docs
 publishFor runtimeSrc coreSrc stdlibDir uri text docs =
-  let docs2 = selectProjectProfileFor stdlibDir (pathOfUri uri) docs
-  let kept = publishForSelected runtimeSrc coreSrc stdlibDir uri text docs2
-  docsKeep uri kept docs2
+  let target = targetJudgement stdlibDir (pathOfUri uri)
+  let (Analysis judged sources kept) =
+    analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs
+  publishJudged (docsKeep uri kept docs) sources (target ++ judged)
 
 -- The profile this analysis typechecks under is the one of the project holding
 -- `file`, chosen afresh per analysis because one server serves many projects.
--- A manifest whose `[target]` cannot be read is published as a diagnostic on
--- the manifest and the file is analyzed under no profile.
-selectProjectProfileFor : String -> String -> Docs -> <IO> Docs
-selectProjectProfileFor stdlibDir file docs =
-  match carryProjectProfile None stdlibDir file
-    Ok _ => clearFlaggedManifest stdlibDir file docs
-    Err msg => match manifestPathOf stdlibDir file
-      None => docs
-      Some path =>
-        publishEach docs omEmpty [
-          (
-            path,
-            [mkDiag SevError RModuleLoad msg (Some (Loc path 1 1 1 1))],
-          ),
-        ]
-        docsFlag path docs
+-- A manifest whose `[target]` cannot be read is a diagnostic on the manifest,
+-- owned by its project, and the file is analyzed under no profile.
+targetJudgement : String ->
+  String ->
+  <IO> List (Owner, List (String, List Diag))
+targetJudgement stdlibDir file =
+  let selected = carryProjectProfile None stdlibDir file
+  match manifestPathOf stdlibDir file
+    None => []
+    Some path =>
+      let faults = match selected
+        Ok _ => []
+        Err msg =>
+          [(path, [mkDiag SevError RModuleLoad msg (Some (Loc path 1 1 1 1))])]
+      [(OwnerTarget (dirOf path), faults)]
 
-clearFlaggedManifest : String -> String -> Docs -> <IO> Docs
-clearFlaggedManifest stdlibDir file docs = match manifestPathOf stdlibDir file
-  None => docs
-  Some path =>
-    if docsFlagged path docs then
-      publishEach docs omEmpty [(path, [])]
-      docsUnflag path docs
-    else
-      docs
-
-docsFlagged : String -> Docs -> Bool
-docsFlagged path (Docs _ flagged _ _ _ _ _) = contains path flagged
-
-docsFlag : String -> Docs -> Docs
-docsFlag path (Docs xs flagged kept versions generations next cache) =
-  if contains path flagged then
-    Docs xs flagged kept versions generations next cache
-  else
-    Docs xs (path :: flagged) kept versions generations next cache
-
-docsUnflag : String -> Docs -> Docs
-docsUnflag path (Docs xs flagged kept versions generations next cache) =
-  Docs xs (filter (/= path) flagged) kept versions generations next cache
-
-publishForSelected : String ->
+-- The single-document or project analysis of a freshly-edited buffer.  A
+-- buffer that does not parse is its parse error alone.
+analyzeDocument : String ->
   String ->
   String ->
   String ->
   String ->
   Docs ->
-  <IO> Option Kept
-publishForSelected runtimeSrc coreSrc stdlibDir uri text docs =
+  <IO> Analysis
+analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
+  let own = ds => [(OwnerDoc uri, [(pathOfUri uri, ds)])]
   match parseCachedLocated projectParseCache text
     Err e =>
-      match docsSnapshot uri docs
-        Some snapshot =>
-          publishDiagnosticsList uri (parseErrorDiags snapshot text e)
-        None => publishDiagnosticsList uri []
-      None
+      Analysis
+        (own [parseDiagnosticToDiag "" (parseErrorDiagnostic e)])
+        omEmpty
+        None
     Ok decls =>
       if anyImport decls then
-        publishProjectDiagnostics runtimeSrc coreSrc stdlibDir uri text docs
+        projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs
       else
         -- a one-module graph: the parse memo keeps this buffer's parse alone
         retainParsed projectParseCache [text]
-        do
-          report <- publishDiagnosticsFrom
-            runtimeSrc
-            coreSrc
-            stdlibDir
-            uri
-            text
-            decls
+        let (diags, driven) =
+          singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir decls
+        let kept = do
+          report <- driven
           if report.trPartial.paModule == userModuleId then
             Some (KeptOne text (reportEnv report))
           else
             None
+        Analysis (own diags) omEmpty kept
+
+-- Record each owner's judgement at the real paths of its files and publish
+-- what the ledger says changed.  [sources] are the texts the load read, by the
+-- path it named each file at.
+publishJudged : Docs ->
+  OrdMap String ->
+  List (Owner, List (String, List Diag)) ->
+  <IO> Docs
+publishJudged docs sources judged =
+  let located =
+    map
+      ((owner, files) =>
+        (owner, map ((path, ds) => (path, canonicalOrSelf path, ds)) files))
+      judged
+  let texts =
+    fold
+      (acc (_, files) =>
+        fold
+          (m (path, real, _) => match omLookup path sources
+            Some text => omInsert real text m
+            None => m)
+          acc
+          files)
+      omEmpty
+      located
+  let before = docsLedger docs
+  let after =
+    fold
+      (ledger (owner, files) =>
+        withOwned owner (map ((_, real, ds) => (real, ds)) files) ledger)
+      before
+      located
+  let (Docs xs _ _ _ _ _ _) = docs
+  let opens = map ((uri, _) => (canonicalOrSelf (pathOfUri uri), uri)) xs
+  publishShown docs texts (publications before after opens)
+  docsSetLedger after docs
+
+-- Publish each URI's diagnostics, measured against the text it shows: its open
+-- buffer, else the text the load read, else the file on disk.
+publishShown : Docs -> OrdMap String -> List (String, List Diag) -> <IO> Unit
+publishShown docs texts xs0 = go xs0
+  where
+    go [] = ()
+    go ((uri, ds) :: rest) =
+      let diagnostics = match shownText docs texts uri ds
+        Some text => shownJson docs uri text ds
+        None => map (diagnosticWithRange (jRange 0 0 0 0)) ds
+      let params =
+        jObject [("uri", JString uri), ("diagnostics", jArray diagnostics)]
+      writeMessage (notificationMsg "textDocument/publishDiagnostics" params)
+      go rest
+
+-- Disk reads must only run when neither in-memory source is available, and an
+-- empty set needs no text.
+shownText : Docs -> OrdMap String -> String -> List Diag -> <IO> Option String
+shownText docs texts uri ds = match docsGet uri docs
+  Some text => Some text
+  None =>
+    if isEmpty ds then
+      None
+    else
+      let path = pathOfUri uri
+      match omLookup path texts
+        Some text => Some text
+        None => sourceForPath (_ => None) path
+
+-- A syntax diagnostic on an open buffer that does not parse carries the
+-- snapshot its code actions answer from.
+shownJson : Docs -> String -> String -> List Diag -> List Json
+shownJson docs uri text ds = match docsSnapshot uri docs
+  Some snapshot if any isSyntaxDiag ds => match parseLocatedResult text
+    Err e =>
+      map
+        (d =>
+          parseDiagnosticJson
+            snapshot
+            (wholeDocRange text)
+            d
+            (parseErrorDiagnostic e))
+        ds
+    Ok _ => diagsToJson text ds
+  _ => diagsToJson text ds
+
+isSyntaxDiag : Diag -> Bool
+isSyntaxDiag (Diag _ code _ _ _ _) = diagIdIsSyntax code
 
 -- Extract a textDocument/{didOpen,didChange} uri + text and publish.
 -- didOpen:   params.textDocument.{uri,text}
@@ -2133,7 +2154,7 @@ projectRefIndexPrepared : String ->
 projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs =
   let projectDir = lspProjectDir stdlibDir rootFile
   let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
-  let rootUri = uriOfPath rootFile
+  let rootUri = docsKeyOf rootFile docs
   let (initial, rootPrepared) = docsPrepareResult rootUri docs
   let current = Ref initial
   let (Docs _ _ _ _ _ _ cache) = docs
@@ -2150,7 +2171,7 @@ projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs =
   let parse =
     path0 src =>
       let path = bufferPath rootFile entryFile path0
-      let uri = uriOfPath path
+      let uri = docsKeyOf path !current
       match docsGet uri !current
         Some text if text == src =>
           let before =
@@ -2598,10 +2619,10 @@ dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs =
       else if meth == "textDocument/didClose" then
         let uri = fieldStr "uri" (fieldOr "textDocument" (fieldOr "params" msg))
         let docs2 = match (uri, docs)
-          (Some u, Docs xs flagged kept versions generations next cache) =>
+          (Some u, Docs xs ledger kept versions generations next cache) =>
             Docs
               (docsRemove u xs)
-              flagged
+              ledger
               (docsRemove u kept)
               (docsRemove u versions)
               (docsRemove u generations)

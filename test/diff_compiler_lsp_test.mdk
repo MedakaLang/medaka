@@ -149,7 +149,8 @@ import json.{
 }
 import list.{nub, reverse, somes, sort, take}
 import path.{basename}
-import string.{contains, join, lines, startsWith, trim, unlines}
+import string.{contains, join, lines, split, startsWith, trim, unlines}
+import percent.{encodeString}
 import test.{
   Expectation,
   fail,
@@ -1804,6 +1805,11 @@ test "a package fault is published on the manifest and on the open buffer" = wit
           ),
         ])
 
+-- [dir] as its real path: the server names a file that is not open by its
+-- real path.
+realDir : String -> <FileRead> String
+realDir dir = resultOr dir (canonicalizePath dir)
+
 -- A project whose entry manifest replaces `alpha`'s requirement of `gamma`.
 overrideProject : String -> <FileWrite, IO> Result String Unit
 overrideProject dir = do
@@ -1838,7 +1844,7 @@ test "a requirement the root manifest replaced is published on the manifest that
     Err e => fail e
     Ok _ =>
       let uri = "file://\{dir}/app/main.mdk"
-      let manifestUri = "file://\{dir}/app/../alpha/medaka.toml"
+      let manifestUri = "file://\{realDir dir}/alpha/medaka.toml"
       let (errors, out) = drive [
         didOpenMsg uri aliasedMain,
         bye,
@@ -1932,7 +1938,7 @@ test "an import fault in a dependency's module is published on the open buffer t
     Err e => fail e
     Ok _ =>
       let uri = "file://\{dir}/app/main.mdk"
-      let moduleUri = "file://\{dir}/app/../alpha/api.mdk"
+      let moduleUri = "file://\{realDir dir}/alpha/api.mdk"
       let (errors, out) = drive [
         didOpenMsg uri aliasedMain,
         bye,
@@ -1994,7 +2000,7 @@ test "an import fault in a package nested in a dependency is published on the en
     Err e => fail e
     Ok _ =>
       let uri = "file://\{dir}/app/main.mdk"
-      let moduleUri = "file://\{dir}/app/../d/api.mdk"
+      let moduleUri = "file://\{realDir dir}/d/api.mdk"
       let (errors, out) = drive [
         didOpenMsg uri nestedMain,
         bye,
@@ -2014,6 +2020,178 @@ packageFaultProject dir = match mkdirAll (dir ++ "/app")
     ),
     ("app/main.mdk", "import beta.api as B\n\nmain = println B.v\n"),
   ]
+
+{- | `drive` with a disk edit in the middle of the session: [first] is
+   written, the server's output is awaited until it holds [published]
+   publications, the shell command [edit] runs, then [rest] is written. The
+   output goes to [outFile] so that the script can watch it; a server that
+   never publishes stops the wait after about a minute. -}
+driveEditing : String ->
+  List Json ->
+  Int ->
+  String ->
+  List Json ->
+  <Exec, IO> (List String, String)
+driveEditing outFile first published edit rest =
+  driveWith
+    "o=\"$4\"; { printf '%s' \"$1\"; n=0; until [ \"$(grep -o publishDiagnostics \"$o\" | wc -l)\" -ge \"$5\" ] || [ $n -ge 600 ]; do sleep 0.1; n=$((n+1)); done; sh -c \"$6\"; printf '%s' \"$3\"; } | \"$2\" lsp > \"$o\"; s=$?; cat \"$o\"; exit $s"
+    [join "" (map frame rest), outFile, intToString published, edit]
+    first
+
+-- Every published URI that names a file through `..`.
+dotDotUris : List Json -> List String
+dotDotUris objs = filter (contains "/../") (map uriOf (publishes objs))
+
+-- How many diagnostics each publication for [u] carried, in order.
+countsOn : List Json -> String -> List Int
+countsOn objs u =
+  publishes objs |> filter (p => uriOf p == u) |> map (p => length (diagsOf p))
+
+-- [path] as a `file:` URI, each segment percent-encoded.
+encodedUri : String -> String
+encodedUri path = "file://" ++ join "/" (map encodeString (split "/" path))
+
+test "a package fault the disk repairs is cleared on the manifest" = withScratchDir
+  (dir => match packageFaultProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/app/medaka.toml"
+      let mainSrc = "import beta.api as B\n\nmain = println B.v\n"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri mainSrc]
+          2
+          "mkdir -p '\{dir}/beta' && printf 'export\\nv : String\\nv = \"b\"\\n' > '\{dir}/beta/api.mdk'"
+          [didChangeMsg uri mainSrc, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "manifest faulted, then cleared",
+            expectEqual [1, 0] (countsOn objs manifestUri),
+          ),
+          (
+            "buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri),
+          ),
+          ("no URI through ..", expectEqual [] (dotDotUris objs)),
+        ])
+
+-- `app` depends on `dep`, whose module imports a module nobody has.
+brokenDepProject : String -> <FileWrite, IO> Result String Unit
+brokenDepProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+    ("main.mdk", depMain),
+  ]
+  layOut "\{dir}/dep" [
+    ("medaka.toml", "[package]\nname = \"dep\"\n"),
+    ("m.mdk", brokenDepSrc),
+  ]
+
+depMain : String
+depMain = "import dep.m as M\n\nmain = println M.v\n"
+
+brokenDepSrc : String
+brokenDepSrc = "import nosuch.thing as N\n\nexport\nv : String\nv = N.v\n"
+
+fixedDepSrc : String
+fixedDepSrc = "export\nv : String\nv = \"dep\"\n"
+
+test "an open dependency module shows its own analysis under the URI it was opened by" = withScratchDir
+  (dir => match brokenDepProject dir
+    Err e => fail e
+    Ok _ =>
+      let depUri = "file://\{dir}/dep/m.mdk"
+      let uri = "file://\{dir}/app/main.mdk"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg depUri brokenDepSrc, didOpenMsg uri depMain]
+          3
+          "printf 'export\\nv : String\\nv = \"dep\"\\n' > '\{dir}/dep/m.mdk'"
+          [didChangeMsg depUri fixedDepSrc, didChangeMsg uri depMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let ownView =
+            publishes objs
+              |> filter (p => uriOf p == depUri)
+              |> map (p =>
+                map
+                  (d =>
+                    startsWith
+                      "unknown module: nosuch.thing"
+                      (strField "message" d))
+                  (diagsOf p))
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "its own analysis, then clean",
+              expectEqual [[True], [True], [], []] ownView,
+            ),
+            (
+              "the entry's copy, then clean",
+              expectEqual [1, 0] (countsOn objs uri),
+            ),
+            ("no URI through ..", expectEqual [] (dotDotUris objs)),
+          ])
+
+test "a dependency reached through a directory link is published at its real path" = withScratchDir
+  (dir => match brokenDepProject "\{dir}/real"
+    Err e => fail e
+    Ok _ => match makeSymlink "real" "\{dir}/lnk"
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{dir}/lnk/app/main.mdk"
+        let depUri = "file://\{realDir dir}/real/dep/m.mdk"
+        let (errors, out) = drive [didOpenMsg uri depMain, bye]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the real path and the open buffer",
+              expectEqual
+                (sort [depUri, uri])
+                (sort (nub (map uriOf (publishes objs)))),
+            ),
+            ("the dependency's fault", expectEqual [1] (countsOn objs depUri)),
+          ])
+
+test "a percent-encoded document URI is decoded and the manifest's URI encoded" = withScratchDir
+  (dir => match packageFaultProject "\{dir}/sp ace"
+    Err e => fail e
+    Ok _ =>
+      let uri = encodedUri "\{dir}/sp ace/app/main.mdk"
+      let manifestUri = encodedUri "\{realDir dir}/sp ace/app/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg uri "import beta.api as B\n\nmain = println B.v\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the manifest's fault",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs manifestUri)),
+          ),
+          (
+            "the copy on the URI as sent",
+            expectEqual
+              [Some (JString "R-PACKAGE-MANIFEST")]
+              (map (get "code") (onUri objs uri)),
+          ),
+        ])
 
 test "project diagnostic empty bucket clears an earlier error" = withScratchDir
   (dir => match layOut dir [
@@ -2574,7 +2752,7 @@ main = bad
                 (
                   "project identity",
                   expectEqual
-                    [Some snapshotData, Some snapshotData]
+                    [Some snapshotData]
                     (map (get "data") (diagsOf project)),
                 ),
                 (
