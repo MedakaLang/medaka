@@ -39,6 +39,7 @@ data History = History {
   terminal : ResolvedModule,
   known : OrdMap ModuleExports,
   past : List ResolvedModule,
+  codeUnits : List (String, List Decl),
   keys : List String,
 }
 
@@ -61,7 +62,7 @@ openSession walk args = do
       machine
       omEmpty
       omEmpty
-      (History walk end omEmpty [] [])
+      (History walk end omEmpty [] [] [])
       emptyCompletedMains
       None)
 
@@ -69,6 +70,7 @@ export data ReplInput = ReplInput {
   prior : ReplSession,
   owner : String,
   unit : ResolvedModule,
+  codeDecls : List Decl,
   source : String,
   expressionOnly : Bool,
 }
@@ -105,11 +107,29 @@ prepare : Bool ->
 prepare expressionOnly state source parsed =
   let h = state.history
   let owner = "@repl" ++ intToString (freshModuleSerial ())
-  let local = inputDecls state (desugarIn owner parsed)
+  let own = desugarIn owner parsed
+  let local = inputDecls state own
   let m = resolveModuleIn h.walk None h.known owner local
   match resolvedModuleErrors m
-    [] => Ok (ReplInput state owner m source expressionOnly)
+    [] =>
+      let surface =
+        if all definesOnlyValues own then map exportValue own else local
+      Ok (ReplInput state owner m surface source expressionOnly)
     errors => Err errors
+
+-- Compiled value definitions expose their own names. Their bodies are never
+-- emitted again, and the private imports used by those bodies declare no names
+-- for a later input. Other declaration forms retain their complete scope.
+definesOnlyValues : Decl -> Bool
+definesOnlyValues (DFunDef _ _ _ _ _ _ | DTypeSig _ _ _ _ | DLetGroup _ _) =
+  True
+definesOnlyValues (DAttrib _ d) = definesOnlyValues d
+definesOnlyValues _ = False
+
+export
+inputCodeUnits : ReplInput -> List Decl -> List (String, List Decl)
+inputCodeUnits input current =
+  reverse ((input.owner, current) :: input.prior.history.codeUnits)
 
 appendInput : ReplInput -> History -> History
 appendInput input h =
@@ -119,6 +139,7 @@ appendInput input h =
   { h |
     known = known,
     past = input.unit :: h.past,
+    codeUnits = (input.owner, input.codeDecls) :: h.codeUnits,
     keys = input.source :: h.keys,
   }
 
