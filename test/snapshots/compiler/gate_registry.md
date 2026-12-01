@@ -1,5 +1,5 @@
 # META
-source_lines=658
+source_lines=660
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_registry.mdk — the gate registry that `medaka gate` (`gate_cmd.mdk`)
@@ -166,8 +166,10 @@ public export data Gate = Gate {
 -- An argv `medaka gate run` runs from the repository root before the gate's own
 -- run, on the box and in CI alike; `[]` is none.  A nonzero exit fails the gate
 -- and names the command.  Rows run concurrently, so a prepare must leave the
--- tree unchanged when it has already been done.  `gate verify` rejects an argv
--- whose first element is empty.
+-- tree unchanged when it has already been done.  The timeout applies to the
+-- prepare and to the row separately.  `test/run_gates.sh` hands `gate run` only
+-- the `kind = "native"` rows, so `gate verify` rejects a prepare on any other
+-- row, and an argv whose first element is empty.
 
 -- ── `link` (#4089) ───────────────────────────────────────────────────────────
 --

@@ -1,5 +1,5 @@
 # META
-source_lines=3870
+source_lines=3896
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -773,34 +773,67 @@ nativeVacuous g code out =
       Some (0, 0) => True
       _ => False)
 
--- The gate's `prepare` argv, run from the repository root through `sh` so the
--- directory change does not depend on GNU `env -C`.  `None` when there is
--- nothing to run or it exited 0; otherwise the failing gate's result, whose
--- `spawnError` names the command and whose output is the command's.
-runPrepare : RunEnv -> String -> Int -> Gate -> String -> <IO> Option GateResult
-runPrepare _ _ _ g _
-  | isEmptyStrs g.prepare = None
-runPrepare env scratch secs g script =
-  let named = "prepare `\{joinWith " " g.prepare}`"
-  let cd = ["sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", env.root]
-  let t0 = monotonicSec ()
-  let res = runCommand "env" (gateArgs env scratch secs (cd ++ g.prepare))
+-- One timed spawn of `cmd` under the gate's scratch dir and timeout.  `seconds`
+-- counts from `t0`, the row's start, so a prepare's time is part of its row's.
+-- `named` is what a spawn failure says could not start.
+spawnTimed : RunEnv ->
+  String ->
+  Int ->
+  Float ->
+  Gate ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <IO> GateResult
+spawnTimed env scratch secs t0 g script sh named cmd =
+  let res = runCommand "env" (gateArgs env scratch secs cmd)
   let dt = monotonicSec () - t0
   match res
-    Err e => Some (spawnFailure g script "could not spawn \{named}: \{e}" dt)
-    Ok (0, _, _) => None
-    Ok (code, out, errOut) => Some GateResult {
+    Err e => spawnFailure g script "could not spawn \{named}: \{e}" dt
+    Ok (code, out, errOut) => GateResult {
       name = g.name,
       script = script,
-      shell = "sh",
+      shell = sh,
       exitCode = code,
       timedOut = code == 124 || code == 137,
-      spawnError = "\{named} failed (exit \{intToString code})",
+      spawnError = "",
       seconds = dt,
       out = out,
       err = errOut,
       vacuous = False,
     }
+
+-- The gate's `prepare` argv, run from the repository root through `sh` so the
+-- directory change does not depend on GNU `env -C`.  `None` when there is
+-- nothing to run or it exited 0; otherwise the failing gate's result, headed by
+-- the prepare's own argv (the gate script never ran), whose `spawnError` names
+-- the command and whose output is the command's.
+runPrepare : RunEnv ->
+  String ->
+  Int ->
+  Float ->
+  Gate ->
+  String ->
+  <IO> Option GateResult
+runPrepare _ _ _ _ g _
+  | isEmptyStrs g.prepare = None
+runPrepare env scratch secs t0 g script =
+  let argv = joinWith " " g.prepare
+  let named = "prepare `\{argv}`"
+  let cd = ["sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", env.root]
+  let r = spawnTimed env scratch secs t0 g script "sh" named (cd ++ g.prepare)
+  let note =
+    if r.spawnError /= "" then
+      r.spawnError
+    else if r.timedOut then
+      "\{named} timed out after \{intToString secs}s"
+    else
+      "\{named} failed (exit \{intToString r.exitCode})"
+  if r.spawnError == "" && r.exitCode == 0 then
+    None
+  else
+    Some ({ r | shell = "prepare", script = argv, spawnError = note })
 
 runOneGate : RunEnv -> Gate -> <IO> GateResult
 runOneGate env g =
@@ -814,31 +847,17 @@ runOneGate env g =
   else
     let (sh, cmd) = gateInvocation env g script
     let secs = timeoutFor env.timeoutOverride g.cost
+    let t0 = monotonicSec ()
     match makeGateScratch env.scratchRoot
       Err e => spawnFailure g script "could not create a scratch dir: \{e}" 0.0
-      Ok scratch => match runPrepare env scratch secs g script
+      Ok scratch => match runPrepare env scratch secs t0 g script
         Some failed =>
           cleanupScratch scratch
           failed
         None =>
-          let t0 = monotonicSec ()
-          let res = runCommand "env" (gateArgs env scratch secs cmd)
-          let dt = monotonicSec () - t0
+          let r = spawnTimed env scratch secs t0 g script sh "the gate" cmd
           cleanupScratch scratch
-          match res
-            Err e => spawnFailure g script "could not spawn the gate: \{e}" dt
-            Ok (code, out, errOut) => GateResult {
-              name = g.name,
-              script = script,
-              shell = sh,
-              exitCode = code,
-              timedOut = code == 124 || code == 137,
-              spawnError = "",
-              seconds = dt,
-              out = out,
-              err = errOut,
-              vacuous = nativeVacuous g code out,
-            }
+          { r | vacuous = nativeVacuous g r.exitCode r.out }
 
 gateOk : GateResult -> Bool
 gateOk r = r.spawnError == "" && r.exitCode == 0 && not r.vacuous
@@ -1722,14 +1741,21 @@ invalidLinkViolations (g :: gs)
       :: invalidLinkViolations gs
 
 -- A `prepare` argv is a program followed by its arguments, so its first element
--- is the program and cannot be empty.
+-- is the program and cannot be empty.  `medaka gate run` is handed only the
+-- `kind = "native"` rows (`test/run_gates.sh`), so a prepare on any other row
+-- would pass verify and never run.
 invalidPrepareViolations : List Gate -> List String
 invalidPrepareViolations [] = []
-invalidPrepareViolations (g :: gs) = match g.prepare
-  "" :: _ =>
-    "\{g.name}: prepare has an empty first element (the program)"
-      :: invalidPrepareViolations gs
-  _ => invalidPrepareViolations gs
+invalidPrepareViolations (g :: gs) =
+  let unrun =
+    if g.kind /= "native" && not (isEmptyStrs g.prepare) then
+      ["\{g.name}: `prepare` runs only for a native row (kind is `\{g.kind}`)"]
+    else
+      []
+  let noProgram = match g.prepare
+    "" :: _ => ["\{g.name}: prepare has an empty first element (the program)"]
+    _ => []
+  unrun ++ noProgram ++ invalidPrepareViolations gs
 
 -- Checks 11 and 12 (#2591, #2595): the two PAIRED migration families.  Both are
 -- claims about the script rather than about the epic's schedule, and a claim one
@@ -4007,11 +4033,13 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "summaryPassFail" ((PVar "j")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "jsonGet") (ELit (LString "summary"))) (EVar "j"))) (ELam ((PVar "summary")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "jsonGet") (ELit (LString "passed"))) (EVar "summary"))) (ELam ((PVar "pj")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "jsonGet") (ELit (LString "failed"))) (EVar "summary"))) (ELam ((PVar "fj")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "jsonAsInt") (EVar "pj"))) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "jsonAsInt") (EVar "fj"))) (ELam ((PVar "f")) (EApp (EVar "Some") (ETuple (EVar "p") (EVar "f"))))))))))))))
 (DTypeSig false "nativeVacuous" (TyFun (TyCon "Gate") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "nativeVacuous" ((PVar "g") (PVar "code") (PVar "out")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EBinOp "==" (EVar "code") (ELit (LInt 0)))) (EMatch (EApp (EVar "nativeSummaryCounts") (EVar "out")) (arm (PCon "Some" (PTuple (PLit (LInt 0)) (PLit (LInt 0)))) () (EVar "True")) (arm PWild () (EVar "False")))))
-(DTypeSig false "runPrepare" (TyFun (TyCon "RunEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "GateResult")))))))))
-(DFunDef false "runPrepare" (PWild PWild PWild (PVar "g") PWild) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "prepare")) (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "runPrepare" ((PVar "env") (PVar "scratch") (PVar "secs") (PVar "g") (PVar "script")) (EBlock (DoLet false false (PVar "named") (EBinOp "++" (EBinOp "++" (ELit (LString "prepare `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "prepare")))) (ELit (LString "`")))) (DoLet false false (PVar "cd") (EListLit (ELit (LString "sh")) (ELit (LString "-c")) (ELit (LString "cd \"$1\" && shift && exec \"$@\"")) (ELit (LString "sh")) (EFieldAccess (EVar "env") "root"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "res") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EApp (EApp (EApp (EApp (EVar "gateArgs") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EBinOp "++" (EVar "cd") (EFieldAccess (EVar "g") "prepare"))))) (DoLet false false (PVar "dt") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EMatch (EVar "res") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not spawn ")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EVar "dt")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EVar "None")) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (EApp (EVar "Some") (ERecordCreate "GateResult" ((fa "name" (EFieldAccess (EVar "g") "name")) (fa "script" (EVar "script")) (fa "shell" (ELit (LString "sh"))) (fa "exitCode" (EVar "code")) (fa "timedOut" (EBinOp "||" (EBinOp "==" (EVar "code") (ELit (LInt 124))) (EBinOp "==" (EVar "code") (ELit (LInt 137))))) (fa "spawnError" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " failed (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")")))) (fa "seconds" (EVar "dt")) (fa "out" (EVar "out")) (fa "err" (EVar "errOut")) (fa "vacuous" (EVar "False"))))))))))
+(DTypeSig false "spawnTimed" (TyFun (TyCon "RunEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "GateResult"))))))))))))
+(DFunDef false "spawnTimed" ((PVar "env") (PVar "scratch") (PVar "secs") (PVar "t0") (PVar "g") (PVar "script") (PVar "sh") (PVar "named") (PVar "cmd")) (EBlock (DoLet false false (PVar "res") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EApp (EApp (EApp (EApp (EVar "gateArgs") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "cmd")))) (DoLet false false (PVar "dt") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EMatch (EVar "res") (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not spawn ")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EVar "dt"))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (ERecordCreate "GateResult" ((fa "name" (EFieldAccess (EVar "g") "name")) (fa "script" (EVar "script")) (fa "shell" (EVar "sh")) (fa "exitCode" (EVar "code")) (fa "timedOut" (EBinOp "||" (EBinOp "==" (EVar "code") (ELit (LInt 124))) (EBinOp "==" (EVar "code") (ELit (LInt 137))))) (fa "spawnError" (ELit (LString ""))) (fa "seconds" (EVar "dt")) (fa "out" (EVar "out")) (fa "err" (EVar "errOut")) (fa "vacuous" (EVar "False")))))))))
+(DTypeSig false "runPrepare" (TyFun (TyCon "RunEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "GateResult"))))))))))
+(DFunDef false "runPrepare" (PWild PWild PWild PWild (PVar "g") PWild) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "prepare")) (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "runPrepare" ((PVar "env") (PVar "scratch") (PVar "secs") (PVar "t0") (PVar "g") (PVar "script")) (EBlock (DoLet false false (PVar "argv") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "prepare"))) (DoLet false false (PVar "named") (EBinOp "++" (EBinOp "++" (ELit (LString "prepare `")) (EApp (EVar "$core.display") (EVar "argv"))) (ELit (LString "`")))) (DoLet false false (PVar "cd") (EListLit (ELit (LString "sh")) (ELit (LString "-c")) (ELit (LString "cd \"$1\" && shift && exec \"$@\"")) (ELit (LString "sh")) (EFieldAccess (EVar "env") "root"))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "spawnTimed") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "t0")) (EVar "g")) (EVar "script")) (ELit (LString "sh"))) (EVar "named")) (EBinOp "++" (EVar "cd") (EFieldAccess (EVar "g") "prepare")))) (DoLet false false (PVar "note") (EIf (EBinOp "/=" (EFieldAccess (EVar "r") "spawnError") (ELit (LString ""))) (EFieldAccess (EVar "r") "spawnError") (EIf (EFieldAccess (EVar "r") "timedOut") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " timed out after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "secs")))) (ELit (LString "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " failed (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "exitCode")))) (ELit (LString ")")))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "spawnError") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "r") "exitCode") (ELit (LInt 0)))) (EVar "None") (EApp (EVar "Some") (ERecordUpdate (EVar "r") ((fa "shell" (ELit (LString "prepare"))) (fa "script" (EVar "argv")) (fa "spawnError" (EVar "note")))))))))
 (DTypeSig false "runOneGate" (TyFun (TyCon "RunEnv") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyCon "GateResult")))))
-(DFunDef false "runOneGate" ((PVar "env") (PVar "g")) (EBlock (DoLet false false (PVar "script") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "env") "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "script"))) (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "gate script not found (registry `run` field): ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (ELit (LFloat 0.0))) (EBlock (DoLet false false (PTuple (PVar "sh") (PVar "cmd")) (EApp (EApp (EApp (EVar "gateInvocation") (EVar "env")) (EVar "g")) (EVar "script"))) (DoLet false false (PVar "secs") (EApp (EApp (EVar "timeoutFor") (EFieldAccess (EVar "env") "timeoutOverride")) (EFieldAccess (EVar "g") "cost"))) (DoExpr (EMatch (EApp (EVar "makeGateScratch") (EFieldAccess (EVar "env") "scratchRoot")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not create a scratch dir: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LFloat 0.0)))) (arm (PCon "Ok" (PVar "scratch")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "runPrepare") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "g")) (EVar "script")) (arm (PCon "Some" (PVar "failed")) () (EBlock (DoExpr (EApp (EVar "cleanupScratch") (EVar "scratch"))) (DoExpr (EVar "failed")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "res") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EApp (EApp (EApp (EApp (EVar "gateArgs") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "cmd")))) (DoLet false false (PVar "dt") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EApp (EVar "cleanupScratch") (EVar "scratch"))) (DoExpr (EMatch (EVar "res") (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not spawn the gate: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EVar "dt"))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (ERecordCreate "GateResult" ((fa "name" (EFieldAccess (EVar "g") "name")) (fa "script" (EVar "script")) (fa "shell" (EVar "sh")) (fa "exitCode" (EVar "code")) (fa "timedOut" (EBinOp "||" (EBinOp "==" (EVar "code") (ELit (LInt 124))) (EBinOp "==" (EVar "code") (ELit (LInt 137))))) (fa "spawnError" (ELit (LString ""))) (fa "seconds" (EVar "dt")) (fa "out" (EVar "out")) (fa "err" (EVar "errOut")) (fa "vacuous" (EApp (EApp (EApp (EVar "nativeVacuous") (EVar "g")) (EVar "code")) (EVar "out")))))))))))))))))))
+(DFunDef false "runOneGate" ((PVar "env") (PVar "g")) (EBlock (DoLet false false (PVar "script") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "env") "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "script"))) (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "gate script not found (registry `run` field): ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (ELit (LFloat 0.0))) (EBlock (DoLet false false (PTuple (PVar "sh") (PVar "cmd")) (EApp (EApp (EApp (EVar "gateInvocation") (EVar "env")) (EVar "g")) (EVar "script"))) (DoLet false false (PVar "secs") (EApp (EApp (EVar "timeoutFor") (EFieldAccess (EVar "env") "timeoutOverride")) (EFieldAccess (EVar "g") "cost"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (EMatch (EApp (EVar "makeGateScratch") (EFieldAccess (EVar "env") "scratchRoot")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not create a scratch dir: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LFloat 0.0)))) (arm (PCon "Ok" (PVar "scratch")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPrepare") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "t0")) (EVar "g")) (EVar "script")) (arm (PCon "Some" (PVar "failed")) () (EBlock (DoExpr (EApp (EVar "cleanupScratch") (EVar "scratch"))) (DoExpr (EVar "failed")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "spawnTimed") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "t0")) (EVar "g")) (EVar "script")) (EVar "sh")) (ELit (LString "the gate"))) (EVar "cmd"))) (DoExpr (EApp (EVar "cleanupScratch") (EVar "scratch"))) (DoExpr (ERecordUpdate (EVar "r") ((fa "vacuous" (EApp (EApp (EApp (EVar "nativeVacuous") (EVar "g")) (EFieldAccess (EVar "r") "exitCode")) (EFieldAccess (EVar "r") "out")))))))))))))))))
 (DTypeSig false "gateOk" (TyFun (TyCon "GateResult") (TyCon "Bool")))
 (DFunDef false "gateOk" ((PVar "r")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "spawnError") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "r") "exitCode") (ELit (LInt 0)))) (EApp (EVar "not") (EFieldAccess (EVar "r") "vacuous"))))
 (DTypeSig false "msOf" (TyFun (TyCon "GateResult") (TyCon "Int")))
@@ -4213,7 +4241,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "invalidLinkViolations" ((PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "g") "link") (ELit (LString "production"))) (EBinOp "==" (EFieldAccess (EVar "g") "link") (ELit (LString "differential")))) (EApp (EVar "invalidLinkViolations") (EVar "gs")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": link '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "link"))) (ELit (LString "' is not one of production/differential"))) (EApp (EVar "invalidLinkViolations") (EVar "gs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "invalidPrepareViolations" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "invalidPrepareViolations" ((PList)) (EListLit))
-(DFunDef false "invalidPrepareViolations" ((PCons (PVar "g") (PVar "gs"))) (EMatch (EFieldAccess (EVar "g") "prepare") (arm (PCons (PLit (LString "")) PWild) () (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": prepare has an empty first element (the program)"))) (EApp (EVar "invalidPrepareViolations") (EVar "gs")))) (arm PWild () (EApp (EVar "invalidPrepareViolations") (EVar "gs")))))
+(DFunDef false "invalidPrepareViolations" ((PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "unrun") (EIf (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EApp (EVar "not") (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "prepare")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": `prepare` runs only for a native row (kind is `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "kind"))) (ELit (LString "`)")))) (EListLit))) (DoLet false false (PVar "noProgram") (EMatch (EFieldAccess (EVar "g") "prepare") (arm (PCons (PLit (LString "")) PWild) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": prepare has an empty first element (the program)"))))) (arm PWild () (EListLit)))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "unrun") (EVar "noProgram")) (EApp (EVar "invalidPrepareViolations") (EVar "gs"))))))
 (DData Private "HeaderPairing" () ((variant "HeaderPairing" (ConNamed (field "prefix" (TyCon "String")) (field "tag" (TyCon "String")) (field "claim" (TyCon "String")) (field "classes" (TyCon "String"))))) ())
 (DTypeSig false "shellPairing" (TyCon "HeaderPairing"))
 (DFunDef false "shellPairing" () (ERecordCreate "HeaderPairing" ((fa "prefix" (ELit (LString "shell:"))) (fa "tag" (ELit (LString "shell-because:"))) (fa "claim" (ELit (LString "stays-shell exemption"))) (fa "classes" (ELit (LString "reason classes"))))))
@@ -4785,11 +4813,13 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "summaryPassFail" ((PVar "j")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "jsonGet") (ELit (LString "summary"))) (EVar "j"))) (ELam ((PVar "summary")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "jsonGet") (ELit (LString "passed"))) (EVar "summary"))) (ELam ((PVar "pj")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "jsonGet") (ELit (LString "failed"))) (EVar "summary"))) (ELam ((PVar "fj")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "jsonAsInt") (EVar "pj"))) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "jsonAsInt") (EVar "fj"))) (ELam ((PVar "f")) (EApp (EVar "Some") (ETuple (EVar "p") (EVar "f"))))))))))))))
 (DTypeSig false "nativeVacuous" (TyFun (TyCon "Gate") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "nativeVacuous" ((PVar "g") (PVar "code") (PVar "out")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EBinOp "==" (EVar "code") (ELit (LInt 0)))) (EMatch (EApp (EVar "nativeSummaryCounts") (EVar "out")) (arm (PCon "Some" (PTuple (PLit (LInt 0)) (PLit (LInt 0)))) () (EVar "True")) (arm PWild () (EVar "False")))))
-(DTypeSig false "runPrepare" (TyFun (TyCon "RunEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "GateResult")))))))))
-(DFunDef false "runPrepare" (PWild PWild PWild (PVar "g") PWild) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "prepare")) (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "runPrepare" ((PVar "env") (PVar "scratch") (PVar "secs") (PVar "g") (PVar "script")) (EBlock (DoLet false false (PVar "named") (EBinOp "++" (EBinOp "++" (ELit (LString "prepare `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "prepare")))) (ELit (LString "`")))) (DoLet false false (PVar "cd") (EListLit (ELit (LString "sh")) (ELit (LString "-c")) (ELit (LString "cd \"$1\" && shift && exec \"$@\"")) (ELit (LString "sh")) (EFieldAccess (EVar "env") "root"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "res") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EApp (EApp (EApp (EApp (EVar "gateArgs") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EBinOp "++" (EVar "cd") (EFieldAccess (EVar "g") "prepare"))))) (DoLet false false (PVar "dt") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EMatch (EVar "res") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not spawn ")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EVar "dt")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EVar "None")) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (EApp (EVar "Some") (ERecordCreate "GateResult" ((fa "name" (EFieldAccess (EVar "g") "name")) (fa "script" (EVar "script")) (fa "shell" (ELit (LString "sh"))) (fa "exitCode" (EVar "code")) (fa "timedOut" (EBinOp "||" (EBinOp "==" (EVar "code") (ELit (LInt 124))) (EBinOp "==" (EVar "code") (ELit (LInt 137))))) (fa "spawnError" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " failed (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")")))) (fa "seconds" (EVar "dt")) (fa "out" (EVar "out")) (fa "err" (EVar "errOut")) (fa "vacuous" (EVar "False"))))))))))
+(DTypeSig false "spawnTimed" (TyFun (TyCon "RunEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "GateResult"))))))))))))
+(DFunDef false "spawnTimed" ((PVar "env") (PVar "scratch") (PVar "secs") (PVar "t0") (PVar "g") (PVar "script") (PVar "sh") (PVar "named") (PVar "cmd")) (EBlock (DoLet false false (PVar "res") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EApp (EApp (EApp (EApp (EVar "gateArgs") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "cmd")))) (DoLet false false (PVar "dt") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EMatch (EVar "res") (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not spawn ")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EVar "dt"))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (ERecordCreate "GateResult" ((fa "name" (EFieldAccess (EVar "g") "name")) (fa "script" (EVar "script")) (fa "shell" (EVar "sh")) (fa "exitCode" (EVar "code")) (fa "timedOut" (EBinOp "||" (EBinOp "==" (EVar "code") (ELit (LInt 124))) (EBinOp "==" (EVar "code") (ELit (LInt 137))))) (fa "spawnError" (ELit (LString ""))) (fa "seconds" (EVar "dt")) (fa "out" (EVar "out")) (fa "err" (EVar "errOut")) (fa "vacuous" (EVar "False")))))))))
+(DTypeSig false "runPrepare" (TyFun (TyCon "RunEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Float") (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "GateResult"))))))))))
+(DFunDef false "runPrepare" (PWild PWild PWild PWild (PVar "g") PWild) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "prepare")) (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "runPrepare" ((PVar "env") (PVar "scratch") (PVar "secs") (PVar "t0") (PVar "g") (PVar "script")) (EBlock (DoLet false false (PVar "argv") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "prepare"))) (DoLet false false (PVar "named") (EBinOp "++" (EBinOp "++" (ELit (LString "prepare `")) (EApp (EVar "$core.display") (EVar "argv"))) (ELit (LString "`")))) (DoLet false false (PVar "cd") (EListLit (ELit (LString "sh")) (ELit (LString "-c")) (ELit (LString "cd \"$1\" && shift && exec \"$@\"")) (ELit (LString "sh")) (EFieldAccess (EVar "env") "root"))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "spawnTimed") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "t0")) (EVar "g")) (EVar "script")) (ELit (LString "sh"))) (EVar "named")) (EBinOp "++" (EVar "cd") (EFieldAccess (EVar "g") "prepare")))) (DoLet false false (PVar "note") (EIf (EBinOp "/=" (EFieldAccess (EVar "r") "spawnError") (ELit (LString ""))) (EFieldAccess (EVar "r") "spawnError") (EIf (EFieldAccess (EVar "r") "timedOut") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " timed out after "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "secs")))) (ELit (LString "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString " failed (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "exitCode")))) (ELit (LString ")")))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "spawnError") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "r") "exitCode") (ELit (LInt 0)))) (EVar "None") (EApp (EVar "Some") (ERecordUpdate (EVar "r") ((fa "shell" (ELit (LString "prepare"))) (fa "script" (EVar "argv")) (fa "spawnError" (EVar "note")))))))))
 (DTypeSig false "runOneGate" (TyFun (TyCon "RunEnv") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyCon "GateResult")))))
-(DFunDef false "runOneGate" ((PVar "env") (PVar "g")) (EBlock (DoLet false false (PVar "script") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "env") "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "script"))) (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "gate script not found (registry `run` field): ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (ELit (LFloat 0.0))) (EBlock (DoLet false false (PTuple (PVar "sh") (PVar "cmd")) (EApp (EApp (EApp (EVar "gateInvocation") (EVar "env")) (EVar "g")) (EVar "script"))) (DoLet false false (PVar "secs") (EApp (EApp (EVar "timeoutFor") (EFieldAccess (EVar "env") "timeoutOverride")) (EFieldAccess (EVar "g") "cost"))) (DoExpr (EMatch (EApp (EVar "makeGateScratch") (EFieldAccess (EVar "env") "scratchRoot")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not create a scratch dir: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LFloat 0.0)))) (arm (PCon "Ok" (PVar "scratch")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "runPrepare") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "g")) (EVar "script")) (arm (PCon "Some" (PVar "failed")) () (EBlock (DoExpr (EApp (EVar "cleanupScratch") (EVar "scratch"))) (DoExpr (EVar "failed")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "res") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EApp (EApp (EApp (EApp (EVar "gateArgs") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "cmd")))) (DoLet false false (PVar "dt") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EApp (EVar "cleanupScratch") (EVar "scratch"))) (DoExpr (EMatch (EVar "res") (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not spawn the gate: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (EVar "dt"))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (ERecordCreate "GateResult" ((fa "name" (EFieldAccess (EVar "g") "name")) (fa "script" (EVar "script")) (fa "shell" (EVar "sh")) (fa "exitCode" (EVar "code")) (fa "timedOut" (EBinOp "||" (EBinOp "==" (EVar "code") (ELit (LInt 124))) (EBinOp "==" (EVar "code") (ELit (LInt 137))))) (fa "spawnError" (ELit (LString ""))) (fa "seconds" (EVar "dt")) (fa "out" (EVar "out")) (fa "err" (EVar "errOut")) (fa "vacuous" (EApp (EApp (EApp (EVar "nativeVacuous") (EVar "g")) (EVar "code")) (EVar "out")))))))))))))))))))
+(DFunDef false "runOneGate" ((PVar "env") (PVar "g")) (EBlock (DoLet false false (PVar "script") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "env") "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "script"))) (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "gate script not found (registry `run` field): ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (ELit (LFloat 0.0))) (EBlock (DoLet false false (PTuple (PVar "sh") (PVar "cmd")) (EApp (EApp (EApp (EVar "gateInvocation") (EVar "env")) (EVar "g")) (EVar "script"))) (DoLet false false (PVar "secs") (EApp (EApp (EVar "timeoutFor") (EFieldAccess (EVar "env") "timeoutOverride")) (EFieldAccess (EVar "g") "cost"))) (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoExpr (EMatch (EApp (EVar "makeGateScratch") (EFieldAccess (EVar "env") "scratchRoot")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "spawnFailure") (EVar "g")) (EVar "script")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not create a scratch dir: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (ELit (LFloat 0.0)))) (arm (PCon "Ok" (PVar "scratch")) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPrepare") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "t0")) (EVar "g")) (EVar "script")) (arm (PCon "Some" (PVar "failed")) () (EBlock (DoExpr (EApp (EVar "cleanupScratch") (EVar "scratch"))) (DoExpr (EVar "failed")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "spawnTimed") (EVar "env")) (EVar "scratch")) (EVar "secs")) (EVar "t0")) (EVar "g")) (EVar "script")) (EVar "sh")) (ELit (LString "the gate"))) (EVar "cmd"))) (DoExpr (EApp (EVar "cleanupScratch") (EVar "scratch"))) (DoExpr (ERecordUpdate (EVar "r") ((fa "vacuous" (EApp (EApp (EApp (EVar "nativeVacuous") (EVar "g")) (EFieldAccess (EVar "r") "exitCode")) (EFieldAccess (EVar "r") "out")))))))))))))))))
 (DTypeSig false "gateOk" (TyFun (TyCon "GateResult") (TyCon "Bool")))
 (DFunDef false "gateOk" ((PVar "r")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "r") "spawnError") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "r") "exitCode") (ELit (LInt 0)))) (EApp (EVar "not") (EFieldAccess (EVar "r") "vacuous"))))
 (DTypeSig false "msOf" (TyFun (TyCon "GateResult") (TyCon "Int")))
@@ -4991,7 +5021,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "invalidLinkViolations" ((PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "g") "link") (ELit (LString "production"))) (EBinOp "==" (EFieldAccess (EVar "g") "link") (ELit (LString "differential")))) (EApp (EVar "invalidLinkViolations") (EVar "gs")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": link '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "link"))) (ELit (LString "' is not one of production/differential"))) (EApp (EVar "invalidLinkViolations") (EVar "gs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "invalidPrepareViolations" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "invalidPrepareViolations" ((PList)) (EListLit))
-(DFunDef false "invalidPrepareViolations" ((PCons (PVar "g") (PVar "gs"))) (EMatch (EFieldAccess (EVar "g") "prepare") (arm (PCons (PLit (LString "")) PWild) () (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": prepare has an empty first element (the program)"))) (EApp (EVar "invalidPrepareViolations") (EVar "gs")))) (arm PWild () (EApp (EVar "invalidPrepareViolations") (EVar "gs")))))
+(DFunDef false "invalidPrepareViolations" ((PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "unrun") (EIf (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EApp (EVar "not") (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "prepare")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": `prepare` runs only for a native row (kind is `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "kind"))) (ELit (LString "`)")))) (EListLit))) (DoLet false false (PVar "noProgram") (EMatch (EFieldAccess (EVar "g") "prepare") (arm (PCons (PLit (LString "")) PWild) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": prepare has an empty first element (the program)"))))) (arm PWild () (EListLit)))) (DoExpr (EBinOp "++" (EBinOp "++" (EVar "unrun") (EVar "noProgram")) (EApp (EVar "invalidPrepareViolations") (EVar "gs"))))))
 (DData Private "HeaderPairing" () ((variant "HeaderPairing" (ConNamed (field "prefix" (TyCon "String")) (field "tag" (TyCon "String")) (field "claim" (TyCon "String")) (field "classes" (TyCon "String"))))) ())
 (DTypeSig false "shellPairing" (TyCon "HeaderPairing"))
 (DFunDef false "shellPairing" () (ERecordCreate "HeaderPairing" ((fa "prefix" (ELit (LString "shell:"))) (fa "tag" (ELit (LString "shell-because:"))) (fa "claim" (ELit (LString "stays-shell exemption"))) (fa "classes" (ELit (LString "reason classes"))))))

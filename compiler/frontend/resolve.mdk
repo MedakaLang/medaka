@@ -577,6 +577,10 @@ moduleGuard guard own prog =
   let guarded n = not (omHasKey n own) || contains n externs
   omFromNames (filter guarded guard) omEmpty
 
+-- The extern names of a decl, through any attribute wrapping it: an attributed
+-- own `extern` still binds the primitive, so it stays guarded.  `externNames`
+-- is the unwrapped twin; the two agree on `stdlib/runtime.mdk` (255 externs, 0
+-- attributed) and differ only on an attributed user extern.
 externSpelling : Decl -> List String
 externSpelling (DExtern (ExternDecl { edName = n, ... })) = [n]
 externSpelling (DAttrib _ d) = externSpelling d
@@ -2257,6 +2261,11 @@ primitiveConstructors : List String
 primitiveConstructors = ["True", "False"]
 
 -- ── Name extractors (over runtime / prelude / user decls) ─────────────────
+-- The top-level extern names of [decls], not looking through an attribute.
+-- `externSpelling` does, so over a user decl `@inline extern f` followed by a
+-- body for `f`, `externWithBodyErrors` (fed this) stays silent where the plain
+-- `extern f` is refused.  The runtime catalog holds no attributed extern, so
+-- the runtime-side readers of this agree with `externSpelling`.
 externNames : List Decl -> List String
 externNames [] = []
 externNames ((DExtern (ExternDecl { edName = n, ... })) :: rest) =

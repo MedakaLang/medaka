@@ -6430,12 +6430,10 @@ depAppManifest =
   dep = "../dep"
   """
 
--- L1
 test "test door: a project's own foreign library links under medaka test" = withScratchDir
   (dir => needs (twiceApp dir [("t_test.mdk", twiceTestSource)]) (_ =>
     testPasses "\{dir}/app/t_test.mdk" "1/1 passed"))
 
--- L2
 test "test door: a foreign library links in a doctest and in a prop" = withScratchDir
   (dir => needs (twiceApp dir [
     ("lib.mdk", twiceDoctestSource),
@@ -6445,7 +6443,6 @@ test "test door: a foreign library links in a doctest and in a prop" = withScrat
     testPasses "\{dir}/app/t_test.mdk" "OK (100 tests passed)",
   ]))
 
--- L3
 test "test door: a dependency's library links through the root's line for it" = withScratchDir
   (dir => needs (twiceDepTree
     dir
@@ -6453,7 +6450,7 @@ test "test door: a dependency's library links through the root's line for it" = 
       ++ "\n[foreign-libraries]\ntwice = \"../dep/vendor\"\n")) (_ =>
     testPasses "\{dir}/app/t_test.mdk" "1/1 passed"))
 
--- L4: the fault is `build`'s, run from the app so the paths print as `build`
+-- The fault is `build`'s, run from the app so the paths print as `build`
 -- prints them, and no scratch build directory shows.
 test "test door: a dependency's library with no root line is not found, as build says" = withScratchDir
   (dir => needs (twiceDepTree dir depAppManifest) (_ =>
@@ -6473,7 +6470,6 @@ test "test door: a dependency's library with no root line is not found, as build
         labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
       ])))
 
--- L5
 test "test door: a symbol no library has fails the test's own link, naming the file" = withScratchDir
   (dir => needs (twiceApp dir [
     (
@@ -6516,7 +6512,7 @@ unsafeNeedles = [
   "t_test.mdk:3:35",
 ]
 
--- T1: no grant; the refusal is `check`'s and no engine ran.
+-- No grant; the refusal is `check`'s and no engine ran.
 test "test door: a test calling an internal extern in a project with no grant is refused as check refuses it" = withScratchDir
   (dir => needs (unsafeApp dir noGrantManifest) (_ =>
     testDoorRejectsFrom "\{dir}/app" [] "t_test.mdk" unsafeNeedles))
@@ -6530,7 +6526,11 @@ grantedDepTree dir = do
     ("medaka.toml", "[package]\nname = \"dep\"\nallow-internal = true\n"),
     (
       "lib/u.mdk",
-      "export\nfirst : Array Int -> Int\nfirst a = arrayGetUnsafe 0 a\n",
+      """
+      export
+      first : Array Int -> Int
+      first a = arrayGetUnsafe 0 a
+      """,
     ),
   ]
   putFiles "\{dir}/app" [
@@ -6540,11 +6540,16 @@ grantedDepTree dir = do
     ),
     (
       "t_test.mdk",
-      "import test.{expectEqual}\nimport dep.lib.u.{first}\n\ntest \"dep unsafe\" = expectEqual 1 (first (arrayFromList [1, 2, 3]))\n",
+      """
+      import test.{expectEqual}
+      import dep.lib.u.{first}
+
+      test "dep unsafe" = expectEqual 1 (first (arrayFromList [1, 2, 3]))
+      """,
     ),
   ]
 
--- T2: the dependency is never trusted, whatever the dependency and the root
+-- The dependency is never trusted, whatever the dependency and the root
 -- grant themselves.
 test "test door: a dependency calling an internal extern is refused though both manifests grant" = withScratchDir
   (dir => needs (grantedDepTree
@@ -6552,14 +6557,14 @@ test "test door: a dependency calling an internal extern is refused though both 
     "../dep/lib/u.mdk:3:10", "internal-only primitive"
   ]))
 
--- T3: the root manifest's own grant is honoured.
+-- The root manifest's own grant is honoured.
 test "test door: a test calling an internal extern passes in a project that grants itself" = withScratchDir
   (dir => needs (unsafeApp
     dir
     "[package]\nname = \"app\"\nallow-internal = true\n") (_ =>
     testPasses "\{dir}/app/t_test.mdk" "1/1 passed"))
 
--- T4: the refusal does not depend on the engine.
+-- The refusal does not depend on the engine.
 test "test door: the refusal is the same under the vm and eval engines" = withScratchDir
   (dir => needs (unsafeApp dir noGrantManifest) (_ => expectAll [
     testDoorRejectsFrom
