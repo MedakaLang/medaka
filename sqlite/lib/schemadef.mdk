@@ -80,7 +80,7 @@ import i64
 import string.{
   toUpperAscii, toInt, toFloat, contains, join, fromChars, trimAscii
 }
-import list.{reverse}
+import list.{findIndex, reverse}
 
 -- ---------------------------------------------------------------------------
 -- The model
@@ -209,15 +209,9 @@ nnGo (c :: rest) i acc =
 -- None
 export
 ctColIndex : CreateTable -> String -> Option Int
-ctColIndex ct name = colIdxGo (ctCols ct) (toUpperAscii name) 0
-
-colIdxGo : List ColDef -> String -> Int -> Option Int
-colIdxGo [] _ _ = None
-colIdxGo (c :: rest) upper i =
-  if toUpperAscii (cdName c) == upper then
-    Some i
-  else
-    colIdxGo rest upper (i + 1)
+ctColIndex ct name =
+  let upper = toUpperAscii name
+  findIndex (c => toUpperAscii (cdName c) == upper) (ctCols ct)
 
 -- ---------------------------------------------------------------------------
 -- Affinity
@@ -516,10 +510,14 @@ colDefP = defer
 -- column called `UNIQUE` and then blamed on the stray `(`.
 notATableConstraint : String -> Parser Unit
 notATableConstraint n =
-  deferWhen
-    (elem (toUpperAscii n) tableConstraintWords)
-    (failWith
-      "table-level constraint '\{toUpperAscii n}' is not supported — only per-column PRIMARY KEY and NOT NULL are")
+  refuseWordIn
+    tableConstraintWords
+    n
+    "table-level constraint '\{toUpperAscii n}' is not supported — only per-column PRIMARY KEY and NOT NULL are"
+
+-- Fail with `msg` when `w`, upper-cased, is one of `ws`.
+refuseWordIn : List String -> String -> String -> Parser Unit
+refuseWordIn ws w msg = deferWhen (elem (toUpperAscii w) ws) (failWith msg)
 
 tableConstraintWords : List String
 tableConstraintWords = ["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"]
@@ -541,9 +539,10 @@ typeNameP = attempt (defer
 
 notAConstraint : String -> Parser Unit
 notAConstraint w =
-  deferWhen
-    (elem (toUpperAscii w) constraintWords)
-    (failWith "'\{w}' is a constraint keyword, not a type name")
+  refuseWordIn
+    constraintWords
+    w
+    "'\{w}' is a constraint keyword, not a type name"
 
 -- | The words that may FOLLOW a column's type.  `PRIMARY` and `NOT` are handled;
 --   the rest exist so `typeNameP` does not mistake one of them for a type name

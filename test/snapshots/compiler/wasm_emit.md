@@ -6003,7 +6003,7 @@ emitLeafExternRef : Prog -> Env -> Int -> String -> List CExpr -> List String
 -- through the i31/$boxint seam ($mdk_unbox_int → i64) and the i64 result reboxes via
 -- $mdk_box_int.  Casting args + result to a bare `ref.i31` instead traps
 -- `illegal cast` when lo/hi/draw fall outside i31 (e.g. `randomInt 0 1000000000000000`
--- draws 899564524236437).  $mdk_random_int is i64→i64 (mirrors native mdk_random_int:
+-- draws a value far above 2^30).  $mdk_random_int is i64→i64 (mirrors native mdk_random_int:
 -- inclusive, mask-and-reject over the unsigned span hi-lo+1).
 -- lo > hi answers lo; every other span, the full Int range's 2^63 included, draws.
 emitLeafExternRef prog env d name0 args0 = go name0 args0

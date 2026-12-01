@@ -242,9 +242,10 @@ rejectionLine : String -> Bool
 rejectionLine line = isMatch rejectionRe line
 
 firstErrorLine : String -> String
-firstErrorLine out = match filter (contains "error" << toLowerAscii) (lines out)
-  l :: _ => l
-  [] => "(no line mentioning an error)"
+firstErrorLine out =
+  optionOr
+    "(no line mentioning an error)"
+    (find (contains "error" << toLowerAscii) (lines out))
 
 export
 expectCheckAccept : String -> <Exec, IO> Expectation

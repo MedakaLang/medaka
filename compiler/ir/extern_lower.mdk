@@ -315,7 +315,8 @@ externFactIndex =
 -- each is evaluated once, at the partial application (the shape
 -- `tc_elab.saturateGrants` gives a grant-carrying extern).  It must run before
 -- `binder-stamps`, which stamps the binders it adds, and while the call heads
--- are still bare source names.
+-- are still source names or, for a user extern, already its symbol (the
+-- `SymbolHead` arm of `headFact`).
 export
 saturateExternCalls : ProgramFacts -> List Decl -> CProgram -> CProgram
 saturateExternCalls input decls prog =
@@ -336,17 +337,19 @@ saturateExternCalls input decls prog =
       _ => e)
     prog
 
-isAtomicArg : CExpr -> Bool
-isAtomicArg (CLit _) = True
-isAtomicArg (CVar _ _) = True
-isAtomicArg _ = False
+-- Only a literal or a variable is passed as is; a lambda or method argument is
+-- let-bound so it is evaluated once.
+isPlainArg : CExpr -> Bool
+isPlainArg (CLit _) = True
+isPlainArg (CVar _ _) = True
+isPlainArg _ = False
 
 saturateCall : String -> Addr -> List CExpr -> Int -> CallSite -> CExpr
 saturateCall name addr args arity site =
   let given = listLen args
   let bound = zip (map (k => "$sat_a\{intToString k}") (range 0 given)) args
   let missing = map (k => "$sat_m\{intToString k}") (range given arity)
-  let argOf = b => if isAtomicArg (snd b) then snd b else CVar (fst b) AGlobal
+  let argOf = b => if isPlainArg (snd b) then snd b else CVar (fst b) AGlobal
   let call =
     CApp
       (CVar name addr)
@@ -355,7 +358,7 @@ saturateCall name addr args arity site =
   let lam = CLam (map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing) call
   fold
     (body b =>
-      if isAtomicArg (snd b) then
+      if isPlainArg (snd b) then
         body
       else
         CLet False (PVar (fst b) (Loc "" 0 0 0 0) noBinderId) (snd b) body)

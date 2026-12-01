@@ -1,5 +1,5 @@
 # META
-source_lines=363
+source_lines=366
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -319,7 +319,8 @@ externFactIndex =
 -- each is evaluated once, at the partial application (the shape
 -- `tc_elab.saturateGrants` gives a grant-carrying extern).  It must run before
 -- `binder-stamps`, which stamps the binders it adds, and while the call heads
--- are still bare source names.
+-- are still source names or, for a user extern, already its symbol (the
+-- `SymbolHead` arm of `headFact`).
 export
 saturateExternCalls : ProgramFacts -> List Decl -> CProgram -> CProgram
 saturateExternCalls input decls prog =
@@ -340,17 +341,19 @@ saturateExternCalls input decls prog =
       _ => e)
     prog
 
-isAtomicArg : CExpr -> Bool
-isAtomicArg (CLit _) = True
-isAtomicArg (CVar _ _) = True
-isAtomicArg _ = False
+-- Only a literal or a variable is passed as is; a lambda or method argument is
+-- let-bound so it is evaluated once.
+isPlainArg : CExpr -> Bool
+isPlainArg (CLit _) = True
+isPlainArg (CVar _ _) = True
+isPlainArg _ = False
 
 saturateCall : String -> Addr -> List CExpr -> Int -> CallSite -> CExpr
 saturateCall name addr args arity site =
   let given = listLen args
   let bound = zip (map (k => "$sat_a\{intToString k}") (range 0 given)) args
   let missing = map (k => "$sat_m\{intToString k}") (range given arity)
-  let argOf = b => if isAtomicArg (snd b) then snd b else CVar (fst b) AGlobal
+  let argOf = b => if isPlainArg (snd b) then snd b else CVar (fst b) AGlobal
   let call =
     CApp
       (CVar name addr)
@@ -359,7 +362,7 @@ saturateCall name addr args arity site =
   let lam = CLam (map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing) call
   fold
     (body b =>
-      if isAtomicArg (snd b) then
+      if isPlainArg (snd b) then
         body
       else
         CLet False (PVar (fst b) (Loc "" 0 0 0 0) noBinderId) (snd b) body)
@@ -460,12 +463,12 @@ saturateCall name addr args arity site =
 (DFunDef false "externFactIndex" () (EApp (EApp (EVar "fold") (ELam ((PVar "index") (PVar "fact")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "fact") "symbol")) (EVar "index")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "duplicate-extern-declaration: ")) (EFieldAccess (EVar "fact") "symbol"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "fact") "symbol")) (EVar "fact")) (EVar "index"))))) (EVar "omEmpty")))
 (DTypeSig true "saturateExternCalls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "saturateExternCalls" ((PVar "input") (PVar "decls") (PVar "prog")) (EBlock (DoLet false false (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild PWild) (EVar "prog")) (DoLet false false (PTuple PWild (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (ELam ((PVar "scope") (PVar "e")) (EMatch (EVar "e") (arm (PCon "CApp" (PCon "CVar" (PVar "name") (PVar "addr")) (PVar "args") (PVar "site")) () (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EApp (EVar "listLen") (EVar "args"))) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "site")) (EVar "e"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))) (EVar "prog")))))
-(DTypeSig false "isAtomicArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isAtomicArg" ((PCon "CLit" PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CVar" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" (PWild) (EVar "False"))
+(DTypeSig false "isPlainArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isPlainArg" ((PCon "CLit" PWild)) (EVar "True"))
+(DFunDef false "isPlainArg" ((PCon "CVar" PWild PWild)) (EVar "True"))
+(DFunDef false "isPlainArg" (PWild) (EVar "False"))
 (DTypeSig false "saturateCall" (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyFun (TyCon "CallSite") (TyCon "CExpr")))))))
-(DFunDef false "saturateCall" ((PVar "name") (PVar "addr") (PVar "args") (PVar "arity") (PVar "site")) (EBlock (DoLet false false (PVar "given") (EApp (EVar "listLen") (EVar "args"))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_a")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "given")))) (EVar "args"))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_m")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (EVar "given")) (EVar "arity")))) (DoLet false false (PVar "argOf") (ELam ((PVar "b")) (EIf (EApp (EVar "isAtomicArg") (EApp (EVar "snd") (EVar "b"))) (EApp (EVar "snd") (EVar "b")) (EApp (EApp (EVar "CVar") (EApp (EVar "fst") (EVar "b"))) (EVar "AGlobal"))))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "argOf")) (EVar "bound")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EVar "CVar") (EVar "m")) (EVar "AGlobal")))) (EVar "missing")))) (EVar "site"))) (DoLet false false (PVar "lam") (EApp (EApp (EVar "CLam") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "missing"))) (EVar "call"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "body") (PVar "b")) (EIf (EApp (EVar "isAtomicArg") (EApp (EVar "snd") (EVar "b"))) (EVar "body") (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "fst") (EVar "b"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EVar "snd") (EVar "b"))) (EVar "body"))))) (EVar "lam")) (EApp (EVar "reverse") (EVar "bound"))))))
+(DFunDef false "saturateCall" ((PVar "name") (PVar "addr") (PVar "args") (PVar "arity") (PVar "site")) (EBlock (DoLet false false (PVar "given") (EApp (EVar "listLen") (EVar "args"))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_a")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "given")))) (EVar "args"))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_m")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (EVar "given")) (EVar "arity")))) (DoLet false false (PVar "argOf") (ELam ((PVar "b")) (EIf (EApp (EVar "isPlainArg") (EApp (EVar "snd") (EVar "b"))) (EApp (EVar "snd") (EVar "b")) (EApp (EApp (EVar "CVar") (EApp (EVar "fst") (EVar "b"))) (EVar "AGlobal"))))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "argOf")) (EVar "bound")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EVar "CVar") (EVar "m")) (EVar "AGlobal")))) (EVar "missing")))) (EVar "site"))) (DoLet false false (PVar "lam") (EApp (EApp (EVar "CLam") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "missing"))) (EVar "call"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "body") (PVar "b")) (EIf (EApp (EVar "isPlainArg") (EApp (EVar "snd") (EVar "b"))) (EVar "body") (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "fst") (EVar "b"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EVar "snd") (EVar "b"))) (EVar "body"))))) (EVar "lam")) (EApp (EVar "reverse") (EVar "bound"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
@@ -561,9 +564,9 @@ saturateCall name addr args arity site =
 (DFunDef false "externFactIndex" () (EApp (EApp (EMethodRef "fold") (ELam ((PVar "index") (PVar "fact")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "fact") "symbol")) (EMethodRef "index")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "duplicate-extern-declaration: ")) (EFieldAccess (EVar "fact") "symbol"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "fact") "symbol")) (EVar "fact")) (EMethodRef "index"))))) (EVar "omEmpty")))
 (DTypeSig true "saturateExternCalls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "saturateExternCalls" ((PVar "input") (PVar "decls") (PVar "prog")) (EBlock (DoLet false false (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild PWild) (EVar "prog")) (DoLet false false (PTuple PWild (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (ELam ((PVar "scope") (PVar "e")) (EMatch (EVar "e") (arm (PCon "CApp" (PCon "CVar" (PVar "name") (PVar "addr")) (PVar "args") (PVar "site")) () (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EApp (EVar "listLen") (EVar "args"))) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "site")) (EVar "e"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))) (EVar "prog")))))
-(DTypeSig false "isAtomicArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isAtomicArg" ((PCon "CLit" PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CVar" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" (PWild) (EVar "False"))
+(DTypeSig false "isPlainArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isPlainArg" ((PCon "CLit" PWild)) (EVar "True"))
+(DFunDef false "isPlainArg" ((PCon "CVar" PWild PWild)) (EVar "True"))
+(DFunDef false "isPlainArg" (PWild) (EVar "False"))
 (DTypeSig false "saturateCall" (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyFun (TyCon "CallSite") (TyCon "CExpr")))))))
-(DFunDef false "saturateCall" ((PVar "name") (PVar "addr") (PVar "args") (PVar "arity") (PVar "site")) (EBlock (DoLet false false (PVar "given") (EApp (EVar "listLen") (EVar "args"))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_a")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "given")))) (EVar "args"))) (DoLet false false (PVar "missing") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_m")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (EVar "given")) (EVar "arity")))) (DoLet false false (PVar "argOf") (ELam ((PVar "b")) (EIf (EApp (EVar "isAtomicArg") (EApp (EVar "snd") (EVar "b"))) (EApp (EVar "snd") (EVar "b")) (EApp (EApp (EVar "CVar") (EApp (EVar "fst") (EVar "b"))) (EVar "AGlobal"))))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "argOf")) (EVar "bound")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EVar "CVar") (EVar "m")) (EVar "AGlobal")))) (EVar "missing")))) (EVar "site"))) (DoLet false false (PVar "lam") (EApp (EApp (EVar "CLam") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "missing"))) (EVar "call"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "body") (PVar "b")) (EIf (EApp (EVar "isAtomicArg") (EApp (EVar "snd") (EVar "b"))) (EVar "body") (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "fst") (EVar "b"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EVar "snd") (EVar "b"))) (EVar "body"))))) (EVar "lam")) (EApp (EVar "reverse") (EVar "bound"))))))
+(DFunDef false "saturateCall" ((PVar "name") (PVar "addr") (PVar "args") (PVar "arity") (PVar "site")) (EBlock (DoLet false false (PVar "given") (EApp (EVar "listLen") (EVar "args"))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_a")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "given")))) (EVar "args"))) (DoLet false false (PVar "missing") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_m")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (EVar "given")) (EVar "arity")))) (DoLet false false (PVar "argOf") (ELam ((PVar "b")) (EIf (EApp (EVar "isPlainArg") (EApp (EVar "snd") (EVar "b"))) (EApp (EVar "snd") (EVar "b")) (EApp (EApp (EVar "CVar") (EApp (EVar "fst") (EVar "b"))) (EVar "AGlobal"))))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "argOf")) (EVar "bound")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EVar "CVar") (EVar "m")) (EVar "AGlobal")))) (EVar "missing")))) (EVar "site"))) (DoLet false false (PVar "lam") (EApp (EApp (EVar "CLam") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "missing"))) (EVar "call"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "body") (PVar "b")) (EIf (EApp (EVar "isPlainArg") (EApp (EVar "snd") (EVar "b"))) (EVar "body") (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "fst") (EVar "b"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EVar "snd") (EVar "b"))) (EVar "body"))))) (EVar "lam")) (EApp (EVar "reverse") (EVar "bound"))))))
