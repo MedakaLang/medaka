@@ -546,7 +546,8 @@ internalExterns = [
   "i32ToInt", "i64FromBits", "i64ToBits", "indexErrorAtSite", "panicAt",
   "setAbortReport", "stashRunStdout", "enableRunStdoutFlush",
   "stringCodepointAtByte", "stringSliceBytes", "vmLoadObject", "vmRunInt",
-  "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "fileOpenReadRaw",
+  "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "vmOpenSession",
+  "vmLoadInput", "vmRunValue", "vmValueScalar", "fileOpenReadRaw",
   "fileOpenWriteRaw", "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw",
   "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw", "fileCloseWriteRaw"
 ]

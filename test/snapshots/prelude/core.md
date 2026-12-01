@@ -1,5 +1,5 @@
 # META
-source_lines=2724
+source_lines=2730
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -2727,6 +2727,12 @@ export extern data LaunchTicket (p : Authority Exec)
 {- | A bytecode program the runtime has loaded. The compiler's own tools use
    it; nothing in the standard library produces one. -}
 export extern data VmProgram
+
+{- | A compiler-owned session whose compiled inputs can share values. -}
+export extern data VmSession
+
+{- | A value retained from one checked bytecode input. -}
+export extern data VmValue
 # TYPES
 eq : a -> a -> Bool
 append : a -> a -> a

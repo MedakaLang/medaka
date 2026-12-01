@@ -4,7 +4,7 @@
 #include "value.h"
 #include "number.h"
 #include "opcodes.h"
-#include "package.h"
+#include "session.h"
 #include "../medaka_runtime.h"
 #include <gc.h>
 #include <stdio.h>
@@ -19,6 +19,18 @@ typedef struct {
   mdk_vm_program *program;
   long long arguments;
 } program_handle;
+static const char session_identity, value_identity;
+typedef struct {
+  const void *identity;
+  mdk_vm_session *session;
+  mdk_vm_word arguments;
+} session_handle;
+typedef struct {
+  const void *identity;
+  const mdk_vm_program *source;
+  mdk_vm_word value;
+} value_handle;
+
 static const mdk_vm_limits limits = {64000000, 4000000, 0};
 
 /* The package this binary was linked with: the record `make medaka` links in, or
@@ -82,15 +94,8 @@ mdk_vm_word mdk_vm_enter_closure(mdk_vm_word closure, const mdk_vm_word *argumen
   return value;
 }
 
-long long mdk_vm_load_object(long long bytes, long long arguments) {
-  long long *block = mdk_vm_heap_cell(bytes, 2);
-  if (!block || block[0] != MDK_BYTEBLOCK_TAG || block[1] < 0 ||
-      (uint64_t)block[1] > GC_size(block) - 2 * sizeof(*block))
-    return error("invalid VM bytecode buffer");
-  if (!mdk_vm_string_list(arguments)) return error("invalid VM program arguments");
+static long long initialized_handle(mdk_vm_program *program, mdk_vm_word arguments) {
   mdk_vm_fault fault;
-  mdk_vm_program *program = load_program(block + 2, (size_t)block[1], &fault);
-  if (!program) return fault_result("load", &fault);
   program->arguments = arguments;
   struct mdk_args_scope scope;
   mdk_args_scope_enter(&scope, arguments);
@@ -112,6 +117,64 @@ long long mdk_vm_load_object(long long bytes, long long arguments) {
   return result;
 }
 
+long long mdk_vm_load_object(long long bytes, long long arguments) {
+  size_t size;
+  if (!mdk_vm_byteblock(bytes, &size)) return error("invalid VM bytecode buffer");
+  if (!mdk_vm_string_list(arguments)) return error("invalid VM program arguments");
+  mdk_vm_fault fault;
+  mdk_vm_program *program = load_program((mdk_vm_word *)(uintptr_t)bytes + 2, size, &fault);
+  GC_reachable_here((void *)(uintptr_t)bytes);
+  return program ? initialized_handle(program, arguments) : fault_result("load", &fault);
+}
+
+long long mdk_vm_open_session(long long arguments) {
+  if (!mdk_vm_string_list(arguments)) return error("invalid VM program arguments");
+  mdk_vm_fault fault;
+  mdk_vm_session *session = mdk_vm_session_managed(mdk_pkg.digest ? &mdk_pkg : NULL, &fault);
+  if (!session) return fault_result("session", &fault);
+  session_handle *handle = mdk_alloc(sizeof(*handle));
+  *handle = (session_handle){&session_identity, session, arguments};
+  return mdk_ok((mdk_vm_word)(uintptr_t)handle);
+}
+
+static const char *binding_name(mdk_vm_word value) {
+  if (!mdk_vm_string(value)) return NULL;
+  const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)value;
+  const char *bytes = (const char *)cell + MDK_STRING_BYTES_OFFSET;
+  return cell[1] && !memchr(bytes, 0, (size_t)cell[1]) ? bytes : NULL;
+}
+
+static value_handle *saved_value(mdk_vm_word word) {
+  value_handle *handle = (value_handle *)mdk_vm_heap_cell(word, 3);
+  return handle && handle->identity == &value_identity ? handle : NULL;
+}
+
+long long mdk_vm_load_input(long long which, long long bytes, long long bindings) {
+  session_handle *handle = (session_handle *)mdk_vm_heap_cell(which, 3);
+  if (!handle || handle->identity != &session_identity) return error("invalid VM session handle");
+  size_t size, count;
+  if (!mdk_vm_byteblock(bytes, &size)) return error("invalid VM bytecode buffer");
+  if (!mdk_vm_array(bindings, &count) || count > SIZE_MAX / sizeof(mdk_vm_input_binding))
+    return error("invalid VM input bindings");
+  mdk_vm_input_binding *rows = count ? GC_malloc(count * sizeof(*rows)) : NULL;
+  if (count && !rows) return error("could not allocate VM input bindings");
+  const mdk_vm_word *array = (const mdk_vm_word *)(uintptr_t)bindings;
+  for (size_t i = 0; i < count; ++i) {
+    if (!mdk_vm_tuple(array[i + 1], 3)) return error("invalid VM input binding");
+    const mdk_vm_word *entry = (const mdk_vm_word *)(uintptr_t)array[i + 1];
+    const char *module = binding_name(entry[1]), *name = binding_name(entry[2]);
+    value_handle *value = saved_value(entry[3]);
+    if (!module || !name || !value) return error("invalid VM input binding");
+    rows[i] = (mdk_vm_input_binding){value->source, module, name, value->value};
+  }
+  mdk_vm_fault fault;
+  mdk_vm_program *program = mdk_vm_session_load(handle->session, (mdk_vm_word *)(uintptr_t)bytes + 2,
+                                                size, rows, count, &fault);
+  GC_reachable_here((void *)(uintptr_t)bytes);
+  GC_reachable_here((void *)(uintptr_t)bindings);
+  return program ? initialized_handle(program, handle->arguments) : fault_result("load", &fault);
+}
+
 static long long run_entry(long long word, long long entry, mdk_vm_result *value) {
   program_handle *handle = (program_handle *)mdk_vm_heap_cell(word, 3);
   if (!handle || handle->identity != &handle_identity)
@@ -130,6 +193,17 @@ static long long run_entry(long long word, long long entry, mdk_vm_result *value
   GC_reachable_here(handle);
   if (!ok) return fault_result("run", &fault);
   return 0;
+}
+
+long long mdk_vm_run_value(long long word, long long entry) {
+  mdk_vm_result result = {0};
+  long long failure = run_entry(word, entry, &result);
+  if (failure) return failure;
+  program_handle *program = (program_handle *)(uintptr_t)word;
+  value_handle *saved = mdk_alloc(sizeof(*saved));
+  *saved = (value_handle){&value_identity, program->program, result.value};
+  mdk_vm_result_destroy(&result);
+  return mdk_ok((mdk_vm_word)(uintptr_t)saved);
 }
 
 long long mdk_vm_run_int(long long word, long long entry) {
@@ -179,18 +253,31 @@ static long long scalar_text(unsigned kind, mdk_vm_word value) {
   return mdk_int_to_string(value);
 }
 
-long long mdk_vm_run_scalar(long long word, long long entry, long long tagged_kind) {
-  if (!(tagged_kind & 1) || tagged_kind < 1 ||
-      (uint64_t)((tagged_kind - 1) / 2) > MDK_BC_KIND_UNIT)
-    return error("invalid VM result kind");
+static int valid_scalar_kind(long long kind) {
+  return (kind & 1) && kind >= 1 && (uint64_t)(kind / 2) <= MDK_BC_KIND_UNIT;
+}
+
+static long long render_scalar(long long kind, mdk_vm_word value) {
+  /* The checked entry type supplies the kind; native value headers overlap. */
+  long long text = scalar_text((unsigned)(kind / 2), value);
+  return text ? mdk_ok(text) : error("VM entry returned an invalid scalar representation");
+}
+
+long long mdk_vm_run_scalar(long long word, long long entry, long long kind) {
+  if (!valid_scalar_kind(kind)) return error("invalid VM result kind");
   mdk_vm_result value = {0};
   long long failure = run_entry(word, entry, &value);
   if (failure) return failure;
-  /* The checked entry type supplies the kind; native value headers overlap. */
-  long long text = scalar_text((unsigned)((tagged_kind - 1) / 2), value.value);
-  long long result = text ? mdk_ok(text) : error("VM entry returned an invalid scalar representation");
+  long long result = render_scalar(kind, value.value);
   mdk_vm_result_destroy(&value);
   return result;
+}
+
+long long mdk_vm_value_scalar(long long word, long long kind) {
+  value_handle *saved = saved_value(word);
+  if (!saved) return error("invalid VM value handle");
+  if (!valid_scalar_kind(kind)) return error("invalid VM result kind");
+  return render_scalar(kind, saved->value);
 }
 
 static char *report_text(long long word, const char **reason) {

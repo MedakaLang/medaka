@@ -354,6 +354,14 @@ extern vmLoadObject : ByteBlock -> List String -> <IO> Result String VmProgram
 extern vmPackageInterface : Unit -> <IO> Option String
 extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
 extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
+-- The session driver supplies each binding's checked scheme and source module.
+extern vmOpenSession : List String -> <IO> Result String VmSession
+extern vmLoadInput : VmSession ->
+  ByteBlock ->
+  Array (String, String, VmValue) ->
+  <IO> Result String VmProgram
+extern vmRunValue : VmProgram -> Int -> <IO> Result String VmValue
+extern vmValueScalar : VmValue -> Int -> <IO> Result String String
 extern vmExecuteReported : ByteBlock ->
   List String ->
   Int ->

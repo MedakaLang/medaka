@@ -387,6 +387,14 @@ the binary's own files. Dropping the handle permits collection; no global
 handle registry or manual language-level disposal is required. Loading copies
 and validates the ByteBlock, then initializes the program before publishing it.
 
+The compiler can open a `VmSession` with `vmOpenSession arguments`.
+`vmLoadInput` links and initializes one object with the frozen values its
+driver supplies as `(module, name, VmValue)` entries. The load checks the
+source session and module of each entry. `vmRunValue` executes a checked
+entry once and retains its result and source program in a scanned handle.
+`vmValueScalar` renders that saved result with the driver’s checked scalar
+kind. Rendering and linking a saved value do not repeat its effects.
+
 The compiled `vm_main` and `vm_modules_main` probes use the real prelude and
 require a checked builtin scalar entry type before interpreting the returned
 word. The compiler supplies that result kind to `vmRunScalar`; native headers

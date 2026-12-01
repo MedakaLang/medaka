@@ -624,6 +624,47 @@ runtimeAbiRows = [
     },
   ),
   (
+    "vmOpenSession",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["List"],
+      resultHead = "Result",
+      canonicalSignature = "v1:List String -> <IO> Result String VmSession",
+    },
+  ),
+  (
+    "vmLoadInput",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 3,
+      parameterHeads = ["VmSession", "ByteBlock", "Array"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:VmSession -> ByteBlock -> Array (String, String, VmValue) -> <IO> Result String VmProgram",
+    },
+  ),
+  (
+    "vmRunValue",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["VmProgram", "Int"],
+      resultHead = "Result",
+      canonicalSignature = "v1:VmProgram -> Int -> <IO> Result String VmValue",
+    },
+  ),
+  (
+    "vmValueScalar",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["VmValue", "Int"],
+      resultHead = "Result",
+      canonicalSignature = "v1:VmValue -> Int -> <IO> Result String String",
+    },
+  ),
+  (
     "vmExecuteReported",
     CallableShape {
       writtenValueArity = 7,
