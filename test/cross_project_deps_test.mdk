@@ -6685,3 +6685,35 @@ test "test door: a plan's note prints once for a file of three tests" = withScra
           expectTextContainsAll ["3/3 passed"] out,
           expectEqual 1 (countOccurrences "is not searched" out),
         ]))))
+
+-- A top-level binding that panics when the program starts, which ends every
+-- section's run before it prints, so each arm builds a probe of its own.
+startupPanicSource : String
+startupPanicSource =
+  """
+  import test.{expectEqual}
+  import dep.lib.t.{dbl}
+
+  -- > dbl 21
+  -- 42
+
+  test "a" = expectEqual 42 (dbl 21)
+
+  boom : Int
+  boom = panic "startup"
+
+  prop "even" (x : Int) = dbl x % 2 == 0
+  """
+
+test "test door: a plan's note prints once when each arm of a file builds its own probe" = withScratchDir
+  (dir => needs (docLibraryTree "unused-dir" dir) (env =>
+    needs (writeFile "\{dir}/app/t_test.mdk" startupPanicSource) (_ =>
+      exitsWith
+        1
+        (runFrom "\{dir}/app" env)
+        "test t_test.mdk"
+        ["test", "t_test.mdk"]
+        (out => expectAll [
+          expectEqual 1 (countOccurrences "is not searched" out),
+          labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
+        ]))))
