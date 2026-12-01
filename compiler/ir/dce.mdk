@@ -118,7 +118,7 @@ routeName : HashMap String (String, String) ->
 routeName declared unit d0 = go d0
   where
     record n key = setInPlace key (unit.unitId, n) declared
-    binding n = record n (unit.scopeName n)
+    binding n = record n (unit.scopeLocalName n)
     go (DAttrib _ d) = go d
     go (DFunDef _ n _ _ _ _) =
       binding n
@@ -127,7 +127,7 @@ routeName declared unit d0 = go d0
       each (b => binding (letBindName b)) bs
       None
     go (DExtern ed) =
-      let key = unit.scopeName ed.edName
+      let key = unit.scopeLocalName ed.edName
       record ed.edName key
       Some (unit.unitId, ed.edName, key)
     go _ = None
@@ -383,14 +383,17 @@ dispatchUnit index isModule unit = filterMap visit unit.unitDecls
       setInPlace key (read :: getOr [] key table) table
     visit (DAttrib _ d) = visit d
     visit (d@(DFunDef _ n _ _ _ _)) =
-      let key = unit.scopeName n
+      let key = unit.scopeLocalName n
       setInPlace key () index.defined
       add index.functions key d
       None
     visit (DLetGroup pub binds) =
       each
         (b =>
-          add index.groups (unit.scopeName (letBindName b)) (DLetGroup pub [b]))
+          add
+            index.groups
+            (unit.scopeLocalName (letBindName b))
+            (DLetGroup pub [b]))
         binds
       None
     visit (d@(DImpl { ... } | DInterface { ... })) = Some (unit.scopeDecl d)
