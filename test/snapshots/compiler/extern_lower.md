@@ -315,8 +315,8 @@ externFactIndex =
     omEmpty
 
 -- An extern applied to fewer arguments than its lowered arity becomes a lambda
--- over the missing ones, the supplied non-atomic arguments let-bound first so
--- each is evaluated once, at the partial application (the shape
+-- over the missing ones, each supplied argument that is not plain let-bound first
+-- so it is evaluated once, at the partial application (the shape
 -- `tc_elab.saturateGrants` gives a grant-carrying extern).  It must run before
 -- `binder-stamps`, which stamps the binders it adds, and while the call heads
 -- are still source names or, for a user extern, already its symbol (the
@@ -341,8 +341,8 @@ saturateExternCalls input decls prog =
       _ => e)
     prog
 
--- Only a literal or a variable is passed as is; a lambda or method argument is
--- let-bound so it is evaluated once.
+-- Only a literal or a variable is passed as is; any other argument (a call, a
+-- lambda, a method) is let-bound so it is evaluated once.
 isPlainArg : CExpr -> Bool
 isPlainArg (CLit _) = True
 isPlainArg (CVar _ _) = True

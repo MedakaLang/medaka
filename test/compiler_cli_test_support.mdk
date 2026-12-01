@@ -1356,7 +1356,6 @@ export
 notSelected : String -> String
 notSelected raw = "not selected by STDLIB_SUITE_ONLY=\{raw}"
 
-export
 unknownSelection : String -> List String -> Expectation
 unknownSelection raw bad =
   Fail
@@ -1366,8 +1365,10 @@ unknownSelection raw bad =
 
 {- | What a row takes under the current selection: `whole` when nothing is
    selected, `unknown` of the failure when a stem is no row of `roster`, else
-   `selected` of the raw value and the stems. A selection naming an unknown
-   stem spawns nothing, so evaluating `whole` there costs nothing. -}
+   `selected` of the raw value and the stems. `whole` is an argument, so it is
+   evaluated under every selection: a caller passes a value that is cheap or
+   already computed (a memoised batch, which spawns nothing for an unknown
+   stem). -}
 export
 underSelection : List String ->
   a ->

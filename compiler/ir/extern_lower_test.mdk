@@ -136,7 +136,7 @@ test "an extern applied to too few arguments becomes a lambda over the missing o
       (mainShape (lowered "main = stringSlice 1 2")),
   ]
 
-test "a non-atomic argument of a partial extern call is let-bound once, in order" =
+test "an argument that is not plain is let-bound once, in order, by a partial extern call" =
   expectEqual
     "let $sat_a0 = f(1) in let $sat_a1 = g(2) in \\1($extern$r11:stringSlice($sat_a0,$sat_a1,$sat_m2))"
     (mainShape (lowered """
