@@ -1,0 +1,66 @@
+"""Re-encode the syntax of compiled facts while preserving the original section frames."""
+import csv
+from pathlib import Path
+import sys
+
+root = Path(__file__).parent
+helper = root.parent / "2026-12-01-shared-interface-types.mv3CDe/pack.py.txt"
+# The previous trial's parser and frame writer operate on canonical source bytes.
+grammar = {}
+exec(helper.read_text().split("args = argparse.ArgumentParser")[0], grammar)
+parse, emit, digest = (grammar[k] for k in ("parse", "emit", "digest"))
+
+def uint(n):
+    out = bytearray()
+    while n >= 32:
+        out.append(65 + n % 32)
+        n //= 32
+    out.append(33 + n)
+    return out
+
+def compact(line):
+    table, ids, height, work = [], {}, [], []
+    def visit(node):
+        if isinstance(node, list):
+            key = tuple(visit(child) for child in node)
+            depth = 1 + max((height[i] for i in key), default=0)
+            cost = 1 + sum(work[i] for i in key)
+        else:
+            key, depth, cost = node, 1, 1 + len(node)
+        if key not in ids:
+            ids[key] = len(table)
+            table.append(key)
+            height.append(depth)
+            work.append(cost)
+        return ids[key]
+    original = parse(line)
+    assert emit(original) + b"\n" == line
+    assert visit(original) == len(table) - 1
+    data = bytearray(b"~S1") + uint(len(table))
+    for row in table:
+        if isinstance(row, tuple):
+            data.extend(uint(len(row)*4 + 2))
+            for idx in row:
+                data.extend(uint(idx))
+        else:
+            data.extend(uint(len(row)*4 + row.startswith(b'"')))
+            data.extend(row)
+    data.append(10)
+    assert work[-1] <= len(data)*64 and height[-1] < 256
+    return bytes(data)
+
+grammar["pack"] = compact
+src = Path(sys.argv[1])
+dest = Path(sys.argv[2])
+dest.mkdir(exist_ok=True)
+with (dest/"sizes.tsv").open("w") as stream:
+    w = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    w.writerow(["file", "sections", "plain_bytes", "packed_bytes"])
+    for p in sorted(src.rglob("*.mdki")):
+        raw = p.read_bytes()
+        if raw.startswith(b"(medaka-module "):
+            new, count = grammar["pack_file"](raw)
+            path = dest / p.relative_to(src)
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(new)
+            w.writerow([p.relative_to(src),count,len(raw),len(new)])
