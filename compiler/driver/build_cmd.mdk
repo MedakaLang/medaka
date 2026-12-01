@@ -425,41 +425,51 @@ scratchCandidatesFrom tmpdir scratch =
 --
 -- The probe's load has the scratch directory as its root package, so the
 -- target's own packages and libraries are judged here first, from the target
--- (`judgedPlanOf`, probing in [tmpDir]): a fault in either then reads as `build`
--- reports it, naming the project's manifests, and its callers print it as it
--- is.  The libraries of the target's link are written as root lines, each name
--- with its directory made absolute, so the probe's own link carries them and
--- has nothing left to judge or note.  The plan's notes go to stderr once per
--- process.  A git dependency is written as the path of its cache entry, which
+-- (`judgedPlanOf`, probing in `spTmpDir`): a fault in either then reads as
+-- `build` reports it, naming the project's manifests, and its callers print it
+-- as it is.  When the probe links (`spLinks`), the libraries of the target's link
+-- are written as root lines, each name with its directory made absolute, so the
+-- probe's own link carries them and has nothing left to judge or note.  The
+-- plan's notes go to stderr once per process.  A probe that does not link has
+-- its packages judged and no plan read.  A git dependency is written as the path of its cache entry, which
 -- the probe's load holds to that entry as it would the git line.
 export
-scratchProbeManifest : String ->
-  String ->
-  String ->
-  String ->
-  <IO> Result ScratchManifestError String
-scratchProbeManifest projectName target runtimeDepName tmpDir =
+scratchProbeManifest : ScratchProbe -> <IO> Result ScratchManifestError String
+scratchProbeManifest probe =
   let stdlib = installedStdlib ()
-  let home = entryDirOf stdlib target
+  let home = entryDirOf stdlib probe.spTarget
   let targetRoot = canonicalOrSelf (findProjectRootOrSelf home)
   let deps = readDeps targetRoot
-  if scratchDepExists runtimeDepName deps then
+  if scratchDepExists probe.spRuntimeDep deps then
     Err
       (ScratchFailure
         ("native probe scratch manifest: target dependency name "
-          ++ runtimeDepName
+          ++ probe.spRuntimeDep
           ++ " is already declared"))
-  else match packageGraphOfTyped (targetSearchRoots stdlib target) target
-    Err fault => Err (TargetPackages (loadErrorMessage fault))
-    Ok (_, g) => match judgedPlanOf (buildCc ()) tmpDir home g
+  else match targetGraph stdlib probe.spTarget
+    Err fault => Err (TargetPackages fault)
+    Ok g => match scratchLibs probe home g
       Err why => Err (TargetPackages why)
-      Ok (_, plan) =>
-        noteOnce plan.lpNotes
+      Ok libs =>
         Ok
           (scratchManifestText
-            projectName
-            (deps ++ [(runtimeDepName, stdlib)])
-            (map scratchLibRoot plan.lpLibs))
+            probe.spName
+            (deps ++ [(probe.spRuntimeDep, stdlib)])
+            libs)
+
+-- The libraries a probe's scratch manifest carries as root lines.  A probe that
+-- is linked ([spLinks]) reads the target's plan and prints its notes; any other
+-- probe carries none, and its graph has been judged for faults by the load.
+scratchLibs : ScratchProbe ->
+  String ->
+  PackageGraph ->
+  <IO> Result String (List (String, String))
+scratchLibs probe home g
+  | probe.spLinks = do
+    (_, plan) <- judgedPlanOf (PlanSite (buildCc ()) probe.spTmpDir home) g
+    let _ = noteOnce plan.lpNotes
+    Ok (map scratchLibRoot plan.lpLibs)
+  | otherwise = Ok []
 
 -- The notes a native test build already printed: the engines build one probe
 -- per file and kind, each reading the same target plan, and a note says its
@@ -504,6 +514,18 @@ public export data ScratchManifestError =
   | TargetPackages String
   | ScratchFailure String
   deriving (Eq, Debug)
+
+-- The probe a scratch manifest is written for: the project name it carries,
+-- the target the user gave, the generated name of the runtime dependency, the
+-- scratch directory, and whether the probe is linked with the target's
+-- libraries.
+public export data ScratchProbe = ScratchProbe {
+  spName : String,
+  spTarget : String,
+  spRuntimeDep : String,
+  spTmpDir : String,
+  spLinks : Bool,
+}
 
 scratchDepExists : String -> List (String, String) -> Bool
 scratchDepExists _ [] = False
@@ -1313,12 +1335,17 @@ judgedFirst : Option GateAsk ->
   EntryPlace ->
   <IO> Result String (Option PackageGraph)
 judgedFirst None _ = Ok None
-judgedFirst (Some ask) place =
-  let roots = targetSearchRoots place.epStdlibDir place.epInput
-  match packageGraphOfTyped roots place.epInput
-    Err fault =>
-      if ask.askDiagJson then Ok None else Err (loadErrorMessage fault)
-    Ok (_, g) => Ok (Some g)
+judgedFirst (Some ask) place = match targetGraph place.epStdlibDir place.epInput
+  Err fault => if ask.askDiagJson then Ok None else Err fault
+  Ok g => Ok (Some g)
+
+-- The package graph of the entry [input] over the roots a build of it searches,
+-- or the fault's text.
+targetGraph : String -> String -> <IO> Result String PackageGraph
+targetGraph stdlibDir input =
+  match packageGraphOfTyped (targetSearchRoots stdlibDir input) input
+    Err fault => Err (loadErrorMessage fault)
+    Ok (_, g) => Ok g
 
 -- The directory of the build's root package, which the provenance stamp reads,
 -- and the plan of the link.  A library the linker does not find is its own
@@ -1335,16 +1362,14 @@ linkInputsOf : Option GateAsk ->
   String ->
   EntryPlace ->
   <IO> Result String (String, LinkPlan)
-linkInputsOf None _ _ place =
-  let roots = targetSearchRoots place.epStdlibDir place.epInput
-  match packageGraphOfTyped roots place.epInput
-    Err fault => Err (loadErrorMessage fault)
-    Ok (_, g) => planOfGraph place.epHome g
+linkInputsOf None _ _ place = do
+  g <- targetGraph place.epStdlibDir place.epInput
+  planOfGraph place.epHome g
 linkInputsOf frontGate paths tmpDir place = match judgedFirst frontGate place
   Err status => Err status
   -- The `--json` route leaves a fault of the packages to its child.
   Ok None => Ok (place.epHome, emptyLinkPlan)
-  Ok (Some g) => judgedPlanOf paths.bpCc tmpDir place.epHome g
+  Ok (Some g) => judgedPlanOf (PlanSite paths.bpCc tmpDir place.epHome) g
 
 -- The root package's directory and the libraries of the link of the packages
 -- [g]; [home] stands for a graph with no root.
@@ -1357,17 +1382,18 @@ planOfGraph home g =
     Err why => Err "error: \{why}"
     Ok plan => Ok (root, plan)
 
--- `planOfGraph`, with each library probed with [cc] in [tmpDir].
-judgedPlanOf : String ->
-  String ->
-  String ->
-  PackageGraph ->
-  <IO> Result String (String, LinkPlan)
-judgedPlanOf cc tmpDir home g = do
-  (root, plan) <- planOfGraph home g
-  if not (isEmpty plan.lpLibs) && isNone (probeClang cc) then
-    Err (clangMissingError cc)
-  else match foreignLibErr cc tmpDir "\{root}/medaka.toml" plan.lpLibs
+-- Where a plan's libraries are probed: the C compiler, the scratch directory it
+-- probes in, and the directory standing for a graph with no root.
+data PlanSite = PlanSite { psCc : String, psTmpDir : String, psHome : String }
+
+-- `planOfGraph`, with each library probed at [site].
+judgedPlanOf : PlanSite -> PackageGraph -> <IO> Result String (String, LinkPlan)
+judgedPlanOf site g = do
+  (root, plan) <- planOfGraph site.psHome g
+  let manifest = "\{root}/medaka.toml"
+  if not (isEmpty plan.lpLibs) && isNone (probeClang site.psCc) then
+    Err (clangMissingError site.psCc)
+  else match foreignLibErr site.psCc site.psTmpDir manifest plan.lpLibs
     Some why => Err why
     None => Ok (root, plan)
 

@@ -1,5 +1,5 @@
 # META
-source_lines=2658
+source_lines=2684
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -429,41 +429,51 @@ scratchCandidatesFrom tmpdir scratch =
 --
 -- The probe's load has the scratch directory as its root package, so the
 -- target's own packages and libraries are judged here first, from the target
--- (`judgedPlanOf`, probing in [tmpDir]): a fault in either then reads as `build`
--- reports it, naming the project's manifests, and its callers print it as it
--- is.  The libraries of the target's link are written as root lines, each name
--- with its directory made absolute, so the probe's own link carries them and
--- has nothing left to judge or note.  The plan's notes go to stderr once per
--- process.  A git dependency is written as the path of its cache entry, which
+-- (`judgedPlanOf`, probing in `spTmpDir`): a fault in either then reads as
+-- `build` reports it, naming the project's manifests, and its callers print it
+-- as it is.  When the probe links (`spLinks`), the libraries of the target's link
+-- are written as root lines, each name with its directory made absolute, so the
+-- probe's own link carries them and has nothing left to judge or note.  The
+-- plan's notes go to stderr once per process.  A probe that does not link has
+-- its packages judged and no plan read.  A git dependency is written as the path of its cache entry, which
 -- the probe's load holds to that entry as it would the git line.
 export
-scratchProbeManifest : String ->
-  String ->
-  String ->
-  String ->
-  <IO> Result ScratchManifestError String
-scratchProbeManifest projectName target runtimeDepName tmpDir =
+scratchProbeManifest : ScratchProbe -> <IO> Result ScratchManifestError String
+scratchProbeManifest probe =
   let stdlib = installedStdlib ()
-  let home = entryDirOf stdlib target
+  let home = entryDirOf stdlib probe.spTarget
   let targetRoot = canonicalOrSelf (findProjectRootOrSelf home)
   let deps = readDeps targetRoot
-  if scratchDepExists runtimeDepName deps then
+  if scratchDepExists probe.spRuntimeDep deps then
     Err
       (ScratchFailure
         ("native probe scratch manifest: target dependency name "
-          ++ runtimeDepName
+          ++ probe.spRuntimeDep
           ++ " is already declared"))
-  else match packageGraphOfTyped (targetSearchRoots stdlib target) target
-    Err fault => Err (TargetPackages (loadErrorMessage fault))
-    Ok (_, g) => match judgedPlanOf (buildCc ()) tmpDir home g
+  else match targetGraph stdlib probe.spTarget
+    Err fault => Err (TargetPackages fault)
+    Ok g => match scratchLibs probe home g
       Err why => Err (TargetPackages why)
-      Ok (_, plan) =>
-        noteOnce plan.lpNotes
+      Ok libs =>
         Ok
           (scratchManifestText
-            projectName
-            (deps ++ [(runtimeDepName, stdlib)])
-            (map scratchLibRoot plan.lpLibs))
+            probe.spName
+            (deps ++ [(probe.spRuntimeDep, stdlib)])
+            libs)
+
+-- The libraries a probe's scratch manifest carries as root lines.  A probe that
+-- is linked ([spLinks]) reads the target's plan and prints its notes; any other
+-- probe carries none, and its graph has been judged for faults by the load.
+scratchLibs : ScratchProbe ->
+  String ->
+  PackageGraph ->
+  <IO> Result String (List (String, String))
+scratchLibs probe home g
+  | probe.spLinks = do
+    (_, plan) <- judgedPlanOf (PlanSite (buildCc ()) probe.spTmpDir home) g
+    let _ = noteOnce plan.lpNotes
+    Ok (map scratchLibRoot plan.lpLibs)
+  | otherwise = Ok []
 
 -- The notes a native test build already printed: the engines build one probe
 -- per file and kind, each reading the same target plan, and a note says its
@@ -508,6 +518,18 @@ public export data ScratchManifestError =
   | TargetPackages String
   | ScratchFailure String
   deriving (Eq, Debug)
+
+-- The probe a scratch manifest is written for: the project name it carries,
+-- the target the user gave, the generated name of the runtime dependency, the
+-- scratch directory, and whether the probe is linked with the target's
+-- libraries.
+public export data ScratchProbe = ScratchProbe {
+  spName : String,
+  spTarget : String,
+  spRuntimeDep : String,
+  spTmpDir : String,
+  spLinks : Bool,
+}
 
 scratchDepExists : String -> List (String, String) -> Bool
 scratchDepExists _ [] = False
@@ -1317,12 +1339,17 @@ judgedFirst : Option GateAsk ->
   EntryPlace ->
   <IO> Result String (Option PackageGraph)
 judgedFirst None _ = Ok None
-judgedFirst (Some ask) place =
-  let roots = targetSearchRoots place.epStdlibDir place.epInput
-  match packageGraphOfTyped roots place.epInput
-    Err fault =>
-      if ask.askDiagJson then Ok None else Err (loadErrorMessage fault)
-    Ok (_, g) => Ok (Some g)
+judgedFirst (Some ask) place = match targetGraph place.epStdlibDir place.epInput
+  Err fault => if ask.askDiagJson then Ok None else Err fault
+  Ok g => Ok (Some g)
+
+-- The package graph of the entry [input] over the roots a build of it searches,
+-- or the fault's text.
+targetGraph : String -> String -> <IO> Result String PackageGraph
+targetGraph stdlibDir input =
+  match packageGraphOfTyped (targetSearchRoots stdlibDir input) input
+    Err fault => Err (loadErrorMessage fault)
+    Ok (_, g) => Ok g
 
 -- The directory of the build's root package, which the provenance stamp reads,
 -- and the plan of the link.  A library the linker does not find is its own
@@ -1339,16 +1366,14 @@ linkInputsOf : Option GateAsk ->
   String ->
   EntryPlace ->
   <IO> Result String (String, LinkPlan)
-linkInputsOf None _ _ place =
-  let roots = targetSearchRoots place.epStdlibDir place.epInput
-  match packageGraphOfTyped roots place.epInput
-    Err fault => Err (loadErrorMessage fault)
-    Ok (_, g) => planOfGraph place.epHome g
+linkInputsOf None _ _ place = do
+  g <- targetGraph place.epStdlibDir place.epInput
+  planOfGraph place.epHome g
 linkInputsOf frontGate paths tmpDir place = match judgedFirst frontGate place
   Err status => Err status
   -- The `--json` route leaves a fault of the packages to its child.
   Ok None => Ok (place.epHome, emptyLinkPlan)
-  Ok (Some g) => judgedPlanOf paths.bpCc tmpDir place.epHome g
+  Ok (Some g) => judgedPlanOf (PlanSite paths.bpCc tmpDir place.epHome) g
 
 -- The root package's directory and the libraries of the link of the packages
 -- [g]; [home] stands for a graph with no root.
@@ -1361,17 +1386,18 @@ planOfGraph home g =
     Err why => Err "error: \{why}"
     Ok plan => Ok (root, plan)
 
--- `planOfGraph`, with each library probed with [cc] in [tmpDir].
-judgedPlanOf : String ->
-  String ->
-  String ->
-  PackageGraph ->
-  <IO> Result String (String, LinkPlan)
-judgedPlanOf cc tmpDir home g = do
-  (root, plan) <- planOfGraph home g
-  if not (isEmpty plan.lpLibs) && isNone (probeClang cc) then
-    Err (clangMissingError cc)
-  else match foreignLibErr cc tmpDir "\{root}/medaka.toml" plan.lpLibs
+-- Where a plan's libraries are probed: the C compiler, the scratch directory it
+-- probes in, and the directory standing for a graph with no root.
+data PlanSite = PlanSite { psCc : String, psTmpDir : String, psHome : String }
+
+-- `planOfGraph`, with each library probed at [site].
+judgedPlanOf : PlanSite -> PackageGraph -> <IO> Result String (String, LinkPlan)
+judgedPlanOf site g = do
+  (root, plan) <- planOfGraph site.psHome g
+  let manifest = "\{root}/medaka.toml"
+  if not (isEmpty plan.lpLibs) && isNone (probeClang site.psCc) then
+    Err (clangMissingError site.psCc)
+  else match foreignLibErr site.psCc site.psTmpDir manifest plan.lpLibs
     Some why => Err why
     None => Ok (root, plan)
 
@@ -2739,8 +2765,10 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "isExplicitScratch" ((PVar "tmpdir")) (EBinOp "&&" (EBinOp "/=" (EVar "tmpdir") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isTmpRoot") (EVar "tmpdir")))))
 (DTypeSig false "scratchCandidatesFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "scratchCandidatesFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir")) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
-(DTypeSig true "scratchProbeManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String"))))))))
-(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName") (PVar "tmpDir")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EVar "target"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlib")) (EVar "target"))) (EVar "target")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EMatch (EApp (EApp (EApp (EApp (EVar "judgedPlanOf") (EApp (EVar "buildCc") (ELit LUnit))) (EVar "tmpDir")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PTuple PWild (PVar "plan"))) () (EBlock (DoExpr (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes"))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EVar "stdlib"))))) (EApp (EApp (EVar "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs"))))))))))))))
+(DTypeSig true "scratchProbeManifest" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))
+(DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EFieldAccess (EVar "probe") "spRuntimeDep")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "stdlib"))))) (EVar "libs")))))))))))
+(DTypeSig false "scratchLibs" (TyFun (TyCon "ScratchProbe") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
+(DFunDef false "scratchLibs" ((PVar "probe") (PVar "home") (PVar "g")) (EIf (EFieldAccess (EVar "probe") "spLinks") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EApp (EVar "buildCc") (ELit LUnit))) (EFieldAccess (EVar "probe") "spTmpDir")) (EVar "home"))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (ELet false PWild (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes")) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs")))))))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printedNotes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "printedNotes" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "noteOnce" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -2756,6 +2784,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DData Public "ScratchManifestError" () ((variant "TargetPackages" (ConPos (TyCon "String"))) (variant "ScratchFailure" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "ScratchManifestError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TargetPackages" (PVar "$der$a0")) (PCon "TargetPackages" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ScratchFailure" (PVar "$der$a0")) (PCon "ScratchFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ScratchManifestError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TargetPackages" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TargetPackages ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ScratchFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ScratchFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "ScratchProbe" () ((variant "ScratchProbe" (ConNamed (field "spName" (TyCon "String")) (field "spTarget" (TyCon "String")) (field "spRuntimeDep" (TyCon "String")) (field "spTmpDir" (TyCon "String")) (field "spLinks" (TyCon "Bool"))))) ())
 (DTypeSig false "scratchDepExists" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
 (DFunDef false "scratchDepExists" (PWild (PList)) (EVar "False"))
 (DFunDef false "scratchDepExists" ((PVar "wanted") (PCons (PTuple (PVar "name") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "wanted")) (EApp (EApp (EVar "scratchDepExists") (EVar "wanted")) (EVar "rest"))))
@@ -2871,14 +2900,17 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DData Private "EntryPlace" () ((variant "EntryPlace" (ConNamed (field "epStdlibDir" (TyCon "String")) (field "epInput" (TyCon "String")) (field "epHome" (TyCon "String"))))) ())
 (DTypeSig false "judgedFirst" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "PackageGraph")))))))
 (DFunDef false "judgedFirst" ((PCon "None") PWild) (EApp (EVar "Ok") (EVar "None")))
-(DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))))
+(DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EMatch (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))
+(DTypeSig false "targetGraph" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageGraph"))))))
+(DFunDef false "targetGraph" ((PVar "stdlibDir") (PVar "input")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "input"))) (EVar "input")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EVar "g")))))
 (DTypeSig false "linkInputsOf" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))
-(DFunDef false "linkInputsOf" ((PCon "None") PWild PWild (PVar "place")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EApp (EVar "planOfGraph") (EFieldAccess (EVar "place") "epHome")) (EVar "g")))))))
-(DFunDef false "linkInputsOf" ((PVar "frontGate") (PVar "paths") (PVar "tmpDir") (PVar "place")) (EMatch (EApp (EApp (EVar "judgedFirst") (EVar "frontGate")) (EVar "place")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "Err") (EVar "status"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "place") "epHome") (EVar "emptyLinkPlan")))) (arm (PCon "Ok" (PCon "Some" (PVar "g"))) () (EApp (EApp (EApp (EApp (EVar "judgedPlanOf") (EFieldAccess (EVar "paths") "bpCc")) (EVar "tmpDir")) (EFieldAccess (EVar "place") "epHome")) (EVar "g")))))
+(DFunDef false "linkInputsOf" ((PCon "None") PWild PWild (PVar "place")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (ELam ((PVar "g")) (EApp (EApp (EVar "planOfGraph") (EFieldAccess (EVar "place") "epHome")) (EVar "g")))))
+(DFunDef false "linkInputsOf" ((PVar "frontGate") (PVar "paths") (PVar "tmpDir") (PVar "place")) (EMatch (EApp (EApp (EVar "judgedFirst") (EVar "frontGate")) (EVar "place")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "Err") (EVar "status"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "place") "epHome") (EVar "emptyLinkPlan")))) (arm (PCon "Ok" (PCon "Some" (PVar "g"))) () (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EFieldAccess (EVar "paths") "bpCc")) (EVar "tmpDir")) (EFieldAccess (EVar "place") "epHome"))) (EVar "g")))))
 (DTypeSig false "planOfGraph" (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))
 (DFunDef false "planOfGraph" ((PVar "home") (PVar "g")) (EBlock (DoLet false false (PVar "root") (EMatch (EApp (EVar "graphPackages") (EVar "g")) (arm (PCons (PVar "r") PWild) () (EVar "r")) (arm (PList) () (EVar "home")))) (DoExpr (EMatch (EApp (EVar "linkPlanOf") (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "plan")) () (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan"))))))))
-(DTypeSig false "judgedPlanOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))
-(DFunDef false "judgedPlanOf" ((PVar "cc") (PVar "tmpDir") (PVar "home") (PVar "g")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planOfGraph") (EVar "home")) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "root") (PVar "plan")) () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "plan") "lpLibs"))) (EApp (EVar "isNone") (EApp (EVar "probeClang") (EVar "cc")))) (EApp (EVar "Err") (EApp (EVar "clangMissingError") (EVar "cc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EVar "cc")) (EVar "tmpDir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (EFieldAccess (EVar "plan") "lpLibs")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan")))))))))))
+(DData Private "PlanSite" () ((variant "PlanSite" (ConNamed (field "psCc" (TyCon "String")) (field "psTmpDir" (TyCon "String")) (field "psHome" (TyCon "String"))))) ())
+(DTypeSig false "judgedPlanOf" (TyFun (TyCon "PlanSite") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))
+(DFunDef false "judgedPlanOf" ((PVar "site") (PVar "g")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planOfGraph") (EFieldAccess (EVar "site") "psHome")) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "root") (PVar "plan")) () (ELet false (PVar "manifest") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "plan") "lpLibs"))) (EApp (EVar "isNone") (EApp (EVar "probeClang") (EFieldAccess (EVar "site") "psCc")))) (EApp (EVar "Err") (EApp (EVar "clangMissingError") (EFieldAccess (EVar "site") "psCc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EFieldAccess (EVar "site") "psCc")) (EFieldAccess (EVar "site") "psTmpDir")) (EVar "manifest")) (EFieldAccess (EVar "plan") "lpLibs")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan"))))))))))))
 (DTypeSig false "runBuildWasm" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "runBuildWasm" ((PVar "paths") (PVar "options") (PVar "frontGate")) (EApp (EVar "withBuildScratch") (ELam ((PVar "tmpDir")) (EApp (EApp (EApp (EApp (EVar "runBuildWasmIn") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "frontGate")))))
 (DTypeSig false "runBuildWasmIn" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
@@ -3073,8 +3105,10 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "isExplicitScratch" ((PVar "tmpdir")) (EBinOp "&&" (EBinOp "/=" (EVar "tmpdir") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "isTmpRoot") (EVar "tmpdir")))))
 (DTypeSig false "scratchCandidatesFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "scratchCandidatesFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir")) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
-(DTypeSig true "scratchProbeManifest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String"))))))))
-(DFunDef false "scratchProbeManifest" ((PVar "projectName") (PVar "target") (PVar "runtimeDepName") (PVar "tmpDir")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EVar "target"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EVar "runtimeDepName")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EVar "runtimeDepName")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlib")) (EVar "target"))) (EVar "target")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EMatch (EApp (EApp (EApp (EApp (EVar "judgedPlanOf") (EApp (EVar "buildCc") (ELit LUnit))) (EVar "tmpDir")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PTuple PWild (PVar "plan"))) () (EBlock (DoExpr (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes"))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EVar "projectName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EVar "runtimeDepName") (EVar "stdlib"))))) (EApp (EApp (EMethodRef "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs"))))))))))))))
+(DTypeSig true "scratchProbeManifest" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))
+(DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EFieldAccess (EVar "probe") "spRuntimeDep")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "stdlib"))))) (EVar "libs")))))))))))
+(DTypeSig false "scratchLibs" (TyFun (TyCon "ScratchProbe") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
+(DFunDef false "scratchLibs" ((PVar "probe") (PVar "home") (PVar "g")) (EIf (EFieldAccess (EVar "probe") "spLinks") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EApp (EVar "buildCc") (ELit LUnit))) (EFieldAccess (EVar "probe") "spTmpDir")) (EVar "home"))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (ELet false PWild (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes")) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs")))))))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printedNotes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "printedNotes" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "noteOnce" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -3090,6 +3124,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DData Public "ScratchManifestError" () ((variant "TargetPackages" (ConPos (TyCon "String"))) (variant "ScratchFailure" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "ScratchManifestError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TargetPackages" (PVar "$der$a0")) (PCon "TargetPackages" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ScratchFailure" (PVar "$der$a0")) (PCon "ScratchFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ScratchManifestError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TargetPackages" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TargetPackages ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ScratchFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ScratchFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "ScratchProbe" () ((variant "ScratchProbe" (ConNamed (field "spName" (TyCon "String")) (field "spTarget" (TyCon "String")) (field "spRuntimeDep" (TyCon "String")) (field "spTmpDir" (TyCon "String")) (field "spLinks" (TyCon "Bool"))))) ())
 (DTypeSig false "scratchDepExists" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Bool"))))
 (DFunDef false "scratchDepExists" (PWild (PList)) (EVar "False"))
 (DFunDef false "scratchDepExists" ((PVar "wanted") (PCons (PTuple (PVar "name") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "wanted")) (EApp (EApp (EVar "scratchDepExists") (EVar "wanted")) (EVar "rest"))))
@@ -3205,14 +3240,17 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DData Private "EntryPlace" () ((variant "EntryPlace" (ConNamed (field "epStdlibDir" (TyCon "String")) (field "epInput" (TyCon "String")) (field "epHome" (TyCon "String"))))) ())
 (DTypeSig false "judgedFirst" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "PackageGraph")))))))
 (DFunDef false "judgedFirst" ((PCon "None") PWild) (EApp (EVar "Ok") (EVar "None")))
-(DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))))
+(DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EMatch (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))
+(DTypeSig false "targetGraph" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageGraph"))))))
+(DFunDef false "targetGraph" ((PVar "stdlibDir") (PVar "input")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "input"))) (EVar "input")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EVar "g")))))
 (DTypeSig false "linkInputsOf" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))
-(DFunDef false "linkInputsOf" ((PCon "None") PWild PWild (PVar "place")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EApp (EVar "planOfGraph") (EFieldAccess (EVar "place") "epHome")) (EVar "g")))))))
-(DFunDef false "linkInputsOf" ((PVar "frontGate") (PVar "paths") (PVar "tmpDir") (PVar "place")) (EMatch (EApp (EApp (EVar "judgedFirst") (EVar "frontGate")) (EVar "place")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "Err") (EVar "status"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "place") "epHome") (EVar "emptyLinkPlan")))) (arm (PCon "Ok" (PCon "Some" (PVar "g"))) () (EApp (EApp (EApp (EApp (EVar "judgedPlanOf") (EFieldAccess (EVar "paths") "bpCc")) (EVar "tmpDir")) (EFieldAccess (EVar "place") "epHome")) (EVar "g")))))
+(DFunDef false "linkInputsOf" ((PCon "None") PWild PWild (PVar "place")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "targetGraph") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (ELam ((PVar "g")) (EApp (EApp (EVar "planOfGraph") (EFieldAccess (EVar "place") "epHome")) (EVar "g")))))
+(DFunDef false "linkInputsOf" ((PVar "frontGate") (PVar "paths") (PVar "tmpDir") (PVar "place")) (EMatch (EApp (EApp (EVar "judgedFirst") (EVar "frontGate")) (EVar "place")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "Err") (EVar "status"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "place") "epHome") (EVar "emptyLinkPlan")))) (arm (PCon "Ok" (PCon "Some" (PVar "g"))) () (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EFieldAccess (EVar "paths") "bpCc")) (EVar "tmpDir")) (EFieldAccess (EVar "place") "epHome"))) (EVar "g")))))
 (DTypeSig false "planOfGraph" (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))
 (DFunDef false "planOfGraph" ((PVar "home") (PVar "g")) (EBlock (DoLet false false (PVar "root") (EMatch (EApp (EVar "graphPackages") (EVar "g")) (arm (PCons (PVar "r") PWild) () (EVar "r")) (arm (PList) () (EVar "home")))) (DoExpr (EMatch (EApp (EVar "linkPlanOf") (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "plan")) () (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan"))))))))
-(DTypeSig false "judgedPlanOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))
-(DFunDef false "judgedPlanOf" ((PVar "cc") (PVar "tmpDir") (PVar "home") (PVar "g")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planOfGraph") (EVar "home")) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "root") (PVar "plan")) () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "plan") "lpLibs"))) (EApp (EVar "isNone") (EApp (EVar "probeClang") (EVar "cc")))) (EApp (EVar "Err") (EApp (EVar "clangMissingError") (EVar "cc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EVar "cc")) (EVar "tmpDir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (EFieldAccess (EVar "plan") "lpLibs")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan")))))))))))
+(DData Private "PlanSite" () ((variant "PlanSite" (ConNamed (field "psCc" (TyCon "String")) (field "psTmpDir" (TyCon "String")) (field "psHome" (TyCon "String"))))) ())
+(DTypeSig false "judgedPlanOf" (TyFun (TyCon "PlanSite") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))
+(DFunDef false "judgedPlanOf" ((PVar "site") (PVar "g")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "planOfGraph") (EFieldAccess (EVar "site") "psHome")) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "root") (PVar "plan")) () (ELet false (PVar "manifest") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "plan") "lpLibs"))) (EApp (EVar "isNone") (EApp (EVar "probeClang") (EFieldAccess (EVar "site") "psCc")))) (EApp (EVar "Err") (EApp (EVar "clangMissingError") (EFieldAccess (EVar "site") "psCc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EFieldAccess (EVar "site") "psCc")) (EFieldAccess (EVar "site") "psTmpDir")) (EVar "manifest")) (EFieldAccess (EVar "plan") "lpLibs")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan"))))))))))))
 (DTypeSig false "runBuildWasm" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "runBuildWasm" ((PVar "paths") (PVar "options") (PVar "frontGate")) (EApp (EVar "withBuildScratch") (ELam ((PVar "tmpDir")) (EApp (EApp (EApp (EApp (EVar "runBuildWasmIn") (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (EVar "frontGate")))))
 (DTypeSig false "runBuildWasmIn" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))

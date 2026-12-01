@@ -48,6 +48,7 @@ import frontend.ast.{Decl(..)}
 import driver.build_cmd.{
   makeTempDir,
   ScratchManifestError(..),
+  ScratchProbe(..),
   scratchProbeManifest,
   cleanupTempDir,
   probeBuildPaths,
@@ -61,6 +62,8 @@ import tools.probe_backend.{
   buildProbe,
   probeBuildFailure,
   probeLabel,
+  probeLinksLibraries,
+  probeNamed,
   runProbe,
 }
 import tools.probe_transcript.{
@@ -243,11 +246,13 @@ runInTmp : ProbeBackend ->
 runInTmp backend target tsrc examples synthResults tmpDir nonce =
   let entryPath = joinPath tmpDir (scratchEntryName target)
   let outPath = joinPath tmpDir "dt_probe"
-  match (scratchProbeManifest
-    "medaka_native_doctest"
-    target
-    (runtimeDependencyName nonce)
-    tmpDir)
+  match scratchProbeManifest ScratchProbe {
+    spName = "medaka_native_doctest",
+    spTarget = target,
+    spRuntimeDep = runtimeDependencyName nonce,
+    spTmpDir = tmpDir,
+    spLinks = probeLinksLibraries backend,
+  }
     Err (TargetPackages fault) => Err fault
     Err (ScratchFailure e) =>
       Err
@@ -309,7 +314,14 @@ buildAndRun backend target entryPath outPath tmpDir examples synthResults nonce 
         Err
           "\{probeLabel backend} doctest runner: could not run the compiled probe: \{e}"
       Ok (code, out, errOut) =>
-        doctestRendered backend nonce examples synthResults code out errOut
+        doctestRendered
+          backend
+          nonce
+          examples
+          synthResults
+          code
+          out
+          (probeNamed entryPath target errOut)
 
 -- One probe run's exit code, stdout and stderr, read back as one rendered
 -- actual per example, or the whole-file error a forged transcript is.
