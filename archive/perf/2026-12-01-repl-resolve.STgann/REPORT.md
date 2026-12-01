@@ -14,8 +14,10 @@ Both arms ran in the same native binary on CPU 7 of the Debian x86-64 build host
 The compiler APIs used by the probe are present at `372de47e2`. From the repository root, copy the probe into the compiler project and build it:
 
 ```sh
-cp archive/perf/2026-12-01-repl-resolve.STgann/resolve-history.mdk.txt compiler/entries/measure_repl_resolve.mdk
-./medaka build --allow-internal compiler/entries/measure_repl_resolve.mdk -o /tmp/measure-repl-resolve
+entry_dir=compiler/entries
+probe="$entry_dir/measure_repl_resolve.mdk"
+cp archive/perf/2026-12-01-repl-resolve.STgann/resolve-history.mdk.txt "$probe"
+./medaka build --allow-internal "$probe" -o /tmp/measure-repl-resolve
 taskset -c 7 perf stat -r 5 -e instructions:u /tmp/measure-repl-resolve fresh 128
 taskset -c 7 perf stat -r 5 -e instructions:u /tmp/measure-repl-resolve saved 128
 ```
