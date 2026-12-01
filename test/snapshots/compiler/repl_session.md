@@ -1,5 +1,5 @@
 # META
-source_lines=324
+source_lines=333
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -84,7 +84,16 @@ prepareInput : ReplSession ->
   String ->
   List Decl ->
   Result (List ResError) ReplInput
-prepareInput = prepare False
+prepareInput state source parsed =
+  let (values, _) = declaredValueSets parsed
+  -- The compiler checks a host entry for every input. Loading declarations
+  -- runs only their initializers, even when the user supplies a program body.
+  let decls =
+    if omHasKey "main" values then
+      parsed
+    else
+      DFunDef False "main" [] (ELit LUnit) noDeclLoc noBinderId :: parsed
+  prepare False state source decls
 
 -- The program body can only run as main. The private function gives its
 -- result an ordinary importable name once the VM has evaluated the input.
@@ -351,7 +360,7 @@ exportValue (d@(DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp 
 (DFunDef false "openSession" ((PVar "walk") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "vmOpenSession") (EVar "args"))) (ELam ((PVar "machine")) (ELet false (PVar "end") (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EVar "None")) (EVar "omEmpty")) (ELit (LString "@repl-check"))) (EListLit)) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ReplSession") (EVar "machine")) (EVar "omEmpty")) (EVar "omEmpty")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "History") (EVar "walk")) (EVar "end")) (EVar "omEmpty")) (EListLit)) (EListLit)) (EListLit))) (EVar "emptyCompletedMains")) (EVar "None")))))))
 (DData Abstract "ReplInput" () ((variant "ReplInput" (ConNamed (field "prior" (TyCon "ReplSession")) (field "owner" (TyCon "String")) (field "unit" (TyCon "ResolvedModule")) (field "codeDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "source" (TyCon "String")) (field "expressionOnly" (TyCon "Bool"))))) ())
 (DTypeSig true "prepareInput" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput"))))))
-(DFunDef false "prepareInput" () (EApp (EVar "prepare") (EVar "False")))
+(DFunDef false "prepareInput" ((PVar "state") (PVar "source") (PVar "parsed")) (EBlock (DoLet false false (PTuple (PVar "values") PWild) (EApp (EVar "declaredValueSets") (EVar "parsed"))) (DoLet false false (PVar "decls") (EIf (EApp (EApp (EVar "omHasKey") (ELit (LString "main"))) (EVar "values")) (EVar "parsed") (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "noDeclLoc")) (EVar "noBinderId")) (EVar "parsed")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "False")) (EVar "state")) (EVar "source")) (EVar "decls")))))
 (DTypeSig false "resultName" (TyCon "String"))
 (DFunDef false "resultName" () (ELit (LString "$replValue")))
 (DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
@@ -422,7 +431,7 @@ exportValue (d@(DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp 
 (DFunDef false "openSession" ((PVar "walk") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "vmOpenSession") (EVar "args"))) (ELam ((PVar "machine")) (ELet false (PVar "end") (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EVar "None")) (EVar "omEmpty")) (ELit (LString "@repl-check"))) (EListLit)) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ReplSession") (EVar "machine")) (EVar "omEmpty")) (EVar "omEmpty")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "History") (EVar "walk")) (EVar "end")) (EVar "omEmpty")) (EListLit)) (EListLit)) (EListLit))) (EVar "emptyCompletedMains")) (EVar "None")))))))
 (DData Abstract "ReplInput" () ((variant "ReplInput" (ConNamed (field "prior" (TyCon "ReplSession")) (field "owner" (TyCon "String")) (field "unit" (TyCon "ResolvedModule")) (field "codeDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "source" (TyCon "String")) (field "expressionOnly" (TyCon "Bool"))))) ())
 (DTypeSig true "prepareInput" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput"))))))
-(DFunDef false "prepareInput" () (EApp (EVar "prepare") (EVar "False")))
+(DFunDef false "prepareInput" ((PVar "state") (PVar "source") (PVar "parsed")) (EBlock (DoLet false false (PTuple (PVar "values") PWild) (EApp (EVar "declaredValueSets") (EVar "parsed"))) (DoLet false false (PVar "decls") (EIf (EApp (EApp (EVar "omHasKey") (ELit (LString "main"))) (EVar "values")) (EVar "parsed") (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "noDeclLoc")) (EVar "noBinderId")) (EVar "parsed")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "False")) (EVar "state")) (EVar "source")) (EVar "decls")))))
 (DTypeSig false "resultName" (TyCon "String"))
 (DFunDef false "resultName" () (ELit (LString "$replValue")))
 (DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
