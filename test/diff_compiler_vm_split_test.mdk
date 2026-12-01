@@ -32,7 +32,7 @@ import test.{
 }
 import string.{
   lines, words, trim, stripSuffix, stripPrefix, startsWith, toInt, join, split,
-  contains, drop, replaceOnce, indexOf, toUpper, toLower, toChars
+  contains, drop, replaceOnce, indexOf, toUpperAscii, toLowerAscii, toChars
 }
 import list.{sort, lookup, last, unsnoc}
 import crypto.sha256_fast.{sha256Fast}
@@ -946,7 +946,8 @@ packageSymbols packageLl object = do
 
 -- An uppercase `nm` kind other than `U`: a global definition.
 isUpperKind : String -> Bool
-isUpperKind kind = kind /= "U" && kind == toUpper kind && kind /= toLower kind
+isUpperKind kind =
+  kind /= "U" && kind == toUpperAscii kind && kind /= toLowerAscii kind
 
 -- A package links beside a second copy of the stdlib: it defines the record
 -- and no other global, and it reads the runtime ABI the way the prelude half

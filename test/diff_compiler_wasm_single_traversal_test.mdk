@@ -419,11 +419,21 @@ abiName "playground" False =
   "f.user.6d3631363236393264373036633631373936373732366637353665363432643732363137375f5f70726f6265"
 abiName _ _ = ""
 
+refAnchor : String
+refAnchor = """
+anchor = "ref"
+"""
+
+abiProbe : String
+abiProbe = """
+probe : Int -> Int
+probe x = x + 1
+main = probe 8
+"""
+
 abiRow : String -> String -> Bool -> <IO, Exec, FileWrite> Expectation
 abiRow dir route boxed =
-  let src =
-    (if boxed then "anchor = \"ref\"\n" else "")
-      ++ "probe : Int -> Int\nprobe x = x + 1\nmain = probe 8\n"
+  let src = (if boxed then refAnchor else "") ++ abiProbe
   let path = "\{dir}/abi-\{route}\{if boxed then "-ref" else "-raw"}"
   match writeFile (path ++ ".mdk") src
     Err e => fail e
@@ -749,46 +759,27 @@ primitiveControl dir name source =
 
 primitiveWitness : String -> <IO, Exec, FileWrite> Expectation
 primitiveWitness dir =
-  let source = dir ++ "/primitive-partial.mdk"
-  let binary = dir ++ "/primitive-partial"
-  let src = """
+  let built = buildEntry dir "wasm_emit_modules_main"
+  if expectationTag built == "Fail" then
+    built
+  else
+    expectAll [
+      primitiveControl
+        dir
+        "partial"
+        """
 main =
   let fixed = floatToFixed 2
   println (fixed 0.125)
-"""
-  match writeFile source src
-    Err e => fail e
-    Ok _ =>
-      let built = buildEntry dir "wasm_emit_modules_main"
-      if expectationTag built == "Fail" then
-        built
-      else
-        expectAll [
-          expectSpawnOk "env" (strictArgs (medakaBin ()) ["check", source]),
-          expectSpawnOkLine
-            "env"
-            (strictArgs (medakaBin ()) ["run", source])
-            "0.12",
-          expectSpawnFailsAll "env" (strictArgs (medakaBin ()) [
-            "build", source, "-o", binary
-          ]) [
-            "E-PANIC", "native call arity mismatch for floatToFixed"
-          ],
-          expectFalse (fileExists binary),
-          refusalRow
-            dir
-            "modules"
-            "primitive-partial"
-            src
-            "wasm: floatToFixed takes exactly two arguments",
-          primitiveControl dir "full" "main = println (floatToFixed 2 0.125)",
-          primitiveControl
-            dir
-            "bare"
-            "main = let fixed = floatToFixed in println (fixed 2 0.125)",
-        ]
+""",
+      primitiveControl dir "full" "main = println (floatToFixed 2 0.125)",
+      primitiveControl
+        dir
+        "bare"
+        "main = let fixed = floatToFixed in println (fixed 2 0.125)",
+    ]
 
-test "#4683 partial primitive applications currently panic in both emitters" =
+test "#4683 partial primitive applications build and print the value in both emitters" =
   withScratchDir primitiveWitness
 
 -- Links emitted LLVM IR against the C runtime, with Boehm GC found through

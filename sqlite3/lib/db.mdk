@@ -58,7 +58,7 @@ import lib.raw.{
 }
 import lib.value.{Row, Value(..), checkBindable, decodeText, makeRow, valueAt}
 import list.{reverse}
-import string.{contains, split, startsWith, toLower}
+import string.{contains, split, startsWith, toLowerAscii}
 import u64 as U64
 
 {- | An open connection to the database file `p`.
@@ -145,7 +145,7 @@ hasNul b = isSome (A.findIndex (== 0) (B.toArray b))
 -- spelling in a string literal is refused too, which is loud and harmless.
 namesTempDirectory : String -> Bool
 namesTempDirectory sql =
-  let low = toLower sql
+  let low = toLowerAscii sql
   contains "temp_store_directory" low || contains "data_store_directory" low
 
 -- The text as bytes with a terminating NUL, or the refusal that applies.

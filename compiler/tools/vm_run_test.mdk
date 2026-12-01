@@ -376,7 +376,7 @@ test "VM CLI preserves seeded random ranges and complete replay state" = expectA
         "-155600522526888299\n",
         "-1661859926300495613\n",
         "5\n",
-        "-10\n",
+        "8\n",
         "1737512041830867860\n",
       ],
     match readFile (underRoot "test/engine_fixtures/random_state_restore.mdk")

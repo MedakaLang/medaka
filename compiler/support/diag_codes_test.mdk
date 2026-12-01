@@ -9,7 +9,7 @@ import support.diag_codes.{
   codeText,
   kindText,
 }
-import string.{capitalize, concat, split, take, toLower}
+import string.{capitalize, concat, split, take, toLowerAscii}
 import test.{expectAll, expectEqual, expectNone}
 
 repeatedEntries : List String -> List String
@@ -24,7 +24,7 @@ nameOfText "E-VARIANT-UPDATE" = "EVariantUpdateMiss"
 nameOfText text = match split "-" text
   [] => ""
   prefix :: segments =>
-    prefix ++ concat (map (s => capitalize (toLower s)) segments)
+    prefix ++ concat (map (s => capitalize (toLowerAscii s)) segments)
 
 test "no two codes share a text" =
   expectEqual [] (repeatedEntries (map codeText allDiagCodes))

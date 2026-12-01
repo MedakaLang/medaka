@@ -64,9 +64,9 @@ main = println (debug (map (_ => randomInt 1 100) [1..=5]))
 $ medaka run draw.mdk
 [62, 84, 66, 30, 2]
 $ MEDAKA_SEED=42 medaka run draw.mdk
-[14, 92, 59, 65, 51]
+[22, 4, 83, 21, 7]
 $ MEDAKA_SEED=42 medaka run draw.mdk
-[14, 92, 59, 65, 51]
+[22, 4, 83, 21, 7]
 ```
 
 (The first line is one possible unseeded run; it differs every time.)

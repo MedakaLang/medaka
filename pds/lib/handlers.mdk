@@ -142,7 +142,7 @@ import string.{
   split,
   startsWith,
   toInt,
-  toLower,
+  toLowerAscii,
 }
 import string.{utf8ByteLength}
 import lib.atsyntax.{validateAtIdentifier, validateDid, validateHandle}
@@ -2052,7 +2052,7 @@ applyUpdateHandle account did body = do
 -- handle syntax.
 updateHandleOutcome : Account -> String -> Result Response Response
 updateHandleOutcome account requested =
-  let normalized = toLower requested
+  let normalized = toLowerAscii requested
   if any (tld => endsWith tld normalized) disallowedHandleTlds then
     Err (invalidHandle "Handle TLD is invalid or disallowed")
   else if hasExplicitSlur normalized then

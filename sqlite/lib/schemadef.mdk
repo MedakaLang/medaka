@@ -77,8 +77,10 @@ import lib.sqltoken.{sqlIdent, keyword, symbol, lexeme, word}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
 import i64
-import string.{toUpper, toInt, toFloat, contains, join, fromChars, trimAscii}
-import list.{reverse}
+import string.{
+  toUpperAscii, toInt, toFloat, contains, join, fromChars, trimAscii
+}
+import list.{findIndex, reverse}
 
 -- ---------------------------------------------------------------------------
 -- The model
@@ -207,12 +209,9 @@ nnGo (c :: rest) i acc =
 -- None
 export
 ctColIndex : CreateTable -> String -> Option Int
-ctColIndex ct name = colIdxGo (ctCols ct) (toUpper name) 0
-
-colIdxGo : List ColDef -> String -> Int -> Option Int
-colIdxGo [] _ _ = None
-colIdxGo (c :: rest) upper i =
-  if toUpper (cdName c) == upper then Some i else colIdxGo rest upper (i + 1)
+ctColIndex ct name =
+  let upper = toUpperAscii name
+  findIndex (c => toUpperAscii (cdName c) == upper) (ctCols ct)
 
 -- ---------------------------------------------------------------------------
 -- Affinity
@@ -229,7 +228,7 @@ colIdxGo (c :: rest) upper i =
 export
 affinityOfType : String -> Affinity
 affinityOfType t =
-  let u = toUpper t
+  let u = toUpperAscii t
   if contains "INT" u then
     AffInt
   else if contains "CHAR" u || contains "CLOB" u || contains "TEXT" u then
@@ -454,7 +453,7 @@ buildCreate name cols =
   dupCheck
     name
     cols
-    (dupName (map (c => toUpper (cdName c)) cols))
+    (dupName (map (c => toUpperAscii (cdName c)) cols))
     (pkCount cols)
 
 dupCheck : String -> List ColDef -> Option String -> Int -> Parser CreateTable
@@ -511,10 +510,14 @@ colDefP = defer
 -- column called `UNIQUE` and then blamed on the stray `(`.
 notATableConstraint : String -> Parser Unit
 notATableConstraint n =
-  deferWhen
-    (elem (toUpper n) tableConstraintWords)
-    (failWith
-      "table-level constraint '\{toUpper n}' is not supported — only per-column PRIMARY KEY and NOT NULL are")
+  refuseWordIn
+    tableConstraintWords
+    n
+    "table-level constraint '\{toUpperAscii n}' is not supported — only per-column PRIMARY KEY and NOT NULL are"
+
+-- Fail with `msg` when `w`, upper-cased, is one of `ws`.
+refuseWordIn : List String -> String -> String -> Parser Unit
+refuseWordIn ws w msg = deferWhen (elem (toUpperAscii w) ws) (failWith msg)
 
 tableConstraintWords : List String
 tableConstraintWords = ["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"]
@@ -532,13 +535,14 @@ typeNameP = attempt (defer
   w <- lexeme word
   _ <- notAConstraint w
   sz <- optional typeSizeP
-  deferPure "\{toUpper w}\{optOr "" sz}")
+  deferPure "\{toUpperAscii w}\{optOr "" sz}")
 
 notAConstraint : String -> Parser Unit
 notAConstraint w =
-  deferWhen
-    (elem (toUpper w) constraintWords)
-    (failWith "'\{w}' is a constraint keyword, not a type name")
+  refuseWordIn
+    constraintWords
+    w
+    "'\{w}' is a constraint keyword, not a type name"
 
 -- | The words that may FOLLOW a column's type.  `PRIMARY` and `NOT` are handled;
 --   the rest exist so `typeNameP` does not mistake one of them for a type name
@@ -599,7 +603,7 @@ constraintReject : String -> Option String -> Parser Unit
 constraintReject _ None = deferPure ()
 constraintReject col (Some w) =
   failWith
-    "unsupported column constraint '\{toUpper w}' on column '\{col}' — only PRIMARY KEY and NOT NULL are supported"
+    "unsupported column constraint '\{toUpperAscii w}' on column '\{col}' — only PRIMARY KEY and NOT NULL are supported"
 
 -- ---------------------------------------------------------------------------
 -- The IPK cross-check
@@ -785,7 +789,7 @@ rejectColSuffix col = defer
 
 rejectColSuffixWord : String -> Option String -> Parser Unit
 rejectColSuffixWord _ None = deferPure ()
-rejectColSuffixWord col (Some w) = colSuffixReject col (toUpper w) w
+rejectColSuffixWord col (Some w) = colSuffixReject col (toUpperAscii w) w
 
 colSuffixReject : String -> String -> String -> Parser Unit
 colSuffixReject _ "DESC" _ =
@@ -809,7 +813,7 @@ rejectPartial = defer
 
 rejectPartialWord : Option String -> Parser Unit
 rejectPartialWord None = deferPure ()
-rejectPartialWord (Some w) = partialReject (toUpper w) w
+rejectPartialWord (Some w) = partialReject (toUpperAscii w) w
 
 partialReject : String -> String -> Parser Unit
 partialReject "WHERE" _ =

@@ -9,7 +9,7 @@ import array as A
 import io.{getEnvOr, runVerb}
 import json.{Json(..), get, parse}
 import list.{
-  chunks, dropWhile, group, head, lookup, reverse, somes, sort, splitAt,
+  chunks, dropWhile, group, head, lookup, nub, reverse, somes, sort, splitAt,
   takeWhile, unsnoc
 }
 import path.{dirname, stem}
@@ -26,7 +26,7 @@ import string.{
   stripPrefix,
   stripSuffix,
   toInt,
-  toLower,
+  toLowerAscii,
   trim,
   unlines,
   words,
@@ -42,7 +42,7 @@ import test_process.{
   underRoot,
 }
 import test.{
-  Expectation,
+  Expectation(..),
   expectEach,
   expectFalse,
   expectLineContainsAll,
@@ -242,9 +242,10 @@ rejectionLine : String -> Bool
 rejectionLine line = isMatch rejectionRe line
 
 firstErrorLine : String -> String
-firstErrorLine out = match filter (contains "error" << toLower) (lines out)
-  l :: _ => l
-  [] => "(no line mentioning an error)"
+firstErrorLine out =
+  optionOr
+    "(no line mentioning an error)"
+    (find (contains "error" << toLowerAscii) (lines out))
 
 export
 expectCheckAccept : String -> <Exec, IO> Expectation
@@ -1327,3 +1328,55 @@ uriOf : Json -> String
 uriOf pub = match dig ["params", "uri"] pub
   Some (JString u) => u
   _ => ""
+
+-- # Selecting rows by `STDLIB_SUITE_ONLY`
+
+{- | The rows `STDLIB_SUITE_ONLY` names: `Everything` when it is unset or
+   blank, else `Only value stems` with each comma-separated stem trimmed and
+   repeated stems dropped, so `set,set` selects what `set` does. An empty stem
+   (`set,`) is kept, so it is an unknown stem and fails loudly rather than
+   quietly selecting less than was typed. -}
+public export data Selection = Everything | Only String (List String)
+
+export
+selection : Unit -> <Env "STDLIB_SUITE_ONLY"> Selection
+selection () =
+  let raw = getEnvOr "STDLIB_SUITE_ONLY" ""
+  if trim raw == "" then
+    Everything
+  else
+    Only raw (nub (map trim (split "," raw)))
+
+-- The stems of a selection that no row of `roster` carries.
+export
+unknownStems : List String -> List String -> List String
+unknownStems roster stems = filter (s => not (elem s roster)) stems
+
+export
+notSelected : String -> String
+notSelected raw = "not selected by STDLIB_SUITE_ONLY=\{raw}"
+
+unknownSelection : String -> List String -> Expectation
+unknownSelection raw bad =
+  Fail
+    "STDLIB_SUITE_ONLY=\{raw} names no roster row: \{debug bad}"
+    "every stem a roster row"
+    "unknown stem(s) \{debug bad}"
+
+{- | What a row takes under the current selection: `whole` when nothing is
+   selected, `unknown` of the failure when a stem is no row of `roster`, else
+   `selected` of the raw value and the stems. `whole` is an argument, so it is
+   evaluated under every selection: a caller passes a value that is cheap or
+   already computed (a memoised batch, which spawns nothing for an unknown
+   stem). -}
+export
+underSelection : List String ->
+  a ->
+  (Expectation -> a) ->
+  (String -> List String -> a) ->
+  <Env "STDLIB_SUITE_ONLY"> a
+underSelection roster whole unknown selected = match selection ()
+  Everything => whole
+  Only raw stems => match unknownStems roster stems
+    [] => selected raw stems
+    bad => unknown (unknownSelection raw bad)
