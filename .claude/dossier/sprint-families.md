@@ -87,6 +87,12 @@ those gates, so the unnarrowed CI run found it.)
 the subject is still in it.** (`core-known-monad`: `dict_clamp` and `disp_arg_prim_compare` were
 blessed with the call or dictionary capture they exist to pin already erased, and needed a rewrite.)
 
+**A pass that rewrites occurrences before both emitters changes what `compiler/backend/*_test.mdk`
+pins:** the packet runs `medaka test compiler/backend` (not only `compiler/ir`) and greps the old
+shape across `*_test.mdk`. (`stdlib-owed-rulings`: `extern_lower`'s partial-builtin saturation
+moved `bc_emit_test.mdk:891` and `extern_requirements_test.mdk:105`; the second stayed masked behind
+the first for one pipeline cycle, MedakaLang/medaka#5528.)
+
 ## Runtime-edit and pinned-hash sprints
 
 Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First sighting:
