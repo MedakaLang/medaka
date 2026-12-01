@@ -208,6 +208,8 @@ data RunInvocation =
 
 -- The runner builds one object per probe and invokes a fresh child for each
 -- selected section. Its scratch module stands for the original test sibling.
+-- The build allows internal externs: the `medaka test` supervisor judged them
+-- at the target's real path, as `check` does, before any probe is built.
 export
 runVmProbeCmd : Bool -> List String -> <IO> Unit
 runVmProbeCmd _ ["run", path] = match executeVmProbe path
