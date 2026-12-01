@@ -4,11 +4,14 @@
 -- (`gcSharedLibs`), the scratch-directory candidates
 -- (`scratchCandidatesFrom`), and the missing-library text (`missingLibMsg`).
 
-import test.{expectAll, expectEqual}
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
 import driver.build_cmd.{
-  BuildProfile(..), profileClang, gcStaticLibs, gcSharedLibs,
-  scratchCandidatesFrom, missingLibMsg
+  BuildProfile(..), ScratchManifestError(..), ScratchProbe(..), cleanupTempDir,
+  makeTempDir, profileClang, gcStaticLibs, gcSharedLibs, scratchCandidatesFrom,
+  missingLibMsg, scratchManifestText, scratchProbeManifest
 }
+import string.{contains}
+import support.path.{hostText}
 import driver.link_libraries.{ForeignLib(..), OtherLine(..), Remedy(..)}
 
 test "a normal build keeps the opt level it was given and runs LTO detection" = expectAll
@@ -130,3 +133,58 @@ test "a missing library names each other dependency line after the deciding one,
           },
         ])),
   ]
+
+test "a scratch manifest with no dependency and no library names only the project" =
+  expectEqual "[project]\nname = \"p\"\n" (scratchManifestText "p" [] [])
+
+test "a scratch manifest writes a dependency path holding a quote as TOML reads it back" =
+  expectEqual
+    "[project]\nname = \"p\"\n\n[dependencies]\ndep = \"/a\\\"b\"\n"
+    (scratchManifestText "p" [("dep", "/a\"b")] [])
+
+test "a scratch manifest writes each library with its absolute directory, or an empty one for none" =
+  expectEqual
+    "[project]\nname = \"p\"\n\n[foreign-libraries]\ntwice = \"/abs/vendor\"\nplain = \"\"\n"
+    (scratchManifestText "p" [] [("twice", "/abs/vendor"), ("plain", "")])
+
+test "a scratch manifest quotes a library name that is not a bare key" =
+  expectEqual
+    "[project]\nname = \"p\"\n\n[dependencies]\nd = \"/d\"\n\n[foreign-libraries]\n\"stdc++\" = \"/opt/lib\"\n"
+    (scratchManifestText "p" [("d", "/d")] [("stdc++", "/opt/lib")])
+
+-- A project that declares a library no directory holds, with a target that
+-- never names it.
+withAbsentLibraryTarget : (String -> <IO> Expectation) -> <IO> Expectation
+withAbsentLibraryTarget inspect = match makeTempDir ()
+  Err message => fail message
+  Ok dir =>
+    let written = do
+      _ <- writeFile
+        "\{dir}/medaka.toml"
+        "[package]\nname = \"t\"\n\n[foreign-libraries]\ntwice = \"vendor\"\n"
+      writeFile "\{dir}/main.mdk" "main = 1\n"
+    let result = match written
+      Err e => fail (hostText e)
+      Ok _ => inspect dir
+    cleanupTempDir dir
+    result
+
+scratchProbeOf : String -> Bool -> ScratchProbe
+scratchProbeOf dir links = ScratchProbe {
+  spName = "p",
+  spTarget = "\{dir}/main.mdk",
+  spRuntimeDep = "np_runtime_dep_fixture",
+  spTmpDir = dir,
+  spLinks = links,
+}
+
+test "a probe that does not link writes no library line for an absent library, and a linked probe refuses it" = withAbsentLibraryTarget
+  (dir =>
+    let unlinked = scratchProbeManifest (scratchProbeOf dir False)
+    let linked = scratchProbeManifest (scratchProbeOf dir True)
+    expectAll [
+      expectEqual (Ok False) (map (contains "foreign-libraries") unlinked),
+      expectTrue (match linked
+        Err (TargetPackages _) => True
+        _ => False),
+    ])

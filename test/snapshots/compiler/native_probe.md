@@ -1,5 +1,5 @@
 # META
-source_lines=427
+source_lines=448
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -32,6 +32,7 @@ stages=DESUGAR,MARK
 import frontend.ast.{Decl, Expr}
 import driver.build_cmd.{
   makeTempDir,
+  ScratchProbe(..),
   scratchProbeManifest,
   cleanupTempDir,
   probeBuildPaths,
@@ -39,10 +40,16 @@ import driver.build_cmd.{
   probeBuildOptions,
 }
 import driver.loader.{targetEntryRoots}
-import support.path.{joinPath, baseOf}
+import support.path.{dirOf, joinPath, baseOf}
 import support.util.{anyList, joinNl, splitNl, startsWith, listLen}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
-import tools.probe_backend.{ProbeBackend, buildProbe, runProbe}
+import tools.probe_backend.{
+  ProbeBackend,
+  buildProbe,
+  probeLinksLibraries,
+  probeNamed,
+  runProbe,
+}
 import tools.probe_transcript.{
   Section(..),
   freshProbeNonce,
@@ -225,12 +232,15 @@ buildMerged : ProbeBackend ->
   String ->
   <IO> Bool
 buildMerged backend target tsrc nonce sections tmpDir outPath =
-  -- `np_<basename>`, so the copy cannot claim the original's module id.
-  let entryPath = joinPath tmpDir ("np_" ++ baseOf target)
-  match (scratchProbeManifest
-    "medaka_native_probe"
-    target
-    (runtimeDependencyName nonce))
+  let entryPath = mergedEntryPath tmpDir target
+  let probe = ScratchProbe {
+    spName = "medaka_native_probe",
+    spTarget = target,
+    spRuntimeDep = runtimeDependencyName nonce,
+    spTmpDir = tmpDir,
+    spLinks = probeLinksLibraries backend,
+  }
+  match scratchProbeManifest probe
     Err _ => False
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err _ => False
@@ -248,6 +258,10 @@ buildMerged backend target tsrc nonce sections tmpDir outPath =
           match buildProbe backend paths tmpDir options
             Err _ => False
             Ok _ => True
+
+-- `np_<basename>`, so the copy cannot claim the original's module id.
+mergedEntryPath : String -> String -> String
+mergedEntryPath tmpDir target = joinPath tmpDir ("np_" ++ baseOf target)
 
 -- The imports of every section, each once; the target's source once, its own
 -- `main` renamed; every section's bindings; one entry per section; and a `main`
@@ -366,7 +380,14 @@ runSection backend target tsrc userDecls nonce outPath k arm prefix =
   match runProbe backend paths ["\{selectorVar nonce}=\{sectionKey k}"]
     Ok (code, out, errOut) =>
       if anyList (startsWith prefix) (splitNl out) then
-        armDecode backend nonce arm code out errOut
+        let probePath = mergedEntryPath (dirOf outPath) target
+        armDecode
+          backend
+          nonce
+          arm
+          code
+          out
+          (probeNamed probePath target errOut)
       else
         armAlone backend target tsrc userDecls arm
     Err _ => armAlone backend target tsrc userDecls arm
@@ -432,12 +453,12 @@ propResult _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "baseOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "runProbe" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
@@ -469,7 +490,9 @@ propResult _ = None
 (DTypeSig false "runMerged" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ArmOut")))))))))))
 (DFunDef false "runMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "arms") (PVar "tmpDir") (PVar "nonce")) (EBlock (DoLet false false (PVar "sections") (EApp (EApp (EVar "map") (EApp (EVar "armSection") (EVar "nonce"))) (EVar "arms"))) (DoLet false false (PVar "outPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "np_probe")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildMerged") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "nonce")) (EVar "sections")) (EVar "tmpDir")) (EVar "outPath")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSections") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (ELit (LInt 0))) (EVar "arms")) (EVar "sections")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms"))))))
 (DTypeSig false "buildMerged" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))))))
-(DFunDef false "buildMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "nonce") (PVar "sections") (PVar "tmpDir") (PVar "outPath")) (EBlock (DoLet false false (PVar "entryPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (EBinOp "++" (ELit (LString "np_")) (EApp (EVar "baseOf") (EVar "target"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_probe"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "entryPath")) (EApp (EApp (EApp (EVar "mergedSource") (EVar "nonce")) (EVar "tsrc")) (EVar "sections"))) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entryPath")) (EVar "outPath"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EVar "True"))))))))))))))
+(DFunDef false "buildMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "nonce") (PVar "sections") (PVar "tmpDir") (PVar "outPath")) (EBlock (DoLet false false (PVar "entryPath") (EApp (EApp (EVar "mergedEntryPath") (EVar "tmpDir")) (EVar "target"))) (DoLet false false (PVar "probe") (ERecordCreate "ScratchProbe" ((fa "spName" (ELit (LString "medaka_native_probe"))) (fa "spTarget" (EVar "target")) (fa "spRuntimeDep" (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (fa "spTmpDir" (EVar "tmpDir")) (fa "spLinks" (EApp (EVar "probeLinksLibraries") (EVar "backend")))))) (DoExpr (EMatch (EApp (EVar "scratchProbeManifest") (EVar "probe")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "entryPath")) (EApp (EApp (EApp (EVar "mergedSource") (EVar "nonce")) (EVar "tsrc")) (EVar "sections"))) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entryPath")) (EVar "outPath"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EVar "True"))))))))))))))
+(DTypeSig false "mergedEntryPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "mergedEntryPath" ((PVar "tmpDir") (PVar "target")) (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (EBinOp "++" (ELit (LString "np_")) (EApp (EVar "baseOf") (EVar "target")))))
 (DTypeSig false "mergedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyCon "String")))))
 (DFunDef false "mergedSource" ((PVar "nonce") (PVar "tsrc") (PVar "sections")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "distinctLines") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeDependencyName") (EVar "nonce")))) (ELit (LString ".runtime as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeDependencyName") (EVar "nonce")))) (ELit (LString ".io as "))) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EVar "flatMap") (EVar "sectionImports")) (EVar "sections")))) (EVar "omEmpty")) (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "tsrc")) (ELit (LString "")))) (EApp (EApp (EVar "flatMap") (EVar "sectionDecls")) (EVar "sections"))) (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "main = match ")) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString ".getEnvOr \""))) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "\" \"\""))))) (EApp (EApp (EApp (EVar "dispatchLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (ELit (LString "  _ => ()")) (ELit (LString ""))))))
 (DTypeSig false "sectionImports" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
@@ -497,7 +520,7 @@ propResult _ = None
 (DFunDef false "runSections" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "nonce") (PVar "outPath") (PVar "k") (PCons (PVar "arm") (PVar "arms")) (PCons (PVar "section") (PVar "sections"))) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSection") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (EVar "k")) (EVar "arm")) (EFieldAccess (EVar "section") "secPrefix"))) (DoExpr (EBinOp "::" (EVar "out") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSections") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "arms")) (EVar "sections"))))))
 (DFunDef false "runSections" (PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "runSection" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Arm") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ArmOut"))))))))))))
-(DFunDef false "runSection" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "nonce") (PVar "outPath") (PVar "k") (PVar "arm") (PVar "prefix")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "target")) (EVar "outPath"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EVar "paths")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "sectionKey") (EVar "k")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EVar "prefix"))) (EApp (EVar "splitNl") (EVar "out"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "armDecode") (EVar "backend")) (EVar "nonce")) (EVar "arm")) (EVar "code")) (EVar "out")) (EVar "errOut")) (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))))))
+(DFunDef false "runSection" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "nonce") (PVar "outPath") (PVar "k") (PVar "arm") (PVar "prefix")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "target")) (EVar "outPath"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EVar "paths")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "sectionKey") (EVar "k")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EVar "prefix"))) (EApp (EVar "splitNl") (EVar "out"))) (EBlock (DoLet false false (PVar "probePath") (EApp (EApp (EVar "mergedEntryPath") (EApp (EVar "dirOf") (EVar "outPath"))) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "armDecode") (EVar "backend")) (EVar "nonce")) (EVar "arm")) (EVar "code")) (EVar "out")) (EApp (EApp (EApp (EVar "probeNamed") (EVar "probePath")) (EVar "target")) (EVar "errOut"))))) (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))))))
 (DTypeSig false "armSection" (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyCon "Section"))))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "DocArm" (PVar "examples") (PVar "synthResults"))) (EApp (EApp (EApp (EVar "doctestSection") (EVar "nonce")) (EVar "examples")) (EVar "synthResults")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests"))) (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (EVar "first")) (EVar "tests")))
@@ -531,12 +554,12 @@ propResult _ = None
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
-(DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "baseOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false) (mem "baseOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "runProbe" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
@@ -568,7 +591,9 @@ propResult _ = None
 (DTypeSig false "runMerged" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ArmOut")))))))))))
 (DFunDef false "runMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "arms") (PVar "tmpDir") (PVar "nonce")) (EBlock (DoLet false false (PVar "sections") (EApp (EApp (EMethodRef "map") (EApp (EVar "armSection") (EVar "nonce"))) (EVar "arms"))) (DoLet false false (PVar "outPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "np_probe")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildMerged") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "nonce")) (EVar "sections")) (EVar "tmpDir")) (EVar "outPath")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSections") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (ELit (LInt 0))) (EVar "arms")) (EVar "sections")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms"))))))
 (DTypeSig false "buildMerged" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))))))
-(DFunDef false "buildMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "nonce") (PVar "sections") (PVar "tmpDir") (PVar "outPath")) (EBlock (DoLet false false (PVar "entryPath") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (EBinOp "++" (ELit (LString "np_")) (EApp (EVar "baseOf") (EVar "target"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "scratchProbeManifest") (ELit (LString "medaka_native_probe"))) (EVar "target")) (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "entryPath")) (EApp (EApp (EApp (EVar "mergedSource") (EVar "nonce")) (EVar "tsrc")) (EVar "sections"))) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entryPath")) (EVar "outPath"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EVar "True"))))))))))))))
+(DFunDef false "buildMerged" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "nonce") (PVar "sections") (PVar "tmpDir") (PVar "outPath")) (EBlock (DoLet false false (PVar "entryPath") (EApp (EApp (EVar "mergedEntryPath") (EVar "tmpDir")) (EVar "target"))) (DoLet false false (PVar "probe") (ERecordCreate "ScratchProbe" ((fa "spName" (ELit (LString "medaka_native_probe"))) (fa "spTarget" (EVar "target")) (fa "spRuntimeDep" (EApp (EVar "runtimeDependencyName") (EVar "nonce"))) (fa "spTmpDir" (EVar "tmpDir")) (fa "spLinks" (EApp (EVar "probeLinksLibraries") (EVar "backend")))))) (DoExpr (EMatch (EApp (EVar "scratchProbeManifest") (EVar "probe")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "manifest")) () (EMatch (EApp (EApp (EVar "writeFile") (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (ELit (LString "medaka.toml")))) (EVar "manifest")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "entryPath")) (EApp (EApp (EApp (EVar "mergedSource") (EVar "nonce")) (EVar "tsrc")) (EVar "sections"))) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "entryPath")) (EVar "outPath"))) (DoLet false false (PVar "options") (ERecordUpdate (EVar "probeBuildOptions") ((fa "boExtraRoots" (EApp (EApp (EVar "targetEntryRoots") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "paths") "bpRoot")) (ELit (LString "stdlib")))) (EVar "target"))) (fa "boRealTarget" (EApp (EVar "Some") (EVar "target")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "buildProbe") (EVar "backend")) (EVar "paths")) (EVar "tmpDir")) (EVar "options")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" PWild) () (EVar "True"))))))))))))))
+(DTypeSig false "mergedEntryPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "mergedEntryPath" ((PVar "tmpDir") (PVar "target")) (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (EBinOp "++" (ELit (LString "np_")) (EApp (EVar "baseOf") (EVar "target")))))
 (DTypeSig false "mergedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyCon "String")))))
 (DFunDef false "mergedSource" ((PVar "nonce") (PVar "tsrc") (PVar "sections")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "distinctLines") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeDependencyName") (EVar "nonce")))) (ELit (LString ".runtime as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeDependencyName") (EVar "nonce")))) (ELit (LString ".io as "))) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EDictApp "flatMap") (EVar "sectionImports")) (EVar "sections")))) (EVar "omEmpty")) (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "tsrc")) (ELit (LString "")))) (EApp (EApp (EDictApp "flatMap") (EVar "sectionDecls")) (EVar "sections"))) (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "main = match ")) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString ".getEnvOr \""))) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "\" \"\""))))) (EApp (EApp (EApp (EVar "dispatchLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (ELit (LString "  _ => ()")) (ELit (LString ""))))))
 (DTypeSig false "sectionImports" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
@@ -596,7 +621,7 @@ propResult _ = None
 (DFunDef false "runSections" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "nonce") (PVar "outPath") (PVar "k") (PCons (PVar "arm") (PVar "arms")) (PCons (PVar "section") (PVar "sections"))) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSection") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (EVar "k")) (EVar "arm")) (EFieldAccess (EVar "section") "secPrefix"))) (DoExpr (EBinOp "::" (EVar "out") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runSections") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "nonce")) (EVar "outPath")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "arms")) (EVar "sections"))))))
 (DFunDef false "runSections" (PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "runSection" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Arm") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ArmOut"))))))))))))
-(DFunDef false "runSection" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "nonce") (PVar "outPath") (PVar "k") (PVar "arm") (PVar "prefix")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "target")) (EVar "outPath"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EVar "paths")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "sectionKey") (EVar "k")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EVar "prefix"))) (EApp (EVar "splitNl") (EVar "out"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "armDecode") (EVar "backend")) (EVar "nonce")) (EVar "arm")) (EVar "code")) (EVar "out")) (EVar "errOut")) (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))))))
+(DFunDef false "runSection" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "nonce") (PVar "outPath") (PVar "k") (PVar "arm") (PVar "prefix")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "target")) (EVar "outPath"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runProbe") (EVar "backend")) (EVar "paths")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "sectionKey") (EVar "k")))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "errOut"))) () (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EVar "prefix"))) (EApp (EVar "splitNl") (EVar "out"))) (EBlock (DoLet false false (PVar "probePath") (EApp (EApp (EVar "mergedEntryPath") (EApp (EVar "dirOf") (EVar "outPath"))) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "armDecode") (EVar "backend")) (EVar "nonce")) (EVar "arm")) (EVar "code")) (EVar "out")) (EApp (EApp (EApp (EVar "probeNamed") (EVar "probePath")) (EVar "target")) (EVar "errOut"))))) (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))))))
 (DTypeSig false "armSection" (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyCon "Section"))))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "DocArm" (PVar "examples") (PVar "synthResults"))) (EApp (EApp (EApp (EVar "doctestSection") (EVar "nonce")) (EVar "examples")) (EVar "synthResults")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests"))) (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (EVar "first")) (EVar "tests")))

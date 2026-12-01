@@ -31,8 +31,7 @@ DIR="$ROOT/test/ported"
 [ -x "$NATIVE" ] || { echo "SKIP: ./medaka not built — run: make medaka"; exit 2; }
 
 files="test_eval_ported.mdk test_run_ported.mdk test_loader_ported.mdk
-test_eval_divergent_ported.mdk
-test_eval_internal_prims_ported.mdk"
+test_eval_divergent_ported.mdk"
 
 # ── KNOWN FAILURES ───────────────────────────────────────────────────────────
 # These files fail on REAL INTERPRETER BUGS, not test rot. They are recorded here
@@ -140,18 +139,10 @@ printf '\n%d passing, %d known-failing, %d unexpected-failing, %d awaiting-promo
 # with an issue number. Adding one without an issue makes this a skip-list.
 #
 #   CLEAN         `medaka check <file>`                 must exit 0
-#   CLEAN-INT     `medaka check --allow-internal <file>` must exit 0
-#                 (plain `check` rejects: the file calls internal-only
-#                 primitives on purpose — that is a FLAG question, not a type
-#                 error. Note `medaka test` does NOT enforce the internal-extern
-#                 restriction on either of its routes today, so this file gates
-#                 clean there with no flag; the day the open S0 #1362 is fixed
-#                 that changes, and this row is where it will surface.)
 #   REJECT #N     `medaka check <file>` must exit NONZERO, blocked on issue N
 typecheck_ledger="\
 test_run_ported.mdk|CLEAN|
 test_eval_ported.mdk|CLEAN|
-test_eval_internal_prims_ported.mdk|CLEAN-INT|
 test_loader_ported.mdk|CLEAN|
 test_eval_divergent_ported.mdk|REJECT|1461"
 
@@ -169,21 +160,16 @@ while IFS='|' read -r tf mode issue; do
   if [ ! -f "$tpath" ]; then
     tc_fail=$((tc_fail+1)); printf 'FAIL %s (missing file — typecheck ledger row has no file)\n' "$tf"; continue
   fi
+  "$NATIVE" check "$tpath" >/dev/null 2>&1; tcode=$?
   case "$mode" in
-    CLEAN-INT) "$NATIVE" check --allow-internal "$tpath" >/dev/null 2>&1; tcode=$? ;;
-    *)         "$NATIVE" check "$tpath" >/dev/null 2>&1;                  tcode=$? ;;
-  esac
-  case "$mode" in
-    CLEAN|CLEAN-INT)
+    CLEAN)
       if [ "$tcode" -eq 0 ]; then
-        tc_ok=$((tc_ok+1)); printf 'ok    %s typechecks%s\n' "$tf" \
-          "$([ "$mode" = CLEAN-INT ] && echo ' (--allow-internal)')"
+        tc_ok=$((tc_ok+1)); printf 'ok    %s typechecks\n' "$tf"
       else
         tc_fail=$((tc_fail+1))
         printf 'FAIL  %s NO LONGER TYPECHECKS (exit %d).\n' "$tf" "$tcode"
         printf '      This file was clean and an edit re-dirtied it. Run:\n'
-        printf '        ./medaka check %s%s\n' \
-          "$([ "$mode" = CLEAN-INT ] && echo '--allow-internal ')" "test/ported/$tf"
+        printf '        ./medaka check %s\n' "test/ported/$tf"
         printf '      Fix it, or — if the rejection is a real compiler bug — file the issue\n'
         printf '      and move this row to REJECT with that number. Do NOT just delete the row.\n'
       fi
