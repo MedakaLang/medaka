@@ -34,8 +34,12 @@ import frontend.ast.{
   Expr(..),
   Pat,
   Loc(..),
+  NameRef(..),
+  Ns(..),
+  TyConOrigin(..),
   UsePath(..),
   UseMember(..),
+  mkIdent,
 }
 import types.private_mangle.{mangledName}
 import types.publish.{TcReport(..), CheckedProgram(..), EntryOutcome(..)}
@@ -155,6 +159,14 @@ export
 autoPrintPinName : String
 autoPrintPinName = "0autoprintln"
 
+-- The identity of the pin: a value of core, the copy of its `println`.
+autoPrintPinRef : NameRef
+autoPrintPinRef =
+  Global
+    (optionOrPanic
+      "autoPrintPinRef: core is a module origin"
+      (mkIdent NsValue (OriginModule "core") autoPrintPinName))
+
 -- Re-bind the PRELUDE's own `println` under `autoPrintPinName`, by COPYING its
 -- declarations out of the core decl list the caller already holds.
 --
@@ -244,7 +256,9 @@ executedTrees outcome driver (coreD, modsD) (coreE, modsE) =
   if shouldAutoPrintMain outcome coreD modsD then match outcome.eoAutoPrint
     Some ev => Ok (
       autoPrintPinCore coreE,
-      onEntry (wrapEntryMain (EDictAt autoPrintPinName ev)) modsE,
+      onEntry
+        (wrapEntryMain (EDictAt autoPrintPinName autoPrintPinRef ev))
+        modsE,
     )
     None =>
       Err
@@ -309,7 +323,7 @@ wrappedMainIn (_ :: rest) = wrappedMainIn rest
 
 isWrapCall : Expr -> Bool
 isWrapCall (ELoc _ e) = isWrapCall e
-isWrapCall (EApp (EDictAt n _) _) =
+isWrapCall (EApp (EDictAt n _ _) _) =
   n == autoPrintPinName || n == mangledName "core" autoPrintPinName
 isWrapCall (EApp (EVar n) _) =
   n == asyncMainPinName || n == mangledName asyncModuleId asyncMainPinName

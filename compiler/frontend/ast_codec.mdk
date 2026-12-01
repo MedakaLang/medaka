@@ -932,10 +932,10 @@ sexpExpr (EVarAt a0 a1) =
   SList [tagAtom (tagEVarAt ()), sexpString a0, sexpAddr a1]
 sexpExpr (ERef a0 a1) =
   SList [tagAtom (tagERef ()), sexpString a0, sexpNameRef a1]
-sexpExpr (EMethodAt a0 a1) =
-  SList [tagAtom (tagEMethodAt ()), sexpString a0, sexpEvId a1]
-sexpExpr (EDictAt a0 a1) =
-  SList [tagAtom (tagEDictAt ()), sexpString a0, sexpEvId a1]
+sexpExpr (EMethodAt a0 a1 a2) =
+  SList [tagAtom (tagEMethodAt ()), sexpString a0, sexpNameRef a1, sexpEvId a2]
+sexpExpr (EDictAt a0 a1 a2) =
+  SList [tagAtom (tagEDictAt ()), sexpString a0, sexpNameRef a1, sexpEvId a2]
 sexpExpr (ELoc a0 a1) = SList [tagAtom (tagELoc ()), sexpLoc a0, sexpExpr a1]
 sexpExpr (EDoOrigin a0 a1) =
   SList [tagAtom (tagEDoOrigin ()), sexpLoc a0, sexpExpr a1]
@@ -1829,12 +1829,14 @@ readExprTagged t cur
     ERef a0 a1
   | t == tagEMethodAt () =
     let a0 = readString cur
-    let a1 = readEvId cur
-    EMethodAt a0 a1
+    let a1 = readNameRef cur
+    let a2 = readEvId cur
+    EMethodAt a0 a1 a2
   | t == tagEDictAt () =
     let a0 = readString cur
-    let a1 = readEvId cur
-    EDictAt a0 a1
+    let a1 = readNameRef cur
+    let a2 = readEvId cur
+    EDictAt a0 a1 a2
   | t == tagELoc () =
     let a0 = readLoc cur
     let a1 = readExpr cur

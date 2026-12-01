@@ -138,9 +138,10 @@ name nobody resolved.
 
 ### 3.4 An unresolved occurrence means an error was reported
 
-Resolve does not stop at its first error, and `check --json` and the LSP typecheck a
-module that had one (`DriveUnblocked`, `driver/diagnostics.mdk:916`). So a tree that
-leaves resolve can contain a name resolve could not answer.
+Resolve does not stop at its first error, and `medaka doc` and `medaka lint` still
+typecheck a module that had one; `check`, `run`, `build` and `test` report the
+resolve error without a typechecked tree of it. So a tree that leaves resolve
+can contain a name resolve could not answer.
 
 That occurrence stays an `EVar`. The contract is: **an `EVar`, or an `OriginUnresolved`
 head, in resolve's output corresponds to exactly one reported `ResError`.** The
@@ -360,7 +361,7 @@ Steps b and c need not merge: the stamp-first arm reaches identity with the walk
 | b3 | The single-file path builds a scope (`buildEnv`), reporting no error the graph path's `importOwnNameErrors` would not | #5262 | none | the census, single-file programs included; verdict parity | nothing new |
 | b4 | The mark pass reads resolve's scopes (N11): `unitScopesOf`, `scopeOfUnit` and `unitScope` are deleted and `msScopeClass` and `msAliasKey` are built from the drive's scopes; a test sibling's view of its subject is built from the subject's written declarations | #5262 (law A4) | none | IR identity; the census; `diff_compiler_dict_semantics`, `_ir`, `_permute` | the mark pass reads resolve's scope |
 | b5 | The stamp reads the scope: the stamp's top table answers rungs 2 to 5 and the qualified spellings from the module's `NameScope`, so an imported, prelude, generated (`$core.n`) or qualified value or method occurrence, and a bare constructor in an expression, becomes `ERef n (Global i)` | #5262 | 3 | IR identity; the census; no clause-3 fault on the compiler's own graph | nothing new; landed in NM10 (§5.5) |
-| b6 | The marked nodes keep the reference they consumed: `EMethodAt` and `EDictAt` gain the `NameRef` of the `ERef` the mark pass read, never one looked up in a scope | #5262; #5266 reads it | 3, over the marked nodes | IR identity | nothing new |
+| b6 | The marked nodes keep the reference they consumed: the field is `EMethodAt String NameRef EvId` and `EDictAt String NameRef EvId`, the `NameRef` of the `ERef` the mark pass read, never one looked up in a scope. The field is total (no `Option`): the mark pass leaves an `EVar` unmarked, so a module resolve rejected keeps its `EVar` and `doc` and `lint` reach it. The interface file's elab format version moves from 10 to 11 | #5262; #5266 reads it | 3, over the marked nodes | IR identity | nothing new |
 | b7 | The origin field of §3.3 on `PCon`, `PRec`, `ERecordCreate` and `EVariantUpdate`, written `OriginUnresolved` by the parser and filled by resolve's origin stamp (`stampGraphTyOrigins`), in one merge (N10) | #5262 (N5) | 1 | IR identity; clause 1 over the census | nothing new |
 
 b5 needs `name_scope` to answer an `Ident` for the module's own declarations and to answer constructors (the names-nm8 sprint's changes to `name_scope`, merged before step b). b4 needs b2 and b3. b1 needs nothing and can be cut first.
@@ -391,7 +392,9 @@ Each is sized for one review; each slice leaves the compiler's IR identical (sam
 
 > The second sprint landed as NM10, cut differently from the table: (1) the namespace rules. N13 row (ii), an explicit import of a name the module declares is an error, holds in all four namespaces; row (i), an explicit import beats a wildcard import of the spelling, holds for types, interfaces and effect labels, in the scope and in the type-origin stamp's import layer. Row (i) for constructors is deferred: the engines select a constructor by spelling and import order, and the base refuses every program that sees two same-named constructors of different modules, even through an alias (`strippedCtorAmbiguity`), so the constructor namespace keeps explicit and wildcard at one rung until constructor identity reaches the consumers (`Names: NM4`; MedakaLang/medaka#1319, MedakaLang/medaka#4115). MedakaLang/medaka#5443 is fixed for a wildcard import and for `import a.{N}` (no import binds a constructor spelled like the imported module's newtype); through a re-export hub it still rejects, and that shape stays open on the issue. (2) b5, in two slices: the stamp asks the scope for what its locals and its top table miss, so an imported, prelude, generated (`$core.n`), alias-qualified or own-interface value or method occurrence, and a constructor in an expression, leaves the typechecker as `ERef n (Global i)` with its spelling unchanged. The mechanism is in `docs/spec/SHADOW-SEMANTICS.md` (NS1-NS5) and the module comments of `name_scope`, `resolve` and `tc_mark`. (3) Validator clause 3. `resolved_check` takes a predicate, `MarkSets.msDeclared`: whether a declaration of the module graph provides an `Ident`. It lives on `MarkSets` so that `resolved_check` reads no scope and holds no index type; no runtime `Global` reaches a typechecked tree, and clause 3 shows no fault on the compiler's graph or on the census.
 >
-> **Third: references on the marked nodes, the origin field, clause 1.** Question: after the stamp answers every top-level occurrence outside core, do the marked nodes keep the reference they consumed, does every constructor pattern and record node carry its origin, and does validator clause 1 hold on every verb? Slices: b6 (`EMethodAt` and `EDictAt` keep the `NameRef` of the `ERef` the mark pass read); b7 (the origin field of §3.3, filled by resolve's origin stamp); clause 1 (on a module with no resolve error no `EVar` and no `OriginUnresolved` remains), which needs b7 and a scope for core, because core has no `ResolvedModule` in a drive and `scopeAnswersOf` deletes `core`, so core's own constructor and method occurrences are not stamped; the type-origin stamp (`stampGraphTyOrigins`, `tyOriginScope`) reading the `NameScope` so one producer answers type, interface and label identity (law A4). Depends on: the second sprint.
+> **Third: references on the marked nodes, the catalog, core's scope, clause 1's term half.** Landed as names-nm11, the term half. The catalog rung answers a runtime extern as `Ident NsValue runtime n` at the prelude rung, and `True` and `False` are `Ident NsCtor builtin` identities, not `Global` references to prelude declarations. Core has a scope in every drive: `resolvedCoreScope` builds it, and `scopeAnswersOf` answers `""` and `core` alike (`frontend/resolve.mdk`, `types/tc_mark.mdk`). Validator clause 1's term half, `UnresolvedName` and `clauseOneIn` (`frontend/resolved_check.mdk`), runs on every accepted module. Clause 1 landed split by node kind: the term half now, the origin half with b7. b6 landed: `EMethodAt` and `EDictAt` keep the `NameRef` of the occurrence they mark (the `ERef`'s the mark pass read, or the builtin class's for an operator or literal), and the mark pass leaves an `EVar` unmarked. Still open: b7, the origin field of §3.3 filled by resolve's origin stamp; the Fourth paragraph records what the fourth sprint answers for it. Depends on: the second sprint.
+>
+> **Fourth: the origin field, the type-origin stamp, clause 1's origin half.** Open after names-nm11. b7 is the origin field of §3.3 on `PCon`, `PRec`, `ERecordCreate` and `EVariantUpdate`, which the parser writes as `OriginUnresolved` and resolve's origin stamp (`stampGraphTyOrigins`) fills (§5.4 b7). The type-origin stamp (`stampGraphTyOrigins`, `tyOriginScope`) reads the `NameScope`, so one producer answers type, interface and label identity (law A4). Clause 1's origin half, no `OriginUnresolved` on an accepted module, waits for b7. MedakaLang/medaka#5478 (`import a.{T}` binds the data constructor `T`) and the re-export-hub shapes of MedakaLang/medaka#5443 (`reexportBindings (UseWild _)` carries a newtype constructor; through a re-export hub it still rejects) change what a constructor import binds, so they are the fourth sprint's first slice, with the clash location (a clash reported at the first member after `dedupBy`), which goes with #5478. Constructor row (i) of N13 waits for constructor identity in the consumers (`Names: NM4`; MedakaLang/medaka#1319, MedakaLang/medaka#4115).
 
 ## 6. The consumers
 
@@ -410,9 +413,7 @@ and the M-IDENTITY milestone cut their issues from.
 | the VM | `Local` to a slot, `Global` to a link reference | `Scope`'s miss-means-global rule |
 | both backends | the node kind | the spelling ladders in `emitVar` and `emitVarRefPlain`; `canonFnName`, `canonFn` |
 
-`True`, `False` and `otherwise` stop being spellings an engine tests. They are `Global`
-references to prelude declarations, and a backend that wants to fold them asks whether
-the `Ident` is one of three it was handed by the catalog.
+`True`, `False` and `otherwise` stop being spellings an engine tests. `True` and `False` are `Ident NsCtor builtin` identities, the language's own (`identModule` reads a builtin origin as `core`), not `Global` references to prelude declarations. `otherwise` stays as written: a `Global` reference to a prelude declaration. A backend that wants to fold `otherwise` asks whether the `Ident` is the one it was handed by the catalog, and `True` and `False` by their builtin origin.
 
 ## 7. Rendering an identity
 
@@ -581,7 +582,7 @@ Adopted under decision-triage, 2026-11-27, for step b (§5.4 holds the evidence)
   type and can start on the dotted string. Its remaining work is sub-steps b1 to b7
   (§5.4), cut as three sprints in §5.5 (NM9 and NM10 landed b1 to b5 and clause 3): the stamp runs before the mark pass (N8), the scope
   travels in `ResolvedModule` (N9), the mark pass's own scope goes in b4 (N11), and the
-  origin field lands with its filler (N10).
+  origin field lands with its filler (N10). NM11 landed b6 and clause 1's term half; b7 and clause 1's origin half remain.
 - #4313 and #2640 stay open; step b changes neither (N12). #4313 is retitled to its
   mechanism, two readers of core's surface, and closes with the mangler's table under
   `Names: NM4` once #2640 has answered whether a private core value is bindable.

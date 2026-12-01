@@ -31,6 +31,10 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Expr(..),
+  NameRef(..),
+  Ident(..),
+  Ns(..),
+  identModule,
   Route(..),
   ConPayload(..),
   Field(..),
@@ -115,7 +119,7 @@ import frontend.visibility.{
   isSubjectIn,
   explicitOverWild,
 }
-import list.{drop, findMap}
+import list.{drop, findMap, last}
 import eval.u64_halves as H
 import u64 as U64
 import support.opcount.{opBump}
@@ -1542,7 +1546,19 @@ eval _ (ELit (LByte n)) = VInt n
 eval _ (ELit (LBool b)) = VBool b
 eval _ (ELit LUnit) = VUnit
 eval env (EVar x) = if startsWithAt x then VUnit else lookupEnv env x
--- ERef is a resolve-only transparent tag; eval by name exactly as EVar.
+-- A runtime-catalog reference (`Ident NsValue runtime n`) reads the extern `n`
+-- from the runtime frame, the final frame of every module environment, even
+-- where a method dispatcher shares its spelling (SHADOW-SEMANTICS L2 rung 5) or
+-- a member alias spells it otherwise (rung 3). Where the final frame does not
+-- bind `n` (a flattened test environment), and for every other reference, the
+-- name is read as written.
+eval env (ERef x (Global (i@(Ident NsValue _ n))))
+  | identModule i == "runtime" = match env
+    EvalEnv _ frames => match last frames
+      Some frame => match lookupFrameCell frame n
+        Some cell => readCell cell n
+        None => lookupEnv env x
+      None => lookupEnv env x
 eval env (ERef x _) = if startsWithAt x then VUnit else lookupEnv env x
 -- DORMANT consume arm for the §2.0 lexical-addressing EMIT half: handles an
 -- `EVarAt` node (produced by annotate.mdk's annotateProgram) by slot-indexing
@@ -1559,10 +1575,10 @@ eval env (EVarAt x addr) =
 -- #2705: the occurrence's answer comes from the evidence of the program facts
 -- the environment carries, not from cells on the node — the same seam
 -- `EDictAt` crosses below.
-eval (env@(EvalEnv facts _)) (EMethodAt name ev) =
+eval (env@(EvalEnv facts _)) (EMethodAt name _ ev) =
   evalMethodAtEv env name (evMethodRoutesIn facts.pfEvidence ev)
 
-eval (env@(EvalEnv facts _)) (EDictAt name ev) =
+eval (env@(EvalEnv facts _)) (EDictAt name _ ev) =
   applyDicts env (lookupEnv env name) (evDictRoutesIn facts.pfEvidence ev)
 eval env (app@(EApp _ _)) = evalApp env app
 eval env (ELam pats body) = VClosure env pats body noTrapLoc

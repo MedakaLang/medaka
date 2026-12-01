@@ -1,5 +1,5 @@
 # META
-source_lines=3281
+source_lines=3280
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -207,7 +207,6 @@ import frontend.resolve.{
   resolvedCore,
   resolvedModules,
   resolvedRejectedModules,
-  resolvedScopes,
 }
 -- The type-aware non-exhaustive-`match` check (`checkMatchExhaustive` in compiler/frontend/exhaust.mdk)
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only
@@ -1087,17 +1086,17 @@ renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 renameMethodVar qualified _ (e@(EVar x)) = match lookupAssoc x qualified
   Some origin => EVar origin
   None => e
-renameMethodVar qualified _ (e@(ERef x _)) = match lookupAssoc x qualified
-  Some origin => EVar origin
+renameMethodVar qualified _ (e@(ERef x r)) = match lookupAssoc x qualified
+  Some origin => ERef origin r
   None => e
 -- A marked occurrence: `resolveAliasMethodSpellings` runs after inference, on a tree
 -- the schedule has already marked.  Only the NAME moves — the route cell carries the
 -- dispatch decision inference reached under the alias spelling.
-renameMethodVar qualified members (e@(EMethodAt x ev)) =
+renameMethodVar qualified members (e@(EMethodAt x r ev)) =
   match lookupAssoc x qualified
-    Some origin => EMethodAt origin ev
+    Some origin => EMethodAt origin r ev
     None => match lookupAssoc x members
-      Some origin => EMethodAt origin ev
+      Some origin => EMethodAt origin r ev
       None => e
 renameMethodVar _ _ e = e
 
@@ -2165,7 +2164,7 @@ driveArgs inputs valueMain executes preludeKey keyed resolved =
 withRejected : DriveInputs -> ResolvedProgram -> DriveInputs
 withRejected inputs rp = { inputs |
   diRejected = resolvedRejectedModules rp,
-  diScopeAnswers = Some (scopeAnswersOf (resolvedScopes rp)),
+  diScopeAnswers = Some (scopeAnswersOf rp),
 }
 
 -- The program's runtime-stamped core and modules, with type-constructor identity
@@ -3305,7 +3304,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "oracleAccEmpty" false) (mem "oracleAccExtend" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "plainUsePaths" false) (mem "nsAbstractData" false) (mem "directIn" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "inMainBinding" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "runtimeExternTyOriginScope" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false) (mem "resolvedScopes" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "runtimeExternTyOriginScope" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false))))
@@ -3426,8 +3425,8 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "admittedIn" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EVar "gctx") "graphAdmittedMethodsRef") "value"))))
 (DTypeSig false "renameMethodVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVar" (PVar "x")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") (PVar "r")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "ERef") (EVar "origin")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "r") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
 (DFunDef false "renameMethodVar" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "resolveAliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EApp (EVar "qualifiedAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoLet false false (PVar "members") (EApp (EApp (EApp (EVar "memberAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EVar "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))
@@ -3535,7 +3534,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "driveArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys"))) (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs"))))))))
 (DFunDef false "driveArgs" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EVar "valueMain")) (EVar "executes")) (EVar "preludeKey")) (EVar "keyed")) (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
 (DTypeSig false "withRejected" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveInputs"))))
-(DFunDef false "withRejected" ((PVar "inputs") (PVar "rp")) (ERecordUpdate (EVar "inputs") ((fa "diRejected" (EApp (EVar "resolvedRejectedModules") (EVar "rp"))) (fa "diScopeAnswers" (EApp (EVar "Some") (EApp (EVar "scopeAnswersOf") (EApp (EVar "resolvedScopes") (EVar "rp"))))))))
+(DFunDef false "withRejected" ((PVar "inputs") (PVar "rp")) (ERecordUpdate (EVar "inputs") ((fa "diRejected" (EApp (EVar "resolvedRejectedModules") (EVar "rp"))) (fa "diScopeAnswers" (EApp (EVar "Some") (EApp (EVar "scopeAnswersOf") (EVar "rp")))))))
 (DTypeSig false "stampedGraph" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "stampedGraph" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
 (DTypeSig false "schemesPreamble" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "GraphPreamble")))))
@@ -3686,7 +3685,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "oracleAccEmpty" false) (mem "oracleAccExtend" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "plainUsePaths" false) (mem "nsAbstractData" false) (mem "directIn" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "inMainBinding" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "runtimeExternTyOriginScope" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false) (mem "resolvedScopes" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "runtimeExternTyOriginScope" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false))))
@@ -3807,8 +3806,8 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "admittedIn" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EVar "gctx") "graphAdmittedMethodsRef") "value"))))
 (DTypeSig false "renameMethodVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVar" (PVar "x")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") (PVar "r")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "ERef") (EVar "origin")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "r") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
 (DFunDef false "renameMethodVar" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "resolveAliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EApp (EVar "qualifiedAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoLet false false (PVar "members") (EApp (EApp (EApp (EVar "memberAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))
@@ -3916,7 +3915,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig false "driveArgs" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys"))) (TyFun (TyCon "ResolvedProgram") (TyCon "DriveArgs"))))))))
 (DFunDef false "driveArgs" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EVar "valueMain")) (EVar "executes")) (EVar "preludeKey")) (EVar "keyed")) (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
 (DTypeSig false "withRejected" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "DriveInputs"))))
-(DFunDef false "withRejected" ((PVar "inputs") (PVar "rp")) (ERecordUpdate (EVar "inputs") ((fa "diRejected" (EApp (EVar "resolvedRejectedModules") (EVar "rp"))) (fa "diScopeAnswers" (EApp (EVar "Some") (EApp (EVar "scopeAnswersOf") (EApp (EVar "resolvedScopes") (EVar "rp"))))))))
+(DFunDef false "withRejected" ((PVar "inputs") (PVar "rp")) (ERecordUpdate (EVar "inputs") ((fa "diRejected" (EApp (EVar "resolvedRejectedModules") (EVar "rp"))) (fa "diScopeAnswers" (EApp (EVar "Some") (EApp (EVar "scopeAnswersOf") (EVar "rp")))))))
 (DTypeSig false "stampedGraph" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "stampedGraph" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EApp (EVar "stampGraphDecls") (EApp (EApp (EVar "withRejected") (EVar "inputs")) (EVar "resolved"))) (EApp (EVar "resolvedCore") (EVar "resolved"))) (EApp (EVar "resolvedModules") (EVar "resolved"))))
 (DTypeSig false "schemesPreamble" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "GraphPreamble")))))

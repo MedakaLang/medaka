@@ -337,6 +337,7 @@ resolveProgram : List Decl -> List Decl -> List Decl -> List ResError
 resolveProgramG2 : List String -> List Decl -> List Decl -> List Decl -> List ResError
 resolveToLines : List Decl -> List Decl -> List Decl -> String
 resolvedCore : ResolvedProgram -> List Decl
+resolvedCoreScope : ResolvedProgram -> NameScope
 resolvedDecls : ResolvedModule -> List Decl
 resolvedErrors : ResolvedProgram -> List ResError
 resolvedErrorsByFile : List (String, String) -> ResolvedProgram -> List (String, List ResError)

@@ -110,6 +110,8 @@ import frontend.ast.{
   Lit(..),
   Loc(..),
   MethodDefault(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   Ty(..),
@@ -119,6 +121,7 @@ import frontend.ast.{
   isI64Head,
   isU64Head,
   mapFunClause,
+  mkIdent,
   noBinderId,
   noDeclLoc,
   taggedFixedRange,
@@ -212,11 +215,11 @@ localAbsFor gctx name =
 -- dict_pass for locals: an abstracted binder takes its dictionary parameters, and an
 -- occurrence of a binder that abstracted nothing is a plain variable again.
 rewriteLocalDictExpr : GraphCtx -> Expr -> Expr
-rewriteLocalDictExpr gctx (EDictAt n ev)
+rewriteLocalDictExpr gctx (EDictAt n r ev)
   | isLocalAbsName n = match localAbsFor gctx n
-    Some _ => EDictAt n ev
+    Some _ => EDictAt n r ev
     None => EVar n
-  | otherwise = EDictAt n ev
+  | otherwise = EDictAt n r ev
 rewriteLocalDictExpr gctx (ELet m r (PVar x xloc bid) e1 e2) =
   match localAbsFor gctx x
     Some la => ELet m r (PVar x xloc bid) (prependLocalDicts la.laParams e1) e2
@@ -334,6 +337,19 @@ builtinMethodIfaceWord : GraphCtx -> String -> String
 builtinMethodIfaceWord gctx method = match builtinClassOfMethod method
   Some c => ifaceWordOf (builtinClassOrigin gctx c) (builtinClassName c)
   None => ""
+
+-- The identity of the method an operator or literal denotes: the built-in class's own
+-- method, wherever the module's scope binds the spelling.  A class the drive has no
+-- identity for is a defect of the drive's class table, not something to spell.
+builtinMethodRef : GraphCtx -> String -> NameRef
+builtinMethodRef gctx method =
+  let ident = do
+    c <- builtinClassOfMethod method
+    mkIdent NsMethod (builtinClassOrigin gctx c) method
+  Global
+    (optionOrPanic
+      "builtinMethodRef: no identity for the method of an operator or literal"
+      ident)
 
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinClassOfMethod "eq" = Some BEq
@@ -885,7 +901,7 @@ grantExpr gctx pe e =
 grantExprInner : GraphCtx -> PassEvidence -> Expr -> Expr
 grantExprInner gctx pe (ELam pats body) = ELam pats (grantBody gctx pe body)
 grantExprInner gctx pe (e@(EApp _ _)) = match grantSpine e []
-  (EDictAt n ev, args) => match grantOccOf gctx ev
+  (EDictAt n _ ev, args) => match grantOccOf gctx ev
     Some occ => match occ.goTrailing
       Some arity =>
         saturateGrants
@@ -896,21 +912,21 @@ grantExprInner gctx pe (e@(EApp _ _)) = match grantSpine e []
           (map (grantExpr gctx pe) args)
       None => mapChildren (grantExpr gctx pe) e
     None => mapChildren (grantExpr gctx pe) e
-  (EMethodAt n ev, args) => match methodGrantUse gctx pe n ev
+  (EMethodAt n r ev, args) => match methodGrantUse gctx pe n ev
     MethodGrants arity grants =>
       saturateGrants
         gctx.graphRun.grants
-        (EMethodAt n ev)
+        (EMethodAt n r ev)
         arity
         grants
         (map (grantExpr gctx pe) args)
     NoGrants => mapChildren (grantExpr gctx pe) e
   _ => mapChildren (grantExpr gctx pe) e
-grantExprInner gctx _ (EDictAt n ev) = grantUse gctx n ev
-grantExprInner gctx pe (EMethodAt n ev) = match methodGrantUse gctx pe n ev
+grantExprInner gctx _ (EDictAt n r ev) = grantUse gctx n r ev
+grantExprInner gctx pe (EMethodAt n r ev) = match methodGrantUse gctx pe n ev
   MethodGrants arity grants =>
-    saturateGrants gctx.graphRun.grants (EMethodAt n ev) arity grants []
-  NoGrants => EMethodAt n ev
+    saturateGrants gctx.graphRun.grants (EMethodAt n r ev) arity grants []
+  NoGrants => EMethodAt n r ev
 grantExprInner gctx pe (ELet m r (PVar x xloc bid) e1 e2) =
   ELet
     m
@@ -961,9 +977,9 @@ grantSpine e args = (e, args)
 
 -- A use of a source binding: the head applied to its grants.  A grant-only use
 -- of a binding that quantifies nothing is the plain variable it stood for.
-grantUse : GraphCtx -> String -> EvId -> Expr
-grantUse gctx n ev =
-  let head = if isGrantOnlyEv gctx ev then EVar n else EDictAt n ev
+grantUse : GraphCtx -> String -> NameRef -> EvId -> Expr
+grantUse gctx n r ev =
+  let head = if isGrantOnlyEv gctx ev then ERef n r else EDictAt n r ev
   match grantOccOf gctx ev
     None => head
     Some occ => match occ.goTrailing
@@ -1265,6 +1281,7 @@ rewriteBinopExpr mctx pe (ENumLit n ev _) = match evSiteLitIn (passIndex pe) ev
       EApp
         (EMethodAt
           "fromInt"
+          (builtinMethodRef mctx.mcGraph "fromInt")
           (mintMethodCellWith
             mctx
             pe
@@ -1305,7 +1322,7 @@ rewriteBinopExpr _mctx _ e = e
 negatedI32Lit : Expr -> Option Int
 negatedI32Lit (ELoc _ e) = negatedI32Lit e
 negatedI32Lit (ELit (LInt n)) = negatedInI32 n
-negatedI32Lit (EApp (EMethodAt "fromInt" _) (ELit (LInt n))) = negatedInI32 n
+negatedI32Lit (EApp (EMethodAt "fromInt" _ _) (ELit (LInt n))) = negatedInI32 n
 -- Every other operand is ordinary negation, which `Num I32` wraps.
 negatedI32Lit _ = None
 
@@ -1366,6 +1383,7 @@ binopMethodApp mctx pe op l r route =
       (EApp
         (EMethodAt
           method
+          (builtinMethodRef mctx.mcGraph method)
           (mintMethodCellWith
             mctx
             pe
@@ -1387,6 +1405,7 @@ unopMethodApp mctx pe op e route =
   EApp
     (EMethodAt
       method
+      (builtinMethodRef mctx.mcGraph method)
       (mintMethodCellWith
         mctx
         pe
@@ -1597,9 +1616,9 @@ routeRDictName (RNone | RScalar _) = []
 -- there, so both are scanned for implDictPassMethods' usesImplDict gate to prepend
 -- the matching param.
 collectDictSites : PassEvidence -> Expr -> List String
-collectDictSites pe (EDictAt _ ev) =
+collectDictSites pe (EDictAt _ _ ev) =
   siteRDictNamesL (evDictRoutesIn (passIndex pe) ev)
-collectDictSites pe (EMethodAt _ ev) =
+collectDictSites pe (EMethodAt _ _ ev) =
   let (PassMethod _ tag dicts) = passMethodOf pe ev
   siteRDictName tag ++ siteRDictNamesL dicts
 collectDictSites pe (ELoc _ e) = collectDictSites pe e

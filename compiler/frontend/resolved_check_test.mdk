@@ -8,19 +8,23 @@ import frontend.ast.{
   BinderId(..),
   Decl(..),
   DoStmt(..),
+  EvId(..),
   Expr(..),
   Ident(..),
+  ImplMethod(..),
   Lit(..),
   Loc(..),
   NameRef(..),
   Ns(..),
   Pat(..),
+  TyConOrigin(..),
   identOriginBuiltin,
   noDeclLoc,
 }
 import frontend.name_scope_test.{declId}
 import frontend.resolved_check.{
   clauseGlobalFaults,
+  clauseOneIn,
   clauseRefFaults,
   localGlobalFaults,
   localRefFaults,
@@ -57,6 +61,10 @@ unstampedText : String
 unstampedText =
   "internal error: the variable `x` is held by a local binder in scope but was left unstamped"
 
+unresolvedText : String
+unresolvedText =
+  "internal error: the variable `g` was left unresolved in module `core`, which resolve accepted"
+
 shadowedGlobalText : String
 shadowedGlobalText =
   "internal error: the reference `x` was stamped as a top-level name but a local binder in scope holds it"
@@ -82,16 +90,76 @@ test "a Local outside the scope of its binder is a fault" =
 test "an EVar the scope holds is a fault" =
   expectEqual [unstampedText] (messages (fn [px b1] (EVar "x")))
 
-test "an EVar no local binder holds is no fault" =
-  expectEqual [] (messages (fn [px b1] (EVar "map")))
+test "an EVar no local binder holds is an unresolved variable" =
+  expectEqual [unresolvedText] (messages (fn [px b1] (EVar "g")))
 
-test "an EVar spelling a hint is no fault" =
-  expectEqual [] (messages (fn [PVar "@x" noDeclLoc b1] (EVar "@x")))
+test "an EVar spelling a hint is an unresolved variable like any other" =
+  expectEqual
+    [
+      "internal error: the variable `@Additive` was left unresolved in module `core`, which resolve accepted",
+    ]
+    (messages (fn [px b1] (EVar "@Additive")))
 
-test "an EVar outside the scope of its binder is no fault" =
+test "an EVar outside the scope of its binder is an unresolved variable" =
+  expectEqual
+    [unresolvedText]
+    (messages (fn [] (EApp (ELam [px b1] (local "x" b1)) (EVar "g"))))
+
+test "an unresolved variable in an instance method body is a fault" =
+  expectEqual
+    [unresolvedText]
+    (map
+      refFaultMessage
+      (localRefFaults DImpl {
+        pub = False,
+        iface = "Show",
+        tys = [],
+        reqs = [],
+        methods = [ImplMethod "show" [px b1] (EVar "g")],
+        implOrigin = OriginModule "m",
+        implIfaceLoc = None,
+      }))
+
+test "an unresolved variable in a let body is a fault" =
+  expectEqual
+    [unresolvedText]
+    (messages (fn [] (ELet noDeclLoc False (px b1) (EVar "g") (local "x" b1))))
+
+test "an unresolved variable in a test body is a fault" =
+  expectEqual
+    [unresolvedText]
+    (map refFaultMessage (localRefFaults (DTest False "t" (EVar "g"))))
+
+test "an unresolved variable in a clause body is a fault" =
+  expectEqual
+    [unresolvedText]
+    (map refFaultMessage (clauseRefFaults [px b1] (EVar "g")))
+
+test "a module resolve accepted reports an unresolved variable under its name" =
+  expectEqual
+    [
+      "internal error: the variable `g` was left unresolved in module `Main`, which resolve accepted",
+    ]
+    (map
+      refFaultMessage
+      (clauseOneIn "Main" True (clauseRefFaults [] (EVar "g"))))
+
+test "a module resolve rejected reports no unresolved variable" =
   expectEqual
     []
-    (messages (fn [] (EApp (ELam [px b1] (local "x" b1)) (EVar "x"))))
+    (map
+      refFaultMessage
+      (clauseOneIn "Main" False (clauseRefFaults [] (EVar "g"))))
+
+test "a rejected module still reports the faults other than clause 1" =
+  expectEqual
+    [danglingText]
+    (map
+      refFaultMessage
+      (clauseOneIn
+        "Main"
+        False
+        (clauseRefFaults [] (EApp (EVar "g") (local "x" b1)))))
 
 test "an inner binder shadowing an outer one is no fault" =
   expectEqual
@@ -177,11 +245,16 @@ graphDeclares i = any (== i) [
   declId NsCtor "lib" "C",
 ]
 
-globalMessages : Ns -> String -> String -> List String
-globalMessages ns m n =
+-- The faults of the node [mark] builds over the identity of the `ns` declaration [n] of
+-- module [m].
+markedMessages : (NameRef -> Expr) -> Ns -> String -> String -> List String
+markedMessages mark ns m n =
   map
     refFaultMessage
-    (localGlobalFaults graphDeclares (fn [] (ERef n (Global (declId ns m n)))))
+    (localGlobalFaults graphDeclares (fn [] (mark (Global (declId ns m n)))))
+
+globalMessages : Ns -> String -> String -> List String
+globalMessages ns m n = markedMessages (ERef n) ns m n
 
 test "a Global naming a declaration of the graph in its namespace is no fault" = expectEach
   [
@@ -210,6 +283,40 @@ test "a Global naming a constructor another module does not declare is a fault" 
       "internal error: the stamped reference `C` names the constructor `C` of module `other`, which no declaration of the module graph provides",
     ]
     (globalMessages NsCtor "other" "C")
+
+methodNode : NameRef -> Expr
+methodNode r = EMethodAt "mth" r (EvId "m" 0)
+
+dictNode : NameRef -> Expr
+dictNode r = EDictAt "v" r (EvId "m" 0)
+
+test "a marked node naming a declaration of the graph is no fault, and one naming an undeclared declaration is" = expectEach
+  [
+    (
+      "a marked method",
+      expectEqual [] (markedMessages methodNode NsMethod "lib" "mth"),
+    ),
+    (
+      "a marked dictionary application",
+      expectEqual [] (markedMessages dictNode NsValue "lib" "v"),
+    ),
+    (
+      "a marked method no declaration provides",
+      expectEqual
+        [
+          "internal error: the stamped reference `mth` names the interface method `nope` of module `lib`, which no declaration of the module graph provides",
+        ]
+        (markedMessages methodNode NsMethod "lib" "nope"),
+    ),
+    (
+      "a marked dictionary application no declaration provides",
+      expectEqual
+        [
+          "internal error: the stamped reference `v` names the value `w` of module `lib`, which no declaration of the module graph provides",
+        ]
+        (markedMessages dictNode NsValue "lib" "w"),
+    ),
+  ]
 
 test "a Global is checked wherever it stands, under its enclosing span" =
   let at = Loc "t.mdk" 3 4 3 5

@@ -11,11 +11,12 @@ import list.{take}
 import frontend.ast.{
   Decl(..),
   Expr(..),
-  Ident,
+  Ident(..),
   Loc(..),
   NameRef(..),
   Ns(..),
   TyConOrigin(..),
+  identOriginBuiltin,
   mkIdent,
 }
 import frontend.ast_walk.{childExprs}
@@ -49,7 +50,7 @@ import frontend.visibility.{
   pubIfaceMethodSets,
   valueOrigins,
 }
-import support.ordmap.{OrdMap, omEmpty, omInsert}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert}
 
 declsOf : String -> List Decl
 declsOf src = desugar (parseLocated src)
@@ -99,6 +100,21 @@ refsOf n decls =
       ERef m r => if m == n then [r] else []
       _ => [])
     (flatMap declExprs decls)
+
+-- The plain `EVar` occurrences in the bodies of [decls] whose name [named] holds.
+export
+varsNamed : (String -> Bool) -> List Decl -> Int
+varsNamed named decls =
+  count
+    (e => match e
+      EVar m => named m
+      _ => False)
+    (flatMap declExprs decls)
+
+-- The plain `EVar` occurrences of [n] in the bodies of [decls].
+export
+bareVarsOf : String -> List Decl -> Int
+bareVarsOf n = varsNamed (== n)
 
 preludeSrc : String
 preludeSrc =
@@ -180,6 +196,127 @@ sizedIfc = """
 export interface Sized a where
   sz : a -> Int
 """
+
+-- The scope of [src] whose prelude rung also answers the catalog externs
+-- `intToString` and `Ref`, and `True` as a builtin constructor, beside the
+-- modules [mods].
+catalogScopeOf : List (String, String) -> String -> NameScope
+catalogScopeOf mods src =
+  let prog = declsOf src
+  nameScopeWith
+    mainKey
+    (preludeNamesOf
+      (omFromNames ["intToString", "Ref"] omEmpty)
+      ["True"]
+      prelude)
+    prog
+    (surfacesOf (knownOf mods) prog)
+
+-- The catalog's identity of [n]: a value of the module `runtime`.
+catalogId : String -> Ident
+catalogId = valueId "runtime"
+
+valueM : String
+valueM = """
+export
+intToString : Int -> String
+intToString _ = "m"
+"""
+
+test "L2: a catalog extern answers at the prelude rung, below every rung the module binds" =
+  let bare = catalogScopeOf [] "main = intToString\n"
+  let own = catalogScopeOf [] """
+intToString _ = 1
+main = 0
+"""
+  let explicit =
+    catalogScopeOf [("m", valueM)] """
+import m.{intToString}
+main = 0
+"""
+  let wild = catalogScopeOf [("m", valueM)] """
+import m.*
+main = 0
+"""
+  expectEach [
+    (
+      "prelude",
+      expectEqual
+        (Some (Bound RungPrelude (catalogId "intToString")))
+        (bareBinding bare "intToString"),
+    ),
+    (
+      "own",
+      expectEqual
+        (Some (Bound RungOwn (valueId mainKey "intToString")))
+        (bareBinding own "intToString"),
+    ),
+    (
+      "explicit",
+      expectEqual
+        (Some (Bound RungExplicit (valueId "m" "intToString")))
+        (bareBinding explicit "intToString"),
+    ),
+    (
+      "wildcard",
+      expectEqual
+        (Some (Bound RungWild (valueId "m" "intToString")))
+        (bareBinding wild "intToString"),
+    ),
+    ("a misspelling", expectEqual None (bareBinding bare "intToStrin")),
+    (
+      "no catalog, no answer",
+      expectEqual None (bareBinding (scopeOf [] "main = 0\n") "intToString"),
+    ),
+  ]
+
+test "L2: a core declaration answers over a catalog extern of its spelling" =
+  let scope =
+    nameScopeWith
+      mainKey
+      (preludeNamesOf (omFromNames ["optionOr"] omEmpty) [] prelude)
+      (declsOf "main = optionOr\n")
+      []
+  expectEqual
+    (Some (Bound RungPrelude (valueId "core" "optionOr")))
+    (bareBinding scope "optionOr")
+
+test "a builtin constructor answers at the prelude rung of the constructor namespace" =
+  let scope = catalogScopeOf [] "main = True\n"
+  expectEach [
+    (
+      "True",
+      expectEqual
+        (Some (Bound RungPrelude (Ident NsCtor identOriginBuiltin "True")))
+        (namespaceBinding scope NsCtor "True"),
+    ),
+    (
+      "no False given",
+      expectEqual None (namespaceBinding scope NsCtor "False"),
+    ),
+    ("not a value", expectEqual None (bareBinding scope "True")),
+  ]
+
+test "a catalog extern spelled as a constructor answers with the constructors, as the value it is" =
+  let scope = catalogScopeOf [] "main = Ref 1\n"
+  expectEach [
+    (
+      "Ref",
+      expectEqual
+        (Some (Bound RungPrelude (catalogId "Ref")))
+        (namespaceBinding scope NsCtor "Ref"),
+    ),
+    (
+      "and a value of the value ladder",
+      expectEqual
+        (Some (Bound RungPrelude (catalogId "Ref")))
+        (bareBinding scope "Ref"),
+    ),
+    (
+      "intToString is no constructor",
+      expectEqual None (namespaceBinding scope NsCtor "intToString"),
+    ),
+  ]
 
 test "L2: own beats explicit beats wildcard beats prelude" =
   let scope =
@@ -720,7 +857,8 @@ test "a scope against prebuilt prelude tables is the scope nameScopeOf builds" =
   let prog = declsOf clashSrc
   let surfaces = surfacesOf (knownOf [("a", valueA)]) prog
   let direct = nameScopeOf mainKey prog surfaces prelude
-  let shared = nameScopeWith mainKey (preludeNamesOf prelude) prog surfaces
+  let shared =
+    nameScopeWith mainKey (preludeNamesOf omEmpty [] prelude) prog surfaces
   expectEach [
     ("collisions", expectEqual (collisionRows direct) (collisionRows shared)),
     (
@@ -1531,5 +1669,79 @@ let rec down n = if n == 0 then 0 else down (n - 1)
     (
       "constructors",
       expectEqual ["PA", "PB", "MkWrap", "OA"] (declaredNames NsCtor prog),
+    ),
+  ]
+
+-- A module declaring the catalog's spellings as an imported module does, for
+-- the alias-qualified occurrences below.
+runtimeModule : String
+runtimeModule =
+  """
+export
+extern Ref : a -> Ref a
+
+export
+extern intToString : Int -> String
+
+public export data Box = Box Int
+"""
+
+test "an alias-qualified catalog spelling answers from the surfaces aliased, whether or not it reads as a constructor" =
+  let scope =
+    catalogScopeOf [("rt", runtimeModule)] """
+import rt as R
+main = 0
+"""
+  expectEach [
+    (
+      "a capitalised extern",
+      expectEqual
+        (Some (Bound RungQualified (valueId "rt" "Ref")))
+        (namespaceBinding scope NsCtor "R.Ref"),
+    ),
+    (
+      "a lower-case extern",
+      expectEqual
+        (Some (Bound RungQualified (valueId "rt" "intToString")))
+        (namespaceBinding scope NsValue "R.intToString"),
+    ),
+    (
+      "a constructor keeps its constructor identity",
+      expectEqual
+        (Some (Bound RungQualified (declId NsCtor "rt" "Box")))
+        (namespaceBinding scope NsCtor "R.Box"),
+    ),
+    (
+      "a name no surface under the alias binds",
+      expectEqual None (namespaceBinding scope NsCtor "R.Missing"),
+    ),
+    (
+      "an alias nothing imports",
+      expectEqual None (namespaceBinding scope NsCtor "Q.Ref"),
+    ),
+  ]
+
+test "a capitalised extern the module declares or imports answers as the value it is, over the catalog's" =
+  let own = catalogScopeOf [] """
+extern Ref : a -> Ref a
+main = 0
+"""
+  let explicit =
+    catalogScopeOf [("rt", runtimeModule)] """
+import rt.{Ref}
+main = 0
+"""
+  expectEach [
+    (
+      "declared by the module",
+      expectEqual
+        (Some (Bound RungOwn (valueId mainKey "Ref")))
+        (namespaceBinding own NsCtor "Ref"),
+    ),
+    (
+      "imported by name",
+      expectEqual
+        (Some (Bound RungExplicit (valueId "rt" "Ref")))
+        (namespaceBinding explicit NsCtor "Ref"),
     ),
   ]

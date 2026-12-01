@@ -182,6 +182,16 @@ test "every refusal is an Err of the right class" = match coreElab ()
                 "(medaka-elab 99 "
                 text)))),
       labelFail
+        "the format before a marked node carried its reference"
+        (expectEqual
+          "format 10"
+          (verdict
+            (readElabFile
+              (S.replace
+                "(medaka-elab \{formatVersion} "
+                "(medaka-elab 10 "
+                text)))),
+      labelFail
         "bytes after the binder rows, under a matching digest"
         (expectEqual
           "malformed"
@@ -574,8 +584,14 @@ leafRows =
           "ERef global",
           ERef "x" (Global (Ident NsValue identOriginBuiltin "x")),
         ),
-        ("EMethodAt", EMethodAt "m" ev),
-        ("EDictAt", EDictAt "d" ev),
+        (
+          "EMethodAt",
+          EMethodAt "m" (Global (Ident NsMethod identOriginBuiltin "m")) ev,
+        ),
+        (
+          "EDictAt",
+          EDictAt "d" (Global (Ident NsValue identOriginBuiltin "d")) ev,
+        ),
         ("ENumLit", ENumLit 1 ev "Int"),
         ("EWideLit", EWideLit 0 1 ev "U64"),
         ("PWild", EMatch var [Arm PWild [] var]),

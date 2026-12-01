@@ -1,0 +1,6 @@
+-- SHADOW-SEMANTICS L2: importing the interface and a type by name binds no
+-- bare method name, so `intToString 5` is the runtime catalog's extern at
+-- rung 5, not the method of the impl at `W`.
+import conv.{Conv, W(..)}
+
+main = println (intToString 5)

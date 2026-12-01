@@ -203,7 +203,6 @@ import frontend.resolve.{
   resolvedCore,
   resolvedModules,
   resolvedRejectedModules,
-  resolvedScopes,
 }
 -- The type-aware non-exhaustive-`match` check (`checkMatchExhaustive` in compiler/frontend/exhaust.mdk)
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only
@@ -1083,17 +1082,17 @@ renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 renameMethodVar qualified _ (e@(EVar x)) = match lookupAssoc x qualified
   Some origin => EVar origin
   None => e
-renameMethodVar qualified _ (e@(ERef x _)) = match lookupAssoc x qualified
-  Some origin => EVar origin
+renameMethodVar qualified _ (e@(ERef x r)) = match lookupAssoc x qualified
+  Some origin => ERef origin r
   None => e
 -- A marked occurrence: `resolveAliasMethodSpellings` runs after inference, on a tree
 -- the schedule has already marked.  Only the NAME moves — the route cell carries the
 -- dispatch decision inference reached under the alias spelling.
-renameMethodVar qualified members (e@(EMethodAt x ev)) =
+renameMethodVar qualified members (e@(EMethodAt x r ev)) =
   match lookupAssoc x qualified
-    Some origin => EMethodAt origin ev
+    Some origin => EMethodAt origin r ev
     None => match lookupAssoc x members
-      Some origin => EMethodAt origin ev
+      Some origin => EMethodAt origin r ev
       None => e
 renameMethodVar _ _ e = e
 
@@ -2161,7 +2160,7 @@ driveArgs inputs valueMain executes preludeKey keyed resolved =
 withRejected : DriveInputs -> ResolvedProgram -> DriveInputs
 withRejected inputs rp = { inputs |
   diRejected = resolvedRejectedModules rp,
-  diScopeAnswers = Some (scopeAnswersOf (resolvedScopes rp)),
+  diScopeAnswers = Some (scopeAnswersOf rp),
 }
 
 -- The program's runtime-stamped core and modules, with type-constructor identity

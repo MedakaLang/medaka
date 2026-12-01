@@ -822,7 +822,8 @@ test "a served module's grant-taking method occurrences publish the cold drive's
         ("the program runs", expectEqual "Ok (echo x)\n" coldOut),
         (
           "the served reader of an opened existential passes the whole domain",
-          expectTrue (any (S.contains "(1 readIt) (12 ())") warm),
+          expectTrue
+            (any (S.contains "(35 readIt (1 5 1 gt_any readIt)) (12 ())") warm),
         ),
       ]
     None => fail "could not read the prelude pair"
@@ -1196,6 +1197,9 @@ orderChain = [
 ]
 
 -- The modules a keyed tree drive over [orderChain] served and its order rows.
+-- [seed] keys an empty prelude, and a prelude key names one prelude for the whole
+-- process (`preludeScopeFor` in `resolve.mdk`), so no drive over another prelude
+-- may use it.
 orderDrive : Int -> String -> (Int, List (String, List String))
 orderDrive seed chainKey =
   let (_, _, outputs) =
@@ -1210,8 +1214,8 @@ orderDrive seed chainKey =
   (outputs.doServedModules, outputs.doInitOrders)
 
 test "a tree drive that serves a module still yields its init order row" =
-  let (coldServed, cold) = orderDrive 4711 "oc-k"
-  let (warmServed, warm) = orderDrive 4711 "oc-k"
+  let (coldServed, cold) = orderDrive 4715 "oc-k"
+  let (warmServed, warm) = orderDrive 4715 "oc-k"
   expectEach [
     ("the first drive serves nothing", expectEqual 0 coldServed),
     ("the second serves the leaf and the middle", expectEqual 2 warmServed),

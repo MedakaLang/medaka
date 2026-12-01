@@ -182,10 +182,10 @@ exprSexp (ERef x _) = node "EVar" [escStr x]
 exprSexp (EVarAt _ _) =
   panic
     "unreachable: programToSexp serializes pre-annotate ASTs; EVarAt is introduced by annotateProgram"
-exprSexp (EMethodAt _ _) =
+exprSexp (EMethodAt _ _ _) =
   panic
     "unreachable: programToSexp serializes pre-annotate ASTs; EMethodAt is introduced by typecheck elaboration"
-exprSexp (EDictAt _ _) =
+exprSexp (EDictAt _ _ _) =
   panic
     "unreachable: programToSexp serializes pre-annotate ASTs; EDictAt is introduced by typecheck elaboration"
 exprSexp (EApp f x) = node "EApp" [exprSexp f, exprSexp x]
