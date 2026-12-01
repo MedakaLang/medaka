@@ -56,7 +56,9 @@ import string.{
   unwords,
 }
 import support.char.{isHexDigit}
-import support.manifest.{ManifestLine(..), linesOfKey, readManifestAt}
+import support.manifest.{
+  ManifestLine(..), linesOfKey, manifestThere, readManifestAt
+}
 import support.path.{canonicalOrSelf, dirOf, hostText}
 import temp.{createFileIn}
 
@@ -281,7 +283,7 @@ byHand why url commit =
 unnamed : String -> String -> String -> <IO> String
 unnamed entry url commit =
   let why =
-    if fileExists "\{entry}/medaka.toml" then
+    if manifestThere entry then
       let refused = match refusedName (optionOr [] (readManifestAt entry))
         Some (n, text) =>
           " (line \{intToString n}, `\{trimAscii text}`, is not read)"
