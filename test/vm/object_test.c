@@ -61,7 +61,8 @@ static int run_fault(object b, mdk_vm_limits limits, const char *reason) {
   mdk_vm_result result;
   int ok = mdk_vm_run(program, 0, limits, &result, &fault);
   mdk_vm_program_destroy(program);
-  if (ok || !fault.reason || strcmp(fault.reason, reason)) {
+  if (ok || !fault.reason || strcmp(fault.reason, reason) ||
+      fault.stack_limit != (strcmp(reason, "VM stack limit reached") == 0)) {
     fprintf(stderr, "expected run refusal '%s', got '%s'\n", reason,
             ok ? "accepted" : fault.reason ? fault.reason : "no reason");
     return 1;
@@ -106,7 +107,7 @@ static int scalar_sequence(void) {
   }
   ok = ok && !mdk_vm_run(program, 0, (mdk_vm_limits){3, 1, 6}, &result, &fault) &&
     fault.function == 0 && fault.offset == 15 && fault.reason &&
-    !strcmp(fault.reason, "VM stack limit or allocation failure");
+    !strcmp(fault.reason, "VM stack limit reached");
   mdk_vm_program_destroy(program);
   /* Both interior instructions can be independent branch targets. */
   b.bytes[b.code + 5] = MDK_BC_JUMP;
@@ -242,13 +243,13 @@ int vm_object_tests(void) {
   patch(&changed, changed.arguments, 1);
   if (rejected(changed, "call arity disagrees with target")) return 1;
   if (run_fault(make_object(recurse, sizeof(recurse), 0), (mdk_vm_limits){100, 8, 100},
-                "VM stack limit or allocation failure")) return 1;
+                "VM stack limit reached")) return 1;
   const unsigned char tail[] = {MDK_BC_TAIL_EXACT, 0, 0, 0, 0, 0, 0, 0, 0};
   if (run_fault(make_object(tail, sizeof(tail), 0), (mdk_vm_limits){1, 1, 100},
                 "VM instruction limit reached")) return 1;
   if (run_fault(valid, (mdk_vm_limits){0, 1, 100}, "invalid VM stack limits")) return 1;
   if (run_fault(make_object(returning, sizeof(returning), 2), (mdk_vm_limits){1, 1, 100},
-                "VM stack limit or allocation failure")) return 1;
+                "VM stack limit reached")) return 1;
   const unsigned char uninitialized[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_RETURN};
   if (run_fault(make_object(uninitialized, sizeof(uninitialized), 1), limits, "VM result is not a value")) return 1;
   const unsigned char bad_field[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_FIELD_GET, 0, 0, 0, 0, MDK_BC_RETURN};

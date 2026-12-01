@@ -5642,6 +5642,12 @@ static void mdk_chain_previous(int sig, siginfo_t *info, void *uctx) {
   _exit(139);
 }
 
+noreturn void mdk_vm_stack_overflow(void) {
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_coded(0, "E-STACK-OVERFLOW", "VM stack limit reached (recursion too deep)", 0, 0, 0);
+  exit(1);
+}
+
 static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {
   if (mdk_addr_near_stack(info ? info->si_addr : NULL)) {
     mdk_flush_run_stdout_on_abort();

@@ -25,6 +25,7 @@ struct mdk_abort_scope {
 void mdk_abort_scope_enter(struct mdk_abort_scope *);
 void mdk_abort_scope_leave(struct mdk_abort_scope *);
 
+_Noreturn void mdk_vm_stack_overflow(void);
 _Noreturn void mdk_div_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_mod_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_int_overflow_source(long long, long long, long long,

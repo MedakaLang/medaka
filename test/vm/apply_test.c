@@ -324,8 +324,8 @@ int vm_apply_tests(void) {
   if (!tuple || tuple[0] != MDK_TUPLE_TAG || tuple[1] != 3 || tuple[2] != 5 || tuple[3] != 7) goto fail;
   if (!apply_error(loop, values, 1, (mdk_vm_limits){256, 32, 100}, "VM instruction limit reached") ||
       !apply_error(scalar, values, 1, limits, "dynamic target is not a local VM callable") ||
-      !apply_error(original, values, 3, (mdk_vm_limits){2, 32, 100}, "VM stack limit or allocation failure") ||
-      !apply_error(factory, values, 3, (mdk_vm_limits){256, 1, 100}, "VM stack limit or allocation failure")) goto fail;
+      !apply_error(original, values, 3, (mdk_vm_limits){2, 32, 100}, "VM stack limit reached") ||
+      !apply_error(factory, values, 3, (mdk_vm_limits){256, 1, 100}, "VM stack limit reached")) goto fail;
   mdk_vm_word bad = mdk_vm_pap(original, 1, values);
   pap = mdk_vm_cell(bad, MDK_PAP_ARGS_SLOT + 1);
   if (!pap) goto fail;
